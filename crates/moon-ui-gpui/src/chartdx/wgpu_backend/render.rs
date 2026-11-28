@@ -692,23 +692,32 @@ fn scissor_rect(
     height: u32,
 ) -> (u32, u32, u32, u32) {
     let clip = view.content_clip(orderbook_view);
-    let l = clip[0].floor().max(0.0) as u32;
-    let t = clip[1].floor().max(0.0) as u32;
-    let r = clip[2].ceil().clamp(l as f32 + 1.0, width.max(1) as f32) as u32;
-    let b = clip[3].ceil().clamp(t as f32 + 1.0, height.max(1) as f32) as u32;
-    (l, t, (r - l).max(1), (b - t).max(1))
+    let (l, w) = scissor_span(clip[0], clip[2], width);
+    let (t, h) = scissor_span(clip[1], clip[3], height);
+    (l, t, w, h)
 }
 
-fn bounds_scissor(bounds: [f32; 4], width: u32, height: u32) -> (u32, u32, u32, u32) {
-    let l = bounds[0].floor().max(0.0) as u32;
-    let t = bounds[1].floor().max(0.0) as u32;
-    let r = (bounds[0] + bounds[2])
-        .ceil()
-        .clamp(l as f32 + 1.0, width.max(1) as f32) as u32;
-    let b = (bounds[1] + bounds[3])
-        .ceil()
-        .clamp(t as f32 + 1.0, height.max(1) as f32) as u32;
-    (l, t, (r - l).max(1), (b - t).max(1))
+/// A scissor over `bounds` (`[x, y, w, h]`), kept inside a `width` x `height` target.
+pub(super) fn bounds_scissor(bounds: [f32; 4], width: u32, height: u32) -> (u32, u32, u32, u32) {
+    let (l, w) = scissor_span(bounds[0], bounds[0] + bounds[2], width);
+    let (t, h) = scissor_span(bounds[1], bounds[1] + bounds[3], height);
+    (l, t, w, h)
+}
+
+/// One axis of a scissor: the span `lo..hi` as `(start, len)`, at least one pixel long and
+/// wholly inside `0..limit`.
+///
+/// The start is pulled in to `limit - 1` too, not only the end: a pane can lie at or past the
+/// target's edge — a panel touching the right or bottom edge, or, on X11, a window dragged
+/// larger while MoonUI still draws into the surface of the old size (its deferred surface
+/// rebuild). Clamping the end alone into `start + 1..limit` would then ask `f32::clamp` for a
+/// minimum above its maximum, which panics inside the frame; DX11's `bounds_clip` met the same
+/// crash. wgpu also rejects a scissor reaching past its target, so the rect must stay inside.
+fn scissor_span(lo: f32, hi: f32, limit: u32) -> (u32, u32) {
+    let limit = limit.max(1);
+    let start = (lo.floor().max(0.0) as u32).min(limit - 1);
+    let end = (hi.ceil().max(0.0) as u32).clamp(start + 1, limit);
+    (start, end - start)
 }
 
 /// The cached base's blit clip: [`scissor_rect`] widened to take in the horizontal-volume zone
