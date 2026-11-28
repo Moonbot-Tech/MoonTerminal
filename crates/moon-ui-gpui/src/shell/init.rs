@@ -205,8 +205,8 @@ impl Shell {
         })
         .detach();
 
-        // Shared Auto topology and rail width have a separate channel: edits in one group must
-        // update every other open Auto Shell without waking all scoped panel queries.
+        // Shared Auto topology, rail width and rail folds have a separate channel: edits in one
+        // group must update every other open Auto Shell without waking all scoped panel queries.
         let auto_layout_revision = backend.read(cx).auto_workspace_layout_revision();
         cx.observe(&auto_layout_revision, |this, _, cx| {
             this.defer_workspace_window_sync(cx);

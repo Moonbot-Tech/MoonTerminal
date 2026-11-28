@@ -110,11 +110,13 @@ pub(super) fn render_rail_item(
             short,
             section,
             cores,
+            fold,
         } => {
             let compact_label = match density {
                 WorkspaceRailDensity::Icon => short.to_string(),
                 WorkspaceRailDensity::Full | WorkspaceRailDensity::Compact => label.to_string(),
             };
+            let hidden = cores.len();
             let controls = heading_controls(run, density, section, cores, &backend, p, cx);
             render_heading(
                 id,
@@ -123,6 +125,11 @@ pub(super) fn render_rail_item(
                 None,
                 Some(compact_label),
                 label.to_string(),
+                HeadingToggle {
+                    fold,
+                    hidden,
+                    backend,
+                },
                 density,
                 p,
                 cx,
@@ -135,6 +142,7 @@ pub(super) fn render_rail_item(
             section,
             cores,
             nested,
+            fold,
         } => {
             let label = crate::controls::venue_section_label(venue.as_ref());
             let tooltip = label.clone();
@@ -145,6 +153,7 @@ pub(super) fn render_rail_item(
                 WorkspaceRailDensity::Icon => None,
                 WorkspaceRailDensity::Full | WorkspaceRailDensity::Compact => Some(label),
             };
+            let hidden = cores.len();
             let controls = heading_controls(run, density, section, cores, &backend, p, cx);
             let level = if nested {
                 HeadingLevel::NestedExchange
@@ -158,6 +167,11 @@ pub(super) fn render_rail_item(
                 logo,
                 compact_label,
                 tooltip,
+                HeadingToggle {
+                    fold,
+                    hidden,
+                    backend,
+                },
                 density,
                 p,
                 cx,
@@ -346,7 +360,21 @@ fn heading_controls(
         .and_then(|scope| run_cell(&scope, backend, p, cx))
 }
 
+/// What a heading's fold click needs, handed over by both heading arms.
+struct HeadingToggle {
+    /// The heading's fold state and its two marks.
+    fold: HeadingFold,
+    /// How many cores sit under the heading, for the folded tooltip.
+    hidden: usize,
+    /// Shared state the click writes the fold into.
+    backend: Entity<Backend>,
+}
+
 /// Render one group heading — a machine or an exchange — in its fixed-height virtual row.
+///
+/// The whole heading is the fold target, at every density: at Icon width the caret does not fit,
+/// and the heading still has to fold there. The run buttons it may carry stop their own clicks, so
+/// pressing one never folds; the fold never touches the selected core or the Overview selection.
 ///
 /// Args:
 ///     id: Element identity, keyed on the group's identity and never on its caption: an id built
@@ -357,6 +385,7 @@ fn heading_controls(
 ///     logo: The exchange's logo, if any.
 ///     label: Visible caption, `None` when the logo stands in for it at Icon density.
 ///     tooltip: Full caption shown on hover.
+///     toggle: The fold state, its marks, and the state the click writes to.
 ///     density: Current responsive rail rung.
 ///     p: Active Moon palette.
 ///     cx: Application context used for scaled geometry.
@@ -371,10 +400,16 @@ fn render_heading(
     logo: Option<Arc<RenderImage>>,
     label: Option<String>,
     tooltip: String,
+    toggle: HeadingToggle,
     density: WorkspaceRailDensity,
     p: MoonPalette,
     cx: &mut App,
 ) -> AnyElement {
+    let HeadingToggle {
+        fold,
+        hidden,
+        backend,
+    } = toggle;
     let nested = level == HeadingLevel::NestedExchange;
     // The gap is paid out of this 30-unit cell (`design::RAIL_SECTION_GAP`), which is why it is 6
     // and not 8: at font +6 the caption line box is ~18 px, leaving room inside the remaining 23
@@ -399,6 +434,39 @@ fn render_heading(
         HeadingLevel::Server => p.text_soft,
         HeadingLevel::Exchange | HeadingLevel::NestedExchange => p.text_muted,
     };
+    // A passive caret: the heading owns the click. Icon width has no room for it.
+    let caret = (density != WorkspaceRailDensity::Icon).then(|| {
+        MoonDisclosure::glyph(!fold.folded)
+            .size(design::DISCLOSURE_GLYPH_MARKER)
+            .box_size(design::DISCLOSURE_BOX)
+            .color(text_color)
+    });
+    // Mark (a): the enlarged dot a hidden problem row would have drawn, in its colour.
+    let problem_dot = fold.problem.map(|status| {
+        design::status_dot_sized(
+            workspace_status_color(status, p),
+            core_rail_metrics(density).dot_size + design::RAIL_PROBLEM_DOT_STEP,
+            cx,
+        )
+    });
+    // Mark (b): the selected row's own highlight, carried up onto the heading that hides it. Under
+    // the content, over the heading's fill, so both read.
+    let selected_tint = fold.selected.then(|| {
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .bottom_0()
+            .left_0()
+            .bg(design::moon_alpha(
+                p.accent,
+                design::RAIL_ROW_SELECTED_ALPHA,
+            ))
+    });
+    let folded = fold.folded;
+    let problem = fold.problem.is_some();
+    let selected = fold.selected;
+    let key = fold.key;
     div()
         .id(id)
         .size_full()
@@ -407,7 +475,19 @@ fn render_heading(
             row.pt(design::ui_px(cx, design::RAIL_SECTION_GAP))
         })
         .child(
+            // The fold target is the heading itself, not the outer cell: the outer one also holds
+            // the transparent section gap above a top-level heading, and empty space must not fold
+            // anything or light the heading up.
             h_flex()
+                .id("fold")
+                .cursor_pointer()
+                .hover(move |heading| heading.text_color(rgb(p.text)))
+                .on_click(move |_, _, cx| {
+                    backend.update(cx, |backend, backend_cx| {
+                        backend.toggle_auto_workspace_rail_fold(&key, backend_cx);
+                    });
+                })
+                .relative()
                 .flex_1()
                 .h_full()
                 .items_center()
@@ -430,6 +510,8 @@ fn render_heading(
                         design::facet_ink(p, design::FACET_PANEL_RULE),
                     )
                 })
+                .children(selected_tint)
+                .children(caret)
                 .children(controls)
                 .when_some(logo, |row, logo| {
                     row.child(
@@ -442,8 +524,47 @@ fn render_heading(
                 })
                 .when_some(label, |row, label| {
                     row.child(div().min_w_0().truncate().child(label))
-                }),
+                })
+                .children(problem_dot),
         )
-        .tooltip(move |_window, cx| cx.new(|_| MoonTooltipView::new(tooltip.clone())).into())
+        .tooltip(move |_window, cx| {
+            let text = heading_tooltip(&tooltip, folded, hidden, problem, selected);
+            cx.new(|_| MoonTooltipView::new(text)).into()
+        })
         .into_any_element()
+}
+
+/// Compose a heading's tooltip: its caption, what a click does, and what a fold is hiding.
+///
+/// Built only when the tooltip opens, never on the per-frame row path.
+///
+/// Args:
+///     caption: The heading's full caption.
+///     folded: Whether its rows are hidden.
+///     hidden: How many cores sit under it.
+///     problem: While folded, whether a hidden core is one the summary counts as a problem.
+///     selected: While folded, whether the selected core is hidden under it.
+///
+/// Returns:
+///     One line per fact, the caption first.
+fn heading_tooltip(
+    caption: &str,
+    folded: bool,
+    hidden: usize,
+    problem: bool,
+    selected: bool,
+) -> String {
+    let mut lines = vec![caption.to_string()];
+    lines.push(if folded {
+        t!("workspace.fold.expand_tip", n = hidden).to_string()
+    } else {
+        t!("workspace.fold.collapse_tip").to_string()
+    });
+    if problem {
+        lines.push(t!("workspace.fold.problem_tip").to_string());
+    }
+    if selected {
+        lines.push(t!("workspace.fold.selected_tip").to_string());
+    }
+    lines.join("\n")
 }

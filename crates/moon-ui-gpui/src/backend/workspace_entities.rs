@@ -108,7 +108,7 @@ impl Backend {
     /// Return the revision entity observed by every Auto Shell layout consumer.
     ///
     /// Returns:
-    ///     Shared notification authority for topology and global rail-width changes.
+    ///     Shared notification authority for topology, global rail-width and rail-fold changes.
     pub(crate) fn auto_workspace_layout_revision(
         &self,
     ) -> gpui::Entity<crate::workspace::AutoWorkspaceLayoutRevision> {
@@ -248,6 +248,33 @@ impl Backend {
         self.layout_dirty = true;
         self.publish_auto_workspace_layout_revision(cx);
         true
+    }
+
+    /// Return the Auto rail headings folded in every group window.
+    ///
+    /// Returns:
+    ///     Persisted heading identities (`shell::workspace` builds them); empty means all expanded.
+    pub(crate) fn auto_workspace_rail_folded(&self) -> &std::collections::BTreeSet<String> {
+        &self.layout.auto_workspace_rail_folded
+    }
+
+    /// Fold or unfold one Auto rail heading, persist it, and publish it to every open window.
+    ///
+    /// Rides the same revision channel as the rail width: the fold is one shared preference, so
+    /// every Auto Shell redraws its rail, and nothing on the ordinary backend channel wakes for it.
+    /// Every Shell observes that channel, Classic ones too, and runs its guarded window
+    /// reconciliation once per click — the price the width already pays, once per user action.
+    ///
+    /// Args:
+    ///     key: The heading's persisted identity, carried by its rail item.
+    ///     cx: Backend context used to notify every open Shell.
+    pub(crate) fn toggle_auto_workspace_rail_fold(&mut self, key: &str, cx: &mut Context<Self>) {
+        let folded = &mut self.layout.auto_workspace_rail_folded;
+        if !folded.remove(key) {
+            folded.insert(key.to_owned());
+        }
+        self.layout_dirty = true;
+        self.publish_auto_workspace_layout_revision(cx);
     }
 
     /// Whether the core-settings gear opens the expert window instead of the compact popup.
@@ -508,7 +535,7 @@ impl Backend {
             .update(cx, |revision, revision_cx| revision.advance(revision_cx));
     }
 
-    /// Publish one equality-guarded Auto topology or rail-width transition.
+    /// Publish one equality-guarded Auto topology or rail-width transition, or one rail fold.
     ///
     /// Args:
     ///     cx: Backend context whose app handle updates the shared revision entity.

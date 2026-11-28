@@ -3,7 +3,7 @@
 //! detached-window state lives in `docks.json` and `detached.json`; legacy compatibility
 //! fields remain readable. A corrupt or missing file yields the default.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,8 +18,8 @@ pub use lines_carry::stamp_carried_lines;
 pub use empty::{EmptyBlock, EmptyPlaces, EmptySlot};
 
 use serde_compat::{
-    de_arrow_scale, de_auto_workspace_rail_width, de_book_kind, de_book_width,
-    de_candle_volume_alpha, de_candle_volume_height, de_candle_volume_scale,
+    de_arrow_scale, de_auto_workspace_rail_folded, de_auto_workspace_rail_width, de_book_kind,
+    de_book_width, de_candle_volume_alpha, de_candle_volume_height, de_candle_volume_scale,
     de_candle_volume_style, de_candle_volume_tf_s, de_clock_zone, de_connector_thickness,
     de_hvol_price_frame_pct, de_hvol_side, de_hvol_tf_s, de_hvol_width, de_ladder_big_pct,
     de_lenient_auto_figures, de_lenient_chart_labels, de_lenient_false, de_lenient_graphics,
@@ -183,6 +183,22 @@ pub struct WindowLayout {
     /// preferences cannot reject the surrounding layout or produce an unusable rail.
     #[serde(default, deserialize_with = "de_auto_workspace_rail_width")]
     pub auto_workspace_rail_width: Option<f32>,
+    /// Group headings of the Auto rail whose cores are folded away, shared by every group window
+    /// exactly like [`Self::auto_workspace_rail_width`].
+    ///
+    /// Each entry is a heading's identity, never its position or caption: `server/<address>` or
+    /// `server/unknown` for a machine heading, `exchange/<code>-<dex>` or `exchange/unknown` for a
+    /// top-level exchange heading, and `server/<…>/exchange/<…>` for one nested under a machine.
+    /// The address is the same local fact `core_server_names` is already keyed by. An absent key —
+    /// every layout written before the fold existed — means every heading is expanded. Heap-backed
+    /// so `WindowLayout` stays off the stack, decoded leniently so a hand edit of the wrong shape
+    /// cannot discard the surrounding layout, and omitted from the file while empty.
+    #[serde(
+        default,
+        deserialize_with = "de_auto_workspace_rail_folded",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    pub auto_workspace_rail_folded: BTreeSet<String>,
     /// Workspace preset for any group that has never chosen one, seeded once on a brand-new profile.
     ///
     /// `None` — every layout written before this field existed — resolves to
