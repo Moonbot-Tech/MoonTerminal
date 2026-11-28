@@ -20,6 +20,8 @@
 //! afresh is SEEDED once: the core's chart archive merged into the donor's ring, which brings the
 //! run-up — as far back as the core still holds it, the rest named lost. From then on the ring
 //! only grows with the live stream, and the recorder drains it by cursor into the key's buffer.
+//! An archive that answers after its wait ran out seeds the recording again, and the run-up named
+//! lost at the timeout is filed as far as that ring reaches.
 //!
 //! The buffer is filed up to a FRONTIER: [`QUIET_TAIL_MS`] behind the last moment the donor's
 //! trade stream was seen alive. Up to there the stream is exhaustive — a stretch without prints is
@@ -110,6 +112,16 @@ pub(super) struct Seed {
     pub asked_ms: i64,
     /// The donor's stream epoch at the ask.
     pub epoch: u64,
+}
+
+/// What reading a freshly merged ring changed in the key's losses ([`KeyTask::seeded`]).
+#[derive(Clone, Debug, Default)]
+pub(super) struct Seeded {
+    /// Needed before the ring's oldest print and not resolved until now: newly lost.
+    pub lost: Coverage,
+    /// Named lost earlier — an ask that failed or timed out, rows the ring had overwritten —
+    /// still needed, and inside the ring after all: what the next flushes file from it.
+    pub regained: Coverage,
 }
 
 /// A recording in progress: the ring is being drained.
@@ -402,14 +414,21 @@ impl KeyTask {
     /// The archive merged: `rows` is the donor's whole ring for the pair, read from its oldest
     /// row. Whatever the key needs before the oldest print is lost; the recording starts there.
     ///
+    /// A stretch named lost earlier that the ring now reaches is lost no longer: an answer that
+    /// came after its wait ran out ([`Self::seed_failed`]) still brings the run-up, and the next
+    /// flush files it from these rows. Only the span between the ring's oldest and newest print
+    /// is taken back — an empty ring proves nothing about what was lost — and only where a trade
+    /// or a watch still needs it: a loss nothing needs any more would never be filed, so it stays
+    /// as it is and is not reported.
+    ///
     /// Args:
     ///     rows: Every print the ring holds, in ring order.
     ///     asked_ms: When the archive was asked — where an empty ring's recording starts.
     ///     epoch: The stream epoch the ring's live rows belong to.
     ///
     /// Returns:
-    ///     What is newly lost, for the log.
-    pub(super) fn seeded(&mut self, rows: Vec<Tick>, asked_ms: i64, epoch: u64) -> Coverage {
+    ///     What is newly lost and what an earlier loss got back, for the log.
+    pub(super) fn seeded(&mut self, rows: Vec<Tick>, asked_ms: i64, epoch: u64) -> Seeded {
         self.seed = None;
         let oldest = rows
             .iter()
@@ -421,6 +440,16 @@ impl KeyTask {
             .map(|t| t.time_ms as i64)
             .max()
             .unwrap_or(oldest);
+        let regained = if rows.is_empty() {
+            Coverage::none()
+        } else {
+            self.lost
+                .clip(&Coverage::one((oldest, newest)))
+                .clip(&self.needed())
+        };
+        if !regained.is_empty() {
+            self.lost = self.lost.minus(&regained);
+        }
         let lost = self.lose_before(oldest);
         self.live = Some(Live {
             through_ms: oldest.saturating_sub(1),
@@ -428,7 +457,7 @@ impl KeyTask {
             epoch,
         });
         self.buffer = rows;
-        lost
+        Seeded { lost, regained }
     }
 
     /// The archive failed or never came: a pair not recording yet records the live stream from

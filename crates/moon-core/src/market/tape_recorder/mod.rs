@@ -464,6 +464,9 @@ struct Stats {
     spans: u64,
     gaps: u64,
     lost_ms: i64,
+    /// Named lost and found after all in a ring read later — an archive that answered past its
+    /// wait; `lost_ms` keeps counting what was named, so the two are read together.
+    regained_ms: i64,
     /// Drains that found unread rows overwritten.
     clipped: u64,
     /// Prints that arrived stamped behind what was already filed.
@@ -964,14 +967,15 @@ impl Recorder {
                 let oldest = ticks.iter().map(|t| t.time_ms as i64).min().unwrap_or(0);
                 let newest = ticks.iter().map(|t| t.time_ms as i64).max().unwrap_or(0);
                 let count = ticks.len();
-                let lost = task.seeded(ticks, asked_ms, epoch);
+                let plan::Seeded { lost, regained } = task.seeded(ticks, asked_ms, epoch);
                 line(&format!(
-                    "archive {} {} core={}: ring {count} prints {oldest}..{newest} ({} s deep), lost {lost}",
+                    "archive {} {} core={}: ring {count} prints {oldest}..{newest} ({} s deep), lost {lost}, regained {regained}",
                     key.0,
                     key.1,
                     crate::feed::core_label(donor.core),
                     (newest - oldest) / 1_000,
                 ));
+                self.stats.regained_ms += regained.width_ms();
                 note_lost(&mut self.stats, &key, &lost, "");
             }
             Reply::Failed(market, error) => {
@@ -1315,7 +1319,7 @@ impl Recorder {
         let (known, queued, skipped) = self.catchup.sizes();
         let (live_closes, listed_closes) = self.closed.sizes();
         line(&format!(
-            "{what}: keys {} (recording {recording}), pairs {pairs} (asking {asking}), donors {} ({ready} ready), requests {}, answers {}, failed {}, filed {} prints in {} spans, lost {} s in {} gaps, clipped {}, late {}, breaks {}, stale opens skipped {}, resumed {}, known trades {known} (queued {queued}, skipped {skipped}), chart closes {live_closes} live + {listed_closes} listed, {}",
+            "{what}: keys {} (recording {recording}), pairs {pairs} (asking {asking}), donors {} ({ready} ready), requests {}, answers {}, failed {}, filed {} prints in {} spans, lost {} s in {} gaps (regained {} s), clipped {}, late {}, breaks {}, stale opens skipped {}, resumed {}, known trades {known} (queued {queued}, skipped {skipped}), chart closes {live_closes} live + {listed_closes} listed, {}",
             self.tasks.len(),
             self.donors.len(),
             s.requests,
@@ -1325,6 +1329,7 @@ impl Recorder {
             s.spans,
             s.lost_ms / 1_000,
             s.gaps,
+            s.regained_ms / 1_000,
             s.clipped,
             s.late,
             s.breaks,
