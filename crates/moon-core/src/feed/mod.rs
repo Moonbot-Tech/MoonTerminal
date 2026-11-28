@@ -891,6 +891,18 @@ pub enum CoreCmd {
     /// Reset the core's session or all-time profit counter through moonproto
     /// `settings().reset_profit`.
     ResetProfit(ResetProfitKind),
+    /// Reset ONE market's session on the core through moonproto
+    /// `settings().reset_sessions(Some(market), false)` — MoonBot's "Reset session on market".
+    ///
+    /// The core zeroes that market's session profit (the Screener's `Session` column, which the
+    /// strategy filters `SessionProfitMin`/`SessionProfitMax` read) and the strategy session on the
+    /// same coin. The hourly screenshot counter is deliberately left alone, as MoonBot's own menu
+    /// item does. Nothing local is zeroed: the new value arrives in the core's own session-profit
+    /// broadcast.
+    ///
+    /// `market` is never empty: MoonProto sends an empty name as "every market", so
+    /// `SessionManager::reset_market_session` refuses one and the feed drops one too.
+    ResetMarketSession { market: String },
     /// Cancel every order for the core from the confirmed core-settings action. This performs a
     /// live exchange action through moonproto `account().cancel_all_orders()`.
     CancelAllOrders,
