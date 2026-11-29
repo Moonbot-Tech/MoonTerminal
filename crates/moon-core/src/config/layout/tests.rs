@@ -1447,6 +1447,37 @@ fn assets_grouping_round_trips_without_endangering_layout() {
     }
 }
 
+/// `layout.rs:WindowLayout::screener_rows_per_core` must keep the trader's per-core choice across a
+/// restart, load an older file as the grouped default, and never let a malformed hand edit take the
+/// neighbouring Screener settings down with it.
+#[test]
+fn screener_rows_per_core_round_trips_without_endangering_layout() {
+    let saved = WindowLayout {
+        screener_rows_per_core: Some(true),
+        screener_columns_migration: Some(4),
+        ..WindowLayout::default()
+    };
+    let encoded = toml::to_string(&saved).expect("the layout must serialize");
+    let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load");
+    assert_eq!(decoded.screener_rows_per_core, Some(true));
+
+    let absent: WindowLayout = toml::from_str("screener_columns_migration = 4\n")
+        .expect("a layout written before the Screener preference must remain readable");
+    assert_eq!(absent.screener_rows_per_core, None);
+
+    for written in ["17", "\"maybe\"", "[true]", "{ enabled = true }"] {
+        let doc = format!("screener_columns_migration = 4\nscreener_rows_per_core = {written}\n");
+        let decoded: WindowLayout = toml::from_str(&doc)
+            .unwrap_or_else(|error| panic!("{written} must not reject the layout: {error}"));
+        assert_eq!(
+            decoded.screener_columns_migration,
+            Some(4),
+            "{written}: a malformed Screener preference discarded a neighbouring setting"
+        );
+        assert_eq!(decoded.screener_rows_per_core, None);
+    }
+}
+
 /// The header clock's compatibility offset must survive as the seed city migration reads.
 ///
 /// Breakage this pins: deleting `layout.rs:header_clock_offset_min` as dead code once

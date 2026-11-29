@@ -591,7 +591,7 @@ fn partial_scope_reuses_group_views_across_queries() {
     }
     let prepared = Prepared::new(rows, "vol24", true);
     let ranks = [None, Some(1), Some(2)];
-    prepared.prime_partial_groups(&HashMap::from([(1, Some(1)), (2, Some(2))]));
+    prepared.prime_partial_groups(&HashMap::from([(1, Some(1)), (2, Some(2))]), true);
     let primed_members = {
         let cache = prepared.partial_groups.lock().unwrap();
         let scope = cache.as_ref().unwrap();

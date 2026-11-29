@@ -919,6 +919,14 @@ pub struct WindowLayout {
     /// means never migrated.
     #[serde(default, deserialize_with = "de_lenient_u32")]
     pub screener_columns_migration: Option<u32>,
+    /// Screener: whether a multi-core scope lists one row per core instead of one row per coin
+    /// per exchange.
+    ///
+    /// `None` keeps the grouped rows, the Screener's default since #1492; `Some(true)` is the
+    /// trader's choice to read every core's leverage, PnL and Session on a line of its own. Read
+    /// leniently so a malformed hand edit cannot discard the complete window layout.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_rows_per_core: Option<bool>,
     /// Panel-tab index in its "home" tab strip at DETACH time, so returning it to the dock restores
     /// THE SAME position rather than the canonical priority position. Key: `group:panel`
     /// (for example, `default:Orders`). No entry → return by priority.
