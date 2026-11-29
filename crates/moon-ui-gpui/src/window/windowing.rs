@@ -119,43 +119,39 @@ pub(crate) fn window_hwnd(_window: &Window) -> Option<isize> {
     None
 }
 
-/// Check for native minimization even when the window is no longer receiving frame callbacks.
+/// Read native minimization even after frame callbacks stop, if the HWND is available.
 #[cfg(target_os = "windows")]
-pub(crate) fn is_minimized(window: &Window) -> bool {
+pub(crate) fn minimized_state(window: &Window) -> Option<bool> {
     use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsIconic};
 
-    window_hwnd(window).is_some_and(|hwnd| {
+    window_hwnd(window).map(|hwnd| {
         // SAFETY: The Window borrow keeps this native HWND alive for the call.
         unsafe { IsIconic(HWND(hwnd as *mut _)) }.as_bool()
     })
 }
 
-/// Check whether AppKit miniaturized the live window.
+/// Read native minimization if the view has a live AppKit window.
 #[cfg(target_os = "macos")]
-pub(crate) fn is_minimized(window: &Window) -> bool {
+pub(crate) fn minimized_state(window: &Window) -> Option<bool> {
     use objc2::{MainThreadMarker, rc::Retained};
     use objc2_app_kit::NSView;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    let (Some(_main_thread), Ok(handle)) = (
-        MainThreadMarker::new(),
-        HasWindowHandle::window_handle(window),
-    ) else {
-        return false;
-    };
+    let _main_thread = MainThreadMarker::new()?;
+    let handle = HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return false;
+        return None;
     };
     // SAFETY: GPUI guarantees that this AppKit view lives for the window-handle borrow.
     unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }
         .and_then(|view| view.window())
-        .is_some_and(|window| window.isMiniaturized())
+        .map(|window| window.isMiniaturized())
 }
 
-/// Keep refreshes render-driven on platforms without a reliable GPUI minimize signal.
+/// Report unavailable native state so callers can observe whether a render follows a wake.
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub(crate) fn is_minimized(_window: &Window) -> bool {
-    false
+pub(crate) fn minimized_state(_window: &Window) -> Option<bool> {
+    None
 }
 
 /// Build shared native options without letting a minimum-size hint undo repaired geometry.

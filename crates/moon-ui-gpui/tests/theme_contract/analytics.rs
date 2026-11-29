@@ -1749,8 +1749,9 @@ fn report_refresh_requires_selected_body_and_uses_no_os_focus_gate() {
         active.contains("if !active")
             && active.contains("self.rendered_window = None")
             && report_render.contains("self.rendered_window = Some(window.window_handle())")
-            && background.contains("self.rendered_window.is_some_and")
-            && background.contains("is_minimized(window)")
+            && background.contains(".rendered_window")
+            && background.contains(".unwrap_or(ReportHost::Hidden)")
+            && background.contains("minimized_state(window)")
             && background.contains(".background_wait("),
         "a background wake must check that the last rendered host is still eligible"
     );
@@ -1766,7 +1767,7 @@ fn report_refresh_requires_selected_body_and_uses_no_os_focus_gate() {
         "a hidden Report constructor must defer its initial query to panel render"
     );
     assert!(
-        query_boundary.contains("if !crate::window::windowing::is_minimized(window)")
+        query_boundary.contains("crate::window::windowing::minimized_state(window) != Some(true)")
             && query_boundary.contains("self.generation_refresh.take_due()")
             && query_boundary.contains("self.schedule_requery(cx);")
             && !query_boundary.contains("window.is_window_active()"),

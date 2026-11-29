@@ -244,7 +244,7 @@ impl Render for ReportPanel {
         self.sync_display_zone_fields(window, cx);
         // Keep the restore refresh due until the host can show it. In-flight reads publish
         // before the follow-up so the restored window can draw the last completed snapshot.
-        if !crate::window::windowing::is_minimized(window) {
+        if crate::window::windowing::minimized_state(window) != Some(true) {
             if !self.query_inflight && self.generation_refresh.take_due() {
                 self.needs_query = true;
             }
