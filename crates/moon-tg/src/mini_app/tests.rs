@@ -766,6 +766,8 @@ fn unlisted_stored_trade_uses_recorder_then_terminal() {
         pct: None,
         buy_utc: Some(100),
         close_utc: 150,
+        buy_utc_ms: Some(100_000),
+        close_utc_ms: 150_000,
         buy_price: 10.0,
         sell_price: 12.0,
         quantity: 2.0,
@@ -816,6 +818,57 @@ fn unlisted_stored_trade_uses_recorder_then_terminal() {
     assert_eq!(held.ticks.as_ref().unwrap().len(), 1);
     assert!(recorded.volume.is_none());
     assert!(held.volume.is_none());
+}
+
+/// The closed-trade sheet draws its arrows at the trade's millisecond fills, not at the whole
+/// seconds the list shows.
+#[test]
+fn closed_trade_sheet_marks_use_millisecond_fills() {
+    use moon_core::fixture::unlisted;
+    use moon_core::market::tape_recorder;
+    let source = unlisted::source(200);
+    let trade = crate::report::MiniTrade {
+        new_rec_id: 901,
+        report_uid: None,
+        sell_reason: None,
+        core_uid: 200,
+        rec_id: 1,
+        coin: "XALPHA".into(),
+        core_name: unlisted::CORE_NAME.into(),
+        is_short: false,
+        profit_usdt: None,
+        pct: None,
+        buy_utc: Some(100),
+        close_utc: 149,
+        buy_utc_ms: Some(100_420),
+        close_utc_ms: 149_870,
+        buy_price: 10.0,
+        sell_price: 12.0,
+        quantity: 2.0,
+        bought_quantity: None,
+        entry_volume_rate: None,
+        strategy_id: None,
+        channel_name: String::new(),
+    };
+    let ticks = vec![moon_core::feed::Tick {
+        time_ms: 110_000.0,
+        price: 11.0,
+        qty: 2.0,
+        side: moon_core::feed::Side::Buy,
+    }];
+    let (dto, _) = super::charts::stored_trade(
+        &trade,
+        unlisted::CAPTION,
+        source.replay_tick_value(200, "XALPHA"),
+        Ok(tape_recorder::RecorderSpan {
+            ticks,
+            covered: vec![(100_000, 150_000)],
+            settled: true,
+        }),
+        || panic!("recorder hit must not query terminal tiles"),
+    )
+    .unwrap();
+    assert_eq!((dto.open_ms, dto.close_ms), (100_420, 149_870));
 }
 
 /// Recorder and replay paths must send quote turnover with the same contract multiplier.
@@ -1583,6 +1636,8 @@ fn closed_volume_uses_bought_quantity_and_safe_rate() {
         pct: Some(2.0),
         buy_utc: Some(100),
         close_utc: 150,
+        buy_utc_ms: Some(100_000),
+        close_utc_ms: 150_000,
         buy_price: 250.0,
         sell_price: 260.0,
         quantity: 9.0,
@@ -3027,6 +3082,8 @@ fn station_trades_without_display_id_get_their_own_replay_job() {
         pct: None,
         buy_utc: Some(100),
         close_utc: 150,
+        buy_utc_ms: Some(100_000),
+        close_utc_ms: 150_000,
         buy_price: 1.0,
         sell_price: 1.0,
         quantity: 1.0,
