@@ -498,6 +498,9 @@ pub fn query_mini_trades(
             "reportuid",
             "newrecid",
             "sellreason",
+            // The fills the Mini App charts mark; NULL from a source that predates them.
+            "buydatems",
+            "closedatems",
         ],
     )
 }
@@ -563,6 +566,8 @@ impl ReportFilter {
                 "reportuid",
                 "newrecid",
                 "sellreason",
+                "buydatems",
+                "closedatems",
             ]
             .map(str::to_owned),
         );

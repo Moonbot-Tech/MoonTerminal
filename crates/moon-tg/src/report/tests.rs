@@ -1838,6 +1838,61 @@ fn mini_app_trades_keep_safe_entry_inputs_separate_from_exit_quantity() {
     );
 }
 
+/// Mini App chart marks sit on the fill: `buydatems` / `closedatems` lifted through the report
+/// axis, the whole second only when a column is NULL or zero, and a same-second mixed pair is
+/// never inverted. Read on seconds alone, every mark lands up to 999 ms before its print.
+#[test]
+fn mini_app_trades_carry_millisecond_fills() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER, core_name TEXT, id INTEGER, newrecid INTEGER, coin TEXT, buydate INTEGER, closedate INTEGER, buydatems INTEGER, closedatems INTEGER, profitbtc REAL, spentbtc REAL, basecurrency INTEGER, emulator INTEGER);
+        CREATE TABLE core_time_offset (core_uid INTEGER, from_utc INTEGER, offset_secs INTEGER, observed_at INTEGER, source TEXT);
+        INSERT INTO core_time_offset VALUES (1,0,3600,0,'fixture');
+        INSERT INTO orders_rep VALUES
+        (1,'CORE_A',1,1,'XALPHA',10000,10060,10000420,10060870,1,100,1,0),
+        (1,'CORE_A',2,2,'XALPHA',20000,20030,0,NULL,1,100,1,0),
+        (1,'CORE_A',3,3,'XALPHA',30000,30000,30000500,0,1,100,1,0),
+        (1,'CORE_A',4,4,'XALPHA',0,40010,40000250,40010125,1,100,1,0);").unwrap();
+    let trades = super::read_mini_trades_on(
+        &conn,
+        chrono_tz::UTC,
+        super::TelegramReportAccess::Owner,
+        Default::default(),
+        10,
+        None,
+    )
+    .unwrap();
+    let mut fills: Vec<(i64, Option<i64>, i64)> = trades
+        .iter()
+        .map(|trade| (trade.rec_id, trade.buy_utc_ms, trade.close_utc_ms))
+        .collect();
+    fills.sort();
+    assert_eq!(
+        fills,
+        vec![
+            (1, Some(6_400_420), 6_460_870),
+            (2, Some(16_400_000), 16_430_000),
+            (3, Some(26_400_500), 26_400_500),
+            (4, Some(36_400_250), 36_410_125),
+        ]
+    );
+    let chart = super::read_mini_chart_trade_on(
+        &conn,
+        chrono_tz::UTC,
+        Default::default(),
+        1,
+        Ok(super::TradeKey {
+            rec_id: 1,
+            new_rec_id: 1,
+        }),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (chart.buy_utc_ms, chart.close_utc_ms),
+        (Some(6_400_420), 6_460_870)
+    );
+}
+
 /// A window ending now learns whether any closed row lies past its end, on the production query.
 #[test]
 fn a_window_ending_now_learns_whether_rows_lie_past_its_end() {

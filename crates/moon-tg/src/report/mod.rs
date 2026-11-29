@@ -1042,6 +1042,11 @@ pub(crate) struct MiniTrade {
     pub buy_utc: Option<i64>,
     /// Close time, UTC seconds.
     pub close_utc: i64,
+    /// Entry fill, UTC milliseconds: `buydatems` when the row has a positive one, else the
+    /// whole second; `None` when the entry time is unknown. Where a chart draws the entry mark.
+    pub buy_utc_ms: Option<i64>,
+    /// Close fill, UTC milliseconds, resolved like [`Self::buy_utc_ms`] from `closedatems`.
+    pub close_utc_ms: i64,
     pub buy_price: f64,
     pub sell_price: f64,
     pub quantity: f64,
@@ -1296,6 +1301,7 @@ fn mini_trade_rows(table: db::ReportTable, filter: &ReportFilter, limit: usize) 
         index("strategyid"),
     );
     let (rec_id, channel_name) = (index("id"), index("channelname"));
+    let (buy_ms, close_ms) = (index("buydatems"), index("closedatems"));
     let bought_quantity = index("boughtq");
     let entry_volume_rate = index(db::MINI_ENTRY_VOLUME_RATE_COLUMN);
     let (profit, pct) = (
@@ -1314,6 +1320,25 @@ fn mini_trade_rows(table: db::ReportTable, filter: &ReportFilter, limit: usize) 
         else {
             continue;
         };
+        let buy_local = cell(buy_date).and_then(value_i64).filter(|secs| *secs > 0);
+        let buy_utc = buy_local.map(|secs| filter.axis.to_utc(secs, core_uid));
+        let close_utc = filter.axis.to_utc(close_local, core_uid);
+        let close_stamp = db::ReportStamp::resolve(close_local, cell(close_ms).and_then(value_i64));
+        // A positive millisecond fill wins even beside a missing second, as `ReportStamp::resolve`.
+        let buy_stamp = match (buy_local, cell(buy_ms).and_then(value_i64)) {
+            (_, Some(ms)) if ms > 0 => Some(db::ReportStamp::Millis(ms)),
+            (secs, _) => secs.map(db::ReportStamp::Seconds),
+        };
+        let (buy_utc_ms, close_utc_ms) = match buy_stamp {
+            Some(buy_stamp) => {
+                let (buy, close) =
+                    filter
+                        .axis
+                        .stamp_pair_to_utc_ms(buy_stamp, close_stamp, core_uid);
+                (Some(buy), close)
+            }
+            None => (None, filter.axis.stamp_to_utc_ms(close_stamp, core_uid)),
+        };
         trades.push(MiniTrade {
             core_uid,
             rec_id: cell(rec_id).and_then(value_i64).unwrap_or_default(),
@@ -1329,11 +1354,10 @@ fn mini_trade_rows(table: db::ReportTable, filter: &ReportFilter, limit: usize) 
             is_short: cell(is_short).and_then(value_i64).is_some_and(|v| v != 0),
             profit_usdt: cell(profit).and_then(value_f64),
             pct: cell(pct).and_then(value_f64),
-            buy_utc: cell(buy_date)
-                .and_then(value_i64)
-                .filter(|secs| *secs > 0)
-                .map(|secs| filter.axis.to_utc(secs, core_uid)),
-            close_utc: filter.axis.to_utc(close_local, core_uid),
+            buy_utc,
+            close_utc,
+            buy_utc_ms,
+            close_utc_ms,
             buy_price: cell(buy_price).and_then(value_f64).unwrap_or_default(),
             sell_price: cell(sell_price).and_then(value_f64).unwrap_or_default(),
             quantity: cell(quantity).and_then(value_f64).unwrap_or_default(),
