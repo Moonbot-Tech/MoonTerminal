@@ -154,7 +154,9 @@ says it did not. Commands go only to connected cores, through the same calls as 
 a station, showing Control switches it to the full feed profile (orders, strategies, trading state;
 more traffic and CPU) from its next start.
 On a station-hosted bot, the owner also has a Status reply button and `/status`. Its status answer
-offers Update when a newer release contains the station binary, and a way to Settings. Status, Update and Settings are
+offers Update when a newer release contains the station binary, and a way to Settings. While the
+station's automatic update holds a newer release back until a terminal of that version or newer
+reports, the answer names that release. Status, Update and Settings are
 refused for viewers; a terminal-hosted bot cannot run either station action.
 
 Reports
