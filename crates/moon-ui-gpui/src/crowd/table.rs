@@ -123,14 +123,15 @@ pub(super) const A_ASIDE: f32 = 0.5;
 /// How brightly a clickable ticker lights under the cursor.
 pub(super) const HOVER_ALPHA: f32 = 0.08;
 
-/// The page every figure on this screen comes from, and the name it is shown under.
+/// The public statistics page behind the figures on this screen, and the name it is shown under.
 ///
 /// Written out rather than derived from `moon_core::crowd::STAT_ORIGIN`: that constant is where
 /// the terminal READS from and may one day carry a port or a path, while this is what a person
-/// clicks and reads. They agree today, and the day they stop agreeing the reader must be sent to
-/// the page, not to the endpoint.
-pub(super) const SOURCE_URL: &str = "https://stat.moonbot.pro";
-pub(super) const SOURCE_HOST: &str = "stat.moonbot.pro";
+/// clicks and reads. They stopped agreeing on 2026-11-29: the data now comes from
+/// `gta.moonbot.pro`, which serves no page a person could read, while the public statistics moved
+/// to `moonbot.pro/statistic` — so the reader is sent there, to the page, not to the endpoint.
+pub(super) const SOURCE_URL: &str = "https://moonbot.pro/statistic";
+pub(super) const SOURCE_LABEL: &str = "moonbot.pro/statistic";
 
 /// The mark a row wears while it is dropping off the board, and how far to the left of the row it
 /// hangs, in design units.

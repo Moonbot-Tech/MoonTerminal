@@ -9,8 +9,8 @@
 //! [`super::Trade`] values and whole board snapshots.
 //!
 //! Nothing identifying goes out and nothing identifying comes back. These are the public pages of
-//! `stat.moonbot.pro`, read exactly as a browser reads them, and the terminal sends no key, no
-//! account and no core name with either request.
+//! the statistics service ([`STAT_ORIGIN`]), read exactly as a browser reads them, and the
+//! terminal sends no key, no account and no core name with either request.
 
 mod rest;
 mod sockjs;
@@ -209,7 +209,12 @@ pub(super) fn waited(alive: &Weak<()>, span: Duration) -> bool {
 /// origin computes its own boards off its own datagram losses, so a reader that quietly changed
 /// host would show a different day's figures under the same heading and nothing on screen would
 /// say which it was looking at.
-pub const STAT_ORIGIN: &str = "https://stat.moonbot.pro";
+///
+/// `gta.moonbot.pro` since 2026-11-29, when the old `stat.moonbot.pro` stopped answering. It serves
+/// the same paths and the same fields, so only the origin moved. The public page that replaces the
+/// old site, `moonbot.pro/statistic`, is not an origin this module could use: it proxies the boards
+/// under `/api/statistic/proxy/…` and streams from another host, and neither answered on that day.
+pub const STAT_ORIGIN: &str = "https://gta.moonbot.pro";
 
 /// Where to read from.
 ///
