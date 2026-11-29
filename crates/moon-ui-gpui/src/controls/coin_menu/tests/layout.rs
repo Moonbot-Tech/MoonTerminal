@@ -79,6 +79,7 @@ fn report_rows() -> Vec<Option<Row>> {
                     ban: Some((7_200_000, false)),
                 }),
             ),
+            Slot::ResetSession => (t!("coin_menu.reset_session"), None),
             Slot::Sep => return None,
             _ => panic!("unexpected Report row {slot:?}"),
         };

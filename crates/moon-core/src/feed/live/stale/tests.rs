@@ -88,6 +88,18 @@ fn exchange_entry_cancel_is_a_live_action() {
     assert!(is_live_action(&CoreCmd::CancelAllExchangeBuys));
 }
 
+/// A coin's session reset pressed during an outage must not fire whenever the core comes back.
+///
+/// Mutation: classify `ResetMarketSession` as desired state. The reset would then land after the
+/// reconnect and wipe the session profit the coin earned in between — and re-admit to trading a
+/// coin the `SessionProfitMin`/`SessionProfitMax` filters had excluded since.
+#[test]
+fn market_session_reset_is_a_live_action() {
+    assert!(is_live_action(&CoreCmd::ResetMarketSession {
+        market: "BTCUSDT".into(),
+    }));
+}
+
 /// An observer change or cancellation waits out no outage; a refresh may.
 ///
 /// Mutation: classify every watchdog command as state. An Apply pressed during an outage then

@@ -1404,6 +1404,44 @@ impl SessionManager {
         self.send_core_cmd(core, CoreCmd::ResetProfit(kind), "reset profit")
     }
 
+    /// Reset one market's session on the core — MoonBot's "Reset session on market".
+    ///
+    /// Not [`Self::reset_profit`]: that one moves the account loss-stop window, while this zeroes
+    /// the per-market session profit the Screener's `Session` column shows and the strategy session
+    /// on that coin. The hourly screenshot counter is left alone. Nothing local is zeroed; the core's
+    /// own broadcast brings the new value.
+    ///
+    /// Refused, with nothing queued, for an empty market — MoonProto sends an empty name as "every
+    /// market", which a click on one coin must never become — and for a core that is not
+    /// connected, for the reason [`Self::cancel_all_orders`] gives: the queue outlives a disconnect.
+    ///
+    /// Args:
+    ///     core: Core that owns the market.
+    ///     market: The market as that core's catalog names it (`BTCUSDT`, `1000BONKUSDT`).
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued for the core — not that the core has reset anything.
+    pub fn reset_market_session(&self, core: CoreId, market: &str) -> Result<()> {
+        let market = market.trim();
+        if market.is_empty() {
+            return Err(anyhow!(
+                "core {core}: no market named, session reset not sent"
+            ));
+        }
+        if !self.core_run_state(core).online {
+            return Err(anyhow!(
+                "core {core} is not connected: session reset not sent"
+            ));
+        }
+        self.send_core_cmd(
+            core,
+            CoreCmd::ResetMarketSession {
+                market: market.to_string(),
+            },
+            "reset market session",
+        )
+    }
+
     /// Cancel every order for the core. This is a live exchange action.
     ///
     /// Refused for a core that is not connected, for the reason the run switches are gated

@@ -66,6 +66,8 @@ pub(super) enum Slot<Row, Log> {
     StrategyGoto(u64),
     StrategyReport(u64),
     Blacklist,
+    /// Reset the clicked market's session on its core, offered wherever the click names a market.
+    ResetSession,
     Sep,
 }
 
@@ -147,13 +149,20 @@ pub(super) fn plan<Row: Copy, Log: Copy>(facts: &MenuFacts<Row, Log>) -> Vec<Slo
         .strategy
         .map(|sid| vec![StrategyGoto(sid), StrategyReport(sid)])
         .unwrap_or_default();
-    let blacklist = if facts.blacklist {
-        vec![Blacklist]
-    } else {
-        Vec::new()
-    };
+    // The commands that change what the core does with this coin. The session reset comes LAST:
+    // the site's atlas numbers the rows by position, so every row that existed before it keeps
+    // its number.
+    let mut core_writes = Vec::new();
+    if facts.blacklist {
+        core_writes.push(Blacklist);
+    }
+    // One market on one core: a row without a market has nothing to name, and an empty name is
+    // "every market" on the wire.
+    if facts.has_market {
+        core_writes.push(ResetSession);
+    }
     let mut slots = Vec::new();
-    for group in [own, screener, coin, strategy, blacklist] {
+    for group in [own, screener, coin, strategy, core_writes] {
         if !group.is_empty() {
             if !slots.is_empty() {
                 slots.push(Sep);

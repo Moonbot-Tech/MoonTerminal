@@ -397,3 +397,68 @@ fn exchange_entry_cancel_refuses_offline_and_unproved_cores() {
         "a refused request must not reach the queue: {kinds:?}"
     );
 }
+
+/// A coin's session reset queues exactly one command naming that market, trimmed.
+///
+/// Mutations it catches: route it to `ResetProfit` (the loss-stop window would move instead of the
+/// coin's session), drop the market or send it untrimmed (the core matches markets by exact name,
+/// so a padded one resets nothing), or queue it twice.
+#[test]
+fn market_session_reset_queues_one_command_for_that_market() {
+    let mut session = fixture(false, "");
+    set_exchange_cancel_state(&mut session, true, false);
+    session.reset_market_session(CORE, " BTCUSDT ").unwrap();
+    let (_, queued, _) = session
+        ._attempts
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the retry loop's second attempt drains the queue");
+    let resets: Vec<_> = queued
+        .iter()
+        .filter_map(|q| match &q.cmd {
+            crate::feed::CoreCmd::ResetMarketSession { market } => Some(market.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(resets, ["BTCUSDT"]);
+    assert!(
+        !queued
+            .iter()
+            .any(|q| matches!(q.cmd, crate::feed::CoreCmd::ResetProfit(_))),
+        "a coin's session reset must not reset the account profit counter"
+    );
+}
+
+/// An empty market or an offline core gets nothing queued.
+///
+/// Mutation: drop either refusal in `reset_market_session`. MoonProto sends an empty name as
+/// "every market", so one click would reset every coin's session; an offline core would take the
+/// reset whenever it reconnects. A sentinel queued afterwards proves the queue was read.
+#[test]
+fn market_session_reset_refuses_an_empty_market_and_an_offline_core() {
+    let mut session = fixture(false, "");
+    set_exchange_cancel_state(&mut session, true, false);
+    assert!(session.reset_market_session(CORE, "").is_err());
+    assert!(session.reset_market_session(CORE, "   ").is_err());
+    set_exchange_cancel_state(&mut session, false, false);
+    assert!(session.reset_market_session(CORE, "BTCUSDT").is_err());
+    session
+        .cancel_market_buys(CORE, "SENTINELUSDT".to_string())
+        .unwrap();
+    let (_, queued, _) = session
+        ._attempts
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the retry loop's second attempt drains the queue");
+    let kinds: Vec<_> = queued.iter().map(|q| &q.cmd).collect();
+    assert!(
+        kinds
+            .iter()
+            .any(|cmd| matches!(cmd, crate::feed::CoreCmd::CancelMarketBuys { .. })),
+        "the sentinel must have been drained: {kinds:?}"
+    );
+    assert!(
+        !kinds
+            .iter()
+            .any(|cmd| matches!(cmd, crate::feed::CoreCmd::ResetMarketSession { .. })),
+        "a refused reset must not reach the queue: {kinds:?}"
+    );
+}

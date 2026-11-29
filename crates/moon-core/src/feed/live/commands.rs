@@ -1387,6 +1387,25 @@ pub(super) fn drain_commands(
                     );
                 }
             }
+            Ok(CoreCmd::ResetMarketSession { market }) => {
+                // An empty name is "all markets" on the wire; one coin's reset must never widen.
+                if market.trim().is_empty() {
+                    log::warn!(
+                        "core {} reset_sessions dropped: no market named",
+                        crate::feed::core_label(server.id)
+                    );
+                } else if let Err(error) = client.settings().reset_sessions(Some(&market), false) {
+                    log::warn!(
+                        "core {} reset_sessions({market}) failed: {error}",
+                        crate::feed::core_label(server.id)
+                    );
+                } else {
+                    log::info!(
+                        "core {} reset_sessions({market}) sent",
+                        crate::feed::core_label(server.id)
+                    );
+                }
+            }
             Ok(CoreCmd::CancelAllOrders) => {
                 // This performs a REAL exchange action. Ignore the ticket; the result arrives in
                 // an order snapshot.
