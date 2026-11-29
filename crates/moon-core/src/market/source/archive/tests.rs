@@ -265,6 +265,46 @@ fn a_refused_send_and_a_silent_core_both_end_the_wait() {
     );
 }
 
+/// A core that never answers (older than Moonbot 7.73 N5) costs one wait per market and client,
+/// not one per row: the next reader returns at once, and a late answer still settles it.
+#[test]
+fn a_wait_that_ran_out_is_not_sat_out_again() {
+    let gate = ArchiveGate::default();
+    claim(&gate, 1, "BTCUSDT", accepted(1));
+    let first = Instant::now();
+    assert_eq!(
+        gate.wait_for_answer(
+            1,
+            "BTCUSDT",
+            1,
+            first + Duration::from_millis(50),
+            || true,
+            || {}
+        ),
+        ArchiveWait::TimedOut
+    );
+
+    let second = Instant::now();
+    assert_eq!(
+        gate.wait_for_answer(
+            1,
+            "BTCUSDT",
+            1,
+            second + Duration::from_secs(10),
+            || true,
+            || {}
+        ),
+        ArchiveWait::TimedOut
+    );
+    assert!(second.elapsed() < Duration::from_secs(1));
+
+    gate.answered(1, "BTCUSDT", 1);
+    assert_eq!(
+        gate.state.lock().unwrap().markets[&1]["BTCUSDT"].outcome,
+        Outcome::Answered
+    );
+}
+
 #[test]
 fn an_unsent_request_is_retried_until_it_goes_out() {
     let gate = ArchiveGate::default();
