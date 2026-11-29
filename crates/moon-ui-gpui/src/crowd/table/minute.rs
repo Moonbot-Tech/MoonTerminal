@@ -18,7 +18,7 @@ use moon_ui::{MoonTone, rgba_from};
 use rust_i18n::t;
 
 use super::{
-    A_CAPTION, A_HEADING, COUNT_CHARS, CoinClick, HOVER_ALPHA, Look, MINUTE_SEATS, SOURCE_HOST,
+    A_CAPTION, A_HEADING, COUNT_CHARS, CoinClick, HOVER_ALPHA, Look, MINUTE_SEATS, SOURCE_LABEL,
     SOURCE_URL, coin_cell, dollars, figure, leaving_rows, motion, placed, rows_box, state_of, text,
 };
 
@@ -49,10 +49,10 @@ pub fn minute(
         .child(minute_table(rows, moved, on_coin, look))
 }
 
-/// The minute's heading: what this table is, and where every figure on the screen comes from.
+/// The minute's heading: what this table is, and whose statistics every figure on the screen is.
 ///
 /// The service is NAMED rather than described, and it is a link: whoever reads these numbers is
-/// entitled to know whose numbers they are and to go and look at the page they come from. What the
+/// entitled to know whose numbers they are and to go and look at its public page. What the
 /// wire is doing is said by the colour instead of by a second line of words — lit while it is
 /// delivering, dim while it is opening or down — which is the same fact in the space of nothing.
 ///
@@ -85,7 +85,7 @@ pub(super) fn caption(wire: Wire, look: &Look) -> Div {
                 app.stop_propagation();
                 app.open_url(SOURCE_URL);
             })
-            .child(text(SOURCE_HOST.to_string(), look.caption, colour)),
+            .child(text(SOURCE_LABEL.to_string(), look.caption, colour)),
     );
     row
 }
