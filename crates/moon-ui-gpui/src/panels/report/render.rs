@@ -188,12 +188,20 @@ impl Panel for ReportPanel {
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group("Report", &self.group)
     }
+    /// Revoke background eligibility when another tab or zoomed panel takes over.
+    fn set_active(&mut self, active: bool, _window: &mut Window, _cx: &mut Context<Self>) {
+        if !active {
+            self.rendered_window = None;
+        }
+    }
+    /// Bind the dock and require a body render before a newly attached panel can read in the background.
     fn on_added_to(
         &mut self,
         dock_area: WeakEntity<DockArea>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
+        self.rendered_window = None;
         self.dock = Some(dock_area);
     }
     fn toolbar_buttons(
@@ -232,15 +240,16 @@ impl Render for ReportPanel {
         crate::diag::bump(&crate::diag::REPORT_RENDER);
         let _render_us = crate::diag::scope(&crate::diag::REPORT_RENDER_US);
         crate::hotkeys::restore_root_focus(&self.focus, window, cx);
+        self.rendered_window = Some(window.window_handle());
         self.sync_display_zone_fields(window, cx);
-        // MoonUI renders only the selected tab or a visible tile, so reaching this method is the
-        // visibility boundary. Hidden Report tabs retain their due edge, while a visible Report in
-        // an unfocused OS window still catches up without waiting for a click. A read in flight
-        // keeps the edge due, so it publishes first and its completion render starts the follow-up.
-        if !self.query_inflight && self.generation_refresh.take_due() {
-            self.needs_query = true;
+        // Keep the restore refresh due until the host can show it. In-flight reads publish
+        // before the follow-up so the restored window can draw the last completed snapshot.
+        if !crate::window::windowing::is_minimized(window) {
+            if !self.query_inflight && self.generation_refresh.take_due() {
+                self.needs_query = true;
+            }
+            self.schedule_requery(cx);
         }
-        self.schedule_requery(cx);
         self.flush_strategy_select_sync(window, cx);
         let p = MoonPalette::active(cx);
         let border = rgb(p.border);

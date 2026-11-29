@@ -1,4 +1,6 @@
-//! Regression tests for Report strategy-catalog refresh scope.
+//! Regression tests for Report generation refreshes and strategy-catalog scope.
+
+use std::time::Duration;
 
 use moon_core::db::{self, ReportFilter, ReportStrategyKey, SideFilter};
 use rusqlite::Connection;
@@ -44,7 +46,7 @@ fn query_start_cancels_pending_work_and_its_stale_timer() {
         GenerationRefreshPlan::NotifyAfter { timer_token, .. } => timer_token,
         plan => panic!("expected a delayed notification, got {plan:?}"),
     };
-    gate.query_started();
+    gate.query_started(false);
     assert!(!gate.timer_fired(timer_token));
     assert!(!gate.take_due());
 }
@@ -60,7 +62,7 @@ fn stale_timer_cannot_release_a_new_generation_early() {
         GenerationRefreshPlan::NotifyAfter { timer_token, .. } => timer_token,
         plan => panic!("expected the first delayed notification, got {plan:?}"),
     };
-    gate.query_started();
+    gate.query_started(false);
     let new_timer_token = match gate.observe(std::time::Duration::from_secs(1)) {
         GenerationRefreshPlan::NotifyAfter { timer_token, .. } => timer_token,
         plan => panic!("expected the replacement delayed notification, got {plan:?}"),
@@ -83,6 +85,56 @@ fn elapsed_generation_is_due_without_another_timer() {
         gate.observe(GENERATION_QUERY_INTERVAL),
         GenerationRefreshPlan::NotifyNow
     );
+    assert!(gate.take_due());
+}
+
+/// Using the visible interval or consuming the generation at the first timer wake would
+/// either start a minimized read early or lose the last generation in a burst.
+#[test]
+fn minimized_generation_waits_until_thirty_seconds_and_leaves_restore_due() {
+    let mut gate = GenerationRefreshGate::default();
+    assert_eq!(
+        gate.observe(Duration::from_secs(5)),
+        GenerationRefreshPlan::NotifyNow
+    );
+    let wait = gate.background_wait(Duration::from_secs(5), true, false);
+    assert_eq!(wait, Some(Duration::from_secs(25)));
+    let GenerationRefreshPlan::NotifyAfter { timer_token, .. } = gate.arm_timer(wait.unwrap())
+    else {
+        panic!("expected a trailing minimized wake");
+    };
+    assert_eq!(
+        gate.background_wait(Duration::from_secs(29), true, false),
+        Some(Duration::from_secs(1))
+    );
+    assert_eq!(
+        gate.arm_timer(Duration::from_secs(1)),
+        GenerationRefreshPlan::Idle
+    );
+    assert!(gate.timer_fired(timer_token));
+    assert_eq!(
+        gate.background_wait(Duration::from_secs(30), true, false),
+        Some(Duration::ZERO)
+    );
+    gate.query_started(true);
+
+    assert_eq!(
+        gate.background_wait(Duration::from_secs(30), true, false),
+        None
+    );
+    assert!(gate.take_due());
+    assert!(!gate.take_due());
+}
+
+/// Losing selected-tab eligibility while the timer sleeps must leave the generation for render.
+#[test]
+fn minimized_wake_cannot_start_a_hidden_tab_or_overlap_an_inflight_query() {
+    let mut gate = GenerationRefreshGate::default();
+    let elapsed = Duration::from_secs(30);
+    gate.observe(elapsed);
+
+    assert_eq!(gate.background_wait(elapsed, false, false), None);
+    assert_eq!(gate.background_wait(elapsed, true, true), None);
     assert!(gate.take_due());
 }
 

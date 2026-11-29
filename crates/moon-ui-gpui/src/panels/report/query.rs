@@ -15,14 +15,17 @@ pub(super) const MAX_REPORT_ROWS: usize = 500;
 /// Minimum spacing between automatic Report queries driven by writer generations.
 const GENERATION_QUERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Wake action selected after observing one committed report generation.
+/// Minimum spacing before a minimized Report may start another automatic query.
+const MINIMIZED_QUERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Action selected by the generation refresh gate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum GenerationRefreshPlan {
     /// Existing pending or due work already owns the required wake.
     Idle,
     /// The throttle has elapsed and a rendered Report panel may start the query.
     NotifyNow,
-    /// One versioned timer must release the due edge after the remaining throttle interval.
+    /// One versioned timer must wake after the remaining throttle interval.
     NotifyAfter {
         /// Remaining time before automatic work may become due.
         wait: std::time::Duration,
@@ -38,6 +41,8 @@ pub(super) struct GenerationRefreshGate {
     pending: bool,
     /// Whether the throttle elapsed and a rendered Report panel may consume the refresh.
     due: bool,
+    /// Whether a background read should be followed by a fresh read on restore.
+    refresh_on_render: bool,
     /// Whether one timer already owns the remaining throttle wait.
     timer_armed: bool,
     /// Identity of the current timer; query starts invalidate every older wake.
@@ -61,56 +66,71 @@ impl GenerationRefreshGate {
             self.due = true;
             return GenerationRefreshPlan::NotifyNow;
         }
+        self.arm_timer(GENERATION_QUERY_INTERVAL - since_query_start)
+    }
+
+    /// Return the remaining delay for eligible background work, or zero if it can start now.
+    fn background_wait(
+        &self,
+        since_query_start: std::time::Duration,
+        selected_and_minimized: bool,
+        query_inflight: bool,
+    ) -> Option<std::time::Duration> {
+        (self.due && selected_and_minimized && !query_inflight)
+            .then(|| MINIMIZED_QUERY_INTERVAL.saturating_sub(since_query_start))
+    }
+
+    /// Keep at most one wake outstanding across both throttle intervals.
+    fn arm_timer(&mut self, wait: std::time::Duration) -> GenerationRefreshPlan {
         if self.timer_armed {
             return GenerationRefreshPlan::Idle;
         }
         self.timer_armed = true;
         self.timer_token = self.timer_token.wrapping_add(1);
         GenerationRefreshPlan::NotifyAfter {
-            wait: GENERATION_QUERY_INTERVAL - since_query_start,
+            wait,
             timer_token: self.timer_token,
         }
     }
 
-    /// Release the matching timer slot and make still-pending work available to a panel render.
+    /// Release the matching timer slot and make pending work available to render.
     ///
     /// Args:
     ///     timer_token: Identity captured when this timer was armed.
     ///
     /// Returns:
-    ///     `true` when the current timer published a new due edge that should notify the panel.
+    ///     `true` when the current timer fired and pending work should be reconsidered.
     fn timer_fired(&mut self, timer_token: u64) -> bool {
         if !self.timer_armed || timer_token != self.timer_token {
             return false;
         }
         self.timer_armed = false;
-        if !self.pending || self.due {
-            return false;
-        }
-        self.due = true;
-        true
+        self.due = self.pending;
+        self.pending
     }
 
-    /// Consume one due automatic refresh from a rendered Report panel.
+    /// Consume one due generation or the catch-up owed after a minimized-window read.
     ///
     /// Returns:
     ///     `true` exactly once for each due generation burst.
     pub(super) fn take_due(&mut self) -> bool {
-        if !self.due {
+        if !self.due && !self.refresh_on_render {
             return false;
         }
         self.pending = false;
         self.due = false;
+        self.refresh_on_render = false;
         true
     }
 
-    /// Mark every generation visible at a new query start as covered.
+    /// Mark the current generations covered and retain a restore refresh for a background read.
     ///
     /// Returns:
     ///     Nothing; pending work and any older timer ownership are invalidated in place.
-    fn query_started(&mut self) {
+    fn query_started(&mut self, background: bool) {
         self.pending = false;
         self.due = false;
+        self.refresh_on_render = background;
         self.timer_armed = false;
         self.timer_token = self.timer_token.wrapping_add(1);
     }
@@ -373,11 +393,7 @@ impl ReportPanel {
         cx.notify();
     }
 
-    /// Make a writer-generation refresh due at most once every five seconds.
-    ///
-    /// A trailing timer publishes only a bounded due edge. The selected-panel render owns the
-    /// heavy query start, so a Report tab hidden behind another tab cannot consume resources.
-    /// User filter edits bypass this throttle through [`Self::request_requery`].
+    /// Record a generation for the usual render wake and a possible minimized-window read.
     pub(super) fn requery_on_generation(&mut self, cx: &mut Context<Self>) {
         let since = self
             .last_query_start
@@ -387,35 +403,87 @@ impl ReportPanel {
             GenerationRefreshPlan::Idle => {}
             GenerationRefreshPlan::NotifyNow => cx.notify(),
             GenerationRefreshPlan::NotifyAfter { wait, timer_token } => {
-                cx.spawn(async move |this, cx| {
-                    let executor = cx.update(|cx| cx.background_executor().clone());
-                    executor.timer(wait).await;
-                    cx.update(|cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            if this.generation_refresh.timer_fired(timer_token) {
-                                cx.notify();
-                            }
-                        });
-                    });
-                })
-                .detach();
+                self.arm_generation_timer(wait, timer_token, cx);
             }
+        }
+        self.refresh_minimized(cx);
+    }
+
+    /// Recheck the host at the wake so a tab switch or restore can cancel background work.
+    fn refresh_minimized(&mut self, cx: &mut Context<Self>) {
+        if !self.generation_refresh.due {
+            return;
+        }
+        let minimized = self.rendered_window.is_some_and(|host| {
+            host.update(cx, |_, window, _| {
+                crate::window::windowing::is_minimized(window)
+            })
+            .unwrap_or(false)
+        });
+        let since = self
+            .last_query_start
+            .map(|t| t.elapsed())
+            .unwrap_or(MINIMIZED_QUERY_INTERVAL);
+        let Some(wait) =
+            self.generation_refresh
+                .background_wait(since, minimized, self.query_inflight)
+        else {
+            return;
+        };
+        if wait.is_zero() {
+            self.needs_query = true;
+            self.start_query(true, cx);
+        } else if let GenerationRefreshPlan::NotifyAfter { wait, timer_token } =
+            self.generation_refresh.arm_timer(wait)
+        {
+            self.arm_generation_timer(wait, timer_token, cx);
         }
     }
 
-    /// Start one pending Report query, whether manual or released by a panel render.
+    /// Wake on the foreground executor even when the OS stops delivering window frames.
+    fn arm_generation_timer(
+        &self,
+        wait: std::time::Duration,
+        timer_token: u64,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let executor = cx.update(|cx| cx.background_executor().clone());
+            executor.timer(wait).await;
+            cx.update(|cx| {
+                let _ = this.update(cx, |this, cx| {
+                    let was_due = this.generation_refresh.due;
+                    if this.generation_refresh.timer_fired(timer_token) {
+                        if !was_due {
+                            cx.notify();
+                        }
+                        this.refresh_minimized(cx);
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Start a pending Report query released by a panel render or an explicit request.
+    pub(super) fn schedule_requery(&mut self, cx: &mut Context<Self>) {
+        self.start_query(false, cx);
+    }
+
+    /// Start one read and remember whether the first restored render owes a follow-up.
     ///
     /// Args:
+    ///     background: Whether a minimized window released this read.
     ///     cx: Panel context used to spawn and publish the background read.
     ///
     /// Returns:
     ///     Nothing; an in-flight read absorbs the request through `needs_query`.
-    pub(super) fn schedule_requery(&mut self, cx: &mut Context<Self>) {
+    fn start_query(&mut self, background: bool, cx: &mut Context<Self>) {
         if !self.needs_query || self.query_inflight {
             return;
         }
         self.needs_query = false;
-        self.generation_refresh.query_started();
+        self.generation_refresh.query_started(background);
         self.query_inflight = true;
         self.query_seq = self.query_seq.wrapping_add(1);
         self.last_query_start = Some(std::time::Instant::now());
@@ -469,6 +537,7 @@ impl ReportPanel {
                         this.query_inflight = false;
                         this.needs_query = true;
                         cx.notify();
+                        this.refresh_minimized(cx);
                         return;
                     }
                     this.query_inflight = false;
@@ -476,6 +545,7 @@ impl ReportPanel {
                         // A manual scope change must not publish the old query under new controls.
                         // Preserve the stale snapshot and let the next panel render catch up.
                         cx.notify();
+                        this.refresh_minimized(cx);
                         return;
                     }
 
@@ -535,6 +605,7 @@ impl ReportPanel {
                         }
                     }
                     cx.notify();
+                    this.refresh_minimized(cx);
                 });
             });
         })

@@ -1715,17 +1715,18 @@ fn undated_catch_up_gate_runs_before_the_error_is_published() {
     );
 }
 
-/// Automatic Report refresh must start only from a rendered panel, without requiring OS focus.
-/// Generation callbacks, timers, constructors, and in-flight completions may publish only a wake
-/// edge. Wrapping the render-boundary calls in `window.is_window_active()` leaves a visible Report
-/// in an unfocused window blank or stale until the user clicks it.
+/// Visible Report refresh must remain render-driven without requiring OS focus.
+/// The minimized path must recheck the host from the last selected body render before reading.
 #[test]
-fn report_refresh_stays_render_bounded_without_os_focus() {
+fn report_refresh_requires_selected_body_and_uses_no_os_focus_gate() {
     let query = read_src("panels/report/query.rs");
     let render = read_src("panels/report/render.rs");
     let state = read_src("panels/report/state.rs");
     let generation = braced_body(&query, "pub(super) fn requery_on_generation(");
-    let schedule = braced_body(&query, "pub(super) fn schedule_requery(");
+    let timer = braced_body(&query, "fn arm_generation_timer(");
+    let background = braced_body(&query, "fn refresh_minimized(");
+    let start = braced_body(&query, "fn start_query(");
+    let active = braced_body(&render, "fn set_active(");
     let report_render = code_only(braced_body(&render, "fn render(&mut self, window:"));
     let query_boundary = chain_between(
         &report_render,
@@ -1737,27 +1738,39 @@ fn report_refresh_stays_render_bounded_without_os_focus() {
 
     assert!(
         generation.contains("self.generation_refresh.observe(since)")
-            && generation.contains("this.generation_refresh.timer_fired(timer_token)")
+            && generation.contains("self.refresh_minimized(cx)")
+            && timer.contains("this.generation_refresh.timer_fired(timer_token)")
+            && timer.contains("this.refresh_minimized(cx)")
             && !generation.contains("request_requery(cx)")
             && !generation.contains("schedule_requery(cx)"),
-        "generation and timer paths may publish only a bounded wake edge"
+        "generation and timer paths must route through the same bounded refresh gate"
     );
     assert!(
-        !query.contains("this.schedule_requery(cx);")
-            && schedule.contains("self.generation_refresh.query_started();")
-            && schedule.contains("if this.needs_query {")
-            && schedule.contains("cx.notify();\n                        return;"),
-        "in-flight completion must preserve pending catch-up without restarting hidden work"
+        active.contains("if !active")
+            && active.contains("self.rendered_window = None")
+            && report_render.contains("self.rendered_window = Some(window.window_handle())")
+            && background.contains("self.rendered_window.is_some_and")
+            && background.contains("is_minimized(window)")
+            && background.contains(".background_wait("),
+        "a background wake must check that the last rendered host is still eligible"
     );
     assert!(
-        !constructor.contains("schedule_requery(cx)"),
+        !start.contains("this.start_query(")
+            && start.contains("self.generation_refresh.query_started(background);")
+            && start.contains("if this.needs_query {"),
+        "all reads must use the shared query and in-flight publication gate"
+    );
+    assert!(
+        !constructor.contains("schedule_requery(cx)")
+            && constructor.contains("rendered_window: None"),
         "a hidden Report constructor must defer its initial query to panel render"
     );
     assert!(
-        query_boundary.contains("self.generation_refresh.take_due()")
+        query_boundary.contains("if !crate::window::windowing::is_minimized(window)")
+            && query_boundary.contains("self.generation_refresh.take_due()")
             && query_boundary.contains("self.schedule_requery(cx);")
             && !query_boundary.contains("window.is_window_active()"),
-        "a rendered Report must consume due work and start pending queries without OS focus"
+        "a restored Report must consume due work even without OS focus"
     );
 }
 

@@ -119,6 +119,45 @@ pub(crate) fn window_hwnd(_window: &Window) -> Option<isize> {
     None
 }
 
+/// Check for native minimization even when the window is no longer receiving frame callbacks.
+#[cfg(target_os = "windows")]
+pub(crate) fn is_minimized(window: &Window) -> bool {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsIconic};
+
+    window_hwnd(window).is_some_and(|hwnd| {
+        // SAFETY: The Window borrow keeps this native HWND alive for the call.
+        unsafe { IsIconic(HWND(hwnd as *mut _)) }.as_bool()
+    })
+}
+
+/// Check whether AppKit miniaturized the live window.
+#[cfg(target_os = "macos")]
+pub(crate) fn is_minimized(window: &Window) -> bool {
+    use objc2::{MainThreadMarker, rc::Retained};
+    use objc2_app_kit::NSView;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let (Some(_main_thread), Ok(handle)) = (
+        MainThreadMarker::new(),
+        HasWindowHandle::window_handle(window),
+    ) else {
+        return false;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return false;
+    };
+    // SAFETY: GPUI guarantees that this AppKit view lives for the window-handle borrow.
+    unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }
+        .and_then(|view| view.window())
+        .is_some_and(|window| window.isMiniaturized())
+}
+
+/// Keep refreshes render-driven on platforms without a reliable GPUI minimize signal.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub(crate) fn is_minimized(_window: &Window) -> bool {
+    false
+}
+
 /// Build shared native options without letting a minimum-size hint undo repaired geometry.
 ///
 /// The restore rectangle is already fitted by restored-window callers. Cap each supplied minimum
