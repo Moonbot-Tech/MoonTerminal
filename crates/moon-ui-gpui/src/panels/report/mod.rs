@@ -1003,8 +1003,10 @@ pub struct ReportPanel {
     /// The writer advances its generation after writes; without coalescing, a large database could
     /// be rescanned at the same high event frequency.
     last_query_start: Option<std::time::Instant>,
-    /// Durable generation refresh state; only a rendered Report panel consumes its due edge.
+    /// Durable state for writer-generation refreshes and restore catch-up.
     generation_refresh: query::GenerationRefreshGate,
+    /// Host of the last selected body render, cleared when the dock hides the panel.
+    rendered_window: Option<gpui::AnyWindowHandle>,
     /// Time when periodic selector metadata was last published.
     last_metadata_at: Option<std::time::Instant>,
     /// Canonical non-strategy filter scope of the last successfully published strategy catalog.

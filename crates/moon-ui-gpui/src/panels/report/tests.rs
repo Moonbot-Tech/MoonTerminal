@@ -1608,7 +1608,7 @@ fn report_query_keeps_the_membership_total_sentinel_flag() {
 #[test]
 fn the_totals_row_takes_the_full_summary_from_the_panel() {
     let query = code_only(include_str!("query.rs"));
-    let schedule = braced_body(&query, "pub(super) fn schedule_requery(");
+    let schedule = braced_body(&query, "fn start_query(");
     assert!(
         schedule.contains("self.omits_average_order(") && schedule.contains("run_report_query("),
         "the query must capture the panel's full-summary decision with the filter"
