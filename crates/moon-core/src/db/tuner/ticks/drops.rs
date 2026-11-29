@@ -149,33 +149,35 @@ impl DropsParams {
             values.iter().map(|(_, p)| p).sum::<f64>() / values.len() as f64
         };
         let prices = samples(ticks, t_ms - i64::from(self.max_time_s) * 1_000, t_ms);
-        let mut high: f64 = 0.0;
-        let width_ms = if self.price_ma_s < 2 {
-            0
-        } else {
-            i64::from(self.price_ma_s) * 1_000
-        };
-        if self.price_ma_s < 2 {
-            // No zone smoothing: the highest raw two-second exchange-price sample.
-            high = prices.iter().map(|(_, p)| *p).reduce(f64::max)?;
-        } else {
-            for end in
-                ((t_ms - i64::from(self.max_time_s) * 1_000 + width_ms)..=t_ms).step_by(1_000)
-            {
-                let (sum, count) = prices
-                    .iter()
-                    .filter(|(t, _)| *t > end - width_ms && *t <= end)
-                    .fold((0.0, 0u32), |(sum, n), (_, p)| (sum + p, n + 1));
-                if count > 0 {
-                    high = high.max(sum / f64::from(count));
-                }
-            }
-        }
+        let high = self.highest_zone(&prices, t_ms)?;
         (high > 0.0).then_some(DropReading {
             high_zone_avg: high,
             last_price: last,
             drop_pct: (high / last - 1.0) * 100.0,
         })
+    }
+
+    /// Highest zone average over the samples, sliding the `price_ma_s` zone by one second.
+    ///
+    /// `None` only when there is no zone smoothing and no sample; a smoothed read with no zone
+    /// holding a sample answers `Some(0.0)`, which the caller's `high > 0.0` check refuses.
+    fn highest_zone(&self, prices: &[(i64, f64)], t_ms: i64) -> Option<f64> {
+        if self.price_ma_s < 2 {
+            // No zone smoothing: the highest raw two-second exchange-price sample.
+            return prices.iter().map(|(_, p)| *p).reduce(f64::max);
+        }
+        let width_ms = i64::from(self.price_ma_s) * 1_000;
+        let mut high: f64 = 0.0;
+        for end in ((t_ms - i64::from(self.max_time_s) * 1_000 + width_ms)..=t_ms).step_by(1_000) {
+            let (sum, count) = prices
+                .iter()
+                .filter(|(t, _)| *t > end - width_ms && *t <= end)
+                .fold((0.0, 0u32), |(sum, n), (_, p)| (sum + p, n + 1));
+            if count > 0 {
+                high = high.max(sum / f64::from(count));
+            }
+        }
+        Some(high)
     }
 
     /// First second crossing the threshold; missing warm-up seconds are never guessed.

@@ -119,39 +119,20 @@ impl DropsParams {
             };
             prices.retain(|(t, _)| *t > anchor - count * SAMPLE_MS);
         }
-        let mut high: f64 = 0.0;
-        let width_ms = if self.price_ma_s < 2 {
-            0
-        } else {
-            i64::from(self.price_ma_s) * 1_000
-        };
-        if variant.rolling_high {
+        let high = if variant.rolling_high {
             let k = ((f64::from(self.price_ma_s) / 2.0).round() as usize)
                 .max(1)
                 .min(prices.len());
             if k == 0 {
                 return None;
             }
-            high = prices
+            prices
                 .windows(k)
                 .map(|zone| zone.iter().map(|(_, p)| p).sum::<f64>() / k as f64)
-                .reduce(f64::max)?;
-        } else if self.price_ma_s < 2 {
-            // No zone smoothing: the highest raw two-second exchange-price sample.
-            high = prices.iter().map(|(_, p)| *p).reduce(f64::max)?;
+                .reduce(f64::max)?
         } else {
-            for end in
-                ((t_ms - i64::from(self.max_time_s) * 1_000 + width_ms)..=t_ms).step_by(1_000)
-            {
-                let (sum, count) = prices
-                    .iter()
-                    .filter(|(t, _)| *t > end - width_ms && *t <= end)
-                    .fold((0.0, 0u32), |(sum, n), (_, p)| (sum + p, n + 1));
-                if count > 0 {
-                    high = high.max(sum / f64::from(count));
-                }
-            }
-        }
+            self.highest_zone(&prices, t_ms)?
+        };
         (high > 0.0).then_some(DropReading {
             high_zone_avg: high,
             last_price: last,
