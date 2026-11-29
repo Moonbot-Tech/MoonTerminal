@@ -217,7 +217,7 @@ impl CoreExpertView {
                 let n = attention
                     .iter()
                     .filter(|&&field| {
-                        ExpertTab::for_area(moon_core::feed::CORE_FIELDS[field].area) == Some(*tab)
+                        ExpertTab::for_field(&moon_core::feed::CORE_FIELDS[field]) == Some(*tab)
                     })
                     .count();
                 let item = MoonTabItem::new(tab.title()).selected(*tab == selected);

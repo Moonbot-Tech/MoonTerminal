@@ -1,6 +1,6 @@
 // Explicit imports, never `use super::*`: the parent glob-imports gpui, whose own `test` shadows
 // the built-in attribute and makes `#[test]` expand recursively (CONTRIBUTING.md).
-use super::{ExpertTab, TabSource};
+use super::{DRAWN_ELSEWHERE, ExpertTab, TabSource};
 
 use moon_core::feed::{CORE_FIELDS, CoreConfigArea};
 
@@ -104,7 +104,7 @@ fn default_page_is_editable_today() {
 fn every_table_field_has_a_page_and_it_is_projected() {
     for field in CORE_FIELDS {
         let tab =
-            ExpertTab::for_area(field.area).unwrap_or_else(|| panic!("{} has no page", field.key));
+            ExpertTab::for_field(field).unwrap_or_else(|| panic!("{} has no page", field.key));
         assert_eq!(tab.source(), TabSource::Projected, "{}", field.key);
     }
     for area in [
@@ -113,5 +113,23 @@ fn every_table_field_has_a_page_and_it_is_projected() {
         CoreConfigArea::FavMarkets,
     ] {
         assert_eq!(ExpertTab::for_area(area), None);
+    }
+}
+
+/// Every override names a field the table still has, on a page other than its area's: a renamed
+/// field would otherwise drop out of the override silently and send its badge back to the old page.
+#[test]
+fn every_drawn_elsewhere_key_is_a_table_field_off_its_area_page() {
+    for &(key, tab) in DRAWN_ELSEWHERE {
+        let field = CORE_FIELDS
+            .iter()
+            .find(|f| f.key == key)
+            .unwrap_or_else(|| panic!("{key} is not in CORE_FIELDS"));
+        assert_eq!(ExpertTab::for_field(field), Some(tab), "{key}");
+        assert_ne!(
+            ExpertTab::for_area(field.area),
+            Some(tab),
+            "{key} needs no override"
+        );
     }
 }

@@ -6,6 +6,11 @@
 //! lists, so OK sends what the page shows. The compact popup draws the same fields in its
 //! own compact order; this page follows Moonbot's layout instead, row for row.
 //!
+//! One row edits another area: the cancel-entries-on-exit switch under auto-update, which Moonbot
+//! 7.73 N5 moved here from its General page. The terminal projects it with the General page's
+//! expert rows (`OrderRulesSettings::cancel_buys_on_exit`); the tab strip counts it here through
+//! `ExpertTab::for_field`.
+//!
 //! The two "Сейчас:" counters are the core's REPORT totals (`moon_core::feed::ProfitState`), not
 //! balances, which is why they can disagree with the header P&L. Their Reset buttons act
 //! IMMEDIATELY, outside the OK/Cancel contract: a reset is an action on the core, and staging it
@@ -15,7 +20,7 @@ use gpui::*;
 use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
-use moon_core::feed::{CoreConfig, ResetProfitKind};
+use moon_core::feed::{CoreConfig, OrderRulesSettings, ResetProfitKind};
 use moon_core::session::CoreId;
 
 use crate::Backend;
@@ -24,7 +29,7 @@ use crate::shell::editors::EditorStore;
 use crate::shell::{ERRORS_LEVEL_BOUNDS, PING_LEVEL_BOUNDS, fmt_hhmm, parse_hhmm, parse_num};
 
 use super::super::CoreExpertView;
-use super::super::widgets::{caption, flag, hint, num, rows, slider, sound_cell};
+use super::super::widgets::{caption, flag, flag_described, hint, num, rows, slider, sound_cell};
 use super::ProfitCounter;
 
 /// See [`super::field_specs`].
@@ -293,6 +298,50 @@ fn profit_line(
         )
 }
 
+/// The "cancel entry orders on exit" row, live only where the core sent the field.
+///
+/// Disabled, with the reason as its description, while the snapshot holds `None` — a core older
+/// than Moonbot 7.73 N2. The setter writes only over a value already there, and the change set's
+/// overlay keeps each core's own presence of the field (`CoreChangeSet::overlay`), so neither
+/// this row nor a bulk click across a selection that mixes old and new cores can invent the field
+/// for a core that never sent it. With an older core drawn, the row stays disabled for the whole
+/// selection: the newer cores in it are edited by drawing one of them.
+///
+/// Args:
+///     r: The staged expert-only rows the flag is projected with.
+///     view: Window entity the checkbox stages through.
+///
+/// Returns:
+///     The checkbox with its description.
+fn cancel_buys_on_exit_row(
+    r: &OrderRulesSettings,
+    view: &Entity<CoreExpertView>,
+) -> impl IntoElement {
+    let known = r.cancel_buys_on_exit.is_some();
+    let description = if known {
+        t!("core_expert.as_cancel_buys_on_exit_hint")
+    } else {
+        t!("core_expert.as_cancel_buys_on_exit_absent")
+    };
+    flag_described(
+        "exp-as-exit-cancel",
+        t!("core_expert.as_cancel_buys_on_exit").to_string(),
+        Some(description.to_string()),
+        r.cancel_buys_on_exit.unwrap_or(false),
+        known,
+        view,
+        set_cancel_buys_on_exit,
+    )
+}
+
+/// Stage the exit-cancel flag, only over a value the core sent — see
+/// [`cancel_buys_on_exit_row`].
+fn set_cancel_buys_on_exit(draft: &mut CoreConfig, on: bool) {
+    if let Some(slot) = draft.order_rules.cancel_buys_on_exit.as_mut() {
+        *slot = on;
+    }
+}
+
 /// Build the page.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn body(
@@ -364,7 +413,8 @@ pub(super) fn body(
             true,
             view,
             |d, on| d.auto_start.auto_update = on,
-        ));
+        ))
+        .child(cancel_buys_on_exit_row(&draft.order_rules, view));
 
     let work_time = rows(cx)
         .gap(gap)

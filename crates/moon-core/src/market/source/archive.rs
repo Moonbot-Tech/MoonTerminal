@@ -39,7 +39,9 @@
 //! therefore waits for the core's answer ([`ArchiveGate::request_and_wait`]), bounded by
 //! [`ARCHIVE_WAIT`]. Only the FIRST answer per market and client is ever waited for: once it is
 //! [`Outcome::Answered`] the ring holds the archive plus the live tail since, and every later row
-//! of that market copies at once. The answer reaches the gate through the core's feed
+//! of that market copies at once. The same holds once one wait ran out ([`Outcome::Overdue`]): a
+//! core older than Moonbot 7.73 N5 never answers MoonProto's archive request at all, and without
+//! that mark every later row of such a market would sit out the whole wait again. The answer reaches the gate through the core's feed
 //! (`FeedMsg::ChartArchiveAnswered`), from any core — not through the chart's dirty flags, which
 //! only an elected provider with an open chart raises.
 //!
@@ -95,6 +97,9 @@ enum Outcome {
     /// The core answered an accepted request — merged it into the retained rings, or failed it.
     /// Final for this client like [`Self::Accepted`]; the difference is that nobody waits on it.
     Answered,
+    /// Accepted, and a reader already waited the full [`ARCHIVE_WAIT`] for it in vain. Nobody
+    /// waits on it again under this client; a late answer still moves it to [`Self::Answered`].
+    Overdue,
     /// The client refused to send it. Bounded and spaced; a refusal cannot exist without the time
     /// it happened, which is why this carries both.
     Refused { count: u32, at: Instant },
@@ -115,7 +120,8 @@ pub(crate) enum ArchiveWait {
     Answered,
     /// The client refused to send; nothing is coming under this client for now.
     Refused,
-    /// The deadline passed first. MoonProto keeps the request and may still merge it later.
+    /// The deadline passed first, now or on an earlier wait for the same market under this
+    /// client. MoonProto keeps the request and may still merge it later.
     TimedOut,
     /// The client was replaced while waiting — a reconnect. Its rings are not the ones to copy.
     Superseded,
@@ -181,7 +187,7 @@ fn decide(state: Option<&ArchiveRequest>, epoch: u64, now: Instant) -> Decision 
         return Decision::SendNewClient;
     }
     match state.outcome {
-        Outcome::Accepted | Outcome::Answered => Decision::SkipAccepted,
+        Outcome::Accepted | Outcome::Answered | Outcome::Overdue => Decision::SkipAccepted,
         Outcome::Refused { count, .. } if count >= ARCHIVE_MAX_REFUSALS => Decision::SkipRefusalCap,
         Outcome::Refused { at, .. } if now.duration_since(at) < ARCHIVE_SEND_RETRY => {
             Decision::SkipRefusalWindow
@@ -215,7 +221,7 @@ impl ArchiveGate {
             .last_send
             .map_or(now, |last| last + ARCHIVE_SEND_SPACING);
         match request.map(|request| request.outcome) {
-            Some(Outcome::Accepted | Outcome::Answered) => None,
+            Some(Outcome::Accepted | Outcome::Answered | Outcome::Overdue) => None,
             Some(Outcome::Refused { count, .. }) if count >= ARCHIVE_MAX_REFUSALS => None,
             Some(Outcome::Refused { at, .. }) => {
                 Some((at + ARCHIVE_SEND_RETRY).max(spacing).max(now))
@@ -291,7 +297,7 @@ impl ArchiveGate {
             let carried = match markets.get(market) {
                 Some(previous) if previous.epoch == epoch => match previous.outcome {
                     Outcome::Refused { count, .. } => count,
-                    Outcome::Accepted | Outcome::Answered => 0,
+                    Outcome::Accepted | Outcome::Answered | Outcome::Overdue => 0,
                 },
                 _ => 0,
             };
@@ -336,7 +342,10 @@ impl ArchiveGate {
                 .get_mut(&provider)
                 .and_then(|markets| markets.get_mut(market))
             {
-                Some(request) if request.epoch == epoch && request.outcome == Outcome::Accepted => {
+                Some(request)
+                    if request.epoch == epoch
+                        && matches!(request.outcome, Outcome::Accepted | Outcome::Overdue) =>
+                {
                     request.outcome = Outcome::Answered;
                     true
                 }
@@ -352,9 +361,9 @@ impl ArchiveGate {
     ///
     /// For a reader that COPIES the ring rather than rendering it live — the tuner's tape stage:
     /// a chart re-reads its window on the archive flag, a copy taken before the answer is final.
-    /// Returns at once when the market was answered earlier under this client, or when the client
-    /// refuses to send; spacing only delays the send, so a throttled request is retried until the
-    /// deadline. `is_current` says whether `client` is still the one installed under `epoch`: a
+    /// Returns at once when the market was answered earlier under this client, when an earlier
+    /// wait for it already ran out ([`Outcome::Overdue`]), or when the client refuses to send;
+    /// spacing only delays the send, so a throttled request is retried until the deadline. `is_current` says whether `client` is still the one installed under `epoch`: a
     /// reconnect replaces it without telling the gate, and a send through the dead client would
     /// overwrite whatever the new one has already asked.
     pub(super) fn request_and_wait(
@@ -403,13 +412,27 @@ impl ArchiveGate {
             if !seen {
                 send();
             }
-            let state = self.state.lock().expect("archive gate poisoned");
+            let mut state = self.state.lock().expect("archive gate poisoned");
             let now = Instant::now();
             match outcome(&state) {
                 Some(Outcome::Answered) => return ArchiveWait::Answered,
                 Some(Outcome::Refused { .. }) => return ArchiveWait::Refused,
+                Some(Outcome::Overdue) => return ArchiveWait::TimedOut,
                 None if seen => return ArchiveWait::Superseded,
-                _ if now >= deadline => return ArchiveWait::TimedOut,
+                found if now >= deadline => {
+                    // Only a request this client took can be overdue: an unsent one (spacing)
+                    // is still asked by the next reader.
+                    if found == Some(Outcome::Accepted) {
+                        if let Some(request) = state
+                            .markets
+                            .get_mut(&provider)
+                            .and_then(|markets| markets.get_mut(market))
+                        {
+                            request.outcome = Outcome::Overdue;
+                        }
+                    }
+                    return ArchiveWait::TimedOut;
+                }
                 // Sent and not answered yet, or not sent yet. Either way wait for a change, but
                 // only one slice at a time: a reconnect replaces the client without a word to the
                 // gate, and the loop must notice it well before the deadline.

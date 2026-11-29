@@ -83,9 +83,11 @@ pub struct OrderRulesSettings {
     /// MoonProto client does not act on it. Added in Moonbot 7.73 N2; off by default.
     ///
     /// Here rather than with AutoStart although the wire files it under `auto_start_2`: Moonbot
-    /// draws it on its "Основные" page, and [`crate::feed::AutoStartSettings`]'s writer sets
-    /// `auto_start_2` field by field and never this one — the precedent
-    /// [`crate::feed::SpecialSettings::show_old_listing`] set — so the two cannot collide.
+    /// drew it on its "Основные" page until 7.73 N5 moved it to "Автостарт" under auto-update, and
+    /// [`crate::feed::AutoStartSettings`]'s writer sets `auto_start_2` field by field and never
+    /// this one — the precedent [`crate::feed::SpecialSettings::show_old_listing`] set — so the two
+    /// cannot collide. Where a page DRAWS it is the expert window's business, not the area's: that
+    /// window follows N5 and puts it on its AutoStart page.
     ///
     /// `Option` end to end, because the wire keeps one: `None` is a full snapshot from a core that
     /// does not send the field (older than 7.73 N2). The writer then leaves the wire value as the
