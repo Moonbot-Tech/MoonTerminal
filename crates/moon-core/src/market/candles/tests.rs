@@ -285,6 +285,42 @@ fn push_trades_takes_over_a_base_bucket_instead_of_adding_to_it() {
     assert_eq!(s.candles()[5].close, 44.0);
 }
 
+/// The base bucket the series ends on is taken over even when the window holds a full
+/// trade-built bucket earlier on.
+///
+/// Same thin market as above, but the window's trades reach two buckets: bucket 1 (the partial
+/// first one, which the base keeps) and bucket 2, which the trades build. Buckets 3..5 stay base,
+/// so the series still ends on a base candle whose volume (100) the source reported in full. By
+/// the contract of the test above, the first live trade in bucket 5 (qty 3) takes that bucket
+/// over: volume 3, not 100 + 3 = 103.
+#[test]
+fn push_trades_takes_over_a_trailing_base_bucket_after_a_trade_built_one() {
+    let base: Vec<ChartCandle> = (0..6)
+        .map(|i| candle(i as f64 * TF5 as f64, 10.0, 11.0, 9.0, 10.5, 100.0))
+        .collect();
+    let trades = [
+        tick(1.0 * TF5 as f64 + M, 20.0, 1.0),
+        tick(2.0 * TF5 as f64 + M, 21.0, 1.0),
+    ];
+    let mut s = CandleSeries::default();
+    s.rebuild(TF5, &base, TF5, &trades);
+    assert_eq!(s.trade_built_opens(), &[2 * TF5]);
+    assert_eq!(
+        s.candles()[5].volume,
+        100.0,
+        "the last bucket is still the base candle"
+    );
+
+    assert!(s.push_trades(&[tick(5.0 * TF5 as f64 + M, 42.0, 3.0)]));
+    let last = s.candles()[5];
+    assert_eq!(
+        last.volume, 3.0,
+        "the base bucket is taken over by the trade, not added to the source's complete volume"
+    );
+    assert_eq!(last.close, 42.0);
+    assert_eq!(s.candles().len(), 6, "taking over must not add a bucket");
+}
+
 /// Taking over a base bucket must not erase the prices that already traded in it.
 ///
 /// A daily chart whose trade ring holds only the last hours: the one local bucket (today) is
