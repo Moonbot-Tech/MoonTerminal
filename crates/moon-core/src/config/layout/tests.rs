@@ -552,6 +552,55 @@ fn auto_workspace_rail_width_defaults_decodes_and_clamps() {
     }
 }
 
+/// Protects the folded Auto rail headings as an optional, lenient, round-tripping preference.
+///
+/// Plausible breakage: dropping `#[serde(default)]` makes every layout written before the fold
+/// existed fail to parse (every saved window position lost); replacing the lenient decoder with a
+/// plain set makes one hand-edited wrong shape do the same; dropping `skip_serializing_if` writes
+/// an empty key into every file; a lossy encoding loses a folded heading across a restart.
+#[test]
+fn auto_workspace_rail_folded_defaults_decodes_and_round_trips() {
+    // The neighbouring keys of a real pre-fold layout, verbatim in shape: the rail's own
+    // preferences and width were already there, the fold key was not.
+    let legacy: WindowLayout = toml::from_str(
+        "analytics_period = \"p-cur-month\"\nauto_workspace_rail_width = 340.0\n\
+         workspace_rail_group_by_server = true\nworkspace_rail_group_by_exchange = true\n\
+         workspace_rail_exchange_controls = true\n\n[core_server_names]\n\
+         \"192.0.2.14\" = \"Tokyo\"\n",
+    )
+    .expect("a layout written before the fold existed must still load");
+    assert!(legacy.auto_workspace_rail_folded.is_empty());
+    assert_eq!(legacy.workspace_rail_group_by_server, Some(true));
+    assert_eq!(legacy.core_server_names.len(), 1);
+
+    for written in ["\"server/192.0.2.14\"", "7", "[1, 2]", "{ a = 1 }"] {
+        let doc =
+            format!("analytics_period = \"p-cur-month\"\nauto_workspace_rail_folded = {written}\n");
+        let decoded: WindowLayout = toml::from_str(&doc)
+            .unwrap_or_else(|error| panic!("{written} must not reject the layout: {error}"));
+        assert_eq!(decoded.analytics_period.as_deref(), Some("p-cur-month"));
+        assert!(decoded.auto_workspace_rail_folded.is_empty(), "{written}");
+    }
+
+    let mut layout = WindowLayout::default();
+    let empty = toml::to_string(&layout).expect("default layout serializes");
+    assert!(!empty.contains("auto_workspace_rail_folded"));
+    layout
+        .auto_workspace_rail_folded
+        .insert("server/192.0.2.14/exchange/4-0".to_string());
+    layout
+        .auto_workspace_rail_folded
+        .insert("exchange/unknown".to_string());
+    let written = toml::to_string(&layout).expect("folded layout serializes");
+    let read: WindowLayout = toml::from_str(&written).expect("folded layout reads back");
+    assert_eq!(
+        read.auto_workspace_rail_folded
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["exchange/unknown", "server/192.0.2.14/exchange/4-0"]
+    );
+}
+
 /// `config/layout/bounds.rs:clamp_strategies_tree_text_step` and
 /// `layout/serde_compat.rs:de_strategies_tree_text_step` must salvage one malformed text-step
 /// field, round it, and keep it within the stepper range; removing the custom decoder, clamp, or

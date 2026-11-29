@@ -63,3 +63,9 @@ workspace.settings.group_by_server: "Por servidor"
 workspace.settings.group_by_exchange: "Por corretora"
 # The server heading for cores that neither their feed nor their key places on an IP address.
 workspace.server_unknown: "Servidor desconhecido"
+# A group heading folds its cores away on a click. Its tooltip says what the click does, how many
+# cores a fold hides, and the two marks a folded heading keeps.
+workspace.fold.collapse_tip: "Clique para recolher"
+workspace.fold.expand_tip: "Recolhido, núcleos dentro: %{n}. Clique para expandir"
+workspace.fold.problem_tip: "Há um núcleo dentro indisponível ou com problema"
+workspace.fold.selected_tip: "O núcleo selecionado está dentro"

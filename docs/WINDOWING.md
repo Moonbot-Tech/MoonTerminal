@@ -78,6 +78,15 @@ configured/ready/problem across the application. Its `340 px` initial width is s
 follow actual width. Full and Compact keep truncating exchange/core labels. Icon uses the exchange
 logo when known, a short text fallback when unknown, and a reduced connector/gap budget that leaves
 core-label space at the minimum width. Tooltips retain the complete semantic label and status.
+
+A click on a group heading (server or exchange) folds the cores under it; a folded server also
+hides its exchange headings. Full and Compact draw a caret, Icon folds on the heading alone. A folded
+heading keeps two marks: the enlarged status dot when a hidden core is counted in `problem`, and
+the selected-row tint when the selected core is hidden under it. The fold never changes the
+selection, and the heading's run buttons stop their own clicks. Folded headings are stored as
+`auto_workspace_rail_folded` in `layout.toml` — keyed `server/<address>`, `exchange/<code>-<dex>`
+or both nested, never by position or caption — and broadcast like the width to every Auto window;
+an absent key means everything is expanded.
 Ready is an enlarged green dot without duplicate text; errors and unavailable states keep visible
 text in Full and diagnostic tooltips in Compact/Icon. A narrow window locally yields space to the
 dock without overwriting the global preference, which returns when the window expands.

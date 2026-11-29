@@ -63,3 +63,9 @@ workspace.settings.group_by_server: "Theo máy chủ"
 workspace.settings.group_by_exchange: "Theo sàn"
 # The server heading for cores that neither their feed nor their key places on an IP address.
 workspace.server_unknown: "Máy chủ không xác định"
+# A group heading folds its cores away on a click. Its tooltip says what the click does, how many
+# cores a fold hides, and the two marks a folded heading keeps.
+workspace.fold.collapse_tip: "Nhấn để thu gọn"
+workspace.fold.expand_tip: "Đã thu gọn, số core bên trong: %{n}. Nhấn để mở rộng"
+workspace.fold.problem_tip: "Có core bên trong không khả dụng hoặc gặp sự cố"
+workspace.fold.selected_tip: "Core đang chọn nằm bên trong"

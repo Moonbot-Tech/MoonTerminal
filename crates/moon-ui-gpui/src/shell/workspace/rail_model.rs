@@ -7,6 +7,7 @@ use moon_core::config::{AppConfig, ServerConfig, WorkspaceMembership};
 use moon_core::feed::{ConnFault, CoreStartupStatus};
 use moon_core::session::CoreStore;
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 /// The inputs that affect rail membership, grouping, and the flattened headings.
@@ -21,6 +22,8 @@ pub(in crate::shell) struct RailInputs<'a> {
     pub(in crate::shell) availability: &'a dyn Fn(&ServerConfig) -> WorkspaceCoreAvailability,
     pub(in crate::shell) locale: &'a str,
     pub(in crate::shell) logos_ready: bool,
+    /// Headings folded in every Auto window (`WindowLayout::auto_workspace_rail_folded`).
+    pub(in crate::shell) folded: &'a BTreeSet<String>,
 }
 
 /// Live and configured facts used by one rail item and its group headings.
@@ -92,6 +95,7 @@ struct RailCache {
     server_names: HashMap<String, String>,
     locale: String,
     logos_ready: bool,
+    folded: BTreeSet<String>,
     model: Rc<RailModel>,
 }
 
@@ -120,6 +124,7 @@ impl RailMemo {
             && cache.grouping == inputs.grouping
             && cache.locale == inputs.locale
             && cache.logos_ready == inputs.logos_ready
+            && &cache.folded == inputs.folded
             && (!inputs.grouping.by_server || &cache.server_names == inputs.server_names)
             && cache.fleet.matches(inputs.config, inputs.store)
             && cache.live.len() == live.len()
@@ -151,6 +156,7 @@ impl RailMemo {
             },
             locale: inputs.locale.to_owned(),
             logos_ready: inputs.logos_ready,
+            folded: inputs.folded.clone(),
             model: model.clone(),
         });
         model
@@ -203,10 +209,13 @@ pub(in crate::shell) enum RailItem {
         /// The one glyph Icon density draws: the ordinal for a default name, a custom name's first
         /// letter, `?` for the unknown block.
         short: SharedString,
-        /// Position of this heading among the drawn headings — the run cell's stable identity.
+        /// Position of this heading among the headings the roster has, counted as if nothing were
+        /// folded — the run cell's stable identity.
         section: usize,
         /// Every core drawn under this machine, which its run cell commands.
         cores: Rc<[CoreId]>,
+        /// Whether the block is folded, and what the fold hides.
+        fold: HeadingFold,
     },
     /// Venue heading and its logo, both resolved before the virtual row closure.
     Exchange {
@@ -214,12 +223,15 @@ pub(in crate::shell) enum RailItem {
         id: SharedString,
         venue: Option<CoreVenue>,
         logo: Option<Arc<RenderImage>>,
-        /// Position of this heading among the drawn headings — the run cell's stable identity.
+        /// Position of this heading among the headings the roster has, counted as if nothing were
+        /// folded — the run cell's stable identity.
         section: usize,
         /// Every core drawn under this heading, which its run cell commands.
         cores: Rc<[CoreId]>,
         /// Drawn one level in, under a server heading.
         nested: bool,
+        /// Whether the section is folded, and what the fold hides.
+        fold: HeadingFold,
     },
     /// Configured core row and whether its branch stem ends at this leaf.
     Core {
@@ -231,6 +243,103 @@ pub(in crate::shell) enum RailItem {
         /// Drawn one level in, under an exchange heading that is itself under a server heading.
         nested: bool,
     },
+}
+
+/// Fold state of one group heading, resolved when the rail is flattened so the per-row item
+/// builder only clones it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::shell) struct HeadingFold {
+    /// Persisted identity in `WindowLayout::auto_workspace_rail_folded` — see [`server_fold_key`]
+    /// and [`exchange_fold_key`].
+    pub(in crate::shell) key: SharedString,
+    /// Whether the rows under the heading are hidden.
+    pub(in crate::shell) folded: bool,
+    /// While folded: the worst status the summary's problem count includes among the hidden cores
+    /// (`Problem` over `Unavailable`), so the fold never hides the list's only alarm.
+    pub(in crate::shell) problem: Option<WorkspaceCoreStatus>,
+    /// While folded: whether the selected core is one of the hidden rows, whose highlight would
+    /// otherwise vanish from the list.
+    pub(in crate::shell) selected: bool,
+}
+
+impl HeadingFold {
+    /// Resolve one heading's fold from the shared folded set and the rows it would hide.
+    ///
+    /// Args:
+    ///     key: The heading's persisted identity.
+    ///     folded: Every folded identity.
+    ///     rows: Every core row under the heading, nested sections included.
+    ///
+    /// Returns:
+    ///     The fold, its two marks filled only while it is folded.
+    fn resolve<'r>(
+        key: String,
+        folded: &BTreeSet<String>,
+        rows: impl Iterator<Item = &'r WorkspaceRosterRow>,
+    ) -> Self {
+        let is_folded = folded.contains(&key);
+        let mut fold = Self {
+            key: SharedString::from(key),
+            folded: is_folded,
+            problem: None,
+            selected: false,
+        };
+        if is_folded {
+            for row in rows {
+                fold.selected |= row.selected;
+                fold.problem = match (fold.problem, row.status) {
+                    (_, WorkspaceCoreStatus::Problem) => Some(WorkspaceCoreStatus::Problem),
+                    (None, WorkspaceCoreStatus::Unavailable) => {
+                        Some(WorkspaceCoreStatus::Unavailable)
+                    }
+                    (worst, _) => worst,
+                };
+            }
+        }
+        fold
+    }
+}
+
+/// Persisted fold identity of a machine heading.
+///
+/// The address, never the `Server N` ordinal the element ids use: the ordinal follows how many
+/// machines have reported so far and would move a fold onto a different machine, while the address
+/// is what `core_server_names` already keys this machine by. Element ids stay address-free because
+/// they surface in the published UI atlas; this key lives only in the local `layout.toml`.
+///
+/// Args:
+///     server: The machine the block stands for.
+///
+/// Returns:
+///     `server/<address>` or `server/unknown`.
+pub(super) fn server_fold_key(server: RosterServer) -> String {
+    match server {
+        RosterServer::Address(address) => format!("server/{address}"),
+        RosterServer::Unknown => "server/unknown".to_string(),
+    }
+}
+
+/// Persisted fold identity of an exchange heading.
+///
+/// Keyed on the venue identity (code and DEX discriminator), never the caption or the heading's
+/// position, so a renamed caption or a reordered roster cannot move the fold. Nested under its
+/// machine's key, so the same exchange folded on one machine stays open on another.
+///
+/// Args:
+///     server: The machine block holding the section, `None` with server grouping off.
+///     venue: The section's venue, `None` for the "exchange not identified" section.
+///
+/// Returns:
+///     `exchange/<code>-<dex>` or `exchange/unknown`, prefixed by the server key when nested.
+pub(super) fn exchange_fold_key(server: Option<RosterServer>, venue: Option<&CoreVenue>) -> String {
+    let venue = match venue {
+        Some(venue) => format!("exchange/{}-{}", venue.id.code, venue.id.dex),
+        None => "exchange/unknown".to_string(),
+    };
+    match server {
+        Some(server) => format!("{}/{venue}", server_fold_key(server)),
+        None => venue,
+    }
 }
 
 /// The machine a core runs on, as the rail's server grouping keys it.
@@ -272,28 +381,37 @@ pub(super) fn core_machine(
 ///     server_id: Resolves a machine's identity fragment for element ids (`"unknown"` or an
 ///         ordinal), never its address.
 ///     logo: Resolves an exchange heading's logo, `None` while logos are still loading.
+///     folded: Persisted identities of the folded headings, shared by every Auto window.
 ///
 /// Returns:
 ///     Nothing; one `Server` item leads each server block when server grouping is on, one
 ///     `Exchange` item leads each exchange section when exchange grouping is on, and every heading
-///     takes the next run-cell position in drawing order.
+///     takes the next run-cell position in drawing order. A folded heading stays and the rows under
+///     it are left out — a folded server drops its exchange headings too; run-cell positions are
+///     counted as if nothing were folded, so a fold never hands one heading's press state to
+///     another.
 pub(super) fn append_roster_items(
     items: &mut Vec<RailItem>,
     servers: Vec<WorkspaceRosterServer>,
     server_label: impl Fn(RosterServer) -> (SharedString, SharedString),
     server_id: impl Fn(RosterServer) -> String,
     logo: impl Fn(Option<&CoreVenue>) -> Option<Arc<RenderImage>>,
+    folded: &BTreeSet<String>,
 ) {
     let mut section = 0;
     for block in servers {
         let block_id = block.server.map(&server_id);
         if let Some(server) = block.server {
-            let cores: Rc<[CoreId]> = block
-                .sections
-                .iter()
-                .flat_map(|section| section.rows.iter().map(|row| row.core))
-                .collect();
+            let rows = || {
+                block
+                    .sections
+                    .iter()
+                    .flat_map(|section| section.rows.iter())
+            };
+            let cores: Rc<[CoreId]> = rows().map(|row| row.core).collect();
+            let fold = HeadingFold::resolve(server_fold_key(server), folded, rows());
             let (label, short) = server_label(server);
+            let block_folded = fold.folded;
             items.push(RailItem::Server {
                 id: SharedString::from(format!(
                     "workspace-server-{}",
@@ -303,8 +421,18 @@ pub(super) fn append_roster_items(
                 short,
                 section,
                 cores,
+                fold,
             });
             section += 1;
+            if block_folded {
+                // Keep numbering the headings this fold hides, so the ones after it keep theirs.
+                section += block
+                    .sections
+                    .iter()
+                    .filter(|section| matches!(section.heading, RosterSectionHeading::Exchange(_)))
+                    .count();
+                continue;
+            }
         }
         for roster_section in block.sections {
             let nested_core = match roster_section.heading {
@@ -322,6 +450,12 @@ pub(super) fn append_roster_items(
                     };
                     let cores: Rc<[CoreId]> =
                         roster_section.rows.iter().map(|row| row.core).collect();
+                    let fold = HeadingFold::resolve(
+                        exchange_fold_key(block.server, venue.as_ref()),
+                        folded,
+                        roster_section.rows.iter(),
+                    );
+                    let section_folded = fold.folded;
                     items.push(RailItem::Exchange {
                         id: SharedString::from(id),
                         logo: logo(venue.as_ref()),
@@ -329,8 +463,12 @@ pub(super) fn append_roster_items(
                         section,
                         cores,
                         nested: block.server.is_some(),
+                        fold,
                     });
                     section += 1;
+                    if section_folded {
+                        continue;
+                    }
                     block.server.is_some()
                 }
             };

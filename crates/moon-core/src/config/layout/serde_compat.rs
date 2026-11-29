@@ -514,6 +514,26 @@ where
     Ok(width.map(clamp_auto_workspace_rail_width))
 }
 
+/// Decode the folded Auto rail headings without rejecting the complete layout document.
+///
+/// Args:
+///     d: Serde deserializer positioned at the present folded-headings value.
+///
+/// Returns:
+///     The stored heading keys; any shape other than a list of strings yields an empty set, which
+///     is the shipped default of every heading expanded.
+///
+/// Errors:
+///     Propagates only deserializer failures that cannot be consumed as ignored input.
+pub(super) fn de_auto_workspace_rail_folded<'de, D>(
+    d: D,
+) -> Result<std::collections::BTreeSet<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(de_lenient::<D, std::collections::BTreeSet<String>>(d)?.unwrap_or_default())
+}
+
 /// Decode the hand-editable Strategies tree text step without rejecting the complete layout
 /// document.
 ///
