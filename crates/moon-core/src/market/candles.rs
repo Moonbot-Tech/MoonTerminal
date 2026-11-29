@@ -1381,10 +1381,18 @@ impl CandleSeries {
         std::mem::swap(&mut self.candles, &mut merged);
         self.merge_scratch = merged;
         // Buckets from here on are ours to accumulate into; earlier ones keep a base candle whose
-        // volume is already complete. See `push_trades`.
-        self.live_from = local
-            .get(usize::from(skip_partial_first))
-            .map_or(f64::INFINITY, |c| c.t_open_ms);
+        // volume is already complete. See `push_trades`. It is the start of the TRAILING run of
+        // trade-built buckets, not the first trade-built one: the per-bucket overlay can leave base
+        // buckets after that one, and the series can end on one of them.
+        let mut trade_i = self.trade_opens.len();
+        self.live_from = f64::INFINITY;
+        for c in self.candles.iter().rev() {
+            if trade_i == 0 || self.trade_opens[trade_i - 1] != c.t_open_ms as i64 {
+                break;
+            }
+            trade_i -= 1;
+            self.live_from = c.t_open_ms;
+        }
 
         local.clear();
         self.scratch = local;
