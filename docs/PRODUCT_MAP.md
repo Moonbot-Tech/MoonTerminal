@@ -213,7 +213,8 @@ core's card shows a banner with Retry.
 selector with exchange rows and saved core groups — with more than one core selected, one row
 per market per exchange, its Core cell naming how many of the selected cores it covers, each
 one's leverage and PnL on hover, orders, position and PnL summed and leverage shown as a range
-when the cores differ —, a Coin column that names one coin the same way
+when the cores differ; "One row per core" in the column menu lists every core's line instead, and
+is remembered —, a Coin column that names one coin the same way
 on every exchange and is searched by the Market box, Exchange and Type columns, and a Listed
 column — `Both`, `Spot`, `Fut` or `?` in the cell, Moonbot's `Both`, `Spot Only`,
 `Futures Only` in its filter — saying whether the coin trades on both
