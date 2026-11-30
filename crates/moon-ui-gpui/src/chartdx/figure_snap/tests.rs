@@ -1,6 +1,6 @@
 //! Upload-retention and candle-visibility regression checks for the drawing magnet.
 
-use super::{FigureSnapData, candle_nodes};
+use super::{DX11_CANDLE_WINDOW, FigureSnapData, candle_nodes};
 use crate::chartdx::types::{CandleGpu, CandleStyleGpu};
 
 /// A coarse candle whose plotted centre differs from the selected timeframe's centre.
@@ -62,10 +62,11 @@ fn candle_replacement_and_clear_retire_previous_series() {
     assert!(data.candles.is_empty());
 }
 
-/// DX11 must not snap to old candles dropped by its fixed-size upload buffer.
+/// DX11 must not snap to old candles dropped past its candle layer's window ceiling.
 #[test]
 fn retained_candles_match_platform_upload_tail() {
-    let rows = (0..4100)
+    let total = DX11_CANDLE_WINDOW + 4;
+    let rows = (0..total)
         .map(|index| CandleGpu {
             t_open_rel: index as f32,
             ..candle()
@@ -74,13 +75,16 @@ fn retained_candles_match_platform_upload_tail() {
     let mut data = FigureSnapData::default();
     data.set_candles(&rows);
     let (count, first) = if cfg!(windows) {
-        (4096, 4.0)
+        (DX11_CANDLE_WINDOW, 4.0)
     } else {
-        (4100, 0.0)
+        (total, 0.0)
     };
     assert_eq!(data.candles.len(), count);
     assert_eq!(data.candles.first().map(|row| row.t_open_rel), Some(first));
-    assert_eq!(data.candles.last().map(|row| row.t_open_rel), Some(4099.0));
+    assert_eq!(
+        data.candles.last().map(|row| row.t_open_rel),
+        Some((total - 1) as f32)
+    );
 }
 
 /// `figure_snap.rs:FigureSnapData::candles_near` dropping its `max_tf` widening (or its 1 ms
