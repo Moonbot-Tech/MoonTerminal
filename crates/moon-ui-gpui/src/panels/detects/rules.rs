@@ -1,10 +1,10 @@
 //! What the feed shows, what it hides, and what it says when it shows nothing.
 //!
-//! Four decisions, all of them pure and all of them read from two places at once — ingestion and
-//! presentation — which is exactly why they are functions rather than conditions written twice.
+//! Rules shared by ingestion, presentation, and card navigation.
 
 use std::collections::HashSet;
 
+use moon_core::config::WorkspaceMode;
 use moon_core::session::CoreId;
 use rust_i18n::t;
 
@@ -20,7 +20,7 @@ use crate::workspace::scope_marker::{self, ScopeMarker};
 /// Two orderings here are load-bearing, and both were wrong in this function's first draft.
 ///
 /// **The empty UNIVERSE is checked first.** A card outlives the session that produced it — it
-/// stays in the queue for its whole `KeepAlert` and [`Self::ingest`] never evicts one whose core
+/// stays in the queue for its whole `KeepAlert` and ingest never evicts one whose core
 /// disappeared — so a disconnect mid-`KeepAlert` leaves cards retained, nothing visible, and no
 /// core available. Asking about the retained cards first would blame the scope for hiding
 /// detects when the cores behind them are simply gone. The PARTIAL version of that state — one
@@ -30,7 +30,7 @@ use crate::workspace::scope_marker::{self, ScopeMarker};
 /// `WorkspaceCoreAvailability::is_available` (`workspace.rs:251`), which is group and core
 /// activation plus a live session and a live window — hence "available", never "connected".
 ///
-/// **The shared hidden-by-preset sentence applies ONLY when data really was excluded.**
+/// **The shared hidden-by-preset sentence applies only to retained Manual cards.**
 /// [`scope_marker::scope_empty_text`] switches on membership alone, and its contract is that the
 /// data exists and the preset is what withholds it. A Detects feed can be empty with a full
 /// scope-hiding preset simply because nothing ever fired, and there the shared sentence would
@@ -38,8 +38,8 @@ use crate::workspace::scope_marker::{self, ScopeMarker};
 /// `retained > 0`.
 ///
 /// Args:
-///     marker: This group's scope marker, built from the same membership counts presentation
-///         filters on.
+///     marker: Manual's scope marker, built from the membership counts presentation filters on.
+///         Auto's group-wide feed passes `None`.
 ///     retained: Cards this panel holds whose core is STILL AVAILABLE — the ones a preset change
 ///         could actually bring back. Nonzero with nothing visible means detects DID arrive and
 ///         presentation is what hides them. A card whose core has gone away is deliberately NOT
@@ -49,10 +49,16 @@ use crate::workspace::scope_marker::{self, ScopeMarker};
 ///
 /// Returns:
 ///     One localized sentence, already resolved; never empty.
-pub(super) fn empty_feed_text(marker: &ScopeMarker, retained: usize, available: usize) -> String {
+pub(super) fn empty_feed_text(
+    marker: Option<&ScopeMarker>,
+    retained: usize,
+    available: usize,
+) -> String {
     if available == 0 {
         t!("detects.empty_no_cores").to_string()
-    } else if retained > 0 {
+    } else if let Some(marker) = marker
+        && retained > 0
+    {
         scope_marker::scope_empty_text(Some(marker), t!("detects.empty_filtered").to_string())
     } else {
         t!("detects.empty").to_string()
@@ -97,12 +103,22 @@ pub(super) fn crowd_card_yields(identity: &str, cored: &HashSet<&str>) -> bool {
 ///
 /// Args:
 ///     core: Core attached to one retained card, or `None` for a crowd detection.
-///     visible: Effective workspace core ids.
+///     visible: Available group core IDs that display in the active preset.
 ///
 /// Returns:
 ///     `true` only when presentation may render the retained card.
 pub(super) fn detection_core_visible(core: Option<CoreId>, visible: &[CoreId]) -> bool {
     core.is_none_or(|core| visible.contains(&core))
+}
+
+/// Switch the rail only when a card names a different core from an explicit Auto selection.
+/// The caller checks current availability and membership before applying the switch.
+pub(super) fn should_select_detection_core(
+    mode: WorkspaceMode,
+    selected_core: Option<CoreId>,
+    card_core: CoreId,
+) -> bool {
+    mode == WorkspaceMode::AutoTrading && selected_core.is_some_and(|core| core != card_core)
 }
 
 /// Card lifetime in milliseconds for one Detects-feed row.

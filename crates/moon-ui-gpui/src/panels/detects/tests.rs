@@ -4,7 +4,7 @@ use super::cards::{self, strategy_chip_text};
 use super::crowd::crowd_chip_text;
 use super::rules::{
     crowd_card_yields, detect_card_ttl_ms, detect_expired, detection_core_visible,
-    detection_route_visible, empty_feed_text,
+    detection_route_visible, empty_feed_text, should_select_detection_core,
 };
 use crate::workspace::scope_marker::ScopeMarker;
 use moon_core::config::WorkspaceMode;
@@ -322,24 +322,35 @@ fn ingest_body() -> String {
     )
 }
 
-/// `detects/mod.rs:ingest` filtering by the effective Auto core would advance every cursor while
-/// dropping hidden cards, so returning to Overview could neither reveal nor replay those detects.
+/// Narrowing either ingest or presentation to the selected Auto core would hide detects that
+/// belong to the same group.
 #[test]
-fn presentation_scope_keeps_hidden_detection_cards_retained() {
-    let retained = vec![11, 22, 11];
+fn selected_auto_rail_keeps_the_feed_group_wide() {
+    use crate::workspace::{RetainedCoreScope, resolve_group_scope};
+    use std::collections::VecDeque;
 
-    let selected: Vec<u64> = retained
-        .iter()
-        .copied()
-        .filter(|core| detection_core_visible(Some(*core), &[22]))
-        .collect();
-    assert_eq!(selected, vec![22]);
-    assert_eq!(retained, vec![11, 22, 11]);
-    assert!(
-        retained
-            .iter()
-            .all(|core| detection_core_visible(Some(*core), &[11, 22]))
+    let available = [11, 22];
+    let items = VecDeque::from([
+        detect_item(Some(11), "XALPHA", 100.0, 0),
+        detect_item(Some(22), "XBETA", 200.0, 0),
+        detect_item(Some(33), "XGAMMA", 300.0, 0),
+    ]);
+    let selected = resolve_group_scope(
+        WorkspaceMode::AutoTrading,
+        Some(11),
+        &available,
+        RetainedCoreScope::All,
     );
+    assert_eq!(selected.ids(), [11]);
+    let feed = resolve_group_scope(
+        WorkspaceMode::AutoTrading,
+        None,
+        &available,
+        RetainedCoreScope::All,
+    );
+    let mut cache = None;
+    let shown = super::VisibleCards::get(&mut cache, &items, feed.ids().to_vec(), true);
+    assert_eq!(shown, [1, 0], "show both available cores, newest first");
 
     let src = include_str!("mod.rs");
     let ingest = ingest_body();
@@ -350,8 +361,9 @@ fn presentation_scope_keeps_hidden_detection_cards_retained() {
         .split("impl Render for DetectsPanel")
         .nth(1)
         .expect("Detects render must exist");
-    assert!(render.contains("effective_workspace_scope"));
-    assert!(render.contains("VisibleCards::get(") && render.contains("visible_cores,"));
+    assert!(render.contains("group_workspace_scope"));
+    assert!(render.contains("let (marker, feed_cores, available_cores)"));
+    assert!(render.contains("VisibleCards::get(") && render.contains("feed_cores,"));
     assert!(src.contains("detection_core_visible(item.core(), &cores)"));
 }
 
@@ -491,11 +503,25 @@ fn figure_alert_ttl_uses_strategy_keep_alert_or_the_panel_duration() {
 
 /// Detect cards must validate Main/Compare authority before removing their retained card.
 ///
-/// Mutation: move either `retain` call before its authorized request. A stale card click would
-/// disappear and navigate to a core hidden by the current rail selection.
+/// Mutation: move either `retain` call before its authorized request or queue the request before
+/// switching the rail. A stale card would disappear or a valid cross-core click would do nothing.
 #[test]
 fn stale_detect_navigation_is_rejected_before_card_removal() {
     let source = include_str!("mod.rs");
+    let prepare_body = source
+        .split_once("fn prepare_card_navigation(")
+        .and_then(|(_, tail)| tail.split_once("\n    }"))
+        .expect("Detect rail preparation must exist")
+        .0;
+    assert!(prepare_body.contains("should_select_detection_core("));
+    let membership = prepare_body
+        .find("b.core_displayed_in_group(")
+        .expect("preset membership must be checked before selection");
+    let select = prepare_body
+        .find("b.select_auto_workspace_core(group, Some(core), cx)")
+        .expect("Detect navigation must use the rail's setter");
+    assert!(membership < select);
+
     for (method, authority) in [
         ("fn open(&mut self", "open_on_main_if_authorized"),
         ("fn open_compare(&mut self", "open_compare_if_authorized"),
@@ -504,13 +530,28 @@ fn stale_detect_navigation_is_rejected_before_card_removal() {
             .split(method)
             .nth(1)
             .expect("Detect navigation method must exist");
+        let prepare = body
+            .find("Self::prepare_card_navigation(")
+            .expect("Detect navigation must prepare the Auto selection");
         let guard = body.find(authority).expect("workspace guard must exist");
         let removal = body.find("self.items").expect("card removal must remain");
         assert!(
-            guard < removal,
-            "{method} removes a stale card before authority"
+            prepare < guard && guard < removal,
+            "{method} must prepare the rail, authorize the request, then remove the card"
         );
     }
+}
+
+/// Selecting any Auto card unconditionally would turn Overview into a single-core workspace.
+/// Reusing the current core for a foreign card would leave the chart request unauthorized.
+#[test]
+fn detect_navigation_switches_only_an_explicit_different_auto_core() {
+    use WorkspaceMode::{AutoTrading, Classic};
+
+    assert!(should_select_detection_core(AutoTrading, Some(11), 22));
+    assert!(!should_select_detection_core(AutoTrading, Some(11), 11));
+    assert!(!should_select_detection_core(AutoTrading, None, 22));
+    assert!(!should_select_detection_core(Classic, Some(11), 22));
 }
 
 /// The strategy chip names the firer, and an alert firing names ITSELF rather than leaving the
@@ -570,7 +611,7 @@ fn name_budget_follows_the_space_a_card_actually_has() {
     assert!(cards::side_name_w(1.0, true) >= 24.0);
 }
 
-/// `detects/mod.rs:empty_feed_text` must check `available == 0` before `retained > 0`.
+/// `detects/rules.rs:empty_feed_text` must check `available == 0` before `retained > 0`.
 ///
 /// Mutation: swap the first two branches. A card retained across a disconnected core would claim a
 /// preset hid it instead of explaining that no core in the group can currently detect.
@@ -580,12 +621,12 @@ fn empty_feed_no_available_cores_outrank_retained_cards() {
     let hidden_marker = ScopeMarker::new(Some(WorkspaceMode::Classic), 0, 3);
 
     assert_eq!(
-        empty_feed_text(&hidden_marker, 1, 0),
+        empty_feed_text(Some(&hidden_marker), 1, 0),
         t!("detects.empty_no_cores")
     );
 }
 
-/// `detects/mod.rs:empty_feed_text` must apply `scope_empty_text` only when cards are retained.
+/// `detects/rules.rs:empty_feed_text` must apply `scope_empty_text` only when cards are retained.
 ///
 /// Mutation: wrap all branches in `scope_empty_text`. An empty feed that never received a detect
 /// would incorrectly say that the preset hid every core instead of saying no detects have fired.
@@ -594,22 +635,28 @@ fn empty_feed_all_hidden_preset_does_not_rewrite_an_unretained_feed() {
     let _locale = crate::test_locale::force("en");
     let hidden_marker = ScopeMarker::new(Some(WorkspaceMode::Classic), 0, 3);
 
-    assert_eq!(empty_feed_text(&hidden_marker, 0, 3), t!("detects.empty"));
+    assert_eq!(
+        empty_feed_text(Some(&hidden_marker), 0, 3),
+        t!("detects.empty")
+    );
 }
 
-/// `detects/mod.rs:empty_feed_text` must preserve the filtered sentence for a partial preset.
+/// `detects/rules.rs:empty_feed_text` must preserve the filtered sentence for a partial Manual preset.
 ///
 /// Mutation: replace the retained branch with `detects.empty`. A retained detect hidden by only
-/// part of the preset would lose the explanation that the active scope is withholding it.
+/// part of the preset would lose the scope explanation. Reusing the branch in Auto would claim
+/// its group-wide feed was hiding detections by scope.
 #[test]
 fn empty_feed_partial_preset_with_retained_cards_reports_filtered_state() {
     let _locale = crate::test_locale::force("en");
     let partial_marker = ScopeMarker::new(Some(WorkspaceMode::Classic), 1, 3);
 
     assert_eq!(
-        empty_feed_text(&partial_marker, 1, 3),
+        empty_feed_text(Some(&partial_marker), 1, 3),
         t!("detects.empty_filtered")
     );
+    assert_eq!(empty_feed_text(None, 1, 3), t!("detects.empty"));
+    assert_eq!(empty_feed_text(None, 1, 0), t!("detects.empty_no_cores"));
 }
 
 /// A crowd detection has no core, so no display preset can address it — and one that hid it would

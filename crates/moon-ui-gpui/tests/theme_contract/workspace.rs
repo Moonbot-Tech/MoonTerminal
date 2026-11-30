@@ -3,7 +3,7 @@
 
 use super::support::*;
 
-/// Replacing `Backend::effective_workspace_scope`'s pre-retained `cores.len()` membership count
+/// Replacing `Backend::live_workspace_scope`'s pre-retained `cores.len()` membership count
 /// with the final retained scope count makes a money panel claim that its workspace preset hid
 /// cores that its local filter actually removed.
 #[test]
@@ -14,10 +14,7 @@ fn marker_counts_come_from_the_membership_boundary() {
         "EffectiveCoreScope documents that membership counts precede retained filtering"
     );
     let backend = read_backend();
-    let scope = code_only(braced_body(
-        &backend,
-        "pub(crate) fn effective_workspace_scope(",
-    ));
+    let scope = code_only(braced_body(&backend, "fn live_workspace_scope("));
     assert!(
         scope.contains("let membership_shown = cores.len();"),
         "shown count must come from membership-filtered cores, not retained IDs"
@@ -780,7 +777,18 @@ fn every_workspace_scoped_surface_uses_the_effective_authority() {
     assert!(
         ingest.contains(".filter(|s| s.group == self.group)")
             && !ingest.contains("effective_workspace_scope"),
-        "Detects ingest and cursors must stay group-wide; only presentation is scoped"
+        "Detects ingest and cursors must stay group-wide; availability and membership apply at presentation"
+    );
+    let backend = read_backend();
+    let feed_scope = code_only(braced_body(
+        &backend,
+        "pub(crate) fn group_workspace_scope(",
+    ));
+    assert!(
+        feed_scope.contains(
+            "self.live_workspace_scope(group, crate::workspace::RetainedCoreScope::All, None)"
+        ) && detects.contains("b.group_workspace_scope(&self.group)"),
+        "Detects must show the live displayed group without applying the Auto rail selection"
     );
 }
 

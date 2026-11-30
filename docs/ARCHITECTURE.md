@@ -330,8 +330,9 @@ For a group panel the effective scope is computed at read time:
 
 Auto shows the matching selector as pinned/disabled, but does not copy the scope into a local
 field. Validity of saved Classic filters is checked against the full configuration/live membership, not
-against the temporarily narrow Auto scope. `Detects`, for example, continues ingest and cursoring over the whole group
-and filters only the view, so a core switch neither loses nor replays events.
+against the temporarily narrow Auto scope. The `Detects` feed keeps group-wide ingestion and cursors
+and shows every available core in the active preset. In Auto with one core selected, clicking a card
+from another core selects that core through the rail's setter before requesting Main or comparison.
 
 `Analytics` and `Strategies` use the effective scope of the last live `WorkspaceFocus`; without one
 they fall back to their saved filters. Selection, details and mutating `Strategies` commands
