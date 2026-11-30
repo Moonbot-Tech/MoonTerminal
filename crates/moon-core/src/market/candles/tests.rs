@@ -321,6 +321,35 @@ fn push_trades_takes_over_a_trailing_base_bucket_after_a_trade_built_one() {
     assert_eq!(s.candles().len(), 6, "taking over must not add a bucket");
 }
 
+/// A late resend into an older base bucket must not add to its volume either.
+///
+/// The window's trades reach bucket 1 (the partial first one, which the base keeps) and bucket 5,
+/// which the trades build. Bucket 4 stays a base candle whose volume (100) the source reported in
+/// full. A late resend then lands in bucket 4 with qty 3: by the contract of
+/// `push_trades_takes_over_a_base_bucket_instead_of_adding_to_it`, its volume stays 100, not
+/// 100 + 3 = 103, and its turnover stays the base's. Its high still widens to the resent price.
+#[test]
+fn late_resend_into_a_base_bucket_does_not_add_to_its_volume() {
+    let base: Vec<ChartCandle> = (0..6)
+        .map(|i| candle(i as f64 * TF5 as f64, 10.0, 11.0, 9.0, 10.5, 100.0))
+        .collect();
+    let trades = [
+        tick(1.0 * TF5 as f64 + M, 20.0, 1.0),
+        tick(5.0 * TF5 as f64 + M, 21.0, 1.0),
+    ];
+    let mut s = CandleSeries::default();
+    s.rebuild(TF5, &base, TF5, &trades);
+    assert_eq!(s.trade_built_opens(), &[5 * TF5]);
+    assert_eq!(s.candles()[4].volume, 100.0);
+    let quote_before = s.candles()[4].quote_volume;
+
+    assert!(s.push_trades(&[tick(4.0 * TF5 as f64 + M, 12.0, 3.0)]));
+    let c = s.candles()[4];
+    assert_eq!(c.volume, 100.0, "base bucket 4 volume");
+    assert_eq!(c.quote_volume, quote_before, "base bucket 4 turnover");
+    assert_eq!(c.high, 12.0, "the resent price still widens the high");
+}
+
 /// Taking over a base bucket must not erase the prices that already traded in it.
 ///
 /// A daily chart whose trade ring holds only the last hours: the one local bucket (today) is
