@@ -66,6 +66,26 @@ pub(in crate::feed::live) fn runtime_state_from_proto(
     }
 }
 
+/// Project the core's retained progress of its latest addressed update (MoonBot 7.73 N6+).
+///
+/// `None` before the first addressed update in this core process, and on every older core.
+pub(in crate::feed::live) fn core_update_progress_from_proto(
+    s: &moonproto::RuntimeStateCommand,
+) -> Option<crate::feed::CoreUpdateProgress> {
+    use crate::feed::CoreUpdateStage as Stage;
+    let progress = s.core_update.as_ref()?;
+    Some(crate::feed::CoreUpdateProgress {
+        request_uid: progress.request_uid,
+        stage: match progress.phase {
+            moonproto::CoreUpdatePhase::Downloading => Stage::Downloading,
+            moonproto::CoreUpdatePhase::Preparing => Stage::Preparing,
+            moonproto::CoreUpdatePhase::Closing => Stage::Closing,
+            moonproto::CoreUpdatePhase::Failed => Stage::Failed,
+        },
+        error: progress.error.clone(),
+    })
+}
+
 /// Read which optional commands the core's build acts on from the tails of its runtime report.
 ///
 /// `moon_stream_enabled` is `None` on every core before 7.73 N1 and `moon_streamer` is omitted by

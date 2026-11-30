@@ -5,13 +5,17 @@
 
 use super::{
     BuildParts, LoadLevel, api_expiry_level, api_expiry_text, api_expiry_tooltip, build_parts,
-    cpu_level, free_mem_level, group_build_parts, status_level, update_tooltip, version_text,
+    cpu_level, free_mem_level, group_build_parts, sent_text, status_level, update_tooltip,
+    version_text,
 };
 use crate::panels::core_status::model::ApiKeyState;
 use crate::panels::core_status::model::GroupVersion;
 use moon_core::feed::ConnStatus;
+use moon_core::feed::CoreUpdateStage;
 use moon_core::feed::UpdateTarget;
-use moon_core::session::core_update::{CoreUpdateOutcome, CoreUpdatePhase};
+use moon_core::session::core_update::{
+    AddressedUpdate, CoreUpdateOutcome, CoreUpdatePhase, UpdateFailure,
+};
 
 /// Treating every Unchanged verdict as an unchanged version hides a refused named build.
 #[test]
@@ -247,29 +251,6 @@ fn perpetual_api_keys_keep_an_explanatory_tooltip() {
     }
 }
 
-/// A same-number Succeeded (a named build installed) reads "installed"; a moved number reads
-/// "updated". Breaks when the key ignores `from == to`.
-#[test]
-fn core_update_same_number_success_reads_installed() {
-    use moon_core::session::core_update::CoreUpdateOutcome;
-    assert_eq!(
-        super::succeeded_locale_key(&CoreUpdateOutcome::Succeeded {
-            from: Some(771),
-            to: 771,
-            to_suffix: None,
-        }),
-        "core_update.phase.installed"
-    );
-    assert_eq!(
-        super::succeeded_locale_key(&CoreUpdateOutcome::Succeeded {
-            from: Some(770),
-            to: 771,
-            to_suffix: None,
-        }),
-        "core_update.phase.succeeded"
-    );
-}
-
 /// A named build prints its letter. A release and a core that sent no letter both print the
 /// bare number, and a missing number stays the dash.
 #[test]
@@ -358,4 +339,51 @@ fn group_build_parts_tags_only_an_agreed_letter() {
             tag: None,
         }
     );
+}
+
+/// A ready package is news only until the core moves on: it outranks the download it ends, never
+/// the preparation that follows it.
+#[test]
+fn a_ready_package_reads_over_downloading_but_not_over_preparing() {
+    let _locale = crate::test_locale::force("en");
+    let at = |stage, package_ready| AddressedUpdate {
+        sends0: 0,
+        uid: Some(1),
+        stage,
+        package_ready,
+    };
+    assert_eq!(sent_text(None), "Command sent");
+    assert_eq!(sent_text(Some(&at(None, false))), "Request sent");
+    assert_eq!(
+        sent_text(Some(&at(Some(CoreUpdateStage::Downloading), false))),
+        "Downloading the version"
+    );
+    assert_eq!(
+        sent_text(Some(&at(Some(CoreUpdateStage::Downloading), true))),
+        "Package ready"
+    );
+    assert_eq!(
+        sent_text(Some(&at(Some(CoreUpdateStage::Preparing), true))),
+        "Preparing the update"
+    );
+}
+
+/// The core's own failure text is shown, and a confirmed update names the build it reached.
+#[test]
+fn a_core_failure_shows_its_text_and_success_names_the_build() {
+    let _locale = crate::test_locale::force("en");
+    let failed = CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(UpdateFailure::CoreError(
+        "no space left".into(),
+    )));
+    assert_eq!(
+        update_tooltip(&failed, None),
+        "Update failed on the core: no space left"
+    );
+    let updated = CoreUpdatePhase::Done(CoreUpdateOutcome::Succeeded {
+        from: Some(773),
+        to: 773,
+        to_suffix: Some("N6".into()),
+    });
+    assert!(update_tooltip(&updated, None).starts_with("Updated to 7.73"));
+    assert!(update_tooltip(&updated, None).contains("N6"));
 }

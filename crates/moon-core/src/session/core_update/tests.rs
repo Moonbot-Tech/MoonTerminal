@@ -149,6 +149,7 @@ fn moved_in_flight_core_blocks_a_ready_sibling_on_its_new_ip() {
             epoch0: 0,
             sent_at_ms: 0,
             rejects0: 0,
+            addressed: None,
         },
     );
     manager.core_updates.lanes.insert(
@@ -217,6 +218,7 @@ fn unchanged_connection_epoch_keeps_a_sent_update_out_of_waiting() {
             epoch0: 41,
             sent_at_ms: 0,
             rejects0: 0,
+            addressed: None,
         },
     );
     manager.core_updates.lanes.insert(
@@ -506,6 +508,7 @@ fn departed_named_update_enters_waiting_before_a_later_rejection_is_considered()
             epoch0: 42,
             sent_at_ms: 0,
             rejects0: 7,
+            addressed: None,
         },
     );
     manager.core_updates.lanes.insert(
@@ -563,6 +566,7 @@ fn rejection_finishes_named_updates_but_leaves_release_updates_sent() {
                 epoch0: 50,
                 sent_at_ms: 0,
                 rejects0: 3,
+                addressed: None,
             },
         );
         manager.core_updates.lanes.insert(
@@ -996,4 +1000,261 @@ fn a_press_after_the_core_moved_address_releases_its_old_lane() {
         manager.core_updates.lanes[&new_ip].order,
         VecDeque::from([core])
     );
+}
+
+/// One core with an addressed update in flight: `Sent` against `sends0 = 0`, its lane active.
+fn addressed_in_flight(
+    ip: IpAddr,
+    core: CoreId,
+    data: CoreData,
+    sent_at_ms: i64,
+) -> SessionManager {
+    let mut manager = manager();
+    let epoch0 = data.conn_epoch;
+    insert_core(&mut manager, core, data);
+    manager.core_updates.phases.insert(
+        core,
+        CoreUpdatePhase::Sent {
+            target: UpdateTarget::Named("MoonBot-N6".to_string()),
+            from: Some(773),
+            from_suffix: Some("N5".to_string()),
+            epoch0,
+            sent_at_ms,
+            rejects0: 0,
+            addressed: Some(AddressedUpdate::sent(0)),
+        },
+    );
+    manager.core_updates.attempts.insert(
+        core,
+        AttemptMeta {
+            started_ms: sent_at_ms,
+            core_name: "n6".to_string(),
+            target: UpdateTarget::Named("MoonBot-N6".to_string()),
+            from: Some(773),
+            from_suffix: Some("N5".to_string()),
+            restarts0: 0,
+        },
+    );
+    manager.core_updates.lanes.insert(
+        ip,
+        Lane {
+            order: VecDeque::new(),
+            active: Some(core),
+            stalled: false,
+        },
+    );
+    manager
+}
+
+/// The retained stage of request `uid`.
+fn progress(uid: u64, stage: CoreUpdateStage, error: &str) -> crate::feed::CoreUpdateProgress {
+    crate::feed::CoreUpdateProgress {
+        request_uid: uid,
+        stage,
+        error: error.to_string(),
+    }
+}
+
+/// A stage reported under this attempt's UID is recorded on `Sent`; the core's correlated
+/// refusal then closes the attempt with its own text and frees the lane.
+#[test]
+fn addressed_update_records_its_stage_and_closes_on_the_cores_refusal() {
+    let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 1));
+    let core = 20;
+    let mut data = ready_core(ip);
+    data.core_update_sends = 1;
+    data.core_update_request = Some(0xA1);
+    data.core_update_progress = Some(progress(0xA1, CoreUpdateStage::Downloading, ""));
+    let mut manager = addressed_in_flight(ip, core, data, 0);
+
+    manager.advance_in_flight_updates(1);
+    assert!(
+        matches!(
+            manager.core_update_phase(core),
+            Some(CoreUpdatePhase::Sent {
+                addressed: Some(AddressedUpdate {
+                    uid: Some(0xA1),
+                    stage: Some(CoreUpdateStage::Downloading),
+                    package_ready: false,
+                    ..
+                }),
+                ..
+            })
+        ),
+        "the stage under this attempt's UID must be recorded"
+    );
+
+    manager.store.core_mut(core).unwrap().core_update_reply =
+        Some((0xA1, "build MoonBot-N6 not found".to_string()));
+    manager.advance_in_flight_updates(2);
+    assert_eq!(
+        manager.core_update_phase(core),
+        Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
+            UpdateFailure::CoreError("build MoonBot-N6 not found".to_string())
+        )))
+    );
+    let lane = manager.core_updates.lanes.get(&ip).unwrap();
+    assert!(
+        lane.active.is_none() && !lane.stalled,
+        "the core kept running, so the lane advances"
+    );
+}
+
+/// Before the feed reports this attempt's UID, the store still holds an earlier request's UID
+/// and its failure; neither may be read as this attempt's.
+#[test]
+fn an_earlier_requests_failure_is_not_this_attempts() {
+    let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 2));
+    let core = 21;
+    let mut data = ready_core(ip);
+    data.core_update_request = Some(0xB0);
+    data.core_update_progress = Some(progress(0xB0, CoreUpdateStage::Failed, "previous attempt"));
+    let mut manager = addressed_in_flight(ip, core, data, 0);
+
+    manager.advance_in_flight_updates(1);
+
+    assert!(matches!(
+        manager.core_update_phase(core),
+        Some(CoreUpdatePhase::Sent {
+            addressed: Some(AddressedUpdate {
+                uid: None,
+                stage: None,
+                ..
+            }),
+            ..
+        })
+    ));
+}
+
+/// A request the feed could not send closes as not sent and frees the lane at once, instead of
+/// waiting out the never-dropped budget and stalling it.
+#[test]
+fn an_addressed_request_the_feed_could_not_send_frees_the_lane() {
+    let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 3));
+    let core = 22;
+    let mut data = ready_core(ip);
+    data.core_update_sends = 1;
+    data.core_update_request = None;
+    let mut manager = addressed_in_flight(ip, core, data, 0);
+
+    manager.advance_in_flight_updates(1);
+
+    assert_eq!(
+        manager.core_update_phase(core),
+        Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
+            UpdateFailure::NotSent
+        )))
+    );
+    assert!(!manager.core_updates.lanes.get(&ip).unwrap().stalled);
+}
+
+/// A core still downloading past the never-dropped budget has not hung; one that reported
+/// nothing has.
+#[test]
+fn a_downloading_core_outlasts_the_never_dropped_budget() {
+    let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 4));
+    let core = 23;
+    let mut data = ready_core(ip);
+    data.core_update_sends = 1;
+    data.core_update_request = Some(0xC1);
+    data.core_update_progress = Some(progress(0xC1, CoreUpdateStage::Downloading, ""));
+    let mut working = addressed_in_flight(ip, core, data, 0);
+    working.advance_in_flight_updates(1);
+    working.advance_in_flight_updates(SEND_TO_DROP_TIMEOUT_MS + 1);
+    assert!(matches!(
+        working.core_update_phase(core),
+        Some(CoreUpdatePhase::Sent { .. })
+    ));
+
+    let mut silent = addressed_in_flight(ip, core, ready_core(ip), 0);
+    silent.advance_in_flight_updates(SEND_TO_DROP_TIMEOUT_MS + 1);
+    assert_eq!(
+        silent.core_update_phase(core),
+        Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
+            UpdateFailure::NeverDropped
+        )))
+    );
+}
+
+/// A link that drops and returns to the same process, which still reports this request
+/// downloading, goes back to `Sent` against the new connection instead of verifying a build that
+/// has not changed.
+#[test]
+fn a_dropped_link_back_on_the_same_downloading_process_returns_to_sent() {
+    let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 5));
+    let core = 24;
+    let mut data = ready_core(ip);
+    data.conn_epoch = 5;
+    data.core_update_sends = 1;
+    data.core_update_request = Some(0xD1);
+    data.core_update_progress = Some(progress(0xD1, CoreUpdateStage::Downloading, ""));
+    let mut manager = addressed_in_flight(ip, core, data, 0);
+    manager.core_updates.phases.insert(
+        core,
+        CoreUpdatePhase::Waiting {
+            target: UpdateTarget::Named("MoonBot-N6".to_string()),
+            from: Some(773),
+            from_suffix: Some("N5".to_string()),
+            epoch0: 4,
+            sent_at_ms: 0,
+            left_at_ms: 1,
+            addressed: Some(AddressedUpdate {
+                sends0: 0,
+                uid: Some(0xD1),
+                stage: Some(CoreUpdateStage::Downloading),
+                package_ready: false,
+            }),
+        },
+    );
+
+    manager.advance_in_flight_updates(2);
+
+    assert!(
+        matches!(
+            manager.core_update_phase(core),
+            Some(CoreUpdatePhase::Sent {
+                epoch0: 5,
+                sent_at_ms: 0,
+                ..
+            })
+        ),
+        "the same process is still downloading, so the update has not happened yet"
+    );
+    assert!(manager.core_updates.respawn_requests.is_empty());
+}
+
+/// A request the stale gate dropped together with the link reaches the store only after the core
+/// has already left: `Waiting` must still close it as not sent, not verify an update that never
+/// went out.
+#[test]
+fn a_request_dropped_with_the_link_closes_as_not_sent_while_waiting() {
+    let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 6));
+    let core = 25;
+    let mut data = ready_core(ip);
+    data.conn_epoch = 5;
+    data.core_update_sends = 1;
+    data.core_update_request = None;
+    let mut manager = addressed_in_flight(ip, core, data, 0);
+    manager.core_updates.phases.insert(
+        core,
+        CoreUpdatePhase::Waiting {
+            target: UpdateTarget::Named("MoonBot-N6".to_string()),
+            from: Some(773),
+            from_suffix: Some("N5".to_string()),
+            epoch0: 4,
+            sent_at_ms: 0,
+            left_at_ms: 1,
+            addressed: Some(AddressedUpdate::sent(0)),
+        },
+    );
+
+    manager.advance_in_flight_updates(2);
+
+    assert_eq!(
+        manager.core_update_phase(core),
+        Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
+            UpdateFailure::NotSent
+        )))
+    );
+    assert!(manager.core_updates.respawn_requests.is_empty());
 }

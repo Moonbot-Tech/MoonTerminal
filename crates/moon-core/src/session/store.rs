@@ -361,6 +361,20 @@ pub struct CoreData {
     /// The id of the last Start or Cancel this terminal sent, kept after a lost link stops the
     /// wait: an answer delivered just behind the link drop still reports its refusal.
     pub linux_update_last_request: Option<u64>,
+    /// How many addressed core updates (MoonBot 7.73 N6+) this terminal has handed to the feed
+    /// and heard back about, sent or not. The update queue snapshots it at the send and trusts
+    /// `core_update_request` only once it has moved past that snapshot, so an earlier attempt's
+    /// UID is never read as the current one.
+    pub core_update_sends: u64,
+    /// UID of the last addressed update this terminal sent; `None` when that send failed. Kept
+    /// across a lost link: the same process keeps reporting the request's stage after reconnect.
+    pub core_update_request: Option<u64>,
+    /// The core's retained stage of its latest addressed update, possibly another terminal's.
+    /// Cleared by a replacement connection, which re-reports it.
+    pub core_update_progress: Option<crate::feed::CoreUpdateProgress>,
+    /// The core's answer to `core_update_request`: its UID and the error text, empty when the
+    /// package is ready.
+    pub core_update_reply: Option<(u64, String)>,
     /// The core's folder tree, empty folders included, observed through `folders_rev`.
     ///
     /// Its `supported` flag is what tells a caller whether an empty folder can be sent to this core
@@ -743,6 +757,10 @@ impl CoreData {
             linux_update_pending: None,
             linux_update_error: None,
             linux_update_last_request: None,
+            core_update_sends: 0,
+            core_update_request: None,
+            core_update_progress: None,
+            core_update_reply: None,
             folders_rev: 0,
             startup_rev: 0,
             news_rev: 0,
@@ -998,6 +1016,9 @@ impl CoreData {
         let had_pending = self.linux_update_pending.take().is_some();
         let had_error = self.linux_update_error.take().is_some();
         self.linux_update_last_request = None;
+        // The addressed update's stage is re-reported by the replacement; the request and its
+        // answer stay, since the update queue still matches the restarted core against them.
+        self.core_update_progress = None;
         if had_linux || had_pending || had_error || self.linux_update_fresh {
             self.linux_update_fresh = false;
             self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
@@ -1625,6 +1646,20 @@ impl CoreData {
                     }
                     self.linux_update_error = (!error.is_empty()).then_some(error);
                     self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
+                }
+            }
+            FeedMsg::CoreUpdateSent(sent) => {
+                self.core_update_sends = self.core_update_sends.wrapping_add(1);
+                self.core_update_request = sent.ok();
+                self.core_update_reply = None;
+            }
+            FeedMsg::CoreUpdateProgress(progress) => {
+                self.core_update_progress = progress;
+            }
+            FeedMsg::CoreUpdateReply { reply_to, error } => {
+                // An answer to any older request describes an attempt the queue has closed.
+                if self.core_update_request == Some(reply_to) {
+                    self.core_update_reply = Some((reply_to, error));
                 }
             }
             FeedMsg::ServiceRequest { action, sent } => {

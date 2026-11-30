@@ -7,6 +7,7 @@ mod core_problem;
 mod core_settings;
 mod core_status;
 mod core_telegram;
+mod core_update_progress;
 mod core_watchdog;
 mod linux_update;
 
@@ -32,6 +33,7 @@ pub use core_telegram::{
     CoreTelegramError, CoreTelegramLoginMode, CoreTelegramProxy, CoreTelegramService,
     CoreTelegramState, ResendState, TelegramCmd, auth_controls_visible, auth_step, resend_state,
 };
+pub use core_update_progress::{CoreUpdateProgress, CoreUpdateStage, addressed_update_supported};
 pub use core_watchdog::{
     CoreServiceResult, CoreWatchdogEntry, CoreWatchdogState, ServiceAction, ServiceDomain,
     ServicePending, ServiceTrack, ServiceTracks, ServiceVerdict, WATCHDOG_MIN_CREDENTIAL_CHARS,
@@ -404,6 +406,18 @@ pub enum FeedMsg {
     /// The core answered a Linux update request: an empty `error` means it was accepted, and the
     /// outcome then shows in the following states.
     LinuxUpdateReply {
+        reply_to: u64,
+        error: String,
+    },
+    /// An addressed core update left this terminal as `Ok(request_uid)`, or could not (`Err`
+    /// carries a technical token for the log). Sent before any answer to it can be processed.
+    CoreUpdateSent(Result<u64, String>),
+    /// The core's retained progress of its latest addressed update, on every runtime-state report
+    /// and on a reconnect. `None` before the first addressed update in this core process.
+    CoreUpdateProgress(Option<CoreUpdateProgress>),
+    /// The core answered this terminal's addressed update: an empty `error` means the package is
+    /// ready, and preparation can still fail afterward.
+    CoreUpdateReply {
         reply_to: u64,
         error: String,
     },

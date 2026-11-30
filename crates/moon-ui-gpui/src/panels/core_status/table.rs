@@ -14,7 +14,7 @@ use super::presentation::{
     LoadLevel, api_expiry_level, api_expiry_text, api_expiry_tooltip, api_quota_level,
     api_quota_text, build_parts, card_attention_color, connection_presentation, cpu_level,
     free_mem_level, lat_level, level_color, memory_u16, percent, ping, ping_cell_level,
-    status_level, update_badge, version_behind_tooltip, version_color,
+    status_level, update_badge, update_tooltip, version_behind_tooltip, version_color,
 };
 use super::startup::{
     startup_cell, startup_cell_text, startup_facts, startup_level, startup_tooltip,
@@ -1408,8 +1408,12 @@ fn version_hover_cell(
                     .flex_none()
                     .text_color(rgb(level_color(badge.level, p)))
                     .child(badge.glyph)
+                    // A badge exists only for a tracked phase, so the phrase is always there.
                     .tooltip(crate::panels::common::text_tooltip(
-                        t!(badge.locale_key).to_string(),
+                        r.update
+                            .as_ref()
+                            .map(|phase| update_tooltip(phase, None))
+                            .unwrap_or_default(),
                     )),
             )
         })

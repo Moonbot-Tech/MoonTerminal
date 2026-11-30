@@ -21,6 +21,16 @@ pub(super) fn dropped(cmd: &CoreCmd, reason: &str) -> Option<FeedMsg> {
     if matches!(cmd, CoreCmd::LinuxUpdate { .. }) {
         return Some(FeedMsg::LinuxUpdateSent(Err(format!("dropped: {reason}"))));
     }
+    // The update queue waits on an addressed request's UID the same way.
+    if matches!(
+        cmd,
+        CoreCmd::UpdateVersion {
+            addressed: true,
+            ..
+        }
+    ) {
+        return Some(FeedMsg::CoreUpdateSent(Err(format!("dropped: {reason}"))));
+    }
     let action = match cmd {
         CoreCmd::Watchdog(cmd) => cmd.tracked_action(),
         CoreCmd::Telegram(cmd) => cmd.tracked_action(),

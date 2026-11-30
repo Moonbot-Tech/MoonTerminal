@@ -6,10 +6,9 @@ _version: 1
 core_update.phase.queued: "En cola"
 core_update.phase.held: "En espera — línea ocupada"
 core_update.phase.sent: "Comando enviado"
-core_update.phase.waiting: "Actualizando"
+core_update.phase.waiting: "Esperando a que arranque el núcleo"
 core_update.phase.verifying: "Verificando la versión"
 core_update.phase.succeeded: "Actualizado"
-core_update.phase.installed: "Instalado"
 core_update.phase.unchanged: "Versión sin cambios"
 core_update.phase.other_build: "Se instaló una compilación diferente: %{got} en lugar de %{expected}"
 core_update.phase.failed.not_sent: "No se pudo enviar el comando"
@@ -19,6 +18,16 @@ core_update.phase.failed.timeout: "No volvió tras la actualización — tiempo 
 core_update.phase.failed.gone: "La dirección del núcleo dejó de ser conocida"
 core_update.phase.failed.abandoned: "Abandonado al cerrar la aplicación"
 core_update.phase.failed.rejected: "El núcleo rechazó el nombre de la build solicitada"
+core_update.phase.failed.core_error: "El núcleo informó de un error de actualización"
+core_update.phase.failed.core_error_text: "La actualización falló en el núcleo: %{error}"
+core_update.phase.updated_to: "Actualizado a %{version}"
+
+# --- Addressed update (MoonBot 7.73 N6+): the stage the core reports for this request ---
+core_update.stage.requested: "Solicitud enviada"
+core_update.stage.downloading: "Descargando la versión"
+core_update.stage.preparing: "Preparando la actualización"
+core_update.stage.closing: "El núcleo se está cerrando"
+core_update.stage.package_ready: "Paquete listo"
 
 # --- Unverified: the update finished but the terminal could not confirm the returned build ---
 core_update.phase.unverified.unavailable: "Versión no verificada — reconexión no disponible"

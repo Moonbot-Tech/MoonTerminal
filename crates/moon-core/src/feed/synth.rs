@@ -22,6 +22,12 @@
 //! `MOON_SYNTH_LINUX_UPDATE=<phase>` (with `MOON_SYNTH_CORE_STATE`) reports a VPS Ubuntu status in
 //! that phase — `idle`, `preparing`, `installing`, `failed`, `done`… — so the Core Status Linux row
 //! can be shot without a real host. Nothing answers its buttons.
+//!
+//! `MOON_SYNTH_CORE_UPDATE=<stage>` (with `MOON_SYNTH_CORE_STATE`) makes the core report 7.73 N6, so
+//! the update queue sends it the addressed request, and answers that request with a UID and the
+//! named stage — `downloading`, `preparing`, `closing`, `ready` (the package-ready answer), `failed`
+//! (the stage, with a reason) or `refused` (the answer, with a reason). The core never actually
+//! leaves, so a stage that waits on it ends in the queue's own timeout.
 
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -363,7 +369,12 @@ fn run_from(
         let mut commanded = false;
         loop {
             match cmd_rx.try_recv() {
-                Ok(_) => commanded = true,
+                Ok(queued) => {
+                    commanded = true;
+                    if core_state {
+                        account::answer_core_update(&queued.cmd, tx);
+                    }
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(()),
             }

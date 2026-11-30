@@ -88,9 +88,11 @@ pub(super) fn send_account_state(
     let _ = tx.send(FeedMsg::Assets(assets(core_uid, market, price)));
     let _ = tx.send(FeedMsg::TransferAssets(transfer_assets(core_uid, now)));
     let _ = tx.send(FeedMsg::License(license(core_uid, now)));
+    let addressed = std::env::var_os("MOON_SYNTH_CORE_UPDATE").is_some();
     let _ = tx.send(FeedMsg::CoreVersion {
-        version: 772,
-        suffix: Some(String::new()),
+        // 7.73 N6 is the first build the update queue sends the addressed request to.
+        version: if addressed { 773 } else { 772 },
+        suffix: Some(if addressed { "N6" } else { "" }.to_string()),
     });
     let _ = tx.send(FeedMsg::Endpoint(CoreEndpoint {
         address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10 + (core_uid % 200) as u8)),
@@ -110,6 +112,59 @@ pub(super) fn send_account_state(
     let rows = orders(core_uid, market, price, strategy, now);
     let _ = tx.send(FeedMsg::Orders(rows.clone().into()));
     let _ = tx.send(FeedMsg::OrderLines(rows.into()));
+}
+
+/// UID the synthetic core gives every addressed update request.
+const SYNTH_CORE_UPDATE_UID: u64 = 0x5EED_0006;
+
+/// Answer an addressed core update the way `MOON_SYNTH_CORE_UPDATE` names, and nothing else.
+///
+/// The only way to put an addressed update's stages on screen without a 7.73 N6 core: a real one
+/// would actually update. The request's UID comes back first, as the live feed sends it, and then
+/// the one stage or answer the variable names.
+///
+/// Args:
+///     cmd: A command the terminal queued for this core.
+///     tx: Feed channel to answer on.
+pub(super) fn answer_core_update(cmd: &crate::feed::CoreCmd, tx: &FeedTx) {
+    use crate::feed::{CoreCmd, CoreUpdateProgress, CoreUpdateStage};
+    if !matches!(
+        cmd,
+        CoreCmd::UpdateVersion {
+            addressed: true,
+            ..
+        }
+    ) {
+        return;
+    }
+    let Ok(raw) = std::env::var("MOON_SYNTH_CORE_UPDATE") else {
+        return;
+    };
+    let uid = SYNTH_CORE_UPDATE_UID;
+    let _ = tx.send(FeedMsg::CoreUpdateSent(Ok(uid)));
+    let stage = |stage, error: &str| {
+        FeedMsg::CoreUpdateProgress(Some(CoreUpdateProgress {
+            request_uid: uid,
+            stage,
+            error: error.to_string(),
+        }))
+    };
+    let msg = match raw.trim().to_ascii_lowercase().as_str() {
+        "downloading" => stage(CoreUpdateStage::Downloading, ""),
+        "preparing" => stage(CoreUpdateStage::Preparing, ""),
+        "closing" => stage(CoreUpdateStage::Closing, ""),
+        "failed" => stage(CoreUpdateStage::Failed, "Not enough free disk space"),
+        "ready" => FeedMsg::CoreUpdateReply {
+            reply_to: uid,
+            error: String::new(),
+        },
+        "refused" => FeedMsg::CoreUpdateReply {
+            reply_to: uid,
+            error: "Version MoonBot-N6 is not available".to_string(),
+        },
+        _ => return,
+    };
+    let _ = tx.send(msg);
 }
 
 /// A VPS Ubuntu status in the phase `MOON_SYNTH_LINUX_UPDATE` names, or `None` when it is unset.
