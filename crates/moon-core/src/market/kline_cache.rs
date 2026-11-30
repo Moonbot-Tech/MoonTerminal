@@ -38,6 +38,11 @@
 //! See [`legacy_volume_is_quote`] for the full argument. `chunks_v2` rows are NEVER
 //! reinterpreted on read, at any kind: a v2 row stores both volumes, so it is read as written.
 //!
+//! The chart's venue top-up ([`crate::market::kline_fill`]) is a third producer of kinds 5, 30,
+//! 60, 240 and 1440, writing the venue's own public REST bars under the real exchange key. It
+//! writes `chunks_v2` only, after the one-time repair has run, so it adds no row to the v1 table
+//! above and none the repair would touch.
+//!
 //! # The one-time repair of v2 rows (`repair`)
 //!
 //! Until 2026-11-25 only Binance Futures was known to send quote volume, so every other venue's

@@ -36,11 +36,30 @@ pub(super) enum QuoteSource {
     EstimateFromBase(usize),
 }
 
+/// Binance's `interval` token for a bar of `kind_min` minutes, shared by all three hosts.
+///
+/// Measured against the live endpoints on 2026-11-29 (see `venue_caps`, "Coarser bars").
+///
+/// Returns:
+///     The token, or `None` for a kind no chart asks for.
+pub(super) const fn bar_token(kind_min: u32) -> Option<&'static str> {
+    match kind_min {
+        1 => Some("1m"),
+        5 => Some("5m"),
+        30 => Some("30m"),
+        60 => Some("1h"),
+        240 => Some("4h"),
+        1440 => Some("1d"),
+        _ => None,
+    }
+}
+
 /// Fetch one page and return the decoded body.
 ///
 /// Args:
 ///     agent: Shared client.
 ///     route: One of the three Binance routes.
+///     interval: Bar token from [`bar_token`].
 ///     market: Exchange-native market name.
 ///     from_ms: First millisecond of the page, inclusive.
 ///     to_ms: Last millisecond of the page, inclusive.
@@ -51,6 +70,7 @@ pub(super) enum QuoteSource {
 pub(super) fn fetch(
     agent: &ureq::Agent,
     route: KlineRoute,
+    interval: &str,
     market: &str,
     from_ms: i64,
     to_ms: i64,
@@ -59,7 +79,7 @@ pub(super) fn fetch(
     let response = agent
         .get(route.url())
         .query("symbol", market)
-        .query("interval", "1m")
+        .query("interval", interval)
         .query("startTime", from_ms.to_string())
         .query("endTime", to_ms.to_string())
         .query("limit", max_rows.to_string())

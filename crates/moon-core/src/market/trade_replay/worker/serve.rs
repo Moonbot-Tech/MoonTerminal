@@ -389,27 +389,32 @@ pub(super) fn serve(
     }
     let category = bybit_category(venue, &request.market);
     let deadline = asked_at + JOB_DEADLINE;
-    let mut rows: Vec<ChartCandle> = Vec::new();
-    // Whether every page of the window was actually fetched. Two independent things can make this
-    // false, and only `cancelled` below may still be true when this is — see the tick-stage
-    // decision after the forming-bar drop for why the two must not be read as one fact. A
-    // cancelled run keeps its rows — they were paid for — but must NOT be remembered as this
-    // window's answer.
-    let mut complete = true;
-    // Whether the WINDOW ITSELF closed mid-fetch, as opposed to `complete` going false for the
-    // forming-bar drop below: only this one discards the tick upgrade outright.
-    let mut cancelled = false;
     let page_spans = pages(request.window, BAR_MS, route.max_rows());
-    for (index, (from_ms, to_ms)) in page_spans.iter().copied().enumerate() {
-        if request.cancel.load(Ordering::Relaxed) {
-            // The window is gone, or a Retry superseded this request. Whatever was fetched is
-            // still worth merging into the shared cache, so fall through rather than discarding a
-            // page already paid for.
-            complete = false;
-            cancelled = true;
-            break;
-        }
-        if Instant::now() >= deadline {
+    // `complete`: whether every page of the window was actually fetched. Two independent things
+    // can make this false, and only `cancelled` may still be true when this is — see the
+    // tick-stage decision after the forming-bar drop for why the two must not be read as one
+    // fact. A cancelled run keeps its rows — they were paid for — but must NOT be remembered as
+    // this window's answer. `cancelled`: whether the WINDOW ITSELF closed mid-fetch, as opposed
+    // to `complete` going false for the forming-bar drop below: only this one discards the tick
+    // upgrade outright.
+    let walk = walk_klines(
+        agent,
+        gate,
+        route,
+        1,
+        &request.market,
+        category,
+        &page_spans,
+        asked_at,
+        deadline,
+        &request.cancel,
+    );
+    // Only a finished or cancelled walk's rows are served; every other ending answers as a
+    // failure and the trade window discards what it fetched, as it always has.
+    let (mut rows, mut complete, cancelled) = match walk.end {
+        WalkEnd::Done => (walk.rows, true, false),
+        WalkEnd::Cancelled => (walk.rows, false, true),
+        WalkEnd::Overdue => {
             return Served {
                 outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
                     diagnostic: format!("trade replay exceeded {}s", JOB_DEADLINE.as_secs()),
@@ -417,92 +422,28 @@ pub(super) fn serve(
                 tick_stage: None,
             };
         }
-        // The opening claim is before the loop. A later page looks again: the previous
-        // response, or the other lane of this host, may have stopped it since.
-        if index > 0 && gate.claim(route.host(), Instant::now()).is_err() {
-            return rate_limited(gate, route.host());
+        WalkEnd::RateLimited => return rate_limited(gate, route.host()),
+        WalkEnd::OutOfRetention => {
+            return Served {
+                outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
+                    diagnostic: "candle range out of retention".into(),
+                }),
+                tick_stage: None,
+            };
         }
-        gate.pace_weighted(
-            route.host(),
-            super::gate::MIN_INTERVAL,
-            route.request_weight(),
-        );
-        match rest::fetch_klines(
-            agent,
-            route,
-            &request.market,
-            category,
-            from_ms,
-            to_ms,
-            route.max_rows(),
-        ) {
-            Ok(page) => {
-                rows.extend(page);
-                // Record the header. The next iteration's claim is what refuses another page,
-                // including when a stop was already in force and this call did not install a
-                // new one. The last page is kept: it was already paid for.
-                let _ = absorb_notice(gate, route.host());
-            }
-            Err(rest::FetchError::OutOfRetention) => {
-                return Served {
-                    outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
-                        diagnostic: "candle range out of retention".into(),
-                    }),
-                    tick_stage: None,
-                };
-            }
-            Err(rest::FetchError::UnknownSymbol) => {
-                // The venue ANSWERED; it simply does not list this symbol, and a refusal on
-                // record for the host is stale. A weight header on that answer can still stop
-                // the host for every other market that shares it.
-                gate.clear(route.host(), asked_at);
-                let _ = absorb_notice(gate, route.host());
-                return Served {
-                    outcome: TradeReplayOutcome::Failed(TradeReplayFailure::UnknownSymbol),
-                    tick_stage: None,
-                };
-            }
-            Err(rest::FetchError::Throttled { diagnostic, .. }) => {
-                let _ = absorb_notice(gate, route.host());
-                log::warn!("[x] trade-replay {diagnostic} on {}", route.host());
-                return rate_limited(gate, route.host());
-            }
-            Err(rest::FetchError::Transient(diagnostic)) => {
-                // A 5xx that already reports the IP over 75% waits out the minute. Anything
-                // else is the curve: the venue's own failure is what starts the backoff.
-                match absorb_notice(gate, route.host()) {
-                    NoticeEffect::WeightStop | NoticeEffect::Throttled => {
-                        return rate_limited(gate, route.host());
-                    }
-                    NoticeEffect::None => {
-                        gate.refuse(route.host(), Instant::now());
-                        return Served {
-                            outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
-                                diagnostic,
-                            }),
-                            tick_stage: None,
-                        };
-                    }
-                }
-            }
-            Err(rest::FetchError::RequestFault(diagnostic)) => {
-                if matches!(
-                    absorb_notice(gate, route.host()),
-                    NoticeEffect::WeightStop | NoticeEffect::Throttled
-                ) {
-                    return rate_limited(gate, route.host());
-                }
-                return Served {
-                    outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
-                        diagnostic,
-                    }),
-                    tick_stage: None,
-                };
-            }
+        WalkEnd::UnknownSymbol => {
+            return Served {
+                outcome: TradeReplayOutcome::Failed(TradeReplayFailure::UnknownSymbol),
+                tick_stage: None,
+            };
         }
-    }
-    // The venue answered, so its refusal history is stale whatever the rows say.
-    gate.clear(route.host(), asked_at);
+        WalkEnd::Failed(diagnostic) => {
+            return Served {
+                outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient { diagnostic }),
+                tick_stage: None,
+            };
+        }
+    };
     // A window's right edge is routinely in the FUTURE: `replay_window_ms` pads the trade's close by
     // at least `TRAIL_FLOOR_MS`, and nothing clamps that to now. So replaying a trade that closed
     // minutes ago asks every venue for the minute currently forming, and most of them send it.

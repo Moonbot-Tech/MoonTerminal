@@ -18,6 +18,25 @@ use crate::market::trade_replay::venue_caps::{KlineRoute, TradeRoute};
 /// Milliseconds per second, for Gate's second-resolution window and timestamps.
 const MS_PER_S: i64 = 1_000;
 
+/// Gate's `interval` token for a bar of `kind_min` minutes, shared by spot and futures.
+///
+/// Measured against the live endpoints on 2026-11-29 (see `venue_caps`, "Coarser bars"). Both
+/// markets refuse a window reaching further back than the kind's last 10 000 points.
+///
+/// Returns:
+///     The token, or `None` for a kind no chart asks for.
+pub(super) const fn bar_token(kind_min: u32) -> Option<&'static str> {
+    match kind_min {
+        1 => Some("1m"),
+        5 => Some("5m"),
+        30 => Some("30m"),
+        60 => Some("1h"),
+        240 => Some("4h"),
+        1440 => Some("1d"),
+        _ => None,
+    }
+}
+
 /// Fetch one page and return the decoded body.
 ///
 /// Gate's window is in SECONDS while every caller here works in milliseconds, so the bounds are
@@ -30,6 +49,7 @@ const MS_PER_S: i64 = 1_000;
 /// Args:
 ///     agent: Shared client.
 ///     route: [`KlineRoute::GateSpot`] or [`KlineRoute::GateFutures`].
+///     interval: Bar token from [`bar_token`].
 ///     market: Exchange-native market name, e.g. `BTC_USDT`.
 ///     from_ms: First millisecond of the page, inclusive.
 ///     to_ms: Last millisecond of the page, inclusive.
@@ -39,6 +59,7 @@ const MS_PER_S: i64 = 1_000;
 pub(super) fn fetch(
     agent: &ureq::Agent,
     route: KlineRoute,
+    interval: &str,
     market: &str,
     from_ms: i64,
     to_ms: i64,
@@ -54,7 +75,7 @@ pub(super) fn fetch(
     let response = agent
         .get(route.url())
         .query(market_param, market)
-        .query("interval", "1m")
+        .query("interval", interval)
         .query("from", (from_ms / MS_PER_S).to_string())
         .query("to", (to_ms / MS_PER_S).to_string())
         .call()
