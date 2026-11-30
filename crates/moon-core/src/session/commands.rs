@@ -1227,6 +1227,27 @@ impl SessionManager {
         self.send_core_cmd(core, CoreCmd::RestartNow, "restart now")
     }
 
+    /// Ask a core for the order lines its chart still keeps on one market (MoonBot 7.73 N5+).
+    ///
+    /// The answer lands in the store as `CoreData::order_line_snapshots[market]`. An older core
+    /// does not answer, which leaves the market without a snapshot and costs nothing else.
+    ///
+    /// Args:
+    ///     core: Core to ask.
+    ///     market: Exchange-native market name, as the chart pane holds it.
+    ///
+    /// Returns:
+    ///     Whether the command reached the core's channel.
+    pub fn request_core_order_lines(&self, core: CoreId, market: &str) -> Result<()> {
+        self.send_core_cmd(
+            core,
+            CoreCmd::RequestOrderLines {
+                market: market.to_string(),
+            },
+            "request order lines",
+        )
+    }
+
     /// Ask a core to install a release or a named beta/test build.
     ///
     /// This is an INTENT: the command channel accepting it proves only that it was sent, never

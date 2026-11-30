@@ -246,6 +246,16 @@ fn render_graphics_popup<T: GraphicsPopupHost>(
         cfg.mark_price_line,
         |c, v| c.mark_price_line = v,
     );
+    // The order lines the core's own chart still keeps on the market: asked for when the chart
+    // opens, drawn where this terminal saw nothing itself. Off asks the core nothing.
+    let core_lines_cb = flag_cb(
+        &entity,
+        id,
+        "core-order-lines",
+        "chart.graphics.core_order_lines",
+        cfg.core_order_lines,
+        |c, v| c.core_order_lines = v,
+    );
     let hide_move_cb = flag_cb(
         &entity,
         id,
@@ -600,7 +610,8 @@ fn render_graphics_popup<T: GraphicsPopupHost>(
                             .w(px(ROW_W))
                             .gap(design::ui_px(cx, 6.0))
                             .child(last_line_cb)
-                            .child(mark_line_cb),
+                            .child(mark_line_cb)
+                            .child(core_lines_cb),
                     )
                     .child(
                         v_flex()

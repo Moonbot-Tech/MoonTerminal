@@ -1200,6 +1200,30 @@ impl OrderLineStore {
         self.orders.values().filter(move |o| o.market == market)
     }
 
+    /// An order-independent signature of which orders this store holds on one market.
+    ///
+    /// What a store built from the core's chart-line snapshot leaves out depends on exactly this
+    /// set (`core_snapshot`), so a chart rebuilds that store when the signature moves rather than
+    /// on every order message, which also moves the store's revision for a price change.
+    ///
+    /// Args:
+    ///     market: The market whose orders are signed.
+    ///
+    /// Returns:
+    ///     The same value for the same set of uids, whatever their order.
+    pub fn market_uid_signature(&self, market: &str) -> u64 {
+        self.iter_market(market).fold(0u64, |sig, order| {
+            // A multiplicative mix per uid, summed: order-independent, and two sets that differ by
+            // one uid differ in the sum.
+            sig.wrapping_add(
+                order
+                    .uid
+                    .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    .rotate_left(29),
+            )
+        })
+    }
+
     /// Iterates only active orders on a market, using the incrementally maintained open index.
     pub fn iter_open_market<'a>(
         &'a self,
@@ -1318,6 +1342,7 @@ fn explicit_close_reason(row: &OrderRow) -> OrderCloseReason {
 }
 
 mod archived;
+mod core_snapshot;
 pub use archived::{ArchivedOrdersInput, ReportEntry, ReportExit};
 
 #[cfg(test)]

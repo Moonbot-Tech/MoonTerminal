@@ -236,6 +236,12 @@ pub struct ChartGraphicsCfg {
     /// Whether liquidation trades draw their crosses beside the trade marks.
     #[serde(default, deserialize_with = "de_lenient_false")]
     pub liquidations: bool,
+    /// Whether the chart asks the core for the order lines its own chart still keeps on the
+    /// market (MoonBot 7.73 N5+) and draws those this terminal did not see itself, a buy moved and
+    /// cancelled while it was off among them. Off asks nothing. A new display feature, so an
+    /// existing profile without the field gets it on.
+    #[serde(default = "def_true", deserialize_with = "de_lenient_true")]
+    pub core_order_lines: bool,
 
     // --- Trade marks. Moved here from `ChartTheme` so they are per TAB rather than per theme. ---
     /// Multiplier on the trade-cross marker size. The device pixel ratio is applied separately and
@@ -439,6 +445,7 @@ impl Default for ChartGraphicsCfg {
             mark_price_line: false,
             moonshot_zone: true,
             liquidations: false,
+            core_order_lines: true,
             marker_scale: def_marker_scale(),
             trade_volume_alpha: def_trade_volume_alpha(),
             trade_kind: TradeKind::Crosses,

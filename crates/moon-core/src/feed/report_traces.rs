@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 /// Which line of the order one archived trace describes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ArchivedLineKind {
     /// The entry leg: a plain, stop or limit buy on the wire, all one line on the chart.
     Entry,
@@ -54,6 +54,56 @@ pub enum ReportTracesOutcome {
     Failed(String),
 }
 
+/// Project one line in the core's chart geometry into the terminal's own form.
+///
+/// Shared by the closed-trade archive and by the core's live chart-line snapshot
+/// (`feed::core_order_lines`): both carry the same point layout (`docs/reports.md`, geometry).
+///
+/// Args:
+///     own: `false` for geometry inherited through a join or a split.
+///     order_type: The line's order type; anything but an entry or an exit is not drawn.
+///     stop_price: The stop marker's price; zero or less means none.
+///     stop_time: The stop marker's end; zero means none.
+///     points: The core's chart points.
+///
+/// Returns:
+///     The line, or `None` for an undrawable type or a line without a usable point.
+pub(crate) fn line_from_proto(
+    own: bool,
+    order_type: moonproto::OrderType,
+    stop_price: f64,
+    stop_time: moonproto::MoonTime,
+    points: &[moonproto::ReportTracePoint],
+) -> Option<ArchivedOrderTrace> {
+    let kind = match order_type {
+        moonproto::OrderType::Sell => ArchivedLineKind::Exit,
+        moonproto::OrderType::Buy
+        | moonproto::OrderType::BuyStop
+        | moonproto::OrderType::BuyLimit => ArchivedLineKind::Entry,
+        _ => return None,
+    };
+    let points: Vec<(f64, f64)> = points
+        .iter()
+        .filter_map(|p| {
+            let time_ms = p.time.unix_millis();
+            (time_ms > 1 && p.price.is_finite() && p.price > 0.0)
+                .then_some((time_ms as f64, p.price))
+        })
+        .collect();
+    if points.is_empty() {
+        return None;
+    }
+    let stop_time_ms = stop_time.unix_millis();
+    let has_stop = stop_price.is_finite() && stop_price > 0.0 && stop_time_ms > 1;
+    Some(ArchivedOrderTrace {
+        own,
+        kind,
+        stop_price: has_stop.then_some(stop_price),
+        stop_time_ms: has_stop.then_some(stop_time_ms as f64),
+        points,
+    })
+}
+
 /// Project MoonProto's parsed archive into the terminal's own lines.
 ///
 /// Lines of an unknown order type are dropped rather than guessed at, and so is a line with no
@@ -70,35 +120,13 @@ pub fn archived_traces_from_proto(traces: &[moonproto::ReportTrace]) -> Vec<Arch
     let out: Vec<ArchivedOrderTrace> = traces
         .iter()
         .filter_map(|trace| {
-            let kind = match trace.order_type {
-                moonproto::OrderType::Sell => ArchivedLineKind::Exit,
-                moonproto::OrderType::Buy
-                | moonproto::OrderType::BuyStop
-                | moonproto::OrderType::BuyLimit => ArchivedLineKind::Entry,
-                _ => return None,
-            };
-            let points: Vec<(f64, f64)> = trace
-                .points
-                .iter()
-                .filter_map(|p| {
-                    let time_ms = p.time.unix_millis();
-                    (time_ms > 1 && p.price.is_finite() && p.price > 0.0)
-                        .then_some((time_ms as f64, p.price))
-                })
-                .collect();
-            if points.is_empty() {
-                return None;
-            }
-            let stop_time_ms = trace.stop_time.unix_millis();
-            let has_stop =
-                trace.stop_price.is_finite() && trace.stop_price > 0.0 && stop_time_ms > 1;
-            Some(ArchivedOrderTrace {
-                own: trace.own,
-                kind,
-                stop_price: has_stop.then_some(trace.stop_price),
-                stop_time_ms: has_stop.then_some(stop_time_ms as f64),
-                points,
-            })
+            line_from_proto(
+                trace.own,
+                trace.order_type,
+                trace.stop_price,
+                trace.stop_time,
+                &trace.points,
+            )
         })
         .collect();
     if out.len() != traces.len() {

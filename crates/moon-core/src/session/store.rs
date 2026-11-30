@@ -375,6 +375,14 @@ pub struct CoreData {
     /// The core's answer to `core_update_request`: its UID and the error text, empty when the
     /// package is ready.
     pub core_update_reply: Option<(u64, String)>,
+    /// The order lines this core's chart still keeps, per market a chart asked about (MoonBot
+    /// 7.73 N5+). Each answer replaces its market's entry; observed through
+    /// `order_line_snapshots_rev`. Only markets a chart asked about are ever here, at most one
+    /// answer each, and a replacement connection clears them all: bounded by the markets opened
+    /// on one connection, each about a hundred legs.
+    pub order_line_snapshots: HashMap<String, Arc<crate::feed::CoreOrderLines>>,
+    /// Bumped on every answer and on every clear.
+    pub order_line_snapshots_rev: u64,
     /// The core's folder tree, empty folders included, observed through `folders_rev`.
     ///
     /// Its `supported` flag is what tells a caller whether an empty folder can be sent to this core
@@ -761,6 +769,8 @@ impl CoreData {
             core_update_request: None,
             core_update_progress: None,
             core_update_reply: None,
+            order_line_snapshots: HashMap::new(),
+            order_line_snapshots_rev: 0,
             folders_rev: 0,
             startup_rev: 0,
             news_rev: 0,
@@ -1019,6 +1029,12 @@ impl CoreData {
         // The addressed update's stage is re-reported by the replacement; the request and its
         // answer stay, since the update queue still matches the restarted core against them.
         self.core_update_progress = None;
+        // The order-line snapshots link to order uids of the replaced session; the charts ask the
+        // replacement again.
+        if !self.order_line_snapshots.is_empty() {
+            self.order_line_snapshots.clear();
+            self.order_line_snapshots_rev = self.order_line_snapshots_rev.wrapping_add(1);
+        }
         if had_linux || had_pending || had_error || self.linux_update_fresh {
             self.linux_update_fresh = false;
             self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
@@ -1655,6 +1671,11 @@ impl CoreData {
             }
             FeedMsg::CoreUpdateProgress(progress) => {
                 self.core_update_progress = progress;
+            }
+            FeedMsg::CoreOrderLines(snapshot) => {
+                self.order_line_snapshots
+                    .insert(snapshot.market.clone(), snapshot);
+                self.order_line_snapshots_rev = self.order_line_snapshots_rev.wrapping_add(1);
             }
             FeedMsg::CoreUpdateReply { reply_to, error } => {
                 // An answer to any older request describes an attempt the queue has closed.
