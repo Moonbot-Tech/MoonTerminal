@@ -581,7 +581,9 @@ fn attempt(agent: &ureq::Agent, gate: &ReplayGate, job: Job) -> Option<Job> {
     }
 }
 
-/// Keeps the closed bars inside the asked window and stores them, noting a landing.
+/// Keeps the closed bars inside the asked window and stores them where the cache has none, noting
+/// a landing. The window spans every hole of its kind, so the bars between them are the terminal's
+/// own, aggregated from the trades it received; those stay as they are.
 fn store(job: &Job, mut rows: Vec<ChartCandle>, kind_ms: i64) {
     let now_ms = crate::util::time::now_unix_ms_i64();
     let (from, to) = (job.asked.0 as f64, job.asked.1 as f64);
@@ -599,7 +601,7 @@ fn store(job: &Job, mut rows: Vec<ChartCandle>, kind_ms: i64) {
     let count = rows.len();
     let stored = job
         .cache
-        .merge_batch_confirmed(vec![MergeItem {
+        .fill_missing_confirmed(vec![MergeItem {
             exchange: job.exchange.clone(),
             market: job.market.clone(),
             kind_min: job.kind_min,
