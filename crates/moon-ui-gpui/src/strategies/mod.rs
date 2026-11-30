@@ -193,7 +193,7 @@ pub struct StrategiesView {
     /// Field-dependency rules from `param_deps.toml`, hot-reloaded only with the opt-in environment flag.
     rules: Rules,
     /// Copied strategy or folder source data, retained for cross-core pasting.
-    clipboard: Option<Vec<tree::ops::ClipItem>>,
+    clipboard: Option<tree::ops::Clipboard>,
     /// Names submitted for creation but not yet echoed by the core, keyed by core and name.
     /// Reserving them prevents rapid pastes from reading one store snapshot and generating the same
     /// name repeatedly. A reservation is cleared once the name appears in the store.

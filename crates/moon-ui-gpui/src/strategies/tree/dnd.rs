@@ -32,7 +32,7 @@ impl StrategiesView {
     pub(super) fn retire_replaced_cut(&mut self, cx: &mut Context<Self>) {
         if self.cut.is_some() {
             let text = cx.read_from_clipboard().and_then(|item| item.text());
-            if !ops::clipboard_matches_internal(self.clipboard.as_deref(), text.as_deref()) {
+            if !ops::clipboard_matches_internal(self.clipboard.as_ref(), text.as_deref()) {
                 self.cut = None;
                 cx.notify();
             }
@@ -51,7 +51,7 @@ impl StrategiesView {
             .and_then(|data| data.schema.as_ref())
             .map(|schema| schema.kinds.as_slice())
             .unwrap_or_default();
-        ops::resolve_clipboard(self.clipboard.as_deref(), text.as_deref(), kinds)
+        ops::resolve_clipboard(self.clipboard.as_ref(), text.as_deref(), kinds)
     }
 
     // ── Clipboard: copy and paste ────────────────────────────────────────────
@@ -65,7 +65,12 @@ impl StrategiesView {
         }
         // Each row keeps its own `(core, id)` so a paste back onto that core lands beside it.
         let refs: Vec<(CoreId, &StrategyRow)> = rows.iter().map(|(c, r)| (*c, r)).collect();
-        self.set_clipboard(ops::copy_rows(&refs), cx);
+        let clip = ops::copy_rows(&refs)
+            .into_iter()
+            .zip(refs.iter().map(|(core, _)| *core))
+            .map(|(item, core)| (core, item))
+            .collect();
+        self.set_clipboard(clip, cx);
         cx.notify();
     }
 
@@ -86,6 +91,9 @@ impl StrategiesView {
             let store = self.backend.read(cx).session.store();
             let Some(cd) = store.core(core) else { return };
             ops::copy_folder(&cd.strategies, &path)
+                .into_iter()
+                .map(|item| (core, item))
+                .collect()
         };
         self.set_clipboard(clip, cx);
         cx.notify();
@@ -204,11 +212,35 @@ impl StrategiesView {
 
     /// Stores an internal clipboard and a textual copy in the system clipboard.
     ///
-    /// A strategy or folder can therefore be pasted into a text editor, shared, and accepted back
-    /// by `paste_into`.
-    fn set_clipboard(&mut self, clip: Vec<ops::ClipItem>, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(ops::clip_to_text(&clip)));
-        self.clipboard = Some(clip);
+    /// The text is MoonBot's own strategy export, so a strategy or folder pastes into MoonBot's
+    /// strategy window, into a text editor or a message, and back into a terminal by `paste_into`.
+    ///
+    /// Args:
+    ///     clip: Each copied strategy with the core it was copied from; that core's schema fills
+    ///         the fields MoonBot's export always writes.
+    ///     cx: View context used to read the schemas and write the clipboard.
+    fn set_clipboard(&mut self, clip: Vec<(CoreId, ops::ClipItem)>, cx: &mut Context<Self>) {
+        let clipboard = {
+            let store = self.backend.read(cx).session.store();
+            let entries = clip
+                .into_iter()
+                .map(|(core, item)| {
+                    let kind = store
+                        .core(core)
+                        .and_then(|data| data.schema.as_ref())
+                        .and_then(|schema| {
+                            schema
+                                .kinds
+                                .iter()
+                                .find(|kind| kind.ordinal == item.kind_ordinal)
+                        });
+                    (item, kind)
+                })
+                .collect();
+            ops::make_clipboard(entries)
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(clipboard.text.clone()));
+        self.clipboard = Some(clipboard);
         // A COPY retires any pending cut, here rather than at each caller: the clipboard is what a
         // paste reads, so a cut left standing beside a newer copy would move rows the operator has
         // stopped pointing at.
