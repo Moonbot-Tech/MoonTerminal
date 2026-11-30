@@ -99,6 +99,9 @@ pub(super) fn send_account_state(
     send_health(core_uid, tx);
     let _ = tx.send(FeedMsg::ApiExpiry(api_expiry(core_uid, now)));
     let _ = tx.send(FeedMsg::Problems(problems(core_uid, now)));
+    if let Some(state) = linux_update(core_uid, now) {
+        let _ = tx.send(FeedMsg::LinuxUpdate(Some(Arc::new(state))));
+    }
     send_telegram(tx);
     let _ = tx.send(FeedMsg::ChartText(vec![ChartTextRows {
         market: market.to_string(),
@@ -107,6 +110,73 @@ pub(super) fn send_account_state(
     let rows = orders(core_uid, market, price, strategy, now);
     let _ = tx.send(FeedMsg::Orders(rows.clone().into()));
     let _ = tx.send(FeedMsg::OrderLines(rows.into()));
+}
+
+/// A VPS Ubuntu status in the phase `MOON_SYNTH_LINUX_UPDATE` names, or `None` when it is unset.
+///
+/// The only way to put the Core Status Linux row on screen without a real VPS: a live core's
+/// status changes only when its host's packages do, and pressing the button there would hold that
+/// host's trading. Each synthetic core sits on its own address (see the endpoint above), so the
+/// host id follows the same `uid % 200`. Nothing answers a Start or Cancel: the command drain
+/// executes nothing.
+///
+/// Args:
+///     core_uid: The synthetic core's uid.
+///     now: The moment everything here is stamped with, in Unix milliseconds.
+fn linux_update(core_uid: u64, now: f64) -> Option<crate::feed::LinuxUpdateState> {
+    use crate::feed::{LinuxUpdateEvent, LinuxUpdatePhase, LinuxUpdateSeverity, LinuxUpdateState};
+    let raw = std::env::var("MOON_SYNTH_LINUX_UPDATE").ok()?;
+    let phase = LinuxUpdatePhase::parse(raw.trim());
+    let secs = (now / 1000.0) as i64;
+    let installing = phase == LinuxUpdatePhase::Installing;
+    let failed = phase == LinuxUpdatePhase::Failed;
+    let journal = phase.is_running() || phase == LinuxUpdatePhase::Done;
+    Some(LinuxUpdateState {
+        host_id: format!("synth-vps-{}", core_uid % 200),
+        host: format!("synth-vps-{}", core_uid % 200),
+        revision: 7,
+        detail: match phase {
+            LinuxUpdatePhase::Preparing => "Waiting for entry cancellations: BB1".to_string(),
+            LinuxUpdatePhase::Installing => "Installing Ubuntu packages".to_string(),
+            LinuxUpdatePhase::Done => "Linux updated; cores ready".to_string(),
+            _ => String::new(),
+        },
+        phase,
+        available: Some(7),
+        severity: LinuxUpdateSeverity::Noncritical,
+        checked_utc: Some(secs - 3_600),
+        check_error: if failed {
+            "apt-get exited with code 100".to_string()
+        } else {
+            String::new()
+        },
+        severity_error: String::new(),
+        cores: vec!["BB1".to_string(), "BinF1".to_string()],
+        progress_percent: if installing {
+            "42".to_string()
+        } else {
+            String::new()
+        },
+        progress_message: if installing {
+            "Unpacking libssl3".to_string()
+        } else {
+            String::new()
+        },
+        events: if journal {
+            vec![
+                LinuxUpdateEvent {
+                    utc: secs - 120,
+                    text: "Core will restart: BB1".to_string(),
+                },
+                LinuxUpdateEvent {
+                    utc: secs - 60,
+                    text: "Waiting for entry cancellations: BB1".to_string(),
+                },
+            ]
+        } else {
+            Vec::new()
+        },
+    })
 }
 
 /// Send the core's current health reading.

@@ -1019,6 +1019,12 @@ pub enum CoreCmd {
     /// One action on the core's observers ("Защита от зависаний"). See [`WatchdogCmd`]; nested
     /// for the reason [`Self::Telegram`] is, with the handler in `feed/live/watchdog.rs`.
     Watchdog(WatchdogCmd),
+    /// Start or cancel the Ubuntu maintenance of the core's VPS, against the state revision the
+    /// user saw. HOST-WIDE: every core on that VPS holds entries while it runs.
+    LinuxUpdate {
+        action: LinuxUpdateAction,
+        revision: i64,
+    },
 }
 
 /// Complete market-role assignment published independently of the bounded command backlog.

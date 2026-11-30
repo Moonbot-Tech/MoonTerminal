@@ -1353,6 +1353,11 @@ pub(super) fn drain_commands(
                     let _ = tx.send(msg);
                 }
             }
+            Ok(CoreCmd::LinuxUpdate { action, revision }) => {
+                // On the feed channel before the answer can exist, as an observer request is.
+                let msg = super::linux_update::handle(client, server.id, action, revision);
+                let _ = tx.send(msg);
+            }
             Ok(CoreCmd::SetAutoDetect(on)) => {
                 // Passive mode off/on; the new value reaches the store via RuntimeStateUpdated,
                 // the same command that carries `is_started`.

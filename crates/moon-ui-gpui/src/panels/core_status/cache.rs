@@ -682,6 +682,13 @@ impl CoreStatusView {
                     .cores
                     .iter()
                     .any(|core| b.warn.core_exch_warn(core.id));
+                // Read here, on the same 1 Hz rebuild as the rest of the card, rather than on its
+                // own trigger: a maintenance phase changes over minutes, not frames.
+                let store = b.session.store();
+                group.linux =
+                    super::linux::server_linux(group.cores.iter().map(|core| core.id), |id| {
+                        store.core(id)
+                    });
             }
             let scope = self.effective_scope(b);
             let core_ids: HashSet<CoreId> = scope.ids().iter().copied().collect();

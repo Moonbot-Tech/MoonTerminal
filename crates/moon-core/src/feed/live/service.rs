@@ -16,6 +16,11 @@ use crate::feed::{CoreCmd, CoreServiceResult, FeedMsg, ServiceDomain};
 /// Returns:
 ///     The message, or `None` for any command nobody waits on.
 pub(super) fn dropped(cmd: &CoreCmd, reason: &str) -> Option<FeedMsg> {
+    // A Linux maintenance request is not a service-settings action, but the person who pressed it
+    // waits on its answer the same way, so a drop reports through its own message.
+    if matches!(cmd, CoreCmd::LinuxUpdate { .. }) {
+        return Some(FeedMsg::LinuxUpdateSent(Err(format!("dropped: {reason}"))));
+    }
     let action = match cmd {
         CoreCmd::Watchdog(cmd) => cmd.tracked_action(),
         CoreCmd::Telegram(cmd) => cmd.tracked_action(),

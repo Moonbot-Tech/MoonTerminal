@@ -44,6 +44,7 @@ mod deadline;
 mod default_settings;
 mod dirty;
 mod identity_refresh;
+mod linux_update;
 mod market_role;
 mod pending_turns;
 mod ping_clock;
@@ -847,6 +848,9 @@ pub(super) fn run(
                     // token), and their row ids die with the process that issued them.
                     let _ = tx.send(FeedMsg::Watchdog(None));
                     watchdog_seen = false;
+                    // And for the VPS Ubuntu state, which moonproto clears in the same place. The
+                    // replacement process answers its own GetState, which refills it.
+                    let _ = tx.send(FeedMsg::LinuxUpdate(None));
                     // The wallet lists were answered by the process that went away, and MoonProto
                     // keeps them. Republish them as never answered: the replacement may run
                     // another account, and only its own answer may date them again.
@@ -1805,6 +1809,52 @@ pub(super) fn run(
             if tx.send(FeedMsg::Watchdog(watchdog)).is_err() {
                 break;
             }
+        }
+        // The VPS Ubuntu status. Read from the RETAINED state, where moonproto keeps the newest
+        // revision per host, so a reply carrying an older one cannot roll the screen back. The
+        // event arrives before `Ready` too, which is what lets a rebooting host show its recovery
+        // while the core is still logging in. Answers to this terminal's requests follow the
+        // state, so a refusal finds the state it was refused against already in the store.
+        let linux = settings_event_snapshot(
+            &events,
+            &client,
+            |ev| matches!(ev, Event::Settings(SettingsEvent::LinuxUpdate { .. })),
+            |state| {
+                Some(
+                    state
+                        .settings()
+                        .linux_update
+                        .as_ref()
+                        .map(|s| Arc::new(linux_update::state_from_proto(s))),
+                )
+            },
+        );
+        if let Some(linux) = linux {
+            if tx.send(FeedMsg::LinuxUpdate(linux)).is_err() {
+                break;
+            }
+        }
+        let mut linux_sent = true;
+        for ev in &events {
+            if let Event::Settings(SettingsEvent::LinuxUpdate {
+                reply_to, error, ..
+            }) = ev
+            {
+                if *reply_to == 0 {
+                    continue;
+                }
+                let msg = FeedMsg::LinuxUpdateReply {
+                    reply_to: *reply_to,
+                    error: error.clone(),
+                };
+                if tx.send(msg).is_err() {
+                    linux_sent = false;
+                    break;
+                }
+            }
+        }
+        if !linux_sent {
+            break;
         }
         // Every acknowledgement, for either service block, AFTER the snapshots above: a banner
         // that settles on one must find the state it describes already in the store.

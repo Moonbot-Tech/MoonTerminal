@@ -8,6 +8,7 @@ mod core_settings;
 mod core_status;
 mod core_telegram;
 mod core_watchdog;
+mod linux_update;
 
 pub use core_features::{CoreFeatures, ForceCancelGate};
 pub use core_folders::CoreFolders;
@@ -35,6 +36,10 @@ pub use core_watchdog::{
     CoreServiceResult, CoreWatchdogEntry, CoreWatchdogState, ServiceAction, ServiceDomain,
     ServicePending, ServiceTrack, ServiceTracks, ServiceVerdict, WATCHDOG_MIN_CREDENTIAL_CHARS,
     WatchdogCmd, WatchdogEditError, WatchdogEntryEdit, WatchdogSettingsEdit, WatchdogStatus,
+};
+pub use linux_update::{
+    LINUX_UPDATE_PROBLEM_KIND, LinuxUpdateAction, LinuxUpdateEvent, LinuxUpdatePhase,
+    LinuxUpdateSeverity, LinuxUpdateState,
 };
 
 mod client_trade;
@@ -389,6 +394,19 @@ pub enum FeedMsg {
     },
     /// The core acknowledged a service-settings request — this terminal's or anyone's.
     ServiceResult(CoreServiceResult),
+    /// The host's Ubuntu update status RECEIVED from the core, read from MoonProto's retained
+    /// state (newest revision per host). `None` means the library holds none — an older core, or
+    /// a Windows one.
+    LinuxUpdate(Option<std::sync::Arc<LinuxUpdateState>>),
+    /// A Start or Cancel left this terminal as `Ok(request_id)`, or could not (`Err` carries a
+    /// technical token for the log). Sent before any answer to it can be processed.
+    LinuxUpdateSent(Result<u64, String>),
+    /// The core answered a Linux update request: an empty `error` means it was accepted, and the
+    /// outcome then shows in the following states.
+    LinuxUpdateReply {
+        reply_to: u64,
+        error: String,
+    },
     /// The core's folder tree, empty folders included, whenever it or the folders the strategies
     /// imply have changed.
     ///

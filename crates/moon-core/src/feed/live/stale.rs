@@ -92,7 +92,10 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::ResetMarketSession { .. }
         | CoreCmd::ClearProblems
         // A ban's duration counts from delivery, so a late one outlasts what was asked for.
-        | CoreCmd::SetTempBlacklist { .. } => true,
+        | CoreCmd::SetTempBlacklist { .. }
+        // Host-wide maintenance holds every core's entries; a late start would begin it at a
+        // moment nobody chose, against a state the reconnect has since replaced.
+        | CoreCmd::LinuxUpdate { .. } => true,
         // moonproto forbids replaying an observer change or a cancellation after a reconnect, and
         // the row ids an edit carries belong to the session that issued them. A refresh changes
         // nothing and is right to arrive late.

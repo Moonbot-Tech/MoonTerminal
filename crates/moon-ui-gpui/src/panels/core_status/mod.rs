@@ -25,6 +25,7 @@ mod interactions;
 mod ip_cell;
 #[cfg(test)]
 mod layout_fixture;
+mod linux;
 mod mode;
 mod model;
 mod open;

@@ -1438,11 +1438,12 @@ impl CoreStatusView {
     }
 }
 
-/// The chrome both diagnostic confirms share: title, question, No, and a coloured Yes.
+/// The chrome the panel's confirms share — the two diagnostic ones and the VPS Linux update
+/// (`linux.rs`): title, question, No, and a coloured Yes.
 ///
-/// One builder rather than two copies of forty lines, because the two dialogs differ in exactly
-/// three things — their words, their button colour, and what Yes does — and a second copy is how
-/// only one of them gets a fix.
+/// One builder rather than copies of forty lines, because the dialogs differ in exactly three
+/// things — their words, their button colour, and what Yes does — and a second copy is how only
+/// one of them gets a fix.
 ///
 /// The flat frame — `shell_high` fill, `border` edge, solid rule under the title — is the Flat
 /// skin's. Under Facet the dialog keeps the popup surface MoonUI gives it, and that rule fades.
@@ -1459,7 +1460,7 @@ impl CoreStatusView {
 /// Returns:
 ///     The built dialog.
 #[allow(clippy::too_many_arguments)]
-fn problem_confirm_dialog(
+pub(super) fn problem_confirm_dialog(
     dialog: moon_ui::MoonDialog,
     title: String,
     question: String,

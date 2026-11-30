@@ -647,6 +647,7 @@ pub(super) fn core_status_table(
             update_menu::open_update_row_menu(
                 &backend,
                 scope,
+                Vec::new(),
                 window.mouse_position(),
                 window,
                 app,

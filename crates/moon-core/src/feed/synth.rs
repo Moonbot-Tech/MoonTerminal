@@ -18,6 +18,10 @@
 //! that often, cycling through every shape a core can send (see `entry_correction_case`). It is the
 //! only way to drive the chart's entry-range notice without placing a real order that hits an
 //! exchange limit. Off unless set; a still market sends none.
+//!
+//! `MOON_SYNTH_LINUX_UPDATE=<phase>` (with `MOON_SYNTH_CORE_STATE`) reports a VPS Ubuntu status in
+//! that phase — `idle`, `preparing`, `installing`, `failed`, `done`… — so the Core Status Linux row
+//! can be shot without a real host. Nothing answers its buttons.
 
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};

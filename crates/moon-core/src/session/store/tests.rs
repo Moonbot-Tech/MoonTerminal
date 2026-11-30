@@ -2068,3 +2068,123 @@ fn entry_price_notices_are_per_market_and_restart_on_repeat() {
     );
     assert!(core.entry_price_notices.contains_key("XBETAUSDT"));
 }
+
+/// A Linux host state with packages waiting, nothing running.
+fn linux_state(revision: i64) -> Arc<crate::feed::LinuxUpdateState> {
+    Arc::new(crate::feed::LinuxUpdateState {
+        host_id: "vps-1".to_string(),
+        host: "vps".to_string(),
+        revision,
+        phase: crate::feed::LinuxUpdatePhase::Idle,
+        available: Some(7),
+        severity: crate::feed::LinuxUpdateSeverity::Noncritical,
+        checked_utc: Some(1_700_000_000),
+        check_error: String::new(),
+        severity_error: String::new(),
+        detail: String::new(),
+        cores: vec!["one".to_string()],
+        progress_percent: String::new(),
+        progress_message: String::new(),
+        events: Vec::new(),
+    })
+}
+
+/// Only the answer to the request this terminal waits on settles it, and a refusal is kept for
+/// the reader; an answer to an id the store gave up on changes nothing.
+#[test]
+fn a_linux_update_answer_settles_only_the_request_it_answers() {
+    let mut cd = CoreData::new();
+    cd.apply(FeedMsg::Status(ConnStatus::Ready));
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(4))));
+    assert!(cd.linux_update_fresh);
+
+    cd.apply(FeedMsg::LinuxUpdateSent(Ok(11)));
+    assert_eq!(cd.linux_update_pending, Some(11));
+    let rev = cd.linux_update_rev;
+    cd.apply(FeedMsg::LinuxUpdateReply {
+        reply_to: 99,
+        error: "stale".to_string(),
+    });
+    assert_eq!(cd.linux_update_pending, Some(11));
+    assert_eq!(cd.linux_update_rev, rev);
+
+    cd.apply(FeedMsg::LinuxUpdateReply {
+        reply_to: 11,
+        error: "revision changed".to_string(),
+    });
+    assert_eq!(cd.linux_update_pending, None);
+    assert_eq!(cd.linux_update_error.as_deref(), Some("revision changed"));
+
+    cd.apply(FeedMsg::LinuxUpdateSent(Ok(12)));
+    assert_eq!(
+        cd.linux_update_error, None,
+        "a new send clears the old refusal"
+    );
+    cd.apply(FeedMsg::LinuxUpdateReply {
+        reply_to: 12,
+        error: String::new(),
+    });
+    assert_eq!(cd.linux_update_error, None);
+}
+
+/// A lost link keeps the phase on screen — a rebooting VPS drops its cores — but nothing may be
+/// started from it, and a request sent before the drop is no longer waited on. A replacement
+/// connection forgets the machine entirely.
+#[test]
+fn a_lost_link_keeps_the_linux_state_stale_and_a_replacement_clears_it() {
+    let mut cd = CoreData::new();
+    cd.apply(FeedMsg::Status(ConnStatus::Ready));
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(4))));
+    cd.apply(FeedMsg::LinuxUpdateSent(Ok(5)));
+    cd.linux_update_error = Some("old".to_string());
+
+    cd.apply(FeedMsg::Status(ConnStatus::Disconnected));
+    assert!(cd.linux_update.is_some());
+    assert!(!cd.linux_update_fresh);
+    assert_eq!(cd.linux_update_pending, None);
+
+    cd.begin_connection_attempt();
+    assert!(cd.linux_update.is_none());
+    assert_eq!(cd.linux_update_error, None);
+}
+
+/// A refusal is about the state it was refused against: a newer revision (typically another
+/// terminal's maintenance starting) clears it, so it stops covering the live progress.
+#[test]
+fn a_newer_linux_state_clears_an_old_refusal() {
+    let mut cd = CoreData::new();
+    cd.apply(FeedMsg::Status(ConnStatus::Ready));
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(4))));
+    cd.apply(FeedMsg::LinuxUpdateSent(Ok(1)));
+    cd.apply(FeedMsg::LinuxUpdateReply {
+        reply_to: 1,
+        error: "revision changed".to_string(),
+    });
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(4))));
+    assert!(
+        cd.linux_update_error.is_some(),
+        "the same revision keeps it"
+    );
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(5))));
+    assert_eq!(cd.linux_update_error, None);
+}
+
+/// The feed applies a status change before the settings events of the same batch, so a refusal
+/// queued just behind a link drop arrives after the wait has ended — and must still be shown.
+#[test]
+fn a_refusal_behind_a_link_drop_is_still_reported() {
+    let mut cd = CoreData::new();
+    cd.apply(FeedMsg::Status(ConnStatus::Ready));
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(4))));
+    cd.apply(FeedMsg::LinuxUpdateSent(Ok(8)));
+    cd.apply(FeedMsg::Status(ConnStatus::Disconnected));
+    assert_eq!(cd.linux_update_pending, None);
+    cd.apply(FeedMsg::LinuxUpdateReply {
+        reply_to: 8,
+        error: "maintenance already running".to_string(),
+    });
+    assert_eq!(
+        cd.linux_update_error.as_deref(),
+        Some("maintenance already running")
+    );
+}

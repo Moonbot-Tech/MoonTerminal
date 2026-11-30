@@ -68,6 +68,7 @@ fn server(name: &str, id: CoreId, warned: bool) -> ServerStatusGroup {
         process_memory_mb: None,
         free_physical_memory_mb: None,
         logical_cpu_count: None,
+        linux: None,
     }
 }
 
