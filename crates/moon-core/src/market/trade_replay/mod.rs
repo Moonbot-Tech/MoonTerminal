@@ -31,6 +31,7 @@
 pub mod archive;
 pub mod coverage;
 pub mod gate;
+pub(crate) mod kline_walk;
 mod read_ticks;
 pub use read_ticks::ReplayTickWindow;
 pub mod rest;
@@ -559,16 +560,22 @@ pub fn replay_window_ms(open_ms: i64, close_ms: i64, margin_ms: i64) -> Option<R
 ///     Inclusive `(from_ms, to_ms)` pairs in ascending order; empty when `max_rows` or `bar_ms`
 ///     is zero, which no route reports and which would otherwise loop forever.
 pub fn pages(window: ReplayWindow, bar_ms: i64, max_rows: usize) -> Vec<(i64, i64)> {
+    page_spans(window.from_ms, window.to_ms, bar_ms, max_rows)
+}
+
+/// [`pages`] over an inclusive `[from_ms, to_ms]` span rather than a trade window, for a caller
+/// with no trade (the chart's history top-up, [`crate::market::kline_fill`]).
+pub fn page_spans(from_ms: i64, to_ms: i64, bar_ms: i64, max_rows: usize) -> Vec<(i64, i64)> {
     if bar_ms <= 0 || max_rows == 0 {
         return Vec::new();
     }
     let step = bar_ms.saturating_mul(max_rows as i64);
     let mut out = Vec::new();
-    let mut cursor = window.from_ms;
-    while cursor <= window.to_ms {
-        let end = cursor.saturating_add(step - 1).min(window.to_ms);
+    let mut cursor = from_ms;
+    while cursor <= to_ms {
+        let end = cursor.saturating_add(step - 1).min(to_ms);
         out.push((cursor, end));
-        if end == window.to_ms {
+        if end == to_ms {
             break;
         }
         cursor = end + 1;

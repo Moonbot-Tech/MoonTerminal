@@ -289,6 +289,10 @@ impl ChartDataState {
             if self.trade_replay.is_none() {
                 history_source_sig =
                     mix_sig(history_source_sig, pr.history_cursor.cache_completions());
+                // The venue top-up lands and re-asks without moving any core revision; this term
+                // gets the read that picks it up on a quiet market too.
+                history_source_sig =
+                    mix_sig(history_source_sig, pr.history_cursor.venue_fill_wake(now));
             }
             if self.trade_replay.is_none() && self.candle_view.tf_ms() > 60_000 {
                 history_source_sig = mix_sig(history_source_sig, (now / 60_000.0) as u64);

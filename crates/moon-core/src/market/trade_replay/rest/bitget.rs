@@ -10,10 +10,11 @@
 //! market that genuinely did not trade. The URL is fixed in [`KlineRoute::url`] and this comment
 //! is why.
 //!
-//! **BitGet spells the one-minute bar differently on its two markets** — `1min` on spot, `1m` on
-//! futures. Crossing them over is a hard HTTP 400, so it fails loudly, but it is still two tokens
-//! and they live here beside the fetch rather than in one shared constant that would have to
-//! carry a per-market exception.
+//! **BitGet spells its bars differently on its two markets** — `1min` on spot, `1m` on futures,
+//! and so on up to `1h`/`1H`. Crossing them over is a hard HTTP 400, so it fails loudly, but it is
+//! still two token sets and they live here in [`bar_token`] rather than in one shared constant
+//! that would have to carry a per-market exception. Both markets open a plain daily bar at
+//! 16:00 UTC; `1Dutc` is the UTC day the rest of the cache uses.
 
 use serde_json::Value;
 
@@ -22,11 +23,40 @@ use crate::feed::types::{Side, Tick};
 use crate::market::candles::ChartCandle;
 use crate::market::trade_replay::venue_caps::{KlineRoute, TradeRoute};
 
+/// BitGet's `granularity` token for a bar of `kind_min` minutes on one of its two markets.
+///
+/// Measured against the live endpoints on 2026-11-29 (see `venue_caps`, "Coarser bars").
+///
+/// Args:
+///     route: [`KlineRoute::BitgetSpot`] or [`KlineRoute::BitgetFutures`].
+///     kind_min: Bar length in minutes.
+///
+/// Returns:
+///     The token, or `None` for a kind no chart asks for.
+pub(super) const fn bar_token(route: KlineRoute, kind_min: u32) -> Option<&'static str> {
+    let futures = matches!(route, KlineRoute::BitgetFutures);
+    match (kind_min, futures) {
+        (1, false) => Some("1min"),
+        (1, true) => Some("1m"),
+        (5, false) => Some("5min"),
+        (5, true) => Some("5m"),
+        (30, false) => Some("30min"),
+        (30, true) => Some("30m"),
+        (60, false) => Some("1h"),
+        (60, true) => Some("1H"),
+        (240, false) => Some("4h"),
+        (240, true) => Some("4H"),
+        (1440, _) => Some("1Dutc"),
+        _ => None,
+    }
+}
+
 /// Fetch one page and return the decoded body.
 ///
 /// Args:
 ///     agent: Shared client.
 ///     route: [`KlineRoute::BitgetSpot`] or [`KlineRoute::BitgetFutures`].
+///     interval: Granularity token from [`bar_token`] for this route.
 ///     market: Exchange-native market name, e.g. `BTCUSDT`.
 ///     from_ms: First millisecond of the page, inclusive.
 ///     to_ms: Last millisecond of the page, inclusive.
@@ -37,6 +67,7 @@ use crate::market::trade_replay::venue_caps::{KlineRoute, TradeRoute};
 pub(super) fn fetch(
     agent: &ureq::Agent,
     route: KlineRoute,
+    interval: &str,
     market: &str,
     from_ms: i64,
     to_ms: i64,
@@ -46,8 +77,8 @@ pub(super) fn fetch(
     let mut request = agent
         .get(route.url())
         .query("symbol", market)
-        // The two markets do not share this token; see the module header.
-        .query("granularity", if futures { "1m" } else { "1min" })
+        // The two markets do not share these tokens; see the module header.
+        .query("granularity", interval)
         .query("startTime", from_ms.to_string())
         .query("endTime", to_ms.to_string())
         .query("limit", max_rows.to_string());
@@ -67,9 +98,10 @@ pub(super) fn fetch(
 /// The two unknown-symbol codes are asymmetric. Futures answers `40034` and echoes the offending
 /// symbol into `msg`, which is unambiguous. Spot answers `400172`, "Parameter verification
 /// failed", which is the SAME code it returns for a malformed `granularity`. Reading it as an
-/// unknown symbol is sound here and only here: `granularity` is sent as a constant chosen by the
-/// route, never from user input, so on these call sites it cannot be the parameter at fault. A
-/// caller that ever made granularity dynamic would have to revisit this arm.
+/// unknown symbol is sound here and only here: `granularity` comes from [`bar_token`]'s fixed
+/// table, every entry of which was measured against the live endpoint, never from user input, so
+/// on these call sites it cannot be the parameter at fault. A token added to that table without
+/// such a measurement would make this arm lie.
 ///
 /// Args:
 ///     status: HTTP status.

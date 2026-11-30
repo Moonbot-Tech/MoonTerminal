@@ -199,6 +199,8 @@ pub struct ChartHistoryCursor {
     /// provider identity is known, then goes unknown, then resolves again — where `None` still
     /// reads as a fresh unknown rather than colliding with any real key string.
     pub(super) last_exchange_key: Option<String>,
+    /// This chart's history top-up from the venue's public klines (`history/venue_fill.rs`).
+    pub(super) venue_fill: history::VenueFill,
 }
 
 impl ChartHistoryCursor {

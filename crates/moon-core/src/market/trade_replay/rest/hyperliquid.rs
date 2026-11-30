@@ -17,11 +17,31 @@ use super::{FetchError, cell_f32, cell_i64};
 use crate::market::candles::ChartCandle;
 use crate::market::trade_replay::venue_caps::KlineRoute;
 
+/// Hyperliquid's `interval` token for a bar of `kind_min` minutes.
+///
+/// Measured against the live endpoint on 2026-11-29 (see `venue_caps`, "Coarser bars"). The
+/// venue serves only the last 5 000 bars of each kind and answers an empty array before that.
+///
+/// Returns:
+///     The token, or `None` for a kind no chart asks for.
+pub(super) const fn bar_token(kind_min: u32) -> Option<&'static str> {
+    match kind_min {
+        1 => Some("1m"),
+        5 => Some("5m"),
+        30 => Some("30m"),
+        60 => Some("1h"),
+        240 => Some("4h"),
+        1440 => Some("1d"),
+        _ => None,
+    }
+}
+
 /// Fetch one page and return the decoded body.
 ///
 /// Args:
 ///     agent: Shared client.
 ///     route: [`KlineRoute::Hyperliquid`].
+///     interval: Bar token from [`bar_token`].
 ///     market: Coin as Hyperliquid names it.
 ///     from_ms: First millisecond of the page, inclusive.
 ///     to_ms: Last millisecond of the page, inclusive.
@@ -31,6 +51,7 @@ use crate::market::trade_replay::venue_caps::KlineRoute;
 pub(super) fn fetch(
     agent: &ureq::Agent,
     route: KlineRoute,
+    interval: &str,
     market: &str,
     from_ms: i64,
     to_ms: i64,
@@ -39,7 +60,7 @@ pub(super) fn fetch(
         "type": "candleSnapshot",
         "req": {
             "coin": market,
-            "interval": "1m",
+            "interval": interval,
             "startTime": from_ms,
             "endTime": to_ms,
         },

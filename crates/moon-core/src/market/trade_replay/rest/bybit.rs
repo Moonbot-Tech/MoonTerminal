@@ -34,11 +34,30 @@ pub(super) fn quote_cell_for_category(category: Option<&str>) -> usize {
     }
 }
 
+/// Bybit's `interval` token for a bar of `kind_min` minutes: minutes as a number, `D` for a day.
+///
+/// Measured against the live endpoint on 2026-11-29 (see `venue_caps`, "Coarser bars").
+///
+/// Returns:
+///     The token, or `None` for a kind no chart asks for.
+pub(super) const fn bar_token(kind_min: u32) -> Option<&'static str> {
+    match kind_min {
+        1 => Some("1"),
+        5 => Some("5"),
+        30 => Some("30"),
+        60 => Some("60"),
+        240 => Some("240"),
+        1440 => Some("D"),
+        _ => None,
+    }
+}
+
 /// Fetch one page and return the decoded body.
 ///
 /// Args:
 ///     agent: Shared client.
 ///     route: The Bybit route.
+///     interval: Bar token from [`bar_token`].
 ///     market: Exchange-native market name.
 ///     category: Product category resolved from the market's quote asset.
 ///     from_ms: First millisecond of the page, inclusive.
@@ -47,9 +66,11 @@ pub(super) fn quote_cell_for_category(category: Option<&str>) -> usize {
 ///
 /// Returns:
 ///     The decoded response, or a classified failure.
+#[allow(clippy::too_many_arguments)] // each argument is one query parameter of the request
 pub(super) fn fetch(
     agent: &ureq::Agent,
     route: KlineRoute,
+    interval: &str,
     market: &str,
     category: Option<&str>,
     from_ms: i64,
@@ -60,7 +81,7 @@ pub(super) fn fetch(
         .get(route.url())
         .query("category", category.unwrap_or("spot"))
         .query("symbol", market)
-        .query("interval", "1")
+        .query("interval", interval)
         .query("start", from_ms.to_string())
         .query("end", to_ms.to_string())
         .query("limit", max_rows.to_string())

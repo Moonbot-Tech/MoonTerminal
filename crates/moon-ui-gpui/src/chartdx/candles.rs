@@ -5,7 +5,7 @@
 //! tracks them), and each draw submits only the instances in view. `CandleStyle` constants control
 //! the mode, zone, outline, and colors without rebuilding vertices.
 
-use super::candle_window::{CandleUpload, CandleWindow};
+use super::candle_window::{CandleUpload, CandleWindow, MIN_GROWN_CAPACITY, grown_capacity};
 
 use gpui::RawGpuAccess;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
@@ -17,14 +17,13 @@ use super::gpu::{
 };
 use super::types::{CandleGpu, CandleStyleGpu, ChartViewGpu, VolumeStyleGpu};
 
-/// Candle instance capacity of the GPU buffer: 112 KB of VRAM at 28 bytes per instance. Taken from
-/// `figure_snap::DX11_CANDLE_WINDOW`, which figure snaps mirror.
-///
-/// Around a thousand instances per upload on a zoomed-out chart, and the series grows with the
-/// visible range — so this is roughly four times the observed size, not the order of magnitude it
-/// reads as. On overflow only the newest tail is kept and the chart's left simply loses its
-/// candles while the grid and trades still draw there; `candle_dropped` counts them.
-const CANDLE_CAPACITY: u32 = super::figure_snap::DX11_CANDLE_WINDOW as u32;
+/// The most candle rows the series layer retains, shared with figure snaps through
+/// `figure_snap::DX11_CANDLE_WINDOW`. The GPU buffer does not start this large: it grows with the
+/// rows actually retained (`grown_capacity`), because the series spans the visible range plus a
+/// margin, and a fine timeframe zoomed out far outruns any fixed size picked for a normal view —
+/// a fixed 4096 dropped the left of a five-minute chart zoomed out to two months. Past this
+/// ceiling only the newest tail is kept; `candle_dropped` counts what was cut.
+const CANDLE_WINDOW_CAP: usize = super::figure_snap::DX11_CANDLE_WINDOW;
 /// Instance capacity of the open candle's mini-candle path: the core keeps at most 25 000
 /// five-second mini-candles, so this holds all of them (~900 KB of VRAM).
 pub(crate) const PATH_CAPACITY: u32 = 32_768;
@@ -57,12 +56,19 @@ pub struct CandleLayer {
     device_generation_seen: u64,
     /// GPU instance capacity of this layer's buffer.
     capacity: u32,
+    /// Whether the buffer follows the retained rows (`grown_capacity`) instead of staying at
+    /// `capacity` for good.
+    growable: bool,
 }
 
 impl CandleLayer {
-    /// Creates an empty layer with a CPU window sized to the DX11 instance buffer.
+    /// Creates the empty series layer: its buffer starts small and grows with the retained rows,
+    /// up to `CANDLE_WINDOW_CAP`.
     pub fn new() -> Self {
-        Self::with_capacity(CANDLE_CAPACITY)
+        let mut layer = Self::with_capacity(MIN_GROWN_CAPACITY as u32);
+        layer.window = CandleWindow::new(CANDLE_WINDOW_CAP);
+        layer.growable = true;
+        layer
     }
 
     /// Creates an empty layer holding up to `capacity` instances. The open candle's mini-candle
@@ -70,6 +76,7 @@ impl CandleLayer {
     pub fn with_capacity(capacity: u32) -> Self {
         Self {
             capacity,
+            growable: false,
             pipe: None,
             window: CandleWindow::new(capacity as usize),
             count: 0,
@@ -122,6 +129,23 @@ impl CandleLayer {
             self.style_dirty = true;
             self.volume_dirty = true;
             self.window.invalidate_gpu();
+        }
+        if self.growable {
+            let fit = grown_capacity(self.window.len(), self.capacity as usize) as u32;
+            if fit != self.capacity {
+                self.capacity = fit;
+                // Only the instance buffer and its view depend on the size; the shaders stay.
+                if let Some(pipe) = self.pipe.as_mut() {
+                    pipe.buffer = create_structured_default(
+                        device,
+                        std::mem::size_of::<CandleGpu>() as u32,
+                        fit,
+                    );
+                    pipe.srv = create_srv(device, &pipe.buffer);
+                    self.count = 0;
+                    self.window.invalidate_gpu();
+                }
+            }
         }
         if self.pipe.is_none() {
             // A new buffer holds nothing, whatever the window thinks it uploaded before.

@@ -16,6 +16,23 @@ fn series(from: usize, to: usize) -> Vec<CandleGpu> {
     (from..to).map(|i| row(i as f32, 1.0)).collect()
 }
 
+/// Breakage: `grown_capacity` keeps a fixed size, or shrinks right after growing. Consequence: a
+/// zoomed-out DX11 chart drops its left candles (the 4096 cap that hid two months of a five-minute
+/// chart), or a zoom wobbling around one size recreates the buffer on every step.
+#[test]
+fn grown_capacity_grows_to_fit_and_shrinks_only_with_slack() {
+    // A normal view stays at the starting size.
+    assert_eq!(grown_capacity(300, MIN_GROWN_CAPACITY), MIN_GROWN_CAPACITY);
+    // 5784 composed rows (the PARTIUSDT case) no longer fit 4096: the buffer grows to hold them.
+    assert_eq!(grown_capacity(5784, MIN_GROWN_CAPACITY), 8192);
+    // Back to 5000 rows: still within 4x, the buffer stays.
+    assert_eq!(grown_capacity(5000, 8192), 8192);
+    // A 65_536 buffer with 3000 rows left is 16x too big: back to the starting size.
+    assert_eq!(grown_capacity(3000, 65_536), MIN_GROWN_CAPACITY);
+    // 20_000 rows in a 65_536 buffer: under 4x of the 32_768 fit, kept.
+    assert_eq!(grown_capacity(20_000, 65_536), 65_536);
+}
+
 /// Breakage: `chartdx/candle_window.rs` `CandleWindow::draw_slice` starts at the first visible row
 /// instead of one before it. Consequence: the volume hill into the first visible candle vanishes
 /// at the left edge. Numbers: 2880 rows, a 100-candle view submitted 2880 candles + 2879 hills

@@ -24,6 +24,7 @@ mod dense;
 mod fixture;
 mod policy;
 mod prefix;
+mod venue_fill;
 
 pub(super) use convert::NativeBackfillGate;
 #[cfg(test)]
@@ -36,6 +37,8 @@ pub(crate) use prefix::{PendingCacheRead, poll_cache_prefix};
 use convert::*;
 use fixture::*;
 use prefix::recompose_coarse_fill;
+pub(crate) use venue_fill::VenueFill;
+use venue_fill::{VenueFillTarget, request_venue_fill, venue_fill_landed};
 
 impl MarketDataSource {
     /// Read prefetched chart history while fitting prices only inside the independently supplied
@@ -509,13 +512,14 @@ impl MarketDataSource {
             // Pair the local kline-cache handle with the exchange key so cores on one exchange share
             // cached rows and provider election can change without changing the cache address.
             // CoreId itself is a stable uid since schema v11, but it identifies one core.
-            let (kline_cache, exchange_key, deep_quote) = {
+            let (kline_cache, exchange_key, deep_quote, venue) = {
                 let inner = self.inner.read().expect("market source poisoned");
                 let exchange = inner.provider_exchange.get(&provider);
                 (
                     inner.kline_cache.clone(),
                     exchange.map(|e| format!("{}:{:08x}", e.code, e.dex)),
                     exchange.is_some_and(|e| crate::venue::deep_volume_is_quote(e.code)),
+                    exchange.and_then(|e| crate::venue::venue(e.code)),
                 )
             };
             // Neither `cache_stale` nor `series_reset` below otherwise keys on the exchange key, so
@@ -592,6 +596,13 @@ impl MarketDataSource {
             let span_ms = ((to_rel_ms - from_rel_ms).max(0.0) as i64).max(cp.tf_ms.max(1));
             let series_floor_ms = series_floor(cursor.series_from_base_ms, want_from_ms, span_ms);
             if use_deep {
+                // Bars a venue top-up stored for this market reach the chart through the same
+                // prefix read as every other cached row.
+                if let Some(ex) = exchange_key.as_deref() {
+                    if venue_fill_landed(cursor, ex, market) {
+                        cursor.invalidate_cache_prefix();
+                    }
+                }
                 let now_unix = crate::util::time::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_millis() as i64);
@@ -1003,8 +1014,9 @@ impl MarketDataSource {
             read.deep_present = cursor.deep_present;
             let dirty = cursor.candle_series.take_dirty_from();
             // Compose the series with its cache-only coarser layers. The kind-5 layer comes from
-            // the recorder and possible deep-history writeback, the daily layer from backfill and
-            // cache; the retained `snap_part` separately feeds the main series. Fillers carry their
+            // the recorder, possible deep-history writeback and the venue top-up, the daily layer
+            // from backfill, the venue top-up and cache; the retained `snap_part` separately feeds
+            // the main series. Fillers carry their
             // own timeframe for shader width and render muted against the selected one.
             //
             // Composed OUTSIDE the `candles_changed` branch on purpose: the auto-Y scan below runs
@@ -1039,6 +1051,20 @@ impl MarketDataSource {
                         cursor.candle_emit = CandleEmit::Full;
                     }
                 }
+            }
+            if use_deep {
+                request_venue_fill(
+                    cursor,
+                    &VenueFillTarget {
+                        cache: kline_cache.as_ref(),
+                        exchange: exchange_key.as_deref(),
+                        venue,
+                        market,
+                        native_kind_min,
+                        series_tf_ms: cp.tf_ms,
+                        floor_ms: series_floor_ms,
+                    },
+                );
             }
             read.candles_changed = cursor.candle_series.is_valid()
                 && (read.candles_revision != cp.shipped_revision

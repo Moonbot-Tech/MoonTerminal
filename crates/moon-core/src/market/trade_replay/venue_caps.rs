@@ -65,6 +65,28 @@
 //! `null`, so its classifier calls every failure transient, which is the direction that caches
 //! nothing.
 //!
+//! # Coarser bars
+//!
+//! Every route above also serves the chart's coarser kinds — 5, 30, 60, 240 and 1440 minutes — for
+//! the chart's history top-up ([`crate::market::kline_fill`]). Each vendor module maps a kind to
+//! its own token in `bar_token`. All of them were MEASURED against the live endpoints on
+//! 2026-11-29 on BTC, 60 days back:
+//!
+//! | route | 5 | 30 | 60 | 240 | 1440 | depth limit seen |
+//! |---|---|---|---|---|---|---|
+//! | Binance (all three) | `5m` | `30m` | `1h` | `4h` | `1d` | none |
+//! | `Bybit` | `5` | `30` | `60` | `240` | `D` | none |
+//! | Gate (both) | `5m` | `30m` | `1h` | `4h` | `1d` | the last 10 000 points of the kind |
+//! | `BitgetSpot` | `5min` | `30min` | `1h` | `4h` | `1Dutc` | none |
+//! | `BitgetFutures` | `5m` | `30m` | `1H` | `4H` | `1Dutc` | none |
+//! | OKX (both) | `5m` | `30m` | `1H` | `4H` | `1Dutc` | none |
+//! | `Hyperliquid` | `5m` | `30m` | `1h` | `4h` | `1d` | the last 5 000 bars of the kind |
+//!
+//! **OKX and BitGet open a plain `1D` / `1day` bar at 16:00 UTC** (Hong Kong midnight); only the
+//! `1Dutc` token opens it at UTC midnight, where every other source of this cache opens a day.
+//! Their 4-hour bars are UTC-aligned already, since Hong Kong is a whole multiple of four hours
+//! ahead.
+//!
 //! # The trade-route directory, in one table
 //!
 //! [`TradeRoute`] is the same idea one level down: which venues can answer a public "trades
@@ -115,7 +137,7 @@ use crate::venue::{Brand, MarketKind, Venue};
 /// Stay inside a venue's retention boundary rather than repeatedly requesting its refused edge.
 pub const RETENTION_SAFETY_MS: i64 = 3_600_000;
 
-/// Route serving one-minute bars over a bounded past window.
+/// Route serving bars of one kind over a bounded past window.
 ///
 /// A variant is a REQUEST SHAPE, not merely a URL: the host, the query grammar, the row limit and
 /// the response envelope differ per family, and the REST layer matches on this to build and parse
@@ -276,6 +298,24 @@ impl KlineRoute {
             Self::BinanceUsdM | Self::BinanceCoinM => futures_kline_weight(self.max_rows()),
             Self::BinanceSpot => 2,
             _ => 0,
+        }
+    }
+
+    /// How many of the most recent bars of any one kind the venue serves at all, when it caps that.
+    ///
+    /// MEASURED on 2026-11-29 (see "Coarser bars" in the module header): Gate refuses a window
+    /// reaching past its last 10 000 points of the kind with HTTP 400, which reads as a request
+    /// fault, not as retention; Hyperliquid answers an empty array past its last 5 000 bars. A
+    /// caller asking for old history clamps its window to this depth instead of sending pages
+    /// the venue can only refuse.
+    ///
+    /// Returns:
+    ///     The depth in bars, or `None` where no cap was seen.
+    pub const fn depth_bars(self) -> Option<i64> {
+        match self {
+            Self::GateSpot | Self::GateFutures => Some(10_000),
+            Self::Hyperliquid => Some(5_000),
+            _ => None,
         }
     }
 }
@@ -713,7 +753,7 @@ pub fn reach_table() -> Vec<VenueReach> {
     rows
 }
 
-/// Return the one-minute-bar route this venue is served by, if this build knows one.
+/// Return the kline route this venue is served by, if this build knows one.
 ///
 /// Args:
 ///     venue: Venue resolved from the core's reported platform ordinal.

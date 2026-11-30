@@ -20,9 +20,11 @@ pub(super) struct FigureSnapData {
     base: usize,
 }
 
-/// The DX11 candle buffer's instance capacity; figure snaps mirror exactly what it holds.
-/// `chartdx/candles.rs` sizes the buffer from this constant.
-pub(super) const DX11_CANDLE_WINDOW: usize = 4096;
+/// The most candle rows the DX11 candle layer retains; figure snaps mirror exactly what it holds.
+/// Its GPU buffer grows toward this from a small start (`candle_window::grown_capacity`), so the
+/// ceiling only bounds a pathological series (~28 MB of VRAM at 28 bytes per instance), not a
+/// zoomed-out chart.
+pub(super) const DX11_CANDLE_WINDOW: usize = 1 << 20;
 
 /// Start of the window the candle layer actually keeps: DX11's CandleLayer keeps only the newest
 /// `DX11_CANDLE_WINDOW` instances, native backends keep all.

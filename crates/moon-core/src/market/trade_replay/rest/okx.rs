@@ -22,6 +22,25 @@ pub(super) const SPOT_VOLUME_CELL: usize = 5;
 /// live recorder shares.
 pub(super) const SWAP_VOLUME_CELL: usize = 6;
 
+/// OKX's `bar` token for a bar of `kind_min` minutes, shared by spot and swaps.
+///
+/// Measured against the live endpoint on 2026-11-29 (see `venue_caps`, "Coarser bars"). The day
+/// is `1Dutc`, never `1D`: the plain token opens the day at Hong Kong midnight, 16:00 UTC.
+///
+/// Returns:
+///     The token, or `None` for a kind no chart asks for.
+pub(super) const fn bar_token(kind_min: u32) -> Option<&'static str> {
+    match kind_min {
+        1 => Some("1m"),
+        5 => Some("5m"),
+        30 => Some("30m"),
+        60 => Some("1H"),
+        240 => Some("4H"),
+        1440 => Some("1Dutc"),
+        _ => None,
+    }
+}
+
 /// Fetch one page and return the decoded body.
 ///
 /// # Bounding a window takes both cursors, and their names invite the wrong guess
@@ -40,6 +59,7 @@ pub(super) const SWAP_VOLUME_CELL: usize = 6;
 /// Args:
 ///     agent: Shared client.
 ///     route: [`KlineRoute::OkxSpot`] or [`KlineRoute::OkxSwap`].
+///     interval: Bar token from [`bar_token`].
 ///     market: Exchange-native instrument id, e.g. `BTC-USDT` or `BTC-USDT-SWAP`.
 ///     from_ms: First millisecond of the page, inclusive.
 ///     to_ms: Last millisecond of the page, inclusive.
@@ -50,6 +70,7 @@ pub(super) const SWAP_VOLUME_CELL: usize = 6;
 pub(super) fn fetch(
     agent: &ureq::Agent,
     route: KlineRoute,
+    interval: &str,
     market: &str,
     from_ms: i64,
     to_ms: i64,
@@ -58,7 +79,7 @@ pub(super) fn fetch(
     let response = agent
         .get(route.url())
         .query("instId", market)
-        .query("bar", "1m")
+        .query("bar", interval)
         .query("before", (from_ms.saturating_sub(1)).to_string())
         .query("after", (to_ms.saturating_add(1)).to_string())
         .query("limit", max_rows.to_string())
