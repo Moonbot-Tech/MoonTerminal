@@ -340,6 +340,27 @@ pub struct CoreData {
     /// observed through `watchdog_rev` for the observers and `telegram_service_rev` for the
     /// outgoing bot.
     pub service: crate::feed::ServiceTracks,
+    /// The VPS's Ubuntu update status as this core last reported it, observed through
+    /// `linux_update_rev`. `None` is a real answer: a Windows core, or one older than the feature.
+    ///
+    /// Kept across a lost link on purpose: a rebooting VPS drops its cores, and the phase it
+    /// rebooted in is exactly what a reader needs to see meanwhile. Cleared by a replacement
+    /// connection, which may point at a different machine.
+    pub linux_update: Option<Arc<crate::feed::LinuxUpdateState>>,
+    /// True only while the state above came from the current session. moonproto asks again on
+    /// reconnect, and a Start or Cancel is offered only against a fresh state.
+    pub linux_update_fresh: bool,
+    /// Bumped on every state receipt, freshness change, send and answer.
+    pub linux_update_rev: u64,
+    /// The Start or Cancel this terminal sent and is still waiting on, by request id.
+    pub linux_update_pending: Option<u64>,
+    /// Why the last request this terminal sent did not go through: the core's refusal or a local
+    /// send failure. Cleared by the next send, by an accepting answer, and by a newer state
+    /// revision — that state is what the refusal was about, and it has moved on.
+    pub linux_update_error: Option<String>,
+    /// The id of the last Start or Cancel this terminal sent, kept after a lost link stops the
+    /// wait: an answer delivered just behind the link drop still reports its refusal.
+    pub linux_update_last_request: Option<u64>,
     /// The core's folder tree, empty folders included, observed through `folders_rev`.
     ///
     /// Its `supported` flag is what tells a caller whether an empty folder can be sent to this core
@@ -716,6 +737,12 @@ impl CoreData {
             watchdog_rev: 0,
             watchdog_epoch: 0,
             service: crate::feed::ServiceTracks::default(),
+            linux_update: None,
+            linux_update_fresh: false,
+            linux_update_rev: 0,
+            linux_update_pending: None,
+            linux_update_error: None,
+            linux_update_last_request: None,
             folders_rev: 0,
             startup_rev: 0,
             news_rev: 0,
@@ -965,6 +992,16 @@ impl CoreData {
         }
         // The observers too, and every request waiting on the replaced process with them.
         self.forget_watchdog(true);
+        // The VPS status belongs to the machine behind the replaced endpoint.
+        // Every field is cleared; a short-circuit chain of `take()`s would leave the later ones.
+        let had_linux = self.linux_update.take().is_some();
+        let had_pending = self.linux_update_pending.take().is_some();
+        let had_error = self.linux_update_error.take().is_some();
+        self.linux_update_last_request = None;
+        if had_linux || had_pending || had_error || self.linux_update_fresh {
+            self.linux_update_fresh = false;
+            self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
+        }
         // A replacement feed may point at a different MoonBot on a different clock, so last
         // connection's estimate carries no evidence about this one.
         //
@@ -1135,6 +1172,16 @@ impl CoreData {
                         self.telegram_service_rev = self.telegram_service_rev.wrapping_add(1);
                     }
                     self.forget_watchdog(false);
+                    // The VPS state stays on screen, but nothing may be started from it until the
+                    // reconnect's own answer arrives, and an answer to a request sent before the
+                    // drop may never come.
+                    // Both evaluated: a short-circuit would leave `pending` set behind a fresh
+                    // state and block the button after a reconnect that never re-reports it.
+                    let had_pending = self.linux_update_pending.take().is_some();
+                    if self.linux_update_fresh || had_pending {
+                        self.linux_update_fresh = false;
+                        self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
+                    }
                 }
             }
             FeedMsg::Orders(mut payload) => {
@@ -1537,6 +1584,48 @@ impl CoreData {
             }
             FeedMsg::WatchdogStale => {
                 self.forget_watchdog(false);
+            }
+            FeedMsg::LinuxUpdate(state) => {
+                // A receipt: an unchanged state is still the answer that makes it fresh again.
+                // A newer revision supersedes the state a refusal was about (typically another
+                // terminal started first), so the refusal stops covering the live progress.
+                let old_revision = self.linux_update.as_ref().map(|s| s.revision);
+                let new_revision = state.as_ref().map(|s| s.revision);
+                if new_revision > old_revision {
+                    self.linux_update_error = None;
+                }
+                self.linux_update_fresh = state.is_some();
+                self.linux_update = state;
+                self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
+            }
+            FeedMsg::LinuxUpdateSent(sent) => {
+                match sent {
+                    Ok(request_id) => {
+                        self.linux_update_pending = Some(request_id);
+                        self.linux_update_last_request = Some(request_id);
+                        self.linux_update_error = None;
+                    }
+                    Err(error) => {
+                        self.linux_update_pending = None;
+                        // The failed send is now the last request; a late answer to an earlier
+                        // one must not overwrite what this failure says.
+                        self.linux_update_last_request = None;
+                        self.linux_update_error = Some(error);
+                    }
+                }
+                self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
+            }
+            FeedMsg::LinuxUpdateReply { reply_to, error } => {
+                // Only the answer to this terminal's LAST request reports anything. Matched on the
+                // last request rather than the wait: a lost link ends the wait first, and an answer
+                // queued just behind it must still show its refusal.
+                if self.linux_update_last_request == Some(reply_to) {
+                    if self.linux_update_pending == Some(reply_to) {
+                        self.linux_update_pending = None;
+                    }
+                    self.linux_update_error = (!error.is_empty()).then_some(error);
+                    self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
+                }
             }
             FeedMsg::ServiceRequest { action, sent } => {
                 let domain = action.domain();

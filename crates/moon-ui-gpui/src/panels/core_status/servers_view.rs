@@ -277,6 +277,7 @@ fn server_card(
     let ram_color = bar_color(free_mem_level(group.free_physical_memory_mb), p);
     let rename_view = weak_view.clone();
     let select_view = weak_view.clone();
+    let server_menu_view = weak_view.clone();
     let name = group.display_name.clone();
     let editing_this = editing == Some(key);
     let cell = ip_cell(group.address, ip_masked);
@@ -328,6 +329,40 @@ fn server_card(
                 return;
             };
             view.update(app, |this, cx| this.select_chart_server(key, cx));
+        })
+        // The server's own menu: the version update for every core on it, and, on a Linux VPS,
+        // the Ubuntu update. A chip's right click stops here, so a core keeps its own menu.
+        .on_mouse_down(MouseButton::Right, move |_, window, app| {
+            let Some(view) = server_menu_view.upgrade() else {
+                return;
+            };
+            let (backend, rows, cores, linux) = view.update(app, |this, _cx| {
+                let group = this.cached_groups.iter().find(|group| group.key == key);
+                let cores: Vec<CoreId> = group
+                    .map(|group| group.cores.iter().map(|core| core.id).collect())
+                    .unwrap_or_default();
+                (
+                    this.backend.clone(),
+                    this.cached_rows.clone(),
+                    cores,
+                    group.and_then(|group| group.linux.clone()),
+                )
+            });
+            let scope = update_menu::UpdateScope::from_cores(&cores, &rows);
+            if scope.is_empty() {
+                return;
+            }
+            let extra = linux
+                .map(|linux| super::linux::menu_items(&linux, &server_menu_view))
+                .unwrap_or_default();
+            update_menu::open_update_row_menu(
+                &backend,
+                scope,
+                extra,
+                window.mouse_position(),
+                window,
+                app,
+            );
         })
         .child(
             h_flex()
@@ -387,6 +422,7 @@ fn server_card(
             p,
             cx,
         ))
+        .children(super::linux::card_row(group, weak_view, p, cx))
         .child(core_chips(group, selection, weak_view, cx))
 }
 
@@ -570,6 +606,7 @@ fn core_chips(
                 update_menu::open_update_row_menu(
                     &backend,
                     scope,
+                    Vec::new(),
                     window.mouse_position(),
                     window,
                     app,

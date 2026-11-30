@@ -32,8 +32,8 @@ use crate::controls::core_update::{
 };
 use crate::display_text::plural_key;
 
-/// Fitted-menu bounds for this two-item (plus separator) menu -- narrower than the shared coin
-/// menu's range, since every label here is short and fixed.
+/// Fitted-menu bounds for this menu: two update items, plus a server card's two Linux items --
+/// narrower than the shared coin menu's range, since every label here is a short phrase.
 const MENU_MIN_WIDTH: f32 = 200.0;
 const MENU_MAX_WIDTH: f32 = 380.0;
 
@@ -148,6 +148,7 @@ impl UpdateScope {
 /// Args:
 ///     backend: Shared terminal state, forwarded to the shared enqueue entry points unchanged.
 ///     scope: The cores this click stands for.
+///     extra: Items appended after a separator — a server card's Linux update — or empty.
 ///     pos: Window-coordinate open point -- the click position, or `window.mouse_position()` from
 ///         a `MoonDataTable` row handler that receives only a line index.
 ///     window: Host window used to open the fitted menu.
@@ -158,6 +159,7 @@ impl UpdateScope {
 pub(super) fn open_update_row_menu(
     backend: &Entity<Backend>,
     scope: UpdateScope,
+    extra: Vec<MoonMenuItem>,
     pos: Point<Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -214,6 +216,10 @@ pub(super) fn open_update_row_menu(
         });
     }
     items.push(named_item);
+    if !extra.is_empty() {
+        items.push(MoonMenuItem::separator());
+        items.extend(extra);
+    }
 
     window.open_fitted_moon_context_menu(
         cx,

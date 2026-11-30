@@ -1364,6 +1364,34 @@ impl SessionManager {
         self.send_core_cmd(core, CoreCmd::Watchdog(cmd), "watchdog")
     }
 
+    /// Start or cancel the Ubuntu maintenance of a core's VPS.
+    ///
+    /// HOST-WIDE: every core on that VPS stops new entries and cancels its entry orders while it
+    /// runs, and installation can restart the cores and reboot the machine. The feed reports the
+    /// request id (`FeedMsg::LinuxUpdateSent`) and the core's answer (`FeedMsg::LinuxUpdateReply`),
+    /// tracked on `CoreData::linux_update_pending` / `linux_update_error`; progress arrives as new
+    /// states. Dropped rather than delivered late across a lost link.
+    ///
+    /// Args:
+    ///     core: Any core on the VPS; the core forwards the request to the host's maintenance.
+    ///     action: Start or Cancel.
+    ///     revision: The state revision the user saw, which the core checks the request against.
+    ///
+    /// Returns:
+    ///     Whether the command reached the core's channel.
+    pub fn linux_update(
+        &self,
+        core: CoreId,
+        action: crate::feed::LinuxUpdateAction,
+        revision: i64,
+    ) -> Result<()> {
+        self.send_core_cmd(
+            core,
+            CoreCmd::LinuxUpdate { action, revision },
+            "linux update",
+        )
+    }
+
     /// Turn one core's AutoDetect on or off — Moonbot's passive mode, inverted.
     ///
     /// The command is an intent: the core answers with a new runtime state, which is what any
