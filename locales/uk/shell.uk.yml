@@ -568,6 +568,8 @@ chart.tab.custom: "Набір %{n}"
 chart.tab.rename: "Ім'я"
 
 # --- Result toasts for Engine actions (leverage/hedge/cancel-all/transfer/…) ---
+shell.trade_sound_toast.open: "Відкрив %{coin}"
+shell.trade_sound_toast.close: "Закрив %{coin}"
 shell.engine_toast.ok: "%{core}: виконано"
 shell.engine_toast.fail: "%{core}: помилка"
 shell.engine_action.cancel_all: "Скасувати всі ордери"

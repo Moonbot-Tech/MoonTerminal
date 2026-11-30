@@ -568,6 +568,8 @@ chart.tab.custom: "集合 %{n}"
 chart.tab.rename: "名称"
 
 # --- Result toasts for Engine actions (leverage/hedge/cancel-all/transfer/…) ---
+shell.trade_sound_toast.open: "开仓%{coin}"
+shell.trade_sound_toast.close: "平仓%{coin}"
 shell.engine_toast.ok: "%{core}：已完成"
 shell.engine_toast.fail: "%{core}：错误"
 shell.engine_action.cancel_all: "撤销所有订单"

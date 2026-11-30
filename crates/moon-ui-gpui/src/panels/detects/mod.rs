@@ -4,8 +4,9 @@
 //! while it is off, chart tabs show such rows alone, as they always did. Each `(core, market)` card
 //! remains for its strategy `KeepAlert` seconds, or the Alerts panel duration when a figure
 //! alert carries no strategy.
-//! Left-click requests the market on Main without raising its window, while right-click requests a
-//! custom comparison tab.
+//! Auto shows every available core in the group. In a selected-core Auto workspace, clicking a
+//! card from another core first selects that core. Left-click then opens the market on Main
+//! without raising its window; right-click requests a custom comparison tab.
 //!
 //! **A second source, with no core behind it.** The crowd's rule (`crowd::service`) watches a
 //! public statistics service and fires when one coin's rolling minute crosses both its lines. Such
@@ -39,7 +40,7 @@ use crate::Backend;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_chart::paint::now_unix_ms;
-use moon_core::config::{DETECT_RAIL_MAX, DetectViewCfg};
+use moon_core::config::{DETECT_RAIL_MAX, DetectViewCfg, WorkspaceMode};
 use moon_core::session::CoreId;
 use moon_ui::{
     MoonPalette, MoonSliderEvent, MoonSliderState, Panel, PanelEvent, PanelState, h_flex, v_flex,
@@ -51,7 +52,7 @@ use crate::workspace::scope_marker::ScopeMarker;
 use crowd::DetectOrigin;
 use rules::{
     crowd_card_yields, detect_expired, detection_core_visible, detection_route_visible,
-    detects_sig, empty_feed_text,
+    detects_sig, empty_feed_text, should_select_detection_core,
 };
 
 /// Number of latest five-minute OHLC buckets retained for a card's candle chart, approximately two
@@ -238,7 +239,7 @@ impl VisibleCards {
     }
 }
 
-/// Retain the group's detection queue and present it under the current workspace scope.
+/// Retain the group's detection queue and present it under the group's active preset.
 pub struct DetectsPanel {
     backend: Entity<Backend>,
     group: String,
@@ -573,6 +574,26 @@ impl DetectsPanel {
         .detach();
     }
 
+    /// Select a cross-core Auto target through the rail's setter before requesting its chart.
+    /// Current availability and preset membership gate the switch. A stale target returns
+    /// `false` so the caller leaves both the selection and the retained card alone.
+    fn prepare_card_navigation(
+        b: &mut Backend,
+        group: &str,
+        core: CoreId,
+        cx: &mut Context<Backend>,
+    ) -> bool {
+        if !should_select_detection_core(
+            b.workspace_mode(group),
+            b.valid_auto_workspace_core(group),
+            core,
+        ) {
+            return true;
+        }
+        b.core_displayed_in_group(group, core)
+            && b.select_auto_workspace_core(group, Some(core), cx)
+    }
+
     /// Remove an authorized card and request its market on the group's Main chart.
     ///
     /// Args:
@@ -585,8 +606,8 @@ impl DetectsPanel {
     fn open(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
         let group = self.group.clone();
         let authorized = self.backend.update(cx, |b, bcx| {
-            let authorized =
-                b.open_on_main_if_authorized(Some(&group), (core, market.clone()), false);
+            let authorized = Self::prepare_card_navigation(b, &group, core, bcx)
+                && b.open_on_main_if_authorized(Some(&group), (core, market.clone()), false);
             if authorized {
                 bcx.notify();
             }
@@ -617,7 +638,8 @@ impl DetectsPanel {
     fn open_compare(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
         let group = self.group.clone();
         let authorized = self.backend.update(cx, |b, bcx| {
-            let authorized = b.open_compare_if_authorized(Some(&group), (core, market.clone()));
+            let authorized = Self::prepare_card_navigation(b, &group, core, bcx)
+                && b.open_compare_if_authorized(Some(&group), (core, market.clone()));
             if authorized {
                 bcx.notify();
             }
@@ -662,7 +684,7 @@ impl Panel for DetectsPanel {
 }
 
 impl Render for DetectsPanel {
-    /// Render retained detection cards visible in the current effective workspace scope.
+    /// Render retained detection cards from the group's available cores in the active preset.
     ///
     /// Args:
     ///     _window: Owning window; unused because card interactions use the application context.
@@ -686,19 +708,13 @@ impl Render for DetectsPanel {
         // The chart theme supplies colors for card candle and line vectors.
         let theme = self.backend.read(cx).config.chart_theme().clone();
         let now = now_unix_ms();
-        // The scope value is kept, not consumed straight into its ids: its membership counts are
-        // what tells an empty feed whether a preset is hiding a full one.
-        let (marker, visible_cores, available_cores) = {
+        let (mode, marker, feed_cores, available_cores) = {
             let b = self.backend.read(cx);
-            let scope =
-                b.effective_workspace_scope(&self.group, crate::workspace::RetainedCoreScope::All);
+            let scope = b.group_workspace_scope(&self.group);
             let available = scope.membership_total();
-            let marker = ScopeMarker::new(
-                b.display_preset(crate::workspace::DisplayOwner::Group(&self.group)),
-                scope.membership_shown(),
-                available,
-            );
-            (marker, scope.ids().to_vec(), available)
+            let mode = b.workspace_mode(&self.group);
+            let marker = ScopeMarker::new(Some(mode), scope.membership_shown(), available);
+            (mode, marker, scope.ids().to_vec(), available)
         };
 
         // Place the gear-triggered configuration toolbar and divider above the feed.
@@ -715,7 +731,7 @@ impl Render for DetectsPanel {
         let indices = VisibleCards::get(
             &mut self.visible_cards,
             &self.items,
-            visible_cores,
+            feed_cores,
             cfg.show_add_to_chart,
         );
         let shown = indices.len();
@@ -767,22 +783,23 @@ impl Render for DetectsPanel {
             container = container.child(card);
         }
 
-        // Only the empty feed needs to distinguish a preset hiding reachable cards from
-        // cards whose cores are unavailable. Crowd cards have no core and cannot be hidden.
-        let retained_reachable = if shown == 0 {
-            let b = self.backend.read(cx);
-            self.items
-                .iter()
-                .filter(|item| {
-                    item.core().is_some_and(|core| {
-                        b.workspace_core_availability(&self.group, core)
-                            .is_available()
+        // Auto only needs the retained count when its preset hides every available core.
+        // Manual also uses it for the filtered-feed message under partial membership.
+        let retained_reachable =
+            if shown == 0 && (mode == WorkspaceMode::Classic || marker.hides_everything()) {
+                let b = self.backend.read(cx);
+                self.items
+                    .iter()
+                    .filter(|item| {
+                        item.core().is_some_and(|core| {
+                            b.workspace_core_availability(&self.group, core)
+                                .is_available()
+                        })
                     })
-                })
-                .count()
-        } else {
-            0
-        };
+                    .count()
+            } else {
+                0
+            };
 
         // An empty feed states WHY it is empty instead of painting a blank pane under the gear. It
         // replaces the scroll box rather than sitting inside it — an empty scroll container would
@@ -825,6 +842,7 @@ impl Render for DetectsPanel {
                                 .child("⚙"),
                         )
                         .child(div().w_full().text_center().child(empty_feed_text(
+                            mode,
                             &marker,
                             retained_reachable,
                             available_cores,

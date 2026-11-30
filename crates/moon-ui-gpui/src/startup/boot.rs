@@ -367,6 +367,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         fig_selected: None,
         last_chart_alerts_activity: 0,
         trade_playback: Default::default(),
+        trade_sound_toast: None,
         last_detect_seq: std::collections::HashMap::new(),
         last_detect_rev: std::collections::HashMap::new(),
         last_orders_alert_rev: std::collections::HashMap::new(),
@@ -657,7 +658,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                         b.play_problem_sounds();
                     }
                     b.collect_trade_sounds();
-                    b.pump_sounds();
+                    b.pump_sounds(cx);
                     if drain.order_lines_data {
                         let chart_consumers = b.live_chart_consumers();
                         for chart in chart_consumers {
@@ -838,7 +839,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                     // already be in force for the alerts this tick opens.
                     b.tick_quiet(cx);
                     // Audio must finish its queue even when no more market events arrive.
-                    b.pump_sounds();
+                    b.pump_sounds(cx);
                     let now_ms_f = moon_chart::paint::now_unix_ms();
                     let now_ms = now_ms_f as i64;
                     let telemetry_tick = b.warn.tick_due(now_ms);

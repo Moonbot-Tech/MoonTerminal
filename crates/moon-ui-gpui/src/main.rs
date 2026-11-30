@@ -695,6 +695,8 @@ struct Backend {
     last_chart_alerts_activity: u64,
     /// Trade edges waiting for their serialized playback turn.
     trade_playback: backend::trade_sound::TradePlayback,
+    /// Latest out-of-view trade sound started while an Auto group window was active.
+    trade_sound_toast: Option<backend::trade_sound::TradeSoundToast>,
     /// Last processed detect sequence per core, used for detect and alert sound traversal.
     /// It may be seeded or advanced after observing a detect without playing a sound.
     last_detect_seq: std::collections::HashMap<CoreId, u64>,
