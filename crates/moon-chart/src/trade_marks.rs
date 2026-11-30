@@ -1064,14 +1064,12 @@ thread_local! {
 
 /// Actions the clustering sweep inspected on this thread since the last call; resets the count.
 #[cfg(test)]
-#[allow(dead_code)] // read by the prover's before/after measurement
 pub(crate) fn take_cluster_visited() -> u64 {
     CLUSTER_VISITED.with(|n| n.replace(0))
 }
 
 /// Arrows the hit test inspected on this thread since the last call; resets the count.
 #[cfg(test)]
-#[allow(dead_code)] // read by the prover's before/after measurement
 pub(crate) fn take_hit_visited() -> u64 {
     HIT_VISITED.with(|n| n.replace(0))
 }
