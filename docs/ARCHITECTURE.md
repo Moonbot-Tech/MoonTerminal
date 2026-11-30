@@ -300,7 +300,8 @@ Rules that are easy to break unnoticed:
 
 Workspace mode is selected independently for each group window. `layout.toml` owns the durable
 per-group `workspace_mode_by_group`, `auto_workspace_core_by_group`, and
-`auto_workspace_tab_by_group` maps, plus one application-wide Auto rail width. An absent core UID
+`auto_workspace_tab_by_group` maps, plus one application-wide Auto rail width and one
+application-wide set of folded rail headings (`auto_workspace_rail_folded`). An absent core UID
 means Overview. A legacy or malformed mode resolves to `Classic`; a stale UID remains part of
 `WindowLayout::max_core_uid` but resolves to Overview until a live core returns to that group.
 
@@ -443,7 +444,10 @@ rewriting that preference. The virtualized rail is a tree: Overview is the root,
 section headings, and canonically ordered cores are indented leaves with branch connectors and
 status dots. Optional server grouping (`workspace::roster`, off by default) puts machine headings
 above the exchange headings; both levels are switched in the rail's ⚙ popup (see
-`docs/WINDOWING.md`). Sections are keyed by venue identity — see the venue directory below — not by the name
+`docs/WINDOWING.md`). A click on a heading folds the cores under it (a folded machine hides its
+exchange headings too); the folded set is keyed by heading identity (`server/<address>`,
+`exchange/<code>-<dex>`, or both nested), never by position or caption, and is shared by every
+Auto window like the rail width. Sections are keyed by venue identity — see the venue directory below — not by the name
 a core reported, so two cores on one venue always share a heading however their builds spell it.
 Logos appear only on known exchange headings; unknown exchanges keep their text label
 without a placeholder, and core rows never inherit a logo. Entering Auto starts process-wide
