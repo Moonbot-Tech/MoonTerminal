@@ -589,6 +589,20 @@ fn compact_files_and_day_peak_keep_aggregate_values() {
     assert!(!html.contains("20 %"));
 }
 
+/// A file one byte under a GiB rounds to `1024.0 MB`, so it carries into gigabytes — and in chat
+/// at chat's one-decimal precision (`1.0 GB`), as an exact GiB file prints, not `1.00 GB`.
+#[test]
+fn compact_file_rounding_up_to_a_gib_keeps_chat_gb_precision() {
+    let _locale = crate::test_locale::force("en");
+    let machine = host(vec![file("UNIT_01.db", GIB - 1)]);
+    let html = chat::html(&status(Some(machine)), &ReleaseCheck::Current);
+    assert!(html.contains("UNIT_01.db · 1.0 GB"), "{html}");
+    assert!(
+        html.contains("<summary>Largest files · 1.0 GB</summary>"),
+        "{html}"
+    );
+}
+
 /// Decimal formatting or truncation would widen the approved CPU/resource/file output in chat.
 #[test]
 fn compact_numbers_round_cpu_half_up_and_switch_gb_precision_in_every_locale() {
