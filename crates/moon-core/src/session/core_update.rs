@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use super::SessionManager;
 use super::store::CoreId;
-use crate::feed::{ConnStatus, CoreStartupState, UpdateTarget};
+use crate::feed::{ConnStatus, CoreStartupState, CoreUpdateStage, UpdateTarget};
 
 /// Update phases, outcomes, history rows, and timeout budgets.
 mod model;
@@ -719,11 +719,18 @@ impl SessionManager {
                     epoch0,
                     sent_at_ms,
                     rejects0,
+                    addressed,
                 } => {
                     let Some(data) = self.store.core(core) else {
                         // Reconciled on the next tick's step 1; skip for now rather than acting on
                         // stale data.
                         continue;
+                    };
+                    let report = addressed.as_ref().map(|a| observe_addressed(data, a));
+                    // What to carry forward: the newest facts, whatever this tick decides.
+                    let latest = match (&report, addressed) {
+                        (Some(AddressedReport::Updated(next)), _) => Some(*next),
+                        (_, current) => *current,
                     };
                     // DEPARTURE WINS: the epoch check must run before the rejection check. A core
                     // that provably left `Ready` started an update -- it is already `Waiting` and
@@ -740,11 +747,38 @@ impl SessionManager {
                                 epoch0: *epoch0,
                                 sent_at_ms: *sent_at_ms,
                                 left_at_ms: now_ms,
+                                addressed: latest,
                             },
                         ));
-                    } else if matches!(target, UpdateTarget::Named(_))
+                    } else if let Some(failure) = report.as_ref().and_then(AddressedReport::failure)
+                    {
+                        // The addressed request answers for itself, by UID: the core did not
+                        // start, or stopped, and kept running. Nothing is in flight on the IP.
+                        let Some(lane_addr) = self.lane_or_skip(core, "Sent") else {
+                            continue;
+                        };
+                        match &failure {
+                            UpdateFailure::CoreError(text) => log::warn!(
+                                "core {core}: addressed update failed on the core: {text}"
+                            ),
+                            _ => log::warn!("core {core}: addressed update was not sent"),
+                        }
+                        transitions.push((
+                            core,
+                            Transition::Done {
+                                lane_addr,
+                                from: *from,
+                                from_suffix: from_suffix.clone(),
+                                outcome: CoreUpdateOutcome::Failed(failure),
+                                stall: false,
+                            },
+                        ));
+                    } else if addressed.is_none()
+                        && matches!(target, UpdateTarget::Named(_))
                         && data.update_rejects > *rejects0
                     {
+                        // Coordinated command only: an addressed request is refused through its
+                        // own correlated answer above, never through an uncorrelated log line.
                         // Gated to a NAMED target: MoonProto routes a Release update through the
                         // SAME `request_version_update` call as a named one (moonproto
                         // `client/active_runtime/handles.rs:931-940`), so a `BGF-SUB4` line does
@@ -769,7 +803,15 @@ impl SessionManager {
                                 stall: false,
                             },
                         ));
-                    } else if now_ms - sent_at_ms >= SEND_TO_DROP_TIMEOUT_MS {
+                    } else if now_ms - sent_at_ms
+                        >= if latest.is_some_and(|a| a.is_working()) {
+                            // A core downloading or preparing has not hung: give it the budget a
+                            // whole update gets rather than the one for a core that never moved.
+                            DROP_TO_READY_TIMEOUT_MS
+                        } else {
+                            SEND_TO_DROP_TIMEOUT_MS
+                        }
+                    {
                         let Some(lane_addr) = self.lane_or_skip(core, "Sent") else {
                             continue;
                         };
@@ -783,6 +825,8 @@ impl SessionManager {
                                 stall: true,
                             },
                         ));
+                    } else if let Some(AddressedReport::Updated(next)) = report {
+                        transitions.push((core, Transition::Addressed(next)));
                     }
                 }
                 CoreUpdatePhase::Waiting {
@@ -790,11 +834,42 @@ impl SessionManager {
                     from,
                     from_suffix,
                     sent_at_ms,
+                    addressed,
                     ..
                 } => {
                     let Some(data) = self.store.core(core) else {
                         continue;
                     };
+                    let report = addressed.as_ref().map(|a| observe_addressed(data, a));
+                    let latest = match (&report, addressed) {
+                        (Some(AddressedReport::Updated(next)), _) => Some(*next),
+                        (_, current) => *current,
+                    };
+                    // A failure reported AFTER the link dropped: the same process still running
+                    // (the drop was the network, not the update), or a request the stale gate
+                    // dropped with that link and never sent. Either way nothing is in flight.
+                    if let Some(failure) = report.as_ref().and_then(AddressedReport::failure) {
+                        let Some(lane_addr) = self.lane_or_skip(core, "Waiting") else {
+                            continue;
+                        };
+                        match &failure {
+                            UpdateFailure::CoreError(text) => log::warn!(
+                                "core {core}: addressed update failed on the core: {text}"
+                            ),
+                            _ => log::warn!("core {core}: addressed update was not sent"),
+                        }
+                        transitions.push((
+                            core,
+                            Transition::Done {
+                                lane_addr,
+                                from: *from,
+                                from_suffix: from_suffix.clone(),
+                                outcome: CoreUpdateOutcome::Failed(failure),
+                                stall: false,
+                            },
+                        ));
+                        continue;
+                    }
                     // Gated on the SNAPSHOT `CoreStartupStatus.state`, never on a lifecycle event:
                     // MoonProto's per-core Ready/Connected events do not arrive in a fixed order,
                     // and `startup` is observed through `startup_rev`, which advances only on
@@ -807,7 +882,35 @@ impl SessionManager {
                     let settled = data.status == ConnStatus::Ready
                         && data.startup.state == CoreStartupState::Ready
                         && data.server_version.is_some();
-                    if settled {
+                    // Still downloading or preparing THIS request: the retained stage exists only
+                    // in the process that took the request (a restarted one reports none), so the
+                    // link came back to a core that has not updated yet.
+                    let same_process_working = latest.filter(|a| {
+                        data.core_update_progress.as_ref().is_some_and(|p| {
+                            Some(p.request_uid) == a.uid
+                                && matches!(
+                                    p.stage,
+                                    CoreUpdateStage::Downloading | CoreUpdateStage::Preparing
+                                )
+                        })
+                    });
+                    if let (true, Some(addressed)) = (settled, same_process_working) {
+                        log::info!(
+                            "core {core}: link returned to the same process, addressed update still in progress"
+                        );
+                        transitions.push((
+                            core,
+                            Transition::BackToSent {
+                                target: target.clone(),
+                                from: *from,
+                                from_suffix: from_suffix.clone(),
+                                epoch0: data.conn_epoch,
+                                sent_at_ms: *sent_at_ms,
+                                rejects0: data.update_rejects,
+                                addressed,
+                            },
+                        ));
+                    } else if settled {
                         transitions.push((
                             core,
                             Transition::ToVerifying {
@@ -910,7 +1013,18 @@ impl SessionManager {
                     epoch0,
                     sent_at_ms,
                     left_at_ms,
+                    addressed,
                 } => {
+                    // The departure tick may be the first to see a stage (often `Closing`).
+                    if let (
+                        Some(CoreUpdatePhase::Sent {
+                            addressed: before, ..
+                        }),
+                        Some(after),
+                    ) = (self.core_updates.phases.get(&core), addressed.as_ref())
+                    {
+                        log_addressed_progress(core, before.as_ref(), after);
+                    }
                     self.core_updates.phases.insert(
                         core,
                         CoreUpdatePhase::Waiting {
@@ -920,6 +1034,37 @@ impl SessionManager {
                             epoch0,
                             sent_at_ms,
                             left_at_ms,
+                            addressed,
+                        },
+                    );
+                }
+                Transition::Addressed(next) => {
+                    if let Some(CoreUpdatePhase::Sent { addressed, .. }) =
+                        self.core_updates.phases.get_mut(&core)
+                    {
+                        log_addressed_progress(core, addressed.as_ref(), &next);
+                        *addressed = Some(next);
+                    }
+                }
+                Transition::BackToSent {
+                    target,
+                    from,
+                    from_suffix,
+                    epoch0,
+                    sent_at_ms,
+                    rejects0,
+                    addressed,
+                } => {
+                    self.core_updates.phases.insert(
+                        core,
+                        CoreUpdatePhase::Sent {
+                            target,
+                            from,
+                            from_suffix,
+                            epoch0,
+                            sent_at_ms,
+                            rejects0,
+                            addressed: Some(addressed),
                         },
                     );
                 }
@@ -1013,6 +1158,7 @@ impl SessionManager {
             let epoch0 = data.conn_epoch;
             let rejects0 = data.update_rejects;
             let restarts0 = data.report_traces_epoch;
+            let sends0 = data.core_update_sends;
 
             match current_endpoint {
                 Some(ep) if ep.address == addr => {
@@ -1141,7 +1287,7 @@ impl SessionManager {
                         continue;
                     };
                     match self.update_core_version(core, target.clone()) {
-                        Ok(()) => {
+                        Ok(addressed) => {
                             if let Some(lane) = self.core_updates.lanes.get_mut(&addr) {
                                 lane.active = Some(core);
                             }
@@ -1157,6 +1303,7 @@ impl SessionManager {
                                     epoch0,
                                     sent_at_ms: now_ms,
                                     rejects0,
+                                    addressed: addressed.then(|| AddressedUpdate::sent(sends0)),
                                 },
                             );
                         }
@@ -1264,6 +1411,92 @@ impl SessionManager {
             }
         }
         changed
+    }
+}
+
+/// What the store says about one addressed request since the attempt last looked.
+enum AddressedReport {
+    /// Nothing new.
+    Unchanged,
+    /// New facts to record: the UID, a stage, or a ready package.
+    Updated(AddressedUpdate),
+    /// The feed could not hand the request to the core.
+    NotSent,
+    /// The core failed the request and said why.
+    CoreFailed(String),
+}
+
+impl AddressedReport {
+    /// The failure this report closes the attempt with, if any.
+    fn failure(&self) -> Option<UpdateFailure> {
+        match self {
+            Self::NotSent => Some(UpdateFailure::NotSent),
+            Self::CoreFailed(text) => Some(UpdateFailure::CoreError(text.clone())),
+            Self::Unchanged | Self::Updated(_) => None,
+        }
+    }
+}
+
+/// Read what the core reported for one addressed request.
+///
+/// The UID is adopted only once `core_update_sends` has moved past the attempt's own snapshot,
+/// so an earlier attempt's UID, answer or stage is never read as this one's. The answer and the
+/// stage are then trusted only under that UID: the core's retained stage can be another
+/// terminal's request.
+///
+/// Args:
+///     data: The core's store entry.
+///     current: What the attempt already knows.
+///
+/// Returns:
+///     A failure the attempt closes on, new facts to record, or nothing new.
+fn observe_addressed(data: &super::store::CoreData, current: &AddressedUpdate) -> AddressedReport {
+    let mut next = *current;
+    if next.uid.is_none() && data.core_update_sends != current.sends0 {
+        match data.core_update_request {
+            Some(uid) => next.uid = Some(uid),
+            None => return AddressedReport::NotSent,
+        }
+    }
+    let Some(uid) = next.uid else {
+        return AddressedReport::Unchanged;
+    };
+    if let Some((reply_to, error)) = &data.core_update_reply {
+        if *reply_to == uid {
+            if !error.is_empty() {
+                return AddressedReport::CoreFailed(error.clone());
+            }
+            next.package_ready = true;
+        }
+    }
+    if let Some(progress) = data
+        .core_update_progress
+        .as_ref()
+        .filter(|progress| progress.request_uid == uid)
+    {
+        if progress.stage == CoreUpdateStage::Failed {
+            return AddressedReport::CoreFailed(progress.error.clone());
+        }
+        next.stage = Some(progress.stage);
+    }
+    if next == *current {
+        AddressedReport::Unchanged
+    } else {
+        AddressedReport::Updated(next)
+    }
+}
+
+/// Log each new fact of an addressed update once: the stage when it changes, and the ready
+/// package when it first arrives.
+fn log_addressed_progress(core: CoreId, before: Option<&AddressedUpdate>, after: &AddressedUpdate) {
+    let uid = after.uid.unwrap_or_default();
+    if before.and_then(|b| b.stage) != after.stage {
+        if let Some(stage) = after.stage {
+            log::info!("core {core}: addressed update {uid:016x} stage {stage:?}");
+        }
+    }
+    if after.package_ready && !before.is_some_and(|b| b.package_ready) {
+        log::info!("core {core}: addressed update {uid:016x} package ready");
     }
 }
 

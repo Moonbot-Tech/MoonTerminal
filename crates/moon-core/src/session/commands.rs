@@ -1229,12 +1229,31 @@ impl SessionManager {
 
     /// Ask a core to install a release or a named beta/test build.
     ///
-    /// This is an INTENT with no acknowledgement: the command channel accepting it proves only
-    /// that it was sent, never that the update happened. The caller observes completion through
-    /// the core's reported version and its connection-episode counter, never through this
-    /// function's `Ok`.
-    pub fn update_core_version(&self, core: CoreId, target: UpdateTarget) -> Result<()> {
-        self.send_core_cmd(core, CoreCmd::UpdateVersion { target }, "update version")
+    /// This is an INTENT: the command channel accepting it proves only that it was sent, never
+    /// that the update happened. The caller observes completion through the core's reported
+    /// version and its connection-episode counter, never through this function's `Ok`; an
+    /// addressed request also reports its UID, stages and the core's answer through the store.
+    ///
+    /// A core whose reported build acts on it (MoonBot 7.73 N6+,
+    /// [`crate::feed::addressed_update_supported`]) gets the addressed request, which updates only
+    /// that core and reports its stages; every other core gets the coordinated command as before.
+    ///
+    /// Returns:
+    ///     Whether the addressed request was the one sent, so the caller knows to wait for its
+    ///     UID. `Err` when the command channel did not accept it.
+    pub fn update_core_version(&self, core: CoreId, target: UpdateTarget) -> Result<bool> {
+        let addressed = self.store.core(core).is_some_and(|data| {
+            crate::feed::addressed_update_supported(
+                data.server_version,
+                data.server_version_suffix.as_deref(),
+            )
+        });
+        self.send_core_cmd(
+            core,
+            CoreCmd::UpdateVersion { target, addressed },
+            "update version",
+        )
+        .map(|()| addressed)
     }
 
     /// Ask one core to publish a TEST diagnostic, proving the confirmed-diagnostics channel works.

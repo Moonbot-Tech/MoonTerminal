@@ -6,10 +6,9 @@ _version: 1
 core_update.phase.queued: "У черзі"
 core_update.phase.held: "Очікує — лінія зайнята"
 core_update.phase.sent: "Команду надіслано"
-core_update.phase.waiting: "Оновлюється"
+core_update.phase.waiting: "Чекаю запуску ядра"
 core_update.phase.verifying: "Перевіряємо збірку"
 core_update.phase.succeeded: "Оновлено"
-core_update.phase.installed: "Встановлено"
 core_update.phase.unchanged: "Версія не змінилася"
 core_update.phase.other_build: "Встановлено іншу збірку: %{got} замість %{expected}"
 core_update.phase.failed.not_sent: "Не вдалося надіслати команду"
@@ -19,6 +18,16 @@ core_update.phase.failed.timeout: "Не повернулося після оно
 core_update.phase.failed.gone: "Адреса ядра стала невідомою"
 core_update.phase.failed.abandoned: "Перервано виходом із застосунку"
 core_update.phase.failed.rejected: "Ядро відхилило запитану назву збірки"
+core_update.phase.failed.core_error: "Ядро повідомило про помилку оновлення"
+core_update.phase.failed.core_error_text: "Помилка оновлення на ядрі: %{error}"
+core_update.phase.updated_to: "Оновлено до %{version}"
+
+# --- Addressed update (MoonBot 7.73 N6+): the stage the core reports for this request ---
+core_update.stage.requested: "Запит надіслано"
+core_update.stage.downloading: "Завантажую версію"
+core_update.stage.preparing: "Готую оновлення"
+core_update.stage.closing: "Ядро завершує роботу"
+core_update.stage.package_ready: "Пакет готовий"
 
 # --- Unverified: the update finished but the terminal could not confirm the returned build ---
 core_update.phase.unverified.unavailable: "Збірку не вдалося перевірити — перепідключення недоступне"

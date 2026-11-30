@@ -556,8 +556,8 @@ pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result
             let snapshot = client.snapshot().context("snapshot unavailable")?;
             Ok(
                 json!({"action":action,"before":{"strategies_running":snapshot.strats().strategies_running(),
-                "runtime_started":snapshot.settings().runtime_state.map(|state| state.is_started),
-                "autodetect":snapshot.settings().runtime_state.map(|state| state.auto_detect_active),"hedge_mode":snapshot.account().hedge_mode()},
+                "runtime_started":snapshot.settings().runtime_state.as_ref().map(|state| state.is_started),
+                "autodetect":snapshot.settings().runtime_state.as_ref().map(|state| state.auto_detect_active),"hedge_mode":snapshot.account().hedge_mode()},
                 "effect":match action {
                     Action::RuntimeRestart => "Start/restart the market runtime, leave passive mode and start checked strategies. This can start trading.",
                     Action::Trading { .. } => "Change the global strategy engine state; this is not position liquidation.",

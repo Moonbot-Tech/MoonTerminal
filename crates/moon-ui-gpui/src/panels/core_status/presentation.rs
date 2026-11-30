@@ -1,8 +1,8 @@
 //! Shared connection and metric presentation rules for both Core Status modes.
 
-use moon_core::feed::{ConnStatus, Diagnosis, UpdateTarget};
+use moon_core::feed::{ConnStatus, CoreUpdateStage, Diagnosis, UpdateTarget};
 use moon_core::session::core_update::{
-    CoreUpdateOutcome, CoreUpdatePhase, UnverifiedReason, UpdateFailure,
+    AddressedUpdate, CoreUpdateOutcome, CoreUpdatePhase, UnverifiedReason, UpdateFailure,
 };
 use moon_ui::MoonPalette;
 use rust_i18n::t;
@@ -625,8 +625,9 @@ pub(super) fn version_behind_tooltip(
     .to_string()
 }
 
-/// Small `Copy` visual for one update-queue state: a glyph, the load level to color it, and the
-/// locale key naming it for a hover.
+/// Small `Copy` visual for one update-queue state: a glyph and the load level to color it. Its
+/// hover is [`update_tooltip`], which carries what a fixed key cannot: an addressed update's
+/// stage, the core's own failure text and the build reached.
 ///
 /// The moon-core -> UI localization boundary the module doc describes: `moon-core` hands back a
 /// typed [`CoreUpdatePhase`], never a `String`, and this is the one place that
@@ -636,11 +637,10 @@ pub(super) fn version_behind_tooltip(
 pub(super) struct UpdateBadge {
     pub(super) glyph: &'static str,
     pub(super) level: LoadLevel,
-    pub(super) locale_key: &'static str,
 }
 
 /// Locale key for one failed attempt, by the reason it failed.
-fn update_failure_locale_key(failure: UpdateFailure) -> &'static str {
+fn update_failure_locale_key(failure: &UpdateFailure) -> &'static str {
     match failure {
         UpdateFailure::NotSent => "core_update.phase.failed.not_sent",
         UpdateFailure::NeverDropped => "core_update.phase.failed.never_dropped",
@@ -649,6 +649,7 @@ fn update_failure_locale_key(failure: UpdateFailure) -> &'static str {
         UpdateFailure::Gone => "core_update.phase.failed.gone",
         UpdateFailure::Abandoned => "core_update.phase.failed.abandoned",
         UpdateFailure::Rejected => "core_update.phase.failed.rejected",
+        UpdateFailure::CoreError(_) => "core_update.phase.failed.core_error",
     }
 }
 
@@ -673,32 +674,26 @@ pub(super) fn update_badge(phase: Option<&CoreUpdatePhase>) -> Option<UpdateBadg
         CoreUpdatePhase::Queued { held: false, .. } => Some(UpdateBadge {
             glyph: "\u{2026}", // …
             level: LoadLevel::Normal,
-            locale_key: "core_update.phase.queued",
         }),
         CoreUpdatePhase::Queued { held: true, .. } => Some(UpdateBadge {
             glyph: "\u{2016}", // ‖
             level: LoadLevel::Warning,
-            locale_key: "core_update.phase.held",
         }),
         CoreUpdatePhase::Sent { .. } => Some(UpdateBadge {
             glyph: "\u{2191}", // ↑
             level: LoadLevel::Notice,
-            locale_key: "core_update.phase.sent",
         }),
         CoreUpdatePhase::Waiting { .. } => Some(UpdateBadge {
             glyph: "\u{21bb}", // ↻
             level: LoadLevel::Notice,
-            locale_key: "core_update.phase.waiting",
         }),
         CoreUpdatePhase::Verifying { .. } => Some(UpdateBadge {
             glyph: "\u{21bb}", // ↻ -- to the user it is still "coming back"
             level: LoadLevel::Notice,
-            locale_key: "core_update.phase.verifying",
         }),
-        CoreUpdatePhase::Done(outcome @ CoreUpdateOutcome::Succeeded { .. }) => Some(UpdateBadge {
+        CoreUpdatePhase::Done(CoreUpdateOutcome::Succeeded { .. }) => Some(UpdateBadge {
             glyph: "\u{2713}", // ✓
             level: LoadLevel::Normal,
-            locale_key: succeeded_locale_key(outcome),
         }),
         // NO badge. "The build did not move" is the one outcome that says nothing about the core
         // as it stands now, and this badge sits permanently beside the build number -- so on a
@@ -712,28 +707,14 @@ pub(super) fn update_badge(phase: Option<&CoreUpdatePhase>) -> Option<UpdateBadg
         // `?`, not `!`: this is not a failure, only a build the terminal could not confirm. It
         // keeps its badge where `Unchanged` loses one, because "needs you" is exactly what it
         // says: the core came back and the version beside it is unconfirmed.
-        CoreUpdatePhase::Done(CoreUpdateOutcome::Unverified(reason)) => Some(UpdateBadge {
+        CoreUpdatePhase::Done(CoreUpdateOutcome::Unverified(_)) => Some(UpdateBadge {
             glyph: "?",
             level: LoadLevel::Warning,
-            locale_key: unverified_locale_key(*reason),
         }),
-        CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(failure)) => Some(UpdateBadge {
+        CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(_)) => Some(UpdateBadge {
             glyph: "!",
             level: LoadLevel::Critical,
-            locale_key: update_failure_locale_key(*failure),
         }),
-    }
-}
-
-/// Locale key for a `Succeeded` outcome: "installed" when the core restarted onto the same build
-/// number (only a named/test target produces that, see `core_update::verified_outcome`), else
-/// "updated".
-fn succeeded_locale_key(outcome: &CoreUpdateOutcome) -> &'static str {
-    match outcome {
-        CoreUpdateOutcome::Succeeded { from, to, .. } if *from == Some(*to) => {
-            "core_update.phase.installed"
-        }
-        _ => "core_update.phase.succeeded",
     }
 }
 
@@ -744,17 +725,20 @@ fn succeeded_locale_key(outcome: &CoreUpdateOutcome) -> &'static str {
 ///     target: Attempt target when retained by the history record; `Done` has no target itself.
 ///
 /// Returns:
-///     The phrase naming that phase, from the same locale keys [`update_badge`] points at.
+///     The phrase naming that phase: an addressed update's stage while it is sent, the build
+///     reached on success, and the core's own text when it failed the update.
 pub(super) fn update_tooltip(phase: &CoreUpdatePhase, target: Option<&UpdateTarget>) -> String {
     match phase {
         CoreUpdatePhase::Queued { held: false, .. } => t!("core_update.phase.queued").to_string(),
         CoreUpdatePhase::Queued { held: true, .. } => t!("core_update.phase.held").to_string(),
-        CoreUpdatePhase::Sent { .. } => t!("core_update.phase.sent").to_string(),
+        CoreUpdatePhase::Sent { addressed, .. } => sent_text(addressed.as_ref()),
         CoreUpdatePhase::Waiting { .. } => t!("core_update.phase.waiting").to_string(),
         CoreUpdatePhase::Verifying { .. } => t!("core_update.phase.verifying").to_string(),
-        CoreUpdatePhase::Done(outcome @ CoreUpdateOutcome::Succeeded { .. }) => {
-            t!(succeeded_locale_key(outcome)).to_string()
-        }
+        CoreUpdatePhase::Done(CoreUpdateOutcome::Succeeded { to, to_suffix, .. }) => t!(
+            "core_update.phase.updated_to",
+            version = version_text(Some(*to), to_suffix.as_deref())
+        )
+        .to_string(),
         CoreUpdatePhase::Done(CoreUpdateOutcome::Unchanged {
             to_suffix: Some(got),
             ..
@@ -784,10 +768,45 @@ pub(super) fn update_tooltip(phase: &CoreUpdatePhase, target: Option<&UpdateTarg
         CoreUpdatePhase::Done(CoreUpdateOutcome::Unverified(reason)) => {
             t!(unverified_locale_key(*reason)).to_string()
         }
+        CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(UpdateFailure::CoreError(text)))
+            if !text.trim().is_empty() =>
+        {
+            t!(
+                "core_update.phase.failed.core_error_text",
+                error = text.trim()
+            )
+            .to_string()
+        }
         CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(failure)) => {
-            t!(update_failure_locale_key(*failure)).to_string()
+            t!(update_failure_locale_key(failure)).to_string()
         }
     }
+}
+
+/// Text for a sent update: the latest stage an addressed request (MoonBot 7.73 N6+) reported,
+/// or plain "sent" for the coordinated command, which reports none.
+///
+/// A ready package is shown only until the core moves on to preparing: the stage is the core's
+/// current state, the ready package one answer that came before it.
+///
+/// Args:
+///     addressed: What the core reported for the request; `None` for the coordinated command.
+///
+/// Returns:
+///     The localized phrase.
+pub(super) fn sent_text(addressed: Option<&AddressedUpdate>) -> String {
+    let Some(addressed) = addressed else {
+        return t!("core_update.phase.sent").to_string();
+    };
+    let key = match addressed.stage {
+        Some(CoreUpdateStage::Preparing) => "core_update.stage.preparing",
+        Some(CoreUpdateStage::Closing) => "core_update.stage.closing",
+        _ if addressed.package_ready => "core_update.stage.package_ready",
+        Some(CoreUpdateStage::Downloading) => "core_update.stage.downloading",
+        // `Failed` closes the attempt before it is ever recorded here.
+        Some(CoreUpdateStage::Failed) | None => "core_update.stage.requested",
+    };
+    t!(key).to_string()
 }
 
 #[cfg(test)]

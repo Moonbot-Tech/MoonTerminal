@@ -110,8 +110,9 @@ pub(in crate::feed) use commands::ChartTextWanted;
 use commands::{CommandDrain, LocalStratEdits, StrategyPlacementGuard, drain_commands};
 use convert::{
     build_captured_rows, build_snapshot_rows, client_settings_from_proto, core_features_from_proto,
-    license_state_from_proto, overlay_captured_rows, profit_state_from_proto,
-    runtime_state_from_proto, settings_event_snapshot, sys_status_from_proto, telegram_from_proto,
+    core_update_progress_from_proto, license_state_from_proto, overlay_captured_rows,
+    profit_state_from_proto, runtime_state_from_proto, settings_event_snapshot,
+    sys_status_from_proto, telegram_from_proto,
 };
 pub use convert::{percentage_stop_price, percentage_take_price};
 use deadline::CoalescedDeadline;
@@ -851,6 +852,9 @@ pub(super) fn run(
                     // And for the VPS Ubuntu state, which moonproto clears in the same place. The
                     // replacement process answers its own GetState, which refills it.
                     let _ = tx.send(FeedMsg::LinuxUpdate(None));
+                    // An addressed update's stage belongs to the process that went away; the
+                    // replacement starts without one.
+                    let _ = tx.send(FeedMsg::CoreUpdateProgress(None));
                     // The wallet lists were answered by the process that went away, and MoonProto
                     // keeps them. Republish them as never answered: the replacement may run
                     // another account, and only its own answer may date them again.
@@ -1012,6 +1016,11 @@ pub(super) fn run(
                             // `server_version`, so the same report has to vouch for it again.
                             let _ = tx.send(FeedMsg::CoreFeatures(
                                 convert::core_features_from_proto(runtime),
+                            ));
+                            // An addressed update survives a dropped link on the same process: its
+                            // stage is retained here and nowhere else.
+                            let _ = tx.send(FeedMsg::CoreUpdateProgress(
+                                core_update_progress_from_proto(runtime),
                             ));
                         }
                     }
@@ -1602,17 +1611,43 @@ pub(super) fn run(
                     (
                         runtime_state_from_proto(runtime),
                         core_features_from_proto(runtime),
+                        core_update_progress_from_proto(runtime),
                     )
                 })
             },
         );
-        if let Some((state, features)) = runtime_state {
+        if let Some((state, features, update)) = runtime_state {
             run_state_seen.runtime = true;
             if tx.send(FeedMsg::RuntimeState(state)).is_err()
                 || tx.send(FeedMsg::CoreFeatures(features)).is_err()
+                || tx.send(FeedMsg::CoreUpdateProgress(update)).is_err()
             {
                 break;
             }
+        }
+        // Answers to this terminal's addressed update, after the stage above, so the queue finds
+        // the stage the answer refers to already in the store. A result without `reply_to` came
+        // from a core that does not correlate it and identifies no request.
+        let mut update_replies_sent = true;
+        for ev in &events {
+            if let Event::Settings(SettingsEvent::CoreUpdateResult {
+                reply_to: Some(reply_to),
+                error,
+                ..
+            }) = ev
+            {
+                let msg = FeedMsg::CoreUpdateReply {
+                    reply_to: *reply_to,
+                    error: error.clone(),
+                };
+                if tx.send(msg).is_err() {
+                    update_replies_sent = false;
+                    break;
+                }
+            }
+        }
+        if !update_replies_sent {
+            break;
         }
         // Full safe-share configuration. The runtime requests it in the background after Ready
         // and retries until it arrives, so reading it here adds no request of its own; it carries

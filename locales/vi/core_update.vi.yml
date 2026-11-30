@@ -6,10 +6,9 @@ _version: 1
 core_update.phase.queued: "Trong hàng"
 core_update.phase.held: "Đang giữ — làn bận"
 core_update.phase.sent: "Đã gửi lệnh"
-core_update.phase.waiting: "Đang cập nhật"
+core_update.phase.waiting: "Đang chờ core khởi động"
 core_update.phase.verifying: "Đang kiểm bản dựng"
 core_update.phase.succeeded: "Đã cập nhật"
-core_update.phase.installed: "Đã cài"
 core_update.phase.unchanged: "Phiên bản không đổi"
 core_update.phase.other_build: "Đã cài đặt bản dựng khác: %{got} thay vì %{expected}"
 core_update.phase.failed.not_sent: "Không gửi được lệnh"
@@ -19,6 +18,16 @@ core_update.phase.failed.timeout: "Không trở lại sau cập nhật — hết
 core_update.phase.failed.gone: "Điểm cuối của core không còn xác định"
 core_update.phase.failed.abandoned: "Bỏ dở khi ứng dụng thoát"
 core_update.phase.failed.rejected: "Core từ chối tên bản dựng được yêu cầu"
+core_update.phase.failed.core_error: "Core báo lỗi cập nhật"
+core_update.phase.failed.core_error_text: "Cập nhật thất bại trên core: %{error}"
+core_update.phase.updated_to: "Đã cập nhật lên %{version}"
+
+# --- Addressed update (MoonBot 7.73 N6+): the stage the core reports for this request ---
+core_update.stage.requested: "Đã gửi yêu cầu"
+core_update.stage.downloading: "Đang tải phiên bản"
+core_update.stage.preparing: "Đang chuẩn bị cập nhật"
+core_update.stage.closing: "Core đang tắt"
+core_update.stage.package_ready: "Gói đã sẵn sàng"
 
 # --- Unverified: the update finished but the terminal could not confirm the returned build ---
 core_update.phase.unverified.unavailable: "Chưa xác minh bản dựng — không kết nối lại được"

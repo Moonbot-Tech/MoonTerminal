@@ -6,10 +6,9 @@ _version: 1
 core_update.phase.queued: "排队中"
 core_update.phase.held: "等待中 — 通道被占用"
 core_update.phase.sent: "命令已发送"
-core_update.phase.waiting: "更新中"
+core_update.phase.waiting: "等待内核启动"
 core_update.phase.verifying: "正在验证版本"
 core_update.phase.succeeded: "已更新"
-core_update.phase.installed: "已安装"
 core_update.phase.unchanged: "版本未变"
 core_update.phase.other_build: "装上的是另一个版本：%{got}，而不是 %{expected}"
 core_update.phase.failed.not_sent: "命令发送失败"
@@ -19,6 +18,16 @@ core_update.phase.failed.timeout: "更新后没有恢复连接 — 超时"
 core_update.phase.failed.gone: "内核地址变为未知"
 core_update.phase.failed.abandoned: "因退出应用而中断"
 core_update.phase.failed.rejected: "内核拒绝了所请求的版本"
+core_update.phase.failed.core_error: "内核报告了更新错误"
+core_update.phase.failed.core_error_text: "内核更新失败：%{error}"
+core_update.phase.updated_to: "已更新到 %{version}"
+
+# --- Addressed update (MoonBot 7.73 N6+): the stage the core reports for this request ---
+core_update.stage.requested: "请求已发送"
+core_update.stage.downloading: "正在下载版本"
+core_update.stage.preparing: "正在准备更新"
+core_update.stage.closing: "内核正在关闭"
+core_update.stage.package_ready: "安装包已就绪"
 
 # --- Unverified: the update finished but the terminal could not confirm the returned build ---
 core_update.phase.unverified.unavailable: "未能验证版本 — 无法重新连接"

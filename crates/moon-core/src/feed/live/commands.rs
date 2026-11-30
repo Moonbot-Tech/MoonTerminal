@@ -1278,7 +1278,36 @@ pub(super) fn drain_commands(
                     );
                 }
             }
-            Ok(CoreCmd::UpdateVersion { target }) => {
+            Ok(CoreCmd::UpdateVersion {
+                target,
+                addressed: true,
+            }) => {
+                // MoonBot 7.73 N6+: only this core, and the returned UID is what the answer and
+                // the reported stages carry. On the feed channel before either can exist.
+                let (name, is_release) = match target {
+                    UpdateTarget::Release => (String::new(), true),
+                    UpdateTarget::Named(n) => (n, false),
+                };
+                let sent = client
+                    .settings()
+                    .request_core_update(name, is_release)
+                    .map_err(|error| error.to_string());
+                match &sent {
+                    Ok(uid) => log::info!(
+                        "core {} addressed update sent, request {uid:016x}",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => log::warn!(
+                        "core {} addressed update failed: {error}",
+                        crate::feed::core_label(server.id)
+                    ),
+                }
+                let _ = tx.send(FeedMsg::CoreUpdateSent(sent));
+            }
+            Ok(CoreCmd::UpdateVersion {
+                target,
+                addressed: false,
+            }) => {
                 // Fire-and-forget: no ack, and MoonProto expects the link to drop. Completion is
                 // observed only as a version change through the store; see `CoreCmd::UpdateVersion`.
                 let result = match target {
