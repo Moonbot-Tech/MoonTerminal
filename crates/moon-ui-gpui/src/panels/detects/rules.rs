@@ -30,16 +30,17 @@ use crate::workspace::scope_marker::{self, ScopeMarker};
 /// `WorkspaceCoreAvailability::is_available` (`workspace.rs:251`), which is group and core
 /// activation plus a live session and a live window — hence "available", never "connected".
 ///
-/// **The shared hidden-by-preset sentence applies only to retained Manual cards.**
+/// **The shared all-cores-hidden sentence requires retained cards in either preset.**
 /// [`scope_marker::scope_empty_text`] switches on membership alone, and its contract is that the
 /// data exists and the preset is what withholds it. A Detects feed can be empty with a full
 /// scope-hiding preset simply because nothing ever fired, and there the shared sentence would
 /// send the user to widen a preset that is hiding nothing. So it is reached only under
-/// `retained > 0`.
+/// `retained > 0`. Manual also has a filtered-feed fallback for partial membership. Auto
+/// shows the group's eligible cores regardless of the rail selection.
 ///
 /// Args:
-///     marker: Manual's scope marker, built from the membership counts presentation filters on.
-///         Auto's group-wide feed passes `None`.
+///     mode: Active workspace preset, which determines the fallback for a partially visible group.
+///     marker: Scope marker built from the membership counts presentation filters on.
 ///     retained: Cards this panel holds whose core is STILL AVAILABLE — the ones a preset change
 ///         could actually bring back. Nonzero with nothing visible means detects DID arrive and
 ///         presentation is what hides them. A card whose core has gone away is deliberately NOT
@@ -50,16 +51,19 @@ use crate::workspace::scope_marker::{self, ScopeMarker};
 /// Returns:
 ///     One localized sentence, already resolved; never empty.
 pub(super) fn empty_feed_text(
-    marker: Option<&ScopeMarker>,
+    mode: WorkspaceMode,
+    marker: &ScopeMarker,
     retained: usize,
     available: usize,
 ) -> String {
     if available == 0 {
         t!("detects.empty_no_cores").to_string()
-    } else if let Some(marker) = marker
-        && retained > 0
-    {
-        scope_marker::scope_empty_text(Some(marker), t!("detects.empty_filtered").to_string())
+    } else if retained > 0 {
+        let fallback = match mode {
+            WorkspaceMode::Classic => t!("detects.empty_filtered"),
+            WorkspaceMode::AutoTrading => t!("detects.empty"),
+        };
+        scope_marker::scope_empty_text(Some(marker), fallback.to_string())
     } else {
         t!("detects.empty").to_string()
     }

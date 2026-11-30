@@ -362,7 +362,6 @@ fn selected_auto_rail_keeps_the_feed_group_wide() {
         .nth(1)
         .expect("Detects render must exist");
     assert!(render.contains("group_workspace_scope"));
-    assert!(render.contains("let (marker, feed_cores, available_cores)"));
     assert!(render.contains("VisibleCards::get(") && render.contains("feed_cores,"));
     assert!(src.contains("detection_core_visible(item.core(), &cores)"));
 }
@@ -621,7 +620,7 @@ fn empty_feed_no_available_cores_outrank_retained_cards() {
     let hidden_marker = ScopeMarker::new(Some(WorkspaceMode::Classic), 0, 3);
 
     assert_eq!(
-        empty_feed_text(Some(&hidden_marker), 1, 0),
+        empty_feed_text(WorkspaceMode::Classic, &hidden_marker, 1, 0),
         t!("detects.empty_no_cores")
     );
 }
@@ -636,27 +635,43 @@ fn empty_feed_all_hidden_preset_does_not_rewrite_an_unretained_feed() {
     let hidden_marker = ScopeMarker::new(Some(WorkspaceMode::Classic), 0, 3);
 
     assert_eq!(
-        empty_feed_text(Some(&hidden_marker), 0, 3),
+        empty_feed_text(WorkspaceMode::Classic, &hidden_marker, 0, 3),
         t!("detects.empty")
     );
 }
 
-/// `detects/rules.rs:empty_feed_text` must preserve the filtered sentence for a partial Manual preset.
+/// Preserve the filtered sentence for partial Manual membership and the all-hidden reason in Auto.
 ///
 /// Mutation: replace the retained branch with `detects.empty`. A retained detect hidden by only
 /// part of the preset would lose the scope explanation. Reusing the branch in Auto would claim
 /// its group-wide feed was hiding detections by scope.
 #[test]
-fn empty_feed_partial_preset_with_retained_cards_reports_filtered_state() {
+fn empty_feed_distinguishes_manual_filtering_from_auto_membership() {
     let _locale = crate::test_locale::force("en");
     let partial_marker = ScopeMarker::new(Some(WorkspaceMode::Classic), 1, 3);
 
     assert_eq!(
-        empty_feed_text(Some(&partial_marker), 1, 3),
+        empty_feed_text(WorkspaceMode::Classic, &partial_marker, 1, 3),
         t!("detects.empty_filtered")
     );
-    assert_eq!(empty_feed_text(None, 1, 3), t!("detects.empty"));
-    assert_eq!(empty_feed_text(None, 1, 0), t!("detects.empty_no_cores"));
+    let auto_partial = ScopeMarker::new(Some(WorkspaceMode::AutoTrading), 1, 3);
+    let auto_hidden = ScopeMarker::new(Some(WorkspaceMode::AutoTrading), 0, 3);
+    assert_eq!(
+        empty_feed_text(WorkspaceMode::AutoTrading, &auto_partial, 1, 3),
+        t!("detects.empty")
+    );
+    assert_eq!(
+        empty_feed_text(WorkspaceMode::AutoTrading, &auto_hidden, 1, 3),
+        t!("workspace.scope.all_hidden")
+    );
+    assert_eq!(
+        empty_feed_text(WorkspaceMode::AutoTrading, &auto_hidden, 0, 3),
+        t!("detects.empty")
+    );
+    assert_eq!(
+        empty_feed_text(WorkspaceMode::AutoTrading, &auto_hidden, 1, 0),
+        t!("detects.empty_no_cores")
+    );
 }
 
 /// A crowd detection has no core, so no display preset can address it — and one that hid it would

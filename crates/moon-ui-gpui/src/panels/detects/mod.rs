@@ -708,18 +708,13 @@ impl Render for DetectsPanel {
         // The chart theme supplies colors for card candle and line vectors.
         let theme = self.backend.read(cx).config.chart_theme().clone();
         let now = now_unix_ms();
-        let (marker, feed_cores, available_cores) = {
+        let (mode, marker, feed_cores, available_cores) = {
             let b = self.backend.read(cx);
             let scope = b.group_workspace_scope(&self.group);
             let available = scope.membership_total();
-            let marker = (!scope.is_workspace_owned()).then(|| {
-                ScopeMarker::new(
-                    Some(WorkspaceMode::Classic),
-                    scope.membership_shown(),
-                    available,
-                )
-            });
-            (marker, scope.ids().to_vec(), available)
+            let mode = b.workspace_mode(&self.group);
+            let marker = ScopeMarker::new(Some(mode), scope.membership_shown(), available);
+            (mode, marker, scope.ids().to_vec(), available)
         };
 
         // Place the gear-triggered configuration toolbar and divider above the feed.
@@ -788,22 +783,23 @@ impl Render for DetectsPanel {
             container = container.child(card);
         }
 
-        // Only the empty Manual feed distinguishes a preset hiding reachable cards from cards
-        // whose cores are unavailable. Crowd cards have no core and cannot be hidden by a preset.
-        let retained_reachable = if shown == 0 && marker.is_some() {
-            let b = self.backend.read(cx);
-            self.items
-                .iter()
-                .filter(|item| {
-                    item.core().is_some_and(|core| {
-                        b.workspace_core_availability(&self.group, core)
-                            .is_available()
+        // Auto only needs the retained count when its preset hides every available core.
+        // Manual also uses it for the filtered-feed message under partial membership.
+        let retained_reachable =
+            if shown == 0 && (mode == WorkspaceMode::Classic || marker.hides_everything()) {
+                let b = self.backend.read(cx);
+                self.items
+                    .iter()
+                    .filter(|item| {
+                        item.core().is_some_and(|core| {
+                            b.workspace_core_availability(&self.group, core)
+                                .is_available()
+                        })
                     })
-                })
-                .count()
-        } else {
-            0
-        };
+                    .count()
+            } else {
+                0
+            };
 
         // An empty feed states WHY it is empty instead of painting a blank pane under the gear. It
         // replaces the scroll box rather than sitting inside it — an empty scroll container would
@@ -846,7 +842,8 @@ impl Render for DetectsPanel {
                                 .child("⚙"),
                         )
                         .child(div().w_full().text_center().child(empty_feed_text(
-                            marker.as_ref(),
+                            mode,
+                            &marker,
                             retained_reachable,
                             available_cores,
                         )))
