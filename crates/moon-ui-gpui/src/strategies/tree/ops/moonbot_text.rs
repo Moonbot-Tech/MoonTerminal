@@ -4,12 +4,304 @@
 //! `YES`/`NO`, decimals with their display precision (`0.5000`), and large numbers with the grid's
 //! magnitude suffix — `30k`, `1000M`, `1E11k`. The core's parser refuses the suffixed forms, so
 //! they are expanded here, where the text is still known to be MoonBot's.
+//!
+//! [`write`] produces the same format for the terminal's own copy, so a strategy or a folder
+//! copied here pastes into MoonBot's strategy window as well as into another terminal (#884).
 
 use super::{ClipItem, STRATEGY_NAME_FIELD};
-use moon_core::feed::SchemaKind;
+use moon_core::feed::{SchemaField, SchemaKind};
 
 #[cfg(test)]
 mod tests;
+
+/// Line break of the written text. MoonBot writes its own exports with CRLF.
+const EOL: &str = "\r\n";
+
+/// The strategy-format version the written values are expressed in.
+///
+/// MoonBot treats a strategy text WITHOUT this line as version 0 and upgrades it on paste, which
+/// overwrites several parameters with values derived from older settings. The terminal's values
+/// come from a live core and are already current, so the text declares the version MoonBot's own
+/// export declares today.
+const STRATEGY_TEXT_VERSION: u32 = 12;
+
+/// Kind MoonBot gives a strategy whose text has no `SignalType` line — its default for a new one.
+const DEFAULT_SIGNAL_TYPE: &str = "DropsDetection";
+
+/// Keys the written header owns. A clip item never carries them from a core, but one parsed from a
+/// MoonBot export does, and writing them twice would make MoonBot read the second as a field.
+const HEADER_KEYS: [&str; 4] = ["Active", "FVersion", "FIntID", "FLastEditDate"];
+
+/// Fields MoonBot's own export writes even when they hold their default value; every other field
+/// is written only when it differs from the default.
+const ALWAYS_WRITTEN: [&str; 17] = [
+    "StrategyName",
+    "SignalType",
+    "UseStopLoss",
+    "StopLoss",
+    "AllowedDrop",
+    "SecondStopLoss",
+    "StopLoss3",
+    "AllowedDrop3",
+    "UseTrailing",
+    "TrailingPercent",
+    "UseTakeProfit",
+    "TakeProfit",
+    "AutoCancelBuy",
+    "buyPrice",
+    "Use30SecOldASK",
+    "CoinsBlackList",
+    "SellPrice",
+];
+
+/// The kind-specific additions to [`ALWAYS_WRITTEN`], keyed by the kind's `SignalType`.
+const ALWAYS_WRITTEN_BY_KIND: [(&str, &[&str]); 3] = [
+    (
+        "Telegram",
+        &[
+            "TlgUseBuyDipWords",
+            "AutoCancelLowerBuy",
+            "TlgBuyDipPrice",
+            "UseSignalStops",
+        ],
+    ),
+    (
+        "DropsDetection",
+        &[
+            "DropsPriceDelta",
+            "DropsPriceIsLow",
+            "DropsMaxTime",
+            "DropsPriceMA",
+            "DropsLastPriceMA",
+        ],
+    ),
+    (
+        "Volumes",
+        &[
+            "VolShortInterval",
+            "VolShortPriseRaise",
+            "VolLongInterval",
+            "VolBvToSvShort",
+        ],
+    ),
+];
+
+/// One node of the folder tree the written text nests: strategies and subfolders in the order the
+/// clip first mentions them.
+#[derive(Default)]
+struct FolderNode {
+    children: Vec<FolderChild>,
+}
+
+/// A child of a [`FolderNode`].
+enum FolderChild {
+    /// Index into the written entries.
+    Strategy(usize),
+    Folder(String, FolderNode),
+}
+
+impl FolderNode {
+    /// The subfolder named `name`, created at the end of the children when it is new.
+    fn folder(&mut self, name: &str) -> &mut FolderNode {
+        let at = self
+            .children
+            .iter()
+            .position(|child| matches!(child, FolderChild::Folder(n, _) if n == name));
+        let at = at.unwrap_or_else(|| {
+            self.children
+                .push(FolderChild::Folder(name.to_string(), FolderNode::default()));
+            self.children.len() - 1
+        });
+        match &mut self.children[at] {
+            FolderChild::Folder(_, node) => node,
+            FolderChild::Strategy(_) => unreachable!("position matched a folder"),
+        }
+    }
+}
+
+/// Write strategies as MoonBot's strategy-window export, which its «Вставить» accepts.
+///
+/// The text opens the way MoonBot's paste recognises it: `#Begin_Folder` when the clip holds a
+/// folder, `##Begin_Strategy` for one loose strategy, `##MultiSelection` for several. With
+/// folders AND loose strategies at the top (a whole core), the folders come first, since MoonBot
+/// reads such a text only when it opens with a folder; the loose strategies then land in the
+/// folder the paste targets, as they do in the terminal.
+///
+/// Args:
+///     entries: Each copied strategy with the schema kind of the core it was copied from, `None`
+///         when that core has no schema; the kind supplies the default of a field the strategy
+///         omits because it holds its default.
+///
+/// Returns:
+///     The text, CRLF line breaks; empty for an empty clip.
+pub(super) fn write(entries: &[(&ClipItem, Option<&SchemaKind>)]) -> String {
+    let mut root = FolderNode::default();
+    for (index, (item, _)) in entries.iter().enumerate() {
+        let mut node = &mut root;
+        for segment in &item.rel_path {
+            node = node.folder(segment);
+        }
+        node.children.push(FolderChild::Strategy(index));
+    }
+    let mut out = String::new();
+    let has_folder = root
+        .children
+        .iter()
+        .any(|child| matches!(child, FolderChild::Folder(..)));
+    if has_folder {
+        let (folders, loose): (Vec<_>, Vec<_>) = root
+            .children
+            .into_iter()
+            .partition(|child| matches!(child, FolderChild::Folder(..)));
+        for child in folders.into_iter().chain(loose) {
+            write_child(&mut out, child, entries);
+        }
+    } else {
+        if root.children.len() > 1 {
+            out.push_str("##MultiSelection");
+            out.push_str(EOL);
+        }
+        for child in root.children {
+            write_child(&mut out, child, entries);
+        }
+    }
+    out
+}
+
+/// Append one strategy, or one folder with everything inside it.
+fn write_child(out: &mut String, child: FolderChild, entries: &[(&ClipItem, Option<&SchemaKind>)]) {
+    match child {
+        FolderChild::Strategy(index) => {
+            let (item, kind) = entries[index];
+            write_strategy(out, item, kind);
+        }
+        FolderChild::Folder(name, node) => {
+            out.push_str("#Begin_Folder ");
+            out.push_str(&one_line(&name));
+            out.push_str(EOL);
+            for child in node.children {
+                write_child(out, child, entries);
+            }
+            out.push_str("#End_Folder");
+            out.push_str(EOL);
+        }
+    }
+}
+
+/// Append one `##Begin_Strategy` block.
+///
+/// The header order is fixed: MoonBot reads the line right after `##Begin_Strategy` as `Active`
+/// and refuses the strategy otherwise, then looks for `FVersion` on the next line. The checkbox
+/// is written off, matching a paste done inside the terminal. The fields follow in the strategy's
+/// own order — the core sends them in MoonBot's declaration order — and a field MoonBot always
+/// writes but this strategy omits (it holds its default) is filled from the kind's schema.
+fn write_strategy(out: &mut String, item: &ClipItem, kind: Option<&SchemaKind>) {
+    let mut lines: Vec<(String, String)> = item
+        .fields
+        .iter()
+        .filter(|(key, _)| !HEADER_KEYS.iter().any(|h| h.eq_ignore_ascii_case(key)))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let has = |lines: &[(String, String)], name: &str| {
+        lines.iter().any(|(key, _)| key.eq_ignore_ascii_case(name))
+    };
+    if !has(&lines, STRATEGY_NAME_FIELD) {
+        lines.insert(0, (STRATEGY_NAME_FIELD.to_string(), item.name.clone()));
+    }
+    if let Some(kind) = kind {
+        let signal = lines
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("SignalType"))
+            .map(|(_, value)| value.clone())
+            .or_else(|| schema_field(kind, "SignalType").map(default_text));
+        let by_kind = ALWAYS_WRITTEN_BY_KIND
+            .iter()
+            .find(|(name, _)| {
+                signal
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(name))
+            })
+            .map_or(&[][..], |(_, fields)| *fields);
+        for name in ALWAYS_WRITTEN.iter().chain(by_kind) {
+            if has(&lines, name) {
+                continue;
+            }
+            let Some(field) = schema_field(kind, name) else {
+                continue;
+            };
+            let line = (field.name.clone(), default_text(field));
+            if field.name.eq_ignore_ascii_case("SignalType") {
+                // Beside its neighbours at the top of MoonBot's own export, not at the end.
+                let after = lines
+                    .iter()
+                    .rposition(|(key, _)| {
+                        ["StrategyName", "Comment", "LastEditDate"]
+                            .iter()
+                            .any(|n| key.eq_ignore_ascii_case(n))
+                    })
+                    .map_or(0, |at| at + 1);
+                lines.insert(after, line);
+            } else {
+                lines.push(line);
+            }
+        }
+    }
+    out.push_str("##Begin_Strategy");
+    out.push_str(EOL);
+    out.push_str("   Active=0");
+    out.push_str(EOL);
+    out.push_str(&format!("   FVersion={STRATEGY_TEXT_VERSION}"));
+    out.push_str(EOL);
+    for (key, value) in lines {
+        let value = match kind.and_then(|kind| schema_field(kind, &key)) {
+            Some(field) if field.type_name == "Bool" => bool_text(&value),
+            _ => value,
+        };
+        out.push_str(&format!("  {key}={}", one_line(&value)));
+        out.push_str(EOL);
+    }
+    out.push_str("##End_Strategy");
+    out.push_str(EOL);
+}
+
+/// The schema field `name` of `kind`, matched without regard to case.
+fn schema_field<'a>(kind: &'a SchemaKind, name: &str) -> Option<&'a SchemaField> {
+    kind.sections
+        .iter()
+        .flat_map(|section| &section.fields)
+        .find(|field| field.name.eq_ignore_ascii_case(name))
+}
+
+/// The text of a field's default. A schema states a default only when it is not zero, so an
+/// absent one is the zero of the field's type.
+fn default_text(field: &SchemaField) -> String {
+    match (&field.default, field.type_name.as_str()) {
+        (Some(value), "Bool") => bool_text(value),
+        (Some(value), _) => value.clone(),
+        (None, "Bool") => "NO".to_string(),
+        (None, "String") => String::new(),
+        (None, _) => "0".to_string(),
+    }
+}
+
+/// A checkbox value spelled the way MoonBot's export spells it; any other text is kept.
+fn bool_text(value: &str) -> String {
+    match value.trim() {
+        v if v.eq_ignore_ascii_case("yes") || v == "1" || v.eq_ignore_ascii_case("true") => {
+            "YES".to_string()
+        }
+        v if v.eq_ignore_ascii_case("no") || v == "0" || v.eq_ignore_ascii_case("false") => {
+            "NO".to_string()
+        }
+        _ => value.to_string(),
+    }
+}
+
+/// The value with its line breaks turned into spaces: MoonBot's format is one field per line,
+/// and a break inside a value would cut it there and turn the rest into a line of its own.
+fn one_line(value: &str) -> String {
+    value.replace("\r\n", " ").replace(['\r', '\n'], " ")
+}
 
 /// Parse a complete MoonBot export atomically; malformed or unsupported strategies reject the batch.
 pub(super) fn parse(text: &str, kinds: &[SchemaKind]) -> Option<Vec<ClipItem>> {
@@ -26,6 +318,14 @@ pub(super) fn parse(text: &str, kinds: &[SchemaKind]) -> Option<Vec<ClipItem>> {
     for line in text.lines() {
         let marker = line.trim();
         if marker.is_empty() {
+            continue;
+        }
+        // MoonBot's header for several selected strategies; it opens the text and holds no field.
+        if marker == "##MultiSelection"
+            && fields.is_none()
+            && folders.is_empty()
+            && items.is_empty()
+        {
             continue;
         }
         if marker == "##Begin_Strategy" {
@@ -45,7 +345,8 @@ pub(super) fn parse(text: &str, kinds: &[SchemaKind]) -> Option<Vec<ClipItem>> {
             if name.trim().is_empty() {
                 return None;
             }
-            let signal = value("SignalType")?.trim();
+            // No `SignalType` line means MoonBot's default kind, the way MoonBot loads it.
+            let signal = value("SignalType").unwrap_or(DEFAULT_SIGNAL_TYPE).trim();
             let kind = kinds
                 .iter()
                 .filter(|kind| !moon_core::feed::strategy_kind_is_hidden(kind.ordinal))
@@ -86,7 +387,8 @@ pub(super) fn parse(text: &str, kinds: &[SchemaKind]) -> Option<Vec<ClipItem>> {
             {
                 return None;
             }
-            // Unlike MoonTerminal's format, backslashes and equals signs are literal here.
+            // Unlike the terminal's former `[Strategy]` text, backslashes and equals signs are
+            // literal here.
             fields.push((key.to_string(), value.to_string()));
         }
     }

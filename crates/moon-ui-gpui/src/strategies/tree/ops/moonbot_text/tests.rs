@@ -1,8 +1,8 @@
 //! Message-format regressions for strategy exports and folder batches pasted from MoonBot.
 
-use super::{expand_magnitude, parse};
+use super::{expand_magnitude, parse, write};
 use crate::strategies::tree::ops::{
-    clip_to_text, clipboard_matches_internal, paste_plan, resolve_clipboard,
+    ClipItem, Clipboard, clipboard_matches_internal, make_clipboard, paste_plan, resolve_clipboard,
 };
 use moon_core::feed::{SchemaField, SchemaFieldUi, SchemaKind, SchemaSection};
 use std::collections::HashSet;
@@ -142,16 +142,19 @@ fn malformed_batch_never_returns_its_valid_prefix() {
 /// A fresh external copy supersedes retained local text; an unchanged local copy keeps its anchor.
 #[test]
 fn external_clipboard_supersedes_old_local_copy_without_losing_unchanged_anchors() {
-    let mut local = parse(HOOK, &kinds()).unwrap();
-    local[0].src = Some((7, 42));
+    let mut items = parse(HOOK, &kinds()).unwrap();
+    items[0].src = Some((7, 42));
+    let local: Clipboard = make_clipboard(vec![(items[0].clone(), None)]);
     let external = resolve_clipboard(Some(&local), Some(DROPS), &kinds()).unwrap();
     assert_eq!(
         external[0].name,
         "DROPS_01 - SHARP SPIKE REBOUNDS [WNA7QX76]"
     );
     assert_eq!(external[0].src, None);
-    let own_text = clip_to_text(&local).replace('\n', "\r\n");
+    // The system clipboard may hand the text back with either line break.
+    let own_text = local.text.replace("\r\n", "\n");
     assert!(clipboard_matches_internal(Some(&local), Some(&own_text)));
+    assert!(clipboard_matches_internal(Some(&local), Some(&local.text)));
     assert!(!clipboard_matches_internal(Some(&local), Some(DROPS)));
     assert!(!clipboard_matches_internal(
         Some(&local),
@@ -159,11 +162,11 @@ fn external_clipboard_supersedes_old_local_copy_without_losing_unchanged_anchors
     ));
     assert_eq!(
         resolve_clipboard(Some(&local), Some(&own_text), &kinds()),
-        Some(local.clone())
+        Some(items.clone())
     );
     assert_eq!(
         resolve_clipboard(Some(&local), None, &kinds()),
-        Some(local.clone())
+        Some(items.clone())
     );
     assert!(resolve_clipboard(Some(&local), Some("unrelated message"), &kinds()).is_none());
     assert!(resolve_clipboard(Some(&local), Some("##Begin_Strategy"), &kinds()).is_none());
@@ -328,4 +331,253 @@ fn the_user_export_keeps_drops_detection_and_the_strategy_name() {
     );
     assert!(clip[0].fields.contains(&("Active".into(), "0".into())));
     assert!(clip[0].fields.iter().any(|(key, _)| key == "FVersion"));
+}
+
+// --- Writing MoonBot's format (#884) ---------------------------------------
+
+/// What MoonBot's strategy window does with a pasted text, reduced to the rules that decide
+/// whether a strategy is created: the text must open with one of its four markers, every
+/// `##Begin_Strategy` must stand at the start of its line and be followed by `Active=` with a
+/// value it reads as a boolean, and `FVersion=` must be the line after that — without it MoonBot
+/// upgrades the strategy as a version-0 one. Returns the strategy count it would create, `None`
+/// when it would do nothing.
+fn moonbot_would_paste(text: &str) -> Option<usize> {
+    if ![
+        "#Begin_Folder",
+        "##Begin_Strategy",
+        "##MultiSelection",
+        "##Begin_Partial",
+    ]
+    .iter()
+    .any(|marker| text.starts_with(marker))
+    {
+        return None;
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let mut count = 0;
+    for (at, line) in lines.iter().enumerate() {
+        if !line.starts_with("##Begin_Strategy") {
+            continue;
+        }
+        let active = lines.get(at + 1)?.trim().strip_prefix("Active=")?;
+        if !["0", "1", "True", "False"].contains(&active.trim()) {
+            return None;
+        }
+        lines.get(at + 2)?.trim().strip_prefix("FVersion=")?;
+        count += 1;
+    }
+    Some(count)
+}
+
+fn typed(name: &str, type_name: &str, default: Option<&str>) -> SchemaField {
+    SchemaField {
+        default: default.map(str::to_string),
+        ..field(name, type_name)
+    }
+}
+
+/// The Drops kind as a live core names it — schema kind names are MoonBot's `SignalType`
+/// spellings — with the defaults the core's schema states.
+fn live_drops() -> SchemaKind {
+    SchemaKind {
+        ordinal: 2,
+        name: "DropsDetection".into(),
+        sections: vec![SchemaSection {
+            title: "Main".into(),
+            fields: vec![
+                typed("StrategyName", "String", None),
+                typed("Comment", "String", None),
+                typed("SignalType", "String", Some("DropsDetection")),
+                typed("UseStopLoss", "Bool", Some("Yes")),
+                typed("StopLoss", "Double", Some("-5")),
+                typed("DropsMaxTime", "Int32", None),
+                typed("DropsPriceDelta", "Double", Some("2")),
+                typed("EmulatorMode", "Bool", None),
+                typed("MaxPosition", "Double", Some("1")),
+            ],
+        }],
+    }
+}
+
+fn live_hook() -> SchemaKind {
+    SchemaKind {
+        ordinal: 20,
+        name: "MoonHook".into(),
+        sections: vec![SchemaSection {
+            title: "Main".into(),
+            fields: vec![
+                typed("StrategyName", "String", None),
+                typed("SignalType", "String", Some("DropsDetection")),
+                typed("HookDetectDepth", "Double", None),
+                typed("SilentNoCharts", "Bool", None),
+            ],
+        }],
+    }
+}
+
+/// A Drops row as the core sends it: every field at its default is absent, `SignalType` included.
+fn drops_item(name: &str, rel_path: &[&str]) -> ClipItem {
+    ClipItem {
+        kind_ordinal: 2,
+        kind: "Drops".into(),
+        name: name.into(),
+        rel_path: rel_path.iter().map(|s| s.to_string()).collect(),
+        fields: vec![
+            ("StrategyName".into(), name.into()),
+            ("Comment".into(), "first line\nsecond line".into()),
+            ("DropsMaxTime".into(), "6".into()),
+            ("EmulatorMode".into(), "Yes".into()),
+        ],
+        src: None,
+    }
+}
+
+fn hook_item(name: &str, rel_path: &[&str]) -> ClipItem {
+    ClipItem {
+        kind_ordinal: 20,
+        kind: "MoonHook".into(),
+        name: name.into(),
+        rel_path: rel_path.iter().map(|s| s.to_string()).collect(),
+        fields: vec![
+            ("StrategyName".into(), name.into()),
+            ("SignalType".into(), "MoonHook".into()),
+            ("HookDetectDepth".into(), "1.6".into()),
+        ],
+        src: None,
+    }
+}
+
+/// The folder from the report in #884, written the way MoonBot's own folder export is: nested
+/// `#Begin_Folder` lines, a header of `Active` then `FVersion`, the short copy of the fields, and
+/// the fields MoonBot always writes filled from the schema where the row omits its default.
+///
+/// Plausible edits this catches: `Active` moved below a field or dropped (MoonBot then refuses
+/// the strategy), `FVersion` dropped (MoonBot rewrites parameters as for a version-0 strategy),
+/// `SignalType` left out of a Drops row, or every schema default written instead of the short copy.
+#[test]
+fn a_folder_is_written_as_moonbots_folder_export() {
+    let drops = live_drops();
+    let item = drops_item("DROPS_01", &["HookTrigShot", "1.5%", "SShot 1.5%"]);
+    let text = write(&[(&item, Some(&drops))]);
+    let expected = [
+        "#Begin_Folder HookTrigShot",
+        "#Begin_Folder 1.5%",
+        "#Begin_Folder SShot 1.5%",
+        "##Begin_Strategy",
+        "   Active=0",
+        "   FVersion=12",
+        "  StrategyName=DROPS_01",
+        "  Comment=first line second line",
+        "  SignalType=DropsDetection",
+        "  DropsMaxTime=6",
+        "  EmulatorMode=YES",
+        "  UseStopLoss=YES",
+        "  StopLoss=-5",
+        "  DropsPriceDelta=2",
+        "##End_Strategy",
+        "#End_Folder",
+        "#End_Folder",
+        "#End_Folder",
+        "",
+    ]
+    .join("\r\n");
+    assert_eq!(text, expected);
+    assert_eq!(moonbot_would_paste(&text), Some(1));
+}
+
+/// Each shape of copy opens with the marker MoonBot's paste dispatches on.
+///
+/// Plausible edits this catches: two loose strategies written without `##MultiSelection` (MoonBot
+/// then takes only the first), or a whole core written with a loose strategy first (MoonBot reads
+/// a folder text only when it opens with a folder, so nothing at all would be pasted).
+#[test]
+fn every_copy_shape_opens_with_a_marker_moonbot_pastes() {
+    let (drops, hook) = (live_drops(), live_hook());
+    let one = hook_item("ONE", &[]);
+    let two = drops_item("TWO", &[]);
+    let nested = hook_item("NESTED", &["Folder"]);
+
+    let single = write(&[(&one, Some(&hook))]);
+    assert!(single.starts_with("##Begin_Strategy\r\n"));
+    assert_eq!(moonbot_would_paste(&single), Some(1));
+
+    let several = write(&[(&one, Some(&hook)), (&two, Some(&drops))]);
+    assert!(several.starts_with("##MultiSelection\r\n##Begin_Strategy\r\n"));
+    assert_eq!(moonbot_would_paste(&several), Some(2));
+
+    let core = write(&[
+        (&one, Some(&hook)),
+        (&nested, Some(&hook)),
+        (&two, Some(&drops)),
+    ]);
+    assert!(core.starts_with("#Begin_Folder Folder\r\n"), "{core}");
+    let folder_end = core.find("#End_Folder").unwrap();
+    let one_at = core.find("StrategyName=ONE").unwrap();
+    assert!(one_at > folder_end);
+    assert!(core.find("StrategyName=TWO").unwrap() > one_at);
+    assert_eq!(moonbot_would_paste(&core), Some(3));
+}
+
+/// What a copy writes pastes back into a terminal as the same strategies in the same folders, and
+/// the copy that wrote it still recognises it as its own.
+///
+/// Plausible edits this catches: the writer and the reader drifting apart (a marker spelled
+/// differently, `##MultiSelection` refused on paste), or a folder name with a spaced slash split
+/// in two on the way back.
+#[test]
+fn a_written_copy_pastes_back_unchanged() {
+    let kinds = vec![live_drops(), live_hook()];
+    let items = vec![
+        hook_item("HOOK", &[]),
+        drops_item("DROPS", &["SPIKE / SHARP", "Inner"]),
+        hook_item("SECOND", &["SPIKE / SHARP"]),
+        drops_item("LOOSE", &[]),
+    ];
+    let own = make_clipboard(
+        items
+            .iter()
+            .map(|item| {
+                let kind = kinds.iter().find(|k| k.ordinal == item.kind_ordinal);
+                (item.clone(), kind)
+            })
+            .collect(),
+    );
+    assert!(clipboard_matches_internal(Some(&own), Some(&own.text)));
+    assert_eq!(
+        resolve_clipboard(Some(&own), Some(&own.text), &kinds),
+        Some(items.clone()),
+        "the copy itself keeps its exact items"
+    );
+
+    let pasted = resolve_clipboard(None, Some(&own.text), &kinds).expect("a terminal pastes it");
+    let summary = |clip: &[ClipItem]| -> Vec<(u8, String, Vec<String>)> {
+        let mut out: Vec<_> = clip
+            .iter()
+            .map(|i| (i.kind_ordinal, i.name.clone(), i.rel_path.clone()))
+            .collect();
+        out.sort();
+        out
+    };
+    assert_eq!(summary(&pasted), summary(&items));
+    let hook = pasted.iter().find(|i| i.name == "HOOK").unwrap();
+    assert!(
+        hook.fields
+            .contains(&("HookDetectDepth".into(), "1.6".into()))
+    );
+
+    // The shape of MoonBot's own multi-strategy copy, which the terminal now also takes.
+    let multi = write(&[(&items[0], Some(&kinds[1])), (&items[3], Some(&kinds[0]))]);
+    let pasted = parse(&multi, &kinds).expect("##MultiSelection pastes");
+    assert_eq!(pasted.len(), 2);
+}
+
+/// MoonBot loads a strategy whose text has no `SignalType` line as its default kind, Drops; a
+/// copy written without a schema at hand produces exactly that text for a Drops row.
+#[test]
+fn a_strategy_without_signal_type_pastes_as_drops() {
+    let item = drops_item("NO_SCHEMA", &[]);
+    let text = write(&[(&item, None)]);
+    assert!(!text.contains("SignalType="));
+    let pasted = parse(&text, &[live_drops()]).expect("pastes as MoonBot's default kind");
+    assert_eq!(pasted[0].kind_ordinal, 2);
 }
