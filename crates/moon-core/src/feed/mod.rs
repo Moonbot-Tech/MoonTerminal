@@ -4,6 +4,7 @@
 pub(crate) mod assets;
 mod conn_verdict;
 mod core_label;
+pub mod core_order_lines;
 pub mod fault_keys;
 pub mod folder_tree;
 pub mod live;
@@ -27,6 +28,7 @@ pub mod types;
 
 pub use conn_verdict::{Diagnosis, FailureClass, diagnose};
 pub use core_label::{clear_core_name, core_label, set_core_name};
+pub use core_order_lines::{CoreLineFigure, CoreLineSegment, CoreOrderLines};
 pub use live::{FieldMask, percentage_stop_price, percentage_take_price};
 pub use mode_advice::{SiblingOutcome, suggest_alternate_mode};
 pub use news::{NewsItem, NewsSnapshot};
@@ -749,6 +751,11 @@ pub enum CoreCmd {
     /// head of the connection's paced trace queue (`live::trace_backfill`), ahead of the startup
     /// backfill, and the answer is filed in the local archive before it is reported.
     RequestReportTraces { report_uid: i64 },
+    /// Ask the core for the order lines its chart still keeps on one market (MoonBot 7.73 N5+,
+    /// `orders().request_lines`). The answer arrives as [`FeedMsg::CoreOrderLines`]; a failure is
+    /// only logged. Asked once per chart opening, never on a timer: the core's lines change only
+    /// as orders close, and those the terminal sees for itself.
+    RequestOrderLines { market: String },
     /// Targeted `ClientSettings` edit from the toolbar, such as TP, SL, or sell-preset selection.
     /// The feed patches the retained settings snapshot through its helper and sends it in full
     /// with `settings().send`.

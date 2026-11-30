@@ -1154,6 +1154,16 @@ pub(super) fn drain_commands(
                 // when `TraceReady`/`TraceFailed` arrives.
                 trace_asks.push(report_uid);
             }
+            Ok(CoreCmd::RequestOrderLines { market }) => {
+                // The answer comes back as `Event::OrderLines` with this ticket's market; nothing
+                // here waits for it.
+                if let Err(error) = client.orders().request_lines(Some(&market)) {
+                    log::warn!(
+                        "core {} request_lines({market}) failed: {error}",
+                        crate::feed::core_label(server.id)
+                    );
+                }
+            }
             Ok(CoreCmd::PanicSellMarket { market, on }) => {
                 trade::panic_sell_market(client, server.id, market, on);
                 *orders_mutated = true;

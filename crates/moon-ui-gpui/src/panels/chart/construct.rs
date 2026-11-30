@@ -9,6 +9,9 @@ impl ChartPanel {
             let b = self.backend.read(cx);
             self.chart.sync_orders_if_visible(&b.session, false);
         }
+        // A core that became Ready or reconnected since the chart opened: ask its kept lines now,
+        // not on the next pan.
+        self.request_core_order_lines_if_moved(cx);
         self.sweep_cancel_hold(cx);
         // A figure EDITED anywhere — this window's settings panel, another window's, a hotkey —
         // bumps the store's revision but no order does, and the userdata rebuild below is gated on
@@ -372,6 +375,7 @@ impl ChartPanel {
             auto_figures: auto_figures::AutoFiguresState::default(),
             report_trades: report_trades::ReportTradesState::default(),
             trace_lines: trace_lines::TraceLinesState::default(),
+            core_lines: core_lines::CoreLinesState::default(),
             trade_hover: trade_history_hover::TradeHoverState::default(),
             ruler: None,
             fig_draft: None,
@@ -591,6 +595,7 @@ impl ChartPanel {
             auto_figures: auto_figures::AutoFiguresState::default(),
             report_trades: report_trades::ReportTradesState::default(),
             trace_lines: trace_lines::TraceLinesState::default(),
+            core_lines: core_lines::CoreLinesState::default(),
             trade_hover: trade_history_hover::TradeHoverState::default(),
             ruler: None,
             fig_draft: None,

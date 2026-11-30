@@ -16,6 +16,7 @@
 mod arb_open;
 mod auto_figures;
 mod click_series;
+mod core_lines;
 mod figures;
 mod filter_headers;
 mod geom;
@@ -265,6 +266,8 @@ pub struct ChartPanel {
     report_trades: report_trades::ReportTradesState,
     /// The closed trades' archived lines for the "Moonbot lines" style — see [`trace_lines`].
     trace_lines: trace_lines::TraceLinesState,
+    /// Which panes' cores were asked for their kept order lines — see [`core_lines`].
+    core_lines: core_lines::CoreLinesState,
     /// Hover over a drawn closed-trade arrow, and the card it opens; see [`trade_history_hover`].
     trade_hover: trade_history_hover::TradeHoverState,
     /// The percent ruler while the left button holds it; see [`ruler`].

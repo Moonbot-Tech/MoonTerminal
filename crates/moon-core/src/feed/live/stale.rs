@@ -115,6 +115,8 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::RefreshTransferAssets
         | CoreCmd::SetReportRowsDeleted { .. }
         | CoreCmd::RequestReportTraces { .. }
+        // A late request after a reconnect is answered with the core's current lines.
+        | CoreCmd::RequestOrderLines { .. }
         | CoreCmd::EditClientSettings(_)
         | CoreCmd::EditCoreConfig { .. }
         | CoreCmd::RefreshSharedConfig

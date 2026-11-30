@@ -2253,6 +2253,40 @@ pub(super) fn run(
                             });
                         }
                     }
+                    // The order lines the core's chart still keeps on one market, asked for by a
+                    // chart that opened it. Only answers to a one-market request are this
+                    // terminal's: it never asks for all markets at once.
+                    Event::OrderLines(moonproto::OrderLinesEvent::Ready {
+                        ticket,
+                        lines,
+                        segments,
+                    }) => {
+                        if let Some(market) = ticket.market.as_deref() {
+                            let snapshot =
+                                crate::feed::core_order_lines::core_order_lines_from_proto(
+                                    market,
+                                    lines,
+                                    segments.as_deref(),
+                                );
+                            // The size of one market's answer, which is what decides whether
+                            // asking per chart opening stays cheap.
+                            log::info!(
+                                "core {} order lines {market}: {} segment(s), {} figure(s), {} point(s)",
+                                crate::feed::core_label(server.id),
+                                snapshot.segments.len(),
+                                snapshot.figures.len(),
+                                snapshot.point_count()
+                            );
+                            let _ = tx.send(FeedMsg::CoreOrderLines(snapshot));
+                        }
+                    }
+                    Event::OrderLines(moonproto::OrderLinesEvent::Failed { ticket, error }) => {
+                        log::warn!(
+                            "core {} order lines {:?} failed: {error}",
+                            crate::feed::core_label(server.id),
+                            ticket.market
+                        );
+                    }
                     Event::Report(ReportEvent::TraceFailed { ticket, error }) => {
                         log::warn!(
                             "core {} report traces for uid={} failed: {error}",

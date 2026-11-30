@@ -316,6 +316,9 @@ pub enum FeedMsg {
         report_uid: i64,
         outcome: super::report_traces::ReportTracesOutcome,
     },
+    /// The core's answer to [`super::CoreCmd::RequestOrderLines`]: every order line its chart
+    /// still keeps on that market. Replaces whatever an earlier answer held for the market.
+    CoreOrderLines(std::sync::Arc<super::core_order_lines::CoreOrderLines>),
     /// A report row of this core just OPENED a trade: the first live `RowUpsert` that carries its
     /// coin and entry (`live::capture`). Not sent for rows a catch-up page carried; but the
     /// open-row check after a (re)connect resends open rows as upserts, and those ARE sent again —

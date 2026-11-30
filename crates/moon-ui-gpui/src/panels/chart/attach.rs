@@ -168,6 +168,8 @@ impl ChartPanel {
         // The view may have moved: the trades nearest the right edge are a different set now.
         // Rate-limited inside, so a pan costs one ranking every few hundred milliseconds at most.
         self.request_trace_lines(false, cx);
+        // A market that just appeared in a pane, or a core that just came back: ask its kept lines.
+        self.request_core_order_lines(cx);
         if self.clear_settled_order_drag_preview(cx) && self.apply_order_visual(cx) {
             cx.notify();
         }
