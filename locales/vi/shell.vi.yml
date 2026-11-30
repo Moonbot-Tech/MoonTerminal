@@ -568,6 +568,8 @@ chart.tab.custom: "Bộ %{n}"
 chart.tab.rename: "Tên"
 
 # --- Result toasts for Engine actions (leverage/hedge/cancel-all/transfer/…) ---
+shell.trade_sound_toast.open: "Đã mở %{coin}"
+shell.trade_sound_toast.close: "Đã đóng %{coin}"
 shell.engine_toast.ok: "%{core}: xong"
 shell.engine_toast.fail: "%{core}: lỗi"
 shell.engine_action.cancel_all: "Hủy mọi lệnh"

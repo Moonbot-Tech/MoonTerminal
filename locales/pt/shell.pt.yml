@@ -568,6 +568,8 @@ chart.tab.custom: "Conjunto %{n}"
 chart.tab.rename: "Nome"
 
 # --- Result toasts for Engine actions (leverage/hedge/cancel-all/transfer/…) ---
+shell.trade_sound_toast.open: "Abriu %{coin}"
+shell.trade_sound_toast.close: "Fechou %{coin}"
 shell.engine_toast.ok: "%{core}: feito"
 shell.engine_toast.fail: "%{core}: erro"
 shell.engine_action.cancel_all: "Cancelar todas as ordens"

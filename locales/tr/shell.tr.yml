@@ -568,6 +568,8 @@ chart.tab.custom: "Takım %{n}"
 chart.tab.rename: "Ad"
 
 # --- Result toasts for Engine actions (leverage/hedge/cancel-all/transfer/…) ---
+shell.trade_sound_toast.open: "Açtı %{coin}"
+shell.trade_sound_toast.close: "Kapattı %{coin}"
 shell.engine_toast.ok: "%{core}: bitti"
 shell.engine_toast.fail: "%{core}: hata"
 shell.engine_action.cancel_all: "Tüm emirleri iptal et"

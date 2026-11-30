@@ -147,6 +147,56 @@ impl Shell {
         });
     }
 
+    /// Show an unseen trade once, in the group window that was active when the sound started.
+    pub(super) fn drain_trade_sound_toast(&mut self, cx: &mut Context<Self>) {
+        use moon_core::feed::trade_sound::TradeEdge;
+        use rust_i18n::t;
+
+        let handle = self.window_handle;
+        let active = cx.active_window();
+        let Some(toast) = self
+            .backend
+            .update(cx, |b, _| b.take_trade_sound_toast(handle, active))
+        else {
+            return;
+        };
+        let backend = self.backend.clone();
+        let source_group = self.group.clone();
+        cx.defer(move |app| {
+            if app.active_window() != Some(handle) {
+                return;
+            }
+            let _ = handle.update(app, move |_, window, app| {
+                use moon_ui::MoonWindowExt as _;
+                let market = toast.event.market;
+                let coin = crate::display_text::flatten_lines(&market);
+                let message = match toast.event.edge {
+                    TradeEdge::Open => t!("shell.trade_sound_toast.open", coin = coin),
+                    TradeEdge::Close => t!("shell.trade_sound_toast.close", coin = coin),
+                };
+                let mut note = moon_ui::MoonNotification::info(message.to_string())
+                    .title(crate::display_text::flatten_lines(&toast.core_name));
+                if backend
+                    .read(app)
+                    .trade_sound_target_available(&toast.core_group, toast.core)
+                {
+                    note = note.action(t!("coin_menu.open").to_string(), move |_, app| {
+                        backend.update(app, |b, cx| {
+                            b.open_trade_sound_target(
+                                &source_group,
+                                &toast.core_group,
+                                toast.core,
+                                market.clone(),
+                                cx,
+                            );
+                        });
+                    });
+                }
+                window.push_notification(note, app);
+            });
+        });
+    }
+
     /// Drain coin-menu strategy-edit outcomes into toasts.
     ///
     /// The ownership split across this feature is deliberate, so nobody adds a second pump for
