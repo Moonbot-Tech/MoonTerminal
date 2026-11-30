@@ -1467,17 +1467,23 @@ impl CandleSeries {
                 }
                 _ => {
                     // Update high, low, and volume for a late resend into a recent old bucket.
+                    // A bucket still holding its base candle keeps the source's complete volume,
+                    // as at the live edge above; only a trade-derived bucket accumulates.
                     let lo = n.saturating_sub(4);
                     if let Some(i) = self.candles[lo..]
                         .iter()
                         .rposition(|c| c.t_open_ms == open_ms)
                         .map(|i| lo + i)
                     {
+                        let trade_derived =
+                            live_here || self.trade_opens.binary_search(&(open_ms as i64)).is_ok();
                         let c = &mut self.candles[i];
                         c.high = c.high.max(t.price);
                         c.low = c.low.min(t.price);
-                        c.volume += t.qty.max(0.0);
-                        c.quote_volume += t.price * t.qty.max(0.0);
+                        if trade_derived {
+                            c.volume += t.qty.max(0.0);
+                            c.quote_volume += t.price * t.qty.max(0.0);
+                        }
                         self.dirty_from = self.dirty_from.min(i);
                         changed = true;
                     }
