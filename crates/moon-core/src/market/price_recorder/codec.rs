@@ -13,6 +13,7 @@
 //! the core sent.
 
 use super::ring::Segment;
+use crate::market::varint::{get_varint, put_varint, unzigzag, zigzag};
 
 /// Version of the layout above.
 const VERSION: u8 = 1;
@@ -42,25 +43,8 @@ pub(super) enum DecodeError {
     NoState,
 }
 
-fn put_varint(out: &mut Vec<u8>, mut v: u64) {
-    while v >= 0x80 {
-        out.push((v as u8) | 0x80);
-        v >>= 7;
-    }
-    out.push(v as u8);
-}
-
 fn put_f64(out: &mut Vec<u8>, v: f64) {
     out.extend_from_slice(&v.to_le_bytes());
-}
-
-/// Zigzag, so a small negative delta stays short.
-fn zigzag(v: i64) -> u64 {
-    ((v << 1) ^ (v >> 63)) as u64
-}
-
-fn unzigzag(v: u64) -> i64 {
-    ((v >> 1) as i64) ^ -((v & 1) as i64)
 }
 
 /// Encode a segment. Points and funding are merged by moment; a moment that changes nothing
@@ -162,16 +146,12 @@ impl Reader<'_> {
         Ok(b)
     }
 
+    /// A LEB128 varint at the cursor; one that runs past the blob or past 64 bits is truncated.
     fn varint(&mut self) -> Result<u64, DecodeError> {
-        let mut v = 0u64;
-        for shift in (0..64).step_by(7) {
-            let b = self.byte()?;
-            v |= u64::from(b & 0x7f) << shift;
-            if b & 0x80 == 0 {
-                return Ok(v);
-            }
-        }
-        Err(DecodeError::Truncated)
+        let rest = self.data.get(self.at..).unwrap_or_default();
+        let (v, len) = get_varint(rest).ok_or(DecodeError::Truncated)?;
+        self.at += len;
+        Ok(v)
     }
 
     fn f64(&mut self) -> Result<f64, DecodeError> {
