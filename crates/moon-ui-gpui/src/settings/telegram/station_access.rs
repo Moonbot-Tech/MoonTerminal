@@ -9,7 +9,7 @@ use moon_remote::ssh::Target;
 use moon_ui::{MoonButton, MoonInput, MoonInputState, MoonPalette, h_flex, rgba_from, v_flex};
 use rust_i18n::t;
 
-use super::super::SettingsView;
+use super::super::{SettingsView, Tab};
 use super::server_bot::parse_target;
 use crate::backend::station::job::Job;
 use crate::design;
@@ -153,6 +153,13 @@ impl SettingsView {
         ed.address
             .update(cx, |st, cx| st.set_value(addr, window, cx));
         self.station_address_cancel_probe(cx);
+        // Only Maintenance draws the address field; a click from Overview opens it there. No
+        // `show_page`: its station re-read would hold the new address's probe behind the old one.
+        if self.active != Tab::StMaint {
+            self.active = Tab::StMaint;
+            self.nav_pick
+                .update(cx, |state, _| state.set_selected_value(&Tab::StMaint));
+        }
         cx.notify();
     }
 
