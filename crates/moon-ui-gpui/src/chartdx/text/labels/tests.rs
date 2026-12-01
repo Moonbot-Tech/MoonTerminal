@@ -1961,6 +1961,7 @@ fn the_panic_button_states_which_way_it_will_go() {
             allowed: true,
             panic_armed: armed,
             ban_until_ms: None,
+            permanent_ban: false,
             favorite: None,
             auto_figures: false,
         },
@@ -2015,18 +2016,20 @@ fn the_star_is_the_state_and_silence_is_not_a_mark() {
 #[test]
 fn the_lock_is_the_state_and_the_time_is_a_caption_of_its_own() {
     let _locale = crate::test_locale::force("en");
-    let live = |until: Option<i64>| LabelInputs {
+    let banned = |until: Option<i64>, permanent_ban: bool| LabelInputs {
         now_ms: 1_000_000,
         actions: ActionInputs {
             live: true,
             allowed: true,
             panic_armed: false,
             ban_until_ms: until,
+            permanent_ban,
             favorite: None,
             auto_figures: false,
         },
         ..Default::default()
     };
+    let live = |until: Option<i64>| banned(until, false);
     assert_eq!(
         one_field(ChartLabelField::ActTempBan, live(None)).as_deref(),
         Some("\u{1F513}"),
@@ -2037,8 +2040,20 @@ fn the_lock_is_the_state_and_the_time_is_a_caption_of_its_own() {
         Some("\u{1F512}"),
         "a ban is running: the lock is closed"
     );
-    // The readout is silent until there is something to count down.
+    // The core's own blacklist closes it too, with no temporary ban beside it — the case a
+    // reader added to every core's list and still saw an open lock.
+    assert_eq!(
+        one_field(ChartLabelField::ActTempBan, banned(None, true)).as_deref(),
+        Some("\u{1F512}"),
+        "the core's own blacklist holds the coin: the lock is closed"
+    );
+    // The readout is silent until there is something to count down — and a permanent ban has
+    // no deadline to count to.
     assert_eq!(one_field(ChartLabelField::TempBanLeft, live(None)), None);
+    assert_eq!(
+        one_field(ChartLabelField::TempBanLeft, banned(None, true)),
+        None
+    );
     let left = one_field(
         ChartLabelField::TempBanLeft,
         live(Some(1_000_000 + 42 * 60_000)),
@@ -2090,6 +2105,7 @@ fn a_button_carries_what_it_would_do() {
                 allowed: true,
                 panic_armed: false,
                 ban_until_ms: None,
+                permanent_ban: false,
                 favorite: None,
                 auto_figures: false,
             },

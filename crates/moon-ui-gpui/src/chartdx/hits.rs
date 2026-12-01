@@ -103,8 +103,13 @@ pub struct ChartActionButton {
     pub h: f32,
     /// What pressing it does. How long a ban runs is asked at the press.
     pub action: moon_core::config::ChartAction,
-    /// Whether what it controls is currently ON: panic armed, a ban running.
+    /// Whether what it controls is currently ON: panic armed, a marked coin, or — for the lock —
+    /// anything keeping the core from trading the coin (a running temporary ban or its own list).
     pub active: bool,
+    /// The lock only: whether the core's own blacklist is part of why it is closed. Such a lock
+    /// wears the danger colour and asks before it lifts anything, because the press would rewrite
+    /// the core's settings rather than end a timer.
+    pub permanent_ban: bool,
     /// Whether it may be pressed: the workspace rail lets this window command the core — or the
     /// button commands no core at all, like the auto-figures eye.
     pub enabled: bool,
@@ -160,6 +165,9 @@ pub struct MarketActionState {
     pub panic_armed: bool,
     /// When the core's temporary ban on that market runs out, Unix ms, or `None` for no ban.
     pub ban_until_ms: Option<i64>,
+    /// Whether the core's own blacklist blocks that market's coin — see
+    /// `CoreData::core_blacklist_blocks`.
+    pub permanent_ban: bool,
     /// Whether that market is marked on the core, or `None` while the core has not reported its
     /// configuration — see `ActionInputs::favorite` on why that is a third state.
     pub favorite: Option<bool>,

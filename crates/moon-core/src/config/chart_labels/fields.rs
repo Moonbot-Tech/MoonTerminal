@@ -216,11 +216,13 @@ pub enum ChartLabelField {
     ActPanicSell,
     /// Open the coin menu's blacklists for this coin, or lift a temporary ban that is already running.
     ///
-    /// A LOCK, and nothing else: open while the coin trades, closed while a temporary ban runs. An
-    /// open lock asks — which list, which cores, which span — through the shared coin menu rather
-    /// than carrying a choice here: a button that carried a period would need one button per
-    /// period, and the reader would still have to read it before pressing. The glyph reads the
-    /// TEMPORARY list only. How long is left is [`Self::TempBanLeft`]'s to print.
+    /// A LOCK, and nothing else: open while the coin trades, closed while the core will not trade
+    /// it — a temporary ban runs (amber), or the core's own switched-on blacklist lists it (red,
+    /// with or without a temporary ban beside it). An open lock asks — which list, which cores,
+    /// which span — through the shared coin menu rather than carrying a choice here: a button that
+    /// carried a period would need one button per period, and the reader would still have to read
+    /// it before pressing. A red lock asks too, because lifting it rewrites the core's settings;
+    /// only an amber one lifts on the press. How long is left is [`Self::TempBanLeft`]'s to print.
     ActTempBan,
     /// Mark this coin as a favourite, or unmark it — the chart's star.
     ///
@@ -841,7 +843,8 @@ pub enum ChartAction {
     /// Arm panic selling, or disarm it while it is already armed.
     PanicSell,
     /// Open the coin menu to ban the coin — permanently or for a span, here or on the group's cores —
-    /// or, while a temporary ban runs, lift it.
+    /// or, while only a temporary ban runs, lift it. A coin the core's own blacklist holds opens the
+    /// menu as well.
     TempBan,
     /// Mark the coin in the CORE's own favourites list, or unmark it there.
     Favorite,
