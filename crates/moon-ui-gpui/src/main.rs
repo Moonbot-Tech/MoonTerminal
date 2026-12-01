@@ -404,11 +404,20 @@ struct Backend {
     /// Bumped whenever a favourite override is queued or settles, so the chart's star repaints on a
     /// press and again when the override ends — the same mechanism `panic_rev` is.
     fav_rev: u64,
-    /// Visible stops waiting for the manual order they belong to, keyed by `(core, market)`.
+    /// Visible stops waiting for the manual order they belong to, one queue per `(core, market)`
+    /// with one entry per click.
     ///
     /// A manual order placed with a strategy takes its stop from that strategy, so the terminal's
-    /// own stop has to be applied to the ORDER once the core publishes it.
-    pending_stops: HashMap<(CoreId, String), crate::backend::PendingStop>,
+    /// own stop has to be applied to the ORDER once the core publishes it; a bare order's stop is
+    /// pinned at its fill so it is its own rather than the core's shared general level.
+    pending_stops:
+        HashMap<(CoreId, String), std::collections::VecDeque<crate::backend::PendingStop>>,
+    /// Bare manual orders whose stop is pinned once they fill, keyed by `(core, uid)`, with the
+    /// visible stop percent they were placed under (see `Backend::tick_pending_stops`).
+    stops_at_fill: HashMap<(CoreId, u64), f32>,
+    /// Orders a queued stop has already been bound to, so a later click's intent never binds to
+    /// them again; forgotten once the order leaves the snapshot.
+    stop_bound_uids: std::collections::HashSet<(CoreId, u64)>,
     /// Take profit and stop shown while a manual strategy owns them, keyed by `(core, strategy)`.
     ///
     /// An overlay, deliberately: the group's and the core's own saved exits stay untouched while MS

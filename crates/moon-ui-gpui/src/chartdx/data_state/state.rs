@@ -199,6 +199,11 @@ impl ChartDataState {
                     sig = sig
                         .wrapping_mul(31)
                         .wrapping_add(core_st.order_line_snapshots_rev);
+                    // The core's commission the order-line captions subtract: first seen in a batch
+                    // that moved no line, it must still rebuild them.
+                    sig = sig
+                        .wrapping_mul(31)
+                        .wrapping_add(core_st.round_trip_fee_pct.unwrap_or(0.0).to_bits());
                 }
                 // An entry-price notice on THIS pane's core and market, and its fade step: what
                 // wakes the sync on arrival, on every step the panel's timer lands on, and once at

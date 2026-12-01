@@ -425,6 +425,9 @@ pub struct CoreData {
     news_seen_at: HashMap<String, i64>,
     /// Advances for every new combined order-row batch and gates the Orders table.
     pub orders_table_rev: u64,
+    /// The core's round-trip commission in percent, kept from the last order batch that showed
+    /// one: the order-line captions subtract it the way Moonbot's chart does.
+    pub round_trip_fee_pct: Option<f64>,
     /// Advances only when chart order-line geometry or state changes.
     pub order_lines_rev: u64,
     /// Local time of the latest `order_lines_rev` increment.
@@ -712,6 +715,7 @@ impl CoreData {
             news: NewsSnapshot::default(),
             news_seen_at: HashMap::new(),
             orders_table_rev: 0,
+            round_trip_fee_pct: None,
             order_lines_rev: 0,
             order_lines_rev_ms: 0,
             detects_rev: 0,
@@ -1228,9 +1232,13 @@ impl CoreData {
                 // table, while only render-affecting order-line changes matter to the chart.
                 let mut changed = self.ingest_captured_turns(&mut payload.captured_turns);
                 changed |= self.ingest_order_rows(&mut payload.rows);
+                if let Some(fee) = payload.round_trip_fee_pct {
+                    self.round_trip_fee_pct = Some(fee);
+                }
                 let retired = crate::feed::OrderRows {
                     rows: std::mem::replace(&mut self.orders, payload.rows),
                     captured_turns: payload.captured_turns,
+                    round_trip_fee_pct: None,
                 };
                 self.order_index = OrderIndex::new(&self.orders);
                 self.orders_table_rev = self.orders_table_rev.wrapping_add(1);

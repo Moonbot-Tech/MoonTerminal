@@ -155,13 +155,14 @@ use moon_core::feed::{ClientSettingsEdit, ConnStatus, OrderRow, StrategyRow};
 
 use super::selectors::{cancel_all_buys_markets, ready_cores};
 use super::terms::{
-    apply_group_exit_edit, effective_ignore_sell, effective_manual_strat_state, exit_source,
-    manual_selection_is_broken, manual_strat_seed, manual_strategy_id, planned_sell_price,
-    resolve_manual_selection, stop_write_is_redundant, update_group_trade_pair, usd_to_base_amount,
+    apply_group_exit_edit, core_take_profit_is_visible, effective_ignore_sell,
+    effective_manual_strat_state, exit_source, expected_fill, manual_selection_is_broken,
+    manual_strat_seed, manual_strategy_id, planned_sell_price, resolve_manual_selection,
+    stop_write_is_redundant, update_group_trade_pair, usd_to_base_amount,
 };
 use super::types::{
     HOOK_STRATEGY_KIND, IGNORE_SELL_LOCAL_TTL, MANUAL_STRATEGY_KIND, PANIC_TOGGLE_DEBOUNCE,
-    panic_press_absorbed, seed_on_enable, stop_price,
+    PinStep, panic_press_absorbed, pin_at_fill_step, seed_on_enable, stop_price,
 };
 
 /// Regression target, three times over in one session: the rule deciding whether the per-order stop
@@ -588,6 +589,36 @@ fn a_planned_sell_target_mirrors_for_a_short() {
     assert_eq!(planned_sell_price(100.0, 100.0, true), Some(50.0));
 }
 
+/// Regression target (reported 2026-11-30): a long clicked at 102 above an ask of 100 fills at
+/// 100, and its 10% take profit landed at 112.2 because it was measured from the CLICK. Moonbot
+/// measures from the fill, so the expected fill is the base: 110.
+///
+/// Mutation: return `price` unconditionally from `expected_fill` and the 110 goes red.
+#[test]
+fn a_take_profit_set_at_placement_is_measured_from_the_expected_fill() {
+    let entry = expected_fill(102.0, false, Some(100.0));
+    let target = planned_sell_price(entry, 10.0, false).expect("a target");
+    assert!((target - 110.0).abs() < 1e-9, "long target {target}");
+
+    // A short clicked BELOW the bid fills at the bid and sells below that.
+    let entry = expected_fill(98.0, true, Some(99.9));
+    let target = planned_sell_price(entry, 10.0, true).expect("a target");
+    assert!((target - 99.9 / 1.1).abs() < 1e-9, "short target {target}");
+}
+
+/// A click on the resting side of the book is a limit that fills at its own price, so the click
+/// IS the expected fill there; with no book known the click is all there is.
+///
+/// Mutation: take the ask for a long unconditionally and the resting long at 99 would be priced
+/// from 100.
+#[test]
+fn a_resting_limit_fills_at_its_own_price() {
+    assert_eq!(expected_fill(99.0, false, Some(100.0)), 99.0);
+    assert_eq!(expected_fill(101.0, true, Some(99.9)), 101.0);
+    assert_eq!(expected_fill(102.0, false, None), 102.0);
+    assert_eq!(expected_fill(98.0, true, None), 98.0);
+}
+
 /// Regression target: a manual order with a strategy takes its stop FROM THE STRATEGY, so the stop
 /// the trader sees only reaches the order as an absolute price computed here. Getting the direction
 /// wrong puts a long's stop above its entry, where it fires immediately.
@@ -913,4 +944,102 @@ fn cancel_buys_on_all_cores_addresses_only_the_online_ones() {
 
     let (ready, offline) = ready_cores(std::iter::empty());
     assert!(ready.is_empty() && offline == 0, "no cores, no requests");
+}
+
+/// A bare order's row after its entry, carrying the unfixed stop the core arms from its general
+/// level: `buy_price` is the average fill.
+fn bare_filled(status: &str, fill: f64, short: bool) -> OrderRow {
+    OrderRow {
+        status: status.into(),
+        buy_price: fill,
+        is_short: short,
+        sl_on: true,
+        sl_fixed: false,
+        fill_pct: 100.0,
+        filled: true,
+        ..resting_buy(9, "FIGHTUSDT")
+    }
+}
+
+/// Regression target (BB1, 2026-12-01): a bare order's stop was the core's GENERAL drop level, so
+/// -1% on one position and -5% on the next left both at -5%. Once the entry fills, the stop is
+/// pinned at exactly the price the core already arms from that fill, so the chart line does not
+/// move and the stop becomes the order's own.
+///
+/// Mutation: pin from anything but `buy_price`, or before the entry is done, and the 99 / 105.263
+/// or the `Wait` goes red.
+#[test]
+fn a_bare_orders_stop_is_pinned_at_its_fill() {
+    assert_eq!(
+        pin_at_fill_step(&bare_filled("BuySet", 100.0, false), -1.0),
+        PinStep::Wait
+    );
+    // Entry done but the sell not placed yet: the core is about to set the take profit with it.
+    assert_eq!(
+        pin_at_fill_step(&bare_filled("BuyDone", 100.0, false), -1.0),
+        PinStep::Wait
+    );
+    let PinStep::Write(long) = pin_at_fill_step(&bare_filled("SellSet", 100.0, false), -1.0) else {
+        panic!("a filled long is pinned");
+    };
+    assert!((long - 99.0).abs() < 1e-6, "long pin {long}");
+    let PinStep::Write(short) = pin_at_fill_step(&bare_filled("SellSet", 100.0, true), -5.0) else {
+        panic!("a filled short is pinned");
+    };
+    assert!((short - 100.0 / 0.95).abs() < 1e-6, "short pin {short}");
+}
+
+/// What the pin leaves alone: a stop the trader already fixed at a price of their own, a stop
+/// switched off, and an order that is gone.
+#[test]
+fn a_fixed_off_or_finished_stop_is_not_pinned() {
+    let fixed = OrderRow {
+        sl_fixed: true,
+        ..bare_filled("SellSet", 100.0, false)
+    };
+    assert_eq!(pin_at_fill_step(&fixed, -1.0), PinStep::Drop);
+    let off = OrderRow {
+        sl_on: false,
+        ..bare_filled("SellSet", 100.0, false)
+    };
+    assert_eq!(pin_at_fill_step(&off, -1.0), PinStep::Drop);
+    let done = OrderRow {
+        job_is_done: true,
+        ..bare_filled("SellSet", 100.0, false)
+    };
+    assert_eq!(pin_at_fill_step(&done, -1.0), PinStep::Drop);
+}
+
+/// A bare order leaves its sell to the core only where the core lands exactly on the visible take
+/// profit; scalp mode, leverage-for-take and random price each bend it, so the order then keeps
+/// carrying the target itself.
+///
+/// Mutation: drop any one condition and that core setting silently moves every manual take profit.
+#[test]
+fn the_core_prices_the_sell_only_where_it_matches_the_screen() {
+    assert!(core_take_profit_is_visible(
+        TakeProfitMode::Normal,
+        false,
+        false
+    ));
+    assert!(core_take_profit_is_visible(
+        TakeProfitMode::Extended,
+        false,
+        false
+    ));
+    assert!(!core_take_profit_is_visible(
+        TakeProfitMode::Scalp,
+        false,
+        false
+    ));
+    assert!(!core_take_profit_is_visible(
+        TakeProfitMode::Normal,
+        true,
+        false
+    ));
+    assert!(!core_take_profit_is_visible(
+        TakeProfitMode::Normal,
+        false,
+        true
+    ));
 }

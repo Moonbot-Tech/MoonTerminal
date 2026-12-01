@@ -143,6 +143,7 @@ pub(crate) fn coalesced_order_rows(
     crate::feed::OrderRows {
         rows,
         captured_turns,
+        round_trip_fee_pct: None,
     }
 }
 
@@ -626,10 +627,11 @@ pub(super) fn run(
             if let Some(snap) = client.snapshot() {
                 if tx.order_batch_admitted() {
                     snapshotless_orders = false;
-                    let rows = coalesced_order_rows(
+                    let mut rows = coalesced_order_rows(
                         build_snapshot_rows(server.id, &snap),
                         pending_turns.take(),
                     );
+                    rows.round_trip_fee_pct = convert::round_trip_fee_pct(&snap);
                     let published_at = Instant::now();
                     orders_table.mark_attempt(published_at);
                     orders_lines.mark_attempt(published_at);
@@ -1142,31 +1144,40 @@ pub(super) fn run(
         // v4 delivers Stop/VStop changes as ordinary `OrderEvent::Updated` field
         // mutations rather than dedicated events, so `Updated` (already matched
         // below) covers them.
-        let has_order_line_event = events.iter().any(|ev| {
-            matches!(
-                ev,
-                Event::Order(
-                    OrderEvent::Created(_)
-                        | OrderEvent::Updated(_)
-                        | OrderEvent::Removed(_)
-                        | OrderEvent::TracePoint { .. }
-                        | OrderEvent::CorridorChanged(_)
-                        | OrderEvent::Snapshot
+        // A client-settings snapshot rebuilds the order rows too: an unfixed stop is drawn from the
+        // general drop level it carries (`convert::orders::armed_unfixed_stop_price`), so an SL edit
+        // from the toolbar, or settings arriving after the orders, must move the line on a held
+        // position that sends no order event of its own.
+        let settings_moved_stops = events
+            .iter()
+            .any(|ev| matches!(ev, Event::Settings(SettingsEvent::ClientSettingsUpdated)));
+        let has_order_line_event = settings_moved_stops
+            || events.iter().any(|ev| {
+                matches!(
+                    ev,
+                    Event::Order(
+                        OrderEvent::Created(_)
+                            | OrderEvent::Updated(_)
+                            | OrderEvent::Removed(_)
+                            | OrderEvent::TracePoint { .. }
+                            | OrderEvent::CorridorChanged(_)
+                            | OrderEvent::Snapshot
+                    )
                 )
-            )
-        });
-        let has_orders_table_event = events.iter().any(|ev| {
-            matches!(
-                ev,
-                Event::Order(
-                    OrderEvent::Created(_)
-                        | OrderEvent::Updated(_)
-                        | OrderEvent::Removed(_)
-                        | OrderEvent::Snapshot
-                        | OrderEvent::CorridorChanged(_)
+            });
+        let has_orders_table_event = settings_moved_stops
+            || events.iter().any(|ev| {
+                matches!(
+                    ev,
+                    Event::Order(
+                        OrderEvent::Created(_)
+                            | OrderEvent::Updated(_)
+                            | OrderEvent::Removed(_)
+                            | OrderEvent::Snapshot
+                            | OrderEvent::CorridorChanged(_)
+                    )
                 )
-            )
-        });
+            });
         // Account changes normally produce incremental balance/wallet pushes. Explicit repair
         // requests run immediately after an idle period and then coalesce inside their cooldown:
         // presentation-only order events are ignored, and authoritative full/Spot updates cancel
@@ -2636,10 +2647,11 @@ pub(super) fn run(
                 match client.snapshot() {
                     Some(snap) => {
                         snapshotless_orders = false;
-                        let rows = coalesced_order_rows(
+                        let mut rows = coalesced_order_rows(
                             build_snapshot_rows(server.id, &snap),
                             pending_turns.take(),
                         );
+                        rows.round_trip_fee_pct = convert::round_trip_fee_pct(&snap);
                         let published_at = Instant::now();
                         orders_lines.mark_attempt(published_at);
                         if publish == OrdersPublish::Table {

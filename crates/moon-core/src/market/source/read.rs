@@ -336,6 +336,29 @@ impl MarketDataSource {
         Ok(price)
     }
 
+    /// The best price a marketable order on `market` meets: the best ask for a buy (`asks`), the
+    /// best bid for a sell.
+    ///
+    /// Read from the core's own markets-list quote, the bid and ask Moonbot itself trades against.
+    /// It refreshes every couple of seconds, so in a fast move it can trail the market by that
+    /// much. The streamed order book is deliberately NOT used: switching a chart's book layer off
+    /// stops its stream but leaves the last book in the store, with no timestamp to tell it is
+    /// frozen, and a frozen ask would be worse than a quote two seconds old. `None` when the
+    /// quote holds no finite positive price on that side.
+    pub fn touch_price(&self, core: CoreId, market: &str, asks: bool) -> Option<f64> {
+        let live = |p: f64| p.is_finite() && p > 0.0;
+        let client = {
+            let inner = self.inner.read().expect("market source poisoned");
+            let provider = inner.market_provider(core, market)?;
+            inner
+                .clients
+                .get(&provider)
+                .and_then(SharedMoonClient::get)?
+        };
+        let price = client.snapshot_versioned()?.markets().price(market)?;
+        Some(if asks { price.ask } else { price.bid }).filter(|p| live(*p))
+    }
+
     /// Return the core's time of the newest retained trade on `market`, in Unix milliseconds.
     ///
     /// Reads the ring directly rather than a chart's windowed copy, so a trade stamped ahead of

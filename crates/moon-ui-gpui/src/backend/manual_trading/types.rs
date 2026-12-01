@@ -109,7 +109,7 @@ pub(super) fn seed_on_enable(
 /// then keeps whatever the core would have applied.
 ///
 /// Args:
-///     entry: Price the order is placed at.
+///     entry: The order's expected fill, never the clicked price itself.
 ///     pct: Visible stop-loss percentage, signed.
 ///     short: Whether the position is short.
 ///
@@ -213,8 +213,83 @@ pub(crate) struct PendingStop {
     /// that triggers inside the TTL, both produce a rival row; matching the side rules out the ones
     /// that were never this stop's order.
     pub short: bool,
-    /// The stop to apply, as an absolute price.
-    pub form: moon_core::feed::OrderStopsForm,
+    /// What to write once the order is found.
+    pub intent: StopIntent,
     /// When the placement was sent, for [`PENDING_STOP_TTL`].
     pub at: Instant,
+}
+
+/// How long a bare order's stop pin waits for its order to appear.
+///
+/// Longer than [`PENDING_STOP_TTL`]: the order itself waits behind the exit barrier, which may
+/// take several echo timeouts before it releases it. The pin can afford the wait because it only
+/// ever binds to a bare order (`strat_id == 0`) of the same side, so a bot's order cannot take it.
+pub(crate) const PIN_MATCH_TTL: Duration = Duration::from_secs(60);
+
+/// What a queued stop does to the order it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum StopIntent {
+    /// Write this stop the moment the order appears: a manual-strategy order's override, which
+    /// must be fixed BEFORE the fill or the strategy fixes its own at the fill.
+    Now(moon_core::feed::OrderStopsForm),
+    /// Pin a bare order's stop once its entry has filled, at `entry ± pct` — see
+    /// [`pin_at_fill_step`].
+    AtFill {
+        /// The visible stop when the order was placed, signed.
+        pct: f32,
+    },
+}
+
+/// What a bare order waiting for its stop pin needs on this look at its row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PinStep {
+    /// The entry has not filled yet.
+    Wait,
+    /// Nothing to write any more: the stop is already fixed (the trader set a price meanwhile),
+    /// switched off, or cannot be priced.
+    Drop,
+    /// Fix the stop at this price.
+    Write(f64),
+}
+
+/// Decide what pinning a bare order's stop needs now, from its row.
+///
+/// A bare order's stop is not fixed, and the core triggers an unfixed stop from its GENERAL drop
+/// level — one setting every bare order shares, which the terminal rewrites to the visible SL ahead
+/// of each new order. So -1% on one position and -5% on the next left both at -5%. Right after the
+/// fill the core already arms `entry ± pct` from the general level the barrier set for THIS
+/// order; writing that same price as a fixed stop changes nothing on the chart and makes the stop
+/// the order's own, which the core never recomputes.
+///
+/// The pin waits for `SellSet`: the entry is complete, `row.buy_price` is its average fill
+/// (`feed::live::convert::orders`), and the core has already placed the sell together with the take
+/// profit it sets then — the stop write carries the order's whole stop block, so writing it before
+/// that would hand the core a take profit it is about to replace. A partly filled entry (`BuySet`)
+/// keeps the shared stop until it completes.
+///
+/// Args:
+///     row: The order's current row.
+///     pct: The visible stop when the order was placed, signed.
+///
+/// Returns:
+///     What to do now.
+pub(crate) fn pin_at_fill_step(row: &moon_core::feed::OrderRow, pct: f32) -> PinStep {
+    if row.job_is_done {
+        return PinStep::Drop;
+    }
+    // Phase first: before the sell is placed the stop flags are not settled yet, and a transient
+    // reading must not cost the pin.
+    if !matches!(
+        row.status.as_str(),
+        "SellSet" | "SellAlmostDone" | "SellFail"
+    ) {
+        return PinStep::Wait;
+    }
+    if row.sl_fixed || !row.sl_on {
+        return PinStep::Drop;
+    }
+    match stop_price(row.buy_price, f64::from(pct), row.is_short) {
+        Some(price) => PinStep::Write(price),
+        None => PinStep::Drop,
+    }
 }
