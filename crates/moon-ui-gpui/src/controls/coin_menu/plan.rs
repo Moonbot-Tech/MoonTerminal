@@ -68,6 +68,9 @@ pub(super) enum Slot<Row, Log> {
     Blacklist,
     /// Reset the clicked market's session on its core, offered wherever the click names a market.
     ResetSession,
+    /// Load the chart's deeper history from Moonbot's ChartServer through the core — on the chart
+    /// only, where that history is drawn.
+    ServerHistory,
     Sep,
 }
 
@@ -161,8 +164,15 @@ pub(super) fn plan<Row: Copy, Log: Copy>(facts: &MenuFacts<Row, Log>) -> Vec<Slo
     if facts.has_market {
         core_writes.push(ResetSession);
     }
+    // The chart's own history, last of all for the same atlas reason: it arrived after every row
+    // above. Only a chart draws what it loads, so only a chart surface offers it.
+    let chart = if facts.surface == CoinMenuOrigin::ChartLine && facts.has_market {
+        vec![ServerHistory]
+    } else {
+        Vec::new()
+    };
     let mut slots = Vec::new();
-    for group in [own, screener, coin, strategy, core_writes] {
+    for group in [own, screener, coin, strategy, core_writes, chart] {
         if !group.is_empty() {
             if !slots.is_empty() {
                 slots.push(Sep);

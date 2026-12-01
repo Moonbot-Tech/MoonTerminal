@@ -1,6 +1,7 @@
 //! Domain types sent from the backend to the UI. They are independent of moonproto so the UI and
 //! rendering layer do not need to know about the transport.
 
+mod chart_archive;
 mod core_features;
 mod core_folders;
 mod core_problem;
@@ -11,6 +12,7 @@ mod core_update_progress;
 mod core_watchdog;
 mod linux_update;
 
+pub use chart_archive::ChartArchiveAnswer;
 pub use core_features::{CoreFeatures, ForceCancelGate};
 pub use core_folders::CoreFolders;
 pub use core_problem::{CoreProblem, CoreProblemCategory, CoreProblems};
@@ -181,10 +183,14 @@ pub enum FeedMsg {
     /// elected provider with a wanted market. `epoch` is the client slot's epoch the answering
     /// client was installed under: a network reconnect keeps the slot and bumps the epoch, and an
     /// answer still in this channel from the previous connection must not settle the new one's
-    /// request for the same market.
+    /// request for the same market. `ticket` is MoonProto's request id, which tells the core's own
+    /// archive apart from a ChartServer download of the same market; `answer` says whether it
+    /// merged or why it was refused.
     ChartArchiveAnswered {
         market: String,
         epoch: u64,
+        ticket: u64,
+        answer: ChartArchiveAnswer,
     },
     /// Open core orders across all markets.
     Orders(OrderRows),

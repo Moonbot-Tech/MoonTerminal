@@ -17,6 +17,9 @@ mod read;
 mod refresh;
 mod replay;
 mod replay_prices;
+mod server_chart;
+pub use archive::ServerChartResult;
+pub use server_chart::ServerChartRefusal;
 pub(super) mod routing;
 #[cfg(test)]
 mod tests;
