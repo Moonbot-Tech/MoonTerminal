@@ -8,7 +8,8 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
 use moon_core::station_api::mcp::{
-    AdminRequest, AdminState, AuditEntry, CoreAccess, GrantInfo, PendingConsent, Scope,
+    AdminRequest, AdminState, AuditEntry, CoreAccess, GrantInfo, OWNER_CODE_LEN, PendingConsent,
+    Scope, consent_code_check, normalized_consent_code,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -46,7 +47,7 @@ fn subject_key(subject: &str) -> String {
 /// A ten-character owner code. Hex avoids ambiguous characters when the owner copies it into the
 /// terminal.
 fn owner_code() -> Result<String> {
-    let mut bytes = [0u8; 5];
+    let mut bytes = [0u8; OWNER_CODE_LEN / 2];
     getrandom::getrandom(&mut bytes).map_err(|e| anyhow::anyhow!("OS random: {e}"))?;
     Ok(bytes.iter().map(|b| format!("{b:02X}")).collect())
 }
@@ -393,6 +394,7 @@ impl Auth {
                     redirect_uri: redirect,
                     scopes,
                     expires_ms: at + CONSENT_MS,
+                    code_check: consent_code_check(&id, &owner_code),
                 },
                 client_id,
                 owner_code: owner_code.clone(),
@@ -621,11 +623,13 @@ impl Auth {
             "too many ChatGPT connections are waiting for approval; retry later"
         );
         let owner_code = owner_code()?;
+        let request_id = random()?;
         self.tunnel_pending.insert(
             key,
             TunnelPending {
                 info: PendingConsent {
-                    request_id: random()?,
+                    code_check: consent_code_check(&request_id, &owner_code),
+                    request_id,
                     client_name: TUNNEL_CLIENT_NAME.into(),
                     redirect_uri: String::new(),
                     scopes: TUNNEL_SCOPES.to_vec(),
@@ -810,7 +814,7 @@ impl Auth {
                     "too many authorizations; revoke an unused client"
                 );
                 let access = normalized_access(access, known_cores)?;
-                let normalized = code.trim().to_ascii_uppercase();
+                let normalized = normalized_consent_code(&code);
                 // A code the chat showed pairs a ChatGPT account; any other is a browser's.
                 if let Some(key) = self
                     .tunnel_pending
