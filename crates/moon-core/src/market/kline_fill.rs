@@ -323,6 +323,29 @@ struct FillState {
     landed: HashMap<u64, u64>,
     /// Asked windows not settled yet.
     queued: usize,
+    /// Per memo key, how many of the `queued` windows are its own — what a caller that waits for
+    /// ITS windows reads (the station's candle tool), so a neighbour's slow walk is not waited on.
+    in_flight: HashMap<MemoKey, usize>,
+}
+
+impl FillState {
+    /// Counts one asked window as queued, globally and under its key.
+    fn enqueue(&mut self, key: &MemoKey) {
+        self.queued += 1;
+        *self.in_flight.entry(key.clone()).or_default() += 1;
+    }
+
+    /// Counts one queued window as settled (or never sent), dropping a key with none left so the
+    /// map holds only keys with work in flight.
+    fn release(&mut self, key: &MemoKey) {
+        self.queued = self.queued.saturating_sub(1);
+        if let Some(count) = self.in_flight.get_mut(key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.in_flight.remove(key);
+            }
+        }
+    }
 }
 
 /// The process-wide top-up service: one worker thread, started on first use.
@@ -366,6 +389,18 @@ impl KlineFill {
         state.landed.get(&market_key).copied().unwrap_or(0)
     }
 
+    /// Whether any window asked for this market and kind is still queued or being fetched,
+    /// including one waiting out [`RETRY_AFTER`] before its next attempt.
+    ///
+    /// For a caller that waits for its own top-up to settle before reading the cache (the
+    /// station's candle tool); a chart never waits, it watches [`Self::landed`].
+    pub fn in_flight(&self, exchange: &str, market: &str, kind_min: u32) -> bool {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .in_flight
+            .contains_key(&(exchange.to_string(), market.to_string(), kind_min))
+    }
+
     /// Queues the parts of `window` not asked yet for this market. Never blocks on the network.
     ///
     /// Args:
@@ -399,7 +434,7 @@ impl KlineFill {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let room = MAX_QUEUED.saturating_sub(state.queued);
             let key = (exchange.to_string(), market.to_string(), window.kind_min);
-            let memo = state.memo.entry(key).or_default();
+            let memo = state.memo.entry(key.clone()).or_default();
             let mut pieces =
                 memo.untried(window.from_ms, window.to_ms, window.min_ms, Instant::now());
             // Newest first: the part nearest the live edge is the part most likely looked at.
@@ -408,7 +443,9 @@ impl KlineFill {
             for &(from, to) in &pieces {
                 memo.mark(from, to, None);
             }
-            state.queued += pieces.len();
+            for _ in &pieces {
+                state.enqueue(&key);
+            }
             pieces
         };
         let mut sent = 0usize;
@@ -427,12 +464,9 @@ impl KlineFill {
             if tx.send(job).is_err() {
                 // The worker is gone: nothing was asked, so nothing may stay recorded as asked.
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                state.queued = state.queued.saturating_sub(1);
-                if let Some(memo) =
-                    state
-                        .memo
-                        .get_mut(&(exchange.to_string(), market.to_string(), window.kind_min))
-                {
+                let key = (exchange.to_string(), market.to_string(), window.kind_min);
+                state.release(&key);
+                if let Some(memo) = state.memo.get_mut(&key) {
                     memo.forget(from, to);
                 }
                 continue;
@@ -459,8 +493,8 @@ impl KlineFill {
     /// Settles an asked window: the memo and the queue count.
     fn settle(&self, job: &Job, settle: Settle) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.queued = state.queued.saturating_sub(1);
         let key = (job.exchange.clone(), job.market.clone(), job.kind_min);
+        state.release(&key);
         let memo = state.memo.entry(key).or_default();
         let (from, to) = job.asked;
         match settle {

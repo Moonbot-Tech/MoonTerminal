@@ -118,9 +118,30 @@ struct Shared {
     site: Arc<site::Client>,
     /// Site requests in flight at once: each holds a blocking worker for up to two timeouts.
     site_slots: Arc<Semaphore>,
+    /// `market_candles` calls in flight at once: each holds a blocking worker while it waits for
+    /// the exchange. Two, like the report readers: the venue pages go through one fill worker
+    /// anyway, so more callers would only wait longer, not fetch faster.
+    candle_slots: Arc<Semaphore>,
+    /// The station's candle copy (`klines.sqlite`), opened on the first candle call: a station
+    /// whose AI never asks for candles keeps no such file. Still `None` after a failed open, so
+    /// the next call tries again rather than the tool staying off until a restart.
+    candles: Mutex<Option<moon_core::market::kline_cache::KlineCache>>,
 }
 
 impl Shared {
+    /// The station's candle copy, opened on first use and kept. Only the MCP service opens it: the
+    /// station's market source keeps none (`SessionManager::start`), so this is the file's one
+    /// handle. Held under the lock while it opens, so two first calls cannot open it twice.
+    fn candle_cache(&self) -> Option<moon_core::market::kline_cache::KlineCache> {
+        let mut slot = self.candles.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = moon_core::market::kline_cache::KlineCache::open(
+                moon_core::config::paths::klines_db_path(),
+            );
+        }
+        slot.clone()
+    }
+
     /// Exact token audience and URL the user copies into their AI client.
     fn resource(&self) -> String {
         format!("{}/mcp", self.origin)
@@ -193,6 +214,8 @@ impl Mcp {
             report_slots: Arc::new(Semaphore::new(2)),
             site: Arc::new(site::Client::new()),
             site_slots: Arc::new(Semaphore::new(4)),
+            candle_slots: Arc::new(Semaphore::new(2)),
+            candles: Mutex::new(None),
         });
         let (tunnel_state, polling) = match tunnel {
             Some((id, key)) => {

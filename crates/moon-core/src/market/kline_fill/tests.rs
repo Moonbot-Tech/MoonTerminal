@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::{FillMemo, FillWindow, RECENT_5M_DAYS, clamp_to_depth, holes_in, plan_fill};
+use super::{FillMemo, FillState, FillWindow, RECENT_5M_DAYS, clamp_to_depth, holes_in, plan_fill};
 use crate::market::candles::ChartCandle;
 use crate::market::trade_replay::venue_caps::KlineRoute;
 
@@ -165,4 +165,22 @@ fn gate_window_is_clamped_to_its_depth() {
         clamp_to_depth(KlineRoute::BinanceSpot, deep, now),
         Some(deep)
     );
+}
+
+/// A key stays in flight until its LAST window settles, and a neighbour's windows never hold it:
+/// the station's candle tool waits on exactly its own.
+#[test]
+fn in_flight_follows_each_key_to_its_last_settle() {
+    let mut state = FillState::default();
+    let mine = ("4:00000000".to_string(), "BTCUSDT".to_string(), 60);
+    let other = ("4:00000000".to_string(), "ETHUSDT".to_string(), 60);
+    state.enqueue(&mine);
+    state.enqueue(&mine);
+    state.enqueue(&other);
+    state.release(&mine);
+    assert!(state.in_flight.contains_key(&mine), "one window still out");
+    state.release(&mine);
+    assert!(!state.in_flight.contains_key(&mine));
+    assert!(state.in_flight.contains_key(&other));
+    assert_eq!(state.queued, 1);
 }

@@ -41,6 +41,8 @@ impl Fixture {
             report_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             site: Arc::new(super::super::site::Client::new()),
             site_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+            candle_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+            candles: std::sync::Mutex::new(None),
         });
         Self {
             router: router(shared.clone(), CancellationToken::new()),
