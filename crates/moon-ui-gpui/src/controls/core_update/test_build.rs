@@ -34,11 +34,22 @@ pub(crate) struct TestBuildOffer {
     /// not already on it, not on a higher version, version known), in scope order. Usually
     /// one; two only when the scope mixes platforms whose publishers advertise different builds.
     pub(crate) builds: Vec<OfferedBuild>,
+    /// The one line drawn under the buttons, when there is something to say.
+    pub(crate) note: Option<TestBuildNote>,
+}
+
+/// The line under the test-build buttons. One at a time, in this precedence: a failure beats a
+/// running check, and both beat "nothing new" (MoonProto `docs/ui.md`, "Latest test build").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TestBuildNote {
     /// The first failed check's text. A failed check is never "no test build", so it is drawn
     /// even when an earlier result still offers a build.
-    pub(crate) failed: Option<String>,
-    /// A check is running and nothing has been found yet.
-    pub(crate) checking: bool,
+    Failed(String),
+    /// A check is running and nothing is offered yet.
+    Checking,
+    /// A finished check left nothing to offer: the publisher advertises no test build, or every
+    /// core whose build is known already runs the latest one or a higher version.
+    NoneNew,
 }
 
 /// Fold each core's discovery against the build it runs.
@@ -46,7 +57,8 @@ pub(crate) struct TestBuildOffer {
 /// A build is offered when at least one core advertises it and can take it
 /// ([`moon_core::feed::CoreTestBuildVersion::offered_to`]): not a core already on it, not a core
 /// on a higher version, and not a core whose version is unknown. Cores that reported nothing add
-/// nothing.
+/// nothing. "Nothing new" needs a finished check that can be compared: a core whose version is
+/// unknown while a build is advertised proves nothing either way.
 ///
 /// Args:
 ///     cores: Per core of the scope: its discovery, its reported version and its build letter.
@@ -57,15 +69,20 @@ pub(crate) fn fold_offer<'a>(
     cores: impl IntoIterator<Item = (Option<&'a CoreTestBuild>, Option<u32>, Option<&'a str>)>,
 ) -> TestBuildOffer {
     let mut offer = TestBuildOffer::default();
+    let mut failed: Option<String> = None;
     let mut any_checking = false;
+    let mut any_settled = false;
     for (build, version, suffix) in cores {
         let Some(build) = build else {
             continue;
         };
         match build.status {
             CoreTestBuildStatus::Checking => any_checking = true,
-            CoreTestBuildStatus::Failed if offer.failed.is_none() => {
-                offer.failed = Some(build.error.trim().to_string());
+            CoreTestBuildStatus::Failed if failed.is_none() => {
+                failed = Some(build.error.trim().to_string());
+            }
+            CoreTestBuildStatus::Ready if build.latest.is_none() || version.is_some() => {
+                any_settled = true;
             }
             _ => {}
         }
@@ -86,7 +103,13 @@ pub(crate) fn fold_offer<'a>(
             });
         }
     }
-    offer.checking = any_checking && offer.builds.is_empty();
+    let nothing_offered = offer.builds.is_empty();
+    offer.note = match failed {
+        Some(error) => Some(TestBuildNote::Failed(error)),
+        None if nothing_offered && any_checking => Some(TestBuildNote::Checking),
+        None if nothing_offered && any_settled => Some(TestBuildNote::NoneNew),
+        None => None,
+    };
     offer
 }
 
@@ -120,7 +143,7 @@ pub(crate) fn test_build_offer(
     }))
 }
 
-/// The row under the field: a button per offered build, then the failed or checking note.
+/// The row under the field: a button per offered build, then the note.
 ///
 /// Args:
 ///     offer: What the scope's cores reported.
@@ -136,7 +159,7 @@ pub(crate) fn test_build_row(
     p: MoonPalette,
     cx: &App,
 ) -> Option<AnyElement> {
-    if offer.builds.is_empty() && offer.failed.is_none() && !offer.checking {
+    if offer.builds.is_empty() && offer.note.is_none() {
         return None;
     }
     let buttons = (!offer.builds.is_empty()).then(|| {
@@ -172,21 +195,24 @@ pub(crate) fn test_build_row(
                 .render()
             }))
     });
-    let note = match (&offer.failed, offer.checking) {
-        (Some(error), _) => Some((
-            if error.is_empty() {
-                t!("core_update.test_build.failed_bare").to_string()
-            } else {
-                t!("core_update.test_build.failed", error = error).to_string()
-            },
+    let note = offer.note.as_ref().map(|note| match note {
+        TestBuildNote::Failed(error) if error.is_empty() => (
+            t!("core_update.test_build.failed_bare").to_string(),
             p.amber,
-        )),
-        (None, true) => Some((
+        ),
+        TestBuildNote::Failed(error) => (
+            t!("core_update.test_build.failed", error = error).to_string(),
+            p.amber,
+        ),
+        TestBuildNote::Checking => (
             t!("core_update.test_build.checking").to_string(),
             p.text_muted,
-        )),
-        (None, false) => None,
-    };
+        ),
+        TestBuildNote::NoneNew => (
+            t!("core_update.test_build.none_new").to_string(),
+            p.text_muted,
+        ),
+    });
     Some(
         v_flex()
             .w_full()
