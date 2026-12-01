@@ -41,6 +41,12 @@ pub enum EngineActionKind {
     /// refresh or the subscriber report. The terminal does not send these yet; one variant covers
     /// all six so the projection of moonproto's kinds stays total without a toast text per knob.
     MoonStreamerSettings,
+    /// The Linux core's extreme RAM savings mode was saved (moonproto `set_extreme_memory_mode`,
+    /// MoonBot 7.73 N7 and later); a changed mode restarts the core's service. The terminal does
+    /// not send this yet; another client of the same core can, and its result reaches here.
+    ExtremeMemoryMode {
+        on: bool,
+    },
 }
 
 /// Result of an asynchronous Engine action on the core.

@@ -719,6 +719,12 @@ fn engine_action_label(
             t!("shell.engine_action.request_strategies_snapshot").to_string()
         }
         K::MoonStreamerSettings => t!("shell.engine_action.moon_streamer_settings").to_string(),
+        K::ExtremeMemoryMode { on: true } => {
+            t!("shell.engine_action.extreme_memory_on").to_string()
+        }
+        K::ExtremeMemoryMode { on: false } => {
+            t!("shell.engine_action.extreme_memory_off").to_string()
+        }
     }
 }
 
