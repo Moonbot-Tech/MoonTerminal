@@ -323,6 +323,9 @@ impl Server {
         if let Some(call) = site_tool(&name) {
             return self.site_call(&who, call, arguments).await;
         }
+        if name == "market_candles" {
+            return self.candles(who, arguments).await;
+        }
         self.owner_call(who, name, arguments).await
     }
 
@@ -467,6 +470,111 @@ impl Server {
         if let Ok(knowledge) = self.0.knowledge.read() {
             value["knowledge"] = knowledge.metadata();
         }
+        Ok(value)
+    }
+}
+
+/// Name of the owner call that resolves a candle call's exchange and markets. Not in the catalog,
+/// so no client can send it: `invoke` rejects any name the catalog lacks.
+pub(super) const CANDLES_SCOPE: &str = "__candles_scope";
+
+/// A `from_ms`/`to_ms` bound as milliseconds. JSON Schema calls `1.7e12` an integer too, and
+/// `as_i64` would read that spelling as absent and silently answer another window.
+fn time_bound(arguments: &Value, key: &str) -> Option<i64> {
+    let value = arguments.get(key)?;
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().map(|ms| ms as i64))
+}
+
+/// The latest `from_ms`/`to_ms` the schema admits: 2100-01-01 UTC. A bound past it is refused by
+/// validation, never read as "absent" (`as_i64` of a larger integer) or carried to the edge of i64.
+const CANDLE_TIME_MAX_MS: i64 = 4_102_444_800_000;
+
+/// How long `market_candles` waits for the exchange before answering with what the station holds.
+/// The fetch goes on after the answer; the next call reads what it stored.
+const CANDLES_WAIT: Duration = Duration::from_secs(20);
+
+impl Server {
+    /// Run `market_candles`: the core's exchange and markets from the owner, then the station's
+    /// copy and the exchange's public API on a blocking worker, then the grant rechecked.
+    ///
+    /// The plan is checked first, so a call over the limits costs neither the owner nor a worker.
+    async fn candles(&self, who: auth::Principal, arguments: Value) -> anyhow::Result<Value> {
+        use moon_core::automation::candles;
+        let core = moon_core::automation::ids::parse(&arguments["core"])?;
+        let interval = string(&arguments, "interval")?.to_owned();
+        let names: Vec<String> = arguments["markets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect();
+        let plan = candles::plan(
+            candles::kind_min(&interval)?,
+            time_bound(&arguments, "from_ms"),
+            time_bound(&arguments, "to_ms"),
+            number(&arguments, "limit", candles::DEFAULT_LIMIT as u64) as usize,
+            names.len(),
+            auth::now(),
+        )?;
+        let scope = self
+            .owner_call(
+                who.clone(),
+                CANDLES_SCOPE.into(),
+                json!({"core":arguments["core"],"markets":names}),
+            )
+            .await?;
+        let exchange_key = scope["exchange_key"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("core exchange unknown"))?
+            .to_owned();
+        let markets: Vec<candles::Market> = scope["markets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                Some(candles::Market {
+                    name: m["market"].as_str()?.to_owned(),
+                    known: m["known"].as_bool()?,
+                })
+            })
+            .collect();
+        let permit = self
+            .0
+            .candle_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| anyhow::anyhow!("candle reads busy; retry shortly"))?;
+        let shared = self.0.clone();
+        let mut value = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+            let _permit = permit;
+            let cache = shared
+                .candle_cache()
+                .ok_or_else(|| anyhow::anyhow!("the station's candle store could not be opened"))?;
+            Ok(candles::read(
+                &cache,
+                &exchange_key,
+                &markets,
+                &plan,
+                candles::disk_has_room,
+                CANDLES_WAIT,
+            ))
+        })
+        .await??;
+        self.0
+            .auth
+            .lock()
+            .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
+            .check(&who, Scope::Read, &[core], auth::now())?;
+        value["core"] = json!(core.to_string());
+        value["interval"] = json!(interval);
+        value["columns"] = json!(candles::COLUMNS);
+        value["from_ms"] = json!(plan.from_ms);
+        value["to_ms"] = json!(plan.to_ms);
+        value["next_from_ms"] = json!(plan.next_from_ms);
+        value["limit_per_market"] = json!(plan.limit);
+        value["read_at_ms"] = json!(auth::now());
         Ok(value)
     }
 }
@@ -651,6 +759,16 @@ fn build_catalog() -> Vec<Tool> {
             &["core", "market"],
             true,
         ),
+        open_world(tool(
+            "market_candles",
+            "Read closed OHLCV candles of 1 to 10 markets of one core: the forming candle is never included (market_read has the live price). Rows are [open_time_ms, open, high, low, close, volume, quote_volume], UTC, ascending, values to about 7 significant digits; volume is the exchange's own figure (base coins, but contracts on Binance COIN-M), quote_volume is turnover in the quote currency, estimated where the exchange sends none, 0 when unknown. Without from_ms: the newest limit candles up to to_ms (default now). With from_ms: the oldest limit candles from it, and next_from_ms where the rest starts. limit is per market, default 200, at most 1000, and the whole call at most 2000 rows (limit_per_market says what applied). The station fetches missing candles from the exchange's public API once and keeps them, so repeating a call is cheap; pending true means the exchange is still answering or retrying after a refusal: call again in a minute with the same arguments, never in a loop. A market with missing_bars and pending false carries a note saying why. 1m candles reach about 29 days back and 5m about 14; older ranges need 30m or coarser.",
+            json!({"core":core,"markets":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64},"minItems":1,"maxItems":moon_core::automation::candles::MAX_MARKETS,"uniqueItems":true},
+                "interval":{"enum":moon_core::automation::candles::INTERVALS.iter().map(|(name, _)| *name).collect::<Vec<_>>()},
+                "from_ms":{"type":"integer","minimum":0,"maximum":CANDLE_TIME_MAX_MS},"to_ms":{"type":"integer","minimum":0,"maximum":CANDLE_TIME_MAX_MS},
+                "limit":{"type":"integer","minimum":1,"maximum":moon_core::automation::candles::MAX_ROWS_PER_MARKET}}),
+            &["core", "markets", "interval"],
+            true,
+        )),
         tool(
             "settings_read",
             "Read the current full safe-share settings with exact SDK field paths, types, constraints and MoonDoc references. Page by offset or select one field. Service versions are read-only; schema defaults are not current values. Use action_preview/settings_patch to edit named fields on a fresh base.",

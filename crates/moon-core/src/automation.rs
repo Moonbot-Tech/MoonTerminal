@@ -3,6 +3,7 @@
 //! The public API returns protocol values rather than formatted UI strings. Writes enter the
 //! normal feed queue and validate their preview again there, immediately before submission.
 
+pub mod candles;
 pub mod ids;
 pub mod journal;
 mod read;

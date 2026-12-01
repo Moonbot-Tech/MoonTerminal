@@ -447,6 +447,17 @@ impl Owner {
                 json!({"events":events,"next_cursor":cursor,"gap":after > self.sequence || self.events.front().is_some_and(|first| after>0 && after.saturating_add(1)<first.seq),
                     "delivery":"poll while connected; the AI host must schedule observation and notifications"})
             }
+            // `market_candles` asks only this of the owner — the core's exchange and which of the
+            // named markets it lists; the read and any exchange fetch run off this thread.
+            super::tools::CANDLES_SCOPE => {
+                let markets: Vec<String> = args["markets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| m.as_str().map(str::to_owned))
+                    .collect();
+                session.automation_candle_scope(require_core()?, &markets)?
+            }
             super::tools::REPORT_SCOPE => {
                 let cores = readable(cfg, &grant, &args["filter"]["cores"])?;
                 authorize(shared, who, Scope::Read, &cores)?;

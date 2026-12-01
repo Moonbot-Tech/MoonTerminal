@@ -328,7 +328,8 @@ impl SessionManager {
             )
         }));
         // The optional local kline cache preserves candle history across restarts. The station
-        // draws no candles and keeps no such file.
+        // draws no candles, so its market source keeps none; its MCP service opens the file on its
+        // own, for `market_candles` alone (`automation::candles`).
         if !crate::feed::station::enabled() {
             market_source.init_kline_cache(crate::config::paths::klines_db_path());
         }
