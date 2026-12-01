@@ -1476,6 +1476,13 @@ pub(super) fn run(
                     let _ = tx.send(FeedMsg::ChartArchiveAnswered {
                         market: ticket.market.clone(),
                         epoch: client_epoch,
+                        ticket: ticket.id(),
+                        answer: crate::feed::ChartArchiveAnswer::Merged {
+                            trades: summary.received.futures_trades,
+                            range_ms: summary
+                                .received_trade_range
+                                .map(|(first, last)| (first.unix_millis(), last.unix_millis())),
+                        },
                     });
                 }
                 Event::MarketHistory(moonproto::state::MarketHistoryEvent::Failed {
@@ -1490,6 +1497,10 @@ pub(super) fn run(
                     let _ = tx.send(FeedMsg::ChartArchiveAnswered {
                         market: ticket.market.clone(),
                         epoch: client_epoch,
+                        ticket: ticket.id(),
+                        answer: crate::feed::ChartArchiveAnswer::Failed {
+                            error: error.clone(),
+                        },
                     });
                 }
                 // A failed CoinCard request for deep chart history used to fall into `_ => {}`

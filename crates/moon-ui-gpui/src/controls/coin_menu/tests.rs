@@ -387,7 +387,9 @@ fn plan_chart_sell_line_splits_behind_own_separator() {
             StrategyReport(19),
             Sep,
             Blacklist,
-            ResetSession
+            ResetSession,
+            Sep,
+            ServerHistory
         ]
     );
     facts.split_n = 3;
@@ -407,7 +409,9 @@ fn plan_chart_sell_line_splits_behind_own_separator() {
             StrategyReport(19),
             Sep,
             Blacklist,
-            ResetSession
+            ResetSession,
+            Sep,
+            ServerHistory
         ]
     );
 }
@@ -432,9 +436,46 @@ fn plan_chart_buy_line_cancel_after_separator_no_filter() {
             CopyTicker,
             Sep,
             Blacklist,
-            ResetSession
+            ResetSession,
+            Sep,
+            ServerHistory
         ]
     );
+}
+
+/// The ChartServer load is the chart's own: offered on a chart surface that names a market, never
+/// in a table (nothing there draws what it loads), and always last, so every older row keeps its
+/// atlas number.
+///
+/// Mutation: offer it in Orders/Report/Screener, offer it without a market (an empty name is not a
+/// market ChartServer knows), or move it ahead of the session reset.
+#[test]
+fn plan_server_history_is_the_charts_last_row() {
+    let chart = MenuFacts {
+        surface: CoinMenuOrigin::ChartLine,
+        ..market_facts()
+    };
+    let slots = plan(&chart);
+    assert_eq!(slots[slots.len() - 3..], [ResetSession, Sep, ServerHistory]);
+    assert!(!plan(&market_facts()).contains(&ServerHistory));
+    assert!(!plan(&report_facts()).contains(&ServerHistory));
+    assert!(
+        !plan(&MenuFacts {
+            has_market: false,
+            ..chart
+        })
+        .contains(&ServerHistory)
+    );
+}
+
+/// The row must load through the market source the chart reads, for the clicked market — not
+/// send a core command or touch any list.
+#[test]
+fn server_history_row_loads_the_clicked_charts_market() {
+    let source = include_str!("server_history.rs");
+    assert!(source.contains(".market_source()"));
+    assert!(source.contains(".request_server_chart(core, &market)"));
+    assert!(source.contains("let market = ctx.market.clone();"));
 }
 
 /// Orders still opens the chart before order actions, unlike an order line on the chart.

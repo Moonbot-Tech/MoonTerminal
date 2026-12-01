@@ -757,8 +757,14 @@ impl SessionManager {
                         self.core_base.insert(sess.id, base);
                         stats.ui_state = true;
                     }
-                    FeedMsg::ChartArchiveAnswered { market, epoch } => {
-                        self.market_source.archive_answered(sess.id, &market, epoch);
+                    FeedMsg::ChartArchiveAnswered {
+                        market,
+                        epoch,
+                        ticket,
+                        answer,
+                    } => {
+                        self.market_source
+                            .archive_answered(sess.id, &market, epoch, ticket, &answer);
                     }
                     FeedMsg::MarketCatalogChanged => stats.market_catalog = true,
                     FeedMsg::MarketDataChanged(markets) => {

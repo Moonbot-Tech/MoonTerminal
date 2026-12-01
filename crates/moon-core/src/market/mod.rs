@@ -36,9 +36,10 @@ pub use source::{
     MarketFiguresReadout, MarketLabel, MarketLimits, MarketQuantityUnit, MarketRevisions,
     MarketTickerReadout, MarketWindowsReadout, MaxOrder, MaxOrderSource, OrderSizeRules,
     PathPrefixRows, PriceLineUpdate, PriceProfileRow, ProfileWindow, ReplayAddress,
-    ReplayAddressError, ReplayPriceLinesRead, SIDE_BUCKET_MS, SideVolumeBucket, VolumeAt,
-    VolumeSpan, VolumeSpanReadout, WindowFigures, overlay_stored_price_lines, pick_market_for_coin,
-    pick_market_for_identity, side_slots_of_ticks,
+    ReplayAddressError, ReplayPriceLinesRead, SIDE_BUCKET_MS, ServerChartRefusal,
+    ServerChartResult, SideVolumeBucket, VolumeAt, VolumeSpan, VolumeSpanReadout, WindowFigures,
+    overlay_stored_price_lines, pick_market_for_coin, pick_market_for_identity,
+    side_slots_of_ticks,
 };
 
 /// Shared market buffer owned by moon-core, not by a GPUI entity. Live feeds only wake

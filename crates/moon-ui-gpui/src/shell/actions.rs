@@ -722,5 +722,7 @@ fn engine_action_label(
     }
 }
 
+mod server_chart;
+
 #[cfg(test)]
 mod tests;

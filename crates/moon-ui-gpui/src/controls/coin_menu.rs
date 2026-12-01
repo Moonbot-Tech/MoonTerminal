@@ -15,8 +15,9 @@
 //! Exchanges spell one coin differently (`1kBONK`, `1000BONK`, `BONK`) and a core matches its lists
 //! by exact text, so an action over several cores sends each one its own spelling: see [`names`].
 //!
-//! The menu's last row resets the clicked market's session on its own core: see
-//! [`session_reset`].
+//! The menu's last core row resets the clicked market's session on its own core: see
+//! [`session_reset`]. On a chart a final row loads the chart's deeper history from ChartServer:
+//! see [`server_history`].
 
 use std::rc::Rc;
 
@@ -213,6 +214,7 @@ fn build_items(ctx: CoinMenuCtx, backend: &Entity<Backend>, cx: &App) -> Vec<Moo
                 blacklist::blacklist_item(&ctx, b, backend, &names)
             }
             Slot::ResetSession => session_reset::item(&ctx, backend, b),
+            Slot::ServerHistory => server_history::item(&ctx, backend, b),
             Slot::Sep => MoonMenuItem::separator(),
         };
         items.push(if emphasized {
@@ -351,6 +353,7 @@ mod own;
 mod places;
 mod places_dialog;
 mod plan;
+mod server_history;
 mod session_reset;
 mod state;
 mod strategy;

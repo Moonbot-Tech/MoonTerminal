@@ -702,17 +702,24 @@ impl MarketDataSource {
         }
     }
 
-    /// `core`'s feed saw the core answer its chart-archive request for `market` — see
+    /// `core`'s feed saw the core answer its chart-archive request `ticket` for `market` — see
     /// [`super::archive::ArchiveGate::answered`]. Any core, not only an elected provider: the tape
     /// stage asks every connected core of the venue.
-    pub fn archive_answered(&self, core: CoreId, market: &str, epoch: u64) {
+    pub fn archive_answered(
+        &self,
+        core: CoreId,
+        market: &str,
+        epoch: u64,
+        ticket: u64,
+        answer: &crate::feed::ChartArchiveAnswer,
+    ) {
         let archive = self
             .inner
             .read()
             .expect("market source poisoned")
             .archive
             .clone();
-        archive.answered(core, market, epoch);
+        archive.answered(core, market, epoch, ticket, answer);
     }
 
     /// Pull this market's book from its routed tape, refusing an ownership change mid-read.
