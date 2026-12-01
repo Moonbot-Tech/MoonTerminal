@@ -1879,6 +1879,7 @@ fn coalesced_turns_preserve_every_line_reprice_for_both_publications() {
     for table in [false, true] {
         let mut core = CoreData::new();
         let payload = crate::feed::OrderRows {
+            round_trip_fee_pct: None,
             rows: turns.last().unwrap().clone(),
             captured_turns: turns.clone(),
         };
@@ -1900,6 +1901,7 @@ fn coalesced_terminal_row_survives_an_empty_snapshot() {
     row.job_is_done = true;
     let mut core = CoreData::new();
     core.apply(FeedMsg::Orders(crate::feed::OrderRows {
+        round_trip_fee_pct: None,
         rows: vec![row.clone()],
         captured_turns: vec![vec![row]],
     }));
@@ -1939,6 +1941,7 @@ fn coalesced_partial_turns_after_a_gap_do_not_close_unrelated_orders() {
     std::thread::sleep(std::time::Duration::from_millis(2_600));
     for (mut core, table, empty, revision) in cases {
         let payload = crate::feed::OrderRows {
+            round_trip_fee_pct: None,
             rows: rows.clone(),
             captured_turns: vec![if empty { vec![] } else { vec![rows[0].clone()] }],
         };

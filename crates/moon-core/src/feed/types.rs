@@ -72,6 +72,9 @@ pub struct OrderRows {
     pub rows: Vec<OrderRow>,
     /// Ordered partial turns retained so intermediate line reprices reach the store.
     pub captured_turns: Vec<Vec<OrderRow>>,
+    /// The core's round-trip commission in percent, read off a filled order (see
+    /// `feed::live::convert::round_trip_fee_pct`); `None` while no order shows it.
+    pub round_trip_fee_pct: Option<f64>,
 }
 
 impl From<Vec<OrderRow>> for OrderRows {
@@ -80,6 +83,7 @@ impl From<Vec<OrderRow>> for OrderRows {
         Self {
             rows,
             captured_turns: Vec::new(),
+            round_trip_fee_pct: None,
         }
     }
 }

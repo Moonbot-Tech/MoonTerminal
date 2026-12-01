@@ -534,6 +534,8 @@ impl ChartPanel {
                 );
                 return false;
             };
+            // Whether THIS click queued a stop, which a failed send must take back.
+            let mut queued_stop = false;
             let sent = if pending {
                 // NOTHING derived from an entry price rides with a pending, because it has no entry
                 // yet: the core prices it at the trigger moved by its own pending spread
@@ -546,10 +548,10 @@ impl ChartPanel {
                 //
                 // KNOWN GAP, and the slot's hint states it rather than leaving the trader to find
                 // it: `queue_visible_stop` is what carries an EDITED panel SL onto a manual-strategy
-                // order, so with a manual strategy selected a pending takes that strategy's stop and
-                // the edit does not reach it. Queueing it here would not fix that — the queue holds
-                // one stop per market for 15 seconds and matches the next order to appear, while a
-                // pending may wait hours and then open at a price this side never saw. The real fix
+                // order, and pins a bare order's stop at its fill, so a pending gets neither: it
+                // takes the strategy's stop, or the core's shared general level. Queueing it here
+                // would not fix that — an intent matches the next order to appear within seconds,
+                // while a pending may wait hours and then open at a price this side never saw. The real fix
                 // is a per-order stop intent that survives until its own uid leaves the pending
                 // state and is computed from the entry the core actually used; that is a feature,
                 // and `docs-internal/HOTKEYS_UNIFIED_PLAN.md` carries it.
@@ -564,7 +566,7 @@ impl ChartPanel {
                     terms.sync_exit,
                 )
             } else {
-                b.queue_visible_stop(core, &market, price, short, terms.exit);
+                queued_stop = b.queue_visible_stop(core, &market, price, short, terms.exit);
                 b.session.place_order(
                     core,
                     market.clone(),
@@ -596,11 +598,10 @@ impl ChartPanel {
                 Err(err) => {
                     // The stop was queued before the order was sent, and it attaches to whatever
                     // order appears next in this market. With no order on its way, leaving it armed
-                    // would put THIS click's stop on somebody else's next order. Only the immediate
-                    // path queued one: the queue holds a single stop per market, so cancelling on a
-                    // failed PENDING would discard the stop an immediate order placed moments ago
-                    // and is still waiting for.
-                    if !pending {
+                    // would put THIS click's stop on somebody else's next order. Only a click that
+                    // queued one cancels — the queue keeps one entry per click, and popping on a
+                    // click that queued nothing would take an earlier click's stop instead.
+                    if queued_stop {
                         b.cancel_pending_stop(core, &market);
                     }
                     log::warn!(

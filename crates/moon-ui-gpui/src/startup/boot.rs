@@ -291,6 +291,8 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         fav_local: HashMap::new(),
         fav_rev: 0,
         pending_stops: HashMap::new(),
+        stops_at_fill: HashMap::new(),
+        stop_bound_uids: std::collections::HashSet::new(),
         manual_strat_checked: HashMap::new(),
         manual_exit_checked: HashMap::new(),
         ms_exit_local: HashMap::new(),

@@ -63,6 +63,7 @@ fn saturated_disposal_defers_the_next_feed_message_without_replaying_orders() {
     session.order_retirement = retirement;
     tx.send(FeedMsg::Orders(crate::feed::OrderRows {
         rows: Vec::new(),
+        round_trip_fee_pct: None,
         captured_turns: vec![Vec::new()],
     }))
     .unwrap();

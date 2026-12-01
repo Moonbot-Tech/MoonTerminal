@@ -356,6 +356,7 @@ impl ChartDataState {
                     })
                     .flatten();
                 let entry_range_sig = super::entry_range::entry_range_sig(entry_range.as_ref());
+                let fee_pct = core_st.round_trip_fee_pct.unwrap_or(0.0) as f32;
                 if let Some(range) = &entry_range {
                     entry_range_due = Some(entry_range_due.map_or(range.due, |d| d.min(range.due)));
                 }
@@ -388,6 +389,7 @@ impl ChartDataState {
                     || pr.last_trade_history_sig != trade_history_sig
                     || pr.last_warn_sig != warn_sig
                     || pr.last_entry_range_sig != entry_range_sig
+                    || pr.last_caption_fee != fee_pct.to_bits()
                 {
                     // Retained buffers: taken out of the pane for the build, handed back after.
                     let mut scratch = std::mem::take(&mut pr.ud_scratch);
@@ -675,6 +677,7 @@ impl ChartDataState {
                         &pane.market,
                         &self.theme,
                         quote_usd,
+                        fee_pct,
                         drag_preview,
                         highlight_uid,
                         now,
@@ -696,6 +699,7 @@ impl ChartDataState {
                     pr.last_trade_history_sig = trade_history_sig;
                     pr.last_warn_sig = warn_sig;
                     pr.last_entry_range_sig = entry_range_sig;
+                    pr.last_caption_fee = fee_pct.to_bits();
                     pr.gpu_prepare_dirty = true;
                     pixels_changed = true;
                 } else if ages_moved {
@@ -713,6 +717,7 @@ impl ChartDataState {
                         &pane.market,
                         &self.theme,
                         quote_usd,
+                        fee_pct,
                         drag_preview,
                         highlight_uid,
                         now,
@@ -875,6 +880,7 @@ fn rebuild_pane_order_labels(
     market: &str,
     theme: &ChartTheme,
     quote_usd: Option<f64>,
+    fee_pct: f32,
     drag_preview: Option<(u64, LineKind, f32)>,
     highlight_uid: Option<u64>,
     now_ms: f64,
@@ -887,6 +893,7 @@ fn rebuild_pane_order_labels(
         market,
         theme,
         quote_usd,
+        fee_pct,
         drag_preview,
         highlight_uid,
         &pr.order_age_fills,
@@ -932,11 +939,16 @@ fn build_order_labels(
     market: &str,
     theme: &ChartTheme,
     quote_usd: Option<f64>,
+    fee_pct: f32,
     drag_preview: Option<(u64, LineKind, f32)>,
     highlight_uid: Option<u64>,
     position_fills: &[(u64, i64)],
     age_now_ms: i64,
 ) {
+    // Both line captions read the price move from the entry less the round-trip commission, as
+    // Moonbot's chart does. Moonbot also multiplies the sell line by the leverage under its "use
+    // leverage for TP"; the terminal ignores that switch everywhere (decided 2026-12-01), so a
+    // take profit reads the same on every core.
     out.clear();
     book_out.clear();
     let mut orders: Vec<_> = store.iter_open_market(market).collect();
@@ -1051,7 +1063,7 @@ fn build_order_labels(
             if let Some(bp) = buy
                 && bp > 0.0
             {
-                let pct = signed_pct(sp, bp, short);
+                let pct = signed_pct(sp, bp, short) - fee_pct;
                 push(
                     LineKind::Sell,
                     sp,
@@ -1084,7 +1096,8 @@ fn build_order_labels(
         if let (Some(stp), Some(bp)) = (stop, buy)
             && bp > 0.0
         {
-            let pct = signed_pct(stp, bp, short);
+            // Less the round-trip commission, as Moonbot's stop caption.
+            let pct = signed_pct(stp, bp, short) - fee_pct;
             push(
                 LineKind::Stop,
                 stp,
