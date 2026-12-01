@@ -110,9 +110,9 @@ pub(in crate::feed) use commands::ChartTextWanted;
 use commands::{CommandDrain, LocalStratEdits, StrategyPlacementGuard, drain_commands};
 use convert::{
     build_captured_rows, build_snapshot_rows, client_settings_from_proto, core_features_from_proto,
-    core_update_progress_from_proto, license_state_from_proto, overlay_captured_rows,
-    profit_state_from_proto, runtime_state_from_proto, settings_event_snapshot,
-    sys_status_from_proto, telegram_from_proto,
+    core_test_build_from_proto, core_update_progress_from_proto, license_state_from_proto,
+    overlay_captured_rows, profit_state_from_proto, runtime_state_from_proto,
+    settings_event_snapshot, sys_status_from_proto, telegram_from_proto,
 };
 pub use convert::{percentage_stop_price, percentage_take_price};
 use deadline::CoalescedDeadline;
@@ -857,6 +857,9 @@ pub(super) fn run(
                     // An addressed update's stage belongs to the process that went away; the
                     // replacement starts without one.
                     let _ = tx.send(FeedMsg::CoreUpdateProgress(None));
+                    // The discovered test build too: moonproto clears it on the same token change
+                    // without an event, and the replacement reports its own.
+                    let _ = tx.send(FeedMsg::CoreTestBuild(None));
                     // The wallet lists were answered by the process that went away, and MoonProto
                     // keeps them. Republish them as never answered: the replacement may run
                     // another account, and only its own answer may date them again.
@@ -1888,6 +1891,29 @@ pub(super) fn run(
         );
         if let Some(linux) = linux {
             if tx.send(FeedMsg::LinuxUpdate(linux)).is_err() {
+                break;
+            }
+        }
+        // The latest test build (MoonBot 7.73 N8+). Read from the RETAINED state, where moonproto
+        // keeps the newest revision, so a delayed duplicate cannot roll it back. It arrives before
+        // `Ready`; a reconnect to the same process re-announces nothing, which is why the store
+        // keeps it across a lost link. Reading it starts no check and installs nothing.
+        let test_build = settings_event_snapshot(
+            &events,
+            &client,
+            |ev| matches!(ev, Event::Settings(SettingsEvent::TestUpdateChanged)),
+            |state| {
+                Some(
+                    state
+                        .settings()
+                        .test_update
+                        .as_deref()
+                        .map(core_test_build_from_proto),
+                )
+            },
+        );
+        if let Some(test_build) = test_build {
+            if tx.send(FeedMsg::CoreTestBuild(test_build)).is_err() {
                 break;
             }
         }

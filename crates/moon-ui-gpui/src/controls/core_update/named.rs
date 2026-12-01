@@ -4,9 +4,10 @@
 //! Shared rather than owned by one panel, because three entry points ask for a build name: the
 //! Core Status row menu, the footer confirm (which embeds the field pieces in its own dialog), and
 //! the retry of a failed NAMED attempt -- which reopens the field with the old name in it instead
-//! of sending that name blind a second time. No list of builds is offered: MoonProto's
-//! `request_version_update` takes an arbitrary name and the terminal never learns what builds
-//! exist, so the field is deliberately free text.
+//! of sending that name blind a second time. The field stays free text: any build can be named.
+//! The one build the terminal does learn about -- the latest test build a 7.73 N8+ core reports
+//! for its platform -- is offered beside it as a button that fills the field
+//! (`super::test_build`).
 
 use std::rc::Rc;
 
@@ -20,6 +21,7 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
+use super::test_build::{test_build_offer, test_build_row};
 use super::update_scope;
 use crate::Backend;
 use crate::design::{self, moon};
@@ -218,6 +220,8 @@ pub(crate) fn open_named_dialog(
     window.open_unique_moon_dialog(NAMED_DIALOG_ID, app, move |dialog, _window, cx| {
         let p = MoonPalette::active(cx);
         let field = input.clone();
+        let offer_backend = backend.clone();
+        let offer_cores = cores.clone();
         let confirm_input = input.clone();
         let confirm_backend = backend.clone();
         let names = names.clone();
@@ -278,6 +282,12 @@ pub(crate) fn open_named_dialog(
                                 .placeholder(t!("core_update.menu.named_ph").to_string())
                                 .size(design::INPUT_SIZE),
                         )
+                        .children(test_build_row(
+                            &test_build_offer(&offer_backend, &offer_cores, cx),
+                            &field,
+                            p,
+                            cx,
+                        ))
                         .child(build_name_hint(p, cx)),
                 )
             })

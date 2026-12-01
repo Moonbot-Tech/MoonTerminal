@@ -104,6 +104,9 @@ pub(super) fn send_account_state(
     if let Some(state) = linux_update(core_uid, now) {
         let _ = tx.send(FeedMsg::LinuxUpdate(Some(Arc::new(state))));
     }
+    if let Some(build) = test_build() {
+        let _ = tx.send(FeedMsg::CoreTestBuild(Some(build)));
+    }
     send_telegram(tx);
     let _ = tx.send(FeedMsg::ChartText(vec![ChartTextRows {
         market: market.to_string(),
@@ -165,6 +168,38 @@ pub(super) fn answer_core_update(cmd: &crate::feed::CoreCmd, tx: &FeedTx) {
         _ => return,
     };
     let _ = tx.send(msg);
+}
+
+/// The test-build discovery `MOON_SYNTH_TEST_BUILD` names, or `None` when it is unset.
+///
+/// The only way to put the latest-test-build button on screen without a 7.73 N8 core. `ready`
+/// advertises `7.73 N9`, `checking` is a first check with nothing found yet, `failed` is a failed
+/// check that keeps the earlier `7.73 N9`, and `none` is a check that found no test build.
+fn test_build() -> Option<crate::feed::CoreTestBuild> {
+    use crate::feed::{CoreTestBuild, CoreTestBuildStatus as Status, CoreTestBuildVersion};
+    let raw = std::env::var("MOON_SYNTH_TEST_BUILD").ok()?;
+    let n9 = || CoreTestBuildVersion {
+        version: 773,
+        suffix: "N9".to_string(),
+        display: "7.73 N9".to_string(),
+        install_name: "MoonBot-N9".to_string(),
+    };
+    let (status, latest, error) = match raw.trim().to_ascii_lowercase().as_str() {
+        "ready" => (Status::Ready, Some(n9()), ""),
+        "checking" => (Status::Checking, None, ""),
+        "failed" => (
+            Status::Failed,
+            Some(n9()),
+            "Update server returned HTTP 503",
+        ),
+        "none" => (Status::Ready, None, ""),
+        _ => return None,
+    };
+    Some(CoreTestBuild {
+        status,
+        latest,
+        error: error.to_string(),
+    })
 }
 
 /// A VPS Ubuntu status in the phase `MOON_SYNTH_LINUX_UPDATE` names, or `None` when it is unset.

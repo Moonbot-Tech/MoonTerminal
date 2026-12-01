@@ -86,6 +86,34 @@ pub(in crate::feed::live) fn core_update_progress_from_proto(
     })
 }
 
+/// Project the core's latest test-build discovery (MoonBot 7.73 N8+).
+///
+/// The button text and the install name are taken from moonproto's own `display_name()` and
+/// `name()`, so the terminal never spells a build differently from the SDK that installs it.
+pub(in crate::feed::live) fn core_test_build_from_proto(
+    s: &moonproto::CoreTestUpdateState,
+) -> crate::feed::CoreTestBuild {
+    use crate::feed::CoreTestBuildStatus as Status;
+    crate::feed::CoreTestBuild {
+        status: match s.status {
+            moonproto::CoreTestUpdateStatus::Unknown => Status::Unknown,
+            moonproto::CoreTestUpdateStatus::Checking => Status::Checking,
+            moonproto::CoreTestUpdateStatus::Ready => Status::Ready,
+            moonproto::CoreTestUpdateStatus::Failed => Status::Failed,
+        },
+        latest: s
+            .latest
+            .as_ref()
+            .map(|latest| crate::feed::CoreTestBuildVersion {
+                version: latest.version,
+                suffix: latest.suffix.clone(),
+                display: latest.display_name(),
+                install_name: latest.name(),
+            }),
+        error: s.error.clone(),
+    }
+}
+
 /// Read which optional commands the core's build acts on from the tails of its runtime report.
 ///
 /// `moon_stream_enabled` is `None` on every core before 7.73 N1 and `moon_streamer` is omitted by
