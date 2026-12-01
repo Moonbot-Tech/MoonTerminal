@@ -35,6 +35,7 @@ pub(in crate::feed::live) fn engine_action_result(
             market: market.clone(),
         },
         K::SetMaMode { ma_mode } => EngineActionKind::SetMaMode { on: *ma_mode },
+        K::SetExtremeMemoryMode { enabled } => EngineActionKind::ExtremeMemoryMode { on: *enabled },
         K::TransferAsset {
             asset,
             qty,

@@ -28,6 +28,10 @@
 //! named stage — `downloading`, `preparing`, `closing`, `ready` (the package-ready answer), `failed`
 //! (the stage, with a reason) or `refused` (the answer, with a reason). The core never actually
 //! leaves, so a stage that waits on it ends in the queue's own timeout.
+//!
+//! `MOON_SYNTH_TEST_BUILD=<state>` (with `MOON_SYNTH_CORE_STATE`) reports a latest-test-build
+//! discovery (MoonBot 7.73 N8) — `ready` (7.73 N9), `checking`, `failed` (keeping 7.73 N9) or
+//! `none` — so the named-update prompts' test-build button can be shot without a real N8 core.
 
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};

@@ -8,6 +8,7 @@ mod core_problem;
 mod core_settings;
 mod core_status;
 mod core_telegram;
+mod core_test_build;
 mod core_update_progress;
 mod core_watchdog;
 mod linux_update;
@@ -35,6 +36,7 @@ pub use core_telegram::{
     CoreTelegramError, CoreTelegramLoginMode, CoreTelegramProxy, CoreTelegramService,
     CoreTelegramState, ResendState, TelegramCmd, auth_controls_visible, auth_step, resend_state,
 };
+pub use core_test_build::{CoreTestBuild, CoreTestBuildStatus, CoreTestBuildVersion};
 pub use core_update_progress::{CoreUpdateProgress, CoreUpdateStage, addressed_update_supported};
 pub use core_watchdog::{
     CoreServiceResult, CoreWatchdogEntry, CoreWatchdogState, ServiceAction, ServiceDomain,
@@ -428,6 +430,10 @@ pub enum FeedMsg {
     /// The core's retained progress of its latest addressed update, on every runtime-state report
     /// and on a reconnect. `None` before the first addressed update in this core process.
     CoreUpdateProgress(Option<CoreUpdateProgress>),
+    /// The core's latest test-build discovery (MoonBot 7.73 N8+), on every change moonproto
+    /// announces. A reconnect to the same process announces nothing new, so the store keeps the
+    /// last value across a lost link. `None` after the core process was replaced.
+    CoreTestBuild(Option<CoreTestBuild>),
     /// The core answered this terminal's addressed update: an empty `error` means the package is
     /// ready, and preparation can still fail afterward.
     CoreUpdateReply {

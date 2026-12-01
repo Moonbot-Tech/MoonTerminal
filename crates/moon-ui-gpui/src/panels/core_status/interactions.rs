@@ -1264,6 +1264,8 @@ impl CoreStatusView {
                 let confirm_cores = confirmed.clone();
                 let confirm_input = input.clone();
                 let field = input.clone();
+                let offer_backend = backend.clone();
+                let offer_cores = confirmed.clone();
                 let names = names.clone();
                 let replaces_test = replaces_test.clone();
                 let question = fleet_question(named, core_count, lane_count);
@@ -1351,6 +1353,19 @@ impl CoreStatusView {
                                                 .state(&field)
                                                 .size(design::INPUT_SIZE),
                                         )
+                                        // The latest test build the scope's cores report, as the
+                                        // row menu's prompt offers it; it only fills the field,
+                                        // so Yes stays the one gate. Re-read on every render.
+                                        .children(core_update::test_build_row(
+                                            &core_update::test_build_offer(
+                                                &offer_backend,
+                                                &offer_cores,
+                                                cx,
+                                            ),
+                                            &field,
+                                            p,
+                                            cx,
+                                        ))
                                         .child(core_update::build_name_hint(p, cx))
                                 })),
                         )

@@ -22,6 +22,7 @@
 mod actions;
 mod named;
 mod scope;
+mod test_build;
 mod view;
 
 pub(crate) use actions::{retry_core, update_scope};
@@ -29,6 +30,7 @@ pub(crate) use named::{
     build_name_hint, build_name_input, open_named_dialog, scope_name_list, typed_build_name,
 };
 pub(crate) use scope::resolve_menu_scope;
+pub(crate) use test_build::{test_build_offer, test_build_row};
 pub(crate) use view::update_button;
 
 use moon_core::feed::ConnStatus;

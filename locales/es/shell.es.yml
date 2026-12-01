@@ -597,6 +597,8 @@ shell.engine_action.transfer: "Transferencia %{qty} %{asset}: %{from} → %{to}"
 shell.engine_action.reload_order_book: "Recarga del libro de órdenes"
 shell.engine_action.request_strategies_snapshot: "Recarga de estrategias desde el núcleo"
 shell.engine_action.moon_streamer_settings: "Ajustes de Moon Streamer"
+shell.engine_action.extreme_memory_on: "Ahorro extremo de RAM: act"
+shell.engine_action.extreme_memory_off: "Ahorro extremo de RAM: desact"
 
 # --- Result toasts for a coin-menu strategy-blacklist edit (the menu has no window of its own) ---
 shell.strat_edit_sent: "Edición de lista negra para %{coin} enviada"

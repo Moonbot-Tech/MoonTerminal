@@ -372,6 +372,12 @@ pub struct CoreData {
     /// The core's retained stage of its latest addressed update, possibly another terminal's.
     /// Cleared by a replacement connection, which re-reports it.
     pub core_update_progress: Option<crate::feed::CoreUpdateProgress>,
+    /// The latest test build the core reports for its platform (MoonBot 7.73 N8+), read by the
+    /// named-update prompts when they open. `None` before it arrives and on older cores.
+    ///
+    /// Kept across a lost link like [`Self::linux_update`]: the same process keeps its result.
+    /// Cleared by a replacement connection, which may point at another core.
+    pub core_test_build: Option<crate::feed::CoreTestBuild>,
     /// The core's answer to `core_update_request`: its UID and the error text, empty when the
     /// package is ready.
     pub core_update_reply: Option<(u64, String)>,
@@ -772,6 +778,7 @@ impl CoreData {
             core_update_sends: 0,
             core_update_request: None,
             core_update_progress: None,
+            core_test_build: None,
             core_update_reply: None,
             order_line_snapshots: HashMap::new(),
             order_line_snapshots_rev: 0,
@@ -1055,6 +1062,8 @@ impl CoreData {
         // The addressed update's stage is re-reported by the replacement; the request and its
         // answer stay, since the update queue still matches the restarted core against them.
         self.core_update_progress = None;
+        // The discovered test build is the replaced core's; another core may run another platform.
+        self.core_test_build = None;
         // The order-line snapshots link to order uids of the replaced session; the charts ask the
         // replacement again.
         if !self.order_line_snapshots.is_empty() {
@@ -1701,6 +1710,9 @@ impl CoreData {
             }
             FeedMsg::CoreUpdateProgress(progress) => {
                 self.core_update_progress = progress;
+            }
+            FeedMsg::CoreTestBuild(build) => {
+                self.core_test_build = build;
             }
             FeedMsg::CoreOrderLines(snapshot) => {
                 self.order_line_snapshots
