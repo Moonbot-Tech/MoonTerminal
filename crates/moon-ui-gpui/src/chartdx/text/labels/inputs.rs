@@ -123,7 +123,7 @@ pub(in crate::chartdx) struct LabelInputs {
 ///
 /// Carried as INPUTS like every other caption's figures, and for the same reason: a button whose
 /// text is built anywhere else would reshape its run on a frame where nothing about it moved. The
-/// three facts here are the only ones its text depends on.
+/// facts here are the only ones its text depends on.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(in crate::chartdx) struct ActionInputs {
     /// Whether this chart can act on a market at all.
@@ -142,6 +142,9 @@ pub(in crate::chartdx) struct ActionInputs {
     /// none. A DEADLINE rather than a remainder so the figure counts down against the caption
     /// clock without the panel pushing a new value per frame.
     pub ban_until_ms: Option<i64>,
+    /// Whether the core's own, switched-on blacklist holds this market's coin. It closes the lock
+    /// like a running ban does, but has no deadline, so the remaining-time readout stays silent.
+    pub permanent_ban: bool,
     /// Whether this market is one of the core's marked ones, or `None` while the core has not
     /// reported its configuration at all.
     ///

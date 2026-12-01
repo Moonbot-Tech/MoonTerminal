@@ -296,6 +296,12 @@ pub struct ChartPanel {
     /// `Backend::fav_rev` this panel last repainted for. The favourite star is an overlay element
     /// on the same terms as the panic control above; see `last_panic_rev`.
     last_fav_rev: u64,
+    /// `ChartPanel::ban_lists_rev` this panel last repainted for: the ban lock is an overlay
+    /// element too, and a list that moved on a quiet market has nothing else to repaint it.
+    last_ban_rev: u64,
+    /// Whether this chart's captions place the ban lock (or its remaining-time readout), as of the
+    /// last render: the gate that keeps a chart without one from repainting on every settings edit.
+    lock_shown: bool,
     /// Whether right-button down opened an order context menu, suppressing the matching button-up
     /// so the Main-stack parent cannot interpret it as a fullscreen toggle.
     suppress_rmb_up: bool,

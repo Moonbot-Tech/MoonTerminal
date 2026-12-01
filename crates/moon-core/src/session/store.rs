@@ -897,6 +897,28 @@ impl CoreData {
             .map(|(_, until)| until)
     }
 
+    /// Whether this core's own blacklist keeps it from trading `coin`: the coin is listed AND the
+    /// list is switched on.
+    ///
+    /// The permanent counterpart of [`Self::temp_ban_until_ms`], and the fact the chart's lock
+    /// closes on. The switch is part of the answer because the question is whether the core trades
+    /// the coin — a listed coin on a switched-off list does trade. That is also why this differs
+    /// from the coin menu's «Ядро» check mark, which says whether the coin is ON the list.
+    ///
+    /// Args:
+    ///     coin: The core's own spelling of the coin (`market_currency`), matched the way the core
+    ///         matches it — see `symbol::coin_list`.
+    ///
+    /// Returns:
+    ///     `false` while the core has not reported its settings, and for an empty `coin`.
+    pub fn core_blacklist_blocks(&self, coin: &str) -> bool {
+        !coin.is_empty()
+            && self.client_settings.as_ref().is_some_and(|settings| {
+                settings.use_blacklist
+                    && crate::symbol::coin_list::contains(&settings.blacklist_text, coin)
+            })
+    }
+
     /// Every temporary ban this core still holds, as `(market, deadline)`.
     ///
     /// THE reader of these rows: [`Self::temp_ban_until_ms`] is this list narrowed to one market,

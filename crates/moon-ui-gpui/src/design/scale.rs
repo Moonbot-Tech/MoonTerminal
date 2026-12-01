@@ -327,8 +327,8 @@ pub fn panel_band_min_h_px(cx: &App) -> Pixels {
 
 /// Glyph a pinned scope chip draws in place of the interactive trigger's dropdown caret.
 ///
-/// MoonUI ships no lock or pin icon — the whole `moon-ui-components-assets` icon set was checked
-/// and carries none. A colour emoji such as `🔒` (U+1F512) is drawn from a colour glyph table and
+/// MoonUI ships no pin icon, and its `lock` icon already means a banned coin on the chart's
+/// buttons. A colour emoji such as `🔒` (U+1F512) is drawn from a colour glyph table and
 /// therefore ignores `text_color`, which would break the muted-vs-disabled distinction this whole
 /// change exists to make, and `▦` (U+25A6) already failed on this Windows font stack (see
 /// [`COLUMN_SELECTOR_ICON`]'s doc above). `●` is proven to render here AND already means "pinned"

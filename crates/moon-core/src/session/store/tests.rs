@@ -1527,6 +1527,67 @@ fn the_ban_list_and_one_lookup_read_the_same_deadline() {
     );
 }
 
+/// `CoreData::core_blacklist_blocks` answers whether the core TRADES the coin, which is what the
+/// chart's lock closes on — not merely whether the coin is written on the list.
+///
+/// Breakage this pins: dropping the `use_blacklist` half (a switched-off list would then paint every
+/// listed coin as banned), or matching an empty coin against an empty list, which
+/// `coin_list::contains` alone reports as a hit.
+#[test]
+fn core_blacklist_blocks_only_on_a_switched_on_list() {
+    let settings = |on: bool, text: &str| crate::feed::ClientSettings {
+        take_profit_pct: 0.0,
+        take_profit_main_pct: 0.0,
+        take_profit_extended: false,
+        take_profit_mode: crate::config::TakeProfitMode::Normal,
+        fixed_sell_mode: false,
+        stop_loss_pct: 0.0,
+        trailing_drop_pct: 0.0,
+        use_global_take_profit: false,
+        global_take_profit_pct: 0.0,
+        panic_if_price_drop: false,
+        emu_mode: false,
+        buy_iceberg: false,
+        sell_iceberg: false,
+        sign_orders: false,
+        use_stop_market: false,
+        vol_drop_level: 0,
+        use_blacklist: on,
+        blacklist_text: text.to_string(),
+        fixed_sell_pcts: [0.0; 6],
+        fixed_sell_slot: 1,
+        use_manual_strategy: false,
+        manual_strategy_id: 0,
+    };
+    let mut core = CoreData::new();
+    assert!(
+        !core.core_blacklist_blocks("PARTI"),
+        "no settings yet: nothing is known to be blocked"
+    );
+
+    core.client_settings = Some(settings(true, "BTC, parti ,ETH"));
+    assert!(
+        core.core_blacklist_blocks("PARTI"),
+        "listed on a switched-on list, matched the way the core matches it"
+    );
+    assert!(
+        !core.core_blacklist_blocks("ACE"),
+        "an unlisted coin trades"
+    );
+
+    core.client_settings = Some(settings(false, "BTC,PARTI"));
+    assert!(
+        !core.core_blacklist_blocks("PARTI"),
+        "a switched-off list blocks nothing"
+    );
+
+    core.client_settings = Some(settings(true, ""));
+    assert!(
+        !core.core_blacklist_blocks(""),
+        "an unnamed coin is never blocked by an empty list"
+    );
+}
+
 /// `store.rs:FeedMsg::ChartText` must drop the previous selection and ignore an identical repeat.
 #[test]
 fn chart_text_tracks_selection_and_ignores_an_identical_repeat() {
