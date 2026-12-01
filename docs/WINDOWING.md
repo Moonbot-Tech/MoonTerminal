@@ -173,9 +173,15 @@ scope, the request is cancelled instead of moving the action. Only an explicitly
 may follow a live core into a new group. Detached chart windows remain independent in OS
 ownership and do not gain an owner just because of Auto.
 
-A concrete click on the rail becomes the only way to change the Auto core: every scoped panel
-re-reads the effective scope, the header shows the same core as a passive indicator, and the current Main
-chart is replaced or focused without accumulating new tabs. The market is kept by exact-match,
+A concrete click on the rail is the user's way to change the Auto core. Two other routes reuse the
+rail's own setters (`select_auto_workspace_core`, or `activate_auto_workspace_core` for a core of
+another group) instead of a second path: clicking a `Detects` card from another core while one core
+is selected, and the Open action of an unseen-trade toast; both then request their own market on
+Main (a right-clicked card, a comparison tab) like any other open. `Detects` itself does not narrow
+to the selected core: it shows every available core of the group's active preset. After a switch,
+every other scoped panel re-reads the effective scope, the header shows the same core as a passive
+indicator, and on a rail switch the current Main chart is replaced or focused without accumulating
+new tabs. The market is kept by exact-match,
 then through match-key/quote fallback; if there is no matching market, the chart does not change. Overview does not
 pick an arbitrary core and does not retarget the Main chart. Classic selection and the Classic dock are not
 changed.
