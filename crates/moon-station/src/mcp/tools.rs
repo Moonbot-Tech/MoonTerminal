@@ -529,6 +529,7 @@ impl Server {
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("core exchange unknown"))?
             .to_owned();
+        let compact = scope["compact"].as_bool().unwrap_or(false);
         let markets: Vec<candles::Market> = scope["markets"]
             .as_array()
             .into_iter()
@@ -537,6 +538,7 @@ impl Server {
                 Some(candles::Market {
                     name: m["market"].as_str()?.to_owned(),
                     known: m["known"].as_bool()?,
+                    compact,
                 })
             })
             .collect();
@@ -733,7 +735,7 @@ fn build_catalog() -> Vec<Tool> {
     vec![
         tool(
             "station_overview",
-            "Read all authorized bots: connection, trading and problems, plus stale, runtime_started false or report_catch_up only on a core where they depart from normal. Start here; no log capture or commands are started. problems counts what the core's own detectors confirmed (null: the core sent no list, which is not healthy); core_state section problems has the details, section status the load, latencies and version.",
+            "Read all authorized bots: connection, trading and problems, plus stale, runtime_started false, report_catch_up, or compact true (the core runs extreme RAM savings and loads only its checked strategies' whitelisted markets) only on a core where they depart from normal. Start here; no log capture or commands are started. problems counts what the core's own detectors confirmed (null: the core sent no list, which is not healthy); core_state section problems has the details, section status the load, latencies and version.",
             json!({}),
             &[],
             true,

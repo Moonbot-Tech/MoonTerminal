@@ -327,6 +327,25 @@ impl SessionManager {
             .context("queue log subscription")
     }
 
+    /// The core's Compact mode as an AI reader should be told it: the stored Ping value, else the
+    /// client's own snapshot — the light station drops health events before the store.
+    ///
+    /// Returns:
+    ///     `Some(true)` for a core in extreme RAM savings mode, `None` when it reported no mode
+    ///     (before its first Ping, or a build older than 7.73 N6).
+    pub fn automation_compact(&self, core: CoreId) -> Option<bool> {
+        self.store()
+            .core(core)
+            .and_then(|data| data.sys.extreme_memory_mode)
+            .or_else(|| {
+                self.market_source()
+                    .core_client(core)?
+                    .snapshot()?
+                    .kernel_health()
+                    .extreme_memory_mode
+            })
+    }
+
     /// Never preview or admit a mutation against retained data from a disconnected core.
     fn automation_client(&self, core: CoreId) -> Result<Arc<moonproto::MoonClient>> {
         ensure!(
@@ -338,6 +357,27 @@ impl SessionManager {
         self.market_source()
             .core_client(core)
             .context("core client unavailable")
+    }
+}
+
+/// Why a market name found nothing on a core, worded for an AI reader.
+///
+/// A Compact core (extreme RAM savings) loads only the markets its checked strategies'
+/// whitelists name, so a market that exists on the exchange is still absent from it; saying "use
+/// its exact core name" there sends the reader after a spelling mistake that is not there.
+///
+/// Args:
+///     compact: Whether the core reported Compact mode.
+///     otherwise: The reason for any other core.
+pub(crate) fn missing_market(compact: bool, otherwise: &str) -> String {
+    if compact {
+        "market not loaded on this core, or misspelled: it runs Compact (extreme RAM savings) and \
+         loads only the markets its checked strategies' whitelists name. A coin added to a checked \
+         whitelist is loaded once the strategy is saved on MoonBot 7.73 N8 and later, and only at \
+         the core's next restart on older builds; otherwise use a core that is not Compact"
+            .to_string()
+    } else {
+        otherwise.to_string()
     }
 }
 
@@ -382,10 +422,10 @@ pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result
                 .emu_mode;
             let exchange = info.exchange_code.context("exchange unavailable")?;
             let inverse = exchange == moonproto::ExchangeCode::QBinance;
-            let handle = snapshot
-                .markets()
-                .get(market)
-                .context("market not found; use its exact core name")?;
+            let compact = snapshot.kernel_health().extreme_memory_mode == Some(true);
+            let handle = snapshot.markets().get(market).with_context(|| {
+                missing_market(compact, "market not found; use its exact core name")
+            })?;
             ensure!(
                 snapshot.markets().indexes_synchronized(),
                 "market catalog is not synchronized"
@@ -518,10 +558,11 @@ pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result
         }
         Action::PositionClose { market, .. } | Action::Leverage { market, .. } => {
             let snapshot = client.snapshot().context("snapshot unavailable")?;
+            let compact = snapshot.kernel_health().extreme_memory_mode == Some(true);
             let handle = snapshot
                 .markets()
                 .get(market)
-                .context("market does not exist")?;
+                .with_context(|| missing_market(compact, "market does not exist"))?;
             let position = handle.balance_position();
             let closing_emulator = if matches!(action, Action::PositionClose { .. }) {
                 Some(snapshot.settings().client_settings.as_ref()

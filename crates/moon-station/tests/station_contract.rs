@@ -219,6 +219,8 @@ fn the_station_calls_only_its_share_of_the_session() {
                     "store",
                     // `market_candles`: the core's market list and exchange key, read only.
                     "automation_candle_scope",
+                    // `core_status`: whether the core runs Compact, read only.
+                    "automation_compact",
                     "automation_market",
                     "automation_orders",
                     "automation_positions",
