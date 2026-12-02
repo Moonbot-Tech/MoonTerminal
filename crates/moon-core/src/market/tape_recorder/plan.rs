@@ -24,9 +24,11 @@
 //! lost at the timeout is filed as far as that ring reaches.
 //!
 //! The buffer is filed up to a FRONTIER: [`QUIET_TAIL_MS`] behind the last moment the donor's
-//! trade stream was seen alive. Up to there the stream is exhaustive — a stretch without prints is
-//! a stretch the market was silent — and a print stamped earlier that arrives later (a resend) is
-//! the rare exception it was built to absorb. A stream that went silent stops the frontier; one
+//! trade stream was seen alive, and only while the pair reads its prints through a ring
+//! (`Donor::frontier_ms`; a donor that does not load the market has none, and then nothing is
+//! filed). Up to there the stream is exhaustive — a stretch without prints is a stretch the market
+//! was silent — and a print stamped earlier that arrives later (a resend) is the rare exception it
+//! was built to absorb. A stream that went silent stops the frontier; one
 //! that broke (a reconnect, a long silence) ends the recording, and the key is seeded again.
 //!
 //! A new need behind the frontier that was never filed — the exit of a long position while

@@ -271,7 +271,7 @@ impl Recorder {
             ticks.extend(task.unfiled(from_ms, to_ms));
             let alive_ms = task
                 .live_epoch()
-                .and_then(|epoch| self.donors.get(&key.0)?.alive_ms(epoch));
+                .and_then(|epoch| self.donors.get(&key.0)?.frontier_ms(&key.1, epoch));
             if let Some(alive_ms) = alive_ms {
                 for &span in task
                     .buffered_coverage(alive_ms.saturating_sub(SETTLE_LAG_MS))
