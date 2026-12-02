@@ -1120,6 +1120,23 @@ fn print_reason_table(items: &[(Deal, Verdict, String)], short_tail: &[bool]) {
     );
 }
 
+/// The prints' range over `[at − window_ms, at]`, per cent of its low — the shape of the core's
+/// coin deltas — or NaN when the window holds no print.
+fn tape_range(ticks: &[Tick], at: i64, window_ms: i64) -> f64 {
+    let (lo, hi) = ticks
+        .iter()
+        .filter(|t| ((at - window_ms)..=at).contains(&(t.time_ms as i64)))
+        .map(|t| f64::from(t.price))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p), hi.max(p))
+        });
+    if lo.is_finite() && lo > 0.0 {
+        (hi / lo - 1.0) * 100.0
+    } else {
+        f64::NAN
+    }
+}
+
 fn round3(v: Option<f64>) -> Option<f64> {
     v.map(|d| (d * 1000.0).round() / 1000.0)
 }
@@ -1191,7 +1208,7 @@ fn real_data_reproduction() {
         let mut file = std::fs::File::create(path).expect("create pairing TSV");
         writeln!(
             file,
-            "core_uid\treport_uid\tkind\tcoin\tentry_ok2\texit_ok\texit_kind\tsell_reason"
+            "core_uid\treport_uid\tkind\tcoin\tentry_ok2\texit_ok\texit_kind\tsell_reason\texit_finding\tstop_moment_ms\tfast\tstop_ema\tstop_delay_s\tstop_mod\tsell_delay_ms\tladder\tstop_pct\tsum_start\tsum_2s\tclose_after_buy_ms\tadd_1m\tadd_5m\tsum_place\tr1m_now\tr1m_step\tr5m_now\tr5m_step\tstated\tbuy\tshort\tstop_loss_raw\tplace_after_buy_ms"
         )
         .expect("write pairing TSV header");
         file
@@ -1778,10 +1795,15 @@ fn real_data_reproduction() {
             entry_line.as_deref(),
             exit_points.as_deref(),
         );
+        // Where the core places the sell (the walk's `armed_at` off the fact's own sell start),
+        // and the last five-second step of the delta track at or before it.
+        let place_ms = verify::fact_sell_start(&deal, &exit, exit_points.as_deref()).t_ms
+            + exit.sell_delay_ms.max(0.0) as i64;
+        let place_step_ms = place_ms.div_euclid(deltas::STEP_MS) * deltas::STEP_MS;
         if let Some(file) = pair_tsv.as_mut() {
             writeln!(
                 file,
-                "{}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{}",
+                "{}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{}\t{:?}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:?}\t{}\t{}\t{}\t{}",
                 deal.core_uid,
                 deal.report_uid,
                 deal.kind,
@@ -1790,6 +1812,30 @@ fn real_data_reproduction() {
                 archived.exit,
                 archived.exit_kind,
                 deal.sell_reason,
+                archived.exit_finding,
+                archived.stop.moment_ms,
+                exit.fast_stop_loss,
+                exit.stop_loss_ema,
+                exit.stop_loss_delay_s,
+                exit.stop_loss_modifier,
+                exit.sell_delay_ms,
+                exit.second_stop.is_some() || exit.third_stop.is_some(),
+                super::super::exit::stops::stop_pct(&exit, &deal, deal.buy_ms),
+                super::super::exit::delta_mods::modifier_sum(&exit, &deal, deal.buy_ms),
+                super::super::exit::delta_mods::modifier_sum(&exit, &deal, deal.buy_ms + 2_000),
+                deal.close_ms - deal.buy_ms,
+                exit.sell_mods.add_1m,
+                exit.sell_mods.add_5m,
+                super::super::exit::delta_mods::modifier_sum(&exit, &deal, place_ms),
+                tape_range(&ticks, place_ms, 60_000),
+                tape_range(&ticks, place_step_ms, 60_000),
+                tape_range(&ticks, place_ms, 300_000),
+                tape_range(&ticks, place_step_ms, 300_000),
+                verify::stated_stop_level(&deal.sell_reason),
+                deal.buy_price,
+                deal.is_short,
+                exit.stop_loss_pct,
+                place_ms - deal.buy_ms,
             )
             .expect("write pairing TSV deal");
         }

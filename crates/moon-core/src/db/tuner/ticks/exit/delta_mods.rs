@@ -34,7 +34,10 @@ impl ExitModel<'_> {
 /// toward the entry.
 ///
 /// One sum, two consumers — the sell level through `SellModifier` and the stop through
-/// `StopLossModifier` — because the core computes it once and spends it on both (FAQ).
+/// `StopLossModifier` — because the core computes it once and spends it on both (FAQ), when it
+/// places the sell. This reading serves the take; the stop reads [`stop_modifier_sum`], which —
+/// unless the record kept the core's own sum — adds what the core had already seen of the spike
+/// by the placement.
 ///
 /// The core sums the deltas as they stand when it places the sell: on 121 of its printed sums
 /// (2026-09-22) the report's snapshot, stamped at the entry order's placement for every kind but
@@ -56,6 +59,35 @@ pub fn modifier_sum(params: &ExitParams, deal: &Deal, at_ms: i64) -> f64 {
         Some(fact) => (model + fact.residual_for(&params.sell_mods, mark_active)).max(0.0),
         None => model,
     };
+    if params.max_modifier > 0.0 {
+        sum.min(params.max_modifier)
+    } else {
+        sum
+    }
+}
+
+/// The summed delta modifiers the STOP is fixed with, capped like [`modifier_sum`]: the core
+/// fixes the stop once, when it places the sell (`BOrderWorker.GetStopLoss` from the sell's
+/// `OnNewOrder`), `SellDelay` after the sell's start, off its live deltas — d1m and d5m already
+/// raised by the prints since their step ([`Deal::seen_deltas_at`]).
+///
+/// Where the record kept the core's own sum, [`modifier_sum`] answers as before, at the sell's
+/// start: [`FactModifier::of`] fits its residual to the model's sum at that moment, so the
+/// residual holds whatever the core's sum stood above it — the rise included — and reading the
+/// model at any other moment would count the drift between the two twice.
+///
+/// Args:
+///     params: The sell parameters, for the coefficients, the ceiling and `SellDelay`.
+///     deal: The trade, for its deltas and the core's own sum.
+///     sell_start_ms: The sell's start — the fill, or the fact's booked take less `SellDelay`.
+pub fn stop_modifier_sum(params: &ExitParams, deal: &Deal, sell_start_ms: i64) -> f64 {
+    if deal.fact_modifier.is_some() {
+        return modifier_sum(params, deal, sell_start_ms);
+    }
+    let placed_ms = sell_start_ms + params.sell_delay_ms.max(0.0) as i64;
+    let mut deltas = deal.seen_deltas_at(placed_ms);
+    deltas.dmark = deal.oriented_mark(deltas.dmark);
+    let sum = params.sell_mods.near_addition(&deltas).abs();
     if params.max_modifier > 0.0 {
         sum.min(params.max_modifier)
     } else {

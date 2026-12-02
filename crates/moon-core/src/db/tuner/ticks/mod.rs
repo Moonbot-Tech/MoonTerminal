@@ -416,6 +416,20 @@ impl Deal {
         }
         out
     }
+
+    /// [`Self::deltas_at`] with d1m and d5m raised by what the core had already seen inside their
+    /// step ([`deltas::DeltaTrack::apply_seen`]) — the deltas the stop is fixed with when the
+    /// sell is placed. Without a track, the snapshot as [`Self::deltas_at`] reads it.
+    pub fn seen_deltas_at(&self, t_ms: i64) -> Deltas {
+        let mut out = match &self.delta_track {
+            Some(track) => track.apply_seen(t_ms, &self.deltas),
+            None => self.deltas,
+        };
+        if let Some(dmark) = self.quotes.as_ref().and_then(|q| q.dmark_at(t_ms)) {
+            out.dmark = dmark;
+        }
+        out
+    }
 }
 
 /// When an entry order's life began, for a model that replays it whole: its creation stamp,
