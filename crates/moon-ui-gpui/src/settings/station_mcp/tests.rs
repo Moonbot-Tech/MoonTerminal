@@ -5,14 +5,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::{IntoElement, ParentElement, Styled};
-use moon_core::station_api::mcp::{CoreAccess, CoreInfo, GrantInfo, Scope};
+use moon_core::station_api::mcp::{
+    CoreAccess, CoreInfo, GrantInfo, PendingConsent, Scope, consent_code_check,
+};
 use rust_i18n::t;
 
 use super::{
-    AccessEdit, MCP_CONSENT_W, MCP_CORE_COL_W, MCP_HISTORY_W, access_of, access_text, column_state,
-    drop_write_scopes, edit_applied, edit_block, edit_in_sync, grant_lines, listed_access,
-    mcp_column, mcp_columns, mcp_core_row, scope_column, scope_short, select_all, select_all_state,
-    set_column, set_scope,
+    AccessEdit, MCP_CONSENT_W, MCP_CORE_COL_W, MCP_HISTORY_W, access_of, access_text,
+    approval_block, column_state, drop_write_scopes, edit_applied, edit_block, edit_in_sync,
+    excess_scopes, grant_lines, listed_access, mcp_column, mcp_columns, mcp_core_row, request_of,
+    scope_column, scope_short, select_all, select_all_state, set_column, set_scope,
 };
 use crate::settings::common::{CHECKBOX_LEAD, floored_checkbox, prose};
 use crate::settings::general::probe_host::{host, stub};
@@ -428,5 +430,90 @@ fn a_grant_reads_as_one_line_per_set_of_permissions() {
             "read: #1 core1, #9".to_string(),
             "read, trading: #2 core2".to_string(),
         ]
+    );
+}
+
+/// A waiting request as the station lists it, carrying the fingerprint of `code`.
+fn waiting(request_id: &str, client: &str, scopes: &[Scope], code: &str) -> PendingConsent {
+    PendingConsent {
+        request_id: request_id.into(),
+        client_name: client.into(),
+        redirect_uri: "https://ai.example/callback".into(),
+        scopes: scopes.to_vec(),
+        expires_ms: 0,
+        code_check: consent_code_check(request_id, code),
+    }
+}
+
+/// With two clients waiting, the typed code decides whose request the form is about — not the
+/// order the station lists them in.
+#[test]
+fn the_typed_code_picks_its_own_request_among_several() {
+    let pending = [
+        waiting("a", "Claude", &[Scope::Read, Scope::Trading], "AAAAAAAAAA"),
+        waiting("b", "Codex", &[Scope::Read], "BBBBBBBBBB"),
+    ];
+    let found = request_of(&pending, " bbbbbbbbbb ").map(|request| request.client_name.as_str());
+    assert_eq!(found, Some("Codex"));
+    assert_eq!(
+        request_of(&pending, "AAAAAAAAAA").map(|request| request.request_id.as_str()),
+        Some("a")
+    );
+    assert!(request_of(&pending, "CCCCCCCCCC").is_none());
+    assert!(request_of(&pending, "  ").is_none());
+}
+
+/// A station older than the fingerprint sends none: no request may be matched by accident, so
+/// the form falls back to the station's own refusal instead of a wrong client's permissions.
+#[test]
+fn a_station_without_fingerprints_matches_no_request() {
+    let mut old = waiting("a", "Codex", &[Scope::Read], "AAAAAAAAAA");
+    old.code_check.clear();
+    assert!(request_of(&[old], "AAAAAAAAAA").is_none());
+}
+
+/// The case from the field: a client asked for read only and the owner ticked trading. The form
+/// names what to untick and blocks the approval, instead of the station's English refusal.
+#[test]
+fn a_permission_past_the_request_blocks_the_approval_and_is_named() {
+    let _locale = crate::test_locale::force("en");
+    let chosen = vec![
+        CoreAccess {
+            core: 1,
+            scopes: vec![Scope::Read],
+        },
+        CoreAccess {
+            core: 2,
+            scopes: vec![Scope::Read, Scope::Trading],
+        },
+    ];
+    let read_only = waiting("a", "Codex", &[Scope::Read], "AAAAAAAAAA");
+    assert_eq!(
+        excess_scopes(&chosen, &read_only.scopes),
+        vec![Scope::Trading]
+    );
+    let hint = approval_block(false, false, &chosen, Some(&read_only)).unwrap();
+    assert!(hint.contains(&scope_column(Scope::Trading)), "{hint}");
+    // Read on one core and trading on another, when both were requested, goes through.
+    let both = waiting("b", "Codex", &[Scope::Read, Scope::Trading], "BBBBBBBBBB");
+    assert!(approval_block(false, false, &chosen, Some(&both)).is_none());
+    // An unmatched code is the station's to judge.
+    assert!(approval_block(false, false, &chosen, None).is_none());
+}
+
+/// A request without read can never be met from this form, since every selected core holds
+/// read: the hint must send the owner back to the client, not to a tick that cannot fix it.
+#[test]
+fn a_request_without_read_asks_for_a_new_authorization() {
+    let _locale = crate::test_locale::force("en");
+    let chosen = vec![CoreAccess {
+        core: 1,
+        scopes: vec![Scope::Read, Scope::Trading],
+    }];
+    let no_read = waiting("a", "Codex", &[Scope::Trading], "AAAAAAAAAA");
+    let hint = approval_block(false, false, &chosen, Some(&no_read)).unwrap();
+    assert_eq!(
+        hint,
+        t!("station_mcp.hint_no_read", client = "Codex").to_string()
     );
 }

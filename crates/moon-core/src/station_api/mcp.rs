@@ -141,6 +141,48 @@ pub struct PendingConsent {
     pub redirect_uri: String,
     pub scopes: Vec<Scope>,
     pub expires_ms: i64,
+    /// [`consent_code_check`] of this request's owner code, so the terminal can tell which waiting
+    /// client the typed code belongs to and offer only what that client asked for. Empty from a
+    /// station older than the field: the terminal then cannot match and leaves the check to
+    /// the station's own refusal.
+    #[serde(default)]
+    pub code_check: String,
+}
+
+/// Characters in an owner code: five random bytes in upper-case hex.
+pub const OWNER_CODE_LEN: usize = 10;
+
+/// An owner code as both sides compare it: the owner may paste it with spaces around it or type
+/// it in lower case.
+pub fn normalized_consent_code(code: &str) -> String {
+    code.trim().to_ascii_uppercase()
+}
+
+/// A fingerprint of a request's owner code, bound to the request, for matching a typed code to its
+/// request. It is a matching aid, not a secret: a 40-bit code behind one SHA-256 can be recovered
+/// by brute force, and that is acceptable because the status travels only over the owner's
+/// control channel, whose holder can already start an authorization of their own and read its code.
+/// The status still carries this rather than the code, so the form never shows a code the owner
+/// did not see on the page they are approving. Binding it to the request keeps one request's
+/// fingerprint from matching another's code.
+///
+/// Args:
+///     request_id: The waiting request's ID.
+///     code: The owner code, as shown or as typed; normalized here.
+///
+/// Returns:
+///     Lowercase hex SHA-256.
+pub fn consent_code_check(request_id: &str, code: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(request_id.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(normalized_consent_code(code).as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// What a client may do on one core. A list of these rather than a map keyed by core: requests

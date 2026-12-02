@@ -1185,7 +1185,14 @@ OAuth registration is public; approval is not. The browser's code must be entere
 Terminal's Station AI-access page through the existing pinned SSH/control-socket channel.
 The owner selects explicit core IDs and, per core, read/strategies/trading/settings scopes: read is
 required on every selected core, and a write permission on one core gives nothing on another. OAuth's
-single `scope` value is the union of them and grants nothing by itself. The owner can change a
+single `scope` value is the union of them and grants nothing by itself. Approval cannot go past what
+the client requested: each waiting request in the admin status carries `code_check`, a fingerprint of
+its owner code bound to the request (`consent_code_check` in `moon-core`), so the Terminal finds the
+request the typed code belongs to among several, names the client and its requested scopes, offers
+no write permission beyond them and blocks the approval while a tick goes past them (a request without read can only be renewed, since every selected core holds read); a full code it cannot match
+makes it read the status once more, since the client usually starts after the page was opened. The
+fingerprint is a matching aid, not a secret (a 40-bit code is brute-forceable), which is acceptable
+only because the status never leaves the owner's control channel. The station keeps its own check. The owner can change a
 connected client's permissions from the same page, up to what it requested when it connected, with
 no new consent code: tokens name a grant, so the next call reads the new permissions. A change made
 elsewhere since the owner last read them is refused, not overwritten. The change

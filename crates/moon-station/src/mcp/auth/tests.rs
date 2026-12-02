@@ -845,3 +845,53 @@ fn moving_the_public_address_keeps_tunnel_grants() {
     f.0.bind_resource("https://elsewhere.example/mcp").unwrap();
     assert!(f.0.tunnel_caller(SUBJECT, 1003).is_some());
 }
+
+/// The terminal finds the client a typed code belongs to by the status alone: each waiting request
+/// carries its own code's fingerprint and no other's, or a second waiting client would borrow the
+/// first one's name and permissions on the consent form.
+#[test]
+fn each_waiting_request_carries_its_own_code_check() {
+    let mut f = Fixture::new();
+    let mut begin = |name: &str, scopes: Vec<Scope>| {
+        let (client, _) =
+            f.0.register(
+                name.into(),
+                vec!["https://ai.example/callback".into()],
+                "none".into(),
+                1000,
+            )
+            .unwrap();
+        let (request, code) =
+            f.0.begin(
+                client.id.clone(),
+                client.redirects[0].clone(),
+                hash(&"x".repeat(43)),
+                String::new(),
+                scopes,
+                "browser",
+                1000,
+            )
+            .unwrap();
+        (request, code)
+    };
+    let (read_request, read_code) = begin("Codex", vec![Scope::Read]);
+    let (all_request, all_code) = begin("Claude", TUNNEL_SCOPES.to_vec());
+    let tunnel_code = f.0.tunnel_pairing(SUBJECT, 1000).unwrap();
+    let pending = f.0.status().pending;
+    let owner = |code: &str| {
+        let matching: Vec<_> = pending
+            .iter()
+            .filter(|p| p.code_check == consent_code_check(&p.request_id, code))
+            .collect();
+        assert_eq!(matching.len(), 1, "exactly one request owns {code}");
+        matching[0].clone()
+    };
+    assert_eq!(owner(&read_code).request_id, read_request);
+    assert_eq!(owner(&read_code).scopes, vec![Scope::Read]);
+    // Typed in lower case with spaces around it, as an owner may paste it.
+    assert_eq!(
+        owner(&format!(" {} ", all_code.to_lowercase())).request_id,
+        all_request
+    );
+    assert_eq!(owner(&tunnel_code).client_name, TUNNEL_CLIENT_NAME);
+}
