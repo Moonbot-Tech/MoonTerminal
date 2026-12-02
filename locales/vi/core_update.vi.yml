@@ -59,12 +59,14 @@ core_update.skipped_offline: "%{n} ngoại tuyến"
 core_update.skipped_already_one: "%{n} đang cập nhật"
 core_update.skipped_already_few: "%{n} đang cập nhật"
 core_update.skipped_already_many: "%{n} đang cập nhật"
+core_update.skipped_current: "%{n} đã ở bản này"
 # A release press replaces a lettered (test) build; builds lists the distinct letters.
 core_update.release_replaces_test_one: "%{n} core đang chạy bản thử nghiệm %{builds} — bản phát hành sẽ thay thế nó"
 core_update.release_replaces_test_few: "%{n} core đang chạy bản thử nghiệm %{builds} — bản phát hành sẽ thay thế nó"
 core_update.release_replaces_test_many: "%{n} core đang chạy bản thử nghiệm %{builds} — bản phát hành sẽ thay thế nó"
 # A press that queued nothing at all; reasons joins the skipped_* phrases above.
 core_update.notice.none: "Không có gì được xếp hàng: %{reasons}."
+core_update.notice.partial: "Đã xếp hàng: %{n}; bỏ qua: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Cập nhật tất cả lên bản phát hành"
 core_update.fleet.behind_none: "Không core nào ở đây báo bản cũ hơn bản mới nhất đang thấy, và terminal không thấy các bản phát hành Moonbot."

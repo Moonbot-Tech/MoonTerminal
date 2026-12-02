@@ -140,6 +140,15 @@ impl SessionManager {
                 report.skipped_already += 1;
                 continue;
             }
+            if self.runs_named_target(core, &target) {
+                // Skipped, but still the operator's fresh press on this core: when its own failed
+                // attempt stalled its lane — a timed-out install that landed after all — release
+                // the lane exactly as `enqueue_core_update` would, or the siblings behind it stay
+                // held until a terminal restart.
+                self.clear_stalled_lane(core);
+                report.skipped_current += 1;
+                continue;
+            }
             if self.enqueue_core_update(core, target.clone(), now_ms) {
                 report.accepted += 1;
             } else {
@@ -147,6 +156,33 @@ impl SessionManager {
             }
         }
         report
+    }
+
+    /// Whether `core` already runs the named build `target` asks for.
+    ///
+    /// The same test the core applies to a coordinated install since MoonBot 7.73 N9: the build's
+    /// letter matches the one the core reported, case aside (`MoonBot-N9` against `N9`). An
+    /// addressed install of that build would download it again and restart the core for nothing,
+    /// so a press skips it. A release target never matches — a core cannot tell the terminal it
+    /// already runs the newest release — and neither does a core that reported no letter.
+    ///
+    /// Args:
+    ///     core: Core the press would update.
+    ///     target: The press's target.
+    ///
+    /// Returns:
+    ///     `true` when the core's reported letter is the target's.
+    fn runs_named_target(&self, core: CoreId, target: &UpdateTarget) -> bool {
+        let Some(wanted) = target.expected_suffix().map(str::trim) else {
+            return false;
+        };
+        if wanted.is_empty() {
+            return false;
+        }
+        self.store
+            .core(core)
+            .and_then(|data| data.server_version_suffix.as_deref())
+            .is_some_and(|running| running.trim().eq_ignore_ascii_case(wanted))
     }
 
     /// Run one pass of the whole state machine: reconcile cores that vanished from configuration,

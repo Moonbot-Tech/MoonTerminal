@@ -921,6 +921,89 @@ fn stalled_by(manager: &mut SessionManager, core: CoreId, sibling: CoreId, ip: I
     );
 }
 
+/// A live, Ready core on `ip` reporting `suffix`, with a session so `eligible` accepts it.
+fn ready_core_on_build(manager: &mut SessionManager, core: CoreId, ip: IpAddr, suffix: &str) {
+    let (_tx, handle) = crate::feed::trade_sound_test_feed();
+    manager.sessions.push(crate::session::CoreSession {
+        id: core,
+        name: format!("core-{core}"),
+        group: String::new(),
+        conn_sig: 0,
+        handle,
+    });
+    let mut data = ready_core(ip);
+    data.server_version = Some(773);
+    data.server_version_suffix = Some(suffix.to_string());
+    insert_core(manager, core, data);
+}
+
+/// MoonBot 7.73 N9 skips a coordinated install of the build it already runs; an addressed one —
+/// what this queue sends — still downloads and restarts. So a press must not queue a core already
+/// on the named build, while a core on another letter, and any release press, still go.
+#[test]
+fn a_named_press_skips_cores_already_on_that_build() {
+    let mut manager = manager();
+    ready_core_on_build(
+        &mut manager,
+        31,
+        IpAddr::V4(Ipv4Addr::new(10, 0, 10, 1)),
+        "N9",
+    );
+    ready_core_on_build(
+        &mut manager,
+        32,
+        IpAddr::V4(Ipv4Addr::new(10, 0, 10, 2)),
+        "n9 ",
+    );
+    ready_core_on_build(
+        &mut manager,
+        33,
+        IpAddr::V4(Ipv4Addr::new(10, 0, 10, 3)),
+        "N8",
+    );
+
+    let report = manager.enqueue_core_updates(
+        &[31, 32, 33],
+        UpdateTarget::Named("MoonBot-N9".to_string()),
+        10,
+    );
+
+    assert_eq!(report.skipped_current, 2, "case and padding aside");
+    assert_eq!(report.accepted, 1);
+    assert!(manager.core_update_phase(31).is_none());
+    assert!(manager.core_update_phase(32).is_none());
+    assert!(matches!(
+        manager.core_update_phase(33),
+        Some(CoreUpdatePhase::Queued { .. })
+    ));
+
+    let release = manager.enqueue_core_updates(&[31], UpdateTarget::Release, 11);
+    assert_eq!((release.accepted, release.skipped_current), (1, 0));
+}
+
+/// A named install that timed out and stalled its lane may still land. Pressing that build again
+/// skips the core — it runs it — but must release the stall its own failure caused, or the
+/// siblings on its address stay held until the terminal restarts.
+#[test]
+fn skipping_a_core_already_on_the_build_releases_its_own_stall() {
+    let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 9, 9));
+    let (core, sibling) = (35, 36);
+    let mut manager = manager();
+    stalled_by(&mut manager, core, sibling, ip);
+    manager.store.core_mut(core).unwrap().server_version_suffix = Some("L4".to_string());
+
+    let report =
+        manager.enqueue_core_updates(&[core], UpdateTarget::Named("MoonBot-L4".to_string()), 10);
+
+    assert_eq!((report.accepted, report.skipped_current), (0, 1));
+    let lane = &manager.core_updates.lanes[&ip];
+    assert!(!lane.stalled, "the press must release the stall");
+    assert!(matches!(
+        manager.core_update_phase(sibling),
+        Some(CoreUpdatePhase::Queued { held: false, .. })
+    ));
+}
+
 /// `core_update.rs:enqueue_core_update` must release the lane its own failed core stalled when
 /// that core is pressed again. Restoring the old `return false` drops the press without a word and
 /// leaves the lane held until the terminal restarts -- the corrected build name never goes out.

@@ -59,12 +59,14 @@ core_update.skipped_offline: "%{n} не в мережі"
 core_update.skipped_already_one: "%{n} уже оновлюється"
 core_update.skipped_already_few: "%{n} уже оновлюються"
 core_update.skipped_already_many: "%{n} уже оновлюються"
+core_update.skipped_current: "%{n} уже на цій збірці"
 # A release press replaces a lettered (test) build; builds lists the distinct letters.
 core_update.release_replaces_test_one: "%{n} ядро на тестовій збірці %{builds} — реліз її замінить"
 core_update.release_replaces_test_few: "%{n} ядра на тестовій збірці %{builds} — реліз її замінить"
 core_update.release_replaces_test_many: "%{n} ядер на тестовій збірці %{builds} — реліз її замінить"
 # A press that queued nothing at all; reasons joins the skipped_* phrases above.
 core_update.notice.none: "Нічого не поставлено в чергу: %{reasons}."
+core_update.notice.partial: "У чергу поставлено: %{n}; пропущено: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Оновити всі до релізу"
 core_update.fleet.behind_none: "Жодне ядро не відстає від найновішої версії, видимої тут, а релізи Moonbot терміналу не видно."
