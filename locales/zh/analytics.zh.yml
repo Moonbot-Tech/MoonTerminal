@@ -873,6 +873,7 @@ analytics.ticks.vary_unknown: "复现比例尚未算出——没有带逐笔成�
 analytics.ticks.sugg_one_kind: "调优仅适用于同一类型的策略"
 analytics.ticks.sugg_nothing: "没有可遍历的内容：两个组均已关闭或被锁定"
 analytics.ticks.sugg_no_tape: "内存中没有带逐笔成交的交易"
+analytics.ticks.sugg_fact_stop_only: "所有合格交易都以核心的实际止损纳入样本，而本次优化会改变入场、止损、Delta 修正或 SellDelay 字段——没有可用于优化的交易"
 analytics.ticks.sugg_none: "调优未找到任何结果"
 analytics.ticks.est_line: "“全部调优”：≈ %{time} · ≈ %{points} 个方案"
 analytics.ticks.est_nested: "“全部调优”，入场 × 出场：≈ %{time} · ≈ %{points} 个方案（入场点 ≈ %{entry} 个，每个点下完整调优出场）"

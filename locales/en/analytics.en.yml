@@ -873,6 +873,7 @@ analytics.ticks.vary_unknown: "The reproduction share is not known yet — no tr
 analytics.ticks.sugg_one_kind: "The search needs strategies of one kind"
 analytics.ticks.sugg_nothing: "Nothing to vary: both groups are off or gated"
 analytics.ticks.sugg_no_tape: "No trades with tape in memory"
+analytics.ticks.sugg_fact_stop_only: "Every fit trade is in the sample on the core's own stop, and this search changes an entry, stop, delta modifier or SellDelay field — nothing to search on"
 analytics.ticks.sugg_none: "The search found nothing"
 analytics.ticks.est_line: "\"Search all\": ≈ %{time} · ≈ %{points} variants"
 analytics.ticks.est_nested: "\"Search all\", entry × exit: ≈ %{time} · ≈ %{points} variants (≈ %{entry} entry points, the whole exit under each)"

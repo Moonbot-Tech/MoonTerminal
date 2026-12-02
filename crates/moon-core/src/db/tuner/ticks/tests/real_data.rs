@@ -1952,7 +1952,9 @@ fn real_data_reproduction() {
             round3(fact),
         );
         // `MOON_TICKS_SEARCH=<kind>`: the fit deals of that kind go to a search after the loop.
-        if fit && search_kind.as_deref() == Some(deal.kind.as_str()) {
+        // The bench's search runs the Delta Modifiers section, which moves the fact's stop: a trade
+        // in the sample on that stop alone sits it out, as the app's runs do.
+        if fit_for_search(&archived) && search_kind.as_deref() == Some(deal.kind.as_str()) {
             searched.push(search::prepared(
                 &deal,
                 &ticks,
@@ -2044,6 +2046,11 @@ fn real_data_reproduction() {
         .iter()
         .map(|(kind, rows)| (kind.as_str(), (*rows, 0usize, 0usize, 0usize, 0usize)))
         .collect();
+    // The run's own admission of stops missed only by their moment, as `fit` above counts it.
+    let admit_model = ModelSettings {
+        stop_moment_admit_ms: stop_admit_ms.unwrap_or(0),
+        ..ModelSettings::default()
+    };
     for (deal, verdict, _) in &report_items {
         let (_, covered, exit_ok, exit_judged, fit) = kinds.entry(deal.kind.as_str()).or_default();
         *covered += 1;
@@ -2051,7 +2058,7 @@ fn real_data_reproduction() {
             *exit_judged += 1;
             *exit_ok += usize::from(ok);
         }
-        *fit += usize::from(fit_for_search(verdict));
+        *fit += usize::from(fit_for_search(verdict) || fit_on_fact_stop(verdict, &admit_model));
     }
     for (kind, (rows, covered, exit_ok, exit_judged, fit)) in kinds {
         eprintln!(

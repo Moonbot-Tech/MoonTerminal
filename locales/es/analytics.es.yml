@@ -873,6 +873,7 @@ analytics.ticks.vary_unknown: "La cuota de reproducción aún no se conoce — n
 analytics.ticks.sugg_one_kind: "La búsqueda necesita estrategias de un solo tipo"
 analytics.ticks.sugg_nothing: "Nada que variar: ambos grupos están apagados o bloqueados"
 analytics.ticks.sugg_no_tape: "No hay operaciones con cinta en memoria"
+analytics.ticks.sugg_fact_stop_only: "Todas las operaciones aptas están en la muestra con el stop real del núcleo, y esta búsqueda cambia campos de entrada, stop, modificadores de delta o SellDelay: no hay con qué buscar"
 analytics.ticks.sugg_none: "La búsqueda no encontró nada"
 analytics.ticks.est_line: "«Buscar todo»: ≈ %{time} · ≈ %{points} variantes"
 analytics.ticks.est_nested: "«Buscar todo», entrada × salida: ≈ %{time} · ≈ %{points} variantes (≈ %{entry} puntos de entrada, toda la salida en cada uno)"

@@ -873,6 +873,7 @@ analytics.ticks.vary_unknown: "Chưa biết tỷ lệ tái hiện — không có
 analytics.ticks.sugg_one_kind: "Lần tìm cần các chiến lược cùng một dạng"
 analytics.ticks.sugg_nothing: "Không có gì để biến: cả hai nhóm đều tắt hoặc bị chặn"
 analytics.ticks.sugg_no_tape: "Không có giao dịch có tape trong bộ nhớ"
+analytics.ticks.sugg_fact_stop_only: "Mọi giao dịch hợp lệ đều được đưa vào với cắt lỗ thực của lõi, mà lần tối ưu này đổi trường vào lệnh, cắt lỗ, bộ điều chỉnh delta hoặc SellDelay — không có gì để tối ưu"
 analytics.ticks.sugg_none: "Lần tìm không thấy gì"
 analytics.ticks.est_line: "\"Tìm tất cả\": ≈ %{time} · ≈ %{points} phương án"
 analytics.ticks.est_nested: "\"Tìm tất cả\", vào lệnh × thoát lệnh: ≈ %{time} · ≈ %{points} phương án (≈ %{entry} điểm vào, cả thoát lệnh dưới mỗi điểm)"

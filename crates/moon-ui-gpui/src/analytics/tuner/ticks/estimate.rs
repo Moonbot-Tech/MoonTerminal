@@ -223,30 +223,43 @@ impl AnalyticsView {
     }
 
     /// Capture the launched workload so later UI edits cannot re-label its throughput.
-    pub(super) fn ticks_cost_key(&self, size: &SearchSize, starts: usize) -> Option<CostKey> {
+    ///
+    /// Args:
+    ///     n: The deals the run replays — the launch's own sample, or [`Self::ticks_run_rows`]
+    ///         before one.
+    pub(super) fn ticks_cost_key(
+        &self,
+        size: &SearchSize,
+        starts: usize,
+        n: usize,
+    ) -> Option<CostKey> {
         self.ticks.data.data()?;
-        let n = self.ticks.population().replayable;
         (n > 0).then(|| CostKey::new(n, self.ticks.train_pct, starts, size, model_cfg::current()))
     }
 
-    /// Price a run from the last process observation, or a conservative first-run default.
-    pub(super) fn ticks_search_time(&self, size: &SearchSize) -> Option<Duration> {
+    /// Price a run of `only` (every ticked field for `None`) from the last process observation,
+    /// or a conservative first-run default.
+    pub(super) fn ticks_search_time(
+        &self,
+        size: &SearchSize,
+        only: Option<&'static str>,
+    ) -> Option<Duration> {
         let starts = restarts_of(&self.ticks.iters);
-        let key = self.ticks_cost_key(size, starts)?;
+        let key = self.ticks_cost_key(size, starts, self.ticks_run_rows(only))?;
         let observed = *LAST_THROUGHPUT.lock().unwrap_or_else(|e| e.into_inner());
         Some(key.estimate(starts, observed))
     }
 
     /// Format the shared throughput prediction for the button using the existing rounding.
     pub(super) fn ticks_estimate_time_text(&self) -> Option<String> {
-        self.ticks_search_time(&self.ticks_search_size(None)?)
+        self.ticks_search_time(&self.ticks_search_size(None)?, None)
             .map(duration_text)
     }
 
     /// Keep the point-count breakdown on hover instead of a separate clipped estimate row.
     pub(super) fn ticks_estimate_tip(&self) -> Option<String> {
         let size = self.ticks_search_size(None)?;
-        let time = self.ticks_search_time(&size).map_or_else(
+        let time = self.ticks_search_time(&size, None).map_or_else(
             || t!("analytics.ticks.est_time_pending").to_string(),
             duration_text,
         );
@@ -279,7 +292,7 @@ impl AnalyticsView {
         let Some(size) = self.ticks_search_size(only) else {
             return false;
         };
-        let time = self.ticks_search_time(&size);
+        let time = self.ticks_search_time(&size, only);
         let body = match time {
             Some(time) if time > LONG_SEARCH => t!(
                 "analytics.ticks.long_body",

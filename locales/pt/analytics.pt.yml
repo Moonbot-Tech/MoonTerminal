@@ -873,6 +873,7 @@ analytics.ticks.vary_unknown: "A fatia reproduzida ainda não é conhecida — n
 analytics.ticks.sugg_one_kind: "A busca precisa de estratégias de um só tipo"
 analytics.ticks.sugg_nothing: "Nada a variar: os dois grupos estão desligados ou barrados"
 analytics.ticks.sugg_no_tape: "Nenhuma operação com tape na memória"
+analytics.ticks.sugg_fact_stop_only: "Todas as operações aptas estão na amostra com o stop real do núcleo, e esta busca muda campos de entrada, stop, modificadores de delta ou SellDelay — nada para buscar"
 analytics.ticks.sugg_none: "A busca não encontrou nada"
 analytics.ticks.est_line: "\"Buscar tudo\": ≈ %{time} · variantes: ≈ %{points}"
 analytics.ticks.est_nested: "\"Buscar tudo\", entrada × saída: ≈ %{time} · variantes: ≈ %{points} (pontos de entrada: ≈ %{entry}, a saída inteira sob cada um)"

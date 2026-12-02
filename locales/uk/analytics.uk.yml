@@ -873,6 +873,7 @@ analytics.ticks.vary_unknown: "Частка відтворення ще неві
 analytics.ticks.sugg_one_kind: "Підбору потрібні стратегії одного виду"
 analytics.ticks.sugg_nothing: "Нічого перебирати: обидві групи вимкнені або заблоковані"
 analytics.ticks.sugg_no_tape: "Немає угод зі стрічкою в пам'яті"
+analytics.ticks.sugg_fact_stop_only: "Усі придатні угоди взяті в підбір за фактичним стопом ядра, а цей підбір змінює поля входу, стопу, модифікаторів дельт або SellDelay — рахувати нема на чому"
 analytics.ticks.sugg_none: "Підбір нічого не знайшов"
 analytics.ticks.est_line: "\"Підібрати все\": ≈ %{time} · ≈ %{points} варіантів"
 analytics.ticks.est_nested: "\"Підібрати все\", вхід × вихід: ≈ %{time} · ≈ %{points} варіантів (≈ %{entry} точок входу, увесь вихід під кожною)"

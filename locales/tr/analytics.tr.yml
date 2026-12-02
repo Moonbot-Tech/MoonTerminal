@@ -873,6 +873,7 @@ analytics.ticks.vary_unknown: "Üretim payı henüz bilinmiyor — bantlı işle
 analytics.ticks.sugg_one_kind: "Arama tek tür strateji ister"
 analytics.ticks.sugg_nothing: "Değişecek bir şey yok: iki grup da kapalı ya da eşik altında"
 analytics.ticks.sugg_no_tape: "Bellekte bantlı işlem yok"
+analytics.ticks.sugg_fact_stop_only: "Uygun tüm işlemler örneğe çekirdeğin gerçek stopuyla alındı ve bu arama giriş, stop, delta değiştirici veya SellDelay alanlarını değiştiriyor — aranacak işlem yok"
 analytics.ticks.sugg_none: "Arama bir şey bulamadı"
 analytics.ticks.est_line: "\"Tümünü ara\": ≈ %{time} · ≈ %{points} varyant"
 analytics.ticks.est_nested: "\"Tümünü ara\", giriş × çıkış: ≈ %{time} · ≈ %{points} varyant (giriş noktası ≈ %{entry}, her birinin altında çıkışın tümü)"

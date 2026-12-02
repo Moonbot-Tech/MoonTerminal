@@ -74,6 +74,8 @@ pub const POINT_TIME_TOLERANCE_MS: i64 = 1_000;
 /// price past the level, the model on its own sample clock, and the ticker's phase is on no
 /// record: a dump through the level fires both at their next arrival, up to a whole gap apart.
 /// On the 192 live book-watching stops of 2026-09-23, a second judged 112 on time, the gap 141.
+/// A stop the trailing or the ladder's step fired may be timed wider still, by
+/// `ModelSettings::ticker_stop_time_ms`.
 pub const BOOK_STOP_TIME_TOLERANCE_MS: i64 = 2_300;
 
 /// Tolerance on a STOP's level: the modelled level against the one the core fixed carries

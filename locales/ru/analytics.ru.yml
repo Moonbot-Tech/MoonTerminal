@@ -873,6 +873,7 @@ analytics.ticks.vary_unknown: "Доля воспроизведения ещё н
 analytics.ticks.sugg_one_kind: "Подбор — только по стратегиям одного вида"
 analytics.ticks.sugg_nothing: "Нечего перебирать: обе группы выключены или заблокированы"
 analytics.ticks.sugg_no_tape: "Нет сделок с лентой в памяти"
+analytics.ticks.sugg_fact_stop_only: "Все годные сделки взяты в подбор по фактическому стопу ядра, а этот подбор меняет поля входа, стопа, модификаторов дельт или SellDelay — считать не на чем"
 analytics.ticks.sugg_none: "Подбор ничего не нашёл"
 analytics.ticks.est_line: "«Подобрать всё»: ≈ %{time} · ≈ %{points} вариантов"
 analytics.ticks.est_nested: "«Подобрать всё», вход × выход: ≈ %{time} · ≈ %{points} вариантов (точек входа ≈ %{entry}, на каждую — весь выход)"

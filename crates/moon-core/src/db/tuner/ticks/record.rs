@@ -304,7 +304,8 @@ pub fn unanchored(deal: &Deal) -> Deal {
 /// record did not keep — and what it answers for a variant of that trade is not an answer. The
 /// developer's call (2026-09-23): such trades stay in the table with their verdict, and out of
 /// the variants and the search. An exit left unjudged (`None`) is out too: it is a rule the
-/// model does not have, not a pass.
+/// model does not have, not a pass. The one way back in is the fact's own stop: a stop missed
+/// only by its moment, under `ModelSettings::stop_moment_admit_ms` ([`fit_on_fact_stop`]).
 ///
 /// Args:
 ///     verdict: The trade's verdict on its own parameters.
