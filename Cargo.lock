@@ -5058,7 +5058,7 @@ dependencies = [
 [[package]]
 name = "moonproto"
 version = "0.1.0"
-source = "git+https://github.com/Moonbot-Tech/MoonProtoBeta#878764d8b7c4546c40346f7adc415da485c7d2ae"
+source = "git+https://github.com/Moonbot-Tech/MoonProtoBeta#05d8fd9b85feb7b1ad45847e59b497061754cb9d"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
@@ -6238,7 +6238,7 @@ dependencies = [
 [[package]]
 name = "polling"
 version = "3.11.0"
-source = "git+https://github.com/Moonbot-Tech/MoonProtoBeta#878764d8b7c4546c40346f7adc415da485c7d2ae"
+source = "git+https://github.com/Moonbot-Tech/MoonProtoBeta#05d8fd9b85feb7b1ad45847e59b497061754cb9d"
 dependencies = [
  "cfg-if",
  "concurrent-queue",
