@@ -114,6 +114,7 @@ fn samples_and_single_pictures_keep_each_rows_own_exit_horizon() {
             hook_stated_take_pct: None,
             strike_detect: None,
             step_lag_ms: 0.0,
+            ticker_phase: None,
             round_trip_ms: None,
             leverage: None,
             stop_anchor: None,

@@ -5,6 +5,12 @@
 //! tape apart (`TicksData::fetchable`); the column needs the same eligibility counts and their
 //! exclusion breakdown for every strategy. Both go through [`Readiness::of_rows`], so the column can never
 //! say "can tune" where the card says "cannot".
+//!
+//! A row in the sample on the fact's own stop alone (`DealRow::on_fact_stop`, under
+//! `ModelSettings::stop_moment_admit_ms`) is not counted fit here: the model did miss its stop's
+//! moment, and a full search — which varies the stop — leaves it out. The count is the full
+//! search's sample, so it never says "can tune" for a run that would then refuse; a narrow run
+//! that leaves the stop standing replays more rows than it says.
 
 use moon_core::db::tuner::ticks::search::{self, MIN_SEARCH_DEALS};
 

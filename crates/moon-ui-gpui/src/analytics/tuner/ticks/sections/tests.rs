@@ -32,6 +32,7 @@ fn grid_custom_ema_slots_require_compatible_formulas() {
         hook_stated_take_pct: None,
         strike_detect: None,
         step_lag_ms: 0.0,
+        ticker_phase: None,
         round_trip_ms: None,
         leverage: None,
         stop_anchor: None,

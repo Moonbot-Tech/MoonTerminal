@@ -413,6 +413,7 @@ fn read_on(conn: &Connection, q: &Query, src: &str) -> ReadResult<DealsRead> {
             hook_stated_take_pct: None,
             strike_detect: None,
             step_lag_ms: 0.0,
+            ticker_phase: None,
             round_trip_ms: None,
             // Filled by `overlay_leverage` off the raw report row's `lev`.
             leverage: None,

@@ -128,3 +128,22 @@ fn fast_price_is_not_persisted() {
         FastPrice::CoreRule
     );
 }
+
+/// The phases a missed stop is replayed under stay between the walk's own alone and the cap,
+/// whatever a saved file or a typed box holds.
+#[test]
+fn ticker_phases_are_clamped_to_the_walks_own_and_the_cap() {
+    let with = |n| {
+        ModelSettings {
+            ticker_phases: n,
+            ..ModelSettings::default()
+        }
+        .sanitized()
+        .ticker_phases
+    };
+    assert_eq!(with(0), 1);
+    assert_eq!(with(-5), 1);
+    assert_eq!(with(4), 4);
+    assert_eq!(with(1_000), MAX_TICKER_PHASES);
+    assert_eq!(ModelSettings::default().ticker_phases, 1);
+}

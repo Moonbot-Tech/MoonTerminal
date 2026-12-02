@@ -4,7 +4,10 @@
 //!
 //! Every score here is a replay — `variant_tally` over the fit rows whose tape is in memory
 //! (`TicksData::replayable`) — so the columns describe the SAME subset the "Fact · fit" column
-//! describes, never the whole scope. The captions say "by N" for that reason.
+//! describes, never the whole scope. The captions say "by N" for that reason. One exception: a
+//! row in the sample on the fact's own stop alone (`DealRow::on_fact_stop`, under
+//! `ModelSettings::stop_moment_admit_ms`) sits out a run that moves that stop
+//! (`params::moves_fact_stop`), so such a run's subset is the fit rows less those.
 //!
 //! A variant's values are laid over each deal's OWN strategy as it stands now
 //! (`TicksData::own`), not over what the selected strategies agree on: a field they disagree on
@@ -134,12 +137,63 @@ impl AnalyticsView {
     /// The replayable rows as the search and the columns take them, their tapes still packed:
     /// the caller hands them to [`prepare_sample`] off the UI thread, which unpacks them and
     /// limits each tape to that deal's own held trail.
-    pub(super) fn prepared_deals(&self) -> Vec<PendingDeal> {
+    ///
+    /// A row in the sample on the fact's own stop alone (`DealRow::on_fact_stop`) joins only a
+    /// run that leaves that stop standing: one whose changed fields — `changed`, the variant's or
+    /// the search's — include no field the fact's stop depends on (`params::moves_fact_stop`).
+    /// Under any other run its variant would fire the model's stop, which the row proves mistimed.
+    pub(super) fn prepared_deals<'k>(
+        &self,
+        changed: impl IntoIterator<Item = &'k str>,
+    ) -> Vec<PendingDeal> {
+        let keeps_fact_stop = keeps_fact_stop(changed);
         self.ticks
             .data
             .data()
-            .map(|d| d.replayable().filter_map(|row| d.prepared(row)).collect())
+            .map(|d| {
+                d.replayable()
+                    .filter(|row| keeps_fact_stop || !row.on_fact_stop())
+                    .filter_map(|row| d.prepared(row))
+                    .collect()
+            })
             .unwrap_or_default()
+    }
+
+    /// The fields a search over `scope` changes: the ones it searches — every field of a searched
+    /// group the scope does not hold — and the ones В1 holds for every deal (`SearchParams::held`).
+    pub(super) fn ticks_search_changed(&self, scope: &super::estimate::Scope) -> Vec<String> {
+        params::TICK_PARAMS
+            .iter()
+            .filter(|f| match f.group {
+                ParamGroup::Entry => scope.vary_entry,
+                ParamGroup::Exit => scope.vary_exit,
+            })
+            .map(|f| f.key.to_string())
+            .filter(|key| !scope.locked.contains(key))
+            .chain(self.ticks.variant_changes().into_iter().map(|(key, _)| key))
+            .collect()
+    }
+
+    /// How many rows a search of `only` replays — [`Self::prepared_deals`]'s own rule, counted
+    /// without unpacking a tape: what its time estimate is priced on.
+    ///
+    /// Read on every render of the card: with the setting off no row stands on the fact's stop
+    /// and this is the cached count; only an admitting setting walks the rows — once, under one
+    /// read of the settings.
+    pub(super) fn ticks_run_rows(&self, only: Option<&'static str>) -> usize {
+        let model = super::model_cfg::current();
+        if model.stop_moment_admit_ms <= 0 {
+            return self.ticks.population().replayable;
+        }
+        let Ok(scope) = self.ticks_search_scope(only) else {
+            return 0;
+        };
+        let keeps = keeps_fact_stop(self.ticks_search_changed(&scope).iter().map(String::as_str));
+        self.ticks.data.data().map_or(0, |d| {
+            d.replayable()
+                .filter(|row| keeps || !row.on_fact_stop_with(&model))
+                .count()
+        })
     }
 
     /// Arm a debounced rescore of the variant column — every edit of a cell, every row that
@@ -189,12 +243,12 @@ impl AnalyticsView {
     /// Score the touched variant over the replayable rows the strategies as they stand close
     /// (`search::comparable`), and the fact over the same rows: one deal set for both columns.
     fn run_ticks_variants(&mut self, req: u64, cx: &mut Context<Self>) {
-        let pending = self.prepared_deals();
+        let values = self.ticks.variant_changes();
+        let pending = self.prepared_deals(values.iter().map(|(key, _)| key.as_str()));
         let Some(data) = self.ticks.data.data() else {
             return;
         };
         let kind = data.single_kind().unwrap_or_default().to_string();
-        let values = self.ticks.variant_changes();
         let defaults = self.filter_defaults(cx);
         let model = super::model_cfg::current();
         let mut sorted_defaults: Vec<(String, f64)> =
@@ -572,7 +626,6 @@ impl AnalyticsView {
         if !self.ticks.search_available() {
             return;
         }
-        let pending = self.prepared_deals();
         let Some(data) = self.ticks.data.data() else {
             return;
         };
@@ -585,17 +638,26 @@ impl AnalyticsView {
         // strategies whatever В1 holds for them — the search sets their values aside
         // (`SearchParams::held`, LinKvo 2026-09-25).
         let held: HashMap<String, String> = self.ticks.variant_changes().into_iter().collect();
-        let super::estimate::Scope {
-            vary_entry,
-            vary_exit,
-            locked,
-        } = match self.ticks_search_scope(only) {
+        let scope = match self.ticks_search_scope(only) {
             Ok(scope) => scope,
             Err(Some(key)) => return self.ticks_search_refused(key, cx),
             Err(None) => return,
         };
+        let changed = self.ticks_search_changed(&scope);
+        let super::estimate::Scope {
+            vary_entry,
+            vary_exit,
+            locked,
+        } = scope;
+        let pending = self.prepared_deals(changed.iter().map(String::as_str));
         if pending.is_empty() {
-            return self.ticks_search_refused("analytics.ticks.sugg_no_tape", cx);
+            // Every replayable row stood on the fact's own stop, which this run moves.
+            let key = if self.ticks.population().replayable > 0 {
+                "analytics.ticks.sugg_fact_stop_only"
+            } else {
+                "analytics.ticks.sugg_no_tape"
+            };
+            return self.ticks_search_refused(key, cx);
         }
         if let Err(miss) = sample_floor(pending.len()) {
             self.ticks.sugg_note = Some(miss_note(miss, 0));
@@ -638,10 +700,10 @@ impl AnalyticsView {
         let started = std::time::Instant::now();
         let estimate = self
             .ticks_search_size(only)
-            .and_then(|size| self.ticks_search_time(&size));
+            .and_then(|size| self.ticks_search_time(&size, only));
         let cost_key = self
             .ticks_search_size(only)
-            .and_then(|size| self.ticks_cost_key(&size, restarts));
+            .and_then(|size| self.ticks_cost_key(&size, restarts, pending.len()));
         self.ticks.start_search(
             handle.clone(),
             restarts,
@@ -938,11 +1000,13 @@ impl AnalyticsView {
         let Some(data) = self.ticks.data.data().filter(|_| moves_entry) else {
             return Vec::new();
         };
+        let keeps = keeps_fact_stop(changes.iter().map(|(key, _)| key.as_str()));
         let deals: Vec<(
             &moon_core::db::tuner::ticks::Deal,
             Arc<HashMap<String, String>>,
         )> = data
             .replayable()
+            .filter(|r| keeps || !r.on_fact_stop())
             .map(|r| {
                 let own = data
                     .own
@@ -1052,4 +1116,10 @@ pub(super) fn miss_note(miss: SearchMiss, floor: i64) -> String {
         SearchMiss::Risk => t!("analytics.ticks.sugg_risk").to_string(),
         SearchMiss::Nothing => t!("analytics.ticks.sugg_none").to_string(),
     }
+}
+
+/// Whether a run changing `changed` leaves the fact's own stop standing, so the rows in the sample
+/// on that stop alone (`DealRow::on_fact_stop`) may join it (`params::moves_fact_stop`).
+fn keeps_fact_stop<'k>(changed: impl IntoIterator<Item = &'k str>) -> bool {
+    !changed.into_iter().any(params::moves_fact_stop)
 }

@@ -55,7 +55,9 @@ pub use exit::{ExitModel, ExitParams};
 pub use hook::{HookDetect, KIND_MOONHOOK, hook_take_pct, parse_hook_detect};
 pub use mshot::{CorridorStep, EntryMethod, MshotEntry, MshotParams, UsePrice};
 pub use params::{ParamGroup, ParamKind, TICK_PARAMS, TickParam};
-pub use record::{OwnLines, StopAnchor, entry_placement, fit_for_search, prepare_deal};
+pub use record::{
+    OwnLines, StopAnchor, entry_placement, fit_for_search, fit_on_fact_stop, prepare_deal,
+};
 pub use scope::{is_service_row, is_tunable};
 pub use search::{
     Candidate, PreparedDeal, SearchMiss, SearchParams, SearchResult, SearchStats, Suggested,
@@ -314,6 +316,12 @@ pub struct Deal {
     /// one that moved the order, milliseconds — its replace round trip, calibrated by the caller
     /// off the core's own archived lines ([`calibrate`]); 0 runs the steps on the plain schedule.
     pub step_lag_ms: f64,
+    /// The ticker phase the verdict reproduced the deal's stop under (`Verdict::ticker_phase`,
+    /// `ModelSettings::ticker_phases`): the core's ticker arrives at moments congruent to it modulo
+    /// the period, Unix milliseconds. An absolute phase, so a variant whose fill moves still reads
+    /// the core's arrivals (`exit::stops::ticker::phase_shift`). `None` runs every walk on its own
+    /// grid, one period past its fill.
+    pub ticker_phase: Option<i64>,
     /// The deal's CORE's replace round trip, milliseconds — how long a re-placed entry order
     /// takes to reach the exchange, calibrated by the caller off the core's own archived Entry
     /// lines ([`calibrate::replace_round_trip_samples`]). The entry model replays the core's
@@ -409,6 +417,20 @@ impl Deal {
     pub fn deltas_at(&self, t_ms: i64) -> Deltas {
         let mut out = match &self.delta_track {
             Some(track) => track.apply(t_ms, &self.deltas),
+            None => self.deltas,
+        };
+        if let Some(dmark) = self.quotes.as_ref().and_then(|q| q.dmark_at(t_ms)) {
+            out.dmark = dmark;
+        }
+        out
+    }
+
+    /// [`Self::deltas_at`] with d1m and d5m raised by what the core had already seen inside their
+    /// step ([`deltas::DeltaTrack::apply_seen`]) — the deltas the stop is fixed with when the
+    /// sell is placed. Without a track, the snapshot as [`Self::deltas_at`] reads it.
+    pub fn seen_deltas_at(&self, t_ms: i64) -> Deltas {
+        let mut out = match &self.delta_track {
+            Some(track) => track.apply_seen(t_ms, &self.deltas),
             None => self.deltas,
         };
         if let Some(dmark) = self.quotes.as_ref().and_then(|q| q.dmark_at(t_ms)) {

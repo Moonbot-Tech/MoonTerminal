@@ -65,7 +65,8 @@ pub(super) struct ModelField {
     pub(super) label: &'static str,
     pub(super) tip: &'static str,
     pub(super) section: Section,
-    /// Whole milliseconds (`true`) or a per-cent tolerance.
+    /// A whole number — milliseconds, or the ticker phases' count (`true`) — or a per-cent
+    /// tolerance.
     pub(super) whole: bool,
     pub(super) get: fn(&ModelSettings) -> f64,
     pub(super) set: fn(&mut ModelSettings, f64),
@@ -129,6 +130,15 @@ pub(super) const MODEL_FIELDS: &[ModelField] = &[
         set: |m, v| m.series_tick_ms = v as i64,
     },
     ModelField {
+        id: "ticker-phases",
+        label: "analytics.ticks.model_ticker_phases",
+        tip: "analytics.ticks.model_ticker_phases_tip",
+        section: Section::Stop,
+        whole: true,
+        get: |m| m.ticker_phases as f64,
+        set: |m, v| m.ticker_phases = v as i64,
+    },
+    ModelField {
         id: "step-floor",
         label: "analytics.ticks.model_step_floor",
         tip: "analytics.ticks.model_step_floor_tip",
@@ -163,6 +173,24 @@ pub(super) const MODEL_FIELDS: &[ModelField] = &[
         whole: true,
         get: |m| m.book_stop_time_ms as f64,
         set: |m, v| m.book_stop_time_ms = v as i64,
+    },
+    ModelField {
+        id: "ticker-stop-time",
+        label: "analytics.ticks.model_ticker_stop_time",
+        tip: "analytics.ticks.model_ticker_stop_time_tip",
+        section: Section::Verdict,
+        whole: true,
+        get: |m| m.ticker_stop_time_ms as f64,
+        set: |m, v| m.ticker_stop_time_ms = v as i64,
+    },
+    ModelField {
+        id: "stop-moment-admit",
+        label: "analytics.ticks.model_stop_moment_admit",
+        tip: "analytics.ticks.model_stop_moment_admit_tip",
+        section: Section::Verdict,
+        whole: true,
+        get: |m| m.stop_moment_admit_ms as f64,
+        set: |m, v| m.stop_moment_admit_ms = v as i64,
     },
     ModelField {
         id: "price",

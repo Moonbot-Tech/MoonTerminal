@@ -60,6 +60,11 @@ pub struct ModelSettings {
     /// Not persisted; the code default is the model's answer.
     #[serde(skip)]
     pub fast_price: FastPrice,
+    /// Verdict: how many phases of the ticker a stop the model missed is replayed under — the
+    /// core's ticker phase is on no record. The phase that reproduces the fact is the deal's
+    /// (`Deal::ticker_phase`), and its variants replay under it. 1 replays the walk's own phase
+    /// alone: off by default.
+    pub ticker_phases: i64,
     /// How a MoonShot variant's entry is replayed.
     pub entry_method: EntryMethod,
     /// How long a replacement — of the sell, and of the entry order on a core with no measured
@@ -86,6 +91,16 @@ pub struct ModelSettings {
     pub point_time_ms: i64,
     /// Verdict: how far apart in time a modelled and a factual book-watching stop may fire.
     pub book_stop_time_ms: i64,
+    /// Verdict: how far apart in time a modelled stop fired by a ticker-clocked rule — the
+    /// trailing, or a stop that fired on the ladder's step — and the fact's may fire. Those rules
+    /// read the core's REST ticker, whose phase is on no record, so a miss of one arrival moves
+    /// the fire by a period or more. 0 keeps the stop's own tolerance (`point_time_ms` for a fast
+    /// stop): off by default.
+    pub ticker_stop_time_ms: i64,
+    /// Search: a trade whose exit missed only the moment of its stop, by no more than this, goes
+    /// to the variants and the search on the fact's own stop — into a run that leaves that stop
+    /// standing (`record::fit_on_fact_stop`). 0 admits none: off by default.
+    pub stop_moment_admit_ms: i64,
     /// Verdict: how far a modelled price may sit from the fact's.
     pub price_pct: f64,
     /// Verdict: how far a modelled stop level may sit from the one the core fixed.
@@ -100,6 +115,7 @@ impl Default for ModelSettings {
         Self {
             stop_fill: StopFill::default(),
             fast_price: FastPrice::default(),
+            ticker_phases: 1,
             entry_method: EntryMethod::default(),
             latency_ms: DEFAULT_LATENCY_MS,
             replace_window_ms: FAST_ALGO_WINDOW_MS,
@@ -111,6 +127,8 @@ impl Default for ModelSettings {
             pump_peak_lookback_ms: PUMP_PEAK_LOOKBACK_MS,
             point_time_ms: POINT_TIME_TOLERANCE_MS,
             book_stop_time_ms: BOOK_STOP_TIME_TOLERANCE_MS,
+            ticker_stop_time_ms: 0,
+            stop_moment_admit_ms: 0,
             price_pct: super::PRICE_TOLERANCE * 100.0,
             stop_price_pct: STOP_PRICE_TOLERANCE * 100.0,
             fill_improvement_pct: FILL_IMPROVEMENT_TOLERANCE * 100.0,
@@ -123,6 +141,9 @@ impl Default for ModelSettings {
 /// workspace builds without overflow checks); nothing the model reads is ever longer than the
 /// tape around one trade.
 pub const MAX_SETTING_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The most ticker phases a missed stop is replayed under: each is a whole walk of the trade.
+pub const MAX_TICKER_PHASES: i64 = 16;
 
 /// The widest tolerance any setting may hold, per cent.
 pub const MAX_SETTING_PCT: f64 = 100.0;
@@ -160,6 +181,7 @@ impl ModelSettings {
                 _ => FastPrice::LastOfTick,
             },
             stop_fill: self.stop_fill,
+            ticker_phases: self.ticker_phases.clamp(1, MAX_TICKER_PHASES),
             entry_method: self.entry_method,
             latency_ms: num(self.latency_ms, d.latency_ms, MAX_SETTING_MS as f64),
             replace_window_ms: ms(self.replace_window_ms, 0),
@@ -171,6 +193,8 @@ impl ModelSettings {
             pump_peak_lookback_ms: ms(self.pump_peak_lookback_ms, 0),
             point_time_ms: ms(self.point_time_ms, 0),
             book_stop_time_ms: ms(self.book_stop_time_ms, 0),
+            ticker_stop_time_ms: ms(self.ticker_stop_time_ms, 0),
+            stop_moment_admit_ms: ms(self.stop_moment_admit_ms, 0),
             price_pct: pct(self.price_pct, d.price_pct),
             stop_price_pct: pct(self.stop_price_pct, d.stop_price_pct),
             fill_improvement_pct: pct(self.fill_improvement_pct, d.fill_improvement_pct),

@@ -101,6 +101,7 @@ fn station_tail_is_the_rows_exit_horizon_and_clears_the_footer() {
         hook_stated_take_pct: None,
         strike_detect: None,
         step_lag_ms: 0.0,
+        ticker_phase: None,
         round_trip_ms: None,
         leverage: None,
         stop_anchor: None,
@@ -129,6 +130,7 @@ fn station_tail_is_the_rows_exit_horizon_and_clears_the_footer() {
             fill_clock_ms: None,
             rules: RuleFlags::default(),
             stop: StopFacts::default(),
+            ticker_phase: None,
         }),
         address: Some(Arc::new(RowAddress {
             core_uid: 1,

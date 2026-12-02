@@ -1,7 +1,8 @@
 //! Live deltas — the report's deltas re-evaluated along a trade's window the way the core
 //! evaluates them, where the report keeps ONE snapshot per trade. One place computes them for
-//! every consumer: MoonShot's `MShotAdd*` corridor and every kind's `Add*` sell and stop read the
-//! same values through [`Deal::deltas_at`].
+//! every consumer: MoonShot's `MShotAdd*` corridor and every kind's `Add*` sell read the same
+//! values through [`Deal::deltas_at`]; the stop reads them through [`Deal::seen_deltas_at`], with
+//! d1m and d5m raised by what the core had seen inside their step ([`seen`]).
 //!
 //! What the core computes (`docs-internal/STRATEGY_FORMULAS/deltas.md`: the FAQ, `data/faqru.tsv`
 //! :1052, :1068, :1073, and moonproto's parity port of the core, `state/history_store/derived.rs`
@@ -61,6 +62,7 @@ mod btc;
 mod coin;
 pub mod field;
 pub mod quality;
+pub mod seen;
 mod series;
 
 pub use field::{DeltaField, NotComputed};
@@ -160,6 +162,10 @@ pub struct DeltaTrack {
     /// Per field: whether the track answers for it. One that does not keeps the snapshot.
     live: [bool; DeltaField::COUNT],
     stamp: StampCheck,
+    /// How far the core had raised d1m and d5m above their step by each moment after the fill,
+    /// for the stop it fixes when it places the sell ([`seen::SeenRise`]); `None` where they
+    /// never rose there.
+    seen: Option<seen::SeenRise>,
 }
 
 impl fmt::Debug for DeltaTrack {
@@ -267,6 +273,7 @@ impl DeltaTrack {
             stamp_point,
             live: [false; DeltaField::COUNT],
             stamp: StampCheck::default(),
+            seen: None,
         };
         match inputs.anchor {
             None => {
@@ -362,6 +369,35 @@ impl DeltaTrack {
         let point = self.point(t_ms)?;
         let value = point[field.index()];
         (self.live[field.index()] && value.is_finite()).then_some(value)
+    }
+
+    /// The track with the rise of its short deltas after a fill read off the tape
+    /// ([`seen::SeenRise`]).
+    ///
+    /// Args:
+    ///     ticks: The tape, ascending.
+    ///     fill_ms: The fill the sell is placed after.
+    pub fn with_seen_rise(mut self, ticks: &[Tick], fill_ms: i64) -> Self {
+        self.seen = seen::SeenRise::build(ticks, fill_ms);
+        self
+    }
+
+    /// The deltas at a moment as the core held them right then — [`Self::apply`] with d1m and d5m
+    /// raised by what printed since their step's boundary ([`seen::SeenRise`]). Only a field the
+    /// track answers for AT that moment is raised: the rise is measured against the step's own
+    /// value, and a moment outside the covered stretches reads the snapshot instead.
+    pub fn apply_seen(&self, t_ms: i64, snapshot: &Deltas) -> Deltas {
+        let mut out = self.apply(t_ms, snapshot);
+        if let Some(seen) = &self.seen {
+            let (d1m, d5m) = seen.at(t_ms);
+            for (field, rise) in [(DeltaField::D1m, d1m), (DeltaField::D5m, d5m)] {
+                if rise > 0.0 && self.value(t_ms, field).is_some() {
+                    let value = field.of(&out) + rise;
+                    field.set(&mut out, value);
+                }
+            }
+        }
+        out
     }
 
     /// Whether the track answers for a field at all.
@@ -556,6 +592,7 @@ pub fn track_for(
         eval,
         anchor: Some((at, &deal.deltas)),
     })
+    .map(|track| track.with_seen_rise(ticks, deal.buy_ms))
     .map(Arc::new);
     History { track, bars }
 }

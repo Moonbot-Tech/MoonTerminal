@@ -80,6 +80,7 @@ fn deal(uid: i64, strategy_id: i64, core_uid: u64) -> Deal {
         hook_stated_take_pct: None,
         strike_detect: None,
         step_lag_ms: 0.0,
+        ticker_phase: None,
         round_trip_ms: None,
         leverage: None,
         stop_anchor: None,
@@ -721,6 +722,7 @@ fn fit_verdict() -> moon_core::db::tuner::ticks::Verdict {
         fill_clock_ms: None,
         rules: verify::RuleFlags::default(),
         stop: verify::StopFacts::default(),
+        ticker_phase: None,
     }
 }
 

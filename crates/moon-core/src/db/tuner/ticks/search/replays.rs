@@ -65,8 +65,14 @@ struct Shard {
 
 impl Shard {
     /// Let go of the shard's least recently used replays until `budget` holds at most `bytes`
-    /// or the shard is empty, giving each one's bytes back.
-    fn evict_to(&mut self, budget: &Budget, bytes: usize) {
+    /// or nothing but the replay used at `keep` is left, giving each one's bytes back.
+    ///
+    /// `keep` is the replay just stored: the caller only stores one when everything outside the
+    /// shard plus it fits the budget, so sparing it never passes the budget — and evicting it
+    /// would throw away the point the search asked for a moment ago. Which shard a point lands
+    /// in is a hash of its parameters, so without the spare a light shard lost its newest point
+    /// whenever the others held most of the budget.
+    fn evict_to(&mut self, budget: &Budget, bytes: usize, keep: u64) {
         #[cfg(test)]
         {
             self.eviction_passes += 1;
@@ -80,6 +86,9 @@ impl Shard {
         for (used, hash) in stamps {
             if budget.held.load(Ordering::Relaxed) <= bytes {
                 break;
+            }
+            if used == keep {
+                continue;
             }
             let Some(kept) = self.saved.get_mut(&hash) else {
                 continue;
@@ -210,7 +219,11 @@ impl ReplayCache {
         let held = self.budget.held.fetch_add(entry_bytes, Ordering::Relaxed) + entry_bytes;
         if held > self.budget.bytes {
             // An eighth at a time, so a full budget does not sort a shard on every miss.
-            shard.evict_to(self.budget, self.budget.bytes - self.budget.bytes / 8);
+            shard.evict_to(
+                self.budget,
+                self.budget.bytes - self.budget.bytes / 8,
+                clock,
+            );
         }
         replayed
     }

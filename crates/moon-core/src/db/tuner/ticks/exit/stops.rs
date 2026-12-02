@@ -31,7 +31,7 @@ use self::ladder::Ladder;
 use self::liq::LiqGuard;
 use self::ticker::Ticker;
 use self::trailing::Trailing;
-use super::delta_mods::modifier_sum;
+use super::delta_mods::stop_modifier_sum;
 use super::{ExitParams, Side, level_off_buy};
 use crate::db::tuner::ticks::settings::FastPrice;
 use crate::db::tuner::ticks::verify::{StopGroup, stop_group};
@@ -188,7 +188,7 @@ pub enum StopTrigger {
 
 /// The stop distance of a trade, per cent: `StopLoss` adjusted by `StopLossModifier · Σ`.
 ///
-/// The sum is never negative (the core takes its magnitude, [`modifier_sum`]), so a positive
+/// The sum is never negative (the core takes its magnitude, [`super::delta_mods::modifier_sum`]), so a positive
 /// coefficient deepens the stop; but live strategies carry `StopLossModifier` down to −0.3, and
 /// that pulls the stop TOWARD the entry.
 ///
@@ -197,15 +197,20 @@ pub enum StopTrigger {
 /// the next allowed check (matches the core's rule). Whether a stop is armed at all is
 /// `ExitParams::use_stop_loss`, never this distance: 0 is a stop at the buy.
 ///
+/// The sum is read when the core fixes the stop — when it places the sell, `SellDelay` after the
+/// sell's start — with the deltas the core held right then ([`stop_modifier_sum`]).
+///
 /// Args:
 ///     params: The sell parameters.
 ///     deal: The trade, for its deltas.
-///     at_ms: When the sell was placed — the fill; see [`modifier_sum`].
-pub fn stop_pct(params: &ExitParams, deal: &Deal, at_ms: i64) -> f64 {
+///     sell_start_ms: The sell's start — the fill, or the fact's booked take less `SellDelay`
+///         (`verify::fact_sell_start`); the placement is `SellDelay` past it.
+pub fn stop_pct(params: &ExitParams, deal: &Deal, sell_start_ms: i64) -> f64 {
     if params.stop_loss_modifier == 0.0 {
         return params.stop_loss_pct;
     }
-    params.stop_loss_pct - modifier_sum(params, deal, at_ms) * params.stop_loss_modifier
+    params.stop_loss_pct
+        - stop_modifier_sum(params, deal, sell_start_ms) * params.stop_loss_modifier
 }
 
 /// A stop level `pct` per cent off `buy` as the liquidation guard leaves it: where
@@ -797,7 +802,9 @@ impl Stops {
         };
         // One ticker for the stop, the ladder and the trailing: the recorded list where it was
         // recorded, the prints elsewhere.
-        let ticker = Ticker::new(deal.quotes.clone(), params.model.ticker_period_ms);
+        let ticker = Ticker::new(deal.quotes.clone(), params.model.ticker_period_ms).with_phase(
+            ticker::phase_shift(deal.ticker_phase, fill.t_ms, params.model.ticker_period_ms),
+        );
         let trailing = Trailing::new(
             side.long,
             fill.price,
@@ -1001,6 +1008,11 @@ impl Stops {
             Trigger::Fast(fast) => Some(fast.level),
             Trigger::Book(book) => Some(book.level),
         }
+    }
+
+    /// The ticker arrival the ladder took its last step at; `None` without a step.
+    pub(super) fn ladder_step_ms(&self) -> Option<i64> {
+        self.ladder.as_ref().and_then(Ladder::last_step_ms)
     }
 
     /// Which rule fired the stop the walk closed on; `None` when no stop fired.

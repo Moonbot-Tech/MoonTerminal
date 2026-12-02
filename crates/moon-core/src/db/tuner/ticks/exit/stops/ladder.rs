@@ -64,6 +64,8 @@ pub(super) struct Ladder {
     /// The ticker's clock and book, shared with the book stop.
     ticker: Ticker,
     fill_ms: i64,
+    /// The arrival the last step was taken at; `None` before any.
+    last_step_ms: Option<i64>,
 }
 
 impl Ladder {
@@ -118,6 +120,7 @@ impl Ladder {
             next_sample: ticker.first(anchor - back * period_ms),
             ticker,
             fill_ms,
+            last_step_ms: None,
         })
     }
 
@@ -146,6 +149,7 @@ impl Ladder {
                 if at >= rung.from_ms && past {
                     rung.taken = true;
                     moved = Some(rung.level);
+                    self.last_step_ms = Some(at);
                 }
             }
         }
@@ -156,6 +160,11 @@ impl Ladder {
     /// `StopLoss3` set the panic sell's floor, whichever rung's level is in force.
     pub(super) fn third_taken(&self) -> bool {
         self.rungs.iter().any(|r| r.third && r.taken)
+    }
+
+    /// The ticker arrival the last step was taken at; `None` before any.
+    pub(super) fn last_step_ms(&self) -> Option<i64> {
+        self.last_step_ms
     }
 
     /// Whether any step has been taken.

@@ -406,3 +406,26 @@ fn exit_params_reads_custom_ema_and_delay() {
     assert!(keys.iter().any(|key| key == "SellByCustomEMA"));
     assert!(keys.iter().any(|key| key == "SellEMADelay"));
 }
+
+/// A field the fact's stop depends on — the entry, the stop, its modifier sum, `SellDelay` —
+/// takes a variant off the fact's stop; the take and the line do not, and an unknown key is not
+/// trusted to leave it alone.
+#[test]
+fn only_stop_entry_and_modifier_fields_move_the_fact_stop() {
+    for key in [
+        "StopLoss",
+        "StopLossDelay",
+        "SecondStopLoss",
+        "StopLossModifier",
+        "Add1minDelta",
+        "MaxModifier",
+        "MShotPrice",
+        "SellDelay",
+        "NoSuchField",
+    ] {
+        assert!(moves_fact_stop(key), "{key}");
+    }
+    for key in ["SellPrice", "PriceDownTimer", "PriceDownPercent"] {
+        assert!(!moves_fact_stop(key), "{key}");
+    }
+}

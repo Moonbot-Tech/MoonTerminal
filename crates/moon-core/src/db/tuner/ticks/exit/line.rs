@@ -65,6 +65,10 @@ pub struct LineWalk {
     pub stop_trigger: Option<StopTrigger>,
     /// The trigger's fire moment, before the panic sell's optional order latency.
     pub stop_fired_ms: Option<i64>,
+    /// The ticker arrival the stop ladder took its last step at, by the walk's end; `None`
+    /// without a step. A stop fired within a ticker period of it fired on the step — a moment
+    /// on the ticker's clock, whose phase is on no record.
+    pub stop_step_ms: Option<i64>,
     /// Formula trigger moment, separate from its market fill; absent if the take filled first.
     pub custom_ema_fired_ms: Option<i64>,
     /// The first formula check lacked the required warm-up tape.
@@ -331,6 +335,7 @@ impl Line {
             stop_level: None,
             stop_trigger: None,
             stop_fired_ms: None,
+            stop_step_ms: None,
             past_floor: false,
             custom_ema_fired_ms: None,
             custom_ema_short: false,
@@ -771,6 +776,7 @@ fn finish(line: Line, exit: Exit, stops: &Stops) -> LineWalk {
         .fired_trigger()
         .filter(|_| exit.kind == ExitKind::Stop);
     walked.stop_fired_ms = (exit.kind == ExitKind::Stop).then_some(exit.t_ms);
+    walked.stop_step_ms = stops.ladder_step_ms();
     walked.custom_ema_fired_ms = (exit.kind == ExitKind::CustomEma).then_some(exit.t_ms);
     walked
 }
