@@ -988,6 +988,8 @@ analytics.ticks.model_book_stop_time: "Dung sai thời gian cắt lỗ sổ lệ
 analytics.ticks.model_book_stop_time_tip: "Cắt lỗ không có FastStopLoss có thể kích sớm hoặc muộn hơn thực tế bao nhiêu"
 analytics.ticks.model_ticker_stop_time: "Dung sai cắt lỗ theo bậc và trailing, ms"
 analytics.ticks.model_ticker_stop_time_tip: "Cắt lỗ kích bởi trailing hoặc ngay tại bậc thang có thể lệch thực tế bao nhiêu. Các quy tắc này đọc ticker của lõi, pha của nó không rõ. 0 là tắt"
+analytics.ticks.model_stop_moment_admit: "Cắt lỗ chỉ lệch thời điểm được đưa vào tối ưu, đến ms"
+analytics.ticks.model_stop_moment_admit_tip: "Giao dịch mà mô hình cắt lỗ cùng mức với lõi nhưng ở thời điểm khác được đưa vào tối ưu với cắt lỗ thực của lõi, nếu lần chạy không đổi trường vào lệnh, cắt lỗ, bộ điều chỉnh delta hay SellDelay. 0 là tắt"
 analytics.ticks.model_price: "Dung sai giá, %"
 analytics.ticks.model_price_tip: "Giá mô hình được cách thực tế bao xa (và mức dưới của dung sai vào lệnh)"
 analytics.ticks.model_stop_price: "Dung sai mức cắt lỗ, %"

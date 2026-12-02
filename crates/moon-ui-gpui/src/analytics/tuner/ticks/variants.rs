@@ -134,11 +134,25 @@ impl AnalyticsView {
     /// The replayable rows as the search and the columns take them, their tapes still packed:
     /// the caller hands them to [`prepare_sample`] off the UI thread, which unpacks them and
     /// limits each tape to that deal's own held trail.
-    pub(super) fn prepared_deals(&self) -> Vec<PendingDeal> {
+    ///
+    /// A row in the sample on the fact's own stop alone (`DealRow::on_fact_stop`) joins only a
+    /// run that leaves that stop standing: one whose changed fields — `changed`, the variant's or
+    /// the search's — include no field the fact's stop depends on (`params::moves_fact_stop`).
+    /// Under any other run its variant would fire the model's stop, which the row proves mistimed.
+    pub(super) fn prepared_deals<'k>(
+        &self,
+        changed: impl IntoIterator<Item = &'k str>,
+    ) -> Vec<PendingDeal> {
+        let keeps_fact_stop = !changed.into_iter().any(params::moves_fact_stop);
         self.ticks
             .data
             .data()
-            .map(|d| d.replayable().filter_map(|row| d.prepared(row)).collect())
+            .map(|d| {
+                d.replayable()
+                    .filter(|row| keeps_fact_stop || !row.on_fact_stop())
+                    .filter_map(|row| d.prepared(row))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -189,12 +203,12 @@ impl AnalyticsView {
     /// Score the touched variant over the replayable rows the strategies as they stand close
     /// (`search::comparable`), and the fact over the same rows: one deal set for both columns.
     fn run_ticks_variants(&mut self, req: u64, cx: &mut Context<Self>) {
-        let pending = self.prepared_deals();
+        let values = self.ticks.variant_changes();
+        let pending = self.prepared_deals(values.iter().map(|(key, _)| key.as_str()));
         let Some(data) = self.ticks.data.data() else {
             return;
         };
         let kind = data.single_kind().unwrap_or_default().to_string();
-        let values = self.ticks.variant_changes();
         let defaults = self.filter_defaults(cx);
         let model = super::model_cfg::current();
         let mut sorted_defaults: Vec<(String, f64)> =
@@ -572,7 +586,6 @@ impl AnalyticsView {
         if !self.ticks.search_available() {
             return;
         }
-        let pending = self.prepared_deals();
         let Some(data) = self.ticks.data.data() else {
             return;
         };
@@ -594,6 +607,16 @@ impl AnalyticsView {
             Err(Some(key)) => return self.ticks_search_refused(key, cx),
             Err(None) => return,
         };
+        // What the run changes: the fields it searches and the ones В1 holds for it.
+        let searched = params::TICK_PARAMS
+            .iter()
+            .filter(|f| match f.group {
+                ParamGroup::Entry => vary_entry,
+                ParamGroup::Exit => vary_exit,
+            })
+            .map(|f| f.key)
+            .filter(|key| !locked.iter().any(|l| l == key));
+        let pending = self.prepared_deals(searched.chain(held.keys().map(String::as_str)));
         if pending.is_empty() {
             return self.ticks_search_refused("analytics.ticks.sugg_no_tape", cx);
         }

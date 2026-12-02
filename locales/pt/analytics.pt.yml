@@ -988,6 +988,8 @@ analytics.ticks.model_book_stop_time: "Tolerância de tempo do stop do livro, ms
 analytics.ticks.model_book_stop_time_tip: "Quanto antes ou depois do fato um stop sem FastStopLoss pode disparar"
 analytics.ticks.model_ticker_stop_time: "Tolerância do stop no degrau e trailing, ms"
 analytics.ticks.model_ticker_stop_time_tip: "Quanto um stop disparado pelo trailing ou logo num degrau da escada pode se afastar do fato. Essas regras leem o ticker do núcleo, cuja fase é desconhecida. 0 desliga"
+analytics.ticks.model_stop_moment_admit: "Stops desfasados só no momento entram na busca, até ms"
+analytics.ticks.model_stop_moment_admit_tip: "Uma operação que o modelo fechou por stop no nível do núcleo, mas em outro momento, entra na busca com o stop real do núcleo, se a execução não muda campos de entrada, stop, modificadores de delta nem SellDelay. 0 desliga"
 analytics.ticks.model_price: "Tolerância de preço, %"
 analytics.ticks.model_price_tip: "Quão longe um preço modelado pode ficar do fato (e o piso da tolerância de entrada)"
 analytics.ticks.model_stop_price: "Tolerância do nível de stop, %"

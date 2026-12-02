@@ -92,6 +92,10 @@ pub struct ModelSettings {
     /// the fire by a period or more. 0 keeps the stop's own tolerance (`point_time_ms` for a fast
     /// stop): off by default.
     pub ticker_stop_time_ms: i64,
+    /// Search: a trade whose exit missed only the moment of its stop, by no more than this, goes
+    /// to the variants and the search on the fact's own stop — into a run that leaves that stop
+    /// standing (`record::fit_on_fact_stop`). 0 admits none: off by default.
+    pub stop_moment_admit_ms: i64,
     /// Verdict: how far a modelled price may sit from the fact's.
     pub price_pct: f64,
     /// Verdict: how far a modelled stop level may sit from the one the core fixed.
@@ -118,6 +122,7 @@ impl Default for ModelSettings {
             point_time_ms: POINT_TIME_TOLERANCE_MS,
             book_stop_time_ms: BOOK_STOP_TIME_TOLERANCE_MS,
             ticker_stop_time_ms: 0,
+            stop_moment_admit_ms: 0,
             price_pct: super::PRICE_TOLERANCE * 100.0,
             stop_price_pct: STOP_PRICE_TOLERANCE * 100.0,
             fill_improvement_pct: FILL_IMPROVEMENT_TOLERANCE * 100.0,
@@ -179,6 +184,7 @@ impl ModelSettings {
             point_time_ms: ms(self.point_time_ms, 0),
             book_stop_time_ms: ms(self.book_stop_time_ms, 0),
             ticker_stop_time_ms: ms(self.ticker_stop_time_ms, 0),
+            stop_moment_admit_ms: ms(self.stop_moment_admit_ms, 0),
             price_pct: pct(self.price_pct, d.price_pct),
             stop_price_pct: pct(self.stop_price_pct, d.stop_price_pct),
             fill_improvement_pct: pct(self.fill_improvement_pct, d.fill_improvement_pct),

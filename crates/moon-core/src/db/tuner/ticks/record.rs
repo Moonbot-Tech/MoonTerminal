@@ -23,11 +23,13 @@ use super::exit::stops::stop_pct;
 use super::exit::{ExitParams, StopStep};
 use super::gap::TapeGap;
 use super::hook::KIND_MOONHOOK;
+use super::settings::ModelSettings;
+use super::verify::{ExitFinding, ExitMiss, MissParts};
 use super::verify::{
     POINT_TIME_TOLERANCE_MS, Verdict, archived_stop_jump, fact_sell_start, is_stop_reason,
     stop_jump_level,
 };
-use super::{Deal, EntryParams, Fill};
+use super::{Deal, EntryParams, ExitKind, Fill};
 use crate::market::trade_replay::Coverage;
 
 /// The fact's stop, as a variant running the same one may lean on it.
@@ -309,6 +311,36 @@ pub fn unanchored(deal: &Deal) -> Deal {
 /// A judged fact does not prove a longer variant look-back; variant replay checks that separately.
 pub fn fit_for_search(verdict: &Verdict) -> bool {
     verdict.entry != Some(false) && verdict.exit == Some(true)
+}
+
+/// Whether a trade [`fit_for_search`] leaves out goes to the variants and the search on the
+/// fact's own stop: its entry is not missed, the core and the model both closed it by a stop at
+/// the same level and on the same line, and only the moment differs — by no more than
+/// `ModelSettings::stop_moment_admit_ms` (0, the default, admits none).
+///
+/// Such a stop is the trade's biggest loss as often as not, and leaving it out makes the search
+/// learn on the winners. A variant that keeps the entry and every stop setting replays the fact's
+/// own stop (`StopAnchor::holds`) and is right about it whatever the model's moment; one that
+/// changes either fires the model's stop, which this trade proves mistimed. So the caller admits
+/// such a trade only into a run whose changed fields leave the fact's stop standing
+/// (`params::moves_fact_stop`).
+///
+/// Args:
+///     verdict: The trade's verdict on its own parameters.
+///     model: The settings in force, for the admitted moment's bound.
+pub fn fit_on_fact_stop(verdict: &Verdict, model: &ModelSettings) -> bool {
+    let within_ms = model.stop_moment_admit_ms;
+    within_ms > 0
+        && verdict.entry != Some(false)
+        && verdict.exit_kind == Some(ExitKind::Stop)
+        && matches!(
+            verdict.exit_finding,
+            ExitFinding::Miss(ExitMiss::Off(MissParts {
+                level: false,
+                late_ms: Some(late),
+                first_unmatched: None,
+            })) if late.abs() <= within_ms
+        )
 }
 
 #[cfg(test)]

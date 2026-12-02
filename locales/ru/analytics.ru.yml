@@ -988,6 +988,8 @@ analytics.ticks.model_book_stop_time: "Допуск стопа по стакан
 analytics.ticks.model_book_stop_time_tip: "Насколько стоп без FastStopLoss может сработать раньше или позже факта"
 analytics.ticks.model_ticker_stop_time: "Допуск стопа на ступени и трейлинге, мс"
 analytics.ticks.model_ticker_stop_time_tip: "Насколько стоп, сработавший трейлингом или сразу на ступени лестницы, может разойтись с фактом. Эти правила читают тикер ядра, его фаза неизвестна. 0 — выключено"
+analytics.ticks.model_stop_moment_admit: "Стопы, разошедшиеся по моменту, — в подбор, до мс"
+analytics.ticks.model_stop_moment_admit_tip: "Сделка, где модель закрыла по стопу на том же уровне, что и ядро, но в другой момент, идёт в подбор с фактическим стопом ядра — если подбор не меняет поля входа, стопа, модификаторов дельт и SellDelay. 0 — выключено"
 analytics.ticks.model_price: "Допуск цены, %"
 analytics.ticks.model_price_tip: "Насколько цена модели может отойти от факта (и нижняя граница допуска входа)"
 analytics.ticks.model_stop_price: "Допуск уровня стопа, %"
