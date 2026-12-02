@@ -2,3 +2,4 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 errors.manual_order_quote: "%{core}, %{account} ile işlem yapar; %{market}, %{quote} ile fiyatlandırılır. Emir gönderilmedi."
+errors.manual_order_compact_missing: "%{core} bir Compact çekirdek ve %{market} yüklemedi: yalnızca işaretli stratejilerinin beyaz listelerindeki coinleri tutar. Emir gönderilmedi."

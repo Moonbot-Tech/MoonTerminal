@@ -2,3 +2,4 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 errors.manual_order_quote: "%{core} trades in %{account}; %{market} is quoted in %{quote}. Order not sent."
+errors.manual_order_compact_missing: "%{core} is a Compact core and has not loaded %{market}: it holds only the coins in its checked strategies' whitelists. Order not sent."

@@ -1674,7 +1674,16 @@ impl CoreData {
                     self.sys_rev = self.sys_rev.wrapping_add(1);
                 }
             }
-            FeedMsg::SysStatus(sys) => {
+            FeedMsg::SysStatus(mut sys) => {
+                // moonproto clears the Compact mode on a hard reconnect and reports health with it
+                // unset until the next Ping. The core did not change modes in that gap (a mode
+                // change restarts its service), so an unset mode keeps the one this connection
+                // last read: the badge does not blink, and the manual-order refusal keeps knowing
+                // which markets the core cannot take. A replacement feed still starts from none
+                // (`begin_connection_attempt`).
+                if sys.extreme_memory_mode.is_none() {
+                    sys.extreme_memory_mode = self.sys.extreme_memory_mode;
+                }
                 // Keep every timestamp: server aggregation selects the freshest core sample.
                 // Metric identity excludes that timestamp; the warning sampler owns periodic
                 // presentation, so a health ping does not wake unrelated backend observers.

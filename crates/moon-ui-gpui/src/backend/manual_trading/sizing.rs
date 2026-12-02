@@ -111,7 +111,8 @@ impl Backend {
             .map(|_| usd)
     }
 
-    /// Refuse a known spot quote mismatch before resolving terms or queuing any order side effects.
+    /// Refuse a known spot quote mismatch, or a market a Compact core did not load, before
+    /// resolving terms or queuing any order side effects.
     ///
     /// `Err` carries the localized refusal for the existing notification surface; `Ok(None)`
     /// retains the other sizing/strategy refusals. Unknown account or venue identities and
@@ -126,6 +127,27 @@ impl Backend {
         short: bool,
         size_base_override: Option<f64>,
     ) -> Result<Option<crate::backend::ManualOrderTerms>, String> {
+        // A Compact core loads only its whitelisted markets, and an order for any other is dropped
+        // by the core without an answer: refuse it here, where the trader still sees why. The
+        // stored mode stands in while a reconnect has reset the Ping's.
+        let known_mode = self
+            .session
+            .store()
+            .core(core)
+            .and_then(|data| data.sys.extreme_memory_mode);
+        if self
+            .session
+            .market_source()
+            .compact_catalog_with(core, known_mode)
+            .is_some_and(|own| !own.carries(market))
+        {
+            return Err(rust_i18n::t!(
+                "errors.manual_order_compact_missing",
+                core = moon_core::feed::core_label(core),
+                market = market
+            )
+            .to_string());
+        }
         let kind = self
             .session
             .core_venues()

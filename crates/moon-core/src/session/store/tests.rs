@@ -373,6 +373,26 @@ fn a_replacement_feed_drops_the_compact_mark_until_the_core_reports_again() {
     assert!(core.is_compact());
 }
 
+/// moonproto reports health with the mode unset after a hard reconnect, before the next Ping. On
+/// the same connection that is "not reported yet", not "no longer Compact": the mark stays until
+/// the core reports a mode again, and a reported change still lands.
+#[test]
+fn an_unset_mode_on_the_same_connection_keeps_the_compact_mark() {
+    let report = |mode| CoreSysStatus {
+        extreme_memory_mode: mode,
+        ..CoreSysStatus::default()
+    };
+    let mut core = CoreData::new();
+    core.apply(FeedMsg::SysStatus(report(Some(true))));
+    core.apply(FeedMsg::SysStatus(report(None)));
+    assert!(
+        core.is_compact(),
+        "a reconnect's unset mode is not a change"
+    );
+    core.apply(FeedMsg::SysStatus(report(Some(false))));
+    assert!(!core.is_compact(), "a reported mode still replaces it");
+}
+
 /// The API-key poll re-reports the same answer every few hours, and MoonProto rebuilds the absolute
 /// date from the CURRENT clock each time, so a byte-equal answer never arrives. The revision must
 /// track what the answer SAYS — anything watching it would otherwise see a change every six hours

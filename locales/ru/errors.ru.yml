@@ -2,3 +2,4 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 errors.manual_order_quote: "%{core} торгует в %{account}; %{market} котируется в %{quote}. Ордер не отправлен."
+errors.manual_order_compact_missing: "%{core} — Compact-ядро, %{market} оно не загружало: оно держит только монеты из белых списков отмеченных стратегий. Ордер не отправлен."
