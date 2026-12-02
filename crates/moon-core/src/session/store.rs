@@ -14,11 +14,11 @@ use crate::applog::LogLine;
 use crate::feed::{
     AssetsSnapshot, ChartAlertUpdate, ChartTextRows, ClientSettings, ConnStatus, CoreConfig,
     CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult, CoreConfigEditRow,
-    CoreConfigState, CoreFeatures, CoreTelegramState, CoreTgEvent, DetectRow, EngineActionResult,
-    EntryPriceNotice, FeedMsg, LicenseState, NewsSnapshot, OrderRow, ProfitState, RuntimeState,
-    STRATEGY_EDIT_NOTE_CAP, STRATEGY_EDIT_NOTE_KEEP_MS, StrategyEditNote, StrategyEditOutcome,
-    StrategyEditPhase, StrategyEditRow, StrategyRow, StrategySchemaModel, TempBlacklistRow,
-    TransferAssetsSnapshot,
+    CoreConfigState, CoreFeatures, CoreTelegramState, CoreTgEvent, DetectRow, EngineActionKind,
+    EngineActionResult, EntryPriceNotice, FeedMsg, LicenseState, NewsSnapshot, OrderRow,
+    ProfitState, RuntimeState, STRATEGY_EDIT_NOTE_CAP, STRATEGY_EDIT_NOTE_KEEP_MS,
+    StrategyEditNote, StrategyEditOutcome, StrategyEditPhase, StrategyEditRow, StrategyRow,
+    StrategySchemaModel, TempBlacklistRow, TransferAssetsSnapshot,
 };
 use crate::session::clock_skew::CoreClockSkew;
 use crate::session::order_lines::OrderLineStore;
@@ -32,11 +32,14 @@ mod freshness;
 mod order_index;
 /// Bounded disposal of consumed order batches outside the UI drain.
 pub(super) mod order_retirement;
+/// A process restart this terminal asked for, until the core is back.
+mod restart;
 /// Retained row models and per-core capacity limits.
 mod rows;
 
 pub use core_store::*;
 pub use order_index::*;
+pub use restart::CoreRestart;
 pub use rows::*;
 use rows::{
     MAX_DETECTS, MAX_ENGINE_ACTIONS, MAX_LOG, MAX_REPORT_TRACES, MAX_SERVER_LOG_RAW, MAX_TG_EVENTS,
@@ -261,6 +264,14 @@ pub struct CoreData {
     /// Unshown Engine action results for toasts. The active window's shell drains them through
     /// [`CoreData::take_engine_actions`].
     engine_actions: VecDeque<EngineActionResult>,
+    /// The process restart this terminal asked for and has not seen through yet. Core Status
+    /// shows the row as restarting while it is set. A refusal or the core's return clears it,
+    /// each with a toast; nothing else does, because the core can take minutes to shut down.
+    pub restart: Option<CoreRestart>,
+    /// Coins a Compact core still holds markets for although no checked whitelist names them
+    /// any more — the pending, unshown offer to restart it. Drained by
+    /// [`CoreData::take_restart_offer`].
+    restart_offer: Option<Vec<String>>,
     /// Authoritative core chart alerts keyed by `(market, obj_uid)`, with opaque
     /// `TChartObject.Save()` blobs. The server owns the set; after reconnect, the feed requests a
     /// snapshot delivered through the same `Upserted` updates that overwrite entries by key. The
@@ -718,6 +729,8 @@ impl CoreData {
             update_rejects: 0,
             log_delivery_ignored: false,
             engine_actions: VecDeque::new(),
+            restart: None,
+            restart_offer: None,
             chart_alerts: HashMap::new(),
             chart_text: HashMap::new(),
             entry_price_notices: HashMap::new(),
@@ -839,6 +852,51 @@ impl CoreData {
     /// There is a single consumer, so each toast is shown exactly once.
     pub fn take_engine_actions(&mut self) -> Vec<EngineActionResult> {
         self.engine_actions.drain(..).collect()
+    }
+
+    /// Drain the unshown offer to restart this Compact core, for the active window's shell.
+    ///
+    /// Two whitelist edits before a window shows the first make one offer naming the coins of
+    /// both, not two toasts.
+    pub fn take_restart_offer(&mut self) -> Option<Vec<String>> {
+        self.restart_offer.take()
+    }
+
+    /// Queue a toast about this core's process restart.
+    fn push_restart_toast(&mut self, kind: EngineActionKind, error: String) {
+        self.engine_actions.push_back(EngineActionResult {
+            kind,
+            success: error.is_empty(),
+            error_code: 0,
+            error_msg: error,
+        });
+        while self.engine_actions.len() > MAX_ENGINE_ACTIONS {
+            self.engine_actions.pop_front();
+        }
+    }
+
+    /// End the restart wait once the core is back, with the toast that says so — or once it ran
+    /// past [`restart::RESTART_WAIT_MS`], silently, so the row shows the core as it really is.
+    ///
+    /// Called after every status and startup change, the only two inputs [`CoreRestart::finished`]
+    /// reads besides the connection epoch, which advances inside the status arm, and after every
+    /// Ping, so the wait also ends for a core that accepted and never left.
+    fn settle_restart(&mut self) {
+        let Some(restart) = self.restart else {
+            return;
+        };
+        if restart.finished(self.conn_epoch, &self.status, self.startup.state) {
+            self.restart = None;
+            self.push_restart_toast(EngineActionKind::CoreRestarted, String::new());
+        } else if restart.expired(now_unix_ms_i64()) {
+            // No toast: nothing is known about why, and the row already shows the connection.
+            log::warn!(
+                "core restart request {:016x} not seen through within {} min; wait dropped",
+                restart.request,
+                restart::RESTART_WAIT_MS / 60_000
+            );
+            self.restart = None;
+        }
     }
 
     /// Return the latest raw server-log lines from oldest to newest for diagnostic measurements.
@@ -1172,6 +1230,12 @@ impl CoreData {
         msg: FeedMsg,
         retire: &mut dyn FnMut(crate::feed::OrderRows),
     ) {
+        // The two inputs that can complete a process restart, plus the about-once-a-second Ping
+        // that lets the wait expire while the core stays connected; read before `msg` moves.
+        let settles_restart = matches!(
+            msg,
+            FeedMsg::Status(_) | FeedMsg::StartupStatus(_) | FeedMsg::SysStatus(_)
+        );
         match msg {
             FeedMsg::TimeOffset(status) => {
                 // Compare before bumping, the same way every other polled counter here does: this
@@ -1920,6 +1984,36 @@ impl CoreData {
             FeedMsg::LogDeliveryIgnored(ignored) => {
                 self.log_delivery_ignored = ignored;
             }
+            FeedMsg::CoreRestartSent(Ok(request)) => {
+                // Opened at the epoch the request left on, so only a drop AFTER it counts.
+                self.restart = Some(CoreRestart {
+                    request,
+                    conn_epoch: self.conn_epoch,
+                    sent_ms: now_unix_ms_i64(),
+                });
+            }
+            FeedMsg::CoreRestartSent(Err(error)) => {
+                // Never left this terminal: nothing to wait for, and the press must not look
+                // accepted. A wait opened by an earlier press stays open.
+                self.push_restart_toast(EngineActionKind::CoreRestart, error);
+            }
+            FeedMsg::CoreRestartReply { request_uid, error } => {
+                if self
+                    .restart
+                    .is_some_and(|restart| restart.refused_by(request_uid, &error))
+                {
+                    self.restart = None;
+                    self.push_restart_toast(EngineActionKind::CoreRestart, error);
+                }
+            }
+            FeedMsg::CompactRestartOffer(coins) => {
+                // Merged with an offer no window has shown yet, so a second edit adds its coins
+                // instead of hiding the first edit's.
+                let pending = self.restart_offer.get_or_insert_with(Vec::new);
+                pending.extend(coins);
+                pending.sort();
+                pending.dedup();
+            }
             // Identity, base-currency, and market wake-up messages are not routed into this store.
             // The build number above IS, which is why it sits in an arm of its own: it belongs to
             // one core's retained state, while a venue and a base currency belong to the session
@@ -1935,6 +2029,9 @@ impl CoreData {
             | FeedMsg::TradeClosed { .. }
             // Stamped by the session, which owns the time axis (`push_tg_event`).
             | FeedMsg::TelegramEvents(_) => {}
+        }
+        if settles_restart {
+            self.settle_restart();
         }
     }
 

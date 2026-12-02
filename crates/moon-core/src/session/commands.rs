@@ -1227,6 +1227,41 @@ impl SessionManager {
         self.send_core_cmd(core, CoreCmd::RestartNow, "restart now")
     }
 
+    /// Restart the core's PROCESS (MoonBot 7.73 N10+): same build, same saved configuration.
+    ///
+    /// Refused here for a build that does not take the request — it would be decoded as a bare UI
+    /// command and ignored, leaving the row waiting for a restart that never comes — and for a core
+    /// that is not connected now, since the feed drops a live action that waited out an outage.
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued; the row then shows the restart from the request's
+    ///     `FeedMsg::CoreRestartSent`. `Err` for an unsupported build, a core that is not
+    ///     connected or is already restarting at this terminal's request, or a command channel
+    ///     that did not accept it.
+    pub fn restart_core_process(&self, core: CoreId) -> Result<()> {
+        let data = self
+            .store
+            .core(core)
+            .ok_or_else(|| anyhow!("no such core"))?;
+        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
+            return Err(anyhow!("core is not connected"));
+        }
+        // A core still shutting down after an earlier press stays Ready for a while; sending the
+        // same request again would only reach a process that is already leaving.
+        if data.restart.is_some() {
+            return Err(anyhow!("core is already restarting"));
+        }
+        if !crate::feed::core_restart_supported(
+            data.server_version,
+            data.server_version_suffix.as_deref(),
+        ) {
+            return Err(anyhow!(
+                "core build does not restart on request (needs MoonBot 7.73 N10)"
+            ));
+        }
+        self.send_core_cmd(core, CoreCmd::RestartProcess, "restart process")
+    }
+
     /// Ask a core for the order lines its chart still keeps on one market (MoonBot 7.73 N5+).
     ///
     /// The answer lands in the store as `CoreData::order_line_snapshots[market]`. An older core

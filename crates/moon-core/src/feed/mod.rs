@@ -895,6 +895,17 @@ pub enum CoreCmd {
         target: UpdateTarget,
         addressed: bool,
     },
+    /// Restart only the core's PROCESS through moonproto `settings().request_core_restart()`
+    /// (MoonBot 7.73 N10+, see [`core_restart_supported`]): the installed version and the saved
+    /// configuration stay, the core leaves through its normal shutdown path — entries are cancelled
+    /// on exit when that setting is on — and starts again. A Compact core rebuilds its market list
+    /// from the current whitelists on that start.
+    ///
+    /// Not to be confused with [`Self::RestartNow`], which starts the TRADING runtime inside the
+    /// running process. The request UID comes back as [`FeedMsg::CoreRestartSent`]; the feed never
+    /// resends it, as moonproto asks — a second restart of a process that is already leaving is
+    /// the operator's call, not a retry policy's.
+    RestartProcess,
     /// Turn the core's AutoDetect on or off through moonproto
     /// `settings().set_auto_detect_active()` — Moonbot's passive mode, the inverse of this flag.
     ///

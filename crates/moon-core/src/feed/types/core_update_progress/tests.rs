@@ -18,3 +18,18 @@ fn only_7_73_n6_and_later_versions_take_the_addressed_path() {
     assert!(!addressed_update_supported(Some(772), Some("N9")));
     assert!(!addressed_update_supported(None, Some("N6")));
 }
+
+/// The restart request starts four test builds later: N9 must not offer it, N10 and every later
+/// version must.
+#[test]
+fn only_7_73_n10_and_later_versions_restart_on_request() {
+    assert!(core_restart_supported(Some(773), Some("N10")));
+    assert!(core_restart_supported(Some(773), Some("n11")));
+    assert!(core_restart_supported(Some(774), None));
+
+    assert!(!core_restart_supported(Some(773), Some("N9")));
+    assert!(!core_restart_supported(Some(773), Some("N6")));
+    assert!(!core_restart_supported(Some(773), Some("")));
+    assert!(!core_restart_supported(Some(772), Some("N12")));
+    assert!(!core_restart_supported(None, Some("N10")));
+}

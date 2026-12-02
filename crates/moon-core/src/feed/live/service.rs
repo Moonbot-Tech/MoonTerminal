@@ -31,6 +31,10 @@ pub(super) fn dropped(cmd: &CoreCmd, reason: &str) -> Option<FeedMsg> {
     ) {
         return Some(FeedMsg::CoreUpdateSent(Err(format!("dropped: {reason}"))));
     }
+    // So is a process restart: the Core Status row would otherwise show a restart that never left.
+    if matches!(cmd, CoreCmd::RestartProcess) {
+        return Some(FeedMsg::CoreRestartSent(Err(format!("dropped: {reason}"))));
+    }
     let action = match cmd {
         CoreCmd::Watchdog(cmd) => cmd.tracked_action(),
         CoreCmd::Telegram(cmd) => cmd.tracked_action(),

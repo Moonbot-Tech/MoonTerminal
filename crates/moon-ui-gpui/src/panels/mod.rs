@@ -73,7 +73,7 @@ pub(crate) use core_status::open_updates;
 /// Shared with the Auto rail's server headings, so a renamed machine reads the same in both.
 pub(crate) use core_status::server_display_name;
 pub(crate) use core_status::{
-    connection_status_text, problem_diagnostic_text, startup_diagnostic_text,
+    confirm_core_restart, connection_status_text, problem_diagnostic_text, startup_diagnostic_text,
 };
 pub use detects::DetectsPanel;
 pub(crate) use detects::{

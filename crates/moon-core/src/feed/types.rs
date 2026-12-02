@@ -37,7 +37,9 @@ pub use core_telegram::{
     CoreTelegramState, ResendState, TelegramCmd, auth_controls_visible, auth_step, resend_state,
 };
 pub use core_test_build::{CoreTestBuild, CoreTestBuildStatus, CoreTestBuildVersion};
-pub use core_update_progress::{CoreUpdateProgress, CoreUpdateStage, addressed_update_supported};
+pub use core_update_progress::{
+    CoreUpdateProgress, CoreUpdateStage, addressed_update_supported, core_restart_supported,
+};
 pub use core_watchdog::{
     CoreServiceResult, CoreWatchdogEntry, CoreWatchdogState, ServiceAction, ServiceDomain,
     ServicePending, ServiceTrack, ServiceTracks, ServiceVerdict, WATCHDOG_MIN_CREDENTIAL_CHARS,
@@ -427,6 +429,19 @@ pub enum FeedMsg {
     /// An addressed core update left this terminal as `Ok(request_uid)`, or could not (`Err`
     /// carries a technical token for the log). Sent before any answer to it can be processed.
     CoreUpdateSent(Result<u64, String>),
+    /// A process restart request (`settings().request_core_restart()`, MoonBot 7.73 N10+) left
+    /// this terminal as `Ok(request_uid)`, or could not (`Err` carries a technical token for the
+    /// log). Sent before the core can answer it, so the store opens the wait first.
+    CoreRestartSent(Result<u64, String>),
+    /// The core answered a restart request: an empty `error` means it accepted and is shutting
+    /// down. The answer can be lost when the process exits first, so the wait never depends on it.
+    CoreRestartReply {
+        request_uid: u64,
+        error: String,
+    },
+    /// A Compact core still holds markets for coins its checked strategies' whitelists no longer
+    /// name: the core unloads a market only when it starts again. Upper-cased coins, sorted.
+    CompactRestartOffer(Vec<String>),
     /// The core's retained progress of its latest addressed update, on every runtime-state report
     /// and on a reconnect. `None` before the first addressed update in this core process.
     CoreUpdateProgress(Option<CoreUpdateProgress>),

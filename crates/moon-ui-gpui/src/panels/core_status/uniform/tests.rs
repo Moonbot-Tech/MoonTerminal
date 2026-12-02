@@ -35,6 +35,7 @@ fn row(name: &str, status: ConnStatus) -> CoreStatusRow {
         server_version_suffix: None,
         version_behind: None,
         update: None,
+        restarting: false,
     }
 }
 

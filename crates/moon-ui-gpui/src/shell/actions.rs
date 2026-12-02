@@ -147,6 +147,56 @@ impl Shell {
         });
     }
 
+    /// Offer to restart a Compact core whose whitelists dropped coins it still holds markets for.
+    ///
+    /// Drained only by the active window's shell, like [`Self::drain_engine_action_toasts`]. The
+    /// toast's button does not restart anything by itself: it opens the same confirmation as the
+    /// Core Status menu, because a restart stops the core's strategies and, with the matching core
+    /// setting, cancels its entries on the way out.
+    pub(super) fn drain_restart_offers(&mut self, cx: &mut Context<Self>) {
+        if !self.window_active {
+            return;
+        }
+        let offers = self
+            .backend
+            .update(cx, |b, _| b.session.take_restart_offers());
+        if offers.is_empty() {
+            return;
+        }
+        let handle = self.window_handle;
+        let backend = self.backend.clone();
+        cx.defer(move |app| {
+            let _ = handle.update(app, move |_, window, app| {
+                use moon_ui::MoonWindowExt as _;
+                use rust_i18n::t;
+                for (core, name, coins) in offers {
+                    let backend = backend.clone();
+                    let core_name = crate::display_text::flatten_lines(&name);
+                    let restart_name = core_name.clone();
+                    let note = moon_ui::MoonNotification::info(
+                        t!("shell.compact_restart.body", coins = coins.join(", ")).to_string(),
+                    )
+                    .title(t!("shell.compact_restart.title", core = core_name).to_string())
+                    .action(
+                        t!("shell.compact_restart.action").to_string(),
+                        move |window, app| {
+                            crate::panels::confirm_core_restart(
+                                backend.clone(),
+                                std::rc::Rc::from([core]),
+                                std::rc::Rc::from([restart_name.clone()]),
+                                window,
+                                app,
+                            );
+                        },
+                    )
+                    // The offer waits for an answer: dismissing it is the answer "not now".
+                    .autohide(false);
+                    window.push_notification(note, app);
+                }
+            });
+        });
+    }
+
     /// Show an unseen trade once, in the group window that was active when the sound started.
     pub(super) fn drain_trade_sound_toast(&mut self, cx: &mut Context<Self>) {
         use moon_core::feed::trade_sound::TradeEdge;
@@ -731,6 +781,8 @@ fn engine_action_label(
         K::ExpandCompactMarkets { added: None } => {
             t!("shell.engine_action.expand_compact").to_string()
         }
+        K::CoreRestart => t!("shell.engine_action.core_restart").to_string(),
+        K::CoreRestarted => t!("shell.engine_action.core_restarted").to_string(),
     }
 }
 

@@ -93,10 +93,10 @@ impl StationLink {
                 .map(|endpoint| endpoint.address.to_string())
                 .ok_or(NotResolvedYet)?,
         };
-        let cfg = donor_config(
+        let cfg = donor_config(super::with_application(
             ClientConfig::new(host, target.port, info.keys.master_key, info.keys.mac_key)
                 .with_transport_mode(transport),
-        );
+        ));
         // No subscriptions at Init; the strategies list is required or Init never completes.
         let init = InitConfig {
             initial_strategies: Some(InitialStrategies::new(0, Vec::new())),

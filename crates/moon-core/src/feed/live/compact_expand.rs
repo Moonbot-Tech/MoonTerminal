@@ -13,6 +13,12 @@
 //! does not matter, as long as this client follows the core's strategies (the connection's
 //! strategies feed is on, as it is by default): the terminal, the Station or another MoonBot client
 //! all end in the same confirmed state.
+//!
+//! The opposite edit cannot be served the same way: the running core never unloads a market whose
+//! coin left every checked whitelist. Only a process restart does (moonproto
+//! `settings().request_core_restart()`, MoonBot 7.73 N10+, which rebuilds a Compact catalog from
+//! the current whitelists), and a restart stops the core's strategies, so the terminal OFFERS it —
+//! `WhitelistChange::unloaded` becomes a toast with a button — and never restarts by itself.
 
 use std::collections::BTreeSet;
 
@@ -34,56 +40,104 @@ pub(super) struct WhitelistWatch {
     /// The baseline as it was before the request in flight, restored if that request fails so the
     /// next strategy change asks again instead of treating the coins as already loaded.
     before_request: Option<BTreeSet<String>>,
+    /// Whether moonproto applied a FULL strategy snapshot during this client's life.
+    ///
+    /// A fresh client may see strategies before the core's full snapshot lands (the core sends it
+    /// in reply to the client's own at connect); a list read then can lack strategies still to
+    /// come, and a coin missing from it would read as a narrowing nobody's edit caused. Only a
+    /// full snapshot replaces the whole list. moonproto never clears the list again during the
+    /// client's life (it empties it only on a manual core-authoritative replacement, which this
+    /// terminal does not send), so the flag is never reset. A gain is safe to act on from any
+    /// list, a loss only from a complete one.
+    complete: bool,
+}
+
+/// What one confirmed strategy change asks of a Compact core.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct WhitelistChange {
+    /// The whitelists name a coin the core was never asked about: request an expansion.
+    pub(super) expand: bool,
+    /// Coins no checked whitelist names any more, upper-cased and sorted. The core keeps their
+    /// markets until its process restarts, so the operator is offered a restart; empty when there
+    /// is nothing to offer — no loss, an incomplete list, or a core that cannot restart on request.
+    pub(super) unloaded: Vec<String>,
 }
 
 impl WhitelistWatch {
-    /// Record the current whitelists and say whether the core should be asked to load new coins.
+    /// Note that moonproto applied a full strategy snapshot (`StratEvent::SnapshotFull`): the list
+    /// it now holds is the core's whole list, so a coin missing from it is really gone.
+    pub(super) fn note_full_snapshot(&mut self) {
+        self.complete = true;
+    }
+
+    /// Record the current whitelists and say what the core should be asked or offered.
     ///
     /// Case-folded because the core matches a whitelist entry to a market case-insensitively, so
-    /// re-spelling `btc` as `BTC` loads nothing new. A removal never asks: the core does not unload
-    /// a market whose coin left the list, so there is nothing for it to do.
+    /// re-spelling `btc` as `BTC` loads nothing new. A removal never asks the core for anything —
+    /// it does not unload a market whose coin left the list — but it is offered to the operator as
+    /// a restart, the one thing that does unload it, when the core can restart on request.
     ///
     /// Args:
     ///     whitelists: The raw `CoinsWhiteList` text of every CHECKED strategy; the core reads only
     ///         those, including checked strategies that have not started.
-    ///     eligible: Whether this core can take the request — [`eligibility`]. `None` (not known
+    ///     eligible: Whether this core can take the expansion — [`eligibility`]. `None` (not known
     ///         yet) keeps the baseline where it is, so the coins are still new on the next change.
+    ///     restartable: Whether the core restarts its process on request (MoonBot 7.73 N10+,
+    ///         `feed::core_restart_supported`); without it a loss is recorded but not offered.
     ///
     /// Returns:
-    ///     `true` when the core is eligible and the whitelists name a coin the baseline does not.
+    ///     The expansion to request and the coins to offer a restart for.
     pub(super) fn observe<'a>(
         &mut self,
         whitelists: impl Iterator<Item = &'a str>,
         eligible: Option<bool>,
-    ) -> bool {
+        restartable: bool,
+    ) -> WhitelistChange {
         let now: BTreeSet<String> = whitelists
             .flat_map(split_coin_list)
             .map(str::to_ascii_uppercase)
             .collect();
-        // An empty list is one still arriving (see `seen`) and leaves the baseline alone — also
-        // after a baseline exists: the core unloads nothing, so the coins it was asked about stay
-        // loaded, and the resent list must not read as new.
+        // An empty list leaves the baseline alone. Before the first one it is a list still
+        // arriving; afterwards it is the operator unchecking everything, and the core still keeps
+        // the coins it was asked about, so checking them again must not read as new. Neither case
+        // touches `complete`.
         if now.is_empty() {
-            return false;
+            return WhitelistChange::default();
         }
         let Some(prev) = &self.seen else {
             self.seen = Some(now);
-            return false;
+            return WhitelistChange::default();
         };
         match eligible {
-            None => false,
+            None => WhitelistChange::default(),
             Some(false) => {
                 self.seen = Some(now);
-                false
+                WhitelistChange::default()
             }
             Some(true) => {
                 let gained = !now.is_subset(prev);
-                if gained {
-                    self.before_request = self.seen.replace(now);
+                let unloaded: Vec<String> = if self.complete && restartable {
+                    prev.difference(&now).cloned().collect()
                 } else {
-                    self.seen = Some(now);
+                    Vec::new()
+                };
+                // An incomplete list can only add to the baseline: a coin absent from it may be in
+                // a strategy that has not arrived yet, and dropping it would ask for it again as
+                // "new" when that strategy lands.
+                let next = if self.complete {
+                    now
+                } else {
+                    prev.union(&now).cloned().collect()
+                };
+                if gained {
+                    self.before_request = self.seen.replace(next);
+                } else {
+                    self.seen = Some(next);
                 }
-                gained
+                WhitelistChange {
+                    expand: gained,
+                    unloaded,
+                }
             }
         }
     }

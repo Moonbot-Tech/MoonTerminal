@@ -41,6 +41,7 @@ fn row_with_key(id: u64, days: Option<i32>) -> CoreStatusRow {
         server_version_suffix: None,
         version_behind: None,
         update: None,
+        restarting: false,
     }
 }
 

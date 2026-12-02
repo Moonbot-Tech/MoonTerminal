@@ -34,6 +34,7 @@ mod panel;
 mod presentation;
 mod problems;
 mod render;
+mod restart;
 mod same_line;
 mod scope;
 mod servers_view;
@@ -52,6 +53,7 @@ mod warnings;
 pub(crate) use open::open_updates;
 pub(crate) use ordering::server_display_name;
 pub(crate) use presentation::connection_status_text;
+pub(crate) use restart::confirm_core_restart;
 pub(crate) use startup::{problem_diagnostic_text, startup_diagnostic_text};
 
 use std::collections::{HashMap, HashSet};

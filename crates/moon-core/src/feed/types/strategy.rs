@@ -54,6 +54,12 @@ pub enum EngineActionKind {
         /// Markets the core added; `None` when the action failed.
         added: Option<u32>,
     },
+    /// This terminal's process restart request (moonproto `settings().request_core_restart()`,
+    /// MoonBot 7.73 N10+) could not leave or was refused. Only failures use it: an acceptance is
+    /// followed by the core leaving, and [`Self::CoreRestarted`] reports the return.
+    CoreRestart,
+    /// The core came back after the process restart this terminal asked for.
+    CoreRestarted,
 }
 
 /// Result of an asynchronous Engine action on the core.

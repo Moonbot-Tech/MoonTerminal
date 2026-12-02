@@ -83,6 +83,9 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::MoveOrdersToPrice { .. }
         | CoreCmd::SellsToZone { .. }
         | CoreCmd::RestartNow
+        // A restart delivered after an outage would stop a process the operator never saw again,
+        // at a moment nobody chose; the reconnect may already be to a freshly started one.
+        | CoreCmd::RestartProcess
         | CoreCmd::UpdateVersion { .. }
         | CoreCmd::SetAutoDetect(_)
         | CoreCmd::CancelAllOrders
