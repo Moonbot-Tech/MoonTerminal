@@ -246,6 +246,7 @@ fn row(
         server_version_suffix: None,
         version_behind,
         update: None,
+        restarting: false,
     }
 }
 

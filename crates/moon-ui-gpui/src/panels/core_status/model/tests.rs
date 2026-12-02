@@ -42,6 +42,7 @@ fn row(
         server_version_suffix: None,
         version_behind: None,
         update: None,
+        restarting: false,
     }
 }
 

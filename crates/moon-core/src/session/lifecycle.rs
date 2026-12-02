@@ -1375,6 +1375,24 @@ impl SessionManager {
         out
     }
 
+    /// Drain the offers to restart a Compact core as `(core, core name, coins)` triples.
+    ///
+    /// Same single consumer as [`Self::take_engine_action_toasts`]. The core id travels with the
+    /// name because the toast's button restarts that exact core, and display names can repeat.
+    pub fn take_restart_offers(&mut self) -> Vec<(CoreId, String, Vec<String>)> {
+        let mut out = Vec::new();
+        for sess in &self.sessions {
+            if let Some(coins) = self
+                .store
+                .core_mut(sess.id)
+                .and_then(|core| core.take_restart_offer())
+            {
+                out.push((sess.id, sess.name.clone(), coins));
+            }
+        }
+        out
+    }
+
     /// Return an owned snapshot of every core's connection status for Settings window badges.
     pub fn status_map(&self) -> HashMap<CoreId, ConnStatus> {
         self.store.statuses().collect()

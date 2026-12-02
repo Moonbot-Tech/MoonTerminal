@@ -1288,6 +1288,25 @@ pub(super) fn drain_commands(
                     );
                 }
             }
+            Ok(CoreCmd::RestartProcess) => {
+                // MoonBot 7.73 N10+: the UID is what the core's answer carries. Sent on the feed
+                // channel before the answer can exist, so the store has the wait open by then.
+                let sent = client
+                    .settings()
+                    .request_core_restart()
+                    .map_err(|error| error.to_string());
+                match &sent {
+                    Ok(uid) => log::info!(
+                        "core {} process restart sent, request {uid:016x}",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => log::warn!(
+                        "core {} process restart failed: {error}",
+                        crate::feed::core_label(server.id)
+                    ),
+                }
+                let _ = tx.send(FeedMsg::CoreRestartSent(sent));
+            }
             Ok(CoreCmd::UpdateVersion {
                 target,
                 addressed: true,

@@ -1,7 +1,8 @@
 //! Right-click context menu for a Core Status update scope: "update to release" -- the same action
 //! the row button fires -- and, one level deeper, a free-text prompt for a named beta/test build.
 //! Both dispatch through the shared `controls::core_update` (`update_scope`, `open_named_dialog`),
-//! so the menu can never do anything the row button could not already do.
+//! so the menu can never do anything the row button could not already do. Below them, "restart
+//! core" restarts the process on the same build (`restart.rs`), behind its own confirmation.
 //!
 //! A SCOPE, not a row: the same menu serves one core, a multi-row selection, every core of a
 //! server, and every core under a Flat exchange heading. Which cores a click stands for is decided
@@ -58,6 +59,14 @@ pub(super) struct UpdateScope {
     pub(super) counts: OfferCounts,
     /// How many rows the click stood for at all, offerable or not.
     total: usize,
+    /// Cores of this click that can be restarted now (`restart::restartable`), in the order drawn.
+    ///
+    /// Kept apart from [`Self::targets`]: a restart is offered independently of the update queue —
+    /// a core already updating, or on the current release, may still be restarted, and a core
+    /// that could be updated may run a build that does not take the restart request.
+    restart_targets: Rc<[CoreId]>,
+    /// Display names parallel to [`Self::restart_targets`].
+    restart_names: Rc<[String]>,
 }
 
 impl UpdateScope {
@@ -81,8 +90,14 @@ impl UpdateScope {
         let mut letters = Vec::new();
         let mut counts = OfferCounts::default();
         let mut total = 0usize;
+        let mut restart_targets = Vec::new();
+        let mut restart_names = Vec::new();
         for row in rows {
             total += 1;
+            if super::restart::restartable(row) {
+                restart_targets.push(row.id);
+                restart_names.push(row.name.clone());
+            }
             let state = offer_state(
                 &row.status,
                 row.server_version,
@@ -102,6 +117,8 @@ impl UpdateScope {
             letters,
             counts,
             total,
+            restart_targets: Rc::from(restart_targets),
+            restart_names: Rc::from(restart_names),
         }
     }
 
@@ -216,6 +233,9 @@ pub(super) fn open_update_row_menu(
         });
     }
     items.push(named_item);
+
+    items.push(MoonMenuItem::separator());
+    items.push(restart_item(backend, &scope));
     if !extra.is_empty() {
         items.push(MoonMenuItem::separator());
         items.extend(extra);
@@ -229,6 +249,36 @@ pub(super) fn open_update_row_menu(
         MENU_MIN_WIDTH,
         MENU_MAX_WIDTH,
     );
+}
+
+/// The "Restart core" entry: always present, disabled with the reason when no core of the click
+/// can be restarted now — the same rule the update entries follow, so the menu keeps one shape.
+///
+/// The press opens the shared confirmation (`restart::confirm_core_restart`) rather than sending:
+/// a restart stops the core's strategies until it is back.
+fn restart_item(backend: &Entity<Backend>, scope: &Rc<UpdateScope>) -> MoonMenuItem {
+    let n = scope.restart_targets.len();
+    let label = match n {
+        0 => t!("core_status.restart.unavailable").to_string(),
+        1 => t!("core_status.restart.menu").to_string(),
+        _ => t!(plural_key("core_status.restart.menu_n", n as u64), n = n).to_string(),
+    };
+    let item = MoonMenuItem::with_key("core-restart", label).disabled(n == 0);
+    if n == 0 {
+        return item;
+    }
+    let backend = backend.clone();
+    let scope = scope.clone();
+    item.on_click(move |_, window, app| {
+        window.close_context_menu(app);
+        super::restart::confirm_core_restart(
+            backend.clone(),
+            scope.restart_targets.clone(),
+            scope.restart_names.clone(),
+            window,
+            app,
+        );
+    })
 }
 
 /// The leading disabled row, when this scope has something to say before it is acted on.

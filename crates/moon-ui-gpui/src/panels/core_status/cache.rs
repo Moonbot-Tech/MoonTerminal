@@ -587,6 +587,7 @@ impl CoreStatusView {
                 // number only: a build letter never makes a core behind (user decision)
                 version_behind: model::version_behind_of(server_version, fleet_newest),
                 update: b.session.core_update_phase(id).cloned(),
+                restarting: core.is_some_and(|core| core.restart.is_some()),
             });
         }
         out

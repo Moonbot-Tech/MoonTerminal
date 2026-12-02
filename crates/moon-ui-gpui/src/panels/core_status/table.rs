@@ -1289,7 +1289,18 @@ const NAME_SHRINK: f32 = 1000.0;
 /// Ready is healthy even when a fault is still retained. A verdict supplies `fault.short` plus
 /// the elapsed time when that class has one. Without a verdict the coarse connection label is
 /// used, so a connecting core is not given a fabricated cause.
+///
+/// A restart this terminal asked for outranks both: from the press until the core is back the
+/// reason says it is restarting — while it is still connected and shutting down, and while it
+/// reconnects — so the outage it causes is explained beside the name. The status dot still shows
+/// the connection as it is.
 fn problem_reason(r: &CoreStatusRow, diag: Option<&Diagnosis>) -> Option<(String, LoadLevel)> {
+    if r.restarting {
+        return Some((
+            t!("core_status.restart.status").to_string(),
+            LoadLevel::Warning,
+        ));
+    }
     let level = status_level(&r.status);
     if matches!(level, LoadLevel::Normal) {
         return None;

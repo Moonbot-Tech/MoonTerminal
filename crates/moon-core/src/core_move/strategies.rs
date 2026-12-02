@@ -58,13 +58,15 @@ pub fn client_config(
     let mode = mode
         .or_else(|| info.network.map(|n| n.transport_mode))
         .unwrap_or(TransportMode::V0);
-    Ok(ClientConfig::new(
-        host.to_owned(),
-        port,
-        info.keys.master_key,
-        info.keys.mac_key,
-    )
-    .with_transport_mode(mode))
+    Ok(crate::feed::station::with_application(
+        ClientConfig::new(
+            host.to_owned(),
+            port,
+            info.keys.master_key,
+            info.keys.mac_key,
+        )
+        .with_transport_mode(mode),
+    ))
 }
 
 /// Read the complete strategy set of the core at `cfg`.

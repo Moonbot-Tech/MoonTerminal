@@ -85,6 +85,9 @@ pub(super) struct CoreStatusRow {
     pub(super) version_behind: Option<u32>,
     /// This core's current update-queue phase, or `None` if it has never been enqueued.
     pub(super) update: Option<CoreUpdatePhase>,
+    /// A process restart this terminal asked for is under way (`CoreData::restart`): from the
+    /// press until the core is back.
+    pub(super) restarting: bool,
 }
 
 /// What is known about one core's exchange API key, as of a given moment.

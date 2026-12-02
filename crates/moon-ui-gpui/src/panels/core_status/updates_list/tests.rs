@@ -115,6 +115,7 @@ fn core(name: &str, version: Option<u32>, suffix: Option<&str>) -> CoreStatusRow
         server_version_suffix: suffix.map(str::to_string),
         version_behind: None,
         update: None,
+        restarting: false,
     }
 }
 

@@ -278,8 +278,10 @@ pub(super) fn run(
         server.market
     );
 
-    let client_cfg = ClientConfig::new(host, port, info.keys.master_key, info.keys.mac_key)
-        .with_transport_mode(transport);
+    let client_cfg = crate::feed::station::with_application(
+        ClientConfig::new(host, port, info.keys.master_key, info.keys.mac_key)
+            .with_transport_mode(transport),
+    );
     // The station charts nothing and elects no provider: the smallest rings. The light station
     // also drops the periodic market-list and tag refresh — the Init steps still load the catalog
     // once; the Mini App's keeps it, since its balances are priced from those ticks.
@@ -1043,6 +1045,9 @@ pub(super) fn run(
                 }
                 // Request the complete ClientSettings snapshot (TP/SL/sell/...). The core sends
                 // LevManage/RuntimeState after connection itself, so only refresh settings here.
+                // Kept beside moonproto's own settings recovery (`80f99ca`), which asks only for a
+                // core session that has not answered yet: after a blip on the SAME session it asks
+                // nothing, and only a fresh snapshot clears `CoreData::client_settings_stale`.
                 if let Err(error) = client.settings().refresh() {
                     log::warn!(
                         "core {} request client settings failed: {error}",
@@ -1579,6 +1584,9 @@ pub(super) fn run(
                             &mut pending_strat_edit_notes,
                         );
                     }
+                    // The core's whole list replaced moonproto's: a coin missing from the
+                    // whitelists from here on is really gone, not still arriving.
+                    StratEvent::SnapshotFull { .. } => whitelist_watch.note_full_snapshot(),
                     _ => {}
                 },
                 // `Event::KernelHealth` is consumed below via `settings_event_snapshot`
@@ -1698,6 +1706,24 @@ pub(super) fn run(
             }
         }
         if !update_replies_sent {
+            break;
+        }
+        // Answers to a process restart request. Only a refusal changes what the row shows: an
+        // acceptance is followed by the core leaving, and the reconnect is what ends the wait.
+        let mut restart_replies_sent = true;
+        for ev in &events {
+            if let Event::Settings(SettingsEvent::CoreRestartResult { request_uid, error }) = ev {
+                let msg = FeedMsg::CoreRestartReply {
+                    request_uid: *request_uid,
+                    error: error.clone(),
+                };
+                if tx.send(msg).is_err() {
+                    restart_replies_sent = false;
+                    break;
+                }
+            }
+        }
+        if !restart_replies_sent {
             break;
         }
         // Full safe-share configuration. The runtime requests it in the background after Ready
@@ -2862,14 +2888,20 @@ pub(super) fn run(
                     // here; a same-revision completion of fields does not, and is seen with the
                     // next change instead.
                     let info = snap.server_info();
+                    let compact = compact_flag.read(&snap.kernel_health());
                     let eligible = compact_expand::eligibility(
-                        compact_flag.read(&snap.kernel_health()),
+                        compact,
                         compact_expand::supports_expand(
                             info.server_version,
                             info.version_suffix.as_deref(),
                         ),
                     );
-                    let ask = whitelist_watch.observe(
+                    let restartable = compact == Some(true)
+                        && crate::feed::core_restart_supported(
+                            info.server_version,
+                            info.version_suffix.as_deref(),
+                        );
+                    let change = whitelist_watch.observe(
                         strats.snapshots().filter_map(|s| {
                             match s.fields.get(crate::feed::FIELD_COINS_WHITE_LIST) {
                                 Some(moonproto::FieldValue::String(text)) if s.checked => {
@@ -2879,8 +2911,18 @@ pub(super) fn run(
                             }
                         }),
                         eligible,
+                        restartable,
                     );
-                    if ask {
+                    if !change.unloaded.is_empty() {
+                        log::info!(
+                            "core {} whitelists dropped {} coin(s) the Compact core keeps until a restart: {}",
+                            crate::feed::core_label(server.id),
+                            change.unloaded.len(),
+                            change.unloaded.join(",")
+                        );
+                        let _ = tx.send(FeedMsg::CompactRestartOffer(change.unloaded));
+                    }
+                    if change.expand {
                         match client.markets().expand_compact() {
                             Ok(_) => log::info!(
                                 "core {} whitelist gained a coin; compact market expansion requested",
