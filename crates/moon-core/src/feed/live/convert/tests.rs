@@ -220,9 +220,13 @@ fn kernel_health_maps_each_field_by_scope() {
         logical_cpu_count: Some(16),
         core_round_trip_ms: Some(250),
         order_api_latency_ms: Some(90),
+        extreme_memory_mode: Some(true),
         ..Default::default()
     };
     let sys = sys_status_from_proto(h, 1_780_000_000_000);
+    // The Compact badge on every core list reads this one field.
+    assert_eq!(sys.extreme_memory_mode, Some(true));
+    assert!(sys.is_compact());
     assert_eq!(sys.process_cpu_percent, Some(12));
     assert_eq!(sys.system_cpu_percent, Some(77));
     assert_eq!(sys.used_memory_mb, Some(345));
@@ -246,6 +250,8 @@ fn kernel_health_preserves_absent_memory() {
         ..Default::default()
     };
     let sys = sys_status_from_proto(h, 42);
+    // No Ping has said Compact, so no surface may mark the core.
+    assert!(!sys.is_compact());
     assert_eq!(sys.process_cpu_percent, Some(5));
     assert_eq!(sys.system_cpu_percent, Some(9));
     assert_eq!(sys.used_memory_mb, None);

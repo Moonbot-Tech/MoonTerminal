@@ -335,6 +335,7 @@ fn core_node(core: CoreId) -> NodeData {
         selected: false,
         checked: false,
         engine: None,
+        ram_saver: false,
     }
 }
 

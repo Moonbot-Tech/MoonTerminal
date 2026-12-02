@@ -215,6 +215,7 @@ fn metrics_use_freshest_sources_and_wide_process_sum() {
                 used_memory_mb: Some(40_000),
                 free_physical_memory_mb: Some(24_000),
                 logical_cpu_count: None,
+                extreme_memory_mode: None,
                 updated_ms: 200,
                 ..CoreSysStatus::default()
             },
@@ -229,6 +230,7 @@ fn metrics_use_freshest_sources_and_wide_process_sum() {
                 used_memory_mb: Some(30_000),
                 free_physical_memory_mb: None,
                 logical_cpu_count: Some(32),
+                extreme_memory_mode: None,
                 updated_ms: 300,
                 ..CoreSysStatus::default()
             },

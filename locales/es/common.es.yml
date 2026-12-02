@@ -4,6 +4,8 @@
 _version: 1
 
 common.loading: "Cargando…"
+common.compact_badge: "Compact"
+common.compact_badge_tip: "Núcleo en modo de ahorro de RAM (Compact): solo se cargan los mercados de las listas blancas de las estrategias marcadas. Una moneda quitada de la lista blanca sigue cargada hasta reiniciar el núcleo."
 common.empty_period: "No hay operaciones cerradas en este período."
 common.db_read_failed: "No se pudo leer la base de datos de informes."
 common.db_read_failed_corrupt: "El archivo de la base está dañado: reintentar no ayudará. Consulta la pestaña Registro."

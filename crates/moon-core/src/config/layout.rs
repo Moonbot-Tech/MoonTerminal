@@ -263,6 +263,11 @@ pub struct WindowLayout {
     /// discard the complete window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub strategies_human_labels: Option<bool>,
+    /// Strategies: whether a Compact core's root row carries the "Compact" badge.
+    ///
+    /// `None` keeps the Strategies-owned default (on). Read leniently, like its siblings.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub strategies_compact_badge: Option<bool>,
     /// Strategies, "WL distribution" tab: the order its core rows were arranged in, as core
     /// uids. The top row receives coins first. Cores it does not name follow in tree order, so
     /// an absent or partial list is complete by construction. Read leniently so a malformed hand
@@ -452,6 +457,9 @@ pub struct WindowLayout {
     /// complete window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub profit_monitor_exchange_icons: Option<bool>,
+    /// Profit Monitor: whether a Compact core's row carries the "Compact" badge after its name.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub profit_monitor_compact_badge: Option<bool>,
     /// Profit Monitor: whether the profit cell appends the latest closed trade in parentheses.
     #[serde(default, deserialize_with = "de_lenient")]
     pub profit_monitor_last_trade: Option<bool>,

@@ -437,6 +437,10 @@ fn core_item(
                 .font_family(design::mono())
                 .child(row.name.clone()),
         )
+        // A sibling in the row like the feeds tag, for the reason given above.
+        .children(row.compact.then(|| {
+            crate::controls::compact_badge::compact_badge(("cores-compact", row.row_key), cx)
+        }))
         .children(tag)
         .child(value_cell(
             ("cores-cell-group", row.row_key),

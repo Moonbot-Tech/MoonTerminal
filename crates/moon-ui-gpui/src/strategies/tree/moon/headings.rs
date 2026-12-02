@@ -21,6 +21,7 @@ use super::*;
 ///     target: Core, folder, or Deleted collection toggled by the row.
 ///     engine: The core's confirmed global strategy engine; only a core heading draws it, as the
 ///         status pill at the row's start.
+///     badge: A mark about what the row is — the core root's Compact badge — or `None`.
 ///     step: Local unscaled text-size step read from the tree's own preference.
 ///     app: Application context used for palette and sizing tokens.
 ///
@@ -41,6 +42,7 @@ pub(super) fn core_folder_row(
     target: ToggleTarget,
     fill: FolderFill,
     engine: Option<bool>,
+    badge: Option<AnyElement>,
     step: f32,
     app: &App,
 ) -> AnyElement {
@@ -165,6 +167,11 @@ pub(super) fn core_folder_row(
                     .render(),
             ),
         )
+        // A mark about what the row IS (the core root's Compact badge). The caption box is
+        // `flex_1`, so the mark lands at the head of the counter column — one column down the
+        // tree — and outside the truncating box, so the caption gives way first and the mark
+        // stays whole.
+        .children(badge)
         // The counters, muted and right-aligned in fixed slots after the flexible caption, so they
         // land on one column across every row instead of wherever each name happened to end.
         //

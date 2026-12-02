@@ -207,6 +207,7 @@ pub(in crate::feed::live) fn sys_status_from_proto(
         logical_cpu_count: h.logical_cpu_count,
         round_trip_ms: measured_round_trip(h.core_round_trip_ms),
         order_api_latency_ms: h.order_api_latency_ms,
+        extreme_memory_mode: h.extreme_memory_mode,
         updated_ms,
     }
 }

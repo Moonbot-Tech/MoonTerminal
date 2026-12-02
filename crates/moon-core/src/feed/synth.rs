@@ -32,6 +32,9 @@
 //! `MOON_SYNTH_TEST_BUILD=<state>` (with `MOON_SYNTH_CORE_STATE`) reports a latest-test-build
 //! discovery (MoonBot 7.73 N8) — `ready` (7.73 N9), `checking`, `failed` (keeping 7.73 N9) or
 //! `none` — so the named-update prompts' test-build button can be shot without a real N8 core.
+//!
+//! `MOON_SYNTH_COMPACT` reports every synthetic core in extreme RAM savings mode, so the Compact
+//! badge can be shot without a real Compact core.
 
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};

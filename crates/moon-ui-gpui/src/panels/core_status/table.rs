@@ -1248,7 +1248,15 @@ fn name_cell(
                 .truncate()
                 .font_family(design::mono())
                 .child(r.name.clone()),
-        );
+        )
+        // Beside the name, before the reason: it says what kind of core this is, not what is
+        // wrong with it. `flex_none`, so the name truncates first.
+        .when(r.sys.is_compact(), |cell| {
+            cell.child(crate::controls::compact_badge::compact_badge(
+                SharedString::from(format!("cs-core-compact-{}", r.id)),
+                app,
+            ))
+        });
     if let Some((text, level)) = reason {
         let selector = format!("cs-core-reason-{}", r.id);
         // The name gives way first, since the reason is what the row is tinted for. Only a

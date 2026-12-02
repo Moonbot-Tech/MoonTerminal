@@ -1123,6 +1123,8 @@ fn settings_sig(b: &Backend) -> u64 {
         if let Some(data) = b.session.store().core(id) {
             data.telegram_rev.hash(&mut h);
             data.telegram_fresh.hash(&mut h);
+            // The Cores list's Compact badge: the value, not `sys_rev`, which moves every Ping.
+            data.is_compact().hash(&mut h);
         }
     }
 

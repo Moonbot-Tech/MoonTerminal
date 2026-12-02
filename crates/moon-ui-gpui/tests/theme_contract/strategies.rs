@@ -770,7 +770,7 @@ fn strategies_settings_own_restore_persistence_and_reveal_visibility() {
     let selection = read_src("strategies/selection.rs");
     let dialogs = read_src("strategies/tree/dialogs.rs");
     let dnd = read_src("strategies/tree/dnd.rs");
-    for id in ["group-by-venue", "active-only"] {
+    for id in ["group-by-venue", "active-only", "compact-badge"] {
         assert!(
             settings.contains(&format!("id: \"{id}\"")),
             "missing row id {id}"
@@ -785,6 +785,7 @@ fn strategies_settings_own_restore_persistence_and_reveal_visibility() {
         "strat.settings.active_only",
         "strat.active_only",
         "strat.settings.text_step",
+        "strat.settings.compact_badge",
     ] {
         assert!(settings.contains(key), "settings UI does not consume {key}");
         assert_locale_key_in_every_language("strategies", key);
@@ -804,6 +805,12 @@ fn strategies_settings_own_restore_persistence_and_reveal_visibility() {
             "pub strategies_active_only: Option<bool>",
             "de_lenient",
             "layout.strategies_active_only = Some(value)",
+        ),
+        (
+            "strategies_compact_badge",
+            "pub strategies_compact_badge: Option<bool>",
+            "de_lenient",
+            "layout.strategies_compact_badge = Some(value)",
         ),
         (
             "strategies_tree_text_step",

@@ -405,6 +405,8 @@ fn sys_status(core_uid: u64, now: f64) -> CoreSysStatus {
         logical_cpu_count: Some(8),
         round_trip_ms: Some(34 + u32::from(extra)),
         order_api_latency_ms: Some(112 + u16::from(extra) * 5),
+        // `MOON_SYNTH_COMPACT` reports every synthetic core as Compact, for shooting the badge.
+        extreme_memory_mode: Some(super::env_flag("MOON_SYNTH_COMPACT")),
         updated_ms: now as i64,
     }
 }

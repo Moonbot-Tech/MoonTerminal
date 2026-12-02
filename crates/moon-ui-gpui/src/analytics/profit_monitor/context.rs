@@ -116,9 +116,24 @@ pub(super) fn capture_live_context(backend: &Backend) -> LiveContext {
         .collect::<Vec<_>>();
     order.sort_by(&mut core_order, |core| *core);
     let configured_core_ids = config.servers.iter().map(|server| server.id).collect();
+    // Cores that reported Compact. Carried here so a mode the core reports later reaches the table
+    // through the same five-second `Regroup` diff a renamed core does.
+    let compact = config
+        .servers
+        .iter()
+        .filter(|server| {
+            backend
+                .session
+                .store()
+                .core(server.id)
+                .is_some_and(|core| core.is_compact())
+        })
+        .map(|server| server.id)
+        .collect();
     LiveContext {
         venues: backend.session.core_venues().clone(),
         core_names,
+        compact,
         core_order,
         active,
         core_groups: config.core_groups.clone(),
