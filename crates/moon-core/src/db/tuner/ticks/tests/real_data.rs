@@ -1208,7 +1208,7 @@ fn real_data_reproduction() {
         let mut file = std::fs::File::create(path).expect("create pairing TSV");
         writeln!(
             file,
-            "core_uid\treport_uid\tkind\tcoin\tentry_ok2\texit_ok\texit_kind\tsell_reason\texit_finding\tstop_moment_ms\tfast\tstop_ema\tstop_delay_s\tstop_mod\tsell_delay_ms\tladder\tstop_pct\tsum_start\tsum_2s\tclose_after_buy_ms\tadd_1m\tadd_5m\tsum_place\tr1m_now\tr1m_step\tr5m_now\tr5m_step\tstated\tbuy\tshort\tstop_loss_raw\tplace_after_buy_ms"
+            "core_uid\treport_uid\tkind\tcoin\tentry_ok2\texit_ok\texit_kind\tsell_reason\texit_finding\tstop_moment_ms\tfast\tstop_ema\tstop_delay_s\tstop_mod\tsell_delay_ms\tladder\tstop_pct\tsum_start\tsum_2s\tclose_after_buy_ms\tadd_1m\tadd_5m\tsum_place\tr1m_now\tr1m_step\tr5m_now\tr5m_step\tstated\tbuy\tshort\tstop_loss_raw\tplace_after_buy_ms\theld_stop_level\theld_stop_fired_after_buy_ms\theld_kind\tstop_trigger\ttrailing_pct"
         )
         .expect("write pairing TSV header");
         file
@@ -1391,6 +1391,8 @@ fn real_data_reproduction() {
             continue;
         }
         let ema_history_path;
+        // The held walk's stop as it fired: its level, its moment and how the walk closed.
+        let held_stop: (Option<f64>, Option<i64>, Option<ExitKind>);
         *kinds_seen.entry(deal.kind.clone()).or_default() += 1;
         // Every kind the axis takes, as the table does: a kind without an entry model replays
         // its exit from the factual entry.
@@ -1738,6 +1740,7 @@ fn real_data_reproduction() {
                 deal.close_ms,
             );
             ema_history_path = held.custom_ema_path;
+            held_stop = (held.stop_level, held.stop_fired_ms, Some(held.exit.kind));
             if let Ok(dir) = std::env::var("MOON_TICKS_DUMP") {
                 // The dump carries the custom-EMA sell formula too, for an analysis outside.
                 let mut dump_keys = keys.clone();
@@ -1803,7 +1806,7 @@ fn real_data_reproduction() {
         if let Some(file) = pair_tsv.as_mut() {
             writeln!(
                 file,
-                "{}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{}\t{:?}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:?}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{}\t{:?}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:?}\t{}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{}",
                 deal.core_uid,
                 deal.report_uid,
                 deal.kind,
@@ -1836,6 +1839,11 @@ fn real_data_reproduction() {
                 deal.is_short,
                 exit.stop_loss_pct,
                 place_ms - deal.buy_ms,
+                held_stop.0,
+                held_stop.1.map(|t| t - deal.buy_ms),
+                held_stop.2,
+                archived.stop.trigger,
+                exit.trailing_pct,
             )
             .expect("write pairing TSV deal");
         }
