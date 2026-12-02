@@ -337,6 +337,7 @@ fn a_replacement_feed_clears_endpoint_scoped_health() {
         logical_cpu_count: Some(16),
         round_trip_ms: Some(180),
         order_api_latency_ms: Some(60),
+        extreme_memory_mode: None,
         updated_ms: 123,
     };
     let mut core = CoreData::new();
@@ -350,6 +351,26 @@ fn a_replacement_feed_clears_endpoint_scoped_health() {
     assert_eq!(core.endpoint, None);
     assert_eq!(core.sys, CoreSysStatus::default());
     assert_eq!(core.sys_rev, previous_rev + 1);
+}
+
+/// A replacement feed may reach a different MoonBot (an edited address, a respawn), so the
+/// Compact mark of the previous connection must not survive it: every core list would otherwise
+/// badge a core on the old one's word. The next report decides again.
+#[test]
+fn a_replacement_feed_drops_the_compact_mark_until_the_core_reports_again() {
+    let report = |mode| CoreSysStatus {
+        extreme_memory_mode: mode,
+        ..CoreSysStatus::default()
+    };
+    let mut core = CoreData::new();
+    assert!(!core.is_compact(), "never reported");
+    core.apply(FeedMsg::SysStatus(report(Some(true))));
+    assert!(core.is_compact());
+
+    core.begin_connection_attempt();
+    assert!(!core.is_compact());
+    core.apply(FeedMsg::SysStatus(report(Some(true))));
+    assert!(core.is_compact());
 }
 
 /// The API-key poll re-reports the same answer every few hours, and MoonProto rebuilds the absolute

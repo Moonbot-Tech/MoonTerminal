@@ -4,6 +4,8 @@
 _version: 1
 
 common.loading: "Đang tải…"
+common.compact_badge: "Compact"
+common.compact_badge_tip: "Lõi ở chế độ tiết kiệm RAM (Compact): chỉ tải các thị trường trong danh sách trắng của các chiến lược được đánh dấu. Đồng coin bị xóa khỏi danh sách trắng vẫn được tải cho đến khi khởi động lại lõi."
 common.empty_period: "Không có giao dịch đã đóng trong kỳ này."
 common.db_read_failed: "Không đọc được cơ sở dữ liệu báo cáo."
 common.db_read_failed_corrupt: "File cơ sở dữ liệu bị hỏng — thử lại cũng không giúp được. Xem tab Nhật ký."

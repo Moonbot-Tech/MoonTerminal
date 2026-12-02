@@ -65,6 +65,7 @@ settings still load.
 | `MOON_SYNTH_LINUX_UPDATE` | off | with `MOON_SYNTH_CORE_STATE`: report a VPS Ubuntu status in this phase (`idle`, `preparing`, `installing`, `failed`, `done`…) for the Core Status Linux row; nothing answers its buttons |
 | `MOON_SYNTH_CORE_UPDATE` | off | with `MOON_SYNTH_CORE_STATE`: report 7.73 N6 and answer the addressed core update with this stage (`downloading`, `preparing`, `closing`, `ready`, `failed`, `refused`); the core never actually leaves |
 | `MOON_SYNTH_TEST_BUILD` | off | with `MOON_SYNTH_CORE_STATE`: report the latest test build the core found (`ready` = 7.73 N9, `checking`, `failed` keeping 7.73 N9, `none`) for the named-update prompts' test-build button |
+| `MOON_SYNTH_COMPACT` | off | report every synthetic core in extreme RAM savings mode, so the Compact badge shows in the core lists |
 | `MOON_STRESS_WINDOWS` | 10 | AddToChart tabs emitted at startup (`add_to_chart` 1..=N) |
 | `MOON_STRESS_CHARTS` | 5 | panels on each of those tabs |
 

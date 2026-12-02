@@ -4,6 +4,8 @@
 _version: 1
 
 common.loading: "Loading…"
+common.compact_badge: "Compact"
+common.compact_badge_tip: "Core in RAM savings mode (Compact): only markets from the whitelists of checked strategies are loaded. A coin removed from a whitelist stays loaded until the core restarts."
 common.empty_period: "No closed trades in this period."
 common.db_read_failed: "Failed to read the reports database."
 common.db_read_failed_corrupt: "The database file is damaged — retrying will not help. See the Log tab."

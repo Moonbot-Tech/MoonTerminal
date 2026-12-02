@@ -597,6 +597,16 @@ fn ban_deadline_ms(at_ms: i64, row: &TempBlacklistRow) -> i64 {
 }
 
 impl CoreData {
+    /// Whether this connection's core reported itself Compact — what every core list's badge reads.
+    ///
+    /// Read from the live telemetry on purpose: a replacement feed clears it
+    /// ([`Self::begin_connection_attempt`]) because the new connection may reach a different
+    /// MoonBot, and an in-client reconnect keeps it. A core that has not reported is not Compact,
+    /// so nothing is marked on a guess.
+    pub fn is_compact(&self) -> bool {
+        self.sys.is_compact()
+    }
+
     /// Keep one Telegram event for the bot, numbered after the last; the oldest goes past
     /// [`MAX_TG_EVENTS`].
     ///

@@ -641,10 +641,17 @@ impl SettingsView {
     ) -> PageParts {
         let p = MoonPalette::active(cx);
         let status = self.backend.read(cx).session.status_map();
-        let (servers, groups, order, venues, endpoints) = {
+        let (servers, groups, order, venues, endpoints, compact) = {
             let b = self.backend.read(cx);
             let d = b.preview.as_ref().unwrap_or(&b.config);
             let venue_map = b.session.core_venues();
+            // Per server, in `d.servers` order: whether its core reported Compact. Hashed into
+            // `settings_sig`, so a mode the core reports later repaints the row.
+            let compact: Vec<bool> = d
+                .servers
+                .iter()
+                .map(|s| b.session.store().core(s.id).is_some_and(|c| c.is_compact()))
+                .collect();
             let venues: Vec<_> = d
                 .servers
                 .iter()
@@ -662,6 +669,7 @@ impl SettingsView {
                 moon_core::session::core_order::CoreOrder::new(d),
                 venues,
                 super::endpoints::endpoint_cells(&d.servers),
+                compact,
             )
         };
         let keys: Vec<u64> = self.conn.iter().map(|r| r.row_key).collect();
@@ -699,6 +707,7 @@ impl SettingsView {
                     feeds_on: feed_count(&s.feed),
                     active: s.active,
                     dot: CoreDot::of(s.active, key_readable, status.get(&s.id)),
+                    compact: compact.get(i).copied().unwrap_or(false),
                 })
             })
             .collect();

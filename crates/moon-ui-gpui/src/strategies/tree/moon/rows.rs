@@ -45,8 +45,17 @@ pub(super) fn render_row(
             selected,
             checked,
             engine,
+            ram_saver,
         } => {
             let core = *core;
+            // The preference is read live like `step` above; whether the core is Compact comes
+            // from the cached build, which hashes it.
+            let badge = (*ram_saver && view.read(app).prefs.compact_badge).then(|| {
+                crate::controls::compact_badge::compact_badge(
+                    SharedString::from(format!("strat-core-compact-{core}")),
+                    app,
+                )
+            });
             core_folder_row(
                 view,
                 node_id,
@@ -68,6 +77,7 @@ pub(super) fn render_row(
                 // with nothing under it, because what it covers is the whole core.
                 FolderFill::Populated,
                 *engine,
+                badge,
                 step,
                 app,
             )
@@ -108,6 +118,7 @@ pub(super) fn render_row(
                 400.0,
                 ToggleTarget::Folder(core, path),
                 *fill,
+                None,
                 None,
                 step,
                 app,
@@ -160,6 +171,7 @@ pub(super) fn render_row(
                 ToggleTarget::Deleted(core),
                 // Deleted is only ever drawn when it holds rows.
                 FolderFill::Populated,
+                None,
                 None,
                 step,
                 app,

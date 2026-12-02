@@ -47,6 +47,13 @@ pub enum EngineActionKind {
     ExtremeMemoryMode {
         on: bool,
     },
+    /// A Compact core re-read its checked strategies' whitelists and loaded the markets it was
+    /// missing (moonproto `markets().expand_compact()`, MoonBot 7.73 N8 and later). The terminal
+    /// asks for it by itself when a confirmed whitelist gains a coin (`feed::live::compact_expand`).
+    ExpandCompactMarkets {
+        /// Markets the core added; `None` when the action failed.
+        added: Option<u32>,
+    },
 }
 
 /// Result of an asynchronous Engine action on the core.

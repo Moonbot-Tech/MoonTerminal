@@ -387,6 +387,8 @@ pub(super) fn build_core_root(
             // Filter-aware coverage, including when this core is collapsed and `matched` is empty.
             checked: checks.root(),
             engine,
+            // Hashed in `cache::data_sig` beside the other store inputs of this row.
+            ram_saver: cd.is_compact(),
         },
     );
     Some(

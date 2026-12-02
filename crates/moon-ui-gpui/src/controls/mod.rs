@@ -42,6 +42,7 @@ pub(crate) mod coin_open;
 pub(crate) mod coin_search;
 pub(crate) mod coin_token;
 pub(crate) mod color_picker;
+pub(crate) mod compact_badge;
 mod core_broadcast;
 mod core_combo;
 mod core_group_dialogs;

@@ -2674,6 +2674,7 @@ fn profit_monitor_display_preferences_and_open_state_stay_wired() {
     );
     for key in [
         "profit_monitor_exchange_icons",
+        "profit_monitor_compact_badge",
         "profit_monitor_last_trade",
         "profit_monitor_flash",
         "profit_monitor_group_sections",

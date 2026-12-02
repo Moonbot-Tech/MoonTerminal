@@ -155,6 +155,10 @@ pub(crate) fn data_sig(
         // about the strategies, and that folder is exactly what this input contributes.
         cd.folders_rev.hash(&mut h);
         open_orders_digest(cd).hash(&mut h);
+        // The core row's Compact badge. The value itself rather than `sys_rev`: that counter moves
+        // with every CPU and ping sample and would rebuild the tree each second, while the mode
+        // changes only with a restart of the core.
+        cd.is_compact().hash(&mut h);
     }
     let store_sig = h.finish();
 

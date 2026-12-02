@@ -94,6 +94,7 @@ impl Render for StratDragHarness {
             selected: false,
             checked: false,
             engine: None,
+            ram_saver: false,
         });
         let folder_dest = drop_dest(&NodeData::Folder {
             fill: super::moon::FolderFill::Populated,

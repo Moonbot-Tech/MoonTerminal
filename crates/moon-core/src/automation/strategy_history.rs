@@ -99,7 +99,10 @@ pub fn run(args: Args) -> Result<Value> {
 /// The strategy schema the core streams carries a type and a widget kind per field but no list
 /// marker, so the names are kept here, once, for every reader that sizes or diffs a strategy
 /// value: `strategy_versions` below, and the Station's `action_preview` and `strategy_compare`.
-const COIN_LIST_FIELDS: [&str; 2] = [crate::feed::FIELD_COINS_BLACK_LIST, "CoinsWhiteList"];
+const COIN_LIST_FIELDS: [&str; 2] = [
+    crate::feed::FIELD_COINS_BLACK_LIST,
+    crate::feed::FIELD_COINS_WHITE_LIST,
+];
 
 /// The items of one strategy field's value, trimmed, non-empty and as written.
 ///

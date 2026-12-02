@@ -43,6 +43,8 @@ pub(super) struct StrategiesPrefs {
     pub(super) params_full: bool,
     /// Whether section and field rows carry the localized human name under Moonbot's identifier.
     pub(super) human_labels: bool,
+    /// Whether a Compact core's root row carries the "Compact" badge.
+    pub(super) compact_badge: bool,
 }
 
 impl Default for StrategiesPrefs {
@@ -53,7 +55,8 @@ impl Default for StrategiesPrefs {
     /// text step ships at zero so the pane renders at exactly the theme base, and full mode stays
     /// off for the same reason as active-only: an upgrade must not silently change what the pane
     /// shows. Human labels ship ON: they arrived on by construction, so keeping them is what
-    /// leaves the pane unchanged.
+    /// leaves the pane unchanged. The Compact badge ships ON as a new display feature: it decorates
+    /// rows that are already there and draws nothing on a core that is not Compact.
     fn default() -> Self {
         Self {
             group_by_venue: true,
@@ -61,6 +64,7 @@ impl Default for StrategiesPrefs {
             tree_text_step: STRATEGIES_TREE_TEXT_STEP_DEFAULT,
             params_full: false,
             human_labels: true,
+            compact_badge: true,
         }
     }
 }
@@ -166,12 +170,30 @@ pub(crate) fn human_labels(layout: &moon_core::config::WindowLayout) -> bool {
     (HUMAN_LABELS.saved)(layout).unwrap_or_else(|| StrategiesPrefs::default().human_labels)
 }
 
+/// Mark a Compact core's root row with the "Compact" badge — a core that loads only its checked
+/// strategies' whitelisted markets, which is what an edit in this window changes.
+const COMPACT_BADGE: PrefRow = PrefRow {
+    id: "compact-badge",
+    group: DISPLAY_GROUP,
+    label: "strat.settings.compact_badge",
+    read: |prefs| prefs.compact_badge,
+    set: |prefs, value| prefs.compact_badge = value,
+    saved: |layout| layout.strategies_compact_badge,
+    store: |layout, value| layout.strategies_compact_badge = Some(value),
+};
+
 /// Every preference, in the order `restore` resolves them. Persistence covers all of them wherever
 /// their control lives.
-const PREF_ROWS: [&PrefRow; 4] = [&GROUP_BY_VENUE, &ACTIVE_ONLY, &PARAMS_FULL, &HUMAN_LABELS];
+const PREF_ROWS: [&PrefRow; 5] = [
+    &GROUP_BY_VENUE,
+    &ACTIVE_ONLY,
+    &PARAMS_FULL,
+    &HUMAN_LABELS,
+    &COMPACT_BADGE,
+];
 
 /// The subset the settings popup renders, in display order.
-const POPUP_ROWS: [&PrefRow; 2] = [&GROUP_BY_VENUE, &HUMAN_LABELS];
+const POPUP_ROWS: [&PrefRow; 3] = [&GROUP_BY_VENUE, &HUMAN_LABELS, &COMPACT_BADGE];
 
 impl StrategiesView {
     /// Apply and persist one Strategies display preference.

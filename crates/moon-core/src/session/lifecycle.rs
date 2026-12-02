@@ -878,9 +878,13 @@ impl SessionManager {
                     }
                     telemetry @ FeedMsg::SysStatus(_) => {
                         // The warning sampler reads every sample and publishes its own UI edge.
-                        // A health ping is not a change to orders, charts, or account controls.
+                        // A health ping is not a change to orders, charts, or account controls —
+                        // except the core's Compact mode, which the core lists badge and which
+                        // changes only with a restart of the core, so it wakes the UI on its edge.
                         if let Some(core) = self.store.core_mut(sess.id) {
+                            let before = core.sys.extreme_memory_mode;
                             core.apply(telemetry);
+                            stats.ui_state |= core.sys.extreme_memory_mode != before;
                         }
                     }
                     other => {

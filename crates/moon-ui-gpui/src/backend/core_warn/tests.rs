@@ -67,6 +67,7 @@ fn sample(id: CoreId, ip: [u8; 4], cpu: Option<u8>, used: Option<u16>) -> CoreSa
             system_cpu_percent: cpu,
             process_cpu_percent: cpu,
             used_memory_mb: used,
+            extreme_memory_mode: None,
             updated_ms: 1,
             ..CoreSysStatus::default()
         },
@@ -83,6 +84,7 @@ fn sample_rtt(id: CoreId, ip: [u8; 4], rtt: Option<u32>) -> CoreSample {
         status: ConnStatus::Ready,
         sys: CoreSysStatus {
             round_trip_ms: rtt,
+            extreme_memory_mode: None,
             updated_ms: 1,
             ..CoreSysStatus::default()
         },
@@ -99,6 +101,7 @@ fn sample_exch(id: CoreId, ip: [u8; 4], exch: Option<u16>) -> CoreSample {
         status: ConnStatus::Ready,
         sys: CoreSysStatus {
             order_api_latency_ms: exch,
+            extreme_memory_mode: None,
             updated_ms: 1,
             ..CoreSysStatus::default()
         },
@@ -125,6 +128,7 @@ fn sample_conn(id: CoreId, ip: [u8; 4], status: ConnStatus) -> CoreSample {
         ip: Some(IpAddr::V4(Ipv4Addr::from(ip))),
         status,
         sys: CoreSysStatus {
+            extreme_memory_mode: None,
             updated_ms: 1,
             ..CoreSysStatus::default()
         },
@@ -315,6 +319,7 @@ fn tick_emits_server_and_core_ring_samples() {
             process_cpu_percent: Some(proc_cpu),
             used_memory_mb: Some(used),
             free_physical_memory_mb: Some(500),
+            extreme_memory_mode: None,
             updated_ms: updated,
             ..CoreSysStatus::default()
         },
