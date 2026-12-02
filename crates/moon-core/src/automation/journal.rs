@@ -43,29 +43,7 @@ pub fn summarize(action: &Action, preview: &Value) -> Summary {
     let (subject, changes) = match action {
         Action::StrategyEdit {
             apply_to_orders, ..
-        } => {
-            let changed: Vec<&Value> = preview["strategies"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|strategy| strategy["unchanged"] != true)
-                .collect();
-            let (subject, mut changes) = match changed.as_slice() {
-                [one] => (
-                    strategy_name(&one["after"]).or_else(|| strategy_name(&one["before"])),
-                    strategy_diff(&one["before"], &one["after"]),
-                ),
-                many => (None, batch_fields(many)),
-            };
-            // Not a strategy value, but it rewrites live orders: the entry must not read as a
-            // settings change alone.
-            if *apply_to_orders {
-                changes.push(change("apply_to_orders", &Value::Null, &json!(true)));
-            }
-            let mut summary = bounded(subject, changes);
-            summary.strategies = u32::try_from(changed.len()).unwrap_or(u32::MAX);
-            return summary;
-        }
+        } => return strategy_edit_summary(preview, *apply_to_orders),
         Action::StrategyCreate { name, fields, .. } => (
             Some(name.clone()),
             fields
@@ -121,30 +99,8 @@ pub fn summarize(action: &Action, preview: &Value) -> Summary {
             planned_sell_price,
             ..
         } => {
-            let mut changes = vec![
-                change(
-                    "side",
-                    &Value::Null,
-                    &json!(if *short { "SHORT" } else { "LONG" }),
-                ),
-                change("price", &Value::Null, &json!(price)),
-                // The preview's amount, not the command's: a selected strategy can override it.
-                change(
-                    "balance_amount",
-                    &Value::Null,
-                    &json!(format!(
-                        "{} {}",
-                        text(&preview["initial_order_balance_amount"]).unwrap_or_default(),
-                        text(&preview["balance_currency"]).unwrap_or_default(),
-                    )),
-                ),
-            ];
-            if let Some(sell) = planned_sell_price {
-                changes.push(change("planned_sell_price", &Value::Null, &json!(sell)));
-            }
-            if let Some(id) = strategy_id {
-                changes.push(change("strategy_id", &Value::Null, &json!(id.to_string())));
-            }
+            let changes =
+                order_place_changes(preview, *short, *price, *strategy_id, *planned_sell_price);
             (Some(market.clone()), changes)
         }
         Action::OrderCancel { uid } => (Some(order_subject(before, *uid)), Vec::new()),
@@ -174,6 +130,77 @@ pub fn summarize(action: &Action, preview: &Value) -> Summary {
         ),
     };
     bounded(subject, changes)
+}
+
+/// A strategy edit's entry: one strategy's own diff, or a batch's shared fields, and the count.
+///
+/// Args:
+///     preview: The preview the edit was approved against.
+///     apply_to_orders: Whether the edit also refreshes the strategies' standing orders.
+fn strategy_edit_summary(preview: &Value, apply_to_orders: bool) -> Summary {
+    let changed: Vec<&Value> = preview["strategies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|strategy| strategy["unchanged"] != true)
+        .collect();
+    let (subject, mut changes) = match changed.as_slice() {
+        [one] => (
+            strategy_name(&one["after"]).or_else(|| strategy_name(&one["before"])),
+            strategy_diff(&one["before"], &one["after"]),
+        ),
+        many => (None, batch_fields(many)),
+    };
+    // Not a strategy value, but it rewrites live orders: the entry must not read as a
+    // settings change alone.
+    if apply_to_orders {
+        changes.push(change("apply_to_orders", &Value::Null, &json!(true)));
+    }
+    let mut summary = bounded(subject, changes);
+    summary.strategies = u32::try_from(changed.len()).unwrap_or(u32::MAX);
+    summary
+}
+
+/// The values a new order is placed with, as the journal states them.
+///
+/// Args:
+///     preview: The preview the order was approved against.
+///     short: Whether the order opens a short.
+///     price: The requested price.
+///     strategy_id: The strategy the order goes out under, if one was selected.
+///     planned_sell_price: The requested sell price, if any.
+fn order_place_changes(
+    preview: &Value,
+    short: bool,
+    price: f64,
+    strategy_id: Option<u64>,
+    planned_sell_price: Option<f64>,
+) -> Vec<AuditChange> {
+    let mut changes = vec![
+        change(
+            "side",
+            &Value::Null,
+            &json!(if short { "SHORT" } else { "LONG" }),
+        ),
+        change("price", &Value::Null, &json!(price)),
+        // The preview's amount, not the command's: a selected strategy can override it.
+        change(
+            "balance_amount",
+            &Value::Null,
+            &json!(format!(
+                "{} {}",
+                text(&preview["initial_order_balance_amount"]).unwrap_or_default(),
+                text(&preview["balance_currency"]).unwrap_or_default(),
+            )),
+        ),
+    ];
+    if let Some(sell) = planned_sell_price {
+        changes.push(change("planned_sell_price", &Value::Null, &json!(sell)));
+    }
+    if let Some(id) = strategy_id {
+        changes.push(change("strategy_id", &Value::Null, &json!(id.to_string())));
+    }
+    changes
 }
 
 /// What the owner changed in a client's permissions: one change per core whose permissions differ,
