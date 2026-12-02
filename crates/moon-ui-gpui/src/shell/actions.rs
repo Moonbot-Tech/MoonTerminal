@@ -725,6 +725,12 @@ fn engine_action_label(
         K::ExtremeMemoryMode { on: false } => {
             t!("shell.engine_action.extreme_memory_off").to_string()
         }
+        K::ExpandCompactMarkets { added: Some(n) } => {
+            t!("shell.engine_action.expand_compact_added", n = n).to_string()
+        }
+        K::ExpandCompactMarkets { added: None } => {
+            t!("shell.engine_action.expand_compact").to_string()
+        }
     }
 }
 

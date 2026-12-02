@@ -12,6 +12,13 @@
 //!   and reports only the names that were new, as `MarketsEvent::NewMarketsAdded`. A listing adds
 //!   a handful of markets; a new venue adds most of its universe in one refresh. That turnover is
 //!   the signal — the market count alone is not, since the merge keeps the old venue's markets.
+//!
+//! Not on a Compact core (extreme RAM savings mode). Such a core loads only its checked
+//! strategies' whitelisted markets and grows its catalogue in large steps by design: a whitelist
+//! expansion (`compact_expand`) can add hundreds of markets to a list of a few dozen, which the
+//! turnover rule reads as a new venue and answers with a full respawn of the client. MoonProto
+//! documents the same: catalogue growth is not evidence of an exchange change there. A server
+//! restart still counts on every core.
 
 use moonproto::LifecycleEvent;
 use moonproto::state::MarketsEvent;
@@ -41,19 +48,29 @@ pub(super) fn stale_on_lifecycle(ev: &LifecycleEvent) -> Option<IdentityStaleCau
     matches!(ev, LifecycleEvent::ServerRestart).then_some(IdentityStaleCause::ServerRestart)
 }
 
+/// What the turnover rule needs to know about the client's catalogue after a refresh.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RetainedCatalog {
+    /// Markets the client retains after the refresh.
+    pub total: usize,
+    /// Whether the core runs in extreme RAM savings mode, where growth is not a venue signal.
+    pub compact: bool,
+}
+
 /// Whether a market-list refresh replaced enough of the universe to mean a new exchange.
 ///
 /// Args:
 ///     ev: The markets event being drained.
-///     total: Markets the client retains after the refresh; asked only for an adding refresh, so
-///         the snapshot read behind it is skipped for every other event.
+///     catalog: The retained catalogue after the refresh; asked only for an adding refresh past
+///         the floor, so the snapshot read behind it is skipped for every other event.
 ///
 /// Returns:
 ///     The turnover cause when the refresh added at least [`TURNOVER_MIN_ADDED`] markets and at
-///     least a [`TURNOVER_SHARE_DIVISOR`]th of `total`; `None` otherwise.
+///     least a [`TURNOVER_SHARE_DIVISOR`]th of the total on a core that is not Compact; `None`
+///     otherwise.
 pub(super) fn stale_on_markets(
     ev: &MarketsEvent,
-    total: impl FnOnce() -> usize,
+    catalog: impl FnOnce() -> RetainedCatalog,
 ) -> Option<IdentityStaleCause> {
     let MarketsEvent::NewMarketsAdded { names } = ev else {
         return None;
@@ -62,8 +79,8 @@ pub(super) fn stale_on_markets(
     if added < TURNOVER_MIN_ADDED {
         return None;
     }
-    let total = total();
-    (added * TURNOVER_SHARE_DIVISOR >= total)
+    let RetainedCatalog { total, compact } = catalog();
+    (!compact && added * TURNOVER_SHARE_DIVISOR >= total)
         .then_some(IdentityStaleCause::MarketTurnover { added, total })
 }
 

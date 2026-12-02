@@ -119,6 +119,11 @@ pub const DETECT_MSG_KEEP: usize = 200;
 /// [`crate::symbol::coin_list`]; the core-wide blacklist is the comma-only one.
 pub const FIELD_COINS_BLACK_LIST: &str = "CoinsBlackList";
 
+/// The strategy field holding its coin whitelist, spelled and split like
+/// [`FIELD_COINS_BLACK_LIST`]. On a Compact core the checked strategies' whitelists also decide
+/// which markets the core loads at all (`feed::live::compact_expand`).
+pub const FIELD_COINS_WHITE_LIST: &str = "CoinsWhiteList";
+
 /// Longest strategy name retained on a detect, in characters.
 ///
 /// Same reasoning as [`DETECT_MSG_KEEP`] and a quarter of it: the wire type behind a strategy name

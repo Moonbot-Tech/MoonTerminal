@@ -37,6 +37,7 @@ mod archive_probe;
 mod capture;
 mod client_settings;
 mod commands;
+mod compact_expand;
 // The format a new strategy is sent in; the automation create stamps through it too.
 pub(crate) use commands::revision_stamp;
 mod convert;
@@ -411,6 +412,11 @@ pub(super) fn run(
     // changes because strategy fields are expensive and need not be sent every second.
     let mut last_schema_rev: u64 = u64::MAX;
     let mut last_strat_sig: u64 = u64::MAX;
+    // The checked strategies' whitelist coins this client last saw confirmed; a Compact core is
+    // asked to load new ones when the set gains a coin (`compact_expand`).
+    let mut whitelist_watch = compact_expand::WhitelistWatch::default();
+    // Whether the core runs Compact, kept across the Ping-less gap after a hard reconnect.
+    let mut compact_flag = compact_expand::CompactFlag::default();
     // Folder-tree cursors. Two of them because the tree moves for two independent reasons: the core
     // versions it whenever a folder is created or deleted, and the folders the STRATEGIES imply
     // change whenever a strategy's path does — which the version does not see.
@@ -1118,12 +1124,18 @@ pub(super) fn run(
             if !turnover_armed {
                 continue;
             }
-            let total = || {
-                client
-                    .snapshot()
-                    .map_or(0, |snap| snap.markets().iter().count())
+            let catalog = || {
+                let snap = client.snapshot();
+                // Through the remembered flag: the turnover after a hard reconnect lands before the
+                // first Ping refills the mode, and that is exactly when a Compact core's grown
+                // catalogue arrives in one piece.
+                let health = snap.as_ref().map(|s| s.kernel_health()).unwrap_or_default();
+                identity_refresh::RetainedCatalog {
+                    total: snap.map_or(0, |snap| snap.markets().iter().count()),
+                    compact: compact_flag.read(&health) == Some(true),
+                }
             };
-            if let Some(cause) = identity_refresh::stale_on_markets(markets_ev, total) {
+            if let Some(cause) = identity_refresh::stale_on_markets(markets_ev, catalog) {
                 let _ = tx.send(FeedMsg::IdentityStale(cause));
             }
         }
@@ -1421,7 +1433,21 @@ pub(super) fn run(
                             );
                         }
                     }
-                    engine_actions.push(convert::engine_action_result(e));
+                    let result = convert::engine_action_result(e);
+                    if matches!(
+                        result.kind,
+                        crate::feed::EngineActionKind::ExpandCompactMarkets { .. }
+                    ) {
+                        whitelist_watch.settled(result.success);
+                    }
+                    if compact_expand::toasts(&result) {
+                        engine_actions.push(result);
+                    } else {
+                        log::info!(
+                            "core {} compact market expansion added no markets",
+                            crate::feed::core_label(server.id)
+                        );
+                    }
                 }
                 Event::CandlesSnapshot(moonproto::state::CandlesSnapshotEvent::Ready {
                     summary,
@@ -2832,6 +2858,43 @@ pub(super) fn run(
                 let strategies_changed = sig != last_strat_sig;
                 if strategies_changed {
                     last_strat_sig = sig;
+                    // A confirmed whitelist edit or a check toggle moves the signature, so it lands
+                    // here; a same-revision completion of fields does not, and is seen with the
+                    // next change instead.
+                    let info = snap.server_info();
+                    let eligible = compact_expand::eligibility(
+                        compact_flag.read(&snap.kernel_health()),
+                        compact_expand::supports_expand(
+                            info.server_version,
+                            info.version_suffix.as_deref(),
+                        ),
+                    );
+                    let ask = whitelist_watch.observe(
+                        strats.snapshots().filter_map(|s| {
+                            match s.fields.get(crate::feed::FIELD_COINS_WHITE_LIST) {
+                                Some(moonproto::FieldValue::String(text)) if s.checked => {
+                                    Some(text.as_str())
+                                }
+                                _ => None,
+                            }
+                        }),
+                        eligible,
+                    );
+                    if ask {
+                        match client.markets().expand_compact() {
+                            Ok(_) => log::info!(
+                                "core {} whitelist gained a coin; compact market expansion requested",
+                                crate::feed::core_label(server.id)
+                            ),
+                            Err(error) => {
+                                whitelist_watch.settled(false);
+                                log::warn!(
+                                    "core {} compact market expansion request failed: {error}",
+                                    crate::feed::core_label(server.id)
+                                );
+                            }
+                        }
+                    }
                     // The order table's Strat column resolves strat_id to kind through this same
                     // registry in `build_order_row`. The registry is populated AFTER orders, while
                     // the table normally rebuilds only on order events, so raw strat_id values are
