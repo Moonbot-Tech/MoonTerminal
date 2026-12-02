@@ -1008,6 +1008,11 @@ impl Stops {
         }
     }
 
+    /// The ticker arrival the ladder took its last step at; `None` without a step.
+    pub(super) fn ladder_step_ms(&self) -> Option<i64> {
+        self.ladder.as_ref().and_then(Ladder::last_step_ms)
+    }
+
     /// Which rule fired the stop the walk closed on; `None` when no stop fired.
     pub(super) fn fired_trigger(&self) -> Option<StopTrigger> {
         self.fired_rule

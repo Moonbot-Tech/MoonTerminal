@@ -16,7 +16,8 @@
 //! `MOON_TICKS_LATENCY_BASE_MS` with that plus each core's archived round trip, the entry's only
 //! unless `MOON_TICKS_LATENCY_EXIT` is set; `MOON_TICKS_PATH_DEBUG` prints each order's modelled
 //! and archived path; `MOON_TICKS_VARIANT="Key=value,…"` replays each deal under those values laid
-//! over its own and prints the line it walked; `MOON_TICKS_SEARCH=<kind>` runs the search over
+//! over its own and prints the line it walked; `MOON_TICKS_TICKER_STOP_MS=<ms>` judges a stop
+//! fired on the ticker's clock with that tolerance; `MOON_TICKS_SEARCH=<kind>` runs the search over
 //! that kind's fit deals, the Delta Modifiers section alone, and prints what it found); the
 //! application never moves its data root on a variable.
 
@@ -1309,6 +1310,10 @@ fn real_data_reproduction() {
     if let Some(rule) = stop_fill {
         eprintln!("stop fill override: {rule:?}");
     }
+    // `MOON_TICKS_TICKER_STOP_MS=2300`: `ModelSettings::ticker_stop_time_ms` for the run.
+    let ticker_stop_ms = std::env::var("MOON_TICKS_TICKER_STOP_MS")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok());
     eprintln!("replace round trip per core: {round_trips:?} · base {latency_base:?}");
     // The live deltas' history bars (`deltas::track_for`), off this data root's kline cache —
     // opened on a COPY of the data root: opening prunes past the retention, as the app does.
@@ -1492,6 +1497,9 @@ fn real_data_reproduction() {
         }
         if let Some(rule) = stop_fill {
             exit.model.stop_fill = rule;
+        }
+        if let Some(ms) = ticker_stop_ms {
+            exit.model.ticker_stop_time_ms = ms;
         }
         if std::env::var_os("MOON_TICKS_LATENCY_EXIT").is_some() {
             exit.model.latency_ms = core_latency;

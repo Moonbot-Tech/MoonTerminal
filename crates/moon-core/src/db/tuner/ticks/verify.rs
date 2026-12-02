@@ -47,7 +47,7 @@ use super::exit::ExitModel;
 use super::exit::line::LinePoint;
 use super::exit::sell_order::{take_is_recorded, take_model_for};
 use super::exit::stops::trailing::trailing_level;
-use super::exit::stops::{guarded_stop_level, immediate_stop, stop_pct};
+use super::exit::stops::{StopTrigger, guarded_stop_level, immediate_stop, stop_pct};
 use super::mshot::MshotParams;
 use super::settings::ModelSettings;
 use super::{
@@ -381,6 +381,15 @@ pub fn verify(
         // No line stood at the close: a miss of the exit group, not an unanswered question.
         (ExitFinding::Miss(ExitMiss::NoLevel), None, None)
     } else if closed.kind == ExitKind::Stop && exit_rule_matches(closed.kind, &deal.sell_reason) {
+        // A stop the trailing fired, or one that fired within a ticker period of the ladder's
+        // step, fired on the ticker's clock (`ModelSettings::ticker_stop_time_ms`).
+        let ticker_clocked = walked.stop_trigger == Some(StopTrigger::Trailing)
+            || walked
+                .stop_step_ms
+                .zip(walked.stop_fired_ms)
+                .is_some_and(|(step, fired)| {
+                    (0..=model.ticker_period_ms).contains(&(fired - step))
+                });
         let (finding, dev, points, moment_ms) = verify_stop(
             deal,
             &fact_exit,
@@ -391,6 +400,7 @@ pub fn verify(
             },
             walked.stop_level,
             exit_points,
+            ticker_clocked,
         );
         stop_moment_ms = moment_ms;
         (finding, dev, points)
@@ -667,6 +677,9 @@ fn is_fill_point(deal: &Deal, exit: &ExitParams, last: (i64, f64), prev: (i64, f
 ///     stop_level: Where the walk's stop stood when it fired — a ladder step's level once one was
 ///         taken; `None` falls back to the first stop's level.
 ///     exit_points: The archived Exit line, when the archive holds it.
+///     ticker_clocked: The modelled stop fired on the ticker's clock — by the trailing, or on the
+///         ladder's step — and is timed with `ModelSettings::ticker_stop_time_ms` when that is
+///         wider than the stop's own tolerance.
 fn verify_stop(
     deal: &Deal,
     exit: &ExitParams,
@@ -674,6 +687,7 @@ fn verify_stop(
     closed: Exit,
     stop_level: Option<f64>,
     exit_points: Option<&[(i64, f64)]>,
+    ticker_clocked: bool,
 ) -> (
     ExitFinding,
     Option<f64>,
@@ -707,10 +721,15 @@ fn verify_stop(
     });
     let line_ok = points.is_none_or(|(matched, total)| matched == total);
     let trailing_fact = reason_starts_with(deal.sell_reason.trim(), REASON_TRAILING);
-    let tolerance_ms = if exit.fast_stop_loss && !trailing_fact {
+    let own_tolerance_ms = if exit.fast_stop_loss && !trailing_fact {
         exit.model.point_time_ms
     } else {
         exit.model.book_stop_time_ms
+    };
+    let tolerance_ms = if ticker_clocked {
+        own_tolerance_ms.max(exit.model.ticker_stop_time_ms)
+    } else {
+        own_tolerance_ms
     };
     let late_ms = closed.t_ms - activation.unwrap_or(deal.close_ms);
     let on_time = late_ms.abs() <= tolerance_ms;

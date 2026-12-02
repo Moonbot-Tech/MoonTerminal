@@ -165,6 +165,15 @@ pub(super) const MODEL_FIELDS: &[ModelField] = &[
         set: |m, v| m.book_stop_time_ms = v as i64,
     },
     ModelField {
+        id: "ticker-stop-time",
+        label: "analytics.ticks.model_ticker_stop_time",
+        tip: "analytics.ticks.model_ticker_stop_time_tip",
+        section: Section::Verdict,
+        whole: true,
+        get: |m| m.ticker_stop_time_ms as f64,
+        set: |m, v| m.ticker_stop_time_ms = v as i64,
+    },
+    ModelField {
         id: "price",
         label: "analytics.ticks.model_price",
         tip: "analytics.ticks.model_price_tip",

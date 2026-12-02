@@ -86,6 +86,12 @@ pub struct ModelSettings {
     pub point_time_ms: i64,
     /// Verdict: how far apart in time a modelled and a factual book-watching stop may fire.
     pub book_stop_time_ms: i64,
+    /// Verdict: how far apart in time a modelled stop fired by a ticker-clocked rule — the
+    /// trailing, or a stop that fired on the ladder's step — and the fact's may fire. Those rules
+    /// read the core's REST ticker, whose phase is on no record, so a miss of one arrival moves
+    /// the fire by a period or more. 0 keeps the stop's own tolerance (`point_time_ms` for a fast
+    /// stop): off by default.
+    pub ticker_stop_time_ms: i64,
     /// Verdict: how far a modelled price may sit from the fact's.
     pub price_pct: f64,
     /// Verdict: how far a modelled stop level may sit from the one the core fixed.
@@ -111,6 +117,7 @@ impl Default for ModelSettings {
             pump_peak_lookback_ms: PUMP_PEAK_LOOKBACK_MS,
             point_time_ms: POINT_TIME_TOLERANCE_MS,
             book_stop_time_ms: BOOK_STOP_TIME_TOLERANCE_MS,
+            ticker_stop_time_ms: 0,
             price_pct: super::PRICE_TOLERANCE * 100.0,
             stop_price_pct: STOP_PRICE_TOLERANCE * 100.0,
             fill_improvement_pct: FILL_IMPROVEMENT_TOLERANCE * 100.0,
@@ -171,6 +178,7 @@ impl ModelSettings {
             pump_peak_lookback_ms: ms(self.pump_peak_lookback_ms, 0),
             point_time_ms: ms(self.point_time_ms, 0),
             book_stop_time_ms: ms(self.book_stop_time_ms, 0),
+            ticker_stop_time_ms: ms(self.ticker_stop_time_ms, 0),
             price_pct: pct(self.price_pct, d.price_pct),
             stop_price_pct: pct(self.stop_price_pct, d.stop_price_pct),
             fill_improvement_pct: pct(self.fill_improvement_pct, d.fill_improvement_pct),
