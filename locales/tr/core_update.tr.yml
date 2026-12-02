@@ -59,12 +59,14 @@ core_update.skipped_offline: "%{n} çevrimdışı"
 core_update.skipped_already_one: "%{n} zaten güncelleniyor"
 core_update.skipped_already_few: "%{n} zaten güncelleniyor"
 core_update.skipped_already_many: "%{n} zaten güncelleniyor"
+core_update.skipped_current: "%{n} zaten bu sürümde"
 # A release press replaces a lettered (test) build; builds lists the distinct letters.
 core_update.release_replaces_test_one: "%{n} çekirdek %{builds} test sürümünde — yayın sürümü onun yerini alır"
 core_update.release_replaces_test_few: "%{n} çekirdek %{builds} test sürümünde — yayın sürümü onun yerini alır"
 core_update.release_replaces_test_many: "%{n} çekirdek %{builds} test sürümünde — yayın sürümü onun yerini alır"
 # A press that queued nothing at all; reasons joins the skipped_* phrases above.
 core_update.notice.none: "Kuyruğa hiçbir şey eklenmedi: %{reasons}."
+core_update.notice.partial: "Kuyruğa alınan: %{n}; atlanan: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Tümünü yayın sürümüne güncelle"
 core_update.fleet.behind_none: "Burada görünen en yeni sürüme göre daha eski sürüm bildiren çekirdek yok ve terminal Moonbot yayınlarını göremiyor."

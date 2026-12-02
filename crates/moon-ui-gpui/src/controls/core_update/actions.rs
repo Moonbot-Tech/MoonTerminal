@@ -15,7 +15,7 @@ use moon_core::session::core_update::{CoreUpdatePhase, UpdateEnqueueReport};
 use moon_ui::{MoonNotification, MoonWindowExt as _};
 use rust_i18n::t;
 
-use super::{open_named_dialog, skip_reasons};
+use super::{current_reason, open_named_dialog, skip_reasons};
 use crate::Backend;
 
 /// Enqueue every core in a scope -- one core or many -- for the requested target, filling the
@@ -41,11 +41,12 @@ pub(crate) fn update_scope(
         let now_ms = moon_core::util::now_unix_ms_i64();
         let report = backend.session.enqueue_core_updates(cores, target, now_ms);
         log::info!(
-            "update enqueue for {} core(s) in scope: {} accepted, {} skipped offline/unreachable, {} skipped already tracked",
+            "update enqueue for {} core(s) in scope: {} accepted, {} skipped offline/unreachable, {} skipped already tracked, {} skipped already on the build",
             cores.len(),
             report.accepted,
             report.skipped_offline,
             report.skipped_already,
+            report.skipped_current,
         );
         cx.notify();
         report
@@ -117,6 +118,7 @@ pub(crate) fn retry_core(
                 accepted: 0,
                 skipped_offline: usize::from(!tracked),
                 skipped_already: usize::from(tracked),
+                skipped_current: 0,
             },
             window,
             app,
@@ -136,13 +138,14 @@ fn core_name(backend: &Entity<Backend>, core: CoreId, app: &App) -> String {
         .unwrap_or_else(|| core.to_string())
 }
 
-/// Say so when a press queued nothing at all.
+/// Say so when a press queued nothing at all, or skipped cores already on the named build.
 ///
-/// Only the WHOLE refusal gets a notice. A partial skip was already announced before the press --
-/// by the server button's tooltip, the menu's leading row, or the confirm's list of names -- and
-/// repeating it on every press of a server with one core offline would be noise. A press that
-/// queued nothing changed nothing on screen, which is exactly the silence the update page used to
-/// answer with.
+/// The WHOLE refusal gets a notice. A partial skip for being offline or already updating was
+/// announced before the press -- by the server button's tooltip, the menu's leading row, or the
+/// confirm's list of names -- and repeating it on every press of a server with one core offline
+/// would be noise. A press that queued nothing changed nothing on screen, which is exactly the
+/// silence the update page used to answer with. Cores skipped for already running the named build
+/// were NOT announced before -- nothing knew the target yet -- so a partial press says so too.
 ///
 /// Args:
 ///     report: What the queue accepted and skipped.
@@ -150,9 +153,23 @@ fn core_name(backend: &Entity<Backend>, core: CoreId, app: &App) -> String {
 ///     app: Application context for the notice.
 fn notify_nothing_queued(report: UpdateEnqueueReport, window: &mut Window, app: &mut App) {
     if report.accepted > 0 {
+        if let Some(current) = current_reason(report.skipped_current) {
+            window.push_notification(
+                MoonNotification::info(
+                    t!(
+                        "core_update.notice.partial",
+                        n = report.accepted,
+                        reasons = current
+                    )
+                    .to_string(),
+                ),
+                app,
+            );
+        }
         return;
     }
-    let reasons = skip_reasons(report.skipped_offline, report.skipped_already);
+    let mut reasons = skip_reasons(report.skipped_offline, report.skipped_already);
+    reasons.extend(current_reason(report.skipped_current));
     if reasons.is_empty() {
         return;
     }

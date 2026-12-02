@@ -59,12 +59,14 @@ core_update.skipped_offline: "%{n} sin conexión"
 core_update.skipped_already_one: "%{n} ya en actualización"
 core_update.skipped_already_few: "%{n} ya en actualización"
 core_update.skipped_already_many: "%{n} ya en actualización"
+core_update.skipped_current: "%{n} ya en esta versión"
 # A release press replaces a lettered (test) build; builds lists the distinct letters.
 core_update.release_replaces_test_one: "%{n} núcleo usa la build de prueba %{builds}: la versión de lanzamiento la reemplazará"
 core_update.release_replaces_test_few: "%{n} núcleos usan la build de prueba %{builds}: la versión de lanzamiento la reemplazará"
 core_update.release_replaces_test_many: "%{n} núcleos usan la build de prueba %{builds}: la versión de lanzamiento la reemplazará"
 # A press that queued nothing at all; reasons joins the skipped_* phrases above.
 core_update.notice.none: "No se puso nada en cola: %{reasons}."
+core_update.notice.partial: "En cola: %{n}; omitidos: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Actualizar todo al lanzamiento"
 core_update.fleet.behind_none: "Nada aquí reporta una versión más antigua que la más nueva visible, y la terminal no puede ver los lanzamientos de Moonbot."

@@ -59,12 +59,14 @@ core_update.skipped_offline: "%{n} 个离线"
 core_update.skipped_already_one: "%{n} 个已在更新"
 core_update.skipped_already_few: "%{n} 个已在更新"
 core_update.skipped_already_many: "%{n} 个已在更新"
+core_update.skipped_current: "%{n} 个已是此版本"
 # A release press replaces a lettered (test) build; builds lists the distinct letters.
 core_update.release_replaces_test_one: "%{n} 个内核正在运行测试版 %{builds} — 正式版会替换它"
 core_update.release_replaces_test_few: "%{n} 个内核正在运行测试版 %{builds} — 正式版会替换它"
 core_update.release_replaces_test_many: "%{n} 个内核正在运行测试版 %{builds} — 正式版会替换它"
 # A press that queued nothing at all; reasons joins the skipped_* phrases above.
 core_update.notice.none: "没有任何内核加入队列：%{reasons}。"
+core_update.notice.partial: "已排队：%{n}；跳过：%{reasons}。"
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "全部更新到正式版"
 core_update.fleet.behind_none: "这里没有内核落后于此处可见的最新版本，而终端看不到 Moonbot 的正式版。"

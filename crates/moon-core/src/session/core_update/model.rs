@@ -423,6 +423,10 @@ pub struct UpdateEnqueueReport {
     pub accepted: usize,
     pub skipped_offline: usize,
     pub skipped_already: usize,
+    /// Cores that already report the named build the press asked for, so updating them would only
+    /// download it again and restart them. Known only at the press: the counts shown before it are
+    /// worded without a target.
+    pub skipped_current: usize,
 }
 
 /// Fleet-wide totals over every tracked update attempt, for a footer that must be readable
