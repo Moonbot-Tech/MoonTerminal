@@ -18,7 +18,8 @@
 //! and archived path; `MOON_TICKS_VARIANT="Key=value,…"` replays each deal under those values laid
 //! over its own and prints the line it walked; `MOON_TICKS_TICKER_STOP_MS=<ms>` judges a stop
 //! fired on the ticker's clock with that tolerance; `MOON_TICKS_STOP_ADMIT_MS=<ms>` admits a stop
-//! that missed only its moment by that much; `MOON_TICKS_SEARCH=<kind>` runs the search over
+//! that missed only its moment by that much; `MOON_TICKS_TICKER_PHASES=<n>` replays a missed
+//! stop under n ticker phases; `MOON_TICKS_SEARCH=<kind>` runs the search over
 //! that kind's fit deals, the Delta Modifiers section alone, and prints what it found); the
 //! application never moves its data root on a variable.
 
@@ -1320,6 +1321,10 @@ fn real_data_reproduction() {
     let stop_admit_ms = std::env::var("MOON_TICKS_STOP_ADMIT_MS")
         .ok()
         .and_then(|v| v.parse::<i64>().ok());
+    // `MOON_TICKS_TICKER_PHASES=4`: `ModelSettings::ticker_phases` for the run.
+    let ticker_phases = std::env::var("MOON_TICKS_TICKER_PHASES")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok());
     eprintln!("replace round trip per core: {round_trips:?} · base {latency_base:?}");
     // The live deltas' history bars (`deltas::track_for`), off this data root's kline cache —
     // opened on a COPY of the data root: opening prunes past the retention, as the app does.
@@ -1509,6 +1514,9 @@ fn real_data_reproduction() {
         }
         if let Some(ms) = stop_admit_ms {
             exit.model.stop_moment_admit_ms = ms;
+        }
+        if let Some(n) = ticker_phases {
+            exit.model.ticker_phases = n;
         }
         if std::env::var_os("MOON_TICKS_LATENCY_EXIT").is_some() {
             exit.model.latency_ms = core_latency;
@@ -1901,6 +1909,8 @@ fn real_data_reproduction() {
         // replay against the fact, with everything the fact proves in hand: the check that a
         // variant column counts the same money the "Fact" column does.
         let fit = fit_for_search(&archived) || fit_on_fact_stop(&archived, &exit.model);
+        // The variants replay under the ticker phase the verdict found, as the table's do.
+        deal.ticker_phase = archived.ticker_phase;
         let own = simulate(&deal, &ticks, &entry, &exit, entry_line.as_deref());
         holes += usize::from(deal.gap.is_some());
         own_in_gap += usize::from(own.exit.is_some_and(|e| e.kind == ExitKind::InGap));

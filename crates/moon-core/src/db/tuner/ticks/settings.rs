@@ -60,6 +60,11 @@ pub struct ModelSettings {
     /// Not persisted; the code default is the model's answer.
     #[serde(skip)]
     pub fast_price: FastPrice,
+    /// Verdict: how many phases of the ticker a stop the model missed is replayed under — the
+    /// core's ticker phase is on no record. The phase that reproduces the fact is the deal's
+    /// (`Deal::ticker_phase`), and its variants replay under it. 1 replays the walk's own phase
+    /// alone: off by default.
+    pub ticker_phases: i64,
     /// How a MoonShot variant's entry is replayed.
     pub entry_method: EntryMethod,
     /// How long a replacement — of the sell, and of the entry order on a core with no measured
@@ -110,6 +115,7 @@ impl Default for ModelSettings {
         Self {
             stop_fill: StopFill::default(),
             fast_price: FastPrice::default(),
+            ticker_phases: 1,
             entry_method: EntryMethod::default(),
             latency_ms: DEFAULT_LATENCY_MS,
             replace_window_ms: FAST_ALGO_WINDOW_MS,
@@ -135,6 +141,9 @@ impl Default for ModelSettings {
 /// workspace builds without overflow checks); nothing the model reads is ever longer than the
 /// tape around one trade.
 pub const MAX_SETTING_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The most ticker phases a missed stop is replayed under: each is a whole walk of the trade.
+pub const MAX_TICKER_PHASES: i64 = 16;
 
 /// The widest tolerance any setting may hold, per cent.
 pub const MAX_SETTING_PCT: f64 = 100.0;
@@ -172,6 +181,7 @@ impl ModelSettings {
                 _ => FastPrice::LastOfTick,
             },
             stop_fill: self.stop_fill,
+            ticker_phases: self.ticker_phases.clamp(1, MAX_TICKER_PHASES),
             entry_method: self.entry_method,
             latency_ms: num(self.latency_ms, d.latency_ms, MAX_SETTING_MS as f64),
             replace_window_ms: ms(self.replace_window_ms, 0),

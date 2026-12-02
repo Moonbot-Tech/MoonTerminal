@@ -316,6 +316,12 @@ pub struct Deal {
     /// one that moved the order, milliseconds — its replace round trip, calibrated by the caller
     /// off the core's own archived lines ([`calibrate`]); 0 runs the steps on the plain schedule.
     pub step_lag_ms: f64,
+    /// The ticker phase the verdict reproduced the deal's stop under (`Verdict::ticker_phase`,
+    /// `ModelSettings::ticker_phases`): the core's ticker arrives at moments congruent to it modulo
+    /// the period, Unix milliseconds. An absolute phase, so a variant whose fill moves still reads
+    /// the core's arrivals (`exit::stops::ticker::phase_shift`). `None` runs every walk on its own
+    /// grid, one period past its fill.
+    pub ticker_phase: Option<i64>,
     /// The deal's CORE's replace round trip, milliseconds — how long a re-placed entry order
     /// takes to reach the exchange, calibrated by the caller off the core's own archived Entry
     /// lines ([`calibrate::replace_round_trip_samples`]). The entry model replays the core's

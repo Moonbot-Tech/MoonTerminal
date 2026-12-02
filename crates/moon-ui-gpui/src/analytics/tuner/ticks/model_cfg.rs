@@ -65,7 +65,8 @@ pub(super) struct ModelField {
     pub(super) label: &'static str,
     pub(super) tip: &'static str,
     pub(super) section: Section,
-    /// Whole milliseconds (`true`) or a per-cent tolerance.
+    /// A whole number — milliseconds, or the ticker phases' count (`true`) — or a per-cent
+    /// tolerance.
     pub(super) whole: bool,
     pub(super) get: fn(&ModelSettings) -> f64,
     pub(super) set: fn(&mut ModelSettings, f64),
@@ -127,6 +128,15 @@ pub(super) const MODEL_FIELDS: &[ModelField] = &[
         whole: true,
         get: |m| m.series_tick_ms as f64,
         set: |m, v| m.series_tick_ms = v as i64,
+    },
+    ModelField {
+        id: "ticker-phases",
+        label: "analytics.ticks.model_ticker_phases",
+        tip: "analytics.ticks.model_ticker_phases_tip",
+        section: Section::Stop,
+        whole: true,
+        get: |m| m.ticker_phases as f64,
+        set: |m, v| m.ticker_phases = v as i64,
     },
     ModelField {
         id: "step-floor",

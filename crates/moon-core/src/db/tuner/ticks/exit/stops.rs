@@ -802,7 +802,9 @@ impl Stops {
         };
         // One ticker for the stop, the ladder and the trailing: the recorded list where it was
         // recorded, the prints elsewhere.
-        let ticker = Ticker::new(deal.quotes.clone(), params.model.ticker_period_ms);
+        let ticker = Ticker::new(deal.quotes.clone(), params.model.ticker_period_ms).with_phase(
+            ticker::phase_shift(deal.ticker_phase, fill.t_ms, params.model.ticker_period_ms),
+        );
         let trailing = Trailing::new(
             side.long,
             fill.price,

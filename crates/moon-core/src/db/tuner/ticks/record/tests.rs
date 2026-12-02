@@ -107,6 +107,7 @@ fn stopped() -> Deal {
         hook_stated_take_pct: None,
         strike_detect: None,
         step_lag_ms: 0.0,
+        ticker_phase: None,
         round_trip_ms: None,
         leverage: None,
         stop_anchor: None,
@@ -369,6 +370,7 @@ fn only_a_reproduced_trade_is_searched() {
         fill_clock_ms: None,
         rules: crate::db::tuner::ticks::verify::RuleFlags::default(),
         stop: crate::db::tuner::ticks::verify::StopFacts::default(),
+        ticker_phase: None,
     };
     assert!(fit_for_search(&verdict(None, Some(true))));
     assert!(fit_for_search(&verdict(Some(true), Some(true))));
@@ -652,6 +654,7 @@ fn a_stop_missed_only_by_its_moment_is_admitted_on_the_fact_stop() {
         fill_clock_ms: None,
         rules: RuleFlags::default(),
         stop: StopFacts::default(),
+        ticker_phase: None,
     };
     let moment = |late_ms| MissParts {
         level: false,

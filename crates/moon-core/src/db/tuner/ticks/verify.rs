@@ -42,6 +42,12 @@
 //! A stop is judged by its firing, not by a resting line, and not by its sale either — a panic
 //! sell or a market order walked through a book the tape does not carry: by the level the core
 //! fixed, when the stored reason keeps it, and the moment it activated ([`verify_stop`]). A stop the core fired and the model never did is a miss.
+//!
+//! The book stop, the ladder and the trailing read the core's REST ticker, whose phase is on no
+//! record: the walk runs its own grid. Under `ModelSettings::ticker_phases` a stop the walk's own
+//! grid missed is replayed under that many phases, and the first that reproduces the fact is the
+//! trade's (`Verdict::ticker_phase`, `Deal::ticker_phase`) — the share of ✓ then speaks for the
+//! best of those phases, not for one.
 
 use super::exit::ExitModel;
 use super::exit::line::LinePoint;
@@ -131,6 +137,10 @@ pub struct Verdict {
     pub rules: RuleFlags,
     /// What the report reads about a stop the core fired, beside the verdict.
     pub stop: StopFacts,
+    /// The absolute ticker phase the verdict was reached under (`Deal::ticker_phase`): `None` for
+    /// the walk's own grid, `Some` when only another phase reproduced a stop the walk's own
+    /// missed (`ModelSettings::ticker_phases`). The trade's variants replay under it.
+    pub ticker_phase: Option<i64>,
 }
 
 /// Relative deviation of `modelled` from `fact`, per cent of the fact.
@@ -162,8 +172,46 @@ pub fn verify(
     exit_points: Option<&[(i64, f64)]>,
 ) -> Verdict {
     // The model is what is tested: what the fact proves (the stop's firing, the entry's own
-    // fill) is the variants' to lean on, never the verdict's.
+    // fill) is the variants' to lean on, never the verdict's — nor a phase an earlier verdict
+    // found, which this one finds afresh.
     let deal = &super::record::unanchored(deal);
+    let first = verify_at(deal, ticks, entry, exit, entry_line, exit_points);
+    let phases = exit.model.ticker_phases;
+    // A stop the model missed may be the ticker's phase, which no record keeps: replayed under
+    // the other phases, the first that reproduces the fact is the trade's
+    // (`ModelSettings::ticker_phases`).
+    let stop_miss = matches!(first.exit_finding, ExitFinding::Miss(_))
+        && (first.exit_kind == Some(ExitKind::Stop) || is_stop_reason(&deal.sell_reason));
+    if phases <= 1 || !stop_miss {
+        return first;
+    }
+    // The phases as shifts off the grid the judged walk runs on — one period past the fact's sell
+    // start — kept as absolute moments, so the variants carry the same arrivals.
+    let period = exit.model.ticker_period_ms.max(1);
+    let grid = fact_sell_start(deal, exit, exit_points).t_ms + period;
+    (1..phases)
+        .map(|k| (grid + period * k / phases).rem_euclid(period))
+        .find_map(|phase| {
+            let shifted = Deal {
+                ticker_phase: Some(phase),
+                ..deal.clone()
+            };
+            let verdict = verify_at(&shifted, ticks, entry, exit, entry_line, exit_points);
+            (verdict.exit == Some(true)).then_some(verdict)
+        })
+        .unwrap_or(first)
+}
+
+/// [`verify`] under the deal's own ticker phase (`Deal::ticker_phase`), on a deal already
+/// stripped of what the fact proves (`record::unanchored`).
+fn verify_at(
+    deal: &Deal,
+    ticks: &[Tick],
+    entry: &EntryParams,
+    exit: &ExitParams,
+    entry_line: Option<&[(i64, f64)]>,
+    exit_points: Option<&[(i64, f64)]>,
+) -> Verdict {
     let outcome = simulate(deal, ticks, entry, exit, entry_line);
     let (entry_finding, entry_dev) = match (entry, outcome.fill) {
         (EntryParams::Fact, _) => (EntryFinding::Fact, None),
@@ -483,6 +531,7 @@ pub fn verify(
             moment_ms: stop_moment_ms,
             ..stop_facts::quote_facts(deal, ticks, &fact_exit, exit_points)
         },
+        ticker_phase: deal.ticker_phase,
     }
 }
 

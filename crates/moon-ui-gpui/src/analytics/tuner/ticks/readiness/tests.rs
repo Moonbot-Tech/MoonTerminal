@@ -39,6 +39,7 @@ fn deal(uid: i64) -> Deal {
         hook_stated_take_pct: None,
         strike_detect: None,
         step_lag_ms: 0.0,
+        ticker_phase: None,
         round_trip_ms: None,
         leverage: None,
         stop_anchor: None,
@@ -79,6 +80,7 @@ fn verdict(entry: Option<bool>, exit: Option<bool>) -> moon_core::db::tuner::tic
         fill_clock_ms: None,
         rules: moon_core::db::tuner::ticks::verify::RuleFlags::default(),
         stop: moon_core::db::tuner::ticks::verify::StopFacts::default(),
+        ticker_phase: None,
     }
 }
 

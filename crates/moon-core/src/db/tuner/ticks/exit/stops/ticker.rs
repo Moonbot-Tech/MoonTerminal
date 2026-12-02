@@ -21,6 +21,9 @@ const SNAP_SHARE: f64 = 1.5;
 pub(crate) struct Ticker {
     quotes: Option<Arc<QuoteTrack>>,
     period_ms: i64,
+    /// How far the walk's own grid is shifted where the record holds no point
+    /// ([`phase_shift`]).
+    phase_ms: i64,
 }
 
 impl Ticker {
@@ -31,7 +34,16 @@ impl Ticker {
         Self {
             quotes,
             period_ms: period_ms.max(1),
+            phase_ms: 0,
         }
+    }
+
+    /// The ticker with its own grid shifted by `phase_ms`, taken modulo the period, where the
+    /// record holds no point: the core's arrivals have a phase no record keeps, and a verdict may
+    /// replay a missed stop under several (`ModelSettings::ticker_phases`).
+    pub(crate) fn with_phase(mut self, phase_ms: i64) -> Self {
+        self.phase_ms = phase_ms.rem_euclid(self.period_ms);
+        self
     }
 
     /// The period between two arrivals off the record.
@@ -42,7 +54,8 @@ impl Ticker {
     /// The first arrival of a walk whose clock is anchored at `grid_first`: the recorded point
     /// that arrival falls on, when one lies within reach, else the anchor itself.
     pub(crate) fn first(&self, grid_first: i64) -> i64 {
-        self.snap(grid_first - 1).unwrap_or(grid_first)
+        self.snap(grid_first - 1)
+            .unwrap_or(grid_first + self.phase_ms)
     }
 
     /// The arrival after the one at `at`.
@@ -88,6 +101,22 @@ impl Ticker {
             self.ask(at, print)
         }
     }
+}
+
+/// The shift of a walk's own ticker grid that puts its arrivals on the deal's absolute phase
+/// (`Deal::ticker_phase`): the walk anchors its grid one period past its fill, so the same core
+/// phase is a different shift for every fill — an entry variant that fills elsewhere still reads
+/// the core's arrivals. 0 without a phase.
+///
+/// Args:
+///     phase: The deal's absolute phase, Unix milliseconds modulo the period.
+///     fill_ms: The walk's fill.
+///     period_ms: The ticker's period, at least 1 ms.
+pub(crate) fn phase_shift(phase: Option<i64>, fill_ms: i64, period_ms: i64) -> i64 {
+    let period_ms = period_ms.max(1);
+    phase.map_or(0, |phase| {
+        (phase - (fill_ms + period_ms)).rem_euclid(period_ms)
+    })
 }
 
 #[cfg(test)]

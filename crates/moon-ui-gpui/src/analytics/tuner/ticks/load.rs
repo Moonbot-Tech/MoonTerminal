@@ -1661,6 +1661,8 @@ pub(super) fn replay_row_with(
         lines.entry_points.as_deref(),
         lines.exit_points.as_deref(),
     ));
+    // The ticker phase that reproduced the stop is the deal's: its variants replay under it.
+    row.deal.ticker_phase = row.verdict.as_ref().and_then(|v| v.ticker_phase);
     row.ticks = Some(tape::PackedTape::pack(ticks));
     Some(short_allowed)
 }

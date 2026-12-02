@@ -292,6 +292,8 @@ pub fn unanchored(deal: &Deal) -> Deal {
     Deal {
         stop_anchor: None,
         own_entry: None,
+        // The verdict tries the phases itself, from the walk's own.
+        ticker_phase: None,
         ..deal.clone()
     }
 }
