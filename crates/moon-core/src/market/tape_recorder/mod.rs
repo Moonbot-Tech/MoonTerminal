@@ -8,8 +8,9 @@
 //! as long as a trade of it needs recording. That cannot run through the terminal's own client —
 //! its archive request would REPLACE the overlap in the live ring with the coarsened archive
 //! (moonproto `docs/trades.md`), spoiling both the capture and the reference it is compared with.
-//! So the recorder runs one extra client per exchange — a donor, any core of that exchange, with
-//! the same key — in the station's mode ([`donor`]).
+//! So the recorder runs one extra client per exchange — a donor, a core of that exchange that is
+//! not Compact when one can serve ([`prefer`]), with the same key — in the station's mode
+//! ([`donor`]).
 //!
 //! # What it does
 //!
@@ -158,6 +159,24 @@ struct Core {
     /// The endpoint the core's feed resolved for this configuration, once it did: a donor dials
     /// it instead of resolving a host name on the recorder's thread (`StationLink::connect`).
     endpoint: Option<crate::feed::CoreEndpoint>,
+    /// The core's extreme RAM savings ("Compact") mode from its Ping, once its feed read one;
+    /// `None` before that and for builds older than 7.73 N6, which never report it.
+    compact: Option<bool>,
+}
+
+/// The donor to take among an exchange's eligible cores: the lowest id that is not a confirmed
+/// Compact core, else the lowest id.
+///
+/// A Compact core loads at most 400 whitelisted markets, so as a donor it can record only those;
+/// every other market would wait for catch-up from the venue. A core whose mode is unknown counts
+/// as full: a build older than 7.73 N6 never reports the mode, and it is a full core.
+///
+/// Args:
+///     cores: `(core, compact mode)` of the eligible cores, in any order.
+fn prefer(cores: impl Iterator<Item = (CoreId, Option<bool>)>) -> Option<CoreId> {
+    cores
+        .min_by_key(|&(id, compact)| (compact == Some(true), id))
+        .map(|(id, _)| id)
 }
 
 /// Every running core, whether or not the recorder is on: switching it on must find them.
@@ -229,6 +248,8 @@ enum Cmd {
     },
     /// A core's connection went away or was replaced: a donor on it must not be used again.
     CoreGone(CoreId),
+    /// A core's Compact mode changed: its exchange's donor may now have a better replacement.
+    ModeChanged(CoreId),
     /// The server is short of this many bytes: evict the oldest prints.
     FreeDisk(i64),
     /// The process is stopping: file what is drained, and answer once it is on disk.
@@ -256,6 +277,7 @@ pub fn core_up(server: &ServerConfig) {
         server: server.clone(),
         exchange: None,
         endpoint: None,
+        compact: None,
     });
     drop(cores);
     // A donor built from the previous configuration is stale.
@@ -264,8 +286,26 @@ pub fn core_up(server: &ServerConfig) {
 
 /// A core named its exchange.
 pub fn core_exchange(id: CoreId, exchange_key: String) {
-    if let Some(core) = cores().iter_mut().find(|c| c.server.id == id) {
-        core.exchange = Some(exchange_key);
+    let named = cores()
+        .iter_mut()
+        .find(|c| c.server.id == id)
+        .is_some_and(|core| core.exchange.replace(exchange_key.clone()) != Some(exchange_key));
+    // The core's Compact mode comes from its feed thread and may have landed before this name;
+    // the donor choice it calls for was skipped then, so it is made now.
+    if named {
+        notify(Cmd::ModeChanged(id));
+    }
+}
+
+/// A core's feed read its Compact mode. A change lets the recorder trade a Compact donor for a
+/// full core of the same exchange ([`prefer`]).
+pub fn core_compact(id: CoreId, compact: Option<bool>) {
+    let changed = cores()
+        .iter_mut()
+        .find(|c| c.server.id == id)
+        .is_some_and(|core| std::mem::replace(&mut core.compact, compact) != compact);
+    if changed {
+        notify(Cmd::ModeChanged(id));
     }
 }
 
@@ -787,6 +827,7 @@ impl Recorder {
                     self.drop_donor(&exchange, "its core went away");
                 }
             }
+            Cmd::ModeChanged(core) => self.repick_donor(core),
         }
     }
 
@@ -1166,14 +1207,20 @@ impl Recorder {
         }
     }
 
-    /// Connect a donor for `exchange` from the first core of it that is not shunned.
+    /// Connect a donor for `exchange`: among its cores that are not shunned, the one [`prefer`]
+    /// picks — the lowest id that is not Compact, else the lowest id.
     fn connect_donor(&mut self, exchange: &str, now: Instant) -> bool {
-        let picked = cores()
-            .iter()
-            .filter(|c| c.exchange.as_deref() == Some(exchange))
-            .filter(|c| !self.shunned.contains_key(&c.server.id))
-            .min_by_key(|c| c.server.id)
+        let cores = cores();
+        let eligible = || {
+            cores
+                .iter()
+                .filter(|c| c.exchange.as_deref() == Some(exchange))
+                .filter(|c| !self.shunned.contains_key(&c.server.id))
+        };
+        let picked = prefer(eligible().map(|c| (c.server.id, c.compact)))
+            .and_then(|id| eligible().find(|c| c.server.id == id))
             .map(|c| (c.server.clone(), c.endpoint));
+        drop(cores);
         let Some((server, endpoint)) = picked else {
             return false;
         };
@@ -1202,6 +1249,51 @@ impl Recorder {
                 ));
                 false
             }
+        }
+    }
+
+    /// Trade the donor of `core`'s exchange for a better one after a Compact mode changed: a
+    /// Compact donor gives way when a core that is not Compact can serve the exchange.
+    ///
+    /// Nothing moves unless the replacement is not Compact, so a lone Compact core — or one of
+    /// several — is not reconnected for nothing; the next reconcile connects the preferred core and
+    /// seeds the recordings again. Also run when a core names its exchange, since its mode can
+    /// arrive first.
+    fn repick_donor(&mut self, core: CoreId) {
+        let cores = cores();
+        let Some(exchange) = cores
+            .iter()
+            .find(|c| c.server.id == core)
+            .and_then(|c| c.exchange.clone())
+        else {
+            return;
+        };
+        let Some(donor) = self.donors.get(&exchange).map(|d| d.core) else {
+            return;
+        };
+        let eligible = || {
+            cores
+                .iter()
+                .filter(|c| c.exchange.as_deref() == Some(exchange.as_str()))
+                .filter(|c| !self.shunned.contains_key(&c.server.id))
+        };
+        let mode_of = |id: CoreId| eligible().find(|c| c.server.id == id).map(|c| c.compact);
+        let preferred = prefer(eligible().map(|c| (c.server.id, c.compact)));
+        let donor_compact = cores
+            .iter()
+            .find(|c| c.server.id == donor)
+            .is_some_and(|c| c.compact == Some(true));
+        // Only a core that is not Compact is worth a reseed; between two Compact cores the
+        // running donor stays, whatever their ids.
+        let better = preferred
+            .filter(|&id| id != donor)
+            .is_some_and(|id| mode_of(id).flatten() != Some(true));
+        drop(cores);
+        if donor_compact && better {
+            self.drop_donor(
+                &exchange,
+                "a core that is not Compact can serve the exchange",
+            );
         }
     }
 
