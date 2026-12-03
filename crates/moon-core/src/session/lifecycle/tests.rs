@@ -93,11 +93,16 @@ fn dedup_routes_cross_quote_chart_and_book_to_the_currency_provider() {
     }
     assert_eq!(
         session.last_cmd[&1],
-        (true, vec!["BTCUSDT".into()], vec!["BTCUSDT".into()])
+        (true, vec!["BTCUSDT".into()], vec!["BTCUSDT".into()], None)
     );
     assert_eq!(
         session.last_cmd[&3],
-        (true, vec!["XALPHA-USDC".into()], vec!["XALPHA-USDC".into()])
+        (
+            true,
+            vec!["XALPHA-USDC".into()],
+            vec!["XALPHA-USDC".into()],
+            None
+        )
     );
     assert!(!session.set_open(&desired, &desired));
 }
@@ -227,7 +232,12 @@ fn separate_to_shared_keeps_an_open_usdc_chart_on_the_usdc_core() {
     );
     assert_eq!(
         session.last_cmd[&3],
-        (true, vec!["XALPHA-USDC".into()], vec!["XALPHA-USDC".into()])
+        (
+            true,
+            vec!["XALPHA-USDC".into()],
+            vec!["XALPHA-USDC".into()],
+            None
+        )
     );
 }
 

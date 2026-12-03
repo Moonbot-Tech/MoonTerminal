@@ -400,11 +400,24 @@ impl MarketDataSource {
             let inner = self.inner.read().expect("market source poisoned");
             let catalog_provider = inner.core_provider.get(&core).copied()?;
             let exchange = inner.exchange_of_provider(catalog_provider);
-            let provider = super::routing::quote_provider(
-                Some(catalog_provider),
-                inner.market_provider_overrides.get(&core),
-                "USDT",
-            )?;
+            // A split Compact-only group has no currency override: its coin/USDT market lives
+            // with the core that owns it, whichever spelling the exchange uses.
+            let owner = inner.market_owners.get(&core).and_then(|owners| {
+                crate::symbol::parse::market_names_for(
+                    &currency.to_ascii_uppercase(),
+                    "USDT",
+                    exchange,
+                )
+                .find_map(|name| owners.get(name.as_str()).copied())
+            });
+            let provider = match owner {
+                Some(owner) => owner,
+                None => super::routing::quote_provider(
+                    Some(catalog_provider),
+                    inner.market_provider_overrides.get(&core),
+                    "USDT",
+                )?,
+            };
             let client = inner
                 .clients
                 .get(&provider)
@@ -654,7 +667,9 @@ impl MarketDataSource {
 
     /// Return the market-data provider core for a consumer core.
     ///
-    /// This is the catalog deduplication key: cores in the same exchange/currency group share it.
+    /// This is the catalog deduplication key: cores in the same exchange/currency group share it,
+    /// except in a group split between its Compact cores, where each Ready Compact core with a
+    /// listed catalog is its own catalog provider (the group's other cores keep the elected one).
     /// Individual market values use [`Self::provider_of_market`] instead.
     pub fn provider_of(&self, core: CoreId) -> Option<CoreId> {
         self.inner
@@ -665,8 +680,10 @@ impl MarketDataSource {
             .copied()
     }
 
-    /// Return the tape for this market's quote group, falling back to the core's catalog provider.
-    /// Separate mode publishes no overrides, so every market stays on its own core.
+    /// Return the core whose tape serves this market for `core`: the market's owner when a split
+    /// Compact-only group on the core's exchange owns it, else the provider of the market's quote
+    /// group, else the core's catalog provider. Separate mode publishes no overrides or owners, so
+    /// every market stays on its own core.
     pub fn provider_of_market(&self, core: CoreId, market: &str) -> Option<CoreId> {
         self.inner
             .read()
@@ -1427,6 +1444,28 @@ impl MarketDataSource {
             .into_iter()
             .map(|handle| handle.name().to_string())
             .collect()
+    }
+
+    /// The market names `core`'s OWN catalog lists, whoever its provider is.
+    ///
+    /// Returns:
+    ///     The names; `None` while the core has no client, snapshot or listed market yet — a list
+    ///     still arriving must not read as a core that holds nothing.
+    pub(crate) fn catalog_names(
+        &self,
+        core: CoreId,
+    ) -> Option<std::collections::HashSet<Box<str>>> {
+        let snapshot = self.core_client(core)?.snapshot_versioned()?;
+        let markets = snapshot.markets();
+        if markets.market_count() == 0 {
+            return None;
+        }
+        Some(
+            markets
+                .iter()
+                .map(|handle| Box::from(handle.name()))
+                .collect(),
+        )
     }
 
     /// The coins `core` can trade right now: one list token per market of its provider's catalog

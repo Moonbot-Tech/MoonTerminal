@@ -103,6 +103,16 @@ pub(super) struct MarketDataSourceInner {
     core_provider: HashMap<CoreId, CoreId>,
     /// Same-exchange quote groups whose elected tape differs from the core's catalog provider.
     market_provider_overrides: HashMap<CoreId, HashMap<Box<str>, CoreId>>,
+    /// Per consumer core of a Compact-only group: which Compact core owns each market's tape
+    /// (`session::coordinator::election::assign_markets`). Read before the quote overrides; a
+    /// market missing from it falls back to the core's own catalog provider.
+    market_owners: HashMap<CoreId, std::sync::Arc<HashMap<Box<str>, CoreId>>>,
+    /// Providers whose trade storage scope changed since the kline recorder's last pass: their
+    /// recorder cursors are forgotten, so the next pass reads them as first passes. A market that
+    /// enters a core's scope gets a FRESH trade ring (MoonProto drops a market's store when it
+    /// leaves the scope), and a cursor left from an earlier term would merge the ring's leading,
+    /// half-traded 5-minute bucket over the complete row another core cached.
+    recorder_rescan: std::collections::HashSet<CoreId>,
     provider_orderbook_kind: HashMap<CoreId, OrderBookKind>,
     cursors: HashMap<(CoreId, String), MarketPullCursor>,
     market_revisions: HashMap<CoreId, HashMap<String, MarketRevisionCounters>>,

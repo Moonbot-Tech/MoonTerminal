@@ -101,6 +101,7 @@ fn fixture(on: bool, text: &str) -> Fixture {
         wanted_orderbook: Default::default(),
         pending_ob_drop: Default::default(),
         last_cmd: Default::default(),
+        compact_split: Default::default(),
         core_updates: Default::default(),
         identity_respawns: Default::default(),
     };

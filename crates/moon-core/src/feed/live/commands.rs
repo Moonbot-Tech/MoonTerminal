@@ -71,11 +71,13 @@ pub(super) fn lock_and_adopt_latest_market_role<'a>(
             assignment.provider,
             &assignment.markets,
             &assignment.orderbook_markets,
+            assignment.retain.as_deref(),
         ) {
             *force_market_sample |= market_role.update(
                 assignment.provider,
                 assignment.markets.clone(),
                 assignment.orderbook_markets.clone(),
+                assignment.retain.clone(),
             );
         }
     }

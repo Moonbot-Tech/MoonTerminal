@@ -11,6 +11,7 @@ use super::{CoreId, SessionManager};
 use crate::feed::{ConnStatus, CoreCmd, ExchangeId};
 use crate::market::MarketDataMode;
 
+pub(crate) mod compact_split;
 pub(super) mod election;
 
 /// Keep serving a market for this long after its last chart closes so a quick reopen does not
@@ -89,10 +90,16 @@ impl SessionManager {
         // 3. Distribute roles to cores. A provider named in `core_provider` receives `(true, its
         //    markets)`; all other cores receive `(false, [])`. Send only changed roles.
         let provider_cores: HashSet<CoreId> = self.core_provider.values().copied().collect();
-        let mut cmds: Vec<(CoreId, bool, Vec<String>, Vec<String>)> = Vec::new();
+        let mut cmds: Vec<(CoreId, bool, Vec<String>, Vec<String>, Option<Vec<String>>)> =
+            Vec::new();
         for sess in &self.sessions {
             let id = sess.id;
-            let is_prov = provider_cores.contains(&id);
+            // A split provider retains only the markets it owns; one that owns none stays
+            // account-only, since an empty retain list would mean every market.
+            let retain = self.compact_split.retain_of(id).map(<[String]>::to_vec);
+            let is_prov =
+                provider_cores.contains(&id) && retain.as_ref().is_none_or(|list| !list.is_empty());
+            let retain = retain.filter(|_| is_prov);
             let mut markets: Vec<String> = if is_prov {
                 self.wanted
                     .get(&id)
@@ -115,15 +122,30 @@ impl SessionManager {
                 Vec::new()
             };
             orderbook_markets.sort();
-            if self.last_cmd.get(&id)
-                != Some(&(is_prov, markets.clone(), orderbook_markets.clone()))
-            {
-                self.last_cmd
-                    .insert(id, (is_prov, markets.clone(), orderbook_markets.clone()));
-                cmds.push((id, is_prov, markets, orderbook_markets));
+            let role = (
+                is_prov,
+                markets.clone(),
+                orderbook_markets.clone(),
+                retain.clone(),
+            );
+            if self.last_cmd.get(&id) != Some(&role) {
+                // A changed storage scope (provider flag or retained markets) may restart the
+                // core's trade rings; its recorder cursors must not outlive them. No previous
+                // role counts as changed: a provider that lost its role is forgotten here
+                // (`reconcile_providers` drops its `last_cmd`) while the recorder still holds
+                // its cursors, and MoonProto cleared its rings when it went account-only.
+                let scope_changed = self
+                    .last_cmd
+                    .get(&id)
+                    .is_none_or(|old| old.0 != role.0 || old.3 != role.3);
+                if scope_changed && is_prov {
+                    self.market_source.rescan_recorded_trades(id);
+                }
+                self.last_cmd.insert(id, role);
+                cmds.push((id, is_prov, markets, orderbook_markets, retain));
             }
         }
-        for (id, provider, markets, orderbook_markets) in cmds {
+        for (id, provider, markets, orderbook_markets, retain) in cmds {
             if let Some(s) = self.sessions.iter().find(|s| s.id == id) {
                 market_diag(format!(
                     // `provider` here is the is-provider FLAG, not another core's id.
@@ -135,6 +157,7 @@ impl SessionManager {
                     provider,
                     markets,
                     orderbook_markets,
+                    retain,
                 });
             }
         }
@@ -241,8 +264,11 @@ impl SessionManager {
     /// Rebuild core routing and retain one provider per exchange and account currency.
     /// `Dedup` prefers a Ready member that is not a confirmed Compact core, then a Ready Compact
     /// core, retaining the group's current provider among the best of those and falling back to
-    /// its first available core when none are Ready (`election::elect`). In `PerCore`, every core
-    /// is its own provider.
+    /// its first available core when none are Ready (`election::elect`). A group whose elected
+    /// provider is a Ready Compact core and that has two or more of them is split between them
+    /// instead (`compact_split`): each becomes its own catalog provider and every market goes to
+    /// one owner, re-assigned on every pass — a core that stops being Ready hands its markets over
+    /// at once. In `PerCore`, every core is its own provider.
     /// Returns whether effective catalog or quote-group routing changed.
     fn reconcile_providers(&mut self) -> bool {
         // Preserve session order so readiness ties never depend on HashMap iteration.
@@ -266,6 +292,7 @@ impl SessionManager {
             .collect();
 
         let mut new_core_provider: HashMap<CoreId, CoreId> = HashMap::new();
+        let mut split_groups = Vec::new();
 
         match self.mode {
             MarketDataMode::PerCore => {
@@ -273,13 +300,34 @@ impl SessionManager {
                     new_core_provider.insert(core.id, core.id);
                 }
                 self.providers.clear();
+                self.compact_split = Default::default();
             }
             MarketDataMode::Dedup => {
-                let (elected, mapping) = election::elect(&infos, &self.providers);
+                let (elected, mut mapping) = election::elect(&infos, &self.providers);
+                // A group served only by Compact cores is split between them (`compact_split`).
+                let split =
+                    self.compact_split
+                        .split(&self.market_source, &infos, &elected, &mut mapping);
                 new_core_provider = mapping;
-                // A key change may retain a tape. Drop only providers no longer elected anywhere.
-                let retained: HashSet<_> = elected.values().copied().collect();
-                let old_providers: HashSet<_> = self.providers.values().copied().collect();
+                split_groups = split.groups;
+                // A key change may retain a tape. Drop only providers no longer elected anywhere,
+                // counting the cores a split made providers of their own catalogs.
+                let retained: HashSet<_> = elected
+                    .values()
+                    .copied()
+                    .chain(
+                        new_core_provider
+                            .keys()
+                            .copied()
+                            .filter(|core| self.compact_split.is_provider(*core)),
+                    )
+                    .collect();
+                let old_providers: HashSet<_> = self
+                    .providers
+                    .values()
+                    .copied()
+                    .chain(split.retired.iter().copied())
+                    .collect();
                 for old in old_providers {
                     if !retained.contains(&old) {
                         self.market_source.drop_provider(old);
@@ -296,10 +344,14 @@ impl SessionManager {
 
         self.market_source.set_provider_map(&new_core_provider);
         // Catalogs stay within the core's group; individual markets may use another currency's
-        // tape, but only on the exact same exchange (including the DEX identity).
+        // tape, but only on the exact same exchange (including the DEX identity). A split group
+        // has no single provider to point a currency at: its markets go to their owners below.
         let mut overrides: HashMap<CoreId, HashMap<Box<str>, CoreId>> = HashMap::new();
         for core in &infos {
             for (key, &provider) in &self.providers {
+                if split_groups.iter().any(|(split, _)| split == key) {
+                    continue;
+                }
                 if core.exchange == Some(key.exchange)
                     && new_core_provider.get(&core.id) != Some(&provider)
                     && infos
@@ -316,6 +368,8 @@ impl SessionManager {
             }
         }
         let overrides_changed = self.market_source.set_market_provider_overrides(&overrides);
+        let owners_by_core = owners_by_core(&infos, &split_groups);
+        let owners_changed = self.market_source.set_market_owners(&owners_by_core);
         // Stable provider exchange identities key the local kline cache, allowing cores on one
         // exchange to share cached data and preserving that cache across provider elections.
         let provider_exchange: HashMap<CoreId, ExchangeId> = new_core_provider
@@ -328,10 +382,53 @@ impl SessionManager {
         // own exchange out of its own column, and a pane sits on a core whether or not that core
         // serves prices.
         self.market_source.set_core_venues(&self.core_venue);
-        let changed = self.core_provider != new_core_provider || overrides_changed;
+        let changed =
+            self.core_provider != new_core_provider || overrides_changed || owners_changed;
         self.core_provider = new_core_provider;
         changed
     }
+}
+
+/// Each core's per-market tape owners: the tables of every split group on the core's exchange.
+///
+/// Members of a split group need them to reach the markets other members own; a core of another
+/// currency on the same exchange needs them in place of the currency override an unsplit group
+/// gives it, which would point at one member that owns only part of the group. Markets of two
+/// groups differ by their quote, so merging the tables never has two owners for one name; a core
+/// on one split exchange shares its table without a copy.
+///
+/// Args:
+///     infos: The election input, in session order.
+///     groups: Each split group's market → owner table.
+///
+/// Returns:
+///     Consumer core → market → owning core, only for cores on an exchange with a split group.
+fn owners_by_core(
+    infos: &[election::ElectionCore<'_>],
+    groups: &[(
+        election::ProviderKey,
+        std::sync::Arc<HashMap<Box<str>, CoreId>>,
+    )],
+) -> HashMap<CoreId, std::sync::Arc<HashMap<Box<str>, CoreId>>> {
+    let mut out: HashMap<CoreId, std::sync::Arc<HashMap<Box<str>, CoreId>>> = HashMap::new();
+    for core in infos {
+        let mut tables = groups
+            .iter()
+            .filter(|(key, _)| core.exchange == Some(key.exchange))
+            .map(|(_, table)| table);
+        let Some(first) = tables.next() else {
+            continue;
+        };
+        let mut merged = std::sync::Arc::clone(first);
+        for table in tables {
+            let merged = std::sync::Arc::make_mut(&mut merged);
+            for (market, owner) in table.iter() {
+                merged.entry(market.clone()).or_insert(*owner);
+            }
+        }
+        out.insert(core.id, merged);
+    }
+    out
 }
 
 /// Insert newly desired markets, linger the rest, and drop those whose linger has expired.

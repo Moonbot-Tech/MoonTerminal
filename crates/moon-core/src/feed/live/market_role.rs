@@ -11,22 +11,34 @@ struct MarketPlan {
     provider: bool,
     markets: Vec<String>,
     orderbook_markets: Vec<String>,
+    /// The markets a provider retains history for: `None` for every market (the exchange's tape),
+    /// a list for a Compact core that owns only part of a Compact-only group
+    /// (`session::coordinator::election::assign_markets`). Never an empty list — moonproto reads
+    /// that as every market.
+    retain: Option<Vec<String>>,
 }
 
 impl MarketPlan {
     /// Normalizes one coordinator assignment into the effective plan.
-    fn new(provider: bool, markets: Vec<String>, orderbook_markets: Vec<String>) -> Self {
+    fn new(
+        provider: bool,
+        markets: Vec<String>,
+        orderbook_markets: Vec<String>,
+        retain: Option<Vec<String>>,
+    ) -> Self {
         if provider {
             Self {
                 provider,
                 markets,
                 orderbook_markets,
+                retain: retain.filter(|list| !list.is_empty()),
             }
         } else {
             Self {
                 provider,
                 markets: Vec::new(),
                 orderbook_markets: Vec::new(),
+                retain: None,
             }
         }
     }
@@ -59,14 +71,17 @@ impl MarketRoleState {
         provider: bool,
         markets: &[String],
         orderbook: &[String],
+        retain: Option<&[String]>,
     ) -> bool {
         let Some(plan) = self.desired.as_ref() else {
             return false;
         };
         if provider {
+            let retain = retain.filter(|list| !list.is_empty());
             plan.provider
                 && plan.markets.as_slice() == markets
                 && plan.orderbook_markets.as_slice() == orderbook
+                && plan.retain.as_deref() == retain
         } else {
             !plan.provider && plan.markets.is_empty() && plan.orderbook_markets.is_empty()
         }
@@ -78,8 +93,9 @@ impl MarketRoleState {
         provider: bool,
         markets: Vec<String>,
         orderbook_markets: Vec<String>,
+        retain: Option<Vec<String>>,
     ) -> bool {
-        let plan = MarketPlan::new(provider, markets, orderbook_markets);
+        let plan = MarketPlan::new(provider, markets, orderbook_markets, retain);
         if self.desired.as_ref() == Some(&plan) {
             return false;
         }
@@ -114,8 +130,15 @@ impl MarketRoleState {
             .expect("needs_apply requires a desired market plan");
         let applied = self.applied.as_ref();
 
-        if applied.is_none_or(|current| current.provider != desired.provider) {
-            apply_market_role(client, server_id, desired.provider);
+        if applied.is_none_or(|current| {
+            current.provider != desired.provider || current.retain != desired.retain
+        }) {
+            apply_market_role(
+                client,
+                server_id,
+                desired.provider,
+                desired.retain.as_deref(),
+            );
         }
 
         let diag_on = crate::diagnostics::markets();
@@ -168,6 +191,7 @@ impl MarketRoleState {
             provider: desired.provider,
             markets: desired.markets.clone(),
             orderbook_markets: live,
+            retain: desired.retain.clone(),
         });
     }
 
@@ -211,8 +235,26 @@ fn reconcile_orderbook_subs(
 ///
 /// MoonProto defers a pre-Ready command and retains the explicit provider or account-only intent
 /// across reconnects, so an unchanged role is not resent on lifecycle events.
-fn apply_market_role(client: &MoonClient, server_id: u64, provider: bool) {
-    if provider {
+///
+/// A provider with a `retain` list keeps history for those markets only
+/// (`subscribe_trades_for`): the core still sends its whole stream, but this client stores and
+/// derives nothing a sibling Compact core already does.
+fn apply_market_role(
+    client: &MoonClient,
+    server_id: u64,
+    provider: bool,
+    retain: Option<&[String]>,
+) {
+    if let (true, Some(markets)) = (provider, retain) {
+        let _ = client
+            .streams()
+            .subscribe_trades_for(TradesStreamMode::TradesOnly, markets.iter().cloned());
+        log::info!(
+            "core {} -> market provider ({} owned markets)",
+            crate::feed::core_label(server_id),
+            markets.len()
+        );
+    } else if provider {
         let _ = client
             .streams()
             .subscribe_all_trades(TradesStreamMode::TradesOnly);

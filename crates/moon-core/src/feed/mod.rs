@@ -530,7 +530,7 @@ pub enum CoreCmd {
     /// Desired market role of the core as full state, not a delta.
     ///
     /// With `provider=true`, the core retains every exchange trade through
-    /// `subscribe_all_trades`, reads trades and history for each entry in `markets`, and subscribes
+    /// `subscribe_all_trades` (or only `retain`'s, through `subscribe_trades_for`), reads trades and history for each entry in `markets`, and subscribes
     /// to order books only for `orderbook_markets`. With `provider=false`, it has no market
     /// subscriptions and emits only account-plane data such as orders, detects, and strategies.
     SetMarket {
@@ -539,6 +539,10 @@ pub enum CoreCmd {
         /// Subset of `markets` that need an order book because at least one window enables it.
         /// Order-book subscriptions are retained only for these markets.
         orderbook_markets: Vec<String>,
+        /// A provider that retains history only for these markets (`subscribe_trades_for`): a
+        /// Compact core owning part of a Compact-only group. `None` retains every market, as
+        /// every other provider does.
+        retain: Option<Vec<String>>,
     },
     /// Action on the core's strategies. It first synchronizes changed checkboxes by calling
     /// `set_checked` for each pair and `send_checked_delta`, then optionally sends start checked
@@ -1058,6 +1062,8 @@ pub(in crate::feed) struct MarketRoleAssignment {
     pub(in crate::feed) provider: bool,
     pub(in crate::feed) markets: Vec<String>,
     pub(in crate::feed) orderbook_markets: Vec<String>,
+    /// See [`CoreCmd::SetMarket::retain`].
+    pub(in crate::feed) retain: Option<Vec<String>>,
 }
 
 /// Latest successfully queued market-role assignment shared by every command sender clone.
@@ -1125,10 +1131,12 @@ impl CoreCmdTx {
                 provider,
                 markets,
                 orderbook_markets,
+                retain,
             } => Some(MarketRoleAssignment {
                 provider: *provider,
                 markets: markets.clone(),
                 orderbook_markets: orderbook_markets.clone(),
+                retain: retain.clone(),
             }),
             _ => None,
         };

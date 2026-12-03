@@ -319,21 +319,25 @@ impl MarketDataSource {
         snapshots.insert(provider, Some(snap.clone()));
         let mut rows = Vec::with_capacity(markets.market_count());
         // Only copy routing state under the source lock; the scan and snapshot reads run outside it.
-        let (catalog_provider, exchange, overrides) = self
+        let (catalog_provider, exchange, overrides, owners) = self
             .inner
             .read()
             .expect("market source poisoned")
             .market_routing(provider);
         for handle in markets.iter() {
             let name = handle.name();
-            let market_provider = handle.with(|m| {
-                super::source::routing::market_provider(
-                    catalog_provider,
-                    exchange,
-                    overrides.as_ref(),
-                    name,
-                    Some(&m.base_currency),
-                )
+            // A Compact-only group's market is read from the one core that owns its tape.
+            let owner = owners.as_ref().and_then(|owners| owners.get(name).copied());
+            let market_provider = owner.or_else(|| {
+                handle.with(|m| {
+                    super::source::routing::market_provider(
+                        catalog_provider,
+                        exchange,
+                        overrides.as_ref(),
+                        name,
+                        Some(&m.base_currency),
+                    )
+                })
             });
             let Some(market_provider) = market_provider else {
                 continue;
