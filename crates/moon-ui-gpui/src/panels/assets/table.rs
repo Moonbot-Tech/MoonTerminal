@@ -387,6 +387,42 @@ impl AssetsView {
             ))
     }
 
+    /// The note above the footer naming the in-scope Compact cores, or `None` when there are none.
+    ///
+    /// A Compact core loads only the markets its checked strategies' whitelists name, so the table
+    /// cannot show a position or balance it holds on any other coin — the core neither loads nor
+    /// manages those markets. Without the note an incomplete account reads as a complete one.
+    /// One line that clips on a narrow dock; the tooltip carries the full explanation.
+    pub(super) fn compact_note(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.cached_compact_cores.is_empty() {
+            return None;
+        }
+        let p = MoonPalette::active(cx);
+        let cores = self.cached_compact_cores.join(", ");
+        Some(
+            crate::panels::footer_row(cx)
+                .id("assets-compact-note")
+                .overflow_x_hidden()
+                .tooltip(|_window, cx| {
+                    cx.new(|_| {
+                        moon_ui::MoonTooltipView::new(t!("assets.compact_note_tip").to_string())
+                            .max_width(440.0)
+                    })
+                    .into()
+                })
+                .child(
+                    crate::panels::footer_caption(
+                        t!("assets.compact_note", cores = cores).to_string(),
+                        p,
+                        cx,
+                    )
+                    .min_w(px(0.0))
+                    .truncate(),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The footer balance group's tooltip for the panel as it is now.
     ///
     /// The one place that says what the tooltip covers — every in-scope core, the scope marker,

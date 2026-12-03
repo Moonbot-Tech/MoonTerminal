@@ -222,6 +222,11 @@ impl Render for AssetsView {
                 div().w_full().h(px(1.0)).flex_none().bg(rgb(p.border)),
             ));
         }
+        // Which in-scope cores are Compact, right above the totals that cannot count their unloaded
+        // coins.
+        if let Some(note) = self.compact_note(cx) {
+            root = root.child(note);
+        }
         // Footer: visible-row count and Σ on the left, scope account equity on the right.
         root = root.child(footer);
         if windowed {

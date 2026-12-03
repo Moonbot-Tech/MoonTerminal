@@ -476,13 +476,35 @@ fn signed_pct_cell(v: f64) -> MoonDataCell {
 
 /// Render a formatted percentage with the standard sign→tone mapping.
 fn pct_cell(formatted: Option<(String, DeltaSign)>) -> MoonDataCell {
+    let (text, tone) = pct_parts(formatted);
+    MoonDataCell::text(text).tone(tone)
+}
+
+/// A percentage cell that also explains itself on hover.
+///
+/// An ELEMENT cell rather than [`pct_cell`]'s text cell, because MoonUI's table drops a text
+/// cell's own tooltip and shows only the cell's text when it overflows (the reason
+/// `panels/core_status/table.rs::api_key_cell` is built the same way). The tone still reaches the
+/// text through the cell's style cascade, so the two read identically until hovered.
+///
+/// Args:
+///     formatted: The value as [`pct_cell`] takes it.
+///     tip: The hover text.
+fn pct_cell_with_tip(formatted: Option<(String, DeltaSign)>, tip: String) -> MoonDataCell {
+    let (text, tone) = pct_parts(formatted);
+    MoonDataCell::element(div().child(text))
+        .tone(tone)
+        .tooltip(tip)
+}
+
+/// The text and tone [`pct_cell`] and [`pct_cell_with_tip`] both print: one copy of the sign rule.
+fn pct_parts(formatted: Option<(String, DeltaSign)>) -> (String, MoonTone) {
     match formatted {
-        Some((text, sign)) => MoonDataCell::text(text).tone(sign.pick(
-            MoonTone::Positive,
-            MoonTone::Danger,
-            MoonTone::Muted,
-        )),
-        None => MoonDataCell::text("—").tone(MoonTone::Muted),
+        Some((text, sign)) => (
+            text,
+            sign.pick(MoonTone::Positive, MoonTone::Danger, MoonTone::Muted),
+        ),
+        None => ("—".to_string(), MoonTone::Muted),
     }
 }
 
@@ -782,6 +804,12 @@ pub(super) fn screener_row(
             "d1h" => delta_cell(r.d_1h),
             "d15m" => delta_cell(r.d_15m),
             "d1m" => delta_cell(r.d_1m),
+            // A Compact core retains about 25 hours of candles, so its "72h" range covers that
+            // much: the value stays as Moonbot prints it, and the tooltip says what it covers.
+            "d72h" if r.compact_history => pct_cell_with_tip(
+                fmt::pct(r.d_72h, 1),
+                t!("screener.d72h_compact_tip").to_string(),
+            ),
             "d72h" => delta_cell(r.d_72h),
             // Moonbot convention: negative funding is green and positive funding is orange; the
             // first two arguments are swapped to express that inverted sign mapping.

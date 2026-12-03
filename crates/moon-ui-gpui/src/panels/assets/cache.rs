@@ -178,6 +178,11 @@ impl AssetsView {
                     // and must therefore invalidate the rendered balance immediately.
                     .wrapping_mul(31)
                     .wrapping_add(c.balance_state().code())
+                    // The Compact note above the footer names these cores; a mode reported by a
+                    // later Ping moves no data revision, and a quiet account would keep the old
+                    // note until some unrelated balance event.
+                    .wrapping_mul(31)
+                    .wrapping_add(u64::from(c.is_compact()))
             });
         sig.wrapping_mul(31)
             .wrapping_add(keys.finish())
@@ -221,6 +226,13 @@ impl AssetsView {
         let effective_wallet_core = self.effective_wallet_core(b);
         self.invalidate_pending_transfer_for_wallet_core(effective_wallet_core);
         self.cached_cores = query_cores;
+        let store = b.session.store();
+        self.cached_compact_cores = self
+            .cached_cores
+            .iter()
+            .filter(|(core, _)| store.core(*core).is_some_and(CoreData::is_compact))
+            .map(|(_, name)| name.clone())
+            .collect();
         // Retained filters were reconciled against `cores`, the full configured/live universe;
         // `cached_cores` is intentionally only the effective query scope.
         self.request_missing_transfers(b);

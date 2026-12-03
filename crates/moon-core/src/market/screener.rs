@@ -70,6 +70,14 @@ pub struct ScreenerRow {
     pub d_15m: f64,
     pub d_1m: f64,
     pub d_72h: f64,
+    /// Whether the core these deltas were read from is a Compact core (MoonBot's extreme RAM
+    /// savings mode, `extreme_memory_mode` in its Ping).
+    ///
+    /// Such a core retains only about 25 hours of 5-minute candles, so [`Self::d_72h`] — the
+    /// retained candle tail's range — covers about 25 hours there, not 72. The value is kept and
+    /// the screener explains it in the cell's tooltip (decided by the developer 2026-12-03). False
+    /// while the mode is unknown: a build older than 7.73 N6 never reports it and is a full core.
+    pub compact_history: bool,
     /// Funding percentage, as the wire already states it.
     ///
     /// NOT `funding_rate * 100`, which this column printed until 2026-08-24: the value arrives in
@@ -401,6 +409,7 @@ impl MarketDataSource {
             });
             let derived = data.market_history_derived_snapshot_now(name);
             row.apply_range_deltas(derived.map(|snapshot| snapshot.deltas));
+            row.compact_history = data.kernel_health().extreme_memory_mode == Some(true);
             if let Some(d) = derived {
                 row.vol_1h = d.candle_volumes.one_hour;
                 row.vol_1m = d.trade_volumes.one_minute.total_value();

@@ -139,3 +139,5 @@ assets.roster_resize: "Kéo để đổi độ rộng cột. Nhấp đúp để 
 assets.transfer_title: "Chuyển %{coin}: %{from} -> %{to}"
 assets.free: "khả dụng: %{n}"
 assets.transfer_btn: "Chuyển"
+assets.compact_note: "Compact: %{cores} — chỉ hiển thị các coin mà lõi đã tải"
+assets.compact_note_tip: "Lõi Compact chỉ tải các thị trường trong danh sách trắng của các chiến lược được đánh dấu. Vị thế và số dư ở các coin khác của tài khoản này không hiển thị ở đây: lõi không tải và không quản lý chúng."

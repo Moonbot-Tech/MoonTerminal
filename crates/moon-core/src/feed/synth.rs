@@ -62,6 +62,15 @@ fn env_flag(k: &str) -> bool {
     std::env::var(k).is_ok_and(|v| v != "0")
 }
 
+/// Whether `MOON_SYNTH_COMPACT` asks every synthetic core to report Compact mode.
+///
+/// One reader for both halves a synthetic run shows: the core's health report (the Compact badge
+/// and the Assets note) and the sample Screener rows (`fixture::sample`), whose "72h" cell
+/// explains a Compact core's short history.
+pub(crate) fn compact_mode() -> bool {
+    env_flag("MOON_SYNTH_COMPACT")
+}
+
 fn env_usize(k: &str, d: usize) -> usize {
     std::env::var(k)
         .ok()
