@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// The market names `client`'s list holds, for the tape recorder to route a Compact core's pairs
+/// by (`tape_recorder::core_catalog`); `None` with no snapshot or while the list holds nothing.
+pub(super) fn listed_names(client: &MoonClient) -> Option<std::collections::HashSet<Box<str>>> {
+    let snapshot = client.snapshot()?;
+    crate::market::listed_names(snapshot.markets())
+}
+
 /// The Telegram event of a trade's entry whose strategy has `ReportTradesToTelegram`, else
 /// `None` — a manual trade (no strategy), a row that never carried its strategy, or no strategy
 /// snapshot yet.

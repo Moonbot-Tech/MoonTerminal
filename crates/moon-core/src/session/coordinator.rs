@@ -12,7 +12,7 @@ use crate::feed::{ConnStatus, CoreCmd, ExchangeId};
 use crate::market::MarketDataMode;
 
 pub(crate) mod compact_split;
-pub(super) mod election;
+pub(crate) mod election;
 
 /// Keep serving a market for this long after its last chart closes so a quick reopen does not
 /// interrupt subscriptions or reads and reload history from scratch.

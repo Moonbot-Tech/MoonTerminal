@@ -18,7 +18,7 @@ use alive_map::{AliveAction, alive_map_action};
 pub(crate) use client_slot::connection_target;
 use client_slot::{ClientSlotGuard, RunStateSeen};
 use loop_helpers::{
-    closed_row_uid, hex_dump, should_publish_assets, tg_opened, trace_field_indices,
+    closed_row_uid, hex_dump, listed_names, should_publish_assets, tg_opened, trace_field_indices,
 };
 use publish_gate::{
     ORDER_LINES_PERIOD, ORDERS_TABLE_PERIOD, OrderDebts, OrdersPublish, order_waits,
@@ -1172,6 +1172,11 @@ pub(super) fn run(
         if catalog_changed {
             client_slot.note_catalog_change();
             let _ = tx.send(FeedMsg::MarketCatalogChanged);
+            // A Compact core's list decides which pairs the tape recorder takes from it; a few
+            // hundred names, read only for a core whose Ping said Compact.
+            if compact_published == Some(true) {
+                crate::market::tape_recorder::core_catalog(server.id, listed_names(&client));
+            }
         }
         // The tape and price recorders pick their source by the core's Compact mode, on every
         // profile — the light station's filter below drops the health events that carry it.
@@ -1183,7 +1188,10 @@ pub(super) fn run(
             let mode = compact_flag.read(&health);
             if mode != compact_published {
                 compact_published = mode;
-                crate::market::tape_recorder::core_compact(server.id, mode);
+                let catalog = (mode == Some(true))
+                    .then(|| listed_names(&client))
+                    .flatten();
+                crate::market::tape_recorder::core_compact(server.id, mode, catalog);
                 crate::market::price_recorder::core_compact(server.id, mode);
             }
         }

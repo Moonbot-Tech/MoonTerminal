@@ -809,7 +809,8 @@ station builds its clients without the periodic list and records nothing).
   extreme RAM savings mode, which lists only its whitelisted markets) yields at once to a core of
   the group that is not Compact, and a Compact core never takes the group from a live owner that
   is not; the feed reports each core's mode to the recorder before the station's event filter.
-  The tape recorder's donor follows the same preference. The primary currency keeps the
+  The tape recorder prefers a core that is not Compact the same way; on an exchange of Compact
+  cores alone it takes each pair from a core that loads it (`tape_recorder/route.rs`). The primary currency keeps the
   exchange's legacy storage key; another currency's group stores under `exchange|CURRENCY`.
   The rows are read on the feed thread right after the list was applied, before the station's
   event filter, from `MarketHandle::price` alone. Only markets with a mark are kept.

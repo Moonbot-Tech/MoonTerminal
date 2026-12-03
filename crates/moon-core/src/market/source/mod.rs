@@ -26,6 +26,7 @@ pub(super) mod routing;
 mod tests;
 mod volume;
 
+pub(crate) use read::listed_names;
 pub use read::{ReplayAddress, ReplayAddressError};
 pub(crate) use replay::CoreReplayTicks;
 pub use replay::LiveTicks;

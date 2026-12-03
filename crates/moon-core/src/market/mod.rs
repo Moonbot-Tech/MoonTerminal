@@ -29,6 +29,7 @@ use crate::session::CoreId;
 
 pub use candles::{CandleViewCfg, ChartCandle};
 pub use screener::{ScreenerRow, SharedScreenerRow};
+pub(crate) use source::listed_names;
 pub use source::{
     ArbQuote, ArbVenue, CORE_ARCHIVE_RETENTION_MS, CandleReadParams, CatalogLookup,
     ChartHistoryBuffers, ChartHistoryCursor, ChartHistoryRead, CoinTag, DetectSnapshot,

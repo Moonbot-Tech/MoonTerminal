@@ -160,6 +160,9 @@ pub(crate) fn elect(
 /// markets, the one already owning more of them keeps them, so a pass with unchanged lists moves
 /// nothing; then the earlier core in `cores`.
 ///
+/// The tape recorder calls it too (`market::tape_recorder::route`), over one exchange's Compact
+/// cores in id order with their lists cut to the pairs it records: one rule for both.
+///
 /// Args:
 ///     cores: Each Ready Compact core of the group with the markets its own catalog lists, in
 ///         session order.
