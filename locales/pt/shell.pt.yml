@@ -607,6 +607,7 @@ shell.engine_action.moon_streamer_settings: "Configurações do Moon Streamer"
 shell.engine_action.extreme_memory_on: "Economia extrema de RAM: ligada"
 shell.engine_action.extreme_memory_off: "Economia extrema de RAM: desligada"
 shell.engine_action.expand_compact: "Ampliação de mercados Compact pelas listas brancas"
+shell.engine_action.spot_currency: "Troca da moeda spot para %{currency}"
 shell.engine_action.expand_compact_added: "Mercados Compact adicionados pelas listas brancas: +%{n}"
 
 # --- Result toasts for a coin-menu strategy-blacklist edit (the menu has no window of its own) ---

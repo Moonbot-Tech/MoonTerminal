@@ -54,6 +54,14 @@ pub enum EngineActionKind {
         /// Markets the core added; `None` when the action failed.
         added: Option<u32>,
     },
+    /// A spot quote-currency switch (moonproto `settings().set_spot_currency()`, MoonBot 7.73
+    /// N11). The terminal does not send this yet; another client of the same core can, and its
+    /// result reaches here. An accepted switch closes the core's sessions and arrives as a
+    /// market change on the connection, so a success here may never be seen at all.
+    SpotCurrency {
+        /// The quote currency asked for, as the core names it (`USDC`).
+        currency: String,
+    },
     /// This terminal's process restart request (moonproto `settings().request_core_restart()`,
     /// MoonBot 7.73 N10+) could not leave or was refused. Only failures use it: an acceptance is
     /// followed by the core leaving, and [`Self::CoreRestarted`] reports the return.

@@ -607,6 +607,7 @@ shell.engine_action.moon_streamer_settings: "Moon Streamer ayarları"
 shell.engine_action.extreme_memory_on: "Aşırı RAM tasarrufu: açık"
 shell.engine_action.extreme_memory_off: "Aşırı RAM tasarrufu: kapalı"
 shell.engine_action.expand_compact: "Beyaz listelere göre Compact piyasa ekleme"
+shell.engine_action.spot_currency: "Spot para birimini %{currency} olarak değiştirme"
 shell.engine_action.expand_compact_added: "Beyaz listelerden Compact piyasaları eklendi: +%{n}"
 
 # --- Result toasts for a coin-menu strategy-blacklist edit (the menu has no window of its own) ---

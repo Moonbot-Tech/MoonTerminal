@@ -158,6 +158,10 @@ pub(super) struct Donor {
     pulse: Pulse,
     /// When the donor last had a pair selected, for dropping one nobody needs any more.
     pub last_used: Instant,
+    /// The core reported a market change (MoonBot 7.73 N11). MoonProto dropped this client's pair
+    /// selection with it while `pairs` still lists them, and a quote switch keeps the exchange
+    /// key, so only dropping the donor stops it from recording nothing under that key.
+    market_changed: bool,
     events: Vec<Event>,
     lifecycle: Vec<LifecycleEvent>,
     rows: Vec<TradeHistoryRow>,
@@ -182,6 +186,7 @@ impl Donor {
             pairs: BTreeMap::new(),
             pulse: Pulse::default(),
             last_used: now,
+            market_changed: false,
             events: Vec::new(),
             lifecycle: Vec::new(),
             rows: Vec::new(),
@@ -196,6 +201,11 @@ impl Donor {
     /// How long Init took, once it did.
     pub(super) fn init_took(&self) -> Option<Duration> {
         self.ready_at.map(|at| at.duration_since(self.connected_at))
+    }
+
+    /// The core switched its market under this client; see the field.
+    pub(super) fn market_changed(&self) -> bool {
+        self.market_changed
     }
 
     /// Init has not finished within [`READY_WAIT`].
@@ -238,6 +248,7 @@ impl Donor {
                 LifecycleEvent::Ready if self.ready_at.is_none() => self.ready_at = Some(now),
                 // A reconnect: whatever the stream sent while the link was down is gone.
                 LifecycleEvent::Connected { fresh: false } => self.pulse.next_epoch(),
+                LifecycleEvent::MarketChanged { .. } => self.market_changed = true,
                 _ => {}
             }
         }

@@ -39,6 +39,9 @@ pub(in crate::feed::live) fn engine_action_result(
         K::ExpandCompactMarkets => EngineActionKind::ExpandCompactMarkets {
             added: e.added_markets,
         },
+        K::SetSpotCurrency { currency } => EngineActionKind::SpotCurrency {
+            currency: currency.name().to_string(),
+        },
         K::TransferAsset {
             asset,
             qty,
