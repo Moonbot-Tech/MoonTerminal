@@ -2030,6 +2030,7 @@ impl CoreData {
             FeedMsg::Identity { .. }
             | FeedMsg::IdentityStale(_)
             | FeedMsg::CoreBase { .. }
+            | FeedMsg::CoreMarket(_)
             | FeedMsg::MarketDataChanged(_)
             | FeedMsg::MarketCatalogChanged
             | FeedMsg::ChartArchiveAnswered { .. }

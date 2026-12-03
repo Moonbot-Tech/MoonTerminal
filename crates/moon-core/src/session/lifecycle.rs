@@ -350,6 +350,7 @@ impl SessionManager {
             mode: MarketDataMode::default(),
             core_venue: HashMap::new(),
             core_base: HashMap::new(),
+            core_market: HashMap::new(),
             core_provider: HashMap::new(),
             providers: HashMap::new(),
             wanted: HashMap::new(),
@@ -469,6 +470,7 @@ impl SessionManager {
         self.trade_sounds.retain(|(core, _, _)| *core != id);
         self.core_venue.remove(&id);
         self.core_base.remove(&id);
+        self.core_market.remove(&id);
         self.core_provider.remove(&id);
         self.providers.retain(|_, prov| *prov != id);
         self.last_cmd.remove(&id);
@@ -756,6 +758,10 @@ impl SessionManager {
                             );
                         }
                         self.core_base.insert(sess.id, base);
+                        stats.ui_state = true;
+                    }
+                    FeedMsg::CoreMarket(market) => {
+                        self.core_market.insert(sess.id, market);
                         stats.ui_state = true;
                     }
                     FeedMsg::ChartArchiveAnswered {

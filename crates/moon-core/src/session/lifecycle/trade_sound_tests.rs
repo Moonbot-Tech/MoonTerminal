@@ -38,6 +38,7 @@ pub(super) fn fixture() -> (SessionManager, FeedTx) {
         mode: MarketDataMode::default(),
         core_venue: HashMap::new(),
         core_base: HashMap::new(),
+        core_market: HashMap::new(),
         core_provider: HashMap::new(),
         providers: HashMap::new(),
         wanted: HashMap::new(),

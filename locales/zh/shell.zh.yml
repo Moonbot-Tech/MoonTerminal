@@ -29,6 +29,13 @@ header.trade_emu: "模拟"
 header.trade_real: "实盘"
 header.trade_emu_tip: "模拟模式。可在内核设置（齿轮）中更改。"
 header.trade_real_tip: "实盘模式。可在内核设置（齿轮）中更改。"
+# Market badge beside the core selector (#855): the book a Hyperliquid core trades and the token
+# it settles in, or a core's quote currency; read-only.
+# crypto / Crypto / Predict are MoonBot's own book names and stay Latin in every language.
+header.market.main_book: "crypto"
+header.market.spot_crypto: "Crypto"
+header.market.spot_predict: "Predict"
+header.market.tip: "该内核交易的市场与币种。在 MoonBot 窗口中更改；如需其他市场，单独的内核可使交易历史互不混淆。"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "双击打开“资产”"
 # Price ticker in the header, on the right beside the clock.

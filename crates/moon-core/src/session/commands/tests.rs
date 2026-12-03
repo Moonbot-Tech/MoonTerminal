@@ -94,6 +94,7 @@ fn fixture(on: bool, text: &str) -> Fixture {
         mode: Default::default(),
         core_venue: Default::default(),
         core_base: Default::default(),
+        core_market: Default::default(),
         core_provider: Default::default(),
         providers: Default::default(),
         wanted: Default::default(),

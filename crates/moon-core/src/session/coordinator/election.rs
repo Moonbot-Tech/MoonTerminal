@@ -4,8 +4,37 @@ use std::collections::{HashMap, HashSet};
 
 use crate::feed::ExchangeId;
 use crate::session::CoreId;
+use crate::venue::market::{CoreMarket, SpotBook};
+
+/// The identity a core is grouped under when providers are elected.
+///
+/// The venue identity, except on a Hyperliquid spot core on the Predict book. MoonBot names a
+/// deployer only on futures (`DexName` in BaseCheck), so a spot core on Predict and one on Crypto
+/// publish the same identity although they list disjoint markets; grouped by it, the Predict core
+/// would read the Crypto core's catalogue and prices. The split lives here, not in the published
+/// identity, because that identity also keys records filed on disk — price, tape and candle
+/// records, trade sounds — and the two books never share a market name there.
+///
+/// Args:
+///     venue: The core's published venue identity.
+///     market: The core's Hyperliquid book, when it reported one.
+///
+/// Returns:
+///     The election identity: `venue`, or the same code with the Predict book as its discriminator.
+pub(crate) fn provider_identity(venue: ExchangeId, market: Option<&CoreMarket>) -> ExchangeId {
+    match market {
+        Some(CoreMarket::Spot(SpotBook::Predict)) => ExchangeId::with_dex(venue.code, PREDICT_BOOK),
+        _ => venue,
+    }
+}
+
+/// Election discriminator of the Hyperliquid spot Predict book — MoonBot's own name for it
+/// (`HL_SpotMarkets` in `HLSettings.pas`).
+const PREDICT_BOOK: &str = "Predict";
 
 /// A shared tape's identity without changing coarse exchange identities used by caches.
+///
+/// `exchange` is the election identity ([`provider_identity`]), which splits the spot books.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ProviderKey {
     pub(crate) exchange: ExchangeId,

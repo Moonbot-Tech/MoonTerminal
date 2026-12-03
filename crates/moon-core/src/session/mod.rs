@@ -188,6 +188,10 @@ pub struct SessionManager {
     /// Core-to-account-base mapping from `CoreBase`, such as "USDT" or "BTC". The UI uses it for
     /// group-USD-to-base order-size conversion. It remains empty until the core is identified.
     core_base: HashMap<CoreId, String>,
+    /// Core-to-book mapping from `CoreMarket` (#855): a Hyperliquid core's deployer or spot book.
+    /// Absent for every other venue and until the core's handshake names one; cleared with the
+    /// venue, so a respawned client starts from its own handshake.
+    core_market: HashMap<CoreId, crate::venue::market::CoreMarket>,
     /// Core-to-market-provider mapping: one provider per exchange and account currency, the core
     /// itself for each Ready Compact core with a listed catalog in a split group
     /// (`coordinator::compact_split`), or the core itself in per-core mode.

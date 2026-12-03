@@ -1985,6 +1985,14 @@ impl SessionManager {
         self.core_base.get(&core).map(String::as_str)
     }
 
+    /// The book a Hyperliquid core trades (#855), as its last handshake stated it.
+    ///
+    /// Returns:
+    ///     `None` for a venue with no book of its own and for a core not yet through its handshake.
+    pub fn core_market(&self, core: CoreId) -> Option<&crate::venue::market::CoreMarket> {
+        self.core_market.get(&core)
+    }
+
     pub fn feed_wake(&self) -> Option<FeedWakeTx> {
         self.feed_wake.clone()
     }

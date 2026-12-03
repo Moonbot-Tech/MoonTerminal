@@ -22,6 +22,7 @@ use crate::feed::ExchangeId;
 use crate::symbol::Exchange;
 
 pub mod caption;
+pub mod market;
 
 /// Stable code-derived label for diagnostics of an unlisted exchange.
 pub fn unlisted_label(code: u8) -> String {

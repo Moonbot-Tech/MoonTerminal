@@ -371,6 +371,12 @@ pub(super) fn run(
 
     let mut identity_sent = false;
     let mut last_base_sent: Option<String> = None;
+    // The Hyperliquid book last published (#855). Compared rather than latched: a later handshake
+    // on the same client may name another book.
+    let mut last_market_sent: Option<crate::venue::market::CoreMarket> = None;
+    // Address of the `ServerInfo` the book was last read from. The read allocates the deployer
+    // name, so it runs only when the answer was replaced, not on every pass.
+    let mut market_read_from: Option<usize> = None;
     // Tracked separately from `identity_sent`: the two facts come from one payload but are gated
     // on different fields, so one can be publishable while the other is not.
     let mut version_sent = false;
@@ -736,6 +742,16 @@ pub(super) fn run(
                 ) {
                     let _ = tx.send(FeedMsg::CoreBase { base: base.clone() });
                     last_base_sent = Some(base);
+                }
+                if market_read_from != Some(info_addr) {
+                    market_read_from = Some(info_addr);
+                    let market = crate::venue::market::CoreMarket::from_handshake(info);
+                    if market.is_some() && market != last_market_sent {
+                        if let Some(market) = &market {
+                            let _ = tx.send(FeedMsg::CoreMarket(market.clone()));
+                        }
+                        last_market_sent = market;
+                    }
                 }
             }
         }

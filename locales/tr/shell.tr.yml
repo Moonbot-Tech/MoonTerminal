@@ -29,6 +29,13 @@ header.trade_emu: "Emülatör"
 header.trade_real: "Gerçek"
 header.trade_emu_tip: "Emülatör kipi. Çekirdek ayarlarından değişir (dişli)."
 header.trade_real_tip: "Gerçek kip. Çekirdek ayarlarından değişir (dişli)."
+# Market badge beside the core selector (#855): the book a Hyperliquid core trades and the token
+# it settles in, or a core's quote currency; read-only.
+# crypto / Crypto / Predict are MoonBot's own book names and stay Latin in every language.
+header.market.main_book: "crypto"
+header.market.spot_crypto: "Crypto"
+header.market.spot_predict: "Predict"
+header.market.tip: "Çekirdeğin işlem yaptığı piyasa ve para birimi. Bir MoonBot penceresinde değiştirilir; başka bir piyasa için ayrı bir çekirdek işlem geçmişini ayrı tutar."
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Çift tıklama Varlıkları açar"
 # Price ticker in the header, on the right beside the clock.

@@ -399,3 +399,38 @@ fn a_tie_goes_to_the_earlier_core() {
         CORE_B
     );
 }
+
+/// Two Hyperliquid spot cores of one account currency, one on the Crypto book and one on Predict,
+/// list disjoint markets. MoonBot names no deployer on spot, so their venue identities are equal;
+/// grouped by it, the Predict core would read the Crypto core's catalogue and prices.
+#[test]
+fn spot_crypto_and_predict_books_elect_separate_providers() {
+    use crate::venue::market::{CoreMarket, SpotBook};
+    let spot = ExchangeId::new(12);
+    let crypto = CoreMarket::Spot(SpotBook::Crypto);
+    let predict = CoreMarket::Spot(SpotBook::Predict);
+    let cores = [
+        ElectionCore {
+            id: CORE_A,
+            exchange: Some(provider_identity(spot, Some(&crypto))),
+            currency: Some("USDC"),
+            ready: true,
+            compact: None,
+        },
+        ElectionCore {
+            id: CORE_B,
+            exchange: Some(provider_identity(spot, Some(&predict))),
+            currency: Some("USDC"),
+            ready: true,
+            compact: None,
+        },
+    ];
+    let (_, mapping) = elect(&cores, &HashMap::new());
+    assert_eq!(mapping.get(&CORE_B), Some(&CORE_B));
+    assert_eq!(mapping.get(&CORE_A), Some(&CORE_A));
+    assert_eq!(
+        provider_identity(spot, Some(&crypto)),
+        spot,
+        "the Crypto book keeps the identity every existing group is keyed by"
+    );
+}
