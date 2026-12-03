@@ -139,3 +139,5 @@ assets.roster_resize: "Arraste para mudar a largura da coluna. Um clique duplo r
 assets.transfer_title: "Transferir %{coin}: %{from} -> %{to}"
 assets.free: "livre: %{n}"
 assets.transfer_btn: "Transferir"
+assets.compact_note: "Compact: %{cores} — só aparecem as moedas que o núcleo carregou"
+assets.compact_note_tip: "Um núcleo Compact carrega só os mercados das listas brancas das estratégias marcadas. Posições e saldos em outras moedas desta conta não aparecem aqui: o núcleo não os carrega nem os gerencia."

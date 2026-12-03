@@ -139,3 +139,5 @@ assets.roster_resize: "Sütunu boyutlamak için sürükleyin. Çift tıklama sı
 assets.transfer_title: "%{coin} aktarımı: %{from} -> %{to}"
 assets.free: "serbest: %{n}"
 assets.transfer_btn: "Aktar"
+assets.compact_note: "Compact: %{cores} — yalnızca çekirdeğin yüklediği coinler gösterilir"
+assets.compact_note_tip: "Compact çekirdek yalnızca işaretli stratejilerin beyaz listelerindeki piyasaları yükler. Bu hesabın diğer coinlerindeki pozisyonlar ve bakiyeler burada görünmez: çekirdek onları ne yükler ne de yönetir."

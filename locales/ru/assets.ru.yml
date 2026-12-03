@@ -139,3 +139,5 @@ assets.roster_resize: "Потяните, чтобы изменить ширин�
 assets.transfer_title: "Перенос %{coin}: %{from} -> %{to}"
 assets.free: "свободно: %{n}"
 assets.transfer_btn: "Перенести"
+assets.compact_note: "Compact: %{cores} — видны только монеты, которые ядро загрузило"
+assets.compact_note_tip: "Compact-ядро загружает только рынки из белых списков отмеченных стратегий. Позиции и балансы на других монетах этого счёта здесь не видны: ядро их не загружает и ими не управляет."
