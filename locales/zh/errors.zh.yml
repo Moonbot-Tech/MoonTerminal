@@ -2,3 +2,4 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 errors.manual_order_quote: "%{core} 以 %{account} 交易；%{market} 以 %{quote} 计价。订单未发送。"
+errors.manual_order_compact_missing: "%{core} 是 Compact 内核，未加载 %{market}：它只保留已勾选策略白名单中的币。订单未发送。"

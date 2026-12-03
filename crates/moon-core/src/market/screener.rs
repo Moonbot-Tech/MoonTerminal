@@ -208,7 +208,10 @@ impl MarketDataSource {
     /// whose snapshot lacks a market — or has no snapshot at all yet — still gets every market's
     /// row, with account fields at their defaults: the market exists on the exchange, this core
     /// just states nothing for it, and a Screener filtered to a core still connecting shows the
-    /// exchange rather than an unexplained blank. Empty only when the provider has no snapshot.
+    /// exchange rather than an unexplained blank. The one exception is a Compact member whose own
+    /// list has arrived (`MarketDataSource::compact_catalog`): it loads only its whitelisted
+    /// markets and cannot open any other, so it gets rows for those alone. Empty only when the
+    /// provider has no snapshot.
     ///
     /// Args:
     ///     provider: The group's market-data provider core.
@@ -249,7 +252,16 @@ impl MarketDataSource {
         let mut rows = Vec::with_capacity(market_rows.len() * member_snaps.len());
         for (core, msnap) in &member_snaps {
             let markets = msnap.as_ref().map(|(snap, _)| snap.markets());
+            // A Compact member is stated only for the markets it loaded: a row for any other
+            // would offer a chart and an order the core cannot take (`compact_catalog`).
+            let own = self.compact_catalog(*core);
             for market_row in &market_rows {
+                if own
+                    .as_ref()
+                    .is_some_and(|own| !own.carries(&market_row.market))
+                {
+                    continue;
+                }
                 let mut row = SharedScreenerRow::of_market(Arc::clone(market_row), *core);
                 if let Some((mh, rate)) = markets
                     .and_then(|markets| markets.get(&row.market))

@@ -1836,6 +1836,10 @@ fn single_server_auto_search_names_the_server_once() {
 /// generous choice, and it is what the typed search does. But a mover is a property of the MARKET,
 /// so on a config where dozens of cores share an exchange the top of eight becomes the same coin
 /// repeated down the entire list, which is what the section is for reading past.
+///
+/// "First" means the first consumer that can open the market: a Compact core holds only the
+/// markets it loaded, so the pick walks the consumers in order and stops at the first that
+/// carries the mover — still one core per mover.
 #[test]
 fn the_movers_suggestion_offers_each_market_once() {
     let coin_search = read_unsplit("controls/coin_search.rs");
@@ -1847,7 +1851,7 @@ fn the_movers_suggestion_offers_each_market_once() {
         .join("\n");
 
     assert!(
-        code.contains(".first()?"),
+        code.contains(".1.iter().find(") && code.contains("})?;"),
         "each mover must resolve to the FIRST core that can open it"
     );
     assert!(
