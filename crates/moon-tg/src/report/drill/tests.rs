@@ -279,6 +279,7 @@ fn exchange_core_pages_have_ten_activity_only_rows_and_return_to_the_summary() {
 /// Sizing only the core roster would let a dense saved-group summary exceed Telegram's caps.
 #[test]
 fn dense_exchange_summaries_page_without_losing_groups() {
+    let _locale = crate::test_locale::force("en");
     let groups: Vec<_> = (0..100)
         .map(|index| CoreGroup {
             name: format!("GROUP_{index:03}_{}", "&".repeat(200)),
