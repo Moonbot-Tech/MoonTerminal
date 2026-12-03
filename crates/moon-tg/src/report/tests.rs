@@ -530,7 +530,8 @@ fn report_four_columns_page_within_rich_message_caps_and_auto_uses_layout() {
             .filter(|row| !matches!(row, super::Row::Group(..)))
             .count();
         request.page += 1;
-        if request.page == page.pages {
+        // `>=`: a page count that shrinks between two pages fails on `seen` instead of hanging.
+        if request.page >= page.pages {
             break;
         }
     }
@@ -873,6 +874,7 @@ fn detail_money_uses_readable_currency_precision() {
 /// a core list that fits the message is one page, not six-row pages.
 #[test]
 fn inactive_cores_do_not_consume_page_slots() {
+    let _locale = crate::test_locale::force("en");
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER,core_name TEXT,newrecid INTEGER,closedate INTEGER,profitbtc REAL,spentbtc REAL,basecurrency INTEGER);").unwrap();
     for id in 1..=18 {
@@ -991,6 +993,7 @@ fn daily_pages_include_partial_day_after_zone_change() {
 /// A month of daily rows and a handful of exchanges fit one message.
 #[test]
 fn breakdown_views_render_every_row_until_the_rich_message_limit() {
+    let _locale = crate::test_locale::force("en");
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER, core_name TEXT, newrecid INTEGER, closedate INTEGER, profitbtc REAL, spentbtc REAL, basecurrency INTEGER);").unwrap();
     let mut daily = ReportRequest::dates("2026-01-01", "2026-01-31").unwrap();
@@ -1098,6 +1101,7 @@ fn breakdown_views_render_every_row_until_the_rich_message_limit() {
 /// largest page that fits, not six rows.
 #[test]
 fn oversized_daily_report_still_pages() {
+    let _locale = crate::test_locale::force("en");
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER, core_name TEXT, newrecid INTEGER, closedate INTEGER, profitbtc REAL, spentbtc REAL, basecurrency INTEGER);").unwrap();
     let mut request = ReportRequest::dates("2026-01-01", "2026-06-30").unwrap();
@@ -1156,8 +1160,13 @@ fn oversized_daily_report_still_pages() {
 /// page it makes fits the rich-message caps.
 ///
 /// Mutation: restore the fixed six-row page for cores. The roster then needs 50 pages.
+///
+/// The page count follows the rendered text's length (Spanish makes 5 pages of this roster,
+/// English 4), so the test holds the locale: a neighbour switching it between two pages once made
+/// the count shrink under the loop, which then never reached its exit and hung the suite.
 #[test]
 fn an_oversized_core_list_pages_with_large_fitting_pages() {
+    let _locale = crate::test_locale::force("en");
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER,core_name TEXT,newrecid INTEGER,closedate INTEGER,profitbtc REAL,spentbtc REAL,basecurrency INTEGER);").unwrap();
     for id in 1..=300 {
@@ -1194,7 +1203,8 @@ fn an_oversized_core_list_pages_with_large_fitting_pages() {
         assert!(super::rich_message_fits(&super::report_html(&page)));
         seen += page.rows.len();
         page_index += 1;
-        if page_index == page.pages {
+        // `>=`: a page count that shrinks between two pages fails on `seen` instead of hanging.
+        if page_index >= page.pages {
             break;
         }
     }
@@ -1250,6 +1260,7 @@ fn native_average_keeps_small_btc_amount_visible() {
 /// stale page index to the pages that exist.
 #[test]
 fn report_reader_preserves_filters_and_full_total_across_pages() {
+    let _locale = crate::test_locale::force("en");
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch(
         "CREATE TABLE orders_rep (
