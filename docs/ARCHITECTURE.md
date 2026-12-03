@@ -805,7 +805,11 @@ station builds its clients without the periodic list and records nothing).
 
 - **One source per exchange and account currency** (`source.rs`): the first core whose list
   arrives owns its exchange and currency group while its lists keep coming; one silent for five
-  seconds is replaced by the next core of that group that delivers. The primary currency keeps the
+  seconds is replaced by the next core of that group that delivers. A Compact owner (a core in
+  extreme RAM savings mode, which lists only its whitelisted markets) yields at once to a core of
+  the group that is not Compact, and a Compact core never takes the group from a live owner that
+  is not; the feed reports each core's mode to the recorder before the station's event filter.
+  The tape recorder's donor follows the same preference. The primary currency keeps the
   exchange's legacy storage key; another currency's group stores under `exchange|CURRENCY`.
   The rows are read on the feed thread right after the list was applied, before the station's
   event filter, from `MarketHandle::price` alone. Only markets with a mark are kept.

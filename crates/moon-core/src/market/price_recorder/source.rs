@@ -4,7 +4,9 @@
 //! list arrives owns its currency group for as long as its lists keep coming; one silent for
 //! [`TAKEOVER_MS`] — disconnected, stuck, removed — is replaced by the next core of the group
 //! whose list arrives. Nothing is elected ahead of time: the owner is whoever is actually
-//! delivering, so no core is relied upon that is not.
+//! delivering, so no core is relied upon that is not. The one exception is a Compact owner: it
+//! lists only its whitelisted markets, so a core of the group that is not Compact takes the group
+//! from it at its first list, and a Compact core never takes it from a live owner that is not.
 //!
 //! The other cores' check costs one lock per list, about every two seconds each.
 //! The primary currency keeps the legacy exchange key; other groups have independent keys.
@@ -37,6 +39,8 @@ struct Registry {
     exchange_of: HashMap<CoreId, SourceKey>,
     /// Per group: the owning core and the stamp of its last list.
     owner: HashMap<SourceKey, (CoreId, i64)>,
+    /// Cores that reported Compact mode in their Ping; an unknown mode counts as full.
+    compact: std::collections::HashSet<CoreId>,
     /// Catalog quotes retained for opaque names used by trade events.
     quotes: HashMap<(Arc<str>, String), Box<str>>,
 }
@@ -185,6 +189,19 @@ pub(super) fn forget(core: CoreId) {
     with(|r| {
         release(r, core);
         r.exchange_of.remove(&core);
+        r.compact.remove(&core);
+    });
+}
+
+/// A core's feed read its Compact mode from the Ping (`None` before one, and on builds that never
+/// report it). Only a confirmed Compact core yields its group; see the module header.
+pub(super) fn set_compact(core: CoreId, compact: Option<bool>) {
+    with(|r| {
+        if compact == Some(true) {
+            r.compact.insert(core);
+        } else {
+            r.compact.remove(&core);
+        }
     });
 }
 
@@ -204,9 +221,16 @@ pub(super) fn claim(core: CoreId, now_ms: i64) -> Option<Claim> {
         {
             r.owner.remove(&key);
         }
+        // A live Compact owner yields to a claimant that is not Compact; see the module header.
+        let yields = r
+            .owner
+            .get(&key)
+            .is_some_and(|&(owner, _)| r.compact.contains(&owner) && !r.compact.contains(&core));
         match r.owner.get_mut(&key) {
             Some((owner, last)) if *owner == core => *last = now_ms,
-            Some((_, last)) if now_ms.saturating_sub(*last) <= TAKEOVER_MS => return None,
+            Some((_, last)) if now_ms.saturating_sub(*last) <= TAKEOVER_MS && !yields => {
+                return None;
+            }
             _ => {
                 r.owner.insert(key.clone(), (core, now_ms));
             }

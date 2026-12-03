@@ -419,6 +419,8 @@ pub(super) fn run(
     let mut whitelist_watch = compact_expand::WhitelistWatch::default();
     // Whether the core runs Compact, kept across the Ping-less gap after a hard reconnect.
     let mut compact_flag = compact_expand::CompactFlag::default();
+    // The mode last handed to the station's recorders, so only a change is sent.
+    let mut compact_published: Option<bool> = None;
     // Folder-tree cursors. Two of them because the tree moves for two independent reasons: the core
     // versions it whenever a folder is created or deleted, and the folders the STRATEGIES imply
     // change whenever a strategy's path does — which the version does not see.
@@ -1152,6 +1154,20 @@ pub(super) fn run(
         if catalog_changed {
             client_slot.note_catalog_change();
             let _ = tx.send(FeedMsg::MarketCatalogChanged);
+        }
+        // The tape and price recorders pick their source by the core's Compact mode, on every
+        // profile — the light station's filter below drops the health events that carry it.
+        if events.iter().any(|ev| matches!(ev, Event::KernelHealth(_))) {
+            let health = client
+                .snapshot()
+                .map(|snap| snap.kernel_health())
+                .unwrap_or_default();
+            let mode = compact_flag.read(&health);
+            if mode != compact_published {
+                compact_published = mode;
+                crate::market::tape_recorder::core_compact(server.id, mode);
+                crate::market::price_recorder::core_compact(server.id, mode);
+            }
         }
         if let Some(profile) = station {
             // Temporary diagnostic consumers use this client's existing subscription registry.

@@ -130,6 +130,14 @@ pub fn core_down(core: CoreId) {
     source::forget(core);
 }
 
+/// A core's feed read its Compact mode: a Compact core yields its currency group's list to a core
+/// that is not Compact (`source`).
+pub fn core_compact(core: CoreId, compact: Option<bool>) {
+    if enabled() {
+        source::set_compact(core, compact);
+    }
+}
+
 /// A list was applied on `core`'s client: when this core is its currency group's source, read the rows
 /// and queue them. Called on the core's feed thread before any event filter; costs one lock when
 /// another core is the source.

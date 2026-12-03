@@ -306,3 +306,28 @@ fn the_file_grows_until_the_disk_reaches_the_shared_reserve() {
     assert_eq!(ceiling(5 * GB, None), u64::MAX);
     assert_eq!(ceiling(5 * GB, Some((0, 0))), u64::MAX);
 }
+
+/// A Compact owner lists only its whitelisted markets: a core of the group that is not Compact
+/// takes the group at its first list, and a Compact claimant never takes it from a live full one.
+#[test]
+fn a_compact_owner_yields_its_group_to_a_full_core() {
+    let exchange = "rec-compact:00000000";
+    let (compact, full) = (9_200_021, 9_200_022);
+    source::set_exchange(compact, exchange, Some("USDT".into()));
+    source::set_exchange(full, exchange, Some("USDT".into()));
+    source::set_compact(compact, Some(true));
+    assert!(
+        source::claim(compact, 0).is_some(),
+        "first list owns the group"
+    );
+    assert!(
+        source::claim(full, 1_000).is_some(),
+        "a full core takes it from a live Compact owner"
+    );
+    assert!(
+        source::claim(compact, 2_000).is_none(),
+        "a Compact core never takes it from a live full owner"
+    );
+    source::forget(compact);
+    source::forget(full);
+}
