@@ -399,5 +399,33 @@ pub fn drag_figure(fig: &mut Figure, grab: Grab, dt_ms: f64, dp: f64) -> bool {
     }
 }
 
+/// [`ToolShape::move_handle`] for a tool whose two handles are its two nodes, `a` then `b`.
+///
+/// Returns whether anything changed: `false` for an index past the pair or a node already at `to`.
+fn move_pair_node(a: &mut FigNode, b: &mut FigNode, i: usize, to: FigNode) -> bool {
+    let n = match i {
+        0 => a,
+        1 => b,
+        _ => return false,
+    };
+    if *n == to {
+        return false;
+    }
+    *n = to;
+    true
+}
+
+/// [`ToolShape::translate`] for a tool drawn between two free nodes: both shift by the same delta.
+///
+/// Returns `false` for a zero delta.
+fn translate_pair(a: &mut FigNode, b: &mut FigNode, dt_ms: f64, dp: f64) -> bool {
+    if dt_ms == 0.0 && dp == 0.0 {
+        return false;
+    }
+    *a = a.shifted(dt_ms, dp);
+    *b = b.shifted(dt_ms, dp);
+    true
+}
+
 #[cfg(test)]
 mod tests;
