@@ -432,6 +432,7 @@ chart_labels.short.window_volume: ru es uk tr pt vi zh
 common.exchange_futures: ru es uk tr pt vi zh
 common.exchange_quarterly: ru es uk tr pt vi zh
 common.exchange_spot: ru es uk tr pt vi zh
+conn.compact.no: es
 conn.preset.auto: ru es uk tr pt vi zh
 conn.preset.classic: ru es uk tr pt vi zh
 connect_wizard.done.license: ru es uk tr pt vi zh

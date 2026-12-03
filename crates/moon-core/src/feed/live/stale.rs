@@ -86,6 +86,8 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         // A restart delivered after an outage would stop a process the operator never saw again,
         // at a moment nobody chose; the reconnect may already be to a freshly started one.
         | CoreCmd::RestartProcess
+        // Restarts the core into another mode: as late and unseen as a restart.
+        | CoreCmd::SetExtremeMemoryMode(_)
         | CoreCmd::UpdateVersion { .. }
         | CoreCmd::SetAutoDetect(_)
         | CoreCmd::CancelAllOrders

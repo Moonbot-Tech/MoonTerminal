@@ -308,6 +308,7 @@ fn card() -> CoreCard {
         proto: Some(TransportVersion::ALL[0]),
         preset: WorkspaceMembership::default(),
         total: TotalMode::default(),
+        compact: None,
     }
 }
 

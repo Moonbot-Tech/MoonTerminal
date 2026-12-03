@@ -1309,6 +1309,31 @@ pub(super) fn drain_commands(
                 }
                 let _ = tx.send(FeedMsg::CoreRestartSent(sent));
             }
+            Ok(CoreCmd::SetExtremeMemoryMode(on)) => {
+                // MoonBot 7.73 N7+. The answer arrives as an `Event::EngineAction` the store
+                // toasts; a success means the mode was saved and the restart accepted, and the
+                // Ping reports the new mode only after the restart.
+                match client.settings().set_extreme_memory_mode(on) {
+                    Ok(_ticket) => log::info!(
+                        "core {} set extreme memory mode -> {on}",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => {
+                        log::warn!(
+                            "core {} set extreme memory mode -> {on} failed: {error}",
+                            crate::feed::core_label(server.id)
+                        );
+                        // The confirmation has closed already: without this the press would
+                        // look accepted while nothing left.
+                        let _ = tx.send(FeedMsg::EngineActions(vec![
+                            crate::feed::EngineActionResult::not_sent(
+                                crate::feed::EngineActionKind::ExtremeMemoryMode { on },
+                                error.to_string(),
+                            ),
+                        ]));
+                    }
+                }
+            }
             Ok(CoreCmd::UpdateVersion {
                 target,
                 addressed: true,

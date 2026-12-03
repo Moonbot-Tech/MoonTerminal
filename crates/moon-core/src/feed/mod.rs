@@ -910,6 +910,13 @@ pub enum CoreCmd {
     /// resends it, as moonproto asks — a second restart of a process that is already leaving is
     /// the operator's call, not a retry policy's.
     RestartProcess,
+    /// Switch the core's extreme RAM savings (Compact) mode through moonproto
+    /// `settings().set_extreme_memory_mode()` (MoonBot 7.73 N7+, see
+    /// [`core_extreme_memory_supported`]). Only a Linux core running as a systemd service acts on
+    /// it: it saves the mode and restarts, and the new mode shows in its Ping after the restart.
+    /// Any other core refuses. Either answer arrives as an Engine action result, which the
+    /// terminal toasts; the ticket itself is not kept.
+    SetExtremeMemoryMode(bool),
     /// Turn the core's AutoDetect on or off through moonproto
     /// `settings().set_auto_detect_active()` — Moonbot's passive mode, the inverse of this flag.
     ///

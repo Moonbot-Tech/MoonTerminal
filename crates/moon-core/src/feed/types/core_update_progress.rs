@@ -41,6 +41,8 @@ const SERIES_LETTER: char = 'N';
 const ADDRESSED_SERIES_FIRST: u32 = 6;
 /// First 7.73 test build that restarts its own process on request: N10.
 const RESTART_SERIES_FIRST: u32 = 10;
+/// First 7.73 test build that switches its extreme RAM savings (Compact) mode on request: N7.
+const EXTREME_MEMORY_SERIES_FIRST: u32 = 7;
 
 /// Whether this core build acts on an addressed update.
 ///
@@ -79,6 +81,24 @@ pub fn addressed_update_supported(version: Option<u32>, suffix: Option<&str>) ->
 ///     `true` for 7.73 N10 and later, and for any version after 7.73.
 pub fn core_restart_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
     series_build_at_least(version, suffix, RESTART_SERIES_FIRST)
+}
+
+/// Whether this core build takes a request to switch its extreme RAM savings (Compact) mode
+/// (moonproto `settings().set_extreme_memory_mode()`, MoonBot 7.73 N7).
+///
+/// The same build rule as [`core_restart_supported`]. An older core drops the request without an
+/// answer, so the switch is offered only where the build proves it is understood. Taking it does
+/// not mean the core can act on it: only a Linux core running as a systemd service saves the mode
+/// and restarts, and any other core answers with a refusal the terminal shows.
+///
+/// Args:
+///     version: `ServerInfo::server_version`, `773` for 7.73.
+///     suffix: `ServerInfo::version_suffix`, `Some("N7")` for a test build.
+///
+/// Returns:
+///     `true` for 7.73 N7 and later, and for any version after 7.73.
+pub fn core_extreme_memory_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
+    series_build_at_least(version, suffix, EXTREME_MEMORY_SERIES_FIRST)
 }
 
 /// Whether the reported build is 7.73 test build `first` or newer, or any version after 7.73.

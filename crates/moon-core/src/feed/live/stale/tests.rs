@@ -67,6 +67,9 @@ fn classification_separates_actions_from_state() {
         text: "BTC".into(),
     }));
     assert!(!is_live_action(&CoreCmd::RefreshProblems));
+    // A Compact switch restarts the core: delivered after an outage it would restart a core
+    // nobody chose to restart then.
+    assert!(is_live_action(&CoreCmd::SetExtremeMemoryMode(true)));
 }
 
 /// A forced cancellation pressed during an outage must not fire whenever the core comes back.

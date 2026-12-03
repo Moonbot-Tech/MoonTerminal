@@ -2,6 +2,7 @@
 //! rendering layer do not need to know about the transport.
 
 mod chart_archive;
+mod compact_mode;
 mod core_features;
 mod core_folders;
 mod core_problem;
@@ -14,6 +15,7 @@ mod core_watchdog;
 mod linux_update;
 
 pub use chart_archive::ChartArchiveAnswer;
+pub use compact_mode::{COMPACT_MARKET_LIMIT, CompactWhitelist, compact_whitelist};
 pub use core_features::{CoreFeatures, ForceCancelGate};
 pub use core_folders::CoreFolders;
 pub use core_problem::{CoreProblem, CoreProblemCategory, CoreProblems};
@@ -38,7 +40,8 @@ pub use core_telegram::{
 };
 pub use core_test_build::{CoreTestBuild, CoreTestBuildStatus, CoreTestBuildVersion};
 pub use core_update_progress::{
-    CoreUpdateProgress, CoreUpdateStage, addressed_update_supported, core_restart_supported,
+    CoreUpdateProgress, CoreUpdateStage, addressed_update_supported, core_extreme_memory_supported,
+    core_restart_supported,
 };
 pub use core_watchdog::{
     CoreServiceResult, CoreWatchdogEntry, CoreWatchdogState, ServiceAction, ServiceDomain,
