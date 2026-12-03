@@ -947,7 +947,9 @@ impl Recorder {
                 self.stats.answers += 1;
                 // A recording already running files what it drained before the ring is read
                 // again from its oldest row: the new ring may no longer reach back that far.
-                let alive_ms = task.live_epoch().and_then(|epoch| donor.alive_ms(epoch));
+                let alive_ms = task
+                    .live_epoch()
+                    .and_then(|epoch| donor.frontier_ms(&market, epoch));
                 if let Some(filing) = flush_to(task, alive_ms, true) {
                     file(&self.cache, &mut self.stats, &key, filing);
                 }
@@ -1049,11 +1051,16 @@ impl Recorder {
             if let Some(resumed_ms) = drained.resumed_ms {
                 self.stats.clipped += 1;
                 let lost = task.clipped(resumed_ms);
-                note_lost(&mut self.stats, key, &lost, "ring overwrote unread rows");
+                let why = if drained.late {
+                    "the donor's ring for this market appeared late"
+                } else {
+                    "ring overwrote unread rows"
+                };
+                note_lost(&mut self.stats, key, &lost, why);
             }
             self.stats.late += task.drained(&self.ticks) as u64;
             let broke = epoch != donor.epoch();
-            if let Some(filing) = flush_to(task, donor.alive_ms(epoch), broke) {
+            if let Some(filing) = flush_to(task, donor.frontier_ms(&key.1, epoch), broke) {
                 file(&self.cache, &mut self.stats, key, filing);
             }
             if broke {
@@ -1086,7 +1093,7 @@ impl Recorder {
             }
             let alive_ms = task
                 .live_epoch()
-                .and_then(|epoch| self.donors.get(&key.0)?.alive_ms(epoch));
+                .and_then(|epoch| self.donors.get(&key.0)?.frontier_ms(&key.1, epoch));
             if let Some(filing) = flush_to(task, alive_ms, true) {
                 file(&self.cache, &mut self.stats, key, filing);
             }
@@ -1208,7 +1215,9 @@ impl Recorder {
             if key.0 != exchange {
                 continue;
             }
-            let alive_ms = task.live_epoch().and_then(|epoch| donor.alive_ms(epoch));
+            let alive_ms = task
+                .live_epoch()
+                .and_then(|epoch| donor.frontier_ms(&key.1, epoch));
             if let Some(filing) = flush_to(task, alive_ms, true) {
                 file(&self.cache, &mut self.stats, key, filing);
             }
@@ -1315,11 +1324,28 @@ impl Recorder {
         let ready = self.donors.values().filter(|d| d.is_ready()).count();
         let pairs: usize = self.donors.values().map(Donor::selected).sum();
         let asking: usize = self.donors.values().map(Donor::in_flight).sum();
-        let recording = self.tasks.values().filter(|t| t.is_live()).count();
+        // A live task whose donor has no observed ring for the market records nothing: it is
+        // counted apart, so the summary does not report as recording what files nothing.
+        let (recording, unobserved) = self
+            .tasks
+            .iter()
+            .filter_map(|(key, task)| task.live_epoch().map(|epoch| (key, epoch)))
+            .fold((0usize, 0usize), |(rec, blind), (key, epoch)| {
+                let observed = self
+                    .donors
+                    .get(&key.0)
+                    .and_then(|d| d.frontier_ms(&key.1, epoch))
+                    .is_some();
+                if observed {
+                    (rec + 1, blind)
+                } else {
+                    (rec, blind + 1)
+                }
+            });
         let (known, queued, skipped) = self.catchup.sizes();
         let (live_closes, listed_closes) = self.closed.sizes();
         line(&format!(
-            "{what}: keys {} (recording {recording}), pairs {pairs} (asking {asking}), donors {} ({ready} ready), requests {}, answers {}, failed {}, filed {} prints in {} spans, lost {} s in {} gaps (regained {} s), clipped {}, late {}, breaks {}, stale opens skipped {}, resumed {}, known trades {known} (queued {queued}, skipped {skipped}), chart closes {live_closes} live + {listed_closes} listed, {}",
+            "{what}: keys {} (recording {recording}, no ring {unobserved}), pairs {pairs} (asking {asking}), donors {} ({ready} ready), requests {}, answers {}, failed {}, filed {} prints in {} spans, lost {} s in {} gaps (regained {} s), clipped {}, late {}, breaks {}, stale opens skipped {}, resumed {}, known trades {known} (queued {queued}, skipped {skipped}), chart closes {live_closes} live + {listed_closes} listed, {}",
             self.tasks.len(),
             self.donors.len(),
             s.requests,

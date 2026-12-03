@@ -15,9 +15,21 @@
 //!
 //! A selected pair makes the core send the donor its exchange's whole trade stream, so a trades
 //! packet arrives many times a second whatever the pair itself does; each is a
-//! `TradesEvent::Applied`. The last one's time is the recording's frontier ([`Donor::alive_ms`]).
+//! `TradesEvent::Applied`. The last one's time bounds every recording's frontier
+//! ([`Donor::frontier_ms`]).
 //! A reconnect, or a packet after more than [`STALL_MS`] of silence, starts a new stream EPOCH:
 //! the rows of the gap are gone, and every recording of the old epoch has to be seeded again.
+//!
+//! The pulse is the donor's, not the pair's: it proves the stream is alive, not that a given
+//! pair's prints can reach this client. Those arrive only through the pair's own ring, and a
+//! client with no ring for the market — a core that does not load it (a Compact core outside its
+//! whitelists), or a catalog that has not listed it yet — reads nothing whatever the stream does.
+//! Such a pair therefore has no frontier at all ([`Donor::frontier_ms`]): filing up to the donor's
+//! pulse would claim a silence nothing observed, and catch-up never refills a stretch filed as
+//! covered. A ring that turns up later (the catalog listed the market after the recording began)
+//! still says nothing about the time before it: the pair stays without a frontier until the ring
+//! yields its first print, and everything the recording needed before that print is named lost
+//! ([`Drained::late`]) for catch-up to fill, never filed as silence.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -59,9 +71,11 @@ pub(super) enum Reply {
 /// What one drain read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Drained {
-    /// The ring overwrote rows before they were read; the first row read after that is at this
-    /// stamp.
+    /// Prints before this stamp could not be read: the ring overwrote them, or (with
+    /// [`Self::late`]) the ring did not exist yet. The first row read is at this stamp.
     pub resumed_ms: Option<i64>,
+    /// `resumed_ms` marks a ring that turned up after the recording began, not an overwrite.
+    pub late: bool,
 }
 
 /// One selected pair.
@@ -71,6 +85,64 @@ struct Pair {
     asked: Option<Instant>,
     /// The ring and the cursor into it; taken from the snapshot when the recording (re)starts.
     ring: Option<(SeqRingReader<TradeHistoryRow>, SeqRingCursor)>,
+    /// A restart found no ring for the market: until the ring yields a print, the time since is
+    /// unobserved and the pair has no frontier.
+    missed: bool,
+}
+
+impl Pair {
+    /// Whether the pair's prints are being observed: a ring exists and has yielded a print since
+    /// any time it was missing.
+    fn observed(&self) -> bool {
+        self.ring.is_some() && !self.missed
+    }
+}
+
+/// The donor's trade stream as a pulse: its epoch and when it was last seen alive.
+///
+/// Kept apart from the client so the frontier rule can be exercised without a core.
+#[derive(Debug, Default)]
+struct Pulse {
+    /// When the last trades packet arrived, true-UTC milliseconds; `None` while nothing is
+    /// selected or since the stream broke.
+    alive_ms: Option<i64>,
+    /// [`Self::alive_ms`] of the epoch before the current one.
+    previous_alive_ms: Option<i64>,
+    epoch: u64,
+}
+
+impl Pulse {
+    /// Start a new epoch: the rows of the gap are gone.
+    fn next_epoch(&mut self) {
+        self.previous_alive_ms = self.alive_ms.take();
+        self.epoch += 1;
+    }
+
+    /// One trades packet at `now_ms`; a packet after [`STALL_MS`] of silence starts an epoch.
+    fn beat(&mut self, now_ms: i64) {
+        if self.alive_ms.is_some_and(|at| now_ms - at > STALL_MS) {
+            self.next_epoch();
+        }
+        self.alive_ms = Some(now_ms);
+    }
+
+    /// When the stream of `epoch` was last seen alive: the current one's last packet, or the
+    /// previous one's, for filing what it brought before it broke.
+    fn alive_ms(&self, epoch: u64) -> Option<i64> {
+        if epoch == self.epoch {
+            self.alive_ms
+        } else if epoch.saturating_add(1) == self.epoch {
+            self.previous_alive_ms
+        } else {
+            None
+        }
+    }
+
+    /// How far a recording of `epoch` may be filed: the stream's pulse, but only for a pair
+    /// whose prints can reach this client through a ring — see the module header.
+    fn frontier_ms(&self, epoch: u64, has_ring: bool) -> Option<i64> {
+        if has_ring { self.alive_ms(epoch) } else { None }
+    }
 }
 
 pub(super) struct Donor {
@@ -80,12 +152,7 @@ pub(super) struct Donor {
     ready_at: Option<Instant>,
     /// The selection the core was last sent.
     pairs: BTreeMap<String, Pair>,
-    /// When the last trades packet arrived, true-UTC milliseconds; `None` while nothing is
-    /// selected or since the stream broke.
-    alive_ms: Option<i64>,
-    /// [`Self::alive_ms`] of the epoch before the current one.
-    previous_alive_ms: Option<i64>,
-    epoch: u64,
+    pulse: Pulse,
     /// When the donor last had a pair selected, for dropping one nobody needs any more.
     pub last_used: Instant,
     events: Vec<Event>,
@@ -108,9 +175,7 @@ impl Donor {
             connected_at: now,
             ready_at: None,
             pairs: BTreeMap::new(),
-            alive_ms: None,
-            previous_alive_ms: None,
-            epoch: 0,
+            pulse: Pulse::default(),
             last_used: now,
             events: Vec::new(),
             lifecycle: Vec::new(),
@@ -145,24 +210,15 @@ impl Donor {
 
     /// The current stream epoch — see the module header.
     pub(super) fn epoch(&self) -> u64 {
-        self.epoch
+        self.pulse.epoch
     }
 
-    /// When the stream of `epoch` was last seen alive: the current one's last packet, or the
-    /// previous one's, for filing what it brought before it broke.
-    pub(super) fn alive_ms(&self, epoch: u64) -> Option<i64> {
-        if epoch == self.epoch {
-            self.alive_ms
-        } else if epoch.saturating_add(1) == self.epoch {
-            self.previous_alive_ms
-        } else {
-            None
-        }
-    }
-
-    fn next_epoch(&mut self) {
-        self.previous_alive_ms = self.alive_ms.take();
-        self.epoch += 1;
+    /// How far a recording of `market` in `epoch` may be filed: the stream's last pulse of that
+    /// epoch, or `None` while the pair has no ring to read its prints from — see the module
+    /// header for why the pulse alone is not enough.
+    pub(super) fn frontier_ms(&self, market: &str, epoch: u64) -> Option<i64> {
+        let observed = self.pairs.get(market).is_some_and(Pair::observed);
+        self.pulse.frontier_ms(epoch, observed)
     }
 
     /// Drain everything the client queued — most of it (orders, balances, logs the core sends
@@ -176,7 +232,7 @@ impl Donor {
             match event {
                 LifecycleEvent::Ready if self.ready_at.is_none() => self.ready_at = Some(now),
                 // A reconnect: whatever the stream sent while the link was down is gone.
-                LifecycleEvent::Connected { fresh: false } => self.next_epoch(),
+                LifecycleEvent::Connected { fresh: false } => self.pulse.next_epoch(),
                 _ => {}
             }
         }
@@ -200,10 +256,7 @@ impl Donor {
                 }
                 // Packets still in flight after the last pair was let go are not a pulse.
                 Event::Trade(TradesEvent::Applied { .. }) if !self.pairs.is_empty() => {
-                    if self.alive_ms.is_some_and(|at| now_ms - at > STALL_MS) {
-                        self.next_epoch();
-                    }
-                    self.alive_ms = Some(now_ms);
+                    self.pulse.beat(now_ms);
                 }
                 _ => {}
             }
@@ -229,7 +282,7 @@ impl Donor {
         }
         if markets.is_empty() {
             // The stream stops because it was let go, not because it broke.
-            self.alive_ms = None;
+            self.pulse.alive_ms = None;
         } else {
             self.last_used = now;
         }
@@ -270,6 +323,7 @@ impl Donor {
             (reader, cursor)
         });
         if let Some(pair) = self.pairs.get_mut(market) {
+            pair.missed |= ring.is_none();
             pair.ring = ring;
         }
     }
@@ -283,8 +337,10 @@ impl Donor {
         if !found {
             self.restart(market);
         }
-        let Some((reader, cursor)) = self.pairs.get_mut(market).and_then(|p| p.ring.as_mut())
-        else {
+        let Some(Pair { ring, missed, .. }) = self.pairs.get_mut(market) else {
+            return Drained::default();
+        };
+        let Some((reader, cursor)) = ring.as_mut() else {
             return Drained::default();
         };
         let mut drained = Drained::default();
@@ -292,8 +348,13 @@ impl Donor {
             let meta = reader.drain_new_bounded(cursor, DRAIN_BATCH, &mut self.rows);
             // Taken from the raw row: a first row the filter below drops still marks where the
             // read resumed.
-            if meta.clipped && drained.resumed_ms.is_none() {
+            if (meta.clipped || *missed) && drained.resumed_ms.is_none() {
                 drained.resumed_ms = self.rows.first().map(|row| row.unix_millis());
+                // A ring that turned up late is observed from its first print on.
+                if *missed && drained.resumed_ms.is_some() {
+                    *missed = false;
+                    drained.late = true;
+                }
             }
             for row in &self.rows {
                 let tick = Tick {
@@ -312,3 +373,6 @@ impl Donor {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
