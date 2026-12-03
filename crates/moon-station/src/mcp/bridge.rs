@@ -644,7 +644,10 @@ fn core_status(session: &SessionManager, id: u64) -> Value {
         "runtime_started":core.runtime_state.map(|s|s.is_started),"autodetect":core.runtime_state.map(|s|s.auto_detect_active),
         "cpu_percent":core.sys.process_cpu_percent,"memory_mb":core.sys.used_memory_mb,"transport_round_trip_ms":core.sys.round_trip_ms,
         "exchange_order_latency_ms":core.sys.order_api_latency_ms,"strategy_count":core.strategies.len(),"report_sync":core.report_sync.as_ref().map(|p|format!("{p:?}")),
-        "problems":core.problems.supported.then_some(core.problems.items.len())})
+        "problems":core.problems.supported.then_some(core.problems.items.len()),
+        // A Compact core (extreme RAM savings) loads only its checked strategies' whitelisted
+        // markets: a reader must not take a market missing from it for a missing market.
+        "compact":session.automation_compact(id)})
 }
 
 /// The cores a tool names, or every core the grant reaches when it names none.
@@ -768,6 +771,10 @@ fn brief(full: &Value) -> Value {
     }
     if !full["report_sync"].is_null() {
         row["report_catch_up"] = json!(true);
+    }
+    // Only a confirmed Compact core is a departure worth the overview's room.
+    if full["compact"] == true {
+        row["compact"] = json!(true);
     }
     row
 }

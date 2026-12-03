@@ -295,6 +295,9 @@ pub struct Market {
     pub name: String,
     /// Whether the core lists it.
     pub known: bool,
+    /// Whether the core runs Compact, so an unknown market is reported as not loaded rather than
+    /// misspelled ([`super::missing_market`]).
+    pub compact: bool,
 }
 
 impl SessionManager {
@@ -304,7 +307,8 @@ impl SessionManager {
     /// ([`read`]), since it may wait on the venue.
     ///
     /// Returns:
-    ///     `{"exchange_key", "markets": [{"market", "known"}]}`.
+    ///     `{"exchange_key", "compact", "markets": [{"market", "known"}]}`, `compact` being whether
+    ///     the core runs Compact.
     pub fn automation_candle_scope(&self, core: u64, markets: &[String]) -> Result<Value> {
         let client = self.automation_client(core)?;
         let snapshot = client.snapshot().context("snapshot unavailable")?;
@@ -316,7 +320,8 @@ impl SessionManager {
             .iter()
             .map(|name| json!({"market":name,"known":snapshot.markets().get(name).is_some()}))
             .collect();
-        Ok(json!({"exchange_key":address.exchange_key,"markets":markets}))
+        let compact = self.automation_compact(core) == Some(true);
+        Ok(json!({"exchange_key":address.exchange_key,"compact":compact,"markets":markets}))
     }
 }
 
@@ -391,7 +396,8 @@ pub fn read(
         .map(|market| {
             if !market.known {
                 return json!({"market":market.name,
-                    "error":"the core does not list this market; use its exact core name"});
+                    "error":super::missing_market(market.compact,
+                        "the core does not list this market; use its exact core name")});
             }
             let Some(rows) = cached(cache, exchange_key, &market.name, plan) else {
                 return json!({"market":market.name,"error":STORE_BUSY});

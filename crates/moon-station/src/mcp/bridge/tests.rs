@@ -42,6 +42,20 @@ fn an_overview_row_carries_only_departures_from_normal() {
     );
 }
 
+/// A Compact core loads only its whitelisted markets, so the overview names it — and only it: a
+/// full core or one that reported no mode adds nothing to the row.
+#[test]
+fn an_overview_row_names_a_compact_core() {
+    let base = json!({"core":"1","connection":"Ready","stale":false,"trading":true,"problems":0});
+    let mut compact = base.clone();
+    compact["compact"] = json!(true);
+    assert_eq!(brief(&compact)["compact"], true);
+    let mut full = base.clone();
+    full["compact"] = json!(false);
+    assert!(brief(&full).get("compact").is_none());
+    assert!(brief(&base).get("compact").is_none(), "no mode reported");
+}
+
 /// Every named field present: nothing to explain.
 #[test]
 fn nothing_absent_says_nothing() {
