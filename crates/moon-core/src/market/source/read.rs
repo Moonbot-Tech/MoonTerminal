@@ -1456,16 +1456,7 @@ impl MarketDataSource {
         core: CoreId,
     ) -> Option<std::collections::HashSet<Box<str>>> {
         let snapshot = self.core_client(core)?.snapshot_versioned()?;
-        let markets = snapshot.markets();
-        if markets.market_count() == 0 {
-            return None;
-        }
-        Some(
-            markets
-                .iter()
-                .map(|handle| Box::from(handle.name()))
-                .collect(),
-        )
+        listed_names(snapshot.markets())
     }
 
     /// The coins `core` can trade right now: one list token per market of its provider's catalog
@@ -1740,6 +1731,25 @@ fn detect_trade_rows<'a>(
     rows.filter(|row| row.unix_millis() >= from_ms && row.unix_millis() < now_ms)
         .copied()
         .collect()
+}
+
+/// The market names a client's list holds.
+///
+/// Returns:
+///     The names; `None` while the list holds no market yet — a list still arriving must not read
+///     as a core that holds nothing.
+pub(crate) fn listed_names(
+    markets: &moonproto::state::MarketsState,
+) -> Option<std::collections::HashSet<Box<str>>> {
+    if markets.market_count() == 0 {
+        return None;
+    }
+    Some(
+        markets
+            .iter()
+            .map(|handle| Box::from(handle.name()))
+            .collect(),
+    )
 }
 
 #[cfg(test)]

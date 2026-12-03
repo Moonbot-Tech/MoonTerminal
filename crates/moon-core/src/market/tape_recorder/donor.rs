@@ -147,6 +147,9 @@ impl Pulse {
 
 pub(super) struct Donor {
     pub core: CoreId,
+    /// The exchange key (`"{code}:{dex:08x}"`) of the core when it was connected: its pairs are
+    /// keyed under it.
+    pub exchange: String,
     client: StationLink,
     connected_at: Instant,
     ready_at: Option<Instant>,
@@ -166,11 +169,13 @@ impl Donor {
     pub(super) fn connect(
         server: &ServerConfig,
         resolved: Option<crate::feed::CoreEndpoint>,
+        exchange: String,
         now: Instant,
     ) -> anyhow::Result<Self> {
         let client = StationLink::connect(server, resolved)?;
         Ok(Self {
             core: server.id,
+            exchange,
             client,
             connected_at: now,
             ready_at: None,

@@ -76,7 +76,8 @@ pub struct Channels {
     /// candles carry a real open/close. See `crate::candles_5m_diag`.
     pub candles_5m: bool,
     /// The station's tape, recorded beside the terminal's own captures — the one key
-    /// here that CONNECTS: one extra client per exchange. See `crate::market::tape_recorder`.
+    /// here that CONNECTS: one extra client per exchange, or per Compact core in use on an exchange
+    /// that has only those. See `crate::market::tape_recorder`.
     pub tape_recorder: bool,
     /// Auto-figure SELECTOR, not a flag: `""` off, `"1"` every market, `"AKE"` markets whose name
     /// contains it (case-insensitive). Every detector run of a chart's auto-figure rows on such a
