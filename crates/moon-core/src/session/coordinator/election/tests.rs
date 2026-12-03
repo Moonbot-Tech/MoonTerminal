@@ -14,7 +14,100 @@ fn core(id: CoreId, currency: Option<&str>, ready: bool) -> ElectionCore<'_> {
         exchange: Some(EXCHANGE),
         currency,
         ready,
+        compact: None,
     }
+}
+
+/// The same fixture with the core's Compact mode as its Ping reports it.
+fn core_mode(id: CoreId, ready: bool, compact: Option<bool>) -> ElectionCore<'static> {
+    ElectionCore {
+        id,
+        exchange: Some(EXCHANGE),
+        currency: Some("USDT"),
+        ready,
+        compact,
+    }
+}
+
+/// A Compact core listed first must not become the group's provider while a full core is Ready:
+/// every other core's catalog, prices and order rules would shrink to its at most 400 markets.
+#[test]
+fn a_ready_full_core_wins_over_a_compact_core_listed_first() {
+    let (providers, mapping) = elect(
+        &[
+            core_mode(CORE_A, true, Some(true)),
+            core_mode(CORE_B, true, Some(false)),
+        ],
+        &HashMap::new(),
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+    assert_eq!(mapping, HashMap::from([(CORE_A, CORE_B), (CORE_B, CORE_B)]));
+}
+
+/// The current provider is sticky only within its rank: a full core that becomes Ready takes the
+/// group from a Compact provider, and gives it back when it leaves.
+#[test]
+fn a_full_core_takes_the_group_from_a_compact_provider_and_gives_it_back() {
+    let current = HashMap::from([(key(Some("USDT")), CORE_A)]);
+    let (providers, _) = elect(
+        &[
+            core_mode(CORE_A, true, Some(true)),
+            core_mode(CORE_B, true, Some(false)),
+        ],
+        &current,
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+    let (providers, _) = elect(
+        &[
+            core_mode(CORE_A, true, Some(true)),
+            core_mode(CORE_B, false, Some(false)),
+        ],
+        &providers,
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_A)]));
+}
+
+/// A build older than 7.73 N6 never reports the mode, and it is a full core: it must not lose the
+/// group to a Compact core.
+#[test]
+fn an_unknown_mode_beats_a_compact_core() {
+    let (providers, _) = elect(
+        &[
+            core_mode(CORE_A, true, Some(true)),
+            core_mode(CORE_B, true, None),
+        ],
+        &HashMap::new(),
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+}
+
+/// Without a Compact core nothing moves: an incumbent whose mode is still unknown (an old build,
+/// or a core before its first Ping) keeps the group against a core that already reported full.
+#[test]
+fn an_unknown_incumbent_keeps_the_group_against_a_confirmed_full_core() {
+    let current = HashMap::from([(key(Some("USDT")), CORE_B)]);
+    let (providers, _) = elect(
+        &[
+            core_mode(CORE_C, true, Some(false)),
+            core_mode(CORE_B, true, None),
+        ],
+        &current,
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+}
+
+/// A Ready Compact core serves the group while the full one reconnects; a group of Compact cores
+/// alone still elects one of them.
+#[test]
+fn a_ready_compact_core_beats_a_full_core_that_is_not_ready() {
+    let (providers, _) = elect(
+        &[
+            core_mode(CORE_A, false, Some(false)),
+            core_mode(CORE_B, true, Some(true)),
+        ],
+        &HashMap::new(),
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
 }
 
 /// Construct expected keys independently of currency normalization.

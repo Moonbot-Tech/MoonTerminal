@@ -239,9 +239,10 @@ impl SessionManager {
     }
 
     /// Rebuild core routing and retain one provider per exchange and account currency.
-    /// `Dedup` prefers a Ready member, retaining the group's current Ready provider when
-    /// possible and falling back to its first available core when none are Ready. In
-    /// `PerCore`, every core is its own provider.
+    /// `Dedup` prefers a Ready member that is not a confirmed Compact core, then a Ready Compact
+    /// core, retaining the group's current provider among the best of those and falling back to
+    /// its first available core when none are Ready (`election::elect`). In `PerCore`, every core
+    /// is its own provider.
     /// Returns whether effective catalog or quote-group routing changed.
     fn reconcile_providers(&mut self) -> bool {
         // Preserve session order so readiness ties never depend on HashMap iteration.
@@ -250,16 +251,16 @@ impl SessionManager {
             .iter()
             .map(|s| {
                 let key = self.core_venue.get(&s.id).map(|venue| venue.id);
-                let ready = self
-                    .store
-                    .core(s.id)
-                    .map(|d| matches!(d.status, ConnStatus::Ready))
-                    .unwrap_or(false);
+                let data = self.store.core(s.id);
+                let ready = data.is_some_and(|d| matches!(d.status, ConnStatus::Ready));
                 election::ElectionCore {
                     id: s.id,
                     exchange: key,
                     currency: self.core_base.get(&s.id).map(String::as_str),
                     ready,
+                    // Read on every pass like readiness, so the Ping that first reports the mode
+                    // re-elects within the next `set_open` without a trigger of its own.
+                    compact: data.and_then(|d| d.sys.extreme_memory_mode),
                 }
             })
             .collect();

@@ -24,12 +24,39 @@ pub(crate) struct ElectionCore<'a> {
     pub(crate) exchange: Option<ExchangeId>,
     pub(crate) currency: Option<&'a str>,
     pub(crate) ready: bool,
+    /// The core's extreme RAM savings ("Compact") mode from its Ping: `Some(true)` for a core that
+    /// loads only its checked strategies' whitelisted markets, `None` until the first Ping and
+    /// for every build older than MoonBot 7.73 N6, which never reports it.
+    pub(crate) compact: Option<bool>,
 }
+
+/// How strongly a core claims its group's tape; lower wins.
+///
+/// A Compact core holds at most 400 markets and a short history, so it serves a group only when
+/// no other Ready core can: a full core serves every market the Compact one has and more. Only a
+/// CONFIRMED Compact core ranks lower; a core whose mode is unknown ranks with the full ones,
+/// because a build older than 7.73 N6 never reports the mode and is a full core. Splitting
+/// confirmed-full from unknown would move a group with no Compact core at all at every first Ping
+/// and in every mix of old and new builds — a provider switch costs the outgoing tape.
+fn rank(core: &ElectionCore<'_>) -> u8 {
+    match (core.ready, core.compact) {
+        (true, Some(true)) => 1,
+        (true, _) => 0,
+        (false, _) => NOT_READY,
+    }
+}
+
+/// [`rank`] of a core that is not Ready, whatever its mode.
+const NOT_READY: u8 = 2;
 
 /// Elect one provider per currency group and map each identified core to its provider.
 /// Unknown currencies join USDT when present, otherwise the first known currency alphabetically.
-/// The exact key's Ready provider wins before providers moving from another key; remaining ties
-/// follow the supplied core order, preserving a healthy tape when a currency first arrives.
+/// The best [`rank`] wins first, so a Ready non-Compact core takes the group from a Compact provider
+/// as soon as it is Ready, and gives it back when it leaves — the price of that rule is two
+/// provider switches per outage of the full core. Within that rank the exact key's provider wins
+/// before providers moving from another key; remaining ties follow the supplied core order,
+/// preserving a healthy tape when a currency first arrives. A group without a Compact core elects
+/// exactly as before ranks existed.
 pub(crate) fn elect(
     cores: &[ElectionCore<'_>],
     current: &HashMap<ProviderKey, CoreId>,
@@ -69,16 +96,17 @@ pub(crate) fn elect(
     let mut elected = HashMap::new();
     let mut core_provider = HashMap::new();
     for (key, members) in groups {
-        let provider = members
-            .iter()
-            .find(|core| core.ready && current.get(&key) == Some(&core.id))
-            .or_else(|| {
-                members
-                    .iter()
-                    .find(|core| core.ready && current_providers.contains(&core.id))
-            })
-            .or_else(|| members.iter().find(|core| core.ready))
-            .or_else(|| members.first());
+        let best = members.iter().map(|core| rank(core)).min();
+        let contenders = || members.iter().filter(move |core| Some(rank(core)) == best);
+        // With no Ready member the first core stands in, as before ranks existed.
+        let provider = if best.is_some_and(|rank| rank < NOT_READY) {
+            contenders()
+                .find(|core| current.get(&key) == Some(&core.id))
+                .or_else(|| contenders().find(|core| current_providers.contains(&core.id)))
+                .or_else(|| contenders().next())
+        } else {
+            members.first()
+        };
         if let Some(provider) = provider {
             let provider = provider.id;
             elected.insert(key, provider);
