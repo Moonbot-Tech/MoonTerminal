@@ -18,6 +18,7 @@ fn latest_account_only_role_bypasses_a_long_command_backlog() {
             provider: true,
             markets: vec!["BTCUSDT".to_owned()],
             orderbook_markets: vec!["BTCUSDT".to_owned()],
+            retain: None,
         })
         .unwrap();
     for _ in 0..300 {
@@ -28,6 +29,7 @@ fn latest_account_only_role_bypasses_a_long_command_backlog() {
             provider: false,
             markets: Vec::new(),
             orderbook_markets: Vec::new(),
+            retain: None,
         })
         .unwrap();
 
@@ -36,7 +38,12 @@ fn latest_account_only_role_bypasses_a_long_command_backlog() {
         Ok(CoreCmd::SetMarket { provider: true, .. })
     ));
     let mut market_role = MarketRoleState::default();
-    assert!(market_role.update(true, vec!["BTCUSDT".to_owned()], vec!["BTCUSDT".to_owned()]));
+    assert!(market_role.update(
+        true,
+        vec!["BTCUSDT".to_owned()],
+        vec!["BTCUSDT".to_owned()],
+        None
+    ));
     let mut force_market_sample = false;
     let latest = commands::lock_and_adopt_latest_market_role(
         &latest_market_role,
@@ -63,6 +70,7 @@ fn failed_market_role_send_does_not_change_the_authoritative_snapshot() {
             provider: true,
             markets: vec!["ETHUSDT".to_owned()],
             orderbook_markets: Vec::new(),
+            retain: None,
         })
         .unwrap();
     drop(data_rx);
@@ -73,6 +81,7 @@ fn failed_market_role_send_does_not_change_the_authoritative_snapshot() {
                 provider: false,
                 markets: Vec::new(),
                 orderbook_markets: Vec::new(),
+                retain: None,
             })
             .is_err()
     );
@@ -106,6 +115,7 @@ fn an_unchanged_market_role_is_not_adopted_again() {
             provider: true,
             markets: markets.clone(),
             orderbook_markets: books.clone(),
+            retain: None,
         })
         .unwrap();
 
@@ -117,8 +127,8 @@ fn an_unchanged_market_role_is_not_adopted_again() {
         &mut force_market_sample,
     );
     assert!(force_market_sample);
-    assert!(market_role.is_desired(true, &markets, &books));
-    assert!(!market_role.is_desired(true, &["ETHUSDT".to_owned()], &["ETHUSDT".to_owned()]));
+    assert!(market_role.is_desired(true, &markets, &books, None));
+    assert!(!market_role.is_desired(true, &["ETHUSDT".to_owned()], &["ETHUSDT".to_owned()], None));
     drop(latest);
 
     force_market_sample = false;
@@ -139,6 +149,7 @@ fn an_unchanged_market_role_is_not_adopted_again() {
             provider: true,
             markets: vec!["ETHUSDT".to_owned()],
             orderbook_markets: vec!["ETHUSDT".to_owned()],
+            retain: None,
         })
         .unwrap();
     let latest = commands::lock_and_adopt_latest_market_role(

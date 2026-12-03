@@ -118,5 +118,61 @@ pub(crate) fn elect(
     (elected, core_provider)
 }
 
+/// Give every market of a group served only by Compact cores to exactly one of them.
+///
+/// A Compact core loads only its checked strategies' whitelisted markets, so with no full core in
+/// the group each market is taken from a core that holds it, and a market two cores hold is taken
+/// from one of them only — the other neither stores nor derives it. Every subscribed core sends its
+/// whole trade stream over the wire whatever it is assigned (the core builds one packet for every
+/// client), so the assignment aims at as FEW cores as possible: greedily, the core holding the most
+/// still-unassigned markets takes all of them. A core that covers more therefore takes the group
+/// over from several smaller owners — the minimum wins over keeping owners in place (decided
+/// 2026-12-03). The current owners only break ties: between two cores holding as many unassigned
+/// markets, the one already owning more of them keeps them, so a pass with unchanged lists moves
+/// nothing; then the earlier core in `cores`.
+///
+/// Args:
+///     cores: Each Ready Compact core of the group with the markets its own catalog lists, in
+///         session order.
+///     current: The previous assignment of this group.
+///
+/// Returns:
+///     Market → owning core, for every market some core lists. A core absent from the values owns
+///     nothing and must not subscribe to trades at all.
+pub(crate) fn assign_markets(
+    cores: &[(CoreId, HashSet<Box<str>>)],
+    current: &HashMap<Box<str>, CoreId>,
+) -> HashMap<Box<str>, CoreId> {
+    let mut owners: HashMap<Box<str>, CoreId> = HashMap::new();
+    loop {
+        let best = cores
+            .iter()
+            .map(|(core, markets)| {
+                let mut fresh = 0usize;
+                let mut kept = 0usize;
+                for market in markets.iter().filter(|m| !owners.contains_key(*m)) {
+                    fresh += 1;
+                    if current.get(market) == Some(core) {
+                        kept += 1;
+                    }
+                }
+                (*core, fresh, kept)
+            })
+            .filter(|&(_, fresh, _)| fresh > 0)
+            // `max_by_key` keeps the LAST maximum; reversing keeps the earliest core on a tie.
+            .rev()
+            .max_by_key(|&(_, fresh, kept)| (fresh, kept));
+        let Some((core, _, _)) = best else {
+            break;
+        };
+        if let Some((_, markets)) = cores.iter().find(|(id, _)| *id == core) {
+            for market in markets {
+                owners.entry(market.clone()).or_insert(core);
+            }
+        }
+    }
+    owners
+}
+
 #[cfg(test)]
 mod tests;

@@ -188,8 +188,9 @@ pub struct SessionManager {
     /// Core-to-account-base mapping from `CoreBase`, such as "USDT" or "BTC". The UI uses it for
     /// group-USD-to-base order-size conversion. It remains empty until the core is identified.
     core_base: HashMap<CoreId, String>,
-    /// Core-to-market-provider mapping: one provider per exchange and account currency, or the
-    /// core itself in per-core mode.
+    /// Core-to-market-provider mapping: one provider per exchange and account currency, the core
+    /// itself for each Ready Compact core with a listed catalog in a split group
+    /// (`coordinator::compact_split`), or the core itself in per-core mode.
     core_provider: HashMap<CoreId, CoreId>,
     /// Selected provider per exchange and account currency for shared-mode retention and failover.
     providers: HashMap<coordinator::election::ProviderKey, CoreId>,
@@ -201,9 +202,12 @@ pub struct SessionManager {
     wanted_orderbook: HashMap<CoreId, HashSet<String>>,
     /// Deadline for dropping each `(provider, market)` order-book subscription.
     pending_ob_drop: HashMap<(CoreId, String), Instant>,
-    /// Last `(provider, markets, orderbook_markets)` role sent to each core, used to suppress
-    /// duplicate commands. `orderbook_markets` is the subset of `markets` that needs an order book.
-    last_cmd: HashMap<CoreId, (bool, Vec<String>, Vec<String>)>,
+    /// Last `(provider, markets, orderbook_markets, retain)` role sent to each core, used to
+    /// suppress duplicate commands. `orderbook_markets` is the subset of `markets` that needs an
+    /// order book; `retain` the markets a split Compact provider keeps history for.
+    last_cmd: HashMap<CoreId, (bool, Vec<String>, Vec<String>, Option<Vec<String>>)>,
+    /// The market split of every group served only by Compact cores; see `compact_split`.
+    compact_split: coordinator::compact_split::CompactSplit,
     /// Per-IP core-update queue and its retained history; see `core_update`.
     core_updates: core_update::CoreUpdateQueue,
     /// Cores whose published exchange identity went stale, awaiting a debounced respawn; see

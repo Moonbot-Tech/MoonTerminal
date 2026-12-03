@@ -6,8 +6,8 @@ use super::*;
 fn first_account_only_assignment_is_actionable_and_repeats_are_idempotent() {
     let mut role = MarketRoleState::default();
 
-    assert!(role.update(false, Vec::new(), Vec::new()));
-    assert!(!role.update(false, Vec::new(), Vec::new()));
+    assert!(role.update(false, Vec::new(), Vec::new(), None));
+    assert!(!role.update(false, Vec::new(), Vec::new(), None));
 }
 
 /// `market_role.rs:begin_client` clearing `desired` would lose the coordinator's only
@@ -15,8 +15,8 @@ fn first_account_only_assignment_is_actionable_and_repeats_are_idempotent() {
 #[test]
 fn a_new_client_reapplies_the_retained_complete_plan() {
     let mut role = MarketRoleState {
-        desired: Some(MarketPlan::new(false, Vec::new(), Vec::new())),
-        applied: Some(MarketPlan::new(false, Vec::new(), Vec::new())),
+        desired: Some(MarketPlan::new(false, Vec::new(), Vec::new(), None)),
+        applied: Some(MarketPlan::new(false, Vec::new(), Vec::new(), None)),
     };
     role.begin_client();
 

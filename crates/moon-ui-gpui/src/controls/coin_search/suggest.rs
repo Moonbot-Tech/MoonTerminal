@@ -218,6 +218,17 @@ pub(crate) fn suggest_volatile(
         neutralize_blind_provider(&mut ranked);
         heads.extend(merge_ranked_heads(ranked, limit));
     }
+    // A Compact-only group split between its cores ranks every member's catalog apart, so one
+    // market can head two of them. It is kept once, keyed by the core its tape comes from, BEFORE
+    // the scope's head is cut — a duplicate would otherwise take a slot and leave the list short.
+    let mut seen = std::collections::HashSet::new();
+    heads.retain(|mover| {
+        let provider = consumers[mover.slot].0;
+        seen.insert((
+            ms.provider_of_market(provider, &mover.market),
+            mover.market.clone(),
+        ))
+    });
     // Merge those per-provider heads into the top movers of the WHOLE scope, rather than leaving
     // the first provider's head padded out with the next provider's.
     let heads = merge_ranked_heads(heads, limit);

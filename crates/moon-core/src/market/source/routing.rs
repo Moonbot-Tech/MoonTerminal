@@ -9,10 +9,10 @@ use crate::symbol::Exchange;
 
 impl MarketDataSourceInner {
     /// Copy a core's small routing table so catalog scans release the source lock before iterating.
-    pub(in crate::market) fn market_routing(
-        &self,
-        core: CoreId,
-    ) -> (Option<CoreId>, Exchange, Option<HashMap<Box<str>, CoreId>>) {
+    ///
+    /// Returns the catalog provider, its exchange, the quote overrides, and — for a core of a
+    /// Compact-only group — the per-market tape owners, which a scan consults first.
+    pub(in crate::market) fn market_routing(&self, core: CoreId) -> MarketRouting {
         let provider = self.core_provider.get(&core).copied();
         (
             provider,
@@ -20,11 +20,22 @@ impl MarketDataSourceInner {
                 self.exchange_of_provider(provider)
             }),
             self.market_provider_overrides.get(&core).cloned(),
+            self.market_owners.get(&core).cloned(),
         )
     }
 
     /// Resolve under the caller's guard, keeping catalog ownership and tape routing consistent.
+    ///
+    /// A market a Compact core of the group owns goes to that core's tape first — each market of a
+    /// Compact-only group is stored by one core only.
     pub(in crate::market) fn market_provider(&self, core: CoreId, market: &str) -> Option<CoreId> {
+        if let Some(owner) = self
+            .market_owners
+            .get(&core)
+            .and_then(|owners| owners.get(market))
+        {
+            return Some(*owner);
+        }
         let provider = self.core_provider.get(&core).copied()?;
         let overrides = self.market_provider_overrides.get(&core);
         if overrides.is_none() {
@@ -51,6 +62,15 @@ impl MarketDataSourceInner {
         }
     }
 }
+
+/// A core's routing copied out of the source lock: catalog provider, its exchange, the quote
+/// overrides, and the per-market tape owners of a Compact-only group.
+pub(in crate::market) type MarketRouting = (
+    Option<CoreId>,
+    Exchange,
+    Option<HashMap<Box<str>, CoreId>>,
+    Option<std::sync::Arc<HashMap<Box<str>, CoreId>>>,
+);
 
 /// Prefer an explicit catalog quote, since opaque spot and perpetual names omit the currency.
 pub(in crate::market) fn market_provider(

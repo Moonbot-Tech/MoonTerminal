@@ -101,6 +101,7 @@ fn manager() -> SessionManager {
         wanted_orderbook: HashMap::new(),
         pending_ob_drop: HashMap::new(),
         last_cmd: HashMap::new(),
+        compact_split: Default::default(),
         core_updates: CoreUpdateQueue::default(),
         identity_respawns: Default::default(),
     }

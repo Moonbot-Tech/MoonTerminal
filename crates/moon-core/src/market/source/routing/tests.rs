@@ -9,7 +9,7 @@ fn screener_catalog_routing_matches_per_market_reads() {
     source.set_provider_map(&HashMap::from([(1, 1), (3, 3)]));
     source
         .set_market_provider_overrides(&HashMap::from([(3, HashMap::from([("USDT".into(), 1)]))]));
-    let (provider, exchange, overrides) = source.inner.read().unwrap().market_routing(3);
+    let (provider, exchange, overrides, _owners) = source.inner.read().unwrap().market_routing(3);
     // A successful writer proves the scan's copied routing state retains no source guard.
     assert!(source.inner.try_write().is_ok());
     for (name, quote, expected) in [("BTCUSDT", "USDT", 1), ("XALPHAUSDC", "USDC", 3)] {
@@ -78,4 +78,21 @@ fn known_quote_routes_without_a_market_name() {
     let overrides = HashMap::from([("USDT".into(), 1)]);
     assert_eq!(quote_provider(Some(3), Some(&overrides), "USDT"), Some(1));
     assert_eq!(quote_provider(Some(3), Some(&overrides), "USDH"), Some(3));
+}
+
+/// In a Compact-only group each market's tape is read from the one Compact core that owns it,
+/// ahead of the core's own catalog and any quote override; a market no core owns stays on the
+/// core's own catalog provider.
+#[test]
+fn a_compact_groups_owner_routes_its_market() {
+    let source = super::super::MarketDataSource::new(crate::market::MarketStore::shared(0.0));
+    source.set_provider_map(&HashMap::from([(1, 1), (2, 2)]));
+    source
+        .set_market_provider_overrides(&HashMap::from([(1, HashMap::from([("USDT".into(), 2)]))]));
+    let owners = std::sync::Arc::new(HashMap::from([(Box::from("ACEUSDT"), 2)]));
+    assert!(source.set_market_owners(&HashMap::from([(1, owners)])));
+    assert_eq!(source.provider_of_market(1, "ACEUSDT"), Some(2));
+    assert_eq!(source.provider_of_market(1, "XALPHAUSDC"), Some(1));
+    let (_, _, _, routed) = source.inner.read().unwrap().market_routing(1);
+    assert_eq!(routed.and_then(|o| o.get("ACEUSDT").copied()), Some(2));
 }

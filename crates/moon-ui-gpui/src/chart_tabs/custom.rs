@@ -478,8 +478,11 @@ impl ChartTabs {
             // The identity is BOTH the query and the filter: a catalog search matches the literal
             // text, and only `canonic` is spelled the same way on every exchange.
             let wanted = anchor.identity();
+            // Keyed by the core the market's tape comes FROM: in a Compact-only group split
+            // between its cores every member is its own catalog provider, yet one market has one
+            // owner, so keying by `provider_of` opened the same coin once per member.
             let mut used = std::collections::HashSet::new();
-            used.insert(ms.provider_of(core));
+            used.insert(ms.provider_of_market(core, &market));
             let mut out = vec![(core, market.clone())];
             for s in b
                 .session
@@ -491,16 +494,17 @@ impl ChartTabs {
                 if s.id == core {
                     continue;
                 }
-                let provider = ms.provider_of(s.id);
-                if provider.is_none() || used.contains(&provider) {
+                if ms.provider_of(s.id).is_none() {
                     continue;
                 }
                 let labelled = ms.labelled_search(s.id, &wanted, coin_search::COIN_MATCH_LIMIT);
                 if let Some(found) =
                     moon_core::market::pick_market_for_identity(&labelled, &wanted, &anchor.quote)
                 {
-                    used.insert(provider);
-                    out.push((s.id, found.to_string()));
+                    let source = ms.provider_of_market(s.id, found);
+                    if source.is_some() && used.insert(source) {
+                        out.push((s.id, found.to_string()));
+                    }
                 }
             }
             out

@@ -316,3 +316,86 @@ fn unidentified_cores_are_skipped() {
     assert_eq!(providers, HashMap::from([(key(None), CORE_B)]));
     assert_eq!(mapping, HashMap::from([(CORE_B, CORE_B)]));
 }
+
+/// Markets as the assignment takes them.
+fn markets(names: &[&str]) -> HashSet<Box<str>> {
+    names.iter().map(|name| Box::from(*name)).collect()
+}
+
+/// Every market goes to exactly one core holding it, and a market two cores hold is not taken
+/// twice: that is the whole point of deduplicating a Compact-only group.
+#[test]
+fn each_market_goes_to_one_core_that_holds_it() {
+    let cores = [
+        (CORE_A, markets(&["BTC", "ACE", "SOL"])),
+        (CORE_B, markets(&["BTC", "ETH"])),
+    ];
+    let owners = assign_markets(&cores, &HashMap::new());
+    assert_eq!(owners.len(), 4);
+    assert_eq!(owners[&Box::from("ACE")], CORE_A);
+    assert_eq!(owners[&Box::from("ETH")], CORE_B);
+    // BTC goes with the core that covers the most, so fewer cores are subscribed.
+    assert_eq!(owners[&Box::from("BTC")], CORE_A);
+}
+
+/// A core whose markets another core already covers gets nothing, so it is not subscribed at all.
+#[test]
+fn a_core_covered_by_another_gets_nothing() {
+    let cores = [
+        (CORE_A, markets(&["BTC", "ACE"])),
+        (CORE_B, markets(&["BTC", "ACE", "SOL"])),
+    ];
+    let owners = assign_markets(&cores, &HashMap::new());
+    assert!(owners.values().all(|&owner| owner == CORE_B));
+}
+
+/// A core that covers what several owners split takes all of it: the fewest subscribed cores win
+/// over keeping owners in place, since every subscribed core sends its whole tape anyway.
+#[test]
+fn a_core_covering_everything_takes_the_group_from_split_owners() {
+    let current = HashMap::from([
+        (Box::from("BTC"), CORE_A),
+        (Box::from("ACE"), CORE_B),
+        (Box::from("SOL"), CORE_B),
+    ]);
+    let cores = [
+        (CORE_A, markets(&["BTC"])),
+        (CORE_B, markets(&["ACE", "SOL"])),
+        (CORE_C, markets(&["BTC", "ACE", "SOL"])),
+    ];
+    let owners = assign_markets(&cores, &current);
+    assert!(owners.values().all(|&owner| owner == CORE_C));
+}
+
+/// Between cores holding as many markets, the current owner keeps them, so an unchanged pass moves
+/// nothing whatever the session order — a move costs both cores a resubscription.
+#[test]
+fn a_tie_keeps_the_current_owner() {
+    let current = HashMap::from([(Box::from("BTC"), CORE_B), (Box::from("ACE"), CORE_B)]);
+    let cores = [
+        (CORE_A, markets(&["BTC", "ACE"])),
+        (CORE_B, markets(&["BTC", "ACE"])),
+    ];
+    let owners = assign_markets(&cores, &current);
+    assert!(owners.values().all(|&owner| owner == CORE_B));
+}
+
+/// A market its owner no longer holds goes to a core that does.
+#[test]
+fn a_market_its_owner_lost_moves_to_a_core_that_holds_it() {
+    let current = HashMap::from([(Box::from("BTC"), CORE_B), (Box::from("ACE"), CORE_B)]);
+    let cores = [(CORE_A, markets(&["ACE"])), (CORE_B, markets(&["BTC"]))];
+    let owners = assign_markets(&cores, &current);
+    assert_eq!(owners[&Box::from("BTC")], CORE_B);
+    assert_eq!(owners[&Box::from("ACE")], CORE_A);
+}
+
+/// On a tie the earlier core in session order wins, so the assignment does not depend on hashing.
+#[test]
+fn a_tie_goes_to_the_earlier_core() {
+    let cores = [(CORE_B, markets(&["ACE"])), (CORE_A, markets(&["ACE"]))];
+    assert_eq!(
+        assign_markets(&cores, &HashMap::new())[&Box::from("ACE")],
+        CORE_B
+    );
+}
