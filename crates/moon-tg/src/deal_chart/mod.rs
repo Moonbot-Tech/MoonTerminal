@@ -162,6 +162,15 @@ pub(crate) struct DealChart<'a> {
     pub zone: Tz,
 }
 
+/// Whether [`render`] draws `tick` in a picture of `window`: a real price and quantity inside
+/// it. The drawing job asks the same before drawing, so a picture it lets through has a print.
+pub(crate) fn drawable(tick: &Tick, window: (i64, i64)) -> bool {
+    tick.price.is_finite()
+        && tick.price > 0.0
+        && tick.qty.is_finite()
+        && (window.0..=window.1).contains(&(tick.time_ms as i64))
+}
+
 /// The PNG of `chart`, `None` when it has no price to draw or an empty window.
 pub(crate) fn render(chart: &DealChart<'_>) -> Option<Vec<u8>> {
     let (t0, t1) = chart.window;
@@ -171,8 +180,7 @@ pub(crate) fn render(chart: &DealChart<'_>) -> Option<Vec<u8>> {
     let ticks: Vec<&Tick> = chart
         .ticks
         .iter()
-        .filter(|t| t.price.is_finite() && t.price > 0.0 && t.qty.is_finite())
-        .filter(|t| (t0..=t1).contains(&(t.time_ms as i64)))
+        .filter(|t| drawable(t, chart.window))
         .collect();
     let entry_line = clip_line(chart.entry_line, t0, chart.entry.0);
     let exit_from = if chart.entry.1 > 0.0 {
