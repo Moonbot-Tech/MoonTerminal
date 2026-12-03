@@ -347,3 +347,89 @@ fn probe_day_sums_of_a_busy_day() {
     let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(rounds);
     eprintln!("probe day sums: 20 pictures over 2000 closes, {ms:.3} ms per batch ({total})");
 }
+
+/// A tape of one trade from 100 s to 150 s holding `prints` inside it, recorded over `covered`.
+fn tape_of(prints: &[f64], covered: Vec<(i64, i64)>, settled: bool) -> TradeTape {
+    use moon_core::feed::{Side, Tick};
+    TradeTape {
+        exchange: "1:00000000".into(),
+        market: "ACEUSDT".into(),
+        open_ms: 100_000,
+        close_ms: 150_000,
+        settled,
+        covered,
+        ticks: prints
+            .iter()
+            .map(|&time_ms| Tick {
+                time_ms,
+                price: 10.0,
+                qty: 1.0,
+                side: Side::Buy,
+            })
+            .collect(),
+    }
+}
+
+/// The reported empty picture: the recorder calls the window settled — a donor that never had
+/// the pair's ring still pulsed past it — yet holds no print. Past the wait it is given up, not
+/// drawn as a frame of order lines with no market under them.
+#[test]
+fn a_settled_tape_without_prints_draws_no_picture() {
+    let tape = tape_of(&[], vec![(90_000, 153_000)], true);
+    assert_eq!(readiness(&tape, true, WAIT), Readiness::Empty);
+}
+
+/// Before the wait runs out an empty tape is asked again: catch-up may still file the stretch.
+#[test]
+fn an_empty_tape_is_waited_for_while_the_wait_lasts() {
+    let tape = tape_of(&[], Vec::new(), true);
+    assert_eq!(
+        readiness(&tape, true, Duration::from_secs(5)),
+        Readiness::Wait
+    );
+}
+
+/// Prints the tape holds outside the picture's frame (it ends 3 s past the exit, and starts at
+/// most a third of the trade plus the run-up cap before the entry) draw nothing, nor does a
+/// print with no real price: the frame would still be empty.
+#[test]
+fn prints_outside_the_frame_draw_no_picture() {
+    let mut tape = tape_of(&[400_000.0, 99_000.0], vec![(0, 500_000)], true);
+    tape.ticks[1].price = f32::NAN;
+    assert_eq!(readiness(&tape, true, WAIT), Readiness::Empty);
+}
+
+/// A recorded trade with its prints is drawn as soon as it settles and its lines are due.
+#[test]
+fn a_recorded_trade_is_drawn_once_settled() {
+    let tape = tape_of(&[120_000.0], vec![(90_000, 153_000)], true);
+    assert_eq!(
+        readiness(&tape, true, Duration::from_secs(5)),
+        Readiness::Draw
+    );
+}
+
+/// A long trade is recorded only around its entry and its exit: two stretches with the middle
+/// left out. Its prints are drawn — a hole is not an empty picture.
+#[test]
+fn a_long_trade_recorded_at_both_ends_is_drawn() {
+    let mut tape = tape_of(&[], vec![(70_000, 130_000), (3_570_000, 3_630_000)], true);
+    tape.close_ms = 3_600_000;
+    tape.ticks = tape_of(&[100_000.0, 3_600_000.0], Vec::new(), true).ticks;
+    assert_eq!(
+        readiness(&tape, true, Duration::from_secs(5)),
+        Readiness::Draw
+    );
+}
+
+/// A tape with prints still waits while the stream has not passed its end or the order lines
+/// are not due, and past the wait it is drawn with what it has.
+#[test]
+fn prints_wait_for_the_stream_and_the_lines_then_draw() {
+    let early = Duration::from_secs(5);
+    let unsettled = tape_of(&[120_000.0], vec![(90_000, 130_000)], false);
+    assert_eq!(readiness(&unsettled, true, early), Readiness::Wait);
+    assert_eq!(readiness(&unsettled, true, WAIT), Readiness::Draw);
+    let settled = tape_of(&[120_000.0], vec![(90_000, 153_000)], true);
+    assert_eq!(readiness(&settled, false, early), Readiness::Wait);
+}
