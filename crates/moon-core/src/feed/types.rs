@@ -149,6 +149,13 @@ pub enum FeedMsg {
     CoreBase {
         base: String,
     },
+    /// The book a Hyperliquid core trades — its deployer on futures, Crypto or Predict on spot —
+    /// read from the same handshake as `Identity` (#855).
+    ///
+    /// Sent when the client's handshake first yields one and again whenever a later handshake on
+    /// the same client reads differently; only for a core that has one: silence means a venue
+    /// with no book of its own, exactly like an absent `CoreBase`.
+    CoreMarket(crate::venue::market::CoreMarket),
     /// MoonBot build number the core reported in its `BaseCheck` payload, sent at most once per
     /// connection independently of `Identity` and `CoreBase`.
     ///

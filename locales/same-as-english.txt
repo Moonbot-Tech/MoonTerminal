@@ -395,6 +395,10 @@ station_mcp.action.panic_sell: ru es uk tr pt vi zh
 # Compact is the name of MoonBot's extreme RAM savings mode, the word its own menus use; the
 # badge's tooltip carries the translated explanation.
 common.compact_badge: ru es uk tr pt vi zh
+# crypto, Crypto and Predict are MoonBot's names for Hyperliquid books (HL: crypto), not words.
+header.market.main_book: ru es uk tr pt vi zh
+header.market.spot_crypto: ru es uk tr pt vi zh
+header.market.spot_predict: ru es uk tr pt vi zh
 # The menu path in Claude's own interface, spelled as that interface shows it.
 station_mcp.path_claude: ru es uk tr pt vi zh
 # The ChatGPT box's title is the product's name.

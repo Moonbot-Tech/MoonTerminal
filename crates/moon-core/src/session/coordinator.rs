@@ -276,7 +276,9 @@ impl SessionManager {
             .sessions
             .iter()
             .map(|s| {
-                let key = self.core_venue.get(&s.id).map(|venue| venue.id);
+                let key = self.core_venue.get(&s.id).map(|venue| {
+                    election::provider_identity(venue.id, self.core_market.get(&s.id))
+                });
                 let data = self.store.core(s.id);
                 let ready = data.is_some_and(|d| matches!(d.status, ConnStatus::Ready));
                 election::ElectionCore {

@@ -29,6 +29,13 @@ header.trade_emu: "Emulador"
 header.trade_real: "Real"
 header.trade_emu_tip: "Modo emulador. Se cambia en ajustes del núcleo (el engranaje)."
 header.trade_real_tip: "Modo real. Se cambia en ajustes del núcleo (el engranaje)."
+# Market badge beside the core selector (#855): the book a Hyperliquid core trades and the token
+# it settles in, or a core's quote currency; read-only.
+# crypto / Crypto / Predict are MoonBot's own book names and stay Latin in every language.
+header.market.main_book: "crypto"
+header.market.spot_crypto: "Crypto"
+header.market.spot_predict: "Predict"
+header.market.tip: "El mercado y la moneda con los que opera el núcleo. Se cambian en una ventana de MoonBot; para otro mercado, un núcleo aparte mantiene el historial de operaciones separado."
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Doble clic abre Activos"
 # Price ticker in the header, on the right beside the clock.

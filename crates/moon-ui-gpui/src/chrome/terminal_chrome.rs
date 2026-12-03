@@ -103,7 +103,7 @@ pub fn header(
     // `expert_settings` — which face the gear opens — is resolved in the SAME borrow as `overview`
     // because both decide that one element: read apart, one repaint could draw the popover trigger
     // over a state the other half no longer agrees with.
-    let (overview, balance, trade_emu, expert_settings) = {
+    let (overview, scoped, balance, trade_emu, expert_settings) = {
         let b = backend.read(cx);
         let overview = b.is_auto_overview_scope(group);
         let scoped_core = if overview {
@@ -124,7 +124,13 @@ pub fn header(
         let trade_emu = core
             .and_then(|cd| cd.client_settings.as_ref())
             .map(|cs| cs.emu_mode);
-        (overview, balance, trade_emu, b.core_settings_expert())
+        (
+            overview,
+            scoped_core,
+            balance,
+            trade_emu,
+            b.core_settings_expert(),
+        )
     };
     // The manual-strategy cluster is absent when the group has no active trade core or that core
     // has no Manual-kind strategies; its separator goes with it rather than fencing off empty space.
@@ -226,6 +232,12 @@ pub fn header(
                     core_selector_open,
                     p,
                     cx,
+                ))
+                // The core's book and settlement token, as MoonBot's button beside the exchange
+                // name names them (#855). It reads the same `scoped_core` as the balance, so
+                // Overview draws none.
+                .children(crate::chrome::market_badge::market_badge(
+                    scoped, &backend, cx,
                 ))
                 .children(header_trade_mode_tag(trade_emu))
                 // The gear edits ONE core's `CoreConfig`, so it goes with the rest of the
