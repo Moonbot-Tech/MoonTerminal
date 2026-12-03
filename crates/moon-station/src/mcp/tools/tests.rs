@@ -296,3 +296,18 @@ fn an_integer_written_with_a_zero_fraction_is_read_as_that_integer() {
         );
     }
 }
+
+/// The schema admits `3.0` as the integer 3; the bridge reads `strategy_kind` through
+/// `optional_number`, which must see kind 3 — not no kind, which answers the schema of every kind.
+/// An absent kind stays absent.
+#[test]
+fn strategy_kind_written_with_a_zero_fraction_is_read_as_that_kind() {
+    let arguments = json!({"core":"1","strategy_kind":3.0});
+    let (_, validator) = catalog()
+        .iter()
+        .find(|(tool, _)| tool.name == "strategy_schema")
+        .unwrap();
+    assert!(validator.is_valid(&arguments));
+    assert_eq!(optional_number(&arguments, "strategy_kind"), Some(3));
+    assert_eq!(optional_number(&json!({"core":"1"}), "strategy_kind"), None);
+}

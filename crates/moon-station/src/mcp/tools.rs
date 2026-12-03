@@ -618,18 +618,19 @@ pub(super) fn string<'a>(value: &'a Value, key: &str) -> anyhow::Result<&'a str>
 /// JSON Schema calls `50.0` an integer too, so the validator admits it; `as_u64` alone would read
 /// that spelling as absent and answer with the default (the first page again for an `offset`).
 pub(super) fn number(value: &Value, key: &str, default: u64) -> u64 {
-    let Some(value) = value.get(key) else {
-        return default;
-    };
-    value
-        .as_u64()
-        .or_else(|| {
-            value
-                .as_f64()
-                .filter(|v| v.fract() == 0.0 && *v >= 0.0 && *v < u64::MAX as f64)
-                .map(|v| v as u64)
-        })
-        .unwrap_or(default)
+    optional_number(value, key).unwrap_or(default)
+}
+
+/// An optional unsigned integer with no default: `None` when absent, read like [`number`] —
+/// `3.0` is the integer 3 the schema admitted, not a missing value.
+pub(super) fn optional_number(value: &Value, key: &str) -> Option<u64> {
+    let value = value.get(key)?;
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|v| v.fract() == 0.0 && *v >= 0.0 && *v < u64::MAX as f64)
+            .map(|v| v as u64)
+    })
 }
 
 /// Construct a tool with explicit side-effect annotations; these are hints, never enforcement.

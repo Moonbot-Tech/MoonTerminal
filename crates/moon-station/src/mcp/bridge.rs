@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{
     Shared, auth,
     capture::Captures,
-    tools::{number, string},
+    tools::{number, optional_number, string},
 };
 
 /// One preview is also its idempotency key; applying it twice cannot submit twice.
@@ -317,9 +317,7 @@ impl Owner {
             }
             "strategy_schema" => session.automation_schema(
                 require_core()?,
-                args.get("strategy_kind")
-                    .and_then(Value::as_u64)
-                    .map(|v| v as u8),
+                optional_number(&args, "strategy_kind").map(|v| v as u8),
                 args.get("field").and_then(Value::as_str),
                 number(&args, "offset", 0) as usize,
             )?,
