@@ -785,12 +785,22 @@ pub(super) fn run(
             // and every core in the process writes them into ONE file: without the label, telling
             // which of twenty-two cores never reached `Ready` means correlating by timestamp
             // against unrelated lines that happen to carry a name.
-            log::info!(
-                "core {} lifecycle: {ev:?}",
-                crate::feed::core_label(server.id)
-            );
-            // The restarted process may run on another exchange, and this client will never read
-            // its `ServerInfo` again: only a respawn can publish the venue it has now.
+            //
+            // `MarketChanged` carries two whole `ServerInfo`s, whose derived `Debug` prints the
+            // core's exchange API key; its own arm below logs the venue fields instead.
+            if matches!(ev, LifecycleEvent::MarketChanged { .. }) {
+                log::info!(
+                    "core {} lifecycle: MarketChanged",
+                    crate::feed::core_label(server.id)
+                );
+            } else {
+                log::info!(
+                    "core {} lifecycle: {ev:?}",
+                    crate::feed::core_label(server.id)
+                );
+            }
+            // The restarted process may run on another exchange, and this run publishes the venue
+            // only once: only a respawn can publish the venue it has now.
             if let Some(cause) = identity_refresh::stale_on_lifecycle(&ev) {
                 let _ = tx.send(FeedMsg::IdentityStale(cause));
             }
@@ -848,8 +858,11 @@ pub(super) fn run(
                     // The one moment initialization is known to have finished. Everything that
                     // treats a later re-handshake as a resumed connection — the status mapping
                     // above, the licence re-request, the startup watchdog — hangs off this latch,
-                    // and nothing clears it: a client whose init completed never runs init again,
-                    // and a client that is rebuilt gets a fresh `run` with a fresh latch.
+                    // and nothing clears it: a client that is rebuilt gets a fresh `run` with a
+                    // fresh latch. The one re-init inside a client, after `MarketChanged`, starts
+                    // on a new MoonProto connection that announces itself `Connected { fresh: true }`;
+                    // a link blip later in that re-init can still read as resumed here, until the
+                    // respawn the event requests (up to `MIN_RESPAWN_GAP` later) replaces the client.
                     init_completed = true;
                     ping_clock.note_ready();
                     if std::mem::take(&mut log_delivery_ignored) {
@@ -898,6 +911,28 @@ pub(super) fn run(
                     // that allocation until its letter-publication decision is made.
                     version_restart_info = client.snapshot().map(PinnedRestartInfo::pin);
                     ConnStatus::Stage("server restart…".into())
+                }
+                LifecycleEvent::MarketChanged { previous, current } => {
+                    // The core switched its exchange, quote currency, DEX or prediction book
+                    // (MoonBot 7.73 N11) and closed every session. MoonProto re-enters through a
+                    // primary Hello, which never fires `ServerRestart`, and runs a fresh Init on
+                    // an empty market universe; the respawn requested above rebuilds this feed
+                    // on it. Until then nothing queued for the old market may reach the new one:
+                    // the core stopped its strategies on the switch, and a queued manual order
+                    // was priced off a chart of the market that is gone.
+                    log::info!(
+                        "core {} market changed: {:?}/{:?} -> {:?}/{:?}",
+                        crate::feed::core_label(server.id),
+                        previous.exchange_code,
+                        previous.base_currency_code,
+                        current.exchange_code,
+                        current.base_currency_code,
+                    );
+                    let _ = tx.send(FeedMsg::RunStateForgotten);
+                    run_state_seen = RunStateSeen::default();
+                    shared_config_sequence.forget_queue();
+                    client_settings_sequence.forget_queue(server.id);
+                    ConnStatus::Stage("market change…".into())
                 }
                 LifecycleEvent::ConnectFailed { error } => {
                     // The typed failure is the whole point of this arm. `ConnStatus::Failed` keeps

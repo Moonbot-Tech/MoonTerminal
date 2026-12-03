@@ -809,6 +809,9 @@ fn engine_action_label(
         K::ExpandCompactMarkets { added: None } => {
             t!("shell.engine_action.expand_compact").to_string()
         }
+        K::SpotCurrency { currency } => {
+            t!("shell.engine_action.spot_currency", currency = currency).to_string()
+        }
         K::CoreRestart => t!("shell.engine_action.core_restart").to_string(),
         K::CoreRestarted => t!("shell.engine_action.core_restarted").to_string(),
     }

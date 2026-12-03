@@ -659,6 +659,11 @@ pub(crate) fn execute(
             use_market_stop,
             planned_sell_price,
         } => {
+            // MoonProto would accept the ticket and never send the order; refuse it here so the
+            // caller is not told "submitted".
+            if let Some(why) = crate::feed::trade::untradable_reason(client, market) {
+                anyhow::bail!("order not sent: {why}");
+            }
             let side = if *short {
                 OrderSide::Short
             } else {

@@ -288,19 +288,20 @@ pub enum FeedMsg {
     /// caps and reset through [`CoreCmd::ResetProfit`].
     ProfitState(ProfitState),
     /// Forget everything known about the core's run state: a DIFFERENT MoonBot process now answers
-    /// on this connection (`LifecycleEvent::ServerRestart`, a changed `PeerAppToken`).
+    /// on this connection (`LifecycleEvent::ServerRestart`, a changed `PeerAppToken`), or the core
+    /// switched its market and stopped its strategies (`LifecycleEvent::MarketChanged`).
     ///
-    /// MoonProto keeps its own retained settings/strategy state across that event — it clears only
-    /// news and session profits — so the values behind it describe the process that just went away.
-    /// Sent for the same reason the store drops `server_version`: a replacement instance has to
-    /// speak for itself.
+    /// On a restart MoonProto keeps its own retained settings/strategy state — it clears only news
+    /// and session profits — so the values behind it describe the process that just went away; on
+    /// a market change it starts from an empty snapshot, and the core stopped its strategies.
+    /// Either way the core has to speak for itself again, the same reason the store drops
+    /// `server_version`.
     RunStateForgotten,
     /// The exchange identity this client published may no longer describe the core, and only a
     /// fresh client can learn the new one (#734).
     ///
-    /// MoonProto reads `ServerInfo` once, in its init (BaseCheck), and neither an internal
-    /// reconnect nor a `ServerRestart` repeats it, so the feed cannot re-read the venue itself.
-    /// The session answers with the same respawn the Settings Reconnect button issues, debounced
+    /// The feed publishes the venue once per client; see `feed::live::identity_refresh` for the
+    /// signals that make it stale. The session answers with the same respawn the Settings Reconnect button issues, debounced
     /// per core; see `session::identity_respawn`.
     IdentityStale(IdentityStaleCause),
     /// Whether the core's global strategy engine is running, sent on

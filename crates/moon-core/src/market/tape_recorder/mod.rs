@@ -1117,6 +1117,19 @@ impl Recorder {
             self.shunned.insert(core, now);
             self.drop_donor(core, "Init did not finish");
         }
+        // Shunned although the core is healthy: the registry keeps the old exchange key until the
+        // main feed's identity respawn, which `MIN_RESPAWN_GAP` may hold back, and a donor rebuilt
+        // before that would file the new venue's prints under the old key. [`SHUN`] outlasts it.
+        let switched: Vec<CoreId> = self
+            .donors
+            .iter()
+            .filter(|(_, d)| d.market_changed())
+            .map(|(core, _)| *core)
+            .collect();
+        for core in switched {
+            self.shunned.insert(core, now);
+            self.drop_donor(core, "its core changed market");
+        }
         self.shunned.retain(|_, at| now.duration_since(*at) < SHUN);
     }
 

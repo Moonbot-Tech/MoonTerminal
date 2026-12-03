@@ -36,6 +36,26 @@ pub(super) fn report<T, E: std::fmt::Display>(
     }
 }
 
+/// Why MoonProto would not send an opening order on `market` to this core, or `None` when it
+/// would.
+///
+/// Since MoonBot 7.73 N11 MoonProto drops a `NewOrder` / `NewPendingOrder` whose market is not in
+/// the core's own catalogue or is not one the core trades (`is_btc_market`, the core's quote
+/// currency), and it says so only in its own log: the ticket comes back `Ok` and no event
+/// follows. Checking the same two facts here first keeps the caller from reporting an order that
+/// never left. While the core has no snapshot yet the decision stays MoonProto's, which defers
+/// such commands until its Init finishes.
+pub(crate) fn untradable_reason(client: &MoonClient, market: &str) -> Option<&'static str> {
+    let snapshot = client.snapshot()?;
+    match snapshot.markets().get(market) {
+        None => Some("the core does not list this market"),
+        Some(handle) if !handle.with(|m| m.is_btc_market) => {
+            Some("the core does not trade this market")
+        }
+        Some(_) => None,
+    }
+}
+
 /// The one place `short` becomes a wire side.
 ///
 /// Both order builders in this file used to spell the ternary out, and `join_sells` a third time;
@@ -65,6 +85,13 @@ pub(super) fn place_order(
     use_market_stop: bool,
     planned_sell: f64,
 ) {
+    if let Some(why) = untradable_reason(client, &market) {
+        log::warn!(
+            "core {} place order {market} short={short} {price}/{size} not sent: {why}",
+            crate::feed::core_label(server_id)
+        );
+        return;
+    }
     let params = new_order_params(
         market.clone(),
         short,
@@ -133,6 +160,14 @@ pub(super) fn place_pending_order(
     strategy_id: Option<u64>,
     use_market_stop: bool,
 ) {
+    if let Some(why) = untradable_reason(client, &market) {
+        log::warn!(
+            "core {} place pending order {market} short={short} trigger={trigger_price}/{size} \
+             not sent: {why}",
+            crate::feed::core_label(server_id)
+        );
+        return;
+    }
     let params = pending_order_params(
         market.clone(),
         short,

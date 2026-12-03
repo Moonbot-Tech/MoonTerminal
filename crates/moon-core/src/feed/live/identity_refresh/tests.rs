@@ -30,6 +30,26 @@ fn server_restart_is_stale_and_other_lifecycle_events_are_not() {
     }
 }
 
+/// An N11 market switch re-enters through a primary Hello, which fires no `ServerRestart`; the
+/// `MarketChanged` report is then the only lifecycle signal that the published venue is stale.
+#[test]
+fn a_reported_market_change_is_stale() {
+    let info = |currency| {
+        std::sync::Arc::new(moonproto::ServerInfo {
+            base_currency_code: Some(currency),
+            ..Default::default()
+        })
+    };
+    let ev = LifecycleEvent::MarketChanged {
+        previous: info(moonproto::BaseCurrency::USDT),
+        current: info(moonproto::BaseCurrency::USDC),
+    };
+    assert_eq!(
+        stale_on_lifecycle(&ev),
+        Some(IdentityStaleCause::MarketChanged)
+    );
+}
+
 /// A new venue merged beside the old one adds half the retained list in one refresh.
 #[test]
 fn a_venue_sized_refresh_is_a_turnover() {

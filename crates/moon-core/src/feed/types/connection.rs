@@ -106,6 +106,10 @@ pub struct CoreTimeOffsetStatus {
 pub enum IdentityStaleCause {
     /// A different MoonBot process now answers on the connection (`LifecycleEvent::ServerRestart`).
     ServerRestart,
+    /// The core reported a switch of its exchange, quote currency, DEX or prediction book
+    /// (`LifecycleEvent::MarketChanged`, MoonBot 7.73 N11). MoonProto drops every subscription on
+    /// it, so only a fresh client restores the charts and the published venue.
+    MarketChanged,
     /// A market-list refresh added a large share of the core's market universe at once, which a
     /// listing never does and an exchange switch on a live core does.
     MarketTurnover {
