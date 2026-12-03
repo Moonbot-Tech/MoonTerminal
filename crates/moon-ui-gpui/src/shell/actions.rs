@@ -130,11 +130,39 @@ impl Shell {
                 use moon_ui::MoonWindowExt as _;
                 for (core, r, brand) in toasts {
                     let action = engine_action_label(&r.kind, brand);
-                    let note = if r.success {
+                    // A switched core restarts, and a restart that wins the race with the
+                    // answer ends the wait as a timeout or a closed receiver: the switch may
+                    // well have worked, so this is no failure — the badge tells after the
+                    // reconnect.
+                    let no_answer = !r.success
+                        && matches!(
+                            r.kind,
+                            moon_core::feed::EngineActionKind::ExtremeMemoryMode { .. }
+                        )
+                        && (r.error_msg.contains("timed out")
+                            || r.error_msg.contains("closed before response"));
+                    let note = if no_answer {
+                        moon_ui::MoonNotification::warning(
+                            rust_i18n::t!("shell.engine_action.extreme_memory_no_answer")
+                                .to_string(),
+                        )
+                        .title(format!("{core}: {action}"))
+                    } else if r.success {
                         moon_ui::MoonNotification::success(action)
                             .title(rust_i18n::t!("shell.engine_toast.ok", core = core).to_string())
                     } else {
-                        let err = engine_error_text(&r.error_msg, r.error_code);
+                        let err = match r.kind {
+                            // The core can switch the mode remotely only as a Linux systemd
+                            // service; any other core says so in English, and the reader needs
+                            // where to do it instead.
+                            moon_core::feed::EngineActionKind::ExtremeMemoryMode { .. }
+                                if r.error_msg.contains("systemd") =>
+                            {
+                                rust_i18n::t!("shell.engine_action.extreme_memory_needs_linux")
+                                    .to_string()
+                            }
+                            _ => engine_error_text(&r.error_msg, r.error_code),
+                        };
                         moon_ui::MoonNotification::error(format!("{action}: {err}"))
                             .title(
                                 rust_i18n::t!("shell.engine_toast.fail", core = core).to_string(),

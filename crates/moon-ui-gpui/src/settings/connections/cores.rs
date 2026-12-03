@@ -76,6 +76,8 @@ pub(crate) enum CoreAction {
     Reconnect,
     /// Open the connect wizard on the selected core's move to a Linux server.
     MoveToVps,
+    /// Ask to switch the selected core's Compact (extreme RAM savings) mode to the given value.
+    CompactMode(bool),
     /// The delete button: asks first.
     AskDelete,
     /// The dialog's confirm: deletes the core at this draft index.
@@ -561,6 +563,17 @@ pub(crate) struct CoreCard {
     pub(crate) proto: Option<TransportVersion>,
     pub(crate) preset: WorkspaceMembership,
     pub(crate) total: TotalMode,
+    /// The Compact switch, while the core is connected and has reported its mode.
+    pub(crate) compact: Option<CompactSwitch>,
+}
+
+/// The core's Compact (extreme RAM savings) mode as the card's switch shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CompactSwitch {
+    /// The mode the core runs in now, from its Ping.
+    pub(crate) on: bool,
+    /// Whether the core's build takes the switch request (MoonBot 7.73 N7+).
+    pub(crate) supported: bool,
 }
 
 impl CoreCard {
@@ -1004,6 +1017,31 @@ pub(crate) fn core_card(
                 .on_click(on(act, CoreAction::MoveToVps))
                 .render(),
         )
+        .when_some(card.compact, |el, compact| {
+            // Labelled by what a press does: the mode it switches TO.
+            let (label, tip) = match (compact.on, compact.supported) {
+                (_, false) => (
+                    if compact.on {
+                        t!("conn.card.compact_off")
+                    } else {
+                        t!("conn.card.compact_on")
+                    },
+                    t!("conn.card.compact_old_build"),
+                ),
+                (true, true) => (t!("conn.card.compact_off"), t!("conn.card.compact_off_tip")),
+                (false, true) => (t!("conn.card.compact_on"), t!("conn.card.compact_on_tip")),
+            };
+            el.child(
+                MoonButton::new("core-card-compact")
+                    .variant(moon_ui::MoonButtonVariant::Neutral)
+                    .size(MoonButtonSize::density(cx))
+                    .label(label.to_string())
+                    .tooltip(tip.to_string())
+                    .disabled(!compact.supported)
+                    .on_click(on(act, CoreAction::CompactMode(!compact.on)))
+                    .render(),
+            )
+        })
         .child(div().flex_1())
         .child(
             MoonButton::new("core-card-delete")

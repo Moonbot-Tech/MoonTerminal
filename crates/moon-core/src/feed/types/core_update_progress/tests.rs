@@ -33,3 +33,17 @@ fn only_7_73_n10_and_later_versions_restart_on_request() {
     assert!(!core_restart_supported(Some(772), Some("N12")));
     assert!(!core_restart_supported(None, Some("N10")));
 }
+
+/// The Compact switch is taken from N7: N6 would drop it unanswered, N7 and every later version
+/// take it.
+#[test]
+fn only_7_73_n7_and_later_versions_switch_compact_on_request() {
+    assert!(core_extreme_memory_supported(Some(773), Some("N7")));
+    assert!(core_extreme_memory_supported(Some(773), Some("N10")));
+    assert!(core_extreme_memory_supported(Some(774), None));
+
+    assert!(!core_extreme_memory_supported(Some(773), Some("N6")));
+    assert!(!core_extreme_memory_supported(Some(773), Some("")));
+    assert!(!core_extreme_memory_supported(Some(772), Some("N9")));
+    assert!(!core_extreme_memory_supported(None, Some("N7")));
+}

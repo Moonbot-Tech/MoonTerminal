@@ -76,6 +76,22 @@ pub struct EngineActionResult {
     pub error_msg: String,
 }
 
+impl EngineActionResult {
+    /// A failure for an action that never reached the core, so its toast still reports it.
+    ///
+    /// Args:
+    ///     kind: The action that was not sent.
+    ///     reason: Why, as the log states it.
+    pub fn not_sent(kind: EngineActionKind, reason: String) -> Self {
+        Self {
+            kind,
+            success: false,
+            error_code: 0,
+            error_msg: reason,
+        }
+    }
+}
+
 /// One core strategy for the Strategies window, decoupled from moonproto.
 #[derive(Debug, Clone)]
 pub struct StrategyRow {

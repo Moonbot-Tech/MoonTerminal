@@ -1262,6 +1262,44 @@ impl SessionManager {
         self.send_core_cmd(core, CoreCmd::RestartProcess, "restart process")
     }
 
+    /// Switch a core's extreme RAM savings (Compact) mode (MoonBot 7.73 N7+).
+    ///
+    /// Only a Linux core running as a systemd service acts on it: it saves the mode and restarts
+    /// into it, and its Ping reports the new mode after the restart. A Windows core refuses, and
+    /// the refusal reaches the user as the Engine action toast. Refused here for a build that does
+    /// not take the request — it would never answer — and for a core that is not connected now,
+    /// since the feed drops a live action that waited out an outage.
+    ///
+    /// Args:
+    ///     core: Core to switch.
+    ///     on: `true` to turn Compact on, `false` to turn it off.
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued; `Err` for an unsupported build, a core that is not
+    ///     connected, or a command channel that did not accept it.
+    pub fn set_core_compact_mode(&self, core: CoreId, on: bool) -> Result<()> {
+        let data = self
+            .store
+            .core(core)
+            .ok_or_else(|| anyhow!("no such core"))?;
+        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
+            return Err(anyhow!("core is not connected"));
+        }
+        if !crate::feed::core_extreme_memory_supported(
+            data.server_version,
+            data.server_version_suffix.as_deref(),
+        ) {
+            return Err(anyhow!(
+                "core build does not switch Compact mode on request (needs MoonBot 7.73 N7)"
+            ));
+        }
+        self.send_core_cmd(
+            core,
+            CoreCmd::SetExtremeMemoryMode(on),
+            "set extreme memory mode",
+        )
+    }
+
     /// Ask a core for the order lines its chart still keeps on one market (MoonBot 7.73 N5+).
     ///
     /// The answer lands in the store as `CoreData::order_line_snapshots[market]`. An older core

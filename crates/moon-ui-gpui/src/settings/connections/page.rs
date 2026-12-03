@@ -264,6 +264,7 @@ impl SettingsView {
                     }
                 }
             }
+            CoreAction::CompactMode(on) => self.ask_compact_mode(on, window, cx),
             CoreAction::AskDelete => self.ask_delete_core(window, cx),
             CoreAction::DeleteConfirmed(_) => {}
         }
@@ -595,6 +596,121 @@ impl SettingsView {
         );
     }
 
+    /// Confirm switching the selected core's Compact (extreme RAM savings) mode, then send it.
+    ///
+    /// The switch restarts the core, so it is never sent without this dialog, and "No" is its
+    /// first button. Turning Compact ON also says what the core would load: only the markets its
+    /// checked strategies' whitelists name, so the body warns when they name none (the core keeps
+    /// only its reference BTC) or more than the 400 it loads.
+    ///
+    /// Args:
+    ///     on: The mode to switch to.
+    ///     window: Window the dialog opens over.
+    ///     cx: View context.
+    fn ask_compact_mode(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::settings::common::{Confirm, ConfirmBtn, ConfirmKind, confirm};
+        let Some(i) = self.conn_selected_index() else {
+            return;
+        };
+        let (core, name, summary) = {
+            let b = self.backend.read(cx);
+            let Some(server) = b.preview.as_ref().unwrap_or(&b.config).servers.get(i) else {
+                return;
+            };
+            // `None` while the core has sent no strategy: an empty list cannot tell "no
+            // whitelists" from "not here yet" (or the strategies feed switched off).
+            let summary = b
+                .session
+                .store()
+                .core(server.id)
+                .filter(|data| !data.strategies.is_empty())
+                .map(|data| moon_core::feed::compact_whitelist(&data.strategies));
+            (server.id, server.name.clone(), summary)
+        };
+        let body = if on {
+            let mut body = t!("conn.compact.on_body").to_string();
+            let warning = match summary {
+                None => t!("conn.compact.warn_unknown").to_string(),
+                Some(summary) if summary.loads_nothing() => {
+                    t!("conn.compact.warn_empty").to_string()
+                }
+                Some(summary) if summary.over_limit() => t!(
+                    "conn.compact.warn_over",
+                    n = summary.coins,
+                    limit = moon_core::feed::COMPACT_MARKET_LIMIT
+                )
+                .to_string(),
+                Some(summary) => {
+                    let mut loads = t!(
+                        "conn.compact.loads",
+                        n = summary.coins,
+                        strategies = summary.with_list
+                    )
+                    .to_string();
+                    if summary.masks > 0 {
+                        loads.push(' ');
+                        loads.push_str(&t!("conn.compact.loads_masks", masks = summary.masks));
+                    }
+                    loads
+                }
+            };
+            body.push_str("\n\n");
+            body.push_str(&warning);
+            body.push_str("\n\n");
+            body.push_str(&t!("conn.compact.restart_note"));
+            body
+        } else {
+            format!(
+                "{}\n\n{}",
+                t!("conn.compact.off_body"),
+                t!("conn.compact.restart_note")
+            )
+        };
+        let title = if on {
+            t!("conn.compact.on_title", name = name)
+        } else {
+            t!("conn.compact.off_title", name = name)
+        };
+        let weak = cx.entity().downgrade();
+        confirm(
+            window,
+            cx,
+            Confirm {
+                title: title.to_string(),
+                body,
+                buttons: vec![
+                    ConfirmBtn {
+                        label: t!("conn.compact.no").to_string(),
+                        kind: ConfirmKind::Cancel,
+                        on: Rc::new(|_, _| {}),
+                    },
+                    ConfirmBtn {
+                        label: t!("conn.compact.yes").to_string(),
+                        kind: ConfirmKind::Primary,
+                        on: Rc::new(move |window, app| {
+                            let _ = weak.update(app, |this, cx| {
+                                let sent = this
+                                    .backend
+                                    .read(cx)
+                                    .session
+                                    .set_core_compact_mode(core, on);
+                                if let Err(error) = sent {
+                                    window.push_notification(
+                                        moon_ui::MoonNotification::warning(
+                                            t!("conn.compact.not_sent", error = error.to_string())
+                                                .to_string(),
+                                        ),
+                                        cx,
+                                    );
+                                }
+                            });
+                        }),
+                    },
+                ],
+            },
+        );
+    }
+
     /// The "+ Добавить ядро" button: an empty row in the draft, for a key pasted by hand.
     fn add_core_button(&self, id: &'static str, cx: &mut Context<Self>) -> AnyElement {
         MoonButton::new(id)
@@ -812,14 +928,26 @@ impl SettingsView {
             let mut names: Vec<String> = group_of.clone();
             names.sort();
             names.dedup();
-            let log_ignored = !s.feed.log_delivery
-                && self
-                    .backend
-                    .read(cx)
-                    .session
-                    .store()
-                    .core(s.id)
-                    .is_some_and(|c| c.log_delivery_ignored);
+            let (log_ignored, compact) = {
+                let b = self.backend.read(cx);
+                let core = b.session.store().core(s.id);
+                let log_ignored =
+                    !s.feed.log_delivery && core.as_ref().is_some_and(|c| c.log_delivery_ignored);
+                // Offered only for a connected core that has reported its mode: the switch is
+                // labelled by the mode it moves to, and an unknown mode has no such label.
+                let compact = core.as_ref().and_then(|c| {
+                    let ready = matches!(c.status, moon_core::feed::ConnStatus::Ready);
+                    let on = c.sys.extreme_memory_mode.filter(|_| ready && s.active)?;
+                    Some(super::cores::CompactSwitch {
+                        on,
+                        supported: moon_core::feed::core_extreme_memory_supported(
+                            c.server_version,
+                            c.server_version_suffix.as_deref(),
+                        ),
+                    })
+                });
+                (log_ignored, compact)
+            };
             let addr_note = endpoint.and_then(|e| {
                 if e.invalid {
                     Some(t!("conn.endpoint_invalid").to_string())
@@ -849,6 +977,7 @@ impl SettingsView {
                 proto: s.transport,
                 preset: s.workspace_membership,
                 total: s.total_mode,
+                compact,
             };
             let inputs = CardInputs {
                 name: &row.name,
