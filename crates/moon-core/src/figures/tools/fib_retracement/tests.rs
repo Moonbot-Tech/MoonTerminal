@@ -396,3 +396,37 @@ fn a_scale_with_every_level_off_is_still_grabbable_by_its_move() {
         "the figure can no longer be picked at all"
     );
 }
+
+#[test]
+fn a_body_drag_moves_both_ends_by_the_delta_and_keeps_the_switches() {
+    let mut f = fib();
+    f.set_setting("level.2", false);
+    let hidden = f.hidden_levels;
+    assert!(f.translate(2_000.0, -5.0));
+    // Hand-computed from the fixture: (T0, 100) and (T0+10s, 80), each moved 2 s later and 5 lower.
+    assert_eq!(f.a, FigNode::new(TestProj::T0_MS + 2_000.0, 95.0));
+    assert_eq!(f.b, FigNode::new(TestProj::T0_MS + 12_000.0, 75.0));
+    assert_eq!(
+        f.hidden_levels, hidden,
+        "a drag must not touch the switches"
+    );
+    let before = f;
+    assert!(!f.translate(0.0, 0.0), "a zero drag reports no change");
+    assert_eq!(f, before);
+}
+
+#[test]
+fn dragging_the_start_moves_only_the_start_and_a_stale_handle_moves_nothing() {
+    let mut f = fib();
+    let to = FigNode::new(TestProj::T0_MS - 1_000.0, 110.0);
+    assert!(f.move_handle(0, to));
+    assert_eq!(f.a, to);
+    assert_eq!(f.b, fib().b, "the end must stay put");
+    assert!(!f.move_handle(0, to), "an unchanged drag reports no change");
+    let before = f;
+    assert!(!f.move_handle(2, FigNode::new(TestProj::T0_MS, 1.0)));
+    assert_eq!(
+        f, before,
+        "a handle the scale does not have moved something"
+    );
+}
