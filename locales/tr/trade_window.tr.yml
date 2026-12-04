@@ -149,3 +149,12 @@ trade_window.traces.not_askable: "satır anahtarı gelmedi — işlem çekirdek 
 trade_window.traces.failed: "çekirdek yanıt vermedi — eski çekirdek veya kopan bağlantı"
 trade_window.traces.retry_tip: "Emir izlerini çekirdekten yeniden iste"
 trade_window.traces.neighbours: "+%{n} komşu"
+# The core's saved trade chart (MoonBot 7.73 N12), asked when the replay left the trade without
+# prints: caption fragments joined after the source caption, one per state.
+trade_window.saved_chart.asking: "çekirdekten kayıtlı grafiği isteniyor"
+trade_window.saved_chart.no_trades: "çekirdeğin kayıtlı grafiğinde işlem yok"
+trade_window.saved_chart.unavailable: "çekirdeğin kayıtlı grafiği şu an kullanılamıyor - pencereyi daha sonra yeniden açın"
+trade_window.saved_chart.refused: "çekirdek kayıtlı grafiği reddetti"
+trade_window.saved_chart.timed_out: "çekirdek kayıtlı grafiği zamanında göndermedi"
+trade_window.saved_chart.interrupted: "kayıtlı grafik isteği kesildi"
+trade_window.saved_chart.invalid: "çekirdeğin kayıtlı grafiği okunamadı"

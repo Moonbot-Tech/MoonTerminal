@@ -80,7 +80,7 @@ mod serve;
 mod ticks;
 mod types;
 
-pub use ingress::{capture, forget_tiles, query_held, request};
+pub use ingress::{capture, file_saved_prints, forget_tiles, query_held, request};
 pub(crate) use outcome::rows_for_cache;
 pub(crate) use paging::paginate_ticks;
 pub use serve::inside_retention;

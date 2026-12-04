@@ -32,8 +32,11 @@ impl TradeWindowView {
         sequence: u64,
         cx: &mut Context<Self>,
     ) {
+        // The core's saved lines stand in until the file answers; nothing, for a trade without.
+        let saved = self.saved_prices.clone();
         self.panel
-            .update(cx, |panel, pcx| panel.attach_stored_prices(None, pcx));
+            .update(cx, |panel, pcx| panel.attach_stored_prices(saved, pcx));
+        self.stored_prices_held = None;
         self.stored_prices_at = Some((exchange_key, window.from_ms, window.to_ms));
         self.load_stored_prices(sequence, cx);
     }
@@ -69,17 +72,24 @@ impl TradeWindowView {
                     if sequence != this.sequence {
                         return;
                     }
+                    // A read that holds nothing leaves the lines on screen — the core's saved ones,
+                    // or an earlier read's — and says so, so the saved chart is asked for its own.
                     let lines = match read {
                         Ok(lines) if !lines.is_empty() => lines,
-                        Ok(_) => return,
+                        Ok(_) => {
+                            this.stored_prices_held.get_or_insert(false);
+                            return;
+                        }
                         Err(e) => {
                             log::warn!(
                                 "[trade] recorded prices for {} unreadable: {e}",
                                 this.market
                             );
+                            this.stored_prices_held.get_or_insert(false);
                             return;
                         }
                     };
+                    this.stored_prices_held = Some(true);
                     this.panel.update(cx, |panel, pcx| {
                         panel.attach_stored_prices(Some(std::rc::Rc::new(lines)), pcx)
                     });

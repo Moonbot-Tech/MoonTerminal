@@ -429,6 +429,12 @@ impl TradeWindowView {
                 | TradeWindowState::Empty(_)
                 | TradeWindowState::Failed(_) => String::new(),
             };
+            // The saved chart's line rides the same caption: what is on screen, and why the core's
+            // own record of the trade is or is not part of it.
+            let caption = match self.saved_chart_note() {
+                Some(note) => format!("{caption}, {note}"),
+                None => caption,
+            };
             return div()
                 .size_full()
                 .relative()
@@ -467,12 +473,22 @@ impl TradeWindowView {
                     .text_color(tone)
                     .child(message),
             )
+            .when_some(self.saved_chart_note(), |el, note| {
+                el.child(
+                    div()
+                        .max_w(design::font_w_px(cx, MESSAGE_MAX_W))
+                        .text_center()
+                        .text_size(design::t_body(cx))
+                        .text_color(moon(p.text_muted))
+                        .child(note),
+                )
+            })
             .when(self.state.retryable(), |el| {
                 el.child(
                     MoonButton::new("trade-window-retry")
                         .outline()
                         .label(t!("trade_window.retry").to_string())
-                        .on_click(cx.listener(|this, _, _window, cx| this.fetch(cx)))
+                        .on_click(cx.listener(|this, _, _window, cx| this.retry(cx)))
                         .render(),
                 )
             })

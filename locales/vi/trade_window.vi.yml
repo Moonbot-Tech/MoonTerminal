@@ -149,3 +149,12 @@ trade_window.traces.not_askable: "chưa nhận khóa dòng — giao dịch đư�
 trade_window.traces.failed: "core không trả lời — core cũ hoặc mất kết nối"
 trade_window.traces.retry_tip: "Yêu cầu lại vết lệnh từ core"
 trade_window.traces.neighbours: "+%{n} lân cận"
+# The core's saved trade chart (MoonBot 7.73 N12), asked when the replay left the trade without
+# prints: caption fragments joined after the source caption, one per state.
+trade_window.saved_chart.asking: "đang yêu cầu core gửi biểu đồ đã lưu"
+trade_window.saved_chart.no_trades: "biểu đồ đã lưu của core không có giao dịch"
+trade_window.saved_chart.unavailable: "biểu đồ đã lưu của core hiện không có - hãy mở lại cửa sổ sau"
+trade_window.saved_chart.refused: "core từ chối gửi biểu đồ đã lưu"
+trade_window.saved_chart.timed_out: "core không gửi biểu đồ đã lưu kịp thời"
+trade_window.saved_chart.interrupted: "yêu cầu biểu đồ đã lưu bị gián đoạn"
+trade_window.saved_chart.invalid: "không đọc được biểu đồ đã lưu của core"

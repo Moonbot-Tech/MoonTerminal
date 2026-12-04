@@ -29,6 +29,47 @@ pub(super) fn capture_with(request: CaptureRequest, submit: impl FnOnce(Inbound)
     submit(Inbound::Capture(request));
 }
 
+/// File a core's saved trade chart prints into the tile store and `trades.sqlite`, as
+/// [`TileSource::Core`] tape over exactly `covered`, and drop the remembered answers of the market
+/// so the next request reads them through the ordinary tick stage.
+///
+/// Runs on the calling thread, like [`forget_tiles`]: the tiles hold the prints when this returns,
+/// so a request queued after it finds them; the disk write is queued behind the cache's own
+/// worker. Both stores file only what they do not already hold.
+///
+/// Args:
+///     address: The trade's exchange addressing.
+///     market: Exchange-native market name.
+///     ticks: The saved prints, ascending, all inside `covered`.
+///     covered: The first and the last print's time, inclusive, true-UTC milliseconds.
+///
+/// Returns:
+///     The stretch filed, or `None` when `covered` is inverted.
+pub fn file_saved_prints(
+    address: &ReplayAddress,
+    market: &str,
+    ticks: Vec<Tick>,
+    covered: (i64, i64),
+) -> Option<(i64, i64)> {
+    let shared = &worker().shared;
+    let filed = file_core_span(
+        "report-chart",
+        address,
+        market,
+        covered,
+        &shared.tiles,
+        |_| {
+            Some(CoreReplayTicks {
+                ticks: ticks.clone(),
+                covered,
+                archive_answered: true,
+            })
+        },
+    );
+    forget_market(&shared.cache, &address.exchange_key, market);
+    filed
+}
+
 /// Queue one read of the held prints for some stretches of a market — see [`TickQuery`].
 ///
 /// Returns immediately. The answer arrives on the query's own reply channel, or never, if the

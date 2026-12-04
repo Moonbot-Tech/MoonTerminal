@@ -47,6 +47,7 @@ pub(crate) mod frame;
 mod hotkeys;
 pub(crate) mod open_record;
 mod render;
+mod saved_chart;
 mod settings;
 mod stored_prices;
 mod strategy;
@@ -492,6 +493,17 @@ pub(crate) struct TradeWindowView {
     /// station pull that filed more can read the same stretch again; `None` before a fetch got
     /// that far.
     stored_prices_at: Option<(String, i64, i64)>,
+    /// Whether the price file held lines over the current fetch's stretch: `None` until its read
+    /// answers. Decides whether the saved chart is asked for its lines, and whether those lines
+    /// are drawn — the file's own lines win wherever it has them.
+    stored_prices_held: Option<bool>,
+    /// The Last and Mark lines the core's saved chart brought for this trade, laid wherever the
+    /// price file holds nothing; kept across the re-fetch the saved prints start.
+    saved_prices: Option<std::rc::Rc<moon_core::market::price_recorder::StoredPriceLines>>,
+    /// Where this window stands with its trade's saved chart; see [`saved_chart::SavedChartState`].
+    saved_chart: saved_chart::SavedChartState,
+    /// Whether the last replay answer applied left the trade without prints, and when to ask.
+    chart_gap: moon_core::market::trade_replay::saved_chart::ChartGap,
     /// How many neighbours' lines the current store draws, for the rail's block.
     neighbours_drawn: usize,
     /// Revision stamped on each rebuilt archived store, so the chart sees every rebuild as new.
@@ -1023,6 +1035,8 @@ impl TradeWindowView {
         let sequence = self.sequence;
         self.state = TradeWindowState::Loading;
         self.framed_this_sequence = false;
+        self.chart_gap = moon_core::market::trade_replay::saved_chart::ChartGap::None;
+        self.recall_saved_prices();
         self.request_stored_prices(address.exchange_key.clone(), &window, sequence, cx);
         cx.notify();
 
@@ -1065,6 +1079,10 @@ impl TradeWindowView {
                     .await;
                 rx = returned_rx;
                 let Ok(outcome) = received else {
+                    // The worker dropped `reply`: the last answer applied is the request's final
+                    // word on the trade's prints.
+                    let _ = cx
+                        .update(|cx| this.update(cx, |this, cx| this.fetch_settled(sequence, cx)));
                     return;
                 };
                 let applied =
@@ -1100,6 +1118,7 @@ impl TradeWindowView {
         if !fold.accept {
             return;
         }
+        let gap = moon_core::market::trade_replay::saved_chart::classify(&outcome);
         self.state = match outcome {
             TradeReplayOutcome::Ready(series) if series.is_empty() => {
                 TradeWindowState::Empty(TradeReplayEmpty::NoDataInWindow)
@@ -1148,6 +1167,7 @@ impl TradeWindowView {
                 TradeWindowState::Failed(failure)
             }
         };
+        self.note_chart_gap(gap, cx);
         cx.notify();
     }
 

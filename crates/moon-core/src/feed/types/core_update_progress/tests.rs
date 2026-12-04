@@ -47,3 +47,17 @@ fn only_7_73_n7_and_later_versions_switch_compact_on_request() {
     assert!(!core_extreme_memory_supported(Some(772), Some("N9")));
     assert!(!core_extreme_memory_supported(None, Some("N7")));
 }
+
+/// The saved trade chart is served from N12: N11 stays silent on the request, N12 and every
+/// later version answer it.
+#[test]
+fn only_7_73_n12_and_later_versions_serve_the_saved_trade_chart() {
+    assert!(report_chart_supported(Some(773), Some("N12")));
+    assert!(report_chart_supported(Some(773), Some("n13")));
+    assert!(report_chart_supported(Some(774), None));
+
+    assert!(!report_chart_supported(Some(773), Some("N11")));
+    assert!(!report_chart_supported(Some(773), Some("")));
+    assert!(!report_chart_supported(Some(772), Some("N12")));
+    assert!(!report_chart_supported(None, Some("N12")));
+}
