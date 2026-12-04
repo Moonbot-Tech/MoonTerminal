@@ -119,6 +119,41 @@ pub(crate) fn window_hwnd(_window: &Window) -> Option<isize> {
     None
 }
 
+/// Read native minimization even after frame callbacks stop, if the HWND is available.
+#[cfg(target_os = "windows")]
+pub(crate) fn minimized_state(window: &Window) -> Option<bool> {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsIconic};
+
+    window_hwnd(window).map(|hwnd| {
+        // SAFETY: The Window borrow keeps this native HWND alive for the call.
+        unsafe { IsIconic(HWND(hwnd as *mut _)) }.as_bool()
+    })
+}
+
+/// Read native minimization if the view has a live AppKit window.
+#[cfg(target_os = "macos")]
+pub(crate) fn minimized_state(window: &Window) -> Option<bool> {
+    use objc2::{MainThreadMarker, rc::Retained};
+    use objc2_app_kit::NSView;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let _main_thread = MainThreadMarker::new()?;
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: GPUI guarantees that this AppKit view lives for the window-handle borrow.
+    unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }
+        .and_then(|view| view.window())
+        .map(|window| window.isMiniaturized())
+}
+
+/// Report unavailable native state so callers can observe whether a render follows a wake.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub(crate) fn minimized_state(_window: &Window) -> Option<bool> {
+    None
+}
+
 /// Build shared native options without letting a minimum-size hint undo repaired geometry.
 ///
 /// The restore rectangle is already fitted by restored-window callers. Cap each supplied minimum
@@ -466,7 +501,7 @@ pub(crate) fn window_display_id(window: &Window, cx: &App) -> Option<DisplayId> 
 /// coordinates as global: handed a `display_id` whose area does not contain the point, its platform
 /// layer silently discards the whole rectangle and substitutes the display's default bounds — the
 /// window loses its intended SIZE as well as its position (fork: `moon-gpui-windows/src/window.rs`,
-/// `retrieve_window_placement`). Offsetting by the target display's origin keeps the point inside
+/// `WindowsWindow::new`). Offsetting by the target display's origin keeps the point inside
 /// it. On macOS displays report a zero origin, which is correct there for the opposite reason: its
 /// window coordinates are already display-relative.
 ///
@@ -519,11 +554,13 @@ pub(crate) fn owner_display_id(owner: Option<AnyWindowHandle>, cx: &mut App) -> 
 
 /// Resolve the display for a secondary window with saved geometry.
 ///
-/// Display containment is reliable on backends with global window coordinates, such as Windows
-/// and X11. macOS reports display-relative coordinates, so this skips containment there and uses
-/// the owner display. Wayland placement is compositor-controlled and coordinates may be
-/// surface-local, so callers may need to rely on the owner-display fallback instead of a saved
-/// origin.
+/// On backends with global window coordinates, such as Windows and X11, the saved rectangle names
+/// its monitor: the one it covers most ([`moon_core::config::layout::most_covered_display`]), not
+/// the one holding its top-left corner, which misfiled a window whose corner sat a few pixels past
+/// its monitor's edge onto the primary. macOS reports display-relative coordinates, so this skips
+/// the coordinate route there and uses the owner display. Wayland placement is
+/// compositor-controlled and coordinates may be surface-local, so callers may need to rely on the
+/// owner-display fallback instead of a saved rectangle.
 ///
 /// `owner_display` is a display ID captured at the call site with `window.display(cx)`. Pass it
 /// when this function runs inside an owner-window event handler, because that window's slot in
@@ -532,7 +569,8 @@ pub(crate) fn owner_display_id(owner: Option<AnyWindowHandle>, cx: &mut App) -> 
 /// # Arguments
 ///
 /// * `saved_uuid` - Display identity saved beside the geometry, tried before anything else.
-/// * `saved_origin` - Saved window origin used for display containment outside macOS.
+/// * `saved_bounds` - Saved window rectangle, matched against the displays outside macOS. `None`
+///   for a fabricated position (a first-open cascade), which must not pick a monitor.
 /// * `owner` - Optional owner handle used as the final fallback.
 /// * `owner_display` - Owner display captured by the caller when direct owner access is unavailable.
 /// * `cx` - Application context used to enumerate displays and inspect the owner.
@@ -543,30 +581,47 @@ pub(crate) fn owner_display_id(owner: Option<AnyWindowHandle>, cx: &mut App) -> 
 /// Returns `None` only when the platform cannot resolve any of those displays.
 pub(crate) fn saved_or_owner_display_id(
     saved_uuid: Option<uuid::Uuid>,
-    saved_origin: Option<Point<Pixels>>,
+    saved_bounds: Option<Bounds<Pixels>>,
     owner: Option<AnyWindowHandle>,
     owner_display: Option<DisplayId>,
     cx: &mut App,
 ) -> Option<DisplayId> {
     // The identity comes first because it is the only one that means the same thing on every
     // platform and survives the monitors being rearranged. It is also the ONLY answer macOS can
-    // give: there the saved point is relative to the window's own screen, so the containment pass
+    // give: there the saved point is relative to the window's own screen, so the coordinate pass
     // below is skipped entirely. Failing to resolve — an unplugged or replaced monitor — falls
     // through to exactly the routes that ran before this existed.
     if let Some(id) = saved_uuid.and_then(|saved| display_id_for_uuid(saved, cx)) {
         return Some(id);
     }
     if WINDOW_COORDS_ARE_GLOBAL
-        && let Some(origin) = saved_origin
-        && let Some(d) = cx
-            .displays()
-            .into_iter()
-            .find(|d| d.bounds().contains(&origin))
+        && let Some(id) = saved_bounds.and_then(|bounds| most_covered_display_id(bounds, cx))
     {
-        return Some(d.id());
+        return Some(id);
     }
     let owner_id = owner_display.or_else(|| owner_display_id(owner, cx));
     owner_id.or_else(|| cx.primary_display().map(|display| display.id()))
+}
+
+/// The attached display a window rectangle covers the most.
+///
+/// The toolkit side of [`moon_core::config::layout::most_covered_display`]: both rectangles go
+/// through the same [`int_rect`], so the comparison is between like and like.
+///
+/// # Arguments
+///
+/// * `bounds` - Window rectangle in the coordinates it was saved in.
+/// * `cx` - Application context used to enumerate displays.
+///
+/// # Returns
+///
+/// The most-covered display, or `None` when the rectangle touches no attached display.
+pub(crate) fn most_covered_display_id(bounds: Bounds<Pixels>, cx: &App) -> Option<DisplayId> {
+    let displays = cx.displays();
+    let rects: Vec<_> = displays.iter().map(|d| int_rect(d.bounds())).collect();
+    moon_core::config::layout::most_covered_display(int_rect(bounds), &rects)
+        .and_then(|index| displays.get(index))
+        .map(|display| display.id())
 }
 
 /// Check a restored rectangle against attached displays, then fit it into the chosen work area.
@@ -676,7 +731,7 @@ pub(crate) fn display_id_for_uuid(saved: uuid::Uuid, cx: &App) -> Option<Display
 /// and `Window::display` walks every monitor to answer (on Windows: `EnumDisplayMonitors` plus a
 /// `GetMonitorInfoW`/`GetDpiForMonitor` pair and an allocation per monitor). Where window
 /// coordinates are global — Windows, X11 — the saved x/y ALREADY name the monitor and
-/// [`saved_or_owner_display_id`] resolves it by containment, so paying that sweep per drag event
+/// [`saved_or_owner_display_id`] resolves it by the area the rectangle covers, so paying that sweep per drag event
 /// would buy exactly nothing. macOS reports coordinates relative to the window's own screen and a
 /// zero origin for every display, so there the identity is the only answer and worth its cost.
 ///

@@ -1,6 +1,9 @@
 //! Playback-lane fixtures exercise retention and authorization without starting OS audio.
 
 use super::{PendingTradeSound, TradePlayback};
+use crate::media::sound::TradeTurn;
+use crate::workspace::{RetainedCoreScope, resolve_group_scope};
+use moon_core::config::{WorkspaceMode, trade_sounds::TradeSounds};
 use moon_core::feed::{
     ExchangeId,
     trade_sound::{TradeEdge, TradeSound},
@@ -38,19 +41,21 @@ fn contention_keeps_the_newest_edge_until_an_idle_turn() {
     queue.push(pending(1, TradeEdge::Open));
     queue.push(pending(1, TradeEdge::Close));
     queue.push(pending(2, TradeEdge::Open));
-    queue.pump(label, |name| {
+    let _ = queue.pump(label, |name| {
         assert_eq!(name, Some("2:Open"));
-        false
+        TradeTurn::Waiting
     });
-    queue.pump(label, |_| false);
+    let _ = queue.pump(label, |_| TradeTurn::Waiting);
     let mut heard = Vec::new();
     // No further arrivals: these are scheduler turns, not feed events.
     for _ in 0..3 {
-        queue.pump(label, |name| {
+        let _ = queue.pump(label, |name| {
             if let Some(name) = name {
                 heard.push(name.to_owned());
+                TradeTurn::Started
+            } else {
+                TradeTurn::Waiting
             }
-            name.is_some()
         });
     }
     assert_eq!(heard, ["2:Open"]);
@@ -65,20 +70,26 @@ fn contention_keeps_the_newest_edge_until_an_idle_turn() {
 fn revoked_edge_is_spent_even_when_the_player_is_busy() {
     let mut queue = TradePlayback::default();
     queue.push(pending(1, TradeEdge::Open));
-    queue.pump(|edge| (edge.core == 1).then(|| "open".into()), |_| false);
+    let _ = queue.pump(
+        |edge| (edge.core == 1).then(|| "open".into()),
+        |_| TradeTurn::Waiting,
+    );
     assert!(
         queue.pending.is_some(),
         "an authorized edge outlives a lost turn"
     );
     queue.push(pending(2, TradeEdge::Close));
-    queue.pump(|edge| (edge.core == 1).then(|| "open".into()), |_| false);
+    let _ = queue.pump(
+        |edge| (edge.core == 1).then(|| "open".into()),
+        |_| TradeTurn::Waiting,
+    );
     assert!(
         queue.pending.is_none(),
         "the revoked edge is spent while busy"
     );
-    queue.pump(label, |name| {
+    let _ = queue.pump(label, |name| {
         assert!(name.is_none());
-        false
+        TradeTurn::Waiting
     });
 }
 
@@ -96,20 +107,19 @@ fn a_trade_burst_waits_as_its_newest_edge_only() {
         queue.push(pending(2, TradeEdge::Open));
     }
     queue.push(pending(1, TradeEdge::Close));
-    queue.pump(label, |name| {
+    let _ = queue.pump(label, |name| {
         assert_eq!(name, Some("1:Close"));
-        true
+        TradeTurn::Started
     });
-    queue.pump(label, |name| {
+    let _ = queue.pump(label, |name| {
         assert!(name.is_none(), "nothing of the burst replays");
-        false
+        TradeTurn::Waiting
     });
 }
 
 /// A reconnect to the same venue must revoke the old edge; quiet/mute and route changes do too.
 #[test]
 fn delayed_authorization_checks_epoch_venue_status_quiet_and_current_stem() {
-    use moon_core::config::trade_sounds::TradeSounds;
     let event = pending(1, TradeEdge::Open);
     let current = event.epoch.clone();
     let replacement = Arc::new(());
@@ -179,4 +189,100 @@ fn delayed_authorization_checks_epoch_venue_status_quiet_and_current_stem() {
             .as_deref(),
         Some("deleted_file")
     );
+}
+
+/// Reporting when a trade is queued or merely selected would show a toast for an unheard edge.
+#[test]
+fn only_started_out_of_view_edges_produce_toasts() {
+    for (mode, selection, stem, quiet, turn, expected) in [
+        (
+            WorkspaceMode::AutoTrading,
+            Some(1),
+            "ringout",
+            false,
+            TradeTurn::Started,
+            true,
+        ),
+        (
+            WorkspaceMode::AutoTrading,
+            Some(2),
+            "ringout",
+            false,
+            TradeTurn::Started,
+            false,
+        ),
+        (
+            WorkspaceMode::AutoTrading,
+            None,
+            "ringout",
+            false,
+            TradeTurn::Started,
+            false,
+        ),
+        (
+            WorkspaceMode::Classic,
+            None,
+            "ringout",
+            false,
+            TradeTurn::Started,
+            false,
+        ),
+        (
+            WorkspaceMode::AutoTrading,
+            Some(1),
+            "",
+            false,
+            TradeTurn::Started,
+            false,
+        ),
+        (
+            WorkspaceMode::AutoTrading,
+            Some(1),
+            "ringout",
+            true,
+            TradeTurn::Started,
+            false,
+        ),
+        (
+            WorkspaceMode::AutoTrading,
+            Some(1),
+            "ringout",
+            false,
+            TradeTurn::Silent,
+            false,
+        ),
+    ] {
+        let scope = resolve_group_scope(mode, selection, &[1, 2], RetainedCoreScope::All);
+        let cfg = TradeSounds {
+            close: stem.into(),
+            ..TradeSounds::default()
+        };
+        let authorize = |edge: &PendingTradeSound| {
+            edge.authorized_name(Some(&edge.epoch), Some(edge.exchange), true, quiet, &cfg)
+        };
+        let mut playback = TradePlayback::default();
+        playback.push(pending(1, TradeEdge::Open));
+        assert!(playback.pump(authorize, |_| TradeTurn::Waiting).is_none());
+        playback.push(pending(2, TradeEdge::Close));
+        let toast = playback
+            .pump(authorize, |name| match name {
+                Some("ringout") => turn,
+                None => TradeTurn::Waiting,
+                other => panic!("unexpected trade clip: {other:?}"),
+            })
+            .and_then(|edge| edge.into_unseen_trade(&scope));
+        assert_eq!(
+            toast.map(|(core, event)| (core, event.market, event.edge)),
+            expected.then(|| (2, "BTCUSDT".into(), TradeEdge::Close)),
+            "{mode:?} selection={selection:?}, stem={stem:?}, quiet={quiet}"
+        );
+        assert!(
+            playback
+                .pump(authorize, |name| {
+                    assert!(name.is_none(), "the edge must be spent");
+                    TradeTurn::Waiting
+                })
+                .is_none()
+        );
+    }
 }

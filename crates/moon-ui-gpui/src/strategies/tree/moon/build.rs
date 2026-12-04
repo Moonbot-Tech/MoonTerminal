@@ -380,13 +380,17 @@ pub(super) fn build_core_root(
         NodeData::Core {
             core,
             label: core_name.to_string(),
-            active,
+            active: engine
+                .filter(|running| !*running || cd.active_strategy_ids.is_some())
+                .map(|_| active),
             total,
             open_orders: open_orders_total,
             selected: view.folder_sel.contains(&(core, String::new())),
             // Filter-aware coverage, including when this core is collapsed and `matched` is empty.
             checked: checks.root(),
             engine,
+            // Hashed in `cache::data_sig` beside the other store inputs of this row.
+            ram_saver: cd.is_compact(),
         },
     );
     Some(
@@ -576,7 +580,7 @@ pub(super) fn build_core_subtree(
         view,
         checks,
         searching,
-        engine,
+        engine.filter(|running| !*running || cd.active_strategy_ids.is_some()),
         children,
         data,
         flat,

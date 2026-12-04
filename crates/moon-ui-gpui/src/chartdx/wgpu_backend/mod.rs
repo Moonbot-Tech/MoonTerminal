@@ -383,8 +383,8 @@ pub struct WgpuLayers {
     mark_line: Vec<PriceLinePoint>,
     combo_capacity: usize,
     price_line_capacity: usize,
-    /// Newest candle rows. A live tail rewrites only the slots that moved; the window is uncapped
-    /// so Linux still draws every row DX11 would have kept before its 4096 cap.
+    /// Newest candle rows. A live tail rewrites only the slots that moved; the window is uncapped,
+    /// and the buffer is recreated to fit on overflow, as DX11's grows.
     candles: CandleWindow,
     candle_style: CandleStyleGpu,
     /// The open candle's five-second path: a second candle set on the same pipeline, its own

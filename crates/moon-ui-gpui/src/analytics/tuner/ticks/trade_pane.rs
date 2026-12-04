@@ -141,7 +141,15 @@ impl AnalyticsView {
                 .rows
                 .iter()
                 .find(|r| r.deal.report_uid == uid)
-                .filter(|r| r.fit_with(&admission))?;
+                // The column's own rows: one on the fact's stop alone sits out a variant that
+                // moves that stop (`AnalyticsView::prepared_deals`).
+                .filter(|r| {
+                    r.fit_with(&admission)
+                        && (!r.on_fact_stop()
+                            || !changes.iter().any(|(key, _)| {
+                                moon_core::db::tuner::ticks::params::moves_fact_stop(key)
+                            }))
+                })?;
             if changes.is_empty() {
                 return None;
             }

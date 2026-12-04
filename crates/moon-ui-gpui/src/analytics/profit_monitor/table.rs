@@ -638,6 +638,8 @@ pub(super) fn table(
                     id,
                     logo: logos.get(index).cloned().flatten(),
                     logo_gutter: prefs.exchange_icons,
+                    // A subtotal reuses a row's numbers, never its core.
+                    compact_badge: prefs.compact_badge && !subtotal && row.compact,
                     role: if subtotal {
                         RowRole::SectionSubtotal
                     } else if sectioned {
@@ -717,6 +719,7 @@ pub(super) fn table(
             // with the names above it.
             logo: None,
             logo_gutter: prefs.exchange_icons,
+            compact_badge: false,
             role: RowRole::Plain,
             flash: None,
             profit_width,

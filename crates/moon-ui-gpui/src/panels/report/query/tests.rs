@@ -1,11 +1,13 @@
-//! Regression tests for Report strategy-catalog refresh scope.
+//! Regression tests for Report generation refreshes and strategy-catalog scope.
+
+use std::time::Duration;
 
 use moon_core::db::{self, ReportFilter, ReportStrategyKey, SideFilter};
 use rusqlite::Connection;
 
 use super::{
     GENERATION_QUERY_INTERVAL, GenerationRefreshGate, GenerationRefreshPlan, MAX_REPORT_ROWS,
-    report_query_result_is_current, strategy_catalog_scope, strategy_metadata_request,
+    ReportHost, report_query_result_is_current, strategy_catalog_scope, strategy_metadata_request,
 };
 
 /// `query.rs:GenerationRefreshGate::observe` must retain one pending generation until the timer
@@ -44,7 +46,7 @@ fn query_start_cancels_pending_work_and_its_stale_timer() {
         GenerationRefreshPlan::NotifyAfter { timer_token, .. } => timer_token,
         plan => panic!("expected a delayed notification, got {plan:?}"),
     };
-    gate.query_started();
+    gate.query_started(false);
     assert!(!gate.timer_fired(timer_token));
     assert!(!gate.take_due());
 }
@@ -60,7 +62,7 @@ fn stale_timer_cannot_release_a_new_generation_early() {
         GenerationRefreshPlan::NotifyAfter { timer_token, .. } => timer_token,
         plan => panic!("expected the first delayed notification, got {plan:?}"),
     };
-    gate.query_started();
+    gate.query_started(false);
     let new_timer_token = match gate.observe(std::time::Duration::from_secs(1)) {
         GenerationRefreshPlan::NotifyAfter { timer_token, .. } => timer_token,
         plan => panic!("expected the replacement delayed notification, got {plan:?}"),
@@ -84,6 +86,111 @@ fn elapsed_generation_is_due_without_another_timer() {
         GenerationRefreshPlan::NotifyNow
     );
     assert!(gate.take_due());
+}
+
+/// Using the visible interval or consuming the generation at the first timer wake would
+/// either start a minimized read early or lose the last generation in a burst.
+#[test]
+fn minimized_generation_waits_until_thirty_seconds_and_leaves_restore_due() {
+    let mut gate = GenerationRefreshGate::default();
+    assert_eq!(
+        gate.observe(Duration::from_secs(5)),
+        GenerationRefreshPlan::NotifyNow
+    );
+    let now = gate.due_since.unwrap();
+    let wait = gate.background_wait(Duration::from_secs(5), ReportHost::Minimized, false, now);
+    assert_eq!(wait, Some(Duration::from_secs(25)));
+    let GenerationRefreshPlan::NotifyAfter { timer_token, .. } = gate.arm_timer(wait.unwrap())
+    else {
+        panic!("expected a trailing minimized wake");
+    };
+    assert_eq!(
+        gate.background_wait(Duration::from_secs(29), ReportHost::Minimized, false, now),
+        Some(Duration::from_secs(1))
+    );
+    assert_eq!(
+        gate.arm_timer(Duration::from_secs(1)),
+        GenerationRefreshPlan::Idle
+    );
+    assert!(gate.timer_fired(timer_token));
+    assert_eq!(
+        gate.background_wait(Duration::from_secs(30), ReportHost::Minimized, false, now),
+        Some(Duration::ZERO)
+    );
+    gate.query_started(true);
+
+    assert_eq!(
+        gate.background_wait(Duration::from_secs(30), ReportHost::Minimized, false, now),
+        None
+    );
+    assert!(gate.take_due());
+    assert!(!gate.take_due());
+}
+
+/// Hiding the tab, restoring before the wake, or overlapping a read must leave the due edge for render.
+#[test]
+fn background_wake_skips_a_hidden_tab_restored_window_or_inflight_read() {
+    let mut gate = GenerationRefreshGate::default();
+    let elapsed = Duration::from_secs(30);
+    gate.observe(elapsed);
+    let now = gate.due_since.unwrap();
+
+    assert_eq!(
+        gate.background_wait(elapsed, ReportHost::Hidden, false, now),
+        None
+    );
+    assert_eq!(
+        gate.background_wait(elapsed, ReportHost::Visible, false, now),
+        None
+    );
+    assert_eq!(
+        gate.background_wait(elapsed, ReportHost::Minimized, true, now),
+        None
+    );
+    assert!(gate.take_due());
+}
+
+/// Platforms without a native minimize signal give normal rendering five seconds before
+/// reading in the background. Removing either deadline can start a read during a visible refresh.
+#[test]
+fn background_wake_with_no_native_state_requires_a_missed_render() {
+    let mut gate = GenerationRefreshGate::default();
+    gate.observe(Duration::from_secs(30));
+    let wake = gate.due_since.unwrap();
+    let throttle_elapsed = Duration::from_secs(30);
+    assert_eq!(
+        gate.background_wait(
+            throttle_elapsed,
+            ReportHost::Unknown,
+            false,
+            wake + Duration::from_secs(4)
+        ),
+        Some(Duration::from_secs(1))
+    );
+    let missed_render = wake + Duration::from_secs(5);
+    assert_eq!(
+        gate.background_wait(
+            Duration::from_secs(29),
+            ReportHost::Unknown,
+            false,
+            missed_render
+        ),
+        Some(Duration::from_secs(1))
+    );
+    assert_eq!(
+        gate.background_wait(throttle_elapsed, ReportHost::Unknown, false, missed_render),
+        Some(Duration::ZERO)
+    );
+    gate.give_render_first_chance(missed_render);
+    assert_eq!(
+        gate.background_wait(throttle_elapsed, ReportHost::Unknown, false, missed_render),
+        Some(Duration::from_secs(5))
+    );
+    assert!(gate.take_due());
+    assert_eq!(
+        gate.background_wait(throttle_elapsed, ReportHost::Unknown, false, missed_render),
+        None
+    );
 }
 
 /// Build one fully populated filter for scope-comparison tests.

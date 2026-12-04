@@ -58,7 +58,74 @@ fn eye_icon(shown: bool) -> &'static str {
     }
 }
 
+/// The MoonUI icon the favourite star draws: filled while the coin is marked, hollow otherwise.
+///
+/// An icon rather than the `★` / `☆` caption glyphs, so the star carries the same stroke weight as
+/// the lock and the eye beside it.
+///
+/// Args:
+///     marked: Whether the core lists the coin among its favourites.
+///
+/// Returns:
+///     The embedded asset path (`moon_ui::MoonAssets`).
+fn star_icon(marked: bool) -> &'static str {
+    match marked {
+        true => "icons/star-fill.svg",
+        false => "icons/star.svg",
+    }
+}
+
+/// The MoonUI icon the ban lock draws: closed while anything keeps the core from trading the coin.
+///
+/// An icon rather than the emoji caption glyph, because the emoji is drawn in its own colours and
+/// the lock's colour is what tells a temporary ban from the core's own blacklist.
+///
+/// Args:
+///     banned: Whether a temporary ban runs or the core's own blacklist blocks the coin.
+///
+/// Returns:
+///     The embedded asset path (`moon_ui::MoonAssets`).
+fn lock_icon(banned: bool) -> &'static str {
+    match banned {
+        true => "icons/lock.svg",
+        false => "icons/lock-open.svg",
+    }
+}
+
 impl ChartPanel {
+    /// A signature of every blacklist the lock reads, across the cores this chart's panes show.
+    ///
+    /// The backend observer compares it to repaint the lock when only a list moved. Nothing else
+    /// wakes the panel then: the lock is a GPUI overlay built in `Render`, and on a quiet market no
+    /// tick arrives to rebuild it — so a coin just added to the core's list would keep an open lock,
+    /// which is exactly what sends a trader to add it again. Both revisions bump only on a real
+    /// change of the core's settings or temporary bans, so the cost is a repaint per such change.
+    ///
+    /// Args:
+    ///     b: Backend holding the session store.
+    ///
+    /// Returns:
+    ///     A value that moves whenever any pane core's settings or temporary bans move — or zero,
+    ///     unchanging, while this chart prints no lock: the settings revision moves on ANY settings
+    ///     edit, and a chart without a lock has nothing to repaint for it.
+    pub(super) fn ban_lists_rev(&self, b: &Backend) -> u64 {
+        if !self.lock_shown {
+            return 0;
+        }
+        let store = b.session.store();
+        let mut sig = 0u64;
+        self.chart.for_each_target(|core, _| {
+            if let Some(data) = store.core(core) {
+                sig = sig
+                    .wrapping_mul(31)
+                    .wrapping_add(data.client_settings_rev)
+                    .wrapping_mul(31)
+                    .wrapping_add(data.temp_blacklist_rev);
+            }
+        });
+        sig
+    }
+
     /// Hand every pane the state its buttons print.
     ///
     /// Called from the panel's render, where the backend is in hand, for the same reason the old
@@ -74,6 +141,9 @@ impl ChartPanel {
             true => crate::chartdx::WantedActions::default(),
             false => self.chart.wanted_market_actions(),
         };
+        // Remembered for the backend observer, which runs at the feed's rate and must not walk the
+        // captions itself — see `ban_lists_rev`.
+        self.lock_shown = wanted.temp_ban;
         if !wanted.any() {
             // Cleared ONCE, on the edge: the state is latched on the pane, so a chart that just
             // lost its last button would go on printing an armed `Stop Panic`, while a chart that
@@ -115,6 +185,17 @@ impl ChartPanel {
                             .and_then(|data| data.temp_ban_until_ms(&market))
                     })
                     .flatten(),
+                // Read with the deadline above, for the lock that closes on either, and by the
+                // core's own spelling of the coin like the star below. A pane whose catalogue has
+                // not named the coin yet has nothing to match, and reads as not blocked.
+                permanent_ban: wanted.temp_ban
+                    && self.chart.pane_coin(pane).is_some_and(|coin| {
+                        backend
+                            .session
+                            .store()
+                            .core(core)
+                            .is_some_and(|data| data.core_blacklist_blocks(&coin))
+                    }),
                 // Read only where a star prints it, like the two facts above, and by the CORE's
                 // own name for the coin rather than by the market: its favourites list is matched
                 // against `market_currency`. `None` here is the core's silence — or a catalogue
@@ -171,6 +252,12 @@ impl ChartPanel {
                     // An armed panic and a running ban are the same statement — this control is ON
                     // — and `selected` is how every other button in the application says it.
                     (ChartAction::PanicSell, active) => (MoonButtonVariant::Danger, active),
+                    // The core's own blacklist is the stronger ban: it never runs out, and lifting
+                    // it rewrites the core's settings. It wears the danger colour whether or not a
+                    // temporary ban runs beside it.
+                    (ChartAction::TempBan, true) if button.permanent_ban => {
+                        (MoonButtonVariant::Danger, true)
+                    }
                     // A running ban and a marked coin are the same statement — this control is ON
                     // — and they wear it alike: the accent only while it is.
                     (ChartAction::TempBan | ChartAction::Favorite, true) => {
@@ -188,9 +275,10 @@ impl ChartPanel {
                 let panel = panel.clone();
                 let backend = self.backend.clone();
                 let group = self.workspace_group.clone();
-                let (action, active, core, market, coin) = (
+                let (action, active, permanent_ban, core, market, coin) = (
                     button.action,
                     button.active,
+                    button.permanent_ban,
                     button.core,
                     button.market,
                     button.coin,
@@ -208,6 +296,13 @@ impl ChartPanel {
                     // moves it with the square it sits in.
                     ChartAction::AutoFigures => control
                         .leading_icon(MoonButtonIconSlot::new(eye_icon(active)).size(font_size)),
+                    // The star and the lock draw icons too, so the three state buttons share one
+                    // stroke weight and take the button's colour — the lock's colour is what tells
+                    // a temporary ban from the core's own blacklist.
+                    ChartAction::Favorite => control
+                        .leading_icon(MoonButtonIconSlot::new(star_icon(active)).size(font_size)),
+                    ChartAction::TempBan => control
+                        .leading_icon(MoonButtonIconSlot::new(lock_icon(active)).size(font_size)),
                     _ => control.segment(
                         MoonButtonSegment::new(button.label)
                             .font_size(font_size)
@@ -246,9 +341,11 @@ impl ChartPanel {
                                     }
                                     // The lock is the one control that ASKS. Closing it is a choice
                                     // — which list, which cores, how long — so it opens the coin
-                                    // menu; opening it is not, so a running ban lifts on the press
-                                    // with nothing in between.
-                                    if action == ChartAction::TempBan && !active {
+                                    // menu; so does a lock the core's own blacklist holds, because
+                                    // lifting that rewrites the core's settings. Only a lock held by
+                                    // a temporary ban alone lifts on the press.
+                                    if action == ChartAction::TempBan && (!active || permanent_ban)
+                                    {
                                         open_lock_coin_menu(
                                             &backend,
                                             group.clone(),
@@ -325,9 +422,10 @@ fn dispatch_market_action(
             // Never reaches here: the button's own handler routes the eye to its panel before the
             // backend is touched, because it has nothing to send.
             ChartAction::AutoFigures => {}
-            // Only a CLOSED lock reaches here: it lifts the ban that runs. An open one opens the coin
-            // menu instead, whose rows set the ban — see the button's own handler, which decided
-            // against the same state the lock was DRAWN in, so the picture and the command agree.
+            // Only a lock closed by a temporary ban ALONE reaches here: it lifts the ban that runs.
+            // An open lock, and one the core's own blacklist holds, open the coin menu instead —
+            // see the button's own handler, which decided against the same state the lock was
+            // DRAWN in, so the picture and the command agree.
             ChartAction::TempBan => {
                 if let Err(error) = b.session.set_temp_ban(core, market.clone(), None) {
                     log::warn!(
@@ -341,7 +439,8 @@ fn dispatch_market_action(
     });
 }
 
-/// Open the shared coin menu at the point the open lock was pressed.
+/// Open the shared coin menu at the point the lock was pressed — an open lock, or one the core's
+/// own blacklist holds.
 ///
 /// The SAME menu a right click on a coin opens in the Report, Orders and Assets — permanent and
 /// temporary blacklists on this core and on the group's cores, «Где в чёрных списках», compare,

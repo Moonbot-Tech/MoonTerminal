@@ -22,17 +22,11 @@ fn replay_demand_deadlines_survive_spacing_refusal_and_client_replacement() {
 }
 
 fn accepted(epoch: u64) -> ArchiveRequest {
-    ArchiveRequest {
-        epoch,
-        outcome: Outcome::Accepted,
-    }
+    ArchiveRequest::new(epoch, Outcome::Accepted)
 }
 
 fn refused(epoch: u64, count: u32, at: Instant) -> ArchiveRequest {
-    ArchiveRequest {
-        epoch,
-        outcome: Outcome::Refused { count, at },
-    }
+    ArchiveRequest::new(epoch, Outcome::Refused { count, at })
 }
 
 #[test]
@@ -133,10 +127,7 @@ fn forgetting_a_provider_leaves_its_neighbours_claimed() {
 
 #[test]
 fn an_answered_request_is_never_repeated_either() {
-    let answered = ArchiveRequest {
-        epoch: 4,
-        outcome: Outcome::Answered,
-    };
+    let answered = ArchiveRequest::new(4, Outcome::Answered);
     assert_eq!(
         decide(Some(&answered), 4, Instant::now()),
         Decision::SkipAccepted
@@ -164,9 +155,9 @@ fn an_answer_moves_only_an_accepted_request() {
     claim(&gate, 1, "BTCUSDT", accepted(1));
     claim(&gate, 1, "ETHUSDT", refused(1, 1, Instant::now()));
 
-    gate.answered(1, "BTCUSDT", 1);
-    gate.answered(1, "ETHUSDT", 1);
-    gate.answered(2, "BTCUSDT", 1);
+    gate.answered(1, "BTCUSDT", 1, 0, &merged());
+    gate.answered(1, "ETHUSDT", 1, 0, &merged());
+    gate.answered(2, "BTCUSDT", 1, 0, &merged());
 
     let state = gate.state.lock().unwrap();
     assert_eq!(state.markets[&1]["BTCUSDT"].outcome, Outcome::Answered);
@@ -190,7 +181,7 @@ fn a_waiting_reader_wakes_on_the_answer_not_at_the_deadline() {
     let answering = gate.clone();
     let answer = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(50));
-        answering.answered(1, "BTCUSDT", 1);
+        answering.answered(1, "BTCUSDT", 1, 0, &merged());
     });
 
     let started = Instant::now();
@@ -200,7 +191,7 @@ fn a_waiting_reader_wakes_on_the_answer_not_at_the_deadline() {
         1,
         started + Duration::from_secs(10),
         || true,
-        || {},
+        (|| {}, || {}),
     );
     answer.join().unwrap();
 
@@ -215,10 +206,7 @@ fn a_market_answered_earlier_returns_without_waiting() {
         &gate,
         1,
         "BTCUSDT",
-        ArchiveRequest {
-            epoch: 1,
-            outcome: Outcome::Answered,
-        },
+        ArchiveRequest::new(1, Outcome::Answered),
     );
     let started = Instant::now();
     let waited = gate.wait_for_answer(
@@ -227,7 +215,7 @@ fn a_market_answered_earlier_returns_without_waiting() {
         1,
         started + Duration::from_secs(10),
         || true,
-        || {},
+        (|| {}, || {}),
     );
     assert_eq!(waited, ArchiveWait::Answered);
     assert!(started.elapsed() < Duration::from_secs(1));
@@ -245,7 +233,7 @@ fn a_refused_send_and_a_silent_core_both_end_the_wait() {
             1,
             now + Duration::from_secs(10),
             || true,
-            || {}
+            (|| {}, || {})
         ),
         ArchiveWait::Refused
     );
@@ -259,9 +247,49 @@ fn a_refused_send_and_a_silent_core_both_end_the_wait() {
             1,
             started + Duration::from_millis(50),
             || true,
-            || {}
+            (|| {}, || {})
         ),
         ArchiveWait::TimedOut
+    );
+}
+
+/// A core that never answers (older than Moonbot 7.73 N5) costs one wait per market and client,
+/// not one per row: the next reader returns at once, and a late answer still settles it.
+#[test]
+fn a_wait_that_ran_out_is_not_sat_out_again() {
+    let gate = ArchiveGate::default();
+    claim(&gate, 1, "BTCUSDT", accepted(1));
+    let first = Instant::now();
+    assert_eq!(
+        gate.wait_for_answer(
+            1,
+            "BTCUSDT",
+            1,
+            first + Duration::from_millis(50),
+            || true,
+            (|| {}, || {})
+        ),
+        ArchiveWait::TimedOut
+    );
+
+    let second = Instant::now();
+    assert_eq!(
+        gate.wait_for_answer(
+            1,
+            "BTCUSDT",
+            1,
+            second + Duration::from_secs(10),
+            || true,
+            (|| {}, || {})
+        ),
+        ArchiveWait::TimedOut
+    );
+    assert!(second.elapsed() < Duration::from_secs(1));
+
+    gate.answered(1, "BTCUSDT", 1, 0, &merged());
+    assert_eq!(
+        gate.state.lock().unwrap().markets[&1]["BTCUSDT"].outcome,
+        Outcome::Answered
     );
 }
 
@@ -276,21 +304,21 @@ fn an_unsent_request_is_retried_until_it_goes_out() {
         1,
         started + Duration::from_secs(10),
         || true,
-        || {
-            sends += 1;
-            // The third try gets past the spacing; the core has already answered by then.
-            if sends == 3 {
-                claim(
-                    &gate,
-                    1,
-                    "BTCUSDT",
-                    ArchiveRequest {
-                        epoch: 1,
-                        outcome: Outcome::Answered,
-                    },
-                );
-            }
-        },
+        (
+            || {
+                sends += 1;
+                // The third try gets past the spacing; the core has already answered by then.
+                if sends == 3 {
+                    claim(
+                        &gate,
+                        1,
+                        "BTCUSDT",
+                        ArchiveRequest::new(1, Outcome::Answered),
+                    );
+                }
+            },
+            || {},
+        ),
     );
     assert_eq!(waited, ArchiveWait::Answered);
     assert_eq!(sends, 3);
@@ -314,7 +342,7 @@ fn a_reconnect_releases_its_waiting_reader() {
         1,
         started + Duration::from_secs(10),
         || current.load(std::sync::atomic::Ordering::SeqCst),
-        || {},
+        (|| {}, || {}),
     );
     reconnect.join().unwrap();
 
@@ -331,14 +359,14 @@ fn an_answer_from_the_previous_connection_settles_nothing() {
     // The new connection (epoch 2) has already asked; the old one's answer is still in flight.
     claim(&gate, 1, "BTCUSDT", accepted(2));
 
-    gate.answered(1, "BTCUSDT", 1);
+    gate.answered(1, "BTCUSDT", 1, 0, &merged());
     assert_eq!(
         gate.state.lock().unwrap().markets[&1]["BTCUSDT"].outcome,
         Outcome::Accepted,
         "the new core has not answered; the old connection's merge is not in its rings"
     );
 
-    gate.answered(1, "BTCUSDT", 2);
+    gate.answered(1, "BTCUSDT", 2, 0, &merged());
     assert_eq!(
         gate.state.lock().unwrap().markets[&1]["BTCUSDT"].outcome,
         Outcome::Answered
@@ -355,7 +383,7 @@ fn a_stale_reader_never_sends_through_its_dead_client() {
         1,
         Instant::now() + Duration::from_secs(10),
         || false,
-        || sends += 1,
+        (|| sends += 1, || {}),
     );
     assert_eq!(waited, ArchiveWait::Superseded);
     assert_eq!(
@@ -384,9 +412,12 @@ fn forgetting_the_provider_releases_its_waiting_reader_without_a_resend() {
         // A respawn forgets the provider before the old slot goes dark: the old client still
         // looks current here.
         || true,
-        || {
-            sends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        },
+        (
+            || {
+                sends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            },
+            || {},
+        ),
     );
     forget.join().unwrap();
 
@@ -398,4 +429,266 @@ fn forgetting_the_provider_releases_its_waiting_reader_without_a_resend() {
         "a resend through the dying client would record a claim the new slot's first epoch          collides with, and the new client's request would never go out"
     );
     assert!(!gate.state.lock().unwrap().markets.contains_key(&1));
+}
+
+fn merged() -> ChartArchiveAnswer {
+    ChartArchiveAnswer::Merged {
+        trades: 100,
+        range_ms: Some((1, 2)),
+    }
+}
+
+fn refused_with(code: u16) -> ChartArchiveAnswer {
+    ChartArchiveAnswer::Failed {
+        error: format!("RequestServerChart failed with code {code}: refused"),
+    }
+}
+
+/// The core archive answered and a ChartServer download is on its way under `ticket`.
+fn downloading(epoch: u64, ticket: u64) -> ArchiveRequest {
+    ArchiveRequest {
+        server: Server::Accepted {
+            ticket,
+            tries: 1,
+            waited: false,
+        },
+        ..ArchiveRequest::new(epoch, Outcome::Answered)
+    }
+}
+
+fn server_of(gate: &ArchiveGate, provider: CoreId, market: &str) -> Server {
+    gate.state.lock().unwrap().markets[&provider][market].server
+}
+
+/// The two answers of one market are told apart by ticket: the ChartServer one must not be taken
+/// for the core's (which would leave the download "in flight" forever and hold every tape reader),
+/// nor the core's for the ChartServer one.
+#[test]
+fn the_chart_server_answer_settles_only_the_chart_server_half() {
+    let gate = ArchiveGate::default();
+    claim(&gate, 1, "BTCUSDT", accepted(1));
+    gate.answered(1, "BTCUSDT", 1, 5, &merged());
+    assert_eq!(
+        gate.state.lock().unwrap().markets[&1]["BTCUSDT"].outcome,
+        Outcome::Answered
+    );
+    assert_eq!(server_of(&gate, 1, "BTCUSDT"), Server::Unasked);
+
+    claim(&gate, 1, "BTCUSDT", downloading(1, 9));
+    gate.answered(1, "BTCUSDT", 1, 9, &merged());
+    assert_eq!(server_of(&gate, 1, "BTCUSDT"), Server::Answered);
+}
+
+/// Once the core archive answered, the ChartServer half is due at once — a chart read that comes
+/// by sends it — and nothing is due once it answered.
+#[test]
+fn the_chart_server_half_is_offered_after_the_core_archive_and_then_never_again() {
+    let gate = ArchiveGate::default();
+    let now = Instant::now();
+    claim(
+        &gate,
+        1,
+        "BTCUSDT",
+        ArchiveRequest::new(1, Outcome::Answered),
+    );
+    assert_eq!(gate.retry_at(1, "BTCUSDT", 1, now), Some(now));
+
+    claim(&gate, 1, "BTCUSDT", downloading(1, 9));
+    assert_eq!(gate.retry_at(1, "BTCUSDT", 1, now), None);
+    gate.answered(1, "BTCUSDT", 1, 9, &merged());
+    assert_eq!(gate.retry_at(1, "BTCUSDT", 1, now), None);
+}
+
+/// A core older than N6 (400) or without the license (403) refuses every market alike: asking it
+/// for each further chart would only collect the same refusal, so it is asked no more under that
+/// connection — and asked again after a reconnect, which may meet an updated core.
+#[test]
+fn a_core_wide_refusal_stops_chart_server_asks_for_that_connection_only() {
+    for code in [400, 403] {
+        let gate = ArchiveGate::default();
+        let now = Instant::now();
+        claim(&gate, 1, "BTCUSDT", downloading(1, 9));
+        claim(
+            &gate,
+            1,
+            "ETHUSDT",
+            ArchiveRequest::new(1, Outcome::Answered),
+        );
+        gate.answered(1, "BTCUSDT", 1, 9, &refused_with(code));
+
+        assert_eq!(server_of(&gate, 1, "BTCUSDT"), Server::Answered);
+        assert_eq!(gate.retry_at(1, "ETHUSDT", 1, now), None, "code {code}");
+        let state = gate.state.lock().unwrap();
+        assert!(!state.server_open(1, 1));
+        assert!(state.server_open(1, 2), "a new connection may ask again");
+    }
+}
+
+/// A busy core (503) is asked again after the wait; a 404 for one market is final for it alone.
+#[test]
+fn a_busy_answer_waits_and_a_missing_market_does_not_close_the_core() {
+    let gate = ArchiveGate::default();
+    claim(&gate, 1, "BTCUSDT", downloading(1, 9));
+    gate.answered(1, "BTCUSDT", 1, 9, &refused_with(503));
+    let Server::Busy { tries: 1, at } = server_of(&gate, 1, "BTCUSDT") else {
+        panic!("a busy answer must leave the market waiting for a retry");
+    };
+    assert_eq!(
+        gate.retry_at(1, "BTCUSDT", 1, at),
+        Some(at + server::SERVER_BUSY_RETRY)
+    );
+
+    claim(&gate, 1, "ETHUSDT", downloading(1, 10));
+    gate.answered(1, "ETHUSDT", 1, 10, &refused_with(404));
+    assert_eq!(server_of(&gate, 1, "ETHUSDT"), Server::Answered);
+    assert!(gate.state.lock().unwrap().server_open(1, 1));
+}
+
+/// No more than [`SERVER_IN_FLIGHT`] downloads per core: the core refuses a fifth with 503, and
+/// its other clients share the same four.
+#[test]
+fn chart_server_downloads_per_core_are_capped() {
+    let gate = ArchiveGate::default();
+    for (i, market) in ["A", "B", "C"].into_iter().enumerate() {
+        claim(&gate, 1, market, downloading(1, i as u64));
+    }
+    let state = gate.state.lock().unwrap();
+    assert!(!state.server_open(1, 1));
+    assert!(
+        state.server_open(2, 1),
+        "another core has its own downloads"
+    );
+}
+
+/// The tape reader copies the ring once the core's archive AND its ChartServer download are in;
+/// a download still on its way holds it until the answer.
+#[test]
+fn a_tape_reader_waits_for_the_chart_server_download_too() {
+    let gate = std::sync::Arc::new(ArchiveGate::default());
+    claim(&gate, 1, "BTCUSDT", downloading(1, 9));
+    let answering = gate.clone();
+    let answer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        answering.answered(1, "BTCUSDT", 1, 9, &merged());
+    });
+    let started = Instant::now();
+    let waited = gate.wait_for_answer(
+        1,
+        "BTCUSDT",
+        1,
+        started + Duration::from_secs(10),
+        || true,
+        (|| {}, || {}),
+    );
+    answer.join().unwrap();
+    assert_eq!(waited, ArchiveWait::Answered);
+    assert_eq!(server_of(&gate, 1, "BTCUSDT"), Server::Answered);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// A download that outlives the deadline still lets the reader copy the core's archive, and the
+/// next reader of the market does not sit the deadline out again.
+#[test]
+fn a_late_chart_server_download_is_waited_out_once() {
+    let gate = ArchiveGate::default();
+    claim(&gate, 1, "BTCUSDT", downloading(1, 9));
+    let first = Instant::now();
+    assert_eq!(
+        gate.wait_for_answer(
+            1,
+            "BTCUSDT",
+            1,
+            first + Duration::from_millis(50),
+            || true,
+            (|| {}, || {})
+        ),
+        ArchiveWait::Answered
+    );
+    let second = Instant::now();
+    assert_eq!(
+        gate.wait_for_answer(
+            1,
+            "BTCUSDT",
+            1,
+            second + Duration::from_secs(10),
+            || true,
+            (|| {}, || {})
+        ),
+        ArchiveWait::Answered
+    );
+    assert!(second.elapsed() < Duration::from_secs(1));
+}
+
+/// The reader offers the ChartServer half once; a half that stays unasked (spacing, the core's
+/// switch off) does not hold the copy back.
+#[test]
+fn a_tape_reader_offers_the_chart_server_half_once_and_does_not_wait_on_it() {
+    let gate = ArchiveGate::default();
+    claim(
+        &gate,
+        1,
+        "BTCUSDT",
+        ArchiveRequest::new(1, Outcome::Answered),
+    );
+    let mut offers = 0;
+    let started = Instant::now();
+    let waited = gate.wait_for_answer(
+        1,
+        "BTCUSDT",
+        1,
+        started + Duration::from_secs(10),
+        || true,
+        (|| {}, || offers += 1),
+    );
+    assert_eq!(waited, ArchiveWait::Answered);
+    assert_eq!(offers, 1);
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+/// A manual load is answered by its own ticket on its own provider: its result reaches the toast
+/// queue with the core the user clicked, and the market's automatic state does not move.
+#[test]
+fn a_manual_load_reports_its_own_answer_and_leaves_the_market_alone() {
+    let gate = ArchiveGate::default();
+    claim(&gate, 1, "BTCUSDT", accepted(1));
+    gate.state.lock().unwrap().manual.insert(
+        (1, 42),
+        ManualAsk {
+            core: 3,
+            market: "BTCUSDT".to_string(),
+        },
+    );
+    // Another provider's ticket 42 is not this load.
+    gate.answered(2, "BTCUSDT", 1, 42, &merged());
+    assert!(gate.take_results().is_empty());
+
+    gate.answered(1, "BTCUSDT", 1, 42, &refused_with(403));
+    assert_eq!(
+        gate.take_results(),
+        vec![ServerChartResult {
+            core: 3,
+            market: "BTCUSDT".to_string(),
+            answer: refused_with(403),
+        }]
+    );
+    assert_eq!(
+        gate.state.lock().unwrap().markets[&1]["BTCUSDT"].outcome,
+        Outcome::Accepted,
+        "the manual answer is not the core archive the market waits for"
+    );
+    assert!(gate.take_results().is_empty());
+}
+
+/// A market waiting behind a full in-flight cap still gets a time to come back: a reader that
+/// reads only on its own schedule would otherwise never ask once a download finished.
+#[test]
+fn a_market_behind_the_in_flight_cap_is_re_offered_later() {
+    let gate = ArchiveGate::default();
+    let now = Instant::now();
+    for (i, market) in ["A", "B", "C"].into_iter().enumerate() {
+        claim(&gate, 1, market, downloading(1, i as u64));
+    }
+    claim(&gate, 1, "D", ArchiveRequest::new(1, Outcome::Answered));
+    let at = gate.retry_at(1, "D", 1, now).expect("re-offered");
+    assert!(at > now && at <= now + server::SERVER_BUSY_RETRY);
 }

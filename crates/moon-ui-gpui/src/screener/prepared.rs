@@ -405,9 +405,12 @@ impl Prepared {
     }
 
     /// Prepare the current partial scope off-thread with the next market publication.
-    pub fn prime_partial_groups(&self, visible: &HashMap<CoreId, Option<usize>>) {
+    ///
+    /// `grouped` is the view's own answer for this scope (`view::grouped_scope`): a multi-core
+    /// scope listed one row per core reads no group, so nothing is built for it.
+    pub fn prime_partial_groups(&self, visible: &HashMap<CoreId, Option<usize>>, grouped: bool) {
         let ranks = self.ranks_for(visible);
-        if self.needs_scope_prime(&ranks, visible.len() > 1) {
+        if self.needs_scope_prime(&ranks, grouped) {
             self.install_partial_groups(self.prepare_partial_groups(ranks));
         }
     }

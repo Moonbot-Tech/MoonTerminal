@@ -316,6 +316,8 @@ pub fn versions_with_stats(core_uid: u64, strategy_id: i64) -> Vec<VersionInfo> 
 /// Version contents for panels in the Strategies window: displayable fields and the diff from
 /// the previous version.
 pub struct VersionView {
+    /// Core revision timestamp saved with this particular historical version.
+    pub last_edit_ms: i64,
     /// Fields from the version's `raw_json`, excluding `__` metadata, as display strings formatted
     /// like live strategies' `fmt_field` values (Yes/No and compact numbers).
     pub fields: Vec<(String, String)>,
@@ -328,12 +330,12 @@ pub struct VersionView {
 /// Returns a version's fields and diff, or `None` if it is absent, unavailable, unreadable, or invalid.
 pub fn version_view(core_uid: u64, strategy_id: i64, valid_from: i64) -> Option<VersionView> {
     let conn = open_rw()?;
-    let (raw, changed_raw): (String, Option<String>) = conn
+    let (raw, changed_raw, last_edit_ms): (String, Option<String>, i64) = conn
         .query_row(
-            "SELECT raw_json, changed_json FROM strategy_versions
+            "SELECT raw_json, changed_json, COALESCE(server_ms, 0) FROM strategy_versions
              WHERE core_uid=?1 AND strategy_id=?2 AND valid_from=?3",
             rusqlite::params![core_uid as i64, strategy_id, valid_from],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .ok()??;
@@ -357,7 +359,11 @@ pub fn version_view(core_uid: u64, strategy_id: i64, valid_from: i64) -> Option<
             }
         }
     }
-    Some(VersionView { fields, changed })
+    Some(VersionView {
+        fields,
+        changed,
+        last_edit_ms,
+    })
 }
 
 /// Converts a field's JSON value to a display string, mirroring `feed::strategies::fmt_field`.

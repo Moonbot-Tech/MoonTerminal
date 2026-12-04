@@ -48,7 +48,7 @@ fn named_page_fixture() -> (NamedPageFixture, String, String) {
 async fn background_named_page_matches_synchronous_open(cx: &mut gpui::TestAppContext) {
     let (_temp, _, name) = named_page_fixture();
     let mut selected = NamedPage::default();
-    let (generation, opened) = selected.request(&name, &cx.executor()).unwrap();
+    let (generation, opened) = selected.request(&name, None, &cx.executor()).unwrap();
     assert!(selected.publish(generation, opened.await));
     let mut expected = FilePage::default();
     expected.open(&name);
@@ -67,11 +67,11 @@ async fn background_named_page_matches_synchronous_open(cx: &mut gpui::TestAppCo
 async fn named_page_rejects_out_of_order_completion(cx: &mut gpui::TestAppContext) {
     let (_temp, a, b) = named_page_fixture();
     let mut selected = NamedPage::default();
-    let (first, opened) = selected.request(&a, &cx.executor()).unwrap();
+    let (first, opened) = selected.request(&a, None, &cx.executor()).unwrap();
     assert!(selected.publish(first, opened.await));
     selected.invalidate();
-    let (older, a_opened) = selected.request(&a, &cx.executor()).unwrap();
-    let (latest, b_opened) = selected.request(&b, &cx.executor()).unwrap();
+    let (older, a_opened) = selected.request(&a, None, &cx.executor()).unwrap();
+    let (latest, b_opened) = selected.request(&b, None, &cx.executor()).unwrap();
     assert_eq!(selected.page.total(), 1);
     assert!(selected.publish(latest, b_opened.await));
     assert!(!selected.publish(older, a_opened.await));
@@ -93,7 +93,7 @@ async fn pending_named_file_clears_display_and_copy_rows(cx: &mut gpui::TestAppC
     let executor = cx.executor();
 
     let (generation, opened) =
-        LogPanel::request_named_page(&mut page, &mut buf, &a, &executor).unwrap();
+        LogPanel::request_named_page(&mut page, &mut buf, &a, None, &executor).unwrap();
     assert!(page.publish(generation, opened.await));
     buf.ingest(page.page.lines().to_vec(), super::VIEW_LIMIT, filters);
     assert_eq!(buf.visible(), 1);
@@ -102,7 +102,7 @@ async fn pending_named_file_clears_display_and_copy_rows(cx: &mut gpui::TestAppC
     assert!(before.contains("first"));
 
     let (generation, opened) =
-        LogPanel::request_named_page(&mut page, &mut buf, &b, &executor).unwrap();
+        LogPanel::request_named_page(&mut page, &mut buf, &b, None, &executor).unwrap();
     assert_eq!(buf.total(), 0);
     assert_eq!(buf.visible(), 0);
     cx.update(|app| LogPanel::copy_view_rows(&buf, 0..1, app));
@@ -140,7 +140,7 @@ fn bench_s_log_open_named() {
     bench::measure(
         "bench_s_log_open_named_ui_thread stimulus=queue_named_50mb_index",
         12,
-        || NamedPage::default().request(name, &executor).unwrap(),
+        || NamedPage::default().request(name, None, &executor).unwrap(),
     );
     bench::measure(
         "bench_s_log_open_named stimulus=50mb_cold_index_warm_file_cache",

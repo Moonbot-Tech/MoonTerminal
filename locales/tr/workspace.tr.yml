@@ -63,3 +63,9 @@ workspace.settings.group_by_server: "Sunucuya göre"
 workspace.settings.group_by_exchange: "Borsaya göre"
 # The server heading for cores that neither their feed nor their key places on an IP address.
 workspace.server_unknown: "Bilinmeyen sunucu"
+# A group heading folds its cores away on a click. Its tooltip says what the click does, how many
+# cores a fold hides, and the two marks a folded heading keeps.
+workspace.fold.collapse_tip: "Daraltmak için tıklayın"
+workspace.fold.expand_tip: "Daraltıldı, içindeki çekirdek: %{n}. Genişletmek için tıklayın"
+workspace.fold.problem_tip: "İçindeki bir çekirdek kullanılamıyor veya sorunlu"
+workspace.fold.selected_tip: "Seçili çekirdek bunun içinde"

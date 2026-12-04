@@ -75,12 +75,32 @@ impl CoreStatusView {
             .iter()
             .map(|server| (server.id, server.name.clone()))
             .collect();
+        let scope: Vec<CoreId> = self.effective_scope(b).ids().to_vec();
+        // The same VPS Ubuntu rows the Problems table lists (`build_problems`).
+        let linux_rows = super::linux::problem_rows(&scope, |id| b.session.store().core(id));
         let mut refs = Vec::new();
-        for core in self.effective_scope(b).ids().iter().copied() {
+        for core in scope.iter().copied() {
             if let Some(data) = b.session.store().core(core) {
                 problems::extend_supported(&mut refs, core, &data.problems);
             }
         }
+        // Counted only on a core that has answered with a list: `mark_problems_seen` marks only
+        // those (marking replaces a core's whole seen set), so a row on any other core could never
+        // be marked and would hold the badge lit. `problem_rows` prefers such a core.
+        refs.extend(
+            linux_rows
+                .iter()
+                .filter(|(core, _)| {
+                    b.session
+                        .store()
+                        .core(*core)
+                        .is_some_and(|data| data.problems.supported)
+                })
+                .map(|(core, problem)| problems::ProblemRef {
+                    core: *core,
+                    problem,
+                }),
+        );
         problems::order_and_cap(&mut refs, &key, ascending, &core_names, zone);
         refs.iter()
             .filter(|row| {

@@ -524,6 +524,30 @@ pub fn moves_entry(key: &str) -> bool {
             .any(|f| f.key == key && f.group == ParamGroup::Entry)
 }
 
+/// Fields outside the Stops and Delta Modifiers sections the fact's stop depends on: the stop's
+/// delay and ladder count from the sell's placement, `SellDelay` past the fill
+/// (`record::StopAnchor::holds`).
+const FACT_STOP_KEYS: &[&str] = &["SellDelay"];
+
+/// Whether writing `key` leaves a variant off the fact's own stop (`record::StopAnchor::holds`):
+/// an entry field (a different fill), a field of the Stops section, a delta modifier (the
+/// stop's distance moves with `StopLossModifier · Σ`), or `SellDelay`. A key the registry does
+/// not hold answers `true` — a field nobody classified is not proven to leave the stop alone.
+/// What decides whether a trade admitted on the fact's stop (`record::fit_on_fact_stop`) may join
+/// a run.
+pub fn moves_fact_stop(key: &str) -> bool {
+    if FACT_STOP_KEYS.contains(&key) || moves_entry(key) {
+        return true;
+    }
+    TICK_PARAMS.iter().find(|f| f.key == key).is_none_or(|f| {
+        f.group == ParamGroup::Entry
+            || matches!(
+                f.section,
+                ParamSection::Stops | ParamSection::DeltaModifiers
+            )
+    })
+}
+
 /// Whether the models read `key` from the strategy without the grid offering it as a knob —
 /// the grid draws such a field as fixed rather than as outside the model.
 pub fn is_model_only(key: &str) -> bool {
@@ -719,7 +743,7 @@ impl StrategyValues<'_> {
 }
 
 /// Parse a strategy number: `1.5`, `1,5`, `1.5%`.
-fn parse_num(s: &str) -> Option<f64> {
+pub(super) fn parse_num(s: &str) -> Option<f64> {
     s.trim()
         .trim_end_matches('%')
         .replace(',', ".")

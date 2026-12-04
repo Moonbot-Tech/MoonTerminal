@@ -20,13 +20,13 @@ use moon_core::db::tuner::threshold_search::SearchHandle;
 use moon_core::db::tuner::ticks::params::range::{FieldSpan, TickRange};
 use moon_core::db::tuner::ticks::params::{ParamGroup, ParamSection};
 use moon_core::db::tuner::ticks::search::{self, SearchResult};
-use moon_core::db::tuner::ticks::{Deal, Verdict, fit_for_search};
+use moon_core::db::tuner::ticks::{Deal, Verdict, fit_for_search, fit_on_fact_stop};
 use moon_core::market::trade_replay::TickStatus;
 
 /// Share of hits under which a group is flagged, per cent, when the search settings do not say.
 /// A warning, not a lock (LinKvo, 2026-09-26): the search learns on the reproduced trades alone
-/// (`fit_for_search`), and the accuracy line under the grid says how much of the history that
-/// is — a group under the share may still be searched, its heading says the answer speaks for
+/// (`fit_for_search`, and `fit_on_fact_stop` where admitted), and the accuracy line under the
+/// grid says how much of the history that is — a group under the share may still be searched, its heading says the answer speaks for
 /// fewer trades (`TicksState::gate_pct`).
 pub(in crate::analytics::tuner) const DEFAULT_GATE_PCT: u32 = 80;
 
@@ -198,10 +198,32 @@ impl DealRow {
     }
 
     /// Whether the tape covers the window and the model reproduced the trade on its own
-    /// settings (`fit_for_search`) — the part of [`Self::fit_with`] the footer's counts of the rows
+    /// settings (`fit_for_search`), or missed only its stop's moment within the admitted bound
+    /// (`fit_on_fact_stop`) — the part of [`Self::fit_with`] the footer's counts of the rows
     /// left out for their tape (a short tail, a hole) start from.
     pub(in crate::analytics::tuner) fn reproduced(&self) -> bool {
-        self.tape == TapeStatus::Covered && self.verdict.as_ref().is_some_and(fit_for_search)
+        self.tape == TapeStatus::Covered
+            && self.verdict.as_ref().is_some_and(|v| {
+                fit_for_search(v) || fit_on_fact_stop(v, &super::model_cfg::current())
+            })
+    }
+
+    /// Whether the row is in the sample on the fact's own stop alone (`fit_on_fact_stop`): its
+    /// stop missed only the moment. Such a row joins a run only when the run leaves that stop
+    /// standing (`params::moves_fact_stop`, [`super::variants`]'s `prepared_deals`).
+    pub(in crate::analytics::tuner) fn on_fact_stop(&self) -> bool {
+        self.on_fact_stop_with(&super::model_cfg::current())
+    }
+
+    /// [`Self::on_fact_stop`] under `model`, for a caller that reads the settings once for many
+    /// rows.
+    pub(in crate::analytics::tuner) fn on_fact_stop_with(
+        &self,
+        model: &moon_core::db::tuner::ticks::ModelSettings,
+    ) -> bool {
+        self.verdict
+            .as_ref()
+            .is_some_and(|v| !fit_for_search(v) && fit_on_fact_stop(v, model))
     }
 
     /// Whether the row is fit but holds no tape — one the memory cap let go under a wider scope.
@@ -235,6 +257,7 @@ impl DealRow {
         self.deal.fact_modifier = answer.deal.fact_modifier;
         self.deal.entry_placed = answer.deal.entry_placed;
         self.deal.step_lag_ms = answer.deal.step_lag_ms;
+        self.deal.ticker_phase = answer.deal.ticker_phase;
         self.deal.round_trip_ms = answer.deal.round_trip_ms;
         self.deal.stop_anchor = answer.deal.stop_anchor;
         self.deal.own_entry = answer.deal.own_entry;

@@ -3,6 +3,7 @@
 //! The public API returns protocol values rather than formatted UI strings. Writes enter the
 //! normal feed queue and validate their preview again there, immediately before submission.
 
+pub mod candles;
 pub mod ids;
 pub mod journal;
 mod read;
@@ -23,7 +24,7 @@ use crate::feed::{ConnStatus, CoreCmd};
 use crate::session::{CoreId, SessionManager};
 use crate::station_api::mcp::Scope;
 
-pub use moonproto::OrderActionTicket;
+pub use moonproto::{OrderActionTicket, StrategyHistoryTicket};
 
 /// Explicit semantic actions. No shell, arbitrary command ID, or raw MoonProto packet is accepted.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -256,6 +257,21 @@ impl SessionManager {
         strategies::read(&client, id, offset)
     }
 
+    /// Fetch the core's own saved edits, including those made while Station was offline.
+    pub fn automation_strategy_history(
+        &self,
+        core: CoreId,
+        sid: u64,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Result<StrategyHistoryTicket> {
+        Ok(self.automation_client(core)?.strategies().request_history(
+            sid,
+            moonproto::MoonTime::from_unix_millis(from_ms),
+            moonproto::MoonTime::from_unix_millis(to_ms),
+        )?)
+    }
+
     /// The core's verdict on one strategy revision this client sent.
     ///
     /// Matched to the exact submitted revision, never to the strategy ID alone, so a later edit
@@ -326,6 +342,25 @@ impl SessionManager {
             .context("queue log subscription")
     }
 
+    /// The core's Compact mode as an AI reader should be told it: the stored Ping value, else the
+    /// client's own snapshot — the light station drops health events before the store.
+    ///
+    /// Returns:
+    ///     `Some(true)` for a core in extreme RAM savings mode, `None` when it reported no mode
+    ///     (before its first Ping, or a build older than 7.73 N6).
+    pub fn automation_compact(&self, core: CoreId) -> Option<bool> {
+        self.store()
+            .core(core)
+            .and_then(|data| data.sys.extreme_memory_mode)
+            .or_else(|| {
+                self.market_source()
+                    .core_client(core)?
+                    .snapshot()?
+                    .kernel_health()
+                    .extreme_memory_mode
+            })
+    }
+
     /// Never preview or admit a mutation against retained data from a disconnected core.
     fn automation_client(&self, core: CoreId) -> Result<Arc<moonproto::MoonClient>> {
         ensure!(
@@ -337,6 +372,27 @@ impl SessionManager {
         self.market_source()
             .core_client(core)
             .context("core client unavailable")
+    }
+}
+
+/// Why a market name found nothing on a core, worded for an AI reader.
+///
+/// A Compact core (extreme RAM savings) loads only the markets its checked strategies'
+/// whitelists name, so a market that exists on the exchange is still absent from it; saying "use
+/// its exact core name" there sends the reader after a spelling mistake that is not there.
+///
+/// Args:
+///     compact: Whether the core reported Compact mode.
+///     otherwise: The reason for any other core.
+pub(crate) fn missing_market(compact: bool, otherwise: &str) -> String {
+    if compact {
+        "market not loaded on this core, or misspelled: it runs Compact (extreme RAM savings) and \
+         loads only the markets its checked strategies' whitelists name. A coin added to a checked \
+         whitelist is loaded once the strategy is saved on MoonBot 7.73 N8 and later, and only at \
+         the core's next restart on older builds; otherwise use a core that is not Compact"
+            .to_string()
+    } else {
+        otherwise.to_string()
     }
 }
 
@@ -381,10 +437,10 @@ pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result
                 .emu_mode;
             let exchange = info.exchange_code.context("exchange unavailable")?;
             let inverse = exchange == moonproto::ExchangeCode::QBinance;
-            let handle = snapshot
-                .markets()
-                .get(market)
-                .context("market not found; use its exact core name")?;
+            let compact = snapshot.kernel_health().extreme_memory_mode == Some(true);
+            let handle = snapshot.markets().get(market).with_context(|| {
+                missing_market(compact, "market not found; use its exact core name")
+            })?;
             ensure!(
                 snapshot.markets().indexes_synchronized(),
                 "market catalog is not synchronized"
@@ -517,10 +573,11 @@ pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result
         }
         Action::PositionClose { market, .. } | Action::Leverage { market, .. } => {
             let snapshot = client.snapshot().context("snapshot unavailable")?;
+            let compact = snapshot.kernel_health().extreme_memory_mode == Some(true);
             let handle = snapshot
                 .markets()
                 .get(market)
-                .context("market does not exist")?;
+                .with_context(|| missing_market(compact, "market does not exist"))?;
             let position = handle.balance_position();
             let closing_emulator = if matches!(action, Action::PositionClose { .. }) {
                 Some(snapshot.settings().client_settings.as_ref()
@@ -556,8 +613,8 @@ pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result
             let snapshot = client.snapshot().context("snapshot unavailable")?;
             Ok(
                 json!({"action":action,"before":{"strategies_running":snapshot.strats().strategies_running(),
-                "runtime_started":snapshot.settings().runtime_state.map(|state| state.is_started),
-                "autodetect":snapshot.settings().runtime_state.map(|state| state.auto_detect_active),"hedge_mode":snapshot.account().hedge_mode()},
+                "runtime_started":snapshot.settings().runtime_state.as_ref().map(|state| state.is_started),
+                "autodetect":snapshot.settings().runtime_state.as_ref().map(|state| state.auto_detect_active),"hedge_mode":snapshot.account().hedge_mode()},
                 "effect":match action {
                     Action::RuntimeRestart => "Start/restart the market runtime, leave passive mode and start checked strategies. This can start trading.",
                     Action::Trading { .. } => "Change the global strategy engine state; this is not position liquidation.",
@@ -617,6 +674,11 @@ pub(crate) fn execute(
             use_market_stop,
             planned_sell_price,
         } => {
+            // MoonProto would accept the ticket and never send the order; refuse it here so the
+            // caller is not told "submitted".
+            if let Some(why) = crate::feed::trade::untradable_reason(client, market) {
+                anyhow::bail!("order not sent: {why}");
+            }
             let side = if *short {
                 OrderSide::Short
             } else {
@@ -683,4 +745,4 @@ pub(crate) fn execute(
     Ok(json!({"status":"submitted","execution_confirmed":false}).into())
 }
 
-pub(crate) use strategies::apply as apply_strategy;
+pub(crate) use strategies::{apply as apply_strategy, require_deletable};

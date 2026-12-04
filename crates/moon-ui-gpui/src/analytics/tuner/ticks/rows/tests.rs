@@ -301,6 +301,7 @@ fn deal(uid: i64, buy_ms: i64, buy: f64, sell: f64, short: bool) -> Deal {
         hook_stated_take_pct: None,
         strike_detect: None,
         step_lag_ms: 0.0,
+        ticker_phase: None,
         round_trip_ms: None,
         leverage: None,
         stop_anchor: None,
@@ -341,6 +342,7 @@ fn verdict(entry: Option<bool>, exit: Option<bool>) -> Verdict {
         fill_clock_ms: None,
         rules: moon_core::db::tuner::ticks::verify::RuleFlags::default(),
         stop: moon_core::db::tuner::ticks::verify::StopFacts::default(),
+        ticker_phase: None,
     }
 }
 

@@ -202,15 +202,62 @@ pub(super) fn total_ticks(cache: &VecDeque<(OutcomeKey, Remembered)>) -> usize {
         .sum()
 }
 
-/// Read the window's bars from the shared kline cache, when it covers the window.
+/// The venue's bars with the cache's bars added where the venue sent none.
+///
+/// Both are the venue's own one-minute bars — the cache's were fetched from it earlier — so they
+/// never disagree in kind; where both hold a minute the venue's fresh one wins. A window
+/// straddling the venue's kline retention gets only its newer part from the venue, and the cache
+/// may hold the older part: dropped, the chart started mid-window.
+///
+/// Args:
+///     venue: Bars the venue sent, ascending.
+///     cached: Bars the cache held for the window, ascending.
+///
+/// Returns:
+///     The union, ascending by open time.
+pub(super) fn fill_from_cache(
+    venue: Vec<ChartCandle>,
+    cached: Vec<ChartCandle>,
+) -> Vec<ChartCandle> {
+    if cached.is_empty() {
+        return venue;
+    }
+    let mut by_open: std::collections::BTreeMap<i64, ChartCandle> = cached
+        .into_iter()
+        .map(|bar| (bar.t_open_ms as i64, bar))
+        .collect();
+    for bar in venue {
+        by_open.insert(bar.t_open_ms as i64, bar);
+    }
+    by_open.into_values().collect()
+}
+
+/// Whether bars read from the cache cover the whole window, gaps of a quiet market allowed.
+///
+/// Args:
+///     rows: Bars read for the window.
+///     request: The request being served.
+///
+/// Returns:
+///     `true` when the window needs no network page.
+pub(super) fn cached_rows_cover(rows: &[ChartCandle], request: &TradeReplayRequest) -> bool {
+    super::cache_covers(rows, request.window, BAR_MS, MAX_GAP_BARS)
+}
+
+/// Read whatever one-minute bars the shared kline cache holds inside the window, covering it or
+/// not.
+///
+/// The bars short of the window are still worth keeping: when the venue no longer serves the
+/// window at all (its kline retention has passed it), they are the only bars there will be —
+/// see `answer_without_bars`.
 ///
 /// Args:
 ///     cache: The open cache, if the terminal supplied one.
 ///     request: The request being served.
 ///
 /// Returns:
-///     Bars covering the whole window, or `None` to fall through to the network.
-pub(super) fn read_cached_bars(
+///     The bars, possibly empty, or `None` when there is no cache or it timed out twice.
+pub(super) fn read_cached_rows(
     cache: Option<&KlineCache>,
     request: &TradeReplayRequest,
 ) -> Option<Vec<ChartCandle>> {
@@ -237,10 +284,7 @@ pub(super) fn read_cached_bars(
             )?
         }
     };
-    match super::cache_covers(&rows, request.window, BAR_MS, MAX_GAP_BARS) {
-        true => Some(rows),
-        false => None,
-    }
+    Some(rows)
 }
 
 /// Merge freshly fetched bars into the shared kline cache.

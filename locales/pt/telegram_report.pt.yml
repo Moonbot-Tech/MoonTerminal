@@ -93,6 +93,7 @@ telegram.report_prev: "Anterior"
 telegram.report_next: "Próxima"
 
 telegram.report_unvalued: "Indisponível"
+telegram.report_volume_partial: "%{amount} (sem contar: %{n})"
 telegram.report_quote_unknown: "moeda desconhecida"
 
 telegram.report_empty: "Não há operações fechadas neste período"

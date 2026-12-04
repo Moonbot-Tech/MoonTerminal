@@ -9,6 +9,9 @@ impl ChartPanel {
             let b = self.backend.read(cx);
             self.chart.sync_orders_if_visible(&b.session, false);
         }
+        // A core that became Ready or reconnected since the chart opened: ask its kept lines now,
+        // not on the next pan.
+        self.request_core_order_lines_if_moved(cx);
         self.sweep_cancel_hold(cx);
         // A figure EDITED anywhere — this window's settings panel, another window's, a hotkey —
         // bumps the store's revision but no order does, and the userdata rebuild below is gated on
@@ -239,7 +242,7 @@ impl ChartPanel {
         cx.observe(&backend, |this, backend, cx| {
             crate::diag::bump(&crate::diag::CHART_OBS_FIRE);
             let now = Instant::now();
-            let (sig, settings_sig, panic_rev, fav_rev) = {
+            let (sig, settings_sig, panic_rev, fav_rev, ban_rev) = {
                 let b = backend.read(cx);
                 let sig = if this.scene_visible {
                     this.chart.notify_signature(&b.session)
@@ -257,17 +260,22 @@ impl ChartPanel {
                     ),
                     b.panic_rev,
                     b.fav_rev,
+                    this.ban_lists_rev(b),
                 )
             };
             this.apply_settings_signature(settings_sig, cx);
-            // Both market-button overrides in ONE condition: they settle on the same coordination
-            // tick, and two conditions would notify twice and count two repaints in
-            // `CHART_OBS_NOTIFY` for the one that actually happens. Both controls are GPUI overlay
+            // Every market-button state in ONE condition: the overrides settle on the same
+            // coordination tick, and separate conditions would notify twice and count two repaints
+            // in `CHART_OBS_NOTIFY` for the one that actually happens. The controls are GPUI overlay
             // elements rather than chart-engine geometry, so a plain notify is the whole repaint --
             // deliberately not setting `view_dirty`.
-            if this.last_panic_rev != panic_rev || this.last_fav_rev != fav_rev {
+            if this.last_panic_rev != panic_rev
+                || this.last_fav_rev != fav_rev
+                || this.last_ban_rev != ban_rev
+            {
                 this.last_panic_rev = panic_rev;
                 this.last_fav_rev = fav_rev;
+                this.last_ban_rev = ban_rev;
                 crate::diag::bump(&crate::diag::CHART_OBS_NOTIFY);
                 cx.notify();
             }
@@ -372,6 +380,7 @@ impl ChartPanel {
             auto_figures: auto_figures::AutoFiguresState::default(),
             report_trades: report_trades::ReportTradesState::default(),
             trace_lines: trace_lines::TraceLinesState::default(),
+            core_lines: core_lines::CoreLinesState::default(),
             trade_hover: trade_history_hover::TradeHoverState::default(),
             ruler: None,
             fig_draft: None,
@@ -379,6 +388,8 @@ impl ChartPanel {
             last_fig_store_rev: 0,
             last_panic_rev: 0,
             last_fav_rev: 0,
+            last_ban_rev: 0,
+            lock_shown: false,
             fig_hover: None,
             fig_drag: None,
             suppress_rmb_up: false,
@@ -465,7 +476,7 @@ impl ChartPanel {
         .detach();
         cx.observe(&backend, |this, backend, cx| {
             let now = Instant::now();
-            let (sig, settings_sig, panic_rev, fav_rev) = {
+            let (sig, settings_sig, panic_rev, fav_rev, ban_rev) = {
                 let b = backend.read(cx);
                 let sig = if this.scene_visible {
                     this.chart.notify_signature(&b.session)
@@ -483,15 +494,20 @@ impl ChartPanel {
                     ),
                     b.panic_rev,
                     b.fav_rev,
+                    this.ban_lists_rev(b),
                 )
             };
             this.apply_settings_signature(settings_sig, cx);
-            // One condition for both overrides; see the twin observer in `new_main`. Numbered
-            // AddToChart and Custom panels are today's worst case at 1 Hz -- this is deliberately
-            // ahead of that throttle.
-            if this.last_panic_rev != panic_rev || this.last_fav_rev != fav_rev {
+            // One condition for every market-button state; see the twin observer in `new_main`.
+            // Numbered AddToChart and Custom panels are today's worst case at 1 Hz -- this is
+            // deliberately ahead of that throttle.
+            if this.last_panic_rev != panic_rev
+                || this.last_fav_rev != fav_rev
+                || this.last_ban_rev != ban_rev
+            {
                 this.last_panic_rev = panic_rev;
                 this.last_fav_rev = fav_rev;
+                this.last_ban_rev = ban_rev;
                 crate::diag::bump(&crate::diag::CHART_OBS_NOTIFY);
                 cx.notify();
             }
@@ -591,6 +607,7 @@ impl ChartPanel {
             auto_figures: auto_figures::AutoFiguresState::default(),
             report_trades: report_trades::ReportTradesState::default(),
             trace_lines: trace_lines::TraceLinesState::default(),
+            core_lines: core_lines::CoreLinesState::default(),
             trade_hover: trade_history_hover::TradeHoverState::default(),
             ruler: None,
             fig_draft: None,
@@ -598,6 +615,8 @@ impl ChartPanel {
             last_fig_store_rev: 0,
             last_panic_rev: 0,
             last_fav_rev: 0,
+            last_ban_rev: 0,
+            lock_shown: false,
             fig_hover: None,
             fig_drag: None,
             suppress_rmb_up: false,

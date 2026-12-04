@@ -74,6 +74,8 @@ fn row(id: u64, name: &str, path: &str, checked: bool) -> StrategyRow {
         kind: "Long".to_string(),
         kind_ordinal: 1,
         folder_path: path.to_string(),
+        last_edit_ms: 0,
+        active: Some(checked),
         checked,
         is_short: false,
         fields: vec![
@@ -273,8 +275,14 @@ fn an_all_affix_name_is_left_alone() {
     assert_eq!(unique_name(&taken, "(copy)"), "(2) (copy)");
 }
 
+/// A `[Strategy]` text written by a terminal before #884 still pastes, escapes and path included.
+///
+/// Plausible edit this catches: the reader is retired together with the old writer, and a folder
+/// a user shared that way last month stops pasting.
 #[test]
-fn clip_text_roundtrip() {
+fn a_former_strategy_block_text_still_pastes() {
+    let text = "[Strategy]\nKind=MoonShot\nKindOrdinal=7\nPath=fld/sub\nName=S (2)\n\
+                StrategyName=S (2)\nFormula=a\\nb\\\\c\n\n";
     let clip = vec![ClipItem {
         kind_ordinal: 7,
         kind: "MoonShot".to_string(),
@@ -284,13 +292,16 @@ fn clip_text_roundtrip() {
             (STRATEGY_NAME_FIELD.to_string(), "S (2)".to_string()),
             ("Formula".to_string(), "a\nb\\c".to_string()),
         ],
-        // `None` on purpose: the text format is for sharing between terminals, where a
-        // strategy id names a different strategy — see the field's docstring.
+        // Text comes from another terminal, where a strategy id names a different strategy.
         src: None,
     }];
-    let text = clip_to_text(&clip);
-    assert_eq!(clip_from_text(&text), Some(clip));
+    assert_eq!(clip_from_text(text), Some(clip));
     assert_eq!(clip_from_text("случайный текст"), None);
+}
+
+/// Build the clipboard a copy makes, with no schema at hand.
+fn clipboard(items: &[ClipItem]) -> Clipboard {
+    make_clipboard(items.iter().map(|item| (item.clone(), None)).collect())
 }
 
 /// Hiding ChartWall must not rewrite a saved strategy's text payload or ordinal, but every paste
@@ -309,12 +320,12 @@ fn chart_wall_text_roundtrips_unchanged_but_cannot_be_pasted() {
         ],
         src: None,
     }];
-    let text = clip_to_text(&clip);
-    assert_eq!(clip_from_text(&text), Some(clip.clone()));
+    let own = clipboard(&clip);
+    let text = own.text.clone();
 
     assert_eq!(resolve_clipboard(None, Some(&text), &[]), None);
-    assert_eq!(resolve_clipboard(Some(&clip), Some(&text), &[]), None);
-    assert_eq!(resolve_clipboard(Some(&clip), None, &[]), None);
+    assert_eq!(resolve_clipboard(Some(&own), Some(&text), &[]), None);
+    assert_eq!(resolve_clipboard(Some(&own), None, &[]), None);
     assert!(paste_plan(&clip, &[], &HashSet::new()).is_empty());
 
     let spoofed = ClipItem {
@@ -328,8 +339,9 @@ fn chart_wall_text_roundtrips_unchanged_but_cannot_be_pasted() {
         ..spoofed.clone()
     };
     for item in [spoofed, named_only] {
-        let text = clip_to_text(std::slice::from_ref(&item));
-        assert_eq!(resolve_clipboard(None, Some(&text), &[]), None);
+        let own = clipboard(std::slice::from_ref(&item));
+        assert_eq!(resolve_clipboard(None, Some(&own.text), &[]), None);
+        assert_eq!(resolve_clipboard(Some(&own), Some(&own.text), &[]), None);
         assert!(paste_plan(&[item], &[], &HashSet::new()).is_empty());
     }
 
@@ -339,6 +351,8 @@ fn chart_wall_text_roundtrips_unchanged_but_cannot_be_pasted() {
         kind: "Unknown".to_string(),
         kind_ordinal: 19,
         folder_path: String::new(),
+        last_edit_ms: 0,
+        active: Some(false),
         checked: false,
         is_short: false,
         fields: Vec::new(),
@@ -356,13 +370,19 @@ fn chart_wall_text_roundtrips_unchanged_but_cannot_be_pasted() {
 
 /// The text clipboard must NOT carry a source id across terminals.
 ///
-/// Plausible edit this catches: `src` is added to `clip_to_text` for symmetry, and a strategy
-/// shared by message then anchors itself to whatever unrelated strategy holds that id here.
+/// Plausible edit this catches: `src` is written into the clipboard text for symmetry, and a
+/// strategy shared by message then anchors itself to whatever unrelated strategy holds that id
+/// here.
 #[test]
 fn the_text_clipboard_drops_the_source_anchor() {
     let clip = copy_rows(&[(7, &row(42, "S", "fld", false))]);
     assert_eq!(clip[0].src, Some((7, 42)), "an in-app copy remembers it");
-    let parsed = clip_from_text(&clip_to_text(&clip)).expect("round trip");
+    // A live row names its kind in `SignalType`; this fixture's schema has no such field.
+    let mut item = clip[0].clone();
+    item.fields
+        .push(("SignalType".to_string(), "Long".to_string()));
+    let own = make_clipboard(vec![(item, Some(&kind()))]);
+    let parsed = resolve_clipboard(None, Some(&own.text), &[kind()]).expect("round trip");
     assert_eq!(parsed[0].src, None, "text sharing must not carry it");
 }
 

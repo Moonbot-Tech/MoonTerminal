@@ -220,6 +220,9 @@ pub(super) struct RowChrome {
     /// all have to start where the logo-bearing rows' text starts, or the Name column no longer
     /// lines up with its own header.
     pub(super) logo_gutter: bool,
+    /// Whether to draw the Compact badge after the name: a Compact core's own row, with the
+    /// preference on.
+    pub(super) compact_badge: bool,
     /// Whether this row is flat data, a nested group member, or the group's closing subtotal.
     pub(super) role: RowRole,
     /// Instant this row's core closed its newest trade, while the highlight is still live.
@@ -354,7 +357,16 @@ pub(super) fn table_row(
                             text.pl(design::ui_px(cx, EXCHANGE_LOGO_SIZE + NAME_LOGO_GAP))
                         })
                         .child(name),
-                ),
+                )
+                // After the truncating name, `flex_none`, so the name gives way first and the
+                // window's minimum width does not grow.
+                // A constant id is unique: it is scoped under the row's own `chrome.id`.
+                .when(chrome.compact_badge, |element| {
+                    element.child(crate::controls::compact_badge::compact_badge(
+                        "profit-monitor-compact",
+                        cx,
+                    ))
+                }),
         )
         .child(numeric_cell(profit, chrome.profit_width, cx).text_color(moon(profit_color)))
         .when(show_trades, |element| {

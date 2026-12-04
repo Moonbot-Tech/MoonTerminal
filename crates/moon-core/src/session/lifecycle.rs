@@ -328,7 +328,8 @@ impl SessionManager {
             )
         }));
         // The optional local kline cache preserves candle history across restarts. The station
-        // draws no candles and keeps no such file.
+        // draws no candles, so its market source keeps none; its MCP service opens the file on its
+        // own, for `market_candles` alone (`automation::candles`).
         if !crate::feed::station::enabled() {
             market_source.init_kline_cache(crate::config::paths::klines_db_path());
         }
@@ -349,13 +350,18 @@ impl SessionManager {
             mode: MarketDataMode::default(),
             core_venue: HashMap::new(),
             core_base: HashMap::new(),
+            core_market: HashMap::new(),
+            core_spot_currencies: HashMap::new(),
+            market_switches: Vec::new(),
             core_provider: HashMap::new(),
             providers: HashMap::new(),
+            ready_lapses: Default::default(),
             wanted: HashMap::new(),
             pending_drop: HashMap::new(),
             wanted_orderbook: HashMap::new(),
             pending_ob_drop: HashMap::new(),
             last_cmd: HashMap::new(),
+            compact_split: Default::default(),
             core_updates: crate::session::core_update::CoreUpdateQueue::default(),
             identity_respawns: Default::default(),
         };
@@ -467,6 +473,8 @@ impl SessionManager {
         self.trade_sounds.retain(|(core, _, _)| *core != id);
         self.core_venue.remove(&id);
         self.core_base.remove(&id);
+        self.core_market.remove(&id);
+        self.core_spot_currencies.remove(&id);
         self.core_provider.remove(&id);
         self.providers.retain(|_, prov| *prov != id);
         self.last_cmd.remove(&id);
@@ -729,6 +737,8 @@ impl SessionManager {
                         // A live update attempt restarts the core on purpose and its `Verifying`
                         // phase respawns the client itself; a second respawn would only double
                         // the teardown and the provider handoff.
+                        Self::note_market_switch(&mut self.market_switches, sess.id, cause);
+                        stats.ui_state = true;
                         log::info!(
                             "core {} identity stale ({cause:?}) during an update, left to it",
                             crate::feed::core_label(sess.id)
@@ -743,6 +753,8 @@ impl SessionManager {
                             crate::feed::core_label(sess.id)
                         );
                         self.identity_respawns.request(sess.id);
+                        Self::note_market_switch(&mut self.market_switches, sess.id, cause);
+                        stats.ui_state = true;
                     }
                     FeedMsg::CoreBase { base } => {
                         if let Some(venue) = self.core_venue.get(&sess.id) {
@@ -756,8 +768,22 @@ impl SessionManager {
                         self.core_base.insert(sess.id, base);
                         stats.ui_state = true;
                     }
-                    FeedMsg::ChartArchiveAnswered { market, epoch } => {
-                        self.market_source.archive_answered(sess.id, &market, epoch);
+                    FeedMsg::CoreMarket(market) => {
+                        self.core_market.insert(sess.id, market);
+                        stats.ui_state = true;
+                    }
+                    FeedMsg::SpotCurrencies(offered) => {
+                        self.core_spot_currencies.insert(sess.id, offered);
+                        stats.ui_state = true;
+                    }
+                    FeedMsg::ChartArchiveAnswered {
+                        market,
+                        epoch,
+                        ticket,
+                        answer,
+                    } => {
+                        self.market_source
+                            .archive_answered(sess.id, &market, epoch, ticket, &answer);
                     }
                     FeedMsg::MarketCatalogChanged => stats.market_catalog = true,
                     FeedMsg::MarketDataChanged(markets) => {
@@ -871,9 +897,13 @@ impl SessionManager {
                     }
                     telemetry @ FeedMsg::SysStatus(_) => {
                         // The warning sampler reads every sample and publishes its own UI edge.
-                        // A health ping is not a change to orders, charts, or account controls.
+                        // A health ping is not a change to orders, charts, or account controls —
+                        // except the core's Compact mode, which the core lists badge and which
+                        // changes only with a restart of the core, so it wakes the UI on its edge.
                         if let Some(core) = self.store.core_mut(sess.id) {
+                            let before = core.sys.extreme_memory_mode;
                             core.apply(telemetry);
+                            stats.ui_state |= core.sys.extreme_memory_mode != before;
                         }
                     }
                     other => {
@@ -1359,6 +1389,51 @@ impl SessionManager {
                 for r in core.take_engine_actions() {
                     out.push((sess.name.clone(), r));
                 }
+            }
+        }
+        out
+    }
+
+    /// Remember a core whose market changed, for [`Self::take_market_switches`].
+    ///
+    /// Only `MarketChanged` counts: a restart keeps the core's markets, so its charts stay valid.
+    /// Recorded whether or not the respawn is deferred to a running update, since the old markets
+    /// are gone either way.
+    ///
+    /// An associated function over the one field, because the drain calls it while it iterates
+    /// `self.sessions`.
+    fn note_market_switch(
+        switches: &mut Vec<CoreId>,
+        core: CoreId,
+        cause: crate::feed::IdentityStaleCause,
+    ) {
+        if cause == crate::feed::IdentityStaleCause::MarketChanged && !switches.contains(&core) {
+            switches.push(core);
+        }
+    }
+
+    /// Drain the cores that changed market (exchange, spot currency or Hyperliquid DEX) since the
+    /// last call.
+    ///
+    /// Single consumer, the UI: every chart of such a core shows a market the core no longer has,
+    /// and MoonBot asks clients to drop that selection.
+    pub fn take_market_switches(&mut self) -> Vec<CoreId> {
+        std::mem::take(&mut self.market_switches)
+    }
+
+    /// Drain the offers to restart a Compact core as `(core, core name, coins)` triples.
+    ///
+    /// Same single consumer as [`Self::take_engine_action_toasts`]. The core id travels with the
+    /// name because the toast's button restarts that exact core, and display names can repeat.
+    pub fn take_restart_offers(&mut self) -> Vec<(CoreId, String, Vec<String>)> {
+        let mut out = Vec::new();
+        for sess in &self.sessions {
+            if let Some(coins) = self
+                .store
+                .core_mut(sess.id)
+                .and_then(|core| core.take_restart_offer())
+            {
+                out.push((sess.id, sess.name.clone(), coins));
             }
         }
         out

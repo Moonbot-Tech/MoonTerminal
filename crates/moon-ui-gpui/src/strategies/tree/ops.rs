@@ -17,12 +17,37 @@ use moon_core::session::CoreId;
 
 mod moonbot_text;
 
+/// What a copy in this window put on the clipboard: the strategies, and the exact text written
+/// to the system clipboard for them.
+///
+/// The text is kept rather than re-derived because writing it needs the source core's schema,
+/// which a later paste on another core does not have.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clipboard {
+    pub items: Vec<ClipItem>,
+    pub text: String,
+}
+
+/// Build the clipboard for copied strategies, writing them as MoonBot's own export.
+///
+/// Args:
+///     entries: Each copied strategy with the schema kind of the core it came from, if known.
+pub fn make_clipboard(entries: Vec<(ClipItem, Option<&SchemaKind>)>) -> Clipboard {
+    let refs: Vec<(&ClipItem, Option<&SchemaKind>)> =
+        entries.iter().map(|(item, kind)| (item, *kind)).collect();
+    let text = moonbot_text::write(&refs);
+    Clipboard {
+        items: entries.into_iter().map(|(item, _)| item).collect(),
+        text,
+    }
+}
+
 /// Retain local copy/cut identity only while its serialized text remains on the system clipboard.
 /// A temporarily unavailable clipboard keeps the local operation usable.
-pub fn clipboard_matches_internal(internal: Option<&[ClipItem]>, text: Option<&str>) -> bool {
-    internal.is_some_and(|items| {
-        !items.is_empty()
-            && text.is_none_or(|text| text.replace("\r\n", "\n") == clip_to_text(items))
+pub fn clipboard_matches_internal(internal: Option<&Clipboard>, text: Option<&str>) -> bool {
+    internal.is_some_and(|clip| {
+        !clip.items.is_empty()
+            && text.is_none_or(|text| text.replace("\r\n", "\n") == clip.text.replace("\r\n", "\n"))
     })
 }
 
@@ -44,16 +69,16 @@ fn clip_item_is_hidden(item: &ClipItem) -> bool {
 /// MoonBot exports need the destination schema to resolve their textual SignalType. Internal-only
 /// kinds never resolve into a create request, including from an existing in-app copy.
 pub fn resolve_clipboard(
-    internal: Option<&[ClipItem]>,
+    internal: Option<&Clipboard>,
     text: Option<&str>,
     kinds: &[SchemaKind],
 ) -> Option<Vec<ClipItem>> {
     let items = match text {
         None => internal
-            .filter(|items| !items.is_empty())
-            .map(<[_]>::to_vec),
+            .filter(|clip| !clip.items.is_empty())
+            .map(|clip| clip.items.clone()),
         Some(text) if clipboard_matches_internal(internal, Some(text)) => {
-            internal.map(<[_]>::to_vec)
+            internal.map(|clip| clip.items.clone())
         }
         Some(text) => clip_from_text(text).or_else(|| moonbot_text::parse(text, kinds)),
     };
@@ -196,7 +221,7 @@ pub struct DeleteBlock {
 
 /// Returns why a delete is blocked, or `None` when every affected strategy is disabled.
 pub fn delete_block(rows: &[&StrategyRow]) -> Option<DeleteBlock> {
-    let enabled = rows.iter().filter(|r| r.checked).count();
+    let enabled = rows.iter().filter(|r| r.blocks_deletion()).count();
     (enabled > 0).then_some(DeleteBlock {
         enabled,
         total: rows.len(),
@@ -272,7 +297,7 @@ pub fn new_strategy(kind: &SchemaKind, name: &str, folder_path: &str) -> NewStra
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipItem {
     pub kind_ordinal: u8,
-    /// Kind name serialized as clipboard metadata for text round-tripping.
+    /// Kind name the source row displays; the former `[Strategy]` text carried it as `Kind`.
     pub kind: String,
     pub name: String,
     /// Path below the copy base; empty means the clipboard root.
@@ -285,7 +310,7 @@ pub struct ClipItem {
     /// applying the paste to any other core. `None` for a folder copy — a folder's rows have no
     /// single anchor, and anchoring each one individually would interleave the copies through the
     /// original.
-    /// [`clip_to_text`] deliberately does not carry it: a strategy shared as text arrives on a
+    /// The clipboard text deliberately does not carry it: a strategy shared as text arrives on a
     /// different machine where that id belongs to something else entirely.
     pub src: Option<(CoreId, u64)>,
 }
@@ -453,22 +478,9 @@ pub fn paste_plan(
     out
 }
 
-// --- Text clipboard for editors and user-to-user sharing ------------------
+// --- The terminal's former text clipboard, still accepted on paste ----------
 
-/// Escapes a line-format field value by mapping `\` to `\\` and newlines to `\n`.
-fn escape_value(v: &str) -> String {
-    let mut out = String::with_capacity(v.len());
-    for ch in v.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => {}
-            other => out.push(other),
-        }
-    }
-    out
-}
-
+/// Reverses the escaping of the former `[Strategy]` format: `\\` is a backslash, `\n` a newline.
 fn unescape_value(v: &str) -> String {
     let mut out = String::with_capacity(v.len());
     let mut it = v.chars();
@@ -490,33 +502,10 @@ fn unescape_value(v: &str) -> String {
     out
 }
 
-/// Serializes the clipboard as text alongside the internal representation.
-///
-/// Each strategy becomes a `[Strategy]` block with one `Key=Value` per line. The format is
-/// self-contained for [`clip_from_text`] in any core or terminal instance, allowing an entire
-/// strategy folder to pass through a text editor or message.
-pub fn clip_to_text(clip: &[ClipItem]) -> String {
-    let mut out = String::new();
-    for item in clip {
-        out.push_str("[Strategy]\n");
-        out.push_str(&format!("Kind={}\n", escape_value(&item.kind)));
-        out.push_str(&format!("KindOrdinal={}\n", item.kind_ordinal));
-        if !item.rel_path.is_empty() {
-            out.push_str(&format!(
-                "Path={}\n",
-                escape_value(&join_path(&item.rel_path))
-            ));
-        }
-        out.push_str(&format!("Name={}\n", escape_value(&item.name)));
-        for (n, v) in &item.fields {
-            out.push_str(&format!("{n}={}\n", escape_value(v)));
-        }
-        out.push('\n');
-    }
-    out
-}
-
-/// Parses [`clip_to_text`] output, returning `None` for another format or malformed blocks.
+/// Parses the `[Strategy]` blocks terminals copied until #884 — one block per strategy with
+/// `Kind`, `KindOrdinal`, `Path`, `Name`, then the fields — so a copy already shared that way
+/// still pastes. Copy now writes MoonBot's own format instead. `None` for another format or
+/// malformed blocks.
 pub fn clip_from_text(text: &str) -> Option<Vec<ClipItem>> {
     let mut out: Vec<ClipItem> = Vec::new();
     let mut cur: Option<ClipItem> = None;
@@ -1211,7 +1200,7 @@ pub fn cut_retire_plan(
         let Some(row) = by_id.get(&want.id) else {
             continue;
         };
-        if row.checked {
+        if row.blocks_deletion() {
             kept_enabled += 1;
             continue;
         }
@@ -1278,12 +1267,13 @@ pub fn names_echoed(rows: &[StrategyRow], names: &[String]) -> bool {
 ///         contributes every one of its rows with its full path.
 ///
 /// Returns:
-///     One clipboard item per copied strategy. EMPTY when every selected folder is empty - the
+///     One clipboard item per copied strategy, with the core it was copied from — the text
+///     written for it needs that core's schema. EMPTY when every selected folder is empty - the
 ///     caller must not treat that as "nothing happened" and leave a previous clipboard armed.
 pub fn copy_folders(
     rows_by_core: &[(CoreId, &[StrategyRow])],
     folders: &[(CoreId, Vec<String>)],
-) -> Vec<ClipItem> {
+) -> Vec<(CoreId, ClipItem)> {
     let mut out = Vec::new();
     for (core, path) in folders {
         // A root selection subsumes every other folder of that core, and any folder nested in
@@ -1301,9 +1291,9 @@ pub fn copy_folders(
             // The core root: every row, keeping its full path so the whole tree is recreated.
             true => {
                 let all: Vec<&StrategyRow> = rows.iter().collect();
-                out.extend(clip_with_base(&all, &[]));
+                out.extend(clip_with_base(&all, &[]).into_iter().map(|i| (*core, i)));
             }
-            false => out.extend(copy_folder(rows, path)),
+            false => out.extend(copy_folder(rows, path).into_iter().map(|i| (*core, i))),
         }
     }
     out

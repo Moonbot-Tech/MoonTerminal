@@ -169,7 +169,7 @@ pub(crate) fn suggest_volatile(
     // ranking would multiply every market of every provider by its core count — thousands of cloned
     // market names on a many-core config — to produce the same handful of rows.
     let mut heads: Vec<Mover> = Vec::new();
-    for (slot, (provider, _members)) in consumers.iter().enumerate() {
+    for (slot, (provider, members)) in consumers.iter().enumerate() {
         // The rate depends on the QUOTE, and one exchange lists only a handful of them, while this
         // loop walks every market it has. Resolving per market would take the market-source lock
         // and a snapshot hundreds of times to answer the same few questions.
@@ -199,12 +199,36 @@ pub(crate) fn suggest_volatile(
                 }
             })
             .collect();
+        // A market no consumer can open is not a candidate: a Compact core holds only the markets
+        // it loaded. Dropped before the head is cut, so the head is filled from markets that can
+        // be offered rather than coming back short. Each consumer's own catalog is read once per
+        // provider, not once per market.
+        let catalogs: Vec<_> = members
+            .iter()
+            .map(|&core| ms.compact_catalog(core))
+            .collect();
+        ranked.retain(|mover| {
+            catalogs
+                .iter()
+                .any(|own| own.as_ref().is_none_or(|own| own.carries(&mover.market)))
+        });
         // A provider with no convertible turnover is rescored so it still competes; see
         // `neutralize_blind_provider`. This runs before the head is cut because rescoring may
         // change which candidates belong in that head.
         neutralize_blind_provider(&mut ranked);
         heads.extend(merge_ranked_heads(ranked, limit));
     }
+    // A Compact-only group split between its cores ranks every member's catalog apart, so one
+    // market can head two of them. It is kept once, keyed by the core its tape comes from, BEFORE
+    // the scope's head is cut — a duplicate would otherwise take a slot and leave the list short.
+    let mut seen = std::collections::HashSet::new();
+    heads.retain(|mover| {
+        let provider = consumers[mover.slot].0;
+        seen.insert((
+            ms.provider_of_market(provider, &mover.market),
+            mover.market.clone(),
+        ))
+    });
     // Merge those per-provider heads into the top movers of the WHOLE scope, rather than leaving
     // the first provider's head padded out with the next provider's.
     let heads = merge_ranked_heads(heads, limit);
@@ -212,11 +236,15 @@ pub(crate) fn suggest_volatile(
     // market, not of the cores watching it, and on a config where forty cores share an exchange the
     // fan-out turned a top of eight into the same coin repeated down the whole list. `consumers`
     // was built by walking `cores_for`, which is already canonical order, so its head is the core
-    // the user reads first everywhere else.
+    // the user reads first everywhere else. A Compact core that did not load the market cannot
+    // open it, so the offer goes to the first consumer that holds it, or nowhere.
     let mut out: Vec<(CoreId, String)> = heads
         .into_iter()
         .filter_map(|mover| {
-            let core = *consumers[mover.slot].1.first()?;
+            let core = *consumers[mover.slot].1.iter().find(|&&core| {
+                ms.compact_catalog(core)
+                    .is_none_or(|own| own.carries(&mover.market))
+            })?;
             Some((core, mover.market))
         })
         .collect();

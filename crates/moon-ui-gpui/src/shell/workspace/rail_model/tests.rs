@@ -1,12 +1,13 @@
 //! Regressions for flattening grouped roster blocks into rail items.
 
+use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 
 use gpui::SharedString;
 use moon_core::feed::{ConnStatus, CoreStartupStatus, ExchangeId};
 use moon_core::venue::CoreVenue;
 
-use super::{RailItem, append_roster_items, core_machine};
+use super::{HeadingFold, RailItem, append_roster_items, core_machine};
 use crate::workspace::roster::WorkspaceRosterSection;
 use crate::workspace::{
     RosterSectionHeading, RosterServer, WorkspaceCoreStatus, WorkspaceRosterRow,
@@ -49,8 +50,14 @@ enum Flat {
     Core(u64, bool, bool),
 }
 
-/// Flatten `servers` with fixed name and id resolvers, dropping the Overview row.
+/// Flatten `servers` with fixed name and id resolvers and nothing folded, dropping the Overview
+/// row.
 fn flatten(servers: Vec<WorkspaceRosterServer>) -> Vec<Flat> {
+    reduce(flatten_items(servers, &BTreeSet::new()))
+}
+
+/// Flatten `servers` with fixed name and id resolvers and the given folds.
+fn flatten_items(servers: Vec<WorkspaceRosterServer>, folded: &BTreeSet<String>) -> Vec<RailItem> {
     let mut items = Vec::new();
     append_roster_items(
         &mut items,
@@ -61,7 +68,13 @@ fn flatten(servers: Vec<WorkspaceRosterServer>) -> Vec<Flat> {
             RosterServer::Unknown => "unknown".to_string(),
         },
         |_| None,
+        folded,
     );
+    items
+}
+
+/// Reduce flattened items to what the shape tests compare.
+fn reduce(items: Vec<RailItem>) -> Vec<Flat> {
     items
         .into_iter()
         .map(|item| match item {
@@ -136,6 +149,118 @@ fn server_blocks_number_every_heading_and_nest_exchanges() {
             Flat::Server("workspace-server-unknown".to_string(), 3, vec![4]),
             Flat::Core(4, true, false),
         ]
+    );
+}
+
+/// The two server blocks of the nesting test, one row of the second exchange set to `status`, and
+/// core 3 marked selected when `selected` is on.
+fn fleet(status: WorkspaceCoreStatus, selected: bool) -> Vec<WorkspaceRosterServer> {
+    let ip = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 5));
+    let mut tokyo = exchange(4, &[2, 3]);
+    tokyo.rows[0].status = status;
+    tokyo.rows[1].selected = selected;
+    vec![
+        WorkspaceRosterServer {
+            server: Some(RosterServer::Address(ip)),
+            sections: vec![exchange(2, &[1]), tokyo],
+        },
+        WorkspaceRosterServer {
+            server: Some(RosterServer::Unknown),
+            sections: vec![exchange(4, &[4])],
+        },
+    ]
+}
+
+/// The fold of every heading, in drawing order.
+fn folds(items: &[RailItem]) -> Vec<HeadingFold> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            RailItem::Server { fold, .. } | RailItem::Exchange { fold, .. } => Some(fold.clone()),
+            RailItem::Core { .. } | RailItem::Overview { .. } => None,
+        })
+        .collect()
+}
+
+/// A set of folded heading keys.
+fn folded(keys: &[&str]) -> BTreeSet<String> {
+    keys.iter().map(|key| key.to_string()).collect()
+}
+
+/// Catches a folded server heading leaving its exchange headings or cores on screen, a fold
+/// shifting the run-cell positions of the headings after it (their buttons would trade press
+/// state), and a fold keyed on position, caption or the `Server N` ordinal — the same venue folded
+/// on one machine must stay open on another, and the unknown block must not share a key with it.
+#[test]
+fn a_folded_server_hides_its_whole_block_and_keeps_later_positions() {
+    let open = flatten(fleet(WorkspaceCoreStatus::Ready, false));
+    let items = flatten_items(
+        fleet(WorkspaceCoreStatus::Ready, false),
+        &folded(&["server/203.0.113.5", "exchange/4-0"]),
+    );
+    assert_eq!(
+        reduce(items.clone()),
+        vec![
+            Flat::Server("workspace-server-7".to_string(), 0, vec![1, 2, 3]),
+            Flat::Server("workspace-server-unknown".to_string(), 3, vec![4]),
+            Flat::Exchange(
+                "workspace-exchange-sunknown-4-0".to_string(),
+                4,
+                true,
+                vec![4]
+            ),
+            Flat::Core(4, true, true),
+        ],
+        "a top-level `exchange/4-0` key must not fold the same venue nested under a machine"
+    );
+    assert_eq!(open.len(), 9, "nothing folded draws every heading and row");
+    let keys: Vec<_> = folds(&items).into_iter().map(|fold| fold.key).collect();
+    assert_eq!(
+        keys,
+        [
+            "server/203.0.113.5",
+            "server/unknown",
+            "server/unknown/exchange/4-0"
+        ]
+    );
+}
+
+/// Catches a fold that hides the list's only alarm or its only selection highlight: a folded
+/// heading must carry the worst problem status under it (`Problem` over `Unavailable`) and whether
+/// the selected core is inside — on a nested exchange and on the server above it alike — and an
+/// expanded heading must carry neither, because its rows still show them.
+#[test]
+fn a_folded_heading_keeps_the_problem_and_selection_marks() {
+    let keys = folded(&["server/203.0.113.5/exchange/4-0"]);
+    let items = flatten_items(fleet(WorkspaceCoreStatus::Unavailable, true), &keys);
+    let marks: Vec<_> = folds(&items)
+        .into_iter()
+        .map(|fold| (fold.folded, fold.problem, fold.selected))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            (false, None, false),
+            (false, None, false),
+            (true, Some(WorkspaceCoreStatus::Unavailable), true),
+            (false, None, false),
+            (false, None, false),
+        ]
+    );
+    assert!(
+        !reduce(items).contains(&Flat::Core(2, false, true)),
+        "a folded exchange must drop its rows"
+    );
+
+    let mut fleet = fleet(WorkspaceCoreStatus::Unavailable, false);
+    fleet[0].sections[0].rows[0].status = WorkspaceCoreStatus::Problem;
+    let items = flatten_items(fleet, &folded(&["server/203.0.113.5"]));
+    let server = folds(&items).remove(0);
+    assert_eq!(
+        (server.folded, server.problem, server.selected),
+        (true, Some(WorkspaceCoreStatus::Problem), false),
+        "a folded server reads every row of every exchange under it, and Problem outranks \
+         Unavailable whichever comes first"
     );
 }
 

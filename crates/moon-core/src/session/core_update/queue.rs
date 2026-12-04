@@ -88,6 +88,21 @@ pub(super) enum Transition {
         epoch0: u64,
         sent_at_ms: i64,
         left_at_ms: i64,
+        addressed: Option<AddressedUpdate>,
+    },
+    /// An addressed update reported something new while still `Sent`: record it in place.
+    Addressed(AddressedUpdate),
+    /// The link dropped and came back to the SAME process, which still reports this request
+    /// downloading or preparing: the update has not happened yet, so wait for the core to leave
+    /// again against a fresh baseline.
+    BackToSent {
+        target: UpdateTarget,
+        from: Option<u32>,
+        from_suffix: Option<String>,
+        epoch0: u64,
+        sent_at_ms: i64,
+        rejects0: u64,
+        addressed: AddressedUpdate,
     },
     ToVerifying {
         target: UpdateTarget,

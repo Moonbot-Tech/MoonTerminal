@@ -14,11 +14,11 @@ use crate::applog::LogLine;
 use crate::feed::{
     AssetsSnapshot, ChartAlertUpdate, ChartTextRows, ClientSettings, ConnStatus, CoreConfig,
     CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult, CoreConfigEditRow,
-    CoreConfigState, CoreFeatures, CoreTelegramState, CoreTgEvent, DetectRow, EngineActionResult,
-    EntryPriceNotice, FeedMsg, LicenseState, NewsSnapshot, OrderRow, ProfitState, RuntimeState,
-    STRATEGY_EDIT_NOTE_CAP, STRATEGY_EDIT_NOTE_KEEP_MS, StrategyEditNote, StrategyEditOutcome,
-    StrategyEditPhase, StrategyEditRow, StrategyRow, StrategySchemaModel, TempBlacklistRow,
-    TransferAssetsSnapshot,
+    CoreConfigState, CoreFeatures, CoreTelegramState, CoreTgEvent, DetectRow, EngineActionKind,
+    EngineActionResult, EntryPriceNotice, FeedMsg, LicenseState, NewsSnapshot, OrderRow,
+    ProfitState, RuntimeState, STRATEGY_EDIT_NOTE_CAP, STRATEGY_EDIT_NOTE_KEEP_MS,
+    StrategyEditNote, StrategyEditOutcome, StrategyEditPhase, StrategyEditRow, StrategyRow,
+    StrategySchemaModel, TempBlacklistRow, TransferAssetsSnapshot,
 };
 use crate::session::clock_skew::CoreClockSkew;
 use crate::session::order_lines::OrderLineStore;
@@ -32,11 +32,14 @@ mod freshness;
 mod order_index;
 /// Bounded disposal of consumed order batches outside the UI drain.
 pub(super) mod order_retirement;
+/// A process restart this terminal asked for, until the core is back.
+mod restart;
 /// Retained row models and per-core capacity limits.
 mod rows;
 
 pub use core_store::*;
 pub use order_index::*;
+pub use restart::CoreRestart;
 pub use rows::*;
 use rows::{
     MAX_DETECTS, MAX_ENGINE_ACTIONS, MAX_LOG, MAX_REPORT_TRACES, MAX_SERVER_LOG_RAW, MAX_TG_EVENTS,
@@ -192,6 +195,7 @@ pub struct CoreData {
     /// would offer a Start button for a core that may already be trading. Read it through
     /// [`super::SessionManager::core_run_state`] rather than field by field.
     pub strategies_running: Option<bool>,
+    pub active_strategy_ids: Option<Arc<[u64]>>,
     /// Account hedge mode for dual-side positions, or `None` until the core responds.
     pub hedge_mode: Option<bool>,
     /// Exchange API-key expiration, or `None` while this core has never answered. A LATER failure
@@ -261,6 +265,14 @@ pub struct CoreData {
     /// Unshown Engine action results for toasts. The active window's shell drains them through
     /// [`CoreData::take_engine_actions`].
     engine_actions: VecDeque<EngineActionResult>,
+    /// The process restart this terminal asked for and has not seen through yet. Core Status
+    /// shows the row as restarting while it is set. A refusal or the core's return clears it,
+    /// each with a toast; nothing else does, because the core can take minutes to shut down.
+    pub restart: Option<CoreRestart>,
+    /// Coins a Compact core still holds markets for although no checked whitelist names them
+    /// any more — the pending, unshown offer to restart it. Drained by
+    /// [`CoreData::take_restart_offer`].
+    restart_offer: Option<Vec<String>>,
     /// Authoritative core chart alerts keyed by `(market, obj_uid)`, with opaque
     /// `TChartObject.Save()` blobs. The server owns the set; after reconnect, the feed requests a
     /// snapshot delivered through the same `Upserted` updates that overwrite entries by key. The
@@ -340,6 +352,55 @@ pub struct CoreData {
     /// observed through `watchdog_rev` for the observers and `telegram_service_rev` for the
     /// outgoing bot.
     pub service: crate::feed::ServiceTracks,
+    /// The VPS's Ubuntu update status as this core last reported it, observed through
+    /// `linux_update_rev`. `None` is a real answer: a Windows core, or one older than the feature.
+    ///
+    /// Kept across a lost link on purpose: a rebooting VPS drops its cores, and the phase it
+    /// rebooted in is exactly what a reader needs to see meanwhile. Cleared by a replacement
+    /// connection, which may point at a different machine.
+    pub linux_update: Option<Arc<crate::feed::LinuxUpdateState>>,
+    /// True only while the state above came from the current session. moonproto asks again on
+    /// reconnect, and a Start or Cancel is offered only against a fresh state.
+    pub linux_update_fresh: bool,
+    /// Bumped on every state receipt, freshness change, send and answer.
+    pub linux_update_rev: u64,
+    /// The Start or Cancel this terminal sent and is still waiting on, by request id.
+    pub linux_update_pending: Option<u64>,
+    /// Why the last request this terminal sent did not go through: the core's refusal or a local
+    /// send failure. Cleared by the next send, by an accepting answer, and by a newer state
+    /// revision — that state is what the refusal was about, and it has moved on.
+    pub linux_update_error: Option<String>,
+    /// The id of the last Start or Cancel this terminal sent, kept after a lost link stops the
+    /// wait: an answer delivered just behind the link drop still reports its refusal.
+    pub linux_update_last_request: Option<u64>,
+    /// How many addressed core updates (MoonBot 7.73 N6+) this terminal has handed to the feed
+    /// and heard back about, sent or not. The update queue snapshots it at the send and trusts
+    /// `core_update_request` only once it has moved past that snapshot, so an earlier attempt's
+    /// UID is never read as the current one.
+    pub core_update_sends: u64,
+    /// UID of the last addressed update this terminal sent; `None` when that send failed. Kept
+    /// across a lost link: the same process keeps reporting the request's stage after reconnect.
+    pub core_update_request: Option<u64>,
+    /// The core's retained stage of its latest addressed update, possibly another terminal's.
+    /// Cleared by a replacement connection, which re-reports it.
+    pub core_update_progress: Option<crate::feed::CoreUpdateProgress>,
+    /// The latest test build the core reports for its platform (MoonBot 7.73 N8+), read by the
+    /// named-update prompts when they open. `None` before it arrives and on older cores.
+    ///
+    /// Kept across a lost link like [`Self::linux_update`]: the same process keeps its result.
+    /// Cleared by a replacement connection, which may point at another core.
+    pub core_test_build: Option<crate::feed::CoreTestBuild>,
+    /// The core's answer to `core_update_request`: its UID and the error text, empty when the
+    /// package is ready.
+    pub core_update_reply: Option<(u64, String)>,
+    /// The order lines this core's chart still keeps, per market a chart asked about (MoonBot
+    /// 7.73 N5+). Each answer replaces its market's entry; observed through
+    /// `order_line_snapshots_rev`. Only markets a chart asked about are ever here, at most one
+    /// answer each, and a replacement connection clears them all: bounded by the markets opened
+    /// on one connection, each about a hundred legs.
+    pub order_line_snapshots: HashMap<String, Arc<crate::feed::CoreOrderLines>>,
+    /// Bumped on every answer and on every clear.
+    pub order_line_snapshots_rev: u64,
     /// The core's folder tree, empty folders included, observed through `folders_rev`.
     ///
     /// Its `supported` flag is what tells a caller whether an empty folder can be sent to this core
@@ -382,6 +443,9 @@ pub struct CoreData {
     news_seen_at: HashMap<String, i64>,
     /// Advances for every new combined order-row batch and gates the Orders table.
     pub orders_table_rev: u64,
+    /// The core's round-trip commission in percent, kept from the last order batch that showed
+    /// one: the order-line captions subtract it the way Moonbot's chart does.
+    pub round_trip_fee_pct: Option<f64>,
     /// Advances only when chart order-line geometry or state changes.
     pub order_lines_rev: u64,
     /// Local time of the latest `order_lines_rev` increment.
@@ -545,6 +609,16 @@ fn ban_deadline_ms(at_ms: i64, row: &TempBlacklistRow) -> i64 {
 }
 
 impl CoreData {
+    /// Whether this connection's core reported itself Compact — what every core list's badge reads.
+    ///
+    /// Read from the live telemetry on purpose: a replacement feed clears it
+    /// ([`Self::begin_connection_attempt`]) because the new connection may reach a different
+    /// MoonBot, and an in-client reconnect keeps it. A core that has not reported is not Compact,
+    /// so nothing is marked on a guess.
+    pub fn is_compact(&self) -> bool {
+        self.sys.is_compact()
+    }
+
     /// Keep one Telegram event for the bot, numbered after the last; the oldest goes past
     /// [`MAX_TG_EVENTS`].
     ///
@@ -647,6 +721,7 @@ impl CoreData {
             runtime_state: None,
             features: CoreFeatures::default(),
             strategies_running: None,
+            active_strategy_ids: None,
             hedge_mode: None,
             api_expiry: None,
             api_quota: None,
@@ -656,6 +731,8 @@ impl CoreData {
             update_rejects: 0,
             log_delivery_ignored: false,
             engine_actions: VecDeque::new(),
+            restart: None,
+            restart_offer: None,
             chart_alerts: HashMap::new(),
             chart_text: HashMap::new(),
             entry_price_notices: HashMap::new(),
@@ -669,6 +746,7 @@ impl CoreData {
             news: NewsSnapshot::default(),
             news_seen_at: HashMap::new(),
             orders_table_rev: 0,
+            round_trip_fee_pct: None,
             order_lines_rev: 0,
             order_lines_rev_ms: 0,
             detects_rev: 0,
@@ -716,6 +794,19 @@ impl CoreData {
             watchdog_rev: 0,
             watchdog_epoch: 0,
             service: crate::feed::ServiceTracks::default(),
+            linux_update: None,
+            linux_update_fresh: false,
+            linux_update_rev: 0,
+            linux_update_pending: None,
+            linux_update_error: None,
+            linux_update_last_request: None,
+            core_update_sends: 0,
+            core_update_request: None,
+            core_update_progress: None,
+            core_test_build: None,
+            core_update_reply: None,
+            order_line_snapshots: HashMap::new(),
+            order_line_snapshots_rev: 0,
             folders_rev: 0,
             startup_rev: 0,
             news_rev: 0,
@@ -763,6 +854,51 @@ impl CoreData {
     /// There is a single consumer, so each toast is shown exactly once.
     pub fn take_engine_actions(&mut self) -> Vec<EngineActionResult> {
         self.engine_actions.drain(..).collect()
+    }
+
+    /// Drain the unshown offer to restart this Compact core, for the active window's shell.
+    ///
+    /// Two whitelist edits before a window shows the first make one offer naming the coins of
+    /// both, not two toasts.
+    pub fn take_restart_offer(&mut self) -> Option<Vec<String>> {
+        self.restart_offer.take()
+    }
+
+    /// Queue a toast about this core's process restart.
+    fn push_restart_toast(&mut self, kind: EngineActionKind, error: String) {
+        self.engine_actions.push_back(EngineActionResult {
+            kind,
+            success: error.is_empty(),
+            error_code: 0,
+            error_msg: error,
+        });
+        while self.engine_actions.len() > MAX_ENGINE_ACTIONS {
+            self.engine_actions.pop_front();
+        }
+    }
+
+    /// End the restart wait once the core is back, with the toast that says so — or once it ran
+    /// past [`restart::RESTART_WAIT_MS`], silently, so the row shows the core as it really is.
+    ///
+    /// Called after every status and startup change, the only two inputs [`CoreRestart::finished`]
+    /// reads besides the connection epoch, which advances inside the status arm, and after every
+    /// Ping, so the wait also ends for a core that accepted and never left.
+    fn settle_restart(&mut self) {
+        let Some(restart) = self.restart else {
+            return;
+        };
+        if restart.finished(self.conn_epoch, &self.status, self.startup.state) {
+            self.restart = None;
+            self.push_restart_toast(EngineActionKind::CoreRestarted, String::new());
+        } else if restart.expired(now_unix_ms_i64()) {
+            // No toast: nothing is known about why, and the row already shows the connection.
+            log::warn!(
+                "core restart request {:016x} not seen through within {} min; wait dropped",
+                restart.request,
+                restart::RESTART_WAIT_MS / 60_000
+            );
+            self.restart = None;
+        }
     }
 
     /// Return the latest raw server-log lines from oldest to newest for diagnostic measurements.
@@ -836,6 +972,28 @@ impl CoreData {
         self.temp_bans()
             .find(|(market, _)| market.eq_ignore_ascii_case(symbol))
             .map(|(_, until)| until)
+    }
+
+    /// Whether this core's own blacklist keeps it from trading `coin`: the coin is listed AND the
+    /// list is switched on.
+    ///
+    /// The permanent counterpart of [`Self::temp_ban_until_ms`], and the fact the chart's lock
+    /// closes on. The switch is part of the answer because the question is whether the core trades
+    /// the coin — a listed coin on a switched-off list does trade. That is also why this differs
+    /// from the coin menu's «Ядро» check mark, which says whether the coin is ON the list.
+    ///
+    /// Args:
+    ///     coin: The core's own spelling of the coin (`market_currency`), matched the way the core
+    ///         matches it — see `symbol::coin_list`.
+    ///
+    /// Returns:
+    ///     `false` while the core has not reported its settings, and for an empty `coin`.
+    pub fn core_blacklist_blocks(&self, coin: &str) -> bool {
+        !coin.is_empty()
+            && self.client_settings.as_ref().is_some_and(|settings| {
+                settings.use_blacklist
+                    && crate::symbol::coin_list::contains(&settings.blacklist_text, coin)
+            })
     }
 
     /// Every temporary ban this core still holds, as `(market, deadline)`.
@@ -965,6 +1123,27 @@ impl CoreData {
         }
         // The observers too, and every request waiting on the replaced process with them.
         self.forget_watchdog(true);
+        // The VPS status belongs to the machine behind the replaced endpoint.
+        // Every field is cleared; a short-circuit chain of `take()`s would leave the later ones.
+        let had_linux = self.linux_update.take().is_some();
+        let had_pending = self.linux_update_pending.take().is_some();
+        let had_error = self.linux_update_error.take().is_some();
+        self.linux_update_last_request = None;
+        // The addressed update's stage is re-reported by the replacement; the request and its
+        // answer stay, since the update queue still matches the restarted core against them.
+        self.core_update_progress = None;
+        // The discovered test build is the replaced core's; another core may run another platform.
+        self.core_test_build = None;
+        // The order-line snapshots link to order uids of the replaced session; the charts ask the
+        // replacement again.
+        if !self.order_line_snapshots.is_empty() {
+            self.order_line_snapshots.clear();
+            self.order_line_snapshots_rev = self.order_line_snapshots_rev.wrapping_add(1);
+        }
+        if had_linux || had_pending || had_error || self.linux_update_fresh {
+            self.linux_update_fresh = false;
+            self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
+        }
         // A replacement feed may point at a different MoonBot on a different clock, so last
         // connection's estimate carries no evidence about this one.
         //
@@ -1017,6 +1196,17 @@ impl CoreData {
         changed
     }
 
+    fn refresh_strategy_activity(&mut self) {
+        let stopped = self.strategies_running_confirmed && self.strategies_running == Some(false);
+        for row in &mut self.strategies {
+            row.active = match &self.active_strategy_ids {
+                Some(ids) => Some(ids.binary_search(&row.id).is_ok()),
+                None if stopped => Some(false),
+                None => None,
+            };
+        }
+    }
+
     /// Apply an account-plane message to this core.
     ///
     /// The coordinator routes `Identity`, `CoreBase`, and `MarketDataChanged` without applying them
@@ -1053,6 +1243,12 @@ impl CoreData {
         msg: FeedMsg,
         retire: &mut dyn FnMut(crate::feed::OrderRows),
     ) {
+        // The two inputs that can complete a process restart, plus the about-once-a-second Ping
+        // that lets the wait expire while the core stays connected; read before `msg` moves.
+        let settles_restart = matches!(
+            msg,
+            FeedMsg::Status(_) | FeedMsg::StartupStatus(_) | FeedMsg::SysStatus(_)
+        );
         match msg {
             FeedMsg::TimeOffset(status) => {
                 // Compare before bumping, the same way every other polled counter here does: this
@@ -1116,6 +1312,8 @@ impl CoreData {
                     }
                     if self.strategies_running_confirmed {
                         self.strategies_running_confirmed = false;
+                        self.active_strategy_ids = None;
+                        self.refresh_strategy_activity();
                         self.strategies_running_rev = self.strategies_running_rev.wrapping_add(1);
                     }
                 }
@@ -1135,6 +1333,16 @@ impl CoreData {
                         self.telegram_service_rev = self.telegram_service_rev.wrapping_add(1);
                     }
                     self.forget_watchdog(false);
+                    // The VPS state stays on screen, but nothing may be started from it until the
+                    // reconnect's own answer arrives, and an answer to a request sent before the
+                    // drop may never come.
+                    // Both evaluated: a short-circuit would leave `pending` set behind a fresh
+                    // state and block the button after a reconnect that never re-reports it.
+                    let had_pending = self.linux_update_pending.take().is_some();
+                    if self.linux_update_fresh || had_pending {
+                        self.linux_update_fresh = false;
+                        self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
+                    }
                 }
             }
             FeedMsg::Orders(mut payload) => {
@@ -1144,9 +1352,13 @@ impl CoreData {
                 // table, while only render-affecting order-line changes matter to the chart.
                 let mut changed = self.ingest_captured_turns(&mut payload.captured_turns);
                 changed |= self.ingest_order_rows(&mut payload.rows);
+                if let Some(fee) = payload.round_trip_fee_pct {
+                    self.round_trip_fee_pct = Some(fee);
+                }
                 let retired = crate::feed::OrderRows {
                     rows: std::mem::replace(&mut self.orders, payload.rows),
                     captured_turns: payload.captured_turns,
+                    round_trip_fee_pct: None,
                 };
                 self.order_index = OrderIndex::new(&self.orders);
                 self.orders_table_rev = self.orders_table_rev.wrapping_add(1);
@@ -1204,6 +1416,7 @@ impl CoreData {
             }
             FeedMsg::Strategies(strategies) => {
                 self.strategies = strategies;
+                self.refresh_strategy_activity();
                 self.strategies_rev = self.strategies_rev.wrapping_add(1);
             }
             FeedMsg::StrategiesAck => {
@@ -1435,6 +1648,8 @@ impl CoreData {
                 }
                 if self.strategies_running.take().is_some() || self.strategies_running_confirmed {
                     self.strategies_running_confirmed = false;
+                    self.active_strategy_ids = None;
+                    self.refresh_strategy_activity();
                     self.strategies_running_rev = self.strategies_running_rev.wrapping_add(1);
                 }
                 // Archived-trace answers are keyed by `ReportUID`, which is unique only within
@@ -1462,12 +1677,15 @@ impl CoreData {
                     self.profit_state_rev = self.profit_state_rev.wrapping_add(1);
                 }
             }
-            FeedMsg::StrategiesRunning(running) => {
-                let changed =
-                    self.strategies_running != Some(running) || !self.strategies_running_confirmed;
+            FeedMsg::StrategiesRunning(running, ids) => {
+                let changed = self.strategies_running != Some(running)
+                    || !self.strategies_running_confirmed
+                    || self.active_strategy_ids != ids;
+                self.active_strategy_ids = ids;
                 self.strategies_running = Some(running);
                 self.strategies_running_confirmed = true;
                 if changed {
+                    self.refresh_strategy_activity();
                     self.strategies_running_rev = self.strategies_running_rev.wrapping_add(1);
                 }
             }
@@ -1477,7 +1695,16 @@ impl CoreData {
                     self.sys_rev = self.sys_rev.wrapping_add(1);
                 }
             }
-            FeedMsg::SysStatus(sys) => {
+            FeedMsg::SysStatus(mut sys) => {
+                // moonproto clears the Compact mode on a hard reconnect and reports health with it
+                // unset until the next Ping. The core did not change modes in that gap (a mode
+                // change restarts its service), so an unset mode keeps the one this connection
+                // last read: the badge does not blink, and the manual-order refusal keeps knowing
+                // which markets the core cannot take. A replacement feed still starts from none
+                // (`begin_connection_attempt`).
+                if sys.extreme_memory_mode.is_none() {
+                    sys.extreme_memory_mode = self.sys.extreme_memory_mode;
+                }
                 // Keep every timestamp: server aggregation selects the freshest core sample.
                 // Metric identity excludes that timestamp; the warning sampler owns periodic
                 // presentation, so a health ping does not wake unrelated backend observers.
@@ -1537,6 +1764,70 @@ impl CoreData {
             }
             FeedMsg::WatchdogStale => {
                 self.forget_watchdog(false);
+            }
+            FeedMsg::LinuxUpdate(state) => {
+                // A receipt: an unchanged state is still the answer that makes it fresh again.
+                // A newer revision supersedes the state a refusal was about (typically another
+                // terminal started first), so the refusal stops covering the live progress.
+                let old_revision = self.linux_update.as_ref().map(|s| s.revision);
+                let new_revision = state.as_ref().map(|s| s.revision);
+                if new_revision > old_revision {
+                    self.linux_update_error = None;
+                }
+                self.linux_update_fresh = state.is_some();
+                self.linux_update = state;
+                self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
+            }
+            FeedMsg::LinuxUpdateSent(sent) => {
+                match sent {
+                    Ok(request_id) => {
+                        self.linux_update_pending = Some(request_id);
+                        self.linux_update_last_request = Some(request_id);
+                        self.linux_update_error = None;
+                    }
+                    Err(error) => {
+                        self.linux_update_pending = None;
+                        // The failed send is now the last request; a late answer to an earlier
+                        // one must not overwrite what this failure says.
+                        self.linux_update_last_request = None;
+                        self.linux_update_error = Some(error);
+                    }
+                }
+                self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
+            }
+            FeedMsg::LinuxUpdateReply { reply_to, error } => {
+                // Only the answer to this terminal's LAST request reports anything. Matched on the
+                // last request rather than the wait: a lost link ends the wait first, and an answer
+                // queued just behind it must still show its refusal.
+                if self.linux_update_last_request == Some(reply_to) {
+                    if self.linux_update_pending == Some(reply_to) {
+                        self.linux_update_pending = None;
+                    }
+                    self.linux_update_error = (!error.is_empty()).then_some(error);
+                    self.linux_update_rev = self.linux_update_rev.wrapping_add(1);
+                }
+            }
+            FeedMsg::CoreUpdateSent(sent) => {
+                self.core_update_sends = self.core_update_sends.wrapping_add(1);
+                self.core_update_request = sent.ok();
+                self.core_update_reply = None;
+            }
+            FeedMsg::CoreUpdateProgress(progress) => {
+                self.core_update_progress = progress;
+            }
+            FeedMsg::CoreTestBuild(build) => {
+                self.core_test_build = build;
+            }
+            FeedMsg::CoreOrderLines(snapshot) => {
+                self.order_line_snapshots
+                    .insert(snapshot.market.clone(), snapshot);
+                self.order_line_snapshots_rev = self.order_line_snapshots_rev.wrapping_add(1);
+            }
+            FeedMsg::CoreUpdateReply { reply_to, error } => {
+                // An answer to any older request describes an attempt the queue has closed.
+                if self.core_update_request == Some(reply_to) {
+                    self.core_update_reply = Some((reply_to, error));
+                }
             }
             FeedMsg::ServiceRequest { action, sent } => {
                 let domain = action.domain();
@@ -1681,7 +1972,12 @@ impl CoreData {
                         if idx >= raw_from {
                             self.server_log_raw.push_back(l.clone());
                         }
-                        self.log.push_back(LogLine::core(l.time_ms, l.msg));
+                        // The server stamps its local wall clock. The UI ring sorts UTC instants;
+                        // until ping measures the server offset, reception is our only UTC clock.
+                        let utc_ms = self.time_offset.offset_secs.map_or(l.recv_ms, |offset| {
+                            l.time_ms.saturating_sub(i64::from(offset) * 1000)
+                        });
+                        self.log.push_back(LogLine::core(utc_ms, l.msg));
                     }
                     if self.log.len() > MAX_LOG {
                         let drop = self.log.len() - MAX_LOG;
@@ -1723,6 +2019,36 @@ impl CoreData {
             FeedMsg::LogDeliveryIgnored(ignored) => {
                 self.log_delivery_ignored = ignored;
             }
+            FeedMsg::CoreRestartSent(Ok(request)) => {
+                // Opened at the epoch the request left on, so only a drop AFTER it counts.
+                self.restart = Some(CoreRestart {
+                    request,
+                    conn_epoch: self.conn_epoch,
+                    sent_ms: now_unix_ms_i64(),
+                });
+            }
+            FeedMsg::CoreRestartSent(Err(error)) => {
+                // Never left this terminal: nothing to wait for, and the press must not look
+                // accepted. A wait opened by an earlier press stays open.
+                self.push_restart_toast(EngineActionKind::CoreRestart, error);
+            }
+            FeedMsg::CoreRestartReply { request_uid, error } => {
+                if self
+                    .restart
+                    .is_some_and(|restart| restart.refused_by(request_uid, &error))
+                {
+                    self.restart = None;
+                    self.push_restart_toast(EngineActionKind::CoreRestart, error);
+                }
+            }
+            FeedMsg::CompactRestartOffer(coins) => {
+                // Merged with an offer no window has shown yet, so a second edit adds its coins
+                // instead of hiding the first edit's.
+                let pending = self.restart_offer.get_or_insert_with(Vec::new);
+                pending.extend(coins);
+                pending.sort();
+                pending.dedup();
+            }
             // Identity, base-currency, and market wake-up messages are not routed into this store.
             // The build number above IS, which is why it sits in an arm of its own: it belongs to
             // one core's retained state, while a venue and a base currency belong to the session
@@ -1730,6 +2056,8 @@ impl CoreData {
             FeedMsg::Identity { .. }
             | FeedMsg::IdentityStale(_)
             | FeedMsg::CoreBase { .. }
+            | FeedMsg::CoreMarket(_)
+            | FeedMsg::SpotCurrencies(_)
             | FeedMsg::MarketDataChanged(_)
             | FeedMsg::MarketCatalogChanged
             | FeedMsg::ChartArchiveAnswered { .. }
@@ -1738,6 +2066,9 @@ impl CoreData {
             | FeedMsg::TradeClosed { .. }
             // Stamped by the session, which owns the time axis (`push_tg_event`).
             | FeedMsg::TelegramEvents(_) => {}
+        }
+        if settles_restart {
+            self.settle_restart();
         }
     }
 

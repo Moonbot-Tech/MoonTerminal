@@ -39,6 +39,8 @@
 
 MoonTerminal is a desktop shell for Windows, macOS and Linux for controlling **[Moonbot](https://moonbot.pro)** cores: charts, orders, reports and strategies in one window. The terminal does not trade by itself: it connects to a Moonbot core with a key. The source code is public on GitHub. It is not affiliated with moonterminal.io or with third-party Telegram trading bots under similar names.
 
+MoonStation, the server component of MoonTerminal, includes a built-in MCP server. Connect Codex, Claude or ChatGPT to read reports and logs from your Moonbot trading cores. In **Settings → AI access**, choose which cores to share and whether the assistant can manage strategies, trade or change settings on each one. [Connect an AI assistant to your Station](https://github.com/Moonbot-Tech/MoonDoc/blob/main/reference/station-mcp-guide.md#connection-and-permissions)
+
 > **Work in progress.** This is the active development workspace for the terminal — a GPUI shell, MoonUI integration, the MoonProto live feed, per-platform GPU chart rendering, and debug tooling. It is not a finished, packaged product yet.
 
 <p align="center">

@@ -295,7 +295,7 @@ fn cache_merges_only_into_v2_without_rewriting_legacy_chunk_bytes() {
     ).expect("legacy row");
     let mut incoming = candle((day + 60_000) as f64, 20.0);
     incoming.quote_volume = 200.0;
-    assert!(upsert_one(&conn, "x", "PAIR", 5, &[incoming], 1).expect("v2 merge"));
+    assert!(upsert_one(&conn, "x", "PAIR", 5, &[incoming], 1, false).expect("v2 merge"));
     let after: Vec<u8> = conn
         .query_row(
             "SELECT rows FROM chunks WHERE exchange='x' AND market='PAIR' AND kind=5 AND day=?1",
@@ -431,11 +431,20 @@ fn a_merge_of_only_invalid_rows_reports_that_it_wrote_nothing() {
 
     let mut rejected = candle(day as f64, 5.0);
     rejected.high = 0.0;
-    let wrote = upsert_one(&conn, "7:0", "BTCUSDT", 1, &[rejected], now).expect("filtered merge");
+    let wrote =
+        upsert_one(&conn, "7:0", "BTCUSDT", 1, &[rejected], now, false).expect("filtered merge");
     assert!(!wrote, "every row was filtered, so nothing was stored");
 
-    let wrote = upsert_one(&conn, "7:0", "BTCUSDT", 1, &[candle(day as f64, 5.0)], now)
-        .expect("valid merge");
+    let wrote = upsert_one(
+        &conn,
+        "7:0",
+        "BTCUSDT",
+        1,
+        &[candle(day as f64, 5.0)],
+        now,
+        false,
+    )
+    .expect("valid merge");
     assert!(wrote, "a row that passes the filter is written");
 }
 
@@ -462,10 +471,10 @@ fn a_repeated_snapshot_leaves_unchanged_days_unwritten() {
     let rows: Vec<ChartCandle> = (0..3)
         .map(|i| candle((day * DAY_MS + i * 300_000) as f64, 10.0 + i as f32))
         .collect();
-    assert!(upsert_one(&conn, "x", "PAIR", RING_5M_KIND, &rows, 100).expect("first write"));
+    assert!(upsert_one(&conn, "x", "PAIR", RING_5M_KIND, &rows, 100, false).expect("first write"));
     let first = v2_chunk(&conn, RING_5M_KIND, day);
 
-    let wrote = upsert_one(&conn, "x", "PAIR", RING_5M_KIND, &rows, 200).expect("repeat");
+    let wrote = upsert_one(&conn, "x", "PAIR", RING_5M_KIND, &rows, 200, false).expect("repeat");
     assert!(!wrote, "the same rows again change nothing");
     assert_eq!(
         v2_chunk(&conn, RING_5M_KIND, day),
@@ -475,7 +484,7 @@ fn a_repeated_snapshot_leaves_unchanged_days_unwritten() {
 
     let mut moved = rows.clone();
     moved[1].high += 1.0;
-    assert!(upsert_one(&conn, "x", "PAIR", RING_5M_KIND, &moved, 300).expect("changed"));
+    assert!(upsert_one(&conn, "x", "PAIR", RING_5M_KIND, &moved, 300, false).expect("changed"));
     assert_eq!(
         v2_chunk(&conn, RING_5M_KIND, day).1,
         300,
@@ -492,7 +501,7 @@ fn an_unchanged_day_is_still_rewritten_under_a_newer_legacy_chunk() {
     init_schema(&conn).expect("schema");
     let day = 20_011_i64;
     let row = candle((day * DAY_MS) as f64, 10.0);
-    assert!(upsert_one(&conn, "x", "PAIR", 5, &[row], 100).expect("first write"));
+    assert!(upsert_one(&conn, "x", "PAIR", 5, &[row], 100, false).expect("first write"));
     let legacy = packed_rows(&[candle((day * DAY_MS) as f64, 20.0)], day * DAY_MS, false);
     conn.execute(
         "INSERT INTO chunks(exchange, market, kind, day, rows, updated_ms)
@@ -501,7 +510,7 @@ fn an_unchanged_day_is_still_rewritten_under_a_newer_legacy_chunk() {
     )
     .expect("newer legacy chunk");
 
-    assert!(upsert_one(&conn, "x", "PAIR", 5, &[row], 200).expect("repeat"));
+    assert!(upsert_one(&conn, "x", "PAIR", 5, &[row], 200, false).expect("repeat"));
     assert_eq!(v2_chunk(&conn, 5, day).1, 200, "the v2 day wins back");
 }
 
@@ -622,6 +631,7 @@ fn kline_expired_read_runs_no_query() {
         1,
         &[candle(day as f64, 10.0)],
         1,
+        false,
     )
     .expect("seed candle");
     let (tx, rx) = mpsc::sync_channel(OP_QUEUE_CAP);
@@ -858,6 +868,7 @@ fn kline_read_during_prune_waits_for_rows() {
             5,
             &[candle(expired as f64, 10.0), candle(today as f64, 12.0)],
             1,
+            false,
         )
         .expect("seed expired and current rows");
     }
@@ -1004,4 +1015,145 @@ fn a_confirmed_ring_batch_lands_under_its_own_kind() {
         .expect("kind 5 read");
     assert!(real.is_empty(), "{real:?}");
     assert!(cache.merge_batch_confirmed(Vec::new()).is_empty());
+}
+
+/// Breakage: the venue top-up (`kline_fill`) writes through the plain merge, where the incoming row
+/// wins. Consequence: a top-up window spanning several holes rewrites every bar the terminal itself
+/// aggregated in between — real 5-minute history replaced by the venue's, with its own volume and,
+/// for coarse kinds, an estimated quote volume. Numbers: one local bar at `day`, a top-up carrying a
+/// different bar there and a new one five minutes later; the local bar must survive and only the
+/// new one land.
+#[test]
+fn a_fill_only_adds_bars_the_cache_lacks() {
+    let dir = BenchDir::new("kline-fill-missing");
+    let cache = KlineCache::open(dir.0.join("klines.sqlite")).expect("open cache");
+    let day = (now_unix_ms() / DAY_MS - 1) * DAY_MS;
+    let local = candle(day as f64, 10.0);
+    cache.merge_batch_blocking(vec![MergeItem {
+        exchange: "x".into(),
+        market: "PAIR".into(),
+        kind_min: 5,
+        rows: vec![local],
+    }]);
+    let venue_same = candle(day as f64, 99.0);
+    let venue_new = candle((day + 300_000) as f64, 11.0);
+    let stored = cache.fill_missing_confirmed(vec![MergeItem {
+        exchange: "x".into(),
+        market: "PAIR".into(),
+        kind_min: 5,
+        rows: vec![venue_same, venue_new],
+    }]);
+    assert_eq!(stored, vec![true]);
+    let rows = cache
+        .read_range("x", "PAIR", 5, day, day + DAY_MS - 1)
+        .expect("kind 5 read");
+    assert_eq!(rows, vec![local, venue_new]);
+}
+
+/// Breakage: the hole-only merge checks `chunks_v2` alone. Consequence: a top-up bar at the
+/// `t_open` of a legacy `chunks` row lands in v2 and wins on read, replacing the terminal's own
+/// older deep-history bar (the developer's cache holds years of legacy kind-1440 days). Numbers:
+/// a legacy bar at `day`, a fill carrying another bar there and one five minutes later; only the
+/// later one may land, and the read still serves the legacy bar.
+#[test]
+fn a_fill_leaves_a_legacy_bar_in_place() {
+    let conn = rusqlite::Connection::open_in_memory().expect("in-memory db");
+    init_schema(&conn).expect("schema");
+    let day = 20_011_i64;
+    let start = day * DAY_MS;
+    let legacy_row = candle(start as f64, 20.0);
+    let legacy = packed_rows(&[legacy_row], start, false);
+    conn.execute(
+        "INSERT INTO chunks(exchange, market, kind, day, rows, updated_ms)
+         VALUES('x', 'PAIR', 5, ?1, ?2, 150)",
+        rusqlite::params![day, legacy],
+    )
+    .expect("legacy chunk");
+    let venue_same = candle(start as f64, 99.0);
+    let venue_new = candle((start + 300_000) as f64, 11.0);
+    assert!(upsert_one(&conn, "x", "PAIR", 5, &[venue_same, venue_new], 200, true).expect("fill"));
+    assert!(
+        !upsert_one(&conn, "x", "PAIR", 5, &[venue_same], 300, true).expect("nothing to add"),
+        "a fill that adds nothing writes nothing"
+    );
+    let rows = read_rows(&conn, "x", "PAIR", 5, start, start + DAY_MS - 1).expect("read");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].open, legacy_row.open, "{rows:?}");
+    assert_eq!(rows[1], venue_new);
+}
+
+/// A one-minute day the kept list names outlives its 30 days, in both tables; an unlisted day of
+/// the same market, a kept day of another market and a day the list stops naming do not.
+///
+/// Breakage: the prune ignoring the list (an old trade's bars are lost on the next start, the
+/// report of 2026-12-03), sparing by market or day alone (a whole market kept forever), or a
+/// replacement that keeps a day no longer claimed.
+#[test]
+fn a_kept_minute_day_outlives_its_retention() {
+    let conn = rusqlite::Connection::open_in_memory().expect("in-memory db");
+    init_schema(&conn).expect("v2 schema");
+    let today = now_unix_ms() / DAY_MS;
+    let old = today - retention_days(1) - 5;
+    for (table, quote, market, day) in [
+        ("chunks_v2", true, "KEPT", old),
+        ("chunks", false, "KEPT", old),
+        ("chunks_v2", true, "KEPT", old - 1),
+        ("chunks_v2", true, "GONE", old),
+    ] {
+        conn.execute(
+            &format!(
+                "INSERT INTO {table}(exchange, market, kind, day, rows, updated_ms) VALUES(?1, ?2, 1, ?3, ?4, 0)"
+            ),
+            rusqlite::params![
+                "x",
+                market,
+                day,
+                packed_rows(&[candle((day * DAY_MS) as f64, 10.0)], day * DAY_MS, quote)
+            ],
+        )
+        .expect("seed minute chunk");
+    }
+    let inventory = kept::minute_inventory(&conn).expect("inventory");
+    assert_eq!(inventory.floor_day, Some(old - 1));
+    assert_eq!(inventory.keys.len(), 2);
+    let listed = kept::replace_kept(
+        &conn,
+        &[
+            ("x".into(), "KEPT".into(), old),
+            ("x".into(), "KEPT".into(), old),
+            ("x".into(), "GONE".into(), old - 1),
+        ],
+        true,
+    )
+    .expect("replace");
+    assert_eq!(listed, 2, "a duplicate claim is one day");
+    // An incomplete claim adds to the list: the days a row it could not resolve kept stay.
+    let added =
+        kept::replace_kept(&conn, &[("x".into(), "OTHER".into(), old)], false).expect("add");
+    assert_eq!(added, 3, "adding keeps the days already listed");
+    kept::replace_kept(
+        &conn,
+        &[
+            ("x".into(), "KEPT".into(), old),
+            ("x".into(), "GONE".into(), old - 1),
+        ],
+        true,
+    )
+    .expect("replace back");
+    prune_expired(&conn);
+    let left = |table: &str| -> Vec<(String, i64)> {
+        conn.prepare(&format!(
+            "SELECT market, day FROM {table} WHERE kind = 1 ORDER BY market, day"
+        ))
+        .expect("query")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("rows")
+        .collect::<Result<_, _>>()
+        .expect("left")
+    };
+    assert_eq!(left("chunks_v2"), vec![("KEPT".to_string(), old)]);
+    assert_eq!(left("chunks"), vec![("KEPT".to_string(), old)]);
+    assert_eq!(kept::replace_kept(&conn, &[], true).expect("clear"), 0);
+    prune_expired(&conn);
+    assert!(left("chunks_v2").is_empty(), "a day no longer claimed goes");
 }

@@ -129,6 +129,8 @@ fn ordering_row(id: u64, path: &str) -> moon_core::feed::StrategyRow {
         kind: "Long".into(),
         kind_ordinal: 1,
         folder_path: path.into(),
+        last_edit_ms: 0,
+        active: Some(false),
         checked: false,
         is_short: false,
         fields: Vec::new(),
@@ -329,12 +331,13 @@ fn core_node(core: CoreId) -> NodeData {
     NodeData::Core {
         core,
         label: "core".into(),
-        active: 0,
+        active: None,
         total: 0,
         open_orders: 0,
         selected: false,
         checked: false,
         engine: None,
+        ram_saver: false,
     }
 }
 
@@ -345,7 +348,7 @@ fn folder_node(core: CoreId, path: &[&str]) -> NodeData {
         core,
         path: path.iter().map(|p| (*p).to_string()).collect(),
         label: "folder".into(),
-        active: 0,
+        active: None,
         total: 0,
         selected: false,
         checked: false,
@@ -363,7 +366,7 @@ fn strategy_node(core: CoreId) -> NodeData {
         open_orders: 0,
         server_checked: false,
         staged: None,
-        engine: None,
+        active: None,
         highlighted: false,
         is_short: false,
         cut: false,
@@ -452,13 +455,13 @@ fn preview_closures_wire_drag_chip_confinement() {
 #[test]
 fn subtree_tooltip_names_counts_and_open_orders_when_present() {
     let _locale = crate::test_locale::force("en");
-    let with_orders = RowCounts::subtree(1, 2, Some(3), None);
-    let counts_tip = rust_i18n::t!("strat.tree_counts_tip").to_string();
+    let with_orders = RowCounts::subtree(Some(1), 2, Some(3), None);
+    let counts_tip = rust_i18n::t!("strat.tree_counts_tip_running").to_string();
     let orders_tip = rust_i18n::t!("strat.tree_open_orders_tip").to_string();
     assert!(with_orders.tip.to_string().contains(&counts_tip));
     assert!(with_orders.tip.to_string().contains(&orders_tip));
 
-    let without_orders = RowCounts::subtree(1, 2, Some(0), None);
+    let without_orders = RowCounts::subtree(Some(1), 2, Some(0), None);
     assert_eq!(without_orders.tip.to_string(), counts_tip);
     assert_eq!(without_orders.orders, ORDERS_NONE);
 }
@@ -469,14 +472,14 @@ fn subtree_tooltip_names_counts_and_open_orders_when_present() {
 #[test]
 fn subtree_counts_are_spelled_with_words_and_folders_leave_orders_blank() {
     let _locale = crate::test_locale::force("en");
-    let core = RowCounts::subtree(54, 57, Some(50), Some(true));
+    let core = RowCounts::subtree(Some(54), 57, Some(50), Some(true));
     assert_eq!(core.primary, "54 of 57 on");
     assert_eq!(core.orders, "50 ord.");
-    let folder = RowCounts::subtree(3, 4, None, Some(true));
+    let folder = RowCounts::subtree(Some(3), 4, None, Some(true));
     assert_eq!(folder.primary, "3 of 4 on");
     assert!(folder.orders.is_empty());
     // A stopped engine runs nothing, whatever is ticked — the same zero as before the rewording.
-    let stopped = RowCounts::subtree(38, 38, Some(0), Some(false));
+    let stopped = RowCounts::subtree(Some(0), 38, Some(0), Some(false));
     assert_eq!(stopped.primary, "0 of 38 on");
 }
 
@@ -561,7 +564,7 @@ mod core_row_layout {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let step = 0.0;
             // Widest realistic figures: three-digit strategy counts, two-digit orders.
-            let counts = RowCounts::subtree(999, 999, Some(99), Some(true));
+            let counts = RowCounts::subtree(Some(999), 999, Some(99), Some(true));
             let slots = RunSlots {
                 status: false,
                 trading: true,

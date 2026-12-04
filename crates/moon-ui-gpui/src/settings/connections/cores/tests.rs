@@ -195,6 +195,7 @@ fn row(key: u64, name: &str, addr: &str, feeds_on: u8, dot: CoreDot) -> CoreList
         feeds_on,
         active: dot != CoreDot::Off,
         dot,
+        compact: false,
     }
 }
 
@@ -307,6 +308,7 @@ fn card() -> CoreCard {
         proto: Some(TransportVersion::ALL[0]),
         preset: WorkspaceMembership::default(),
         total: TotalMode::default(),
+        compact: None,
     }
 }
 

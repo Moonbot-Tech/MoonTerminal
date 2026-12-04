@@ -431,6 +431,16 @@ pub(in crate::chartdx) struct PaneRender {
     pub(in crate::chartdx) archived_store:
         Option<Rc<moon_core::session::order_lines::OrderLineStore>>,
     pub(in crate::chartdx) archived_store_key: Option<(u64, u64, u64, u64)>,
+    /// Last `order_line_snapshots_rev` of this pane's core the userdata buffer was built with:
+    /// the core's kept order lines ride the same buffer as the live orders.
+    pub(in crate::chartdx) last_core_lines_rev: u64,
+    /// The store built from the core's kept order lines on this pane's market, and the
+    /// `(order_line_snapshots_rev, live uid signature, Moonbot-lines style)` it was built for.
+    /// Rebuilt only when the snapshot, the set of orders the live store holds or the trade style
+    /// changes — not on every order message.
+    pub(in crate::chartdx) core_lines_store:
+        Option<Rc<moon_core::session::order_lines::OrderLineStore>>,
+    pub(in crate::chartdx) core_lines_key: Option<(u64, u64, bool)>,
     /// Strategy snapshots can change order appearance without an order update.
     pub(in crate::chartdx) last_order_strategies_rev: u64,
     /// Sparse strategy snapshots inherit defaults from a separately arriving schema.
@@ -477,6 +487,9 @@ pub(in crate::chartdx) struct PaneRender {
     /// Entry-price notice signature encoded into userdata (`data_state::entry_range`); `0` means
     /// none is drawn, which is also what a fresh pane draws.
     pub(in crate::chartdx) last_entry_range_sig: u64,
+    /// Bits of the round-trip commission the order-line captions were last built with, so a
+    /// change rebuilds them.
+    pub(in crate::chartdx) last_caption_fee: u32,
     /// Prepared order-line labels for size, percentage, and quantity, rebuilt when orders change.
     /// `prepare_text` draws them and maps Y through `view` each frame.
     pub(in crate::chartdx) order_labels: Vec<OrderLabel>,
@@ -810,6 +823,9 @@ impl PaneRender {
             last_overlay_rev: u64::MAX,
             archived_store: None,
             archived_store_key: None,
+            last_core_lines_rev: u64::MAX,
+            core_lines_store: None,
+            core_lines_key: None,
             last_order_strategies_rev: u64::MAX,
             last_order_schema_rev: u64::MAX,
             last_order_zone_sig: 0,
@@ -829,6 +845,7 @@ impl PaneRender {
             ud_scratch: UdScratch::default(),
             last_warn_sig: u64::MAX,
             last_entry_range_sig: 0,
+            last_caption_fee: 0,
             order_labels: Vec::new(),
             order_age_now_ms: None,
             order_age_fills: Vec::new(),

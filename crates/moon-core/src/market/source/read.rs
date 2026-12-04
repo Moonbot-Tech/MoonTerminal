@@ -336,6 +336,29 @@ impl MarketDataSource {
         Ok(price)
     }
 
+    /// The best price a marketable order on `market` meets: the best ask for a buy (`asks`), the
+    /// best bid for a sell.
+    ///
+    /// Read from the core's own markets-list quote, the bid and ask Moonbot itself trades against.
+    /// It refreshes every couple of seconds, so in a fast move it can trail the market by that
+    /// much. The streamed order book is deliberately NOT used: switching a chart's book layer off
+    /// stops its stream but leaves the last book in the store, with no timestamp to tell it is
+    /// frozen, and a frozen ask would be worse than a quote two seconds old. `None` when the
+    /// quote holds no finite positive price on that side.
+    pub fn touch_price(&self, core: CoreId, market: &str, asks: bool) -> Option<f64> {
+        let live = |p: f64| p.is_finite() && p > 0.0;
+        let client = {
+            let inner = self.inner.read().expect("market source poisoned");
+            let provider = inner.market_provider(core, market)?;
+            inner
+                .clients
+                .get(&provider)
+                .and_then(SharedMoonClient::get)?
+        };
+        let price = client.snapshot_versioned()?.markets().price(market)?;
+        Some(if asks { price.ask } else { price.bid }).filter(|p| live(*p))
+    }
+
     /// Return the core's time of the newest retained trade on `market`, in Unix milliseconds.
     ///
     /// Reads the ring directly rather than a chart's windowed copy, so a trade stamped ahead of
@@ -377,11 +400,24 @@ impl MarketDataSource {
             let inner = self.inner.read().expect("market source poisoned");
             let catalog_provider = inner.core_provider.get(&core).copied()?;
             let exchange = inner.exchange_of_provider(catalog_provider);
-            let provider = super::routing::quote_provider(
-                Some(catalog_provider),
-                inner.market_provider_overrides.get(&core),
-                "USDT",
-            )?;
+            // A split Compact-only group has no currency override: its coin/USDT market lives
+            // with the core that owns it, whichever spelling the exchange uses.
+            let owner = inner.market_owners.get(&core).and_then(|owners| {
+                crate::symbol::parse::market_names_for(
+                    &currency.to_ascii_uppercase(),
+                    "USDT",
+                    exchange,
+                )
+                .find_map(|name| owners.get(name.as_str()).copied())
+            });
+            let provider = match owner {
+                Some(owner) => owner,
+                None => super::routing::quote_provider(
+                    Some(catalog_provider),
+                    inner.market_provider_overrides.get(&core),
+                    "USDT",
+                )?,
+            };
             let client = inner
                 .clients
                 .get(&provider)
@@ -631,7 +667,9 @@ impl MarketDataSource {
 
     /// Return the market-data provider core for a consumer core.
     ///
-    /// This is the catalog deduplication key: cores in the same exchange/currency group share it.
+    /// This is the catalog deduplication key: cores in the same exchange/currency group share it,
+    /// except in a group split between its Compact cores, where each Ready Compact core with a
+    /// listed catalog is its own catalog provider (the group's other cores keep the elected one).
     /// Individual market values use [`Self::provider_of_market`] instead.
     pub fn provider_of(&self, core: CoreId) -> Option<CoreId> {
         self.inner
@@ -642,8 +680,10 @@ impl MarketDataSource {
             .copied()
     }
 
-    /// Return the tape for this market's quote group, falling back to the core's catalog provider.
-    /// Separate mode publishes no overrides, so every market stays on its own core.
+    /// Return the core whose tape serves this market for `core`: the market's owner when a split
+    /// Compact-only group on the core's exchange owns it, else the provider of the market's quote
+    /// group, else the core's catalog provider. Separate mode publishes no overrides or owners, so
+    /// every market stays on its own core.
     pub fn provider_of_market(&self, core: CoreId, market: &str) -> Option<CoreId> {
         self.inner
             .read()
@@ -1406,6 +1446,19 @@ impl MarketDataSource {
             .collect()
     }
 
+    /// The market names `core`'s OWN catalog lists, whoever its provider is.
+    ///
+    /// Returns:
+    ///     The names; `None` while the core has no client, snapshot or listed market yet — a list
+    ///     still arriving must not read as a core that holds nothing.
+    pub(crate) fn catalog_names(
+        &self,
+        core: CoreId,
+    ) -> Option<std::collections::HashSet<Box<str>>> {
+        let snapshot = self.core_client(core)?.snapshot_versioned()?;
+        listed_names(snapshot.markets())
+    }
+
     /// The coins `core` can trade right now: one list token per market of its provider's catalog
     /// that the exchange reports as trading and that is quoted in the core's own currency.
     ///
@@ -1678,6 +1731,25 @@ fn detect_trade_rows<'a>(
     rows.filter(|row| row.unix_millis() >= from_ms && row.unix_millis() < now_ms)
         .copied()
         .collect()
+}
+
+/// The market names a client's list holds.
+///
+/// Returns:
+///     The names; `None` while the list holds no market yet — a list still arriving must not read
+///     as a core that holds nothing.
+pub(crate) fn listed_names(
+    markets: &moonproto::state::MarketsState,
+) -> Option<std::collections::HashSet<Box<str>>> {
+    if markets.market_count() == 0 {
+        return None;
+    }
+    Some(
+        markets
+            .iter()
+            .map(|handle| Box::from(handle.name()))
+            .collect(),
+    )
 }
 
 #[cfg(test)]

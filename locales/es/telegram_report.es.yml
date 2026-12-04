@@ -92,6 +92,7 @@ telegram.report_prev: "Anterior"
 telegram.report_next: "Siguiente"
 
 telegram.report_unvalued: "Sin valoración"
+telegram.report_volume_partial: "%{amount} (sin contar: %{n})"
 telegram.report_quote_unknown: "divisa desconocida"
 
 telegram.report_empty: "No hay operaciones cerradas en este período"

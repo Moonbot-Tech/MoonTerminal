@@ -47,6 +47,8 @@ impl MarketDataSource {
                 clients: HashMap::new(),
                 core_provider: HashMap::new(),
                 market_provider_overrides: HashMap::new(),
+                market_owners: HashMap::new(),
+                recorder_rescan: Default::default(),
                 provider_orderbook_kind: HashMap::new(),
                 cursors: HashMap::new(),
                 market_revisions: HashMap::new(),
@@ -216,6 +218,18 @@ impl MarketDataSource {
         /// The whole-pass batch is fine when each market carries three buckets and far too large
         /// when a first pass carries a day of them.
         const MERGE_CHUNK_MARKETS: usize = 256;
+        // A core whose storage scope changed starts its markets over as first passes; see
+        // `MarketDataSourceInner::recorder_rescan`.
+        let rescan = std::mem::take(
+            &mut self
+                .inner
+                .write()
+                .expect("market source poisoned")
+                .recorder_rescan,
+        );
+        if !rescan.is_empty() {
+            last_written.retain(|(provider, _), _| !rescan.contains(provider));
+        }
         // Snapshot providers under a short read lock and perform all work after releasing it.
         let (cache, providers) = {
             let inner = self.inner.read().expect("market source poisoned");
@@ -446,6 +460,16 @@ impl MarketDataSource {
         for overrides in inner.market_provider_overrides.values_mut() {
             overrides.retain(|_, provider| *provider != core);
         }
+        // A departed owner's markets fall back to each consumer's own catalog until the next
+        // assignment hands them to a remaining Compact core.
+        inner.market_owners.remove(&core);
+        for owners in inner.market_owners.values_mut() {
+            if owners.values().any(|owner| *owner == core) {
+                let mut kept = (**owners).clone();
+                kept.retain(|_, owner| *owner != core);
+                *owners = std::sync::Arc::new(kept);
+            }
+        }
         inner.core_venue.remove(&core);
         inner.archive.forget_provider(core);
         inner.native_backfill.forget_provider(core);
@@ -529,6 +553,31 @@ impl MarketDataSource {
             return false;
         }
         inner.market_provider_overrides = overrides.clone();
+        true
+    }
+
+    /// Make the kline recorder read `core`'s markets as first passes on its next pass, because the
+    /// core's trade storage scope changed and its rings may have started over (see
+    /// `MarketDataSourceInner::recorder_rescan`). The coordinator calls it when a role changes.
+    pub fn rescan_recorded_trades(&self, core: CoreId) {
+        self.inner
+            .write()
+            .expect("market source poisoned")
+            .recorder_rescan
+            .insert(core);
+    }
+
+    /// Publish the per-market tape owners of Compact-only groups, keyed by consumer core, and
+    /// report whether routing changed.
+    pub fn set_market_owners(
+        &self,
+        owners: &HashMap<CoreId, std::sync::Arc<HashMap<Box<str>, CoreId>>>,
+    ) -> bool {
+        let mut inner = self.inner.write().expect("market source poisoned");
+        if inner.market_owners == *owners {
+            return false;
+        }
+        inner.market_owners = owners.clone();
         true
     }
 
@@ -661,6 +710,7 @@ impl MarketDataSource {
             let mut inner = self.inner.write().expect("market source poisoned");
             inner.core_provider.clear();
             inner.market_provider_overrides.clear();
+            inner.market_owners.clear();
             inner.cursors.clear();
             inner.market_revisions.clear();
             inner.provider_generations.clear();
@@ -702,17 +752,24 @@ impl MarketDataSource {
         }
     }
 
-    /// `core`'s feed saw the core answer its chart-archive request for `market` — see
+    /// `core`'s feed saw the core answer its chart-archive request `ticket` for `market` — see
     /// [`super::archive::ArchiveGate::answered`]. Any core, not only an elected provider: the tape
     /// stage asks every connected core of the venue.
-    pub fn archive_answered(&self, core: CoreId, market: &str, epoch: u64) {
+    pub fn archive_answered(
+        &self,
+        core: CoreId,
+        market: &str,
+        epoch: u64,
+        ticket: u64,
+        answer: &crate::feed::ChartArchiveAnswer,
+    ) {
         let archive = self
             .inner
             .read()
             .expect("market source poisoned")
             .archive
             .clone();
-        archive.answered(core, market, epoch);
+        archive.answered(core, market, epoch, ticket, answer);
     }
 
     /// Pull this market's book from its routed tape, refusing an ownership change mid-read.

@@ -158,6 +158,9 @@ impl Shell {
             this.drain_repin_requests(cx);
             this.drain_panel_detach_requests(cx);
             this.drain_engine_action_toasts(cx);
+            this.drain_restart_offers(cx);
+            this.drain_server_chart_toasts(cx);
+            this.drain_trade_sound_toast(cx);
             this.drain_strategy_edit_toasts(cx);
             this.drain_missing_sound_toasts(cx);
             // Main-open requests live on Backend, while DockArea activation needs this native
@@ -205,8 +208,8 @@ impl Shell {
         })
         .detach();
 
-        // Shared Auto topology and rail width have a separate channel: edits in one group must
-        // update every other open Auto Shell without waking all scoped panel queries.
+        // Shared Auto topology, rail width and rail folds have a separate channel: edits in one
+        // group must update every other open Auto Shell without waking all scoped panel queries.
         let auto_layout_revision = backend.read(cx).auto_workspace_layout_revision();
         cx.observe(&auto_layout_revision, |this, _, cx| {
             this.defer_workspace_window_sync(cx);
@@ -580,6 +583,7 @@ impl Shell {
             window_active: true,
             header_core_selector_open: false,
             header_workspace_mode_open: false,
+            header_market_open: false,
             core_settings_open: false,
             core_settings_target: None,
             core_settings_armed: None,

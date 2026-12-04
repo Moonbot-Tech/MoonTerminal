@@ -3,7 +3,7 @@
 //! detached-window state lives in `docks.json` and `detached.json`; legacy compatibility
 //! fields remain readable. A corrupt or missing file yields the default.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,8 +18,8 @@ pub use lines_carry::stamp_carried_lines;
 pub use empty::{EmptyBlock, EmptyPlaces, EmptySlot};
 
 use serde_compat::{
-    de_arrow_scale, de_auto_workspace_rail_width, de_book_kind, de_book_width,
-    de_candle_volume_alpha, de_candle_volume_height, de_candle_volume_scale,
+    de_arrow_scale, de_auto_workspace_rail_folded, de_auto_workspace_rail_width, de_book_kind,
+    de_book_width, de_candle_volume_alpha, de_candle_volume_height, de_candle_volume_scale,
     de_candle_volume_style, de_candle_volume_tf_s, de_clock_zone, de_connector_thickness,
     de_hvol_price_frame_pct, de_hvol_side, de_hvol_tf_s, de_hvol_width, de_ladder_big_pct,
     de_lenient_auto_figures, de_lenient_chart_labels, de_lenient_false, de_lenient_graphics,
@@ -183,6 +183,22 @@ pub struct WindowLayout {
     /// preferences cannot reject the surrounding layout or produce an unusable rail.
     #[serde(default, deserialize_with = "de_auto_workspace_rail_width")]
     pub auto_workspace_rail_width: Option<f32>,
+    /// Group headings of the Auto rail whose cores are folded away, shared by every group window
+    /// exactly like [`Self::auto_workspace_rail_width`].
+    ///
+    /// Each entry is a heading's identity, never its position or caption: `server/<address>` or
+    /// `server/unknown` for a machine heading, `exchange/<code>-<dex>` or `exchange/unknown` for a
+    /// top-level exchange heading, and `server/<…>/exchange/<…>` for one nested under a machine.
+    /// The address is the same local fact `core_server_names` is already keyed by. An absent key —
+    /// every layout written before the fold existed — means every heading is expanded. Heap-backed
+    /// so `WindowLayout` stays off the stack, decoded leniently so a hand edit of the wrong shape
+    /// cannot discard the surrounding layout, and omitted from the file while empty.
+    #[serde(
+        default,
+        deserialize_with = "de_auto_workspace_rail_folded",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    pub auto_workspace_rail_folded: BTreeSet<String>,
     /// Workspace preset for any group that has never chosen one, seeded once on a brand-new profile.
     ///
     /// `None` — every layout written before this field existed — resolves to
@@ -247,6 +263,11 @@ pub struct WindowLayout {
     /// discard the complete window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub strategies_human_labels: Option<bool>,
+    /// Strategies: whether a Compact core's root row carries the "Compact" badge.
+    ///
+    /// `None` keeps the Strategies-owned default (on). Read leniently, like its siblings.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub strategies_compact_badge: Option<bool>,
     /// Strategies, "WL distribution" tab: the order its core rows were arranged in, as core
     /// uids. The top row receives coins first. Cores it does not name follow in tree order, so
     /// an absent or partial list is complete by construction. Read leniently so a malformed hand
@@ -436,6 +457,9 @@ pub struct WindowLayout {
     /// complete window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub profit_monitor_exchange_icons: Option<bool>,
+    /// Profit Monitor: whether a Compact core's row carries the "Compact" badge after its name.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub profit_monitor_compact_badge: Option<bool>,
     /// Profit Monitor: whether the profit cell appends the latest closed trade in parentheses.
     #[serde(default, deserialize_with = "de_lenient")]
     pub profit_monitor_last_trade: Option<bool>,
@@ -903,6 +927,14 @@ pub struct WindowLayout {
     /// means never migrated.
     #[serde(default, deserialize_with = "de_lenient_u32")]
     pub screener_columns_migration: Option<u32>,
+    /// Screener: whether a multi-core scope lists one row per core instead of one row per coin
+    /// per exchange.
+    ///
+    /// `None` keeps the grouped rows, the Screener's default since #1492; `Some(true)` is the
+    /// trader's choice to read every core's leverage, PnL and Session on a line of its own. Read
+    /// leniently so a malformed hand edit cannot discard the complete window layout.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_rows_per_core: Option<bool>,
     /// Panel-tab index in its "home" tab strip at DETACH time, so returning it to the dock restores
     /// THE SAME position rather than the canonical priority position. Key: `group:panel`
     /// (for example, `default:Orders`). No entry → return by priority.

@@ -6,7 +6,7 @@
 //! per-currency row of the rule judges it — and hands them here in memory. One drawing job at a time then
 //! asks the tape recorder for each trade's prints — at least ten seconds before the entry and
 //! three after the exit ([`window`]) — waits while the recorder has not seen the stream pass that
-//! end (or is busy,
+//! end or holds no print to draw (or is busy,
 //! or has not seen the close yet) and, for a shorter while, for the core's answer on the trade's
 //! order lines, and draws the picture ([`crate::deal_chart`]) into
 //! the charts folder beside the notifications file. The owner thread then queues one photo row per
@@ -14,7 +14,9 @@
 //!
 //! The tape is the recorder's (`moon_core::market::tape_recorder`), which the station always runs
 //! and the terminal only with `channels.tape_recorder` on. A trade the recorder does not remember —
-//! it was off, or the process restarted after the close — gets no picture. So does a trade whose
+//! it was off, or the process restarted after the close — gets no picture. So does one whose tape
+//! still holds no print to draw when the wait runs out ([`readiness`]): no core streamed the
+//! pair, and an empty frame is not a picture of the trade. So does a trade whose
 //! picture was decided but not drawn when the process stopped: the queue lives in memory.
 
 use std::collections::BTreeMap;
@@ -30,7 +32,7 @@ use moon_core::feed::ArchivedLineKind;
 use moon_core::market::tape_recorder::{self, TapeMiss, TradeId, TradeTape};
 use moon_core::telegram::runtime::{NotifyStore, chart_spool_dir, push_photo};
 
-use crate::deal_chart::{DealChart, Money, render};
+use crate::deal_chart::{DealChart, Money, drawable, render};
 use crate::notify::render::trade_card;
 use crate::notify::tick::lock_store;
 use crate::notify::trades::ClosedTrade;
@@ -46,9 +48,10 @@ const LEAD_MIN_MS: i64 = 10_000;
 const LEAD_CAP_MS: i64 = 600_000;
 /// How much the picture shows after the exit (LinKvo 04.10).
 const TAIL_MS: i64 = 3_000;
-/// How long a picture waits for the stream to pass its last second before it is drawn with what
-/// there is, and how long a recorder that does not answer for the trade is asked again before the
-/// picture is given up.
+/// How long a picture waits for the stream to pass its last second, and for a first print to
+/// draw, before it is drawn with what there is — or given up, when that is no print at all — and
+/// how long a recorder that does not answer for the trade is asked again before the picture is
+/// given up.
 const WAIT: Duration = Duration::from_secs(90);
 /// How long the order lines are waited for: a core that never answers for them — too old for the
 /// request, or its archive failed — must not hold every picture for the whole [`WAIT`].
@@ -232,9 +235,21 @@ fn draw_all(
         };
         let lines = trade_lines(core, trade.report_uid);
         let lines_due = lines.is_some() || waited >= LINES_WAIT;
-        if waited < WAIT && !(tape.settled && lines_due) {
-            outcome.waiting.extend(entries);
-            continue;
+        match readiness(&tape, lines_due, waited) {
+            Readiness::Wait => {
+                outcome.waiting.extend(entries);
+                continue;
+            }
+            Readiness::Empty => {
+                log::info!(
+                    "telegram chart {} core {core} trade {rec_id}: no print to draw ({} print(s) held, recorded {:?}), no picture",
+                    trade.coin,
+                    tape.ticks.len(),
+                    tape.covered
+                );
+                continue;
+            }
+            Readiness::Draw => {}
         }
         let lines = lines.unwrap_or_default();
         if lines.unreadable {
@@ -258,6 +273,42 @@ fn draw_all(
         });
     }
     outcome
+}
+
+/// What a drawing job does with one trade's tape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Readiness {
+    /// Asked again on the next job.
+    Wait,
+    /// Drawn now.
+    Draw,
+    /// Given up: no picture.
+    Empty,
+}
+
+/// Whether `tape` is drawn now, waited for, or given up.
+///
+/// `settled` only says nothing more is coming, not that anything came: a donor without the
+/// pair's ring kept pulsing past the window, so a trade nobody observed read as a quiet market
+/// and went out as order lines over an empty frame. A tape with no print to draw is therefore
+/// waited for like an unsettled one — catch-up may still file the stretch — and past [`WAIT`] it
+/// gets no picture, as a trade the recorder never saw gets none. A tape with prints keeps its
+/// picture whatever its holes: a long trade is recorded only around its entry and its exit.
+fn readiness(tape: &TradeTape, lines_due: bool, waited: Duration) -> Readiness {
+    let prints = has_prints(tape);
+    if waited < WAIT && !(tape.settled && lines_due && prints) {
+        Readiness::Wait
+    } else if prints {
+        Readiness::Draw
+    } else {
+        Readiness::Empty
+    }
+}
+
+/// Whether the picture of `tape` would draw at least one print ([`drawable`] over [`window`]).
+fn has_prints(tape: &TradeTape) -> bool {
+    let window = window(tape.open_ms, tape.close_ms, run_up_ms());
+    tape.ticks.iter().any(|t| drawable(t, window))
 }
 
 /// The order lines and the stop the core archived for the trade. `None` while the store has no

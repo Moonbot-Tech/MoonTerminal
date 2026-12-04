@@ -57,6 +57,8 @@ pub(super) struct LiveContext {
     pub(super) venues: HashMap<CoreId, CoreVenue>,
     /// Current configured names keyed by core.
     pub(super) core_names: HashMap<CoreId, String>,
+    /// Cores that reported themselves Compact (extreme RAM savings mode).
+    pub(super) compact: HashSet<CoreId>,
     /// Configured cores in canonical display order.
     pub(super) core_order: Vec<CoreId>,
     /// Cores the user marked active, whether or not they are currently connected.
@@ -133,6 +135,9 @@ pub(super) struct MonitorRow {
     pub(super) positive_orders: i64,
     /// Core identity used only for canonical Core-mode ordering.
     pub(super) primary_core: CoreId,
+    /// Whether this is a Core-mode row of a Compact core, which draws the badge after the name.
+    /// Always `false` for an Exchange row: it stands for several cores, not one.
+    pub(super) compact: bool,
     /// Profit of the newest closed trade among this row's cores, when the period holds one.
     pub(super) last_profit: Option<f64>,
     /// Close date `last_profit` came from; zero when no dated trade exists.
@@ -354,6 +359,8 @@ pub(super) fn idle_rows(
         .filter(|core| live.active.contains(core) && !traded.contains(core))
         .map(|core| MonitorRow {
             name: core_row_name(core, live, None, labels),
+            // Idle rows exist in Core mode only.
+            compact: live.compact.contains(&core),
             primary_core: core,
             venue: live
                 .venues
@@ -441,6 +448,7 @@ pub(super) fn grouped_rows(
                     GroupMode::Core => core_row_name(core, live, report, &labels),
                     GroupMode::Exchange => venue_section_label(venue),
                 },
+                compact: mode == GroupMode::Core && live.compact.contains(&core),
                 primary_core: core,
                 venue: venue.cloned(),
                 ..MonitorRow::default()

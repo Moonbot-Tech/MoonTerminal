@@ -1,4 +1,5 @@
-//! Startup tape retention always runs once before autoload may fetch missing history.
+//! Startup tape retention always runs once before autoload may fetch missing history, followed
+//! by the claim on the kline cache's one-minute days (`candles`).
 //! A short delay lets core catalogs resolve the retention owners before the worker starts.
 
 use std::sync::{Mutex, OnceLock};
@@ -21,7 +22,8 @@ enum Phase {
     Waiting(Instant),
     /// The cleanup is on the background executor.
     Running,
-    /// Ran or failed — nothing more this process.
+    /// The tape's pass ran or failed — the autoload may go. The candle claim (`candles`) may still
+    /// be running behind it; it runs once too.
     Done,
 }
 
@@ -60,7 +62,20 @@ pub(crate) fn tick(backend: &Backend, cx: &App) {
                             log::warn!("[x] startup trades cleanup failed: {error:#}")
                         }
                     }
+                    // The autoload waits for the tape's pass only: the candle claim below decides
+                    // nothing it fetches.
                     *lock() = Phase::Done;
+                    // Independent of the tape's pass: an empty trades file or a failed trim says
+                    // nothing about which candle days a trade lies in.
+                    match context.keep_candles() {
+                        Ok(claim) => log::info!(
+                            "[x] startup candle keep: {} claimant row(s), {} unresolved, {} one-minute day(s) kept",
+                            claim.claimants,
+                            claim.unresolved,
+                            claim.days
+                        ),
+                        Err(error) => log::warn!("[x] startup candle keep failed: {error:#}"),
+                    }
                 })
                 .detach();
         }

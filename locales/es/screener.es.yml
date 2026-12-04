@@ -47,6 +47,7 @@ screener.listed_short_both: "Ambos"
 screener.listed_short_spot_only: "Cont."
 screener.listed_short_futures_only: "Futu."
 screener.default_view: "Vista predeterminada"
+screener.rows_per_core: "Una fila por núcleo"
 # The auto-figures column (docs-internal/AUTO_FIGURES.md 13.4): its filter list and approach box,
 # the Calculate button with its progress (`%{done}` of `%{total}` markets) and tooltips, the words a
 # cell shows, and what an empty table says while the filter has nothing to go by. The column's own
@@ -70,3 +71,4 @@ screener.af_running: "Calculando figuras automáticas…"
 screener.copy_coins_on_screen: "Copiar monedas en pantalla"
 screener.copy_coins_through_row: "Copiar monedas hasta esta fila"
 screener.coins_copied: "Monedas copiadas: %{n}"
+screener.d72h_compact_tip: "Datos de un núcleo Compact: guarda unas 25 h de velas, así que aquí es el movimiento de unas 25 h, no de 72"

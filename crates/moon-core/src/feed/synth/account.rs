@@ -88,9 +88,11 @@ pub(super) fn send_account_state(
     let _ = tx.send(FeedMsg::Assets(assets(core_uid, market, price)));
     let _ = tx.send(FeedMsg::TransferAssets(transfer_assets(core_uid, now)));
     let _ = tx.send(FeedMsg::License(license(core_uid, now)));
+    let addressed = std::env::var_os("MOON_SYNTH_CORE_UPDATE").is_some();
     let _ = tx.send(FeedMsg::CoreVersion {
-        version: 772,
-        suffix: Some(String::new()),
+        // 7.73 N6 is the first build the update queue sends the addressed request to.
+        version: if addressed { 773 } else { 772 },
+        suffix: Some(if addressed { "N6" } else { "" }.to_string()),
     });
     let _ = tx.send(FeedMsg::Endpoint(CoreEndpoint {
         address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10 + (core_uid % 200) as u8)),
@@ -99,6 +101,12 @@ pub(super) fn send_account_state(
     send_health(core_uid, tx);
     let _ = tx.send(FeedMsg::ApiExpiry(api_expiry(core_uid, now)));
     let _ = tx.send(FeedMsg::Problems(problems(core_uid, now)));
+    if let Some(state) = linux_update(core_uid, now) {
+        let _ = tx.send(FeedMsg::LinuxUpdate(Some(Arc::new(state))));
+    }
+    if let Some(build) = test_build() {
+        let _ = tx.send(FeedMsg::CoreTestBuild(Some(build)));
+    }
     send_telegram(tx);
     let _ = tx.send(FeedMsg::ChartText(vec![ChartTextRows {
         market: market.to_string(),
@@ -107,6 +115,158 @@ pub(super) fn send_account_state(
     let rows = orders(core_uid, market, price, strategy, now);
     let _ = tx.send(FeedMsg::Orders(rows.clone().into()));
     let _ = tx.send(FeedMsg::OrderLines(rows.into()));
+}
+
+/// UID the synthetic core gives every addressed update request.
+const SYNTH_CORE_UPDATE_UID: u64 = 0x5EED_0006;
+
+/// Answer an addressed core update the way `MOON_SYNTH_CORE_UPDATE` names, and nothing else.
+///
+/// The only way to put an addressed update's stages on screen without a 7.73 N6 core: a real one
+/// would actually update. The request's UID comes back first, as the live feed sends it, and then
+/// the one stage or answer the variable names.
+///
+/// Args:
+///     cmd: A command the terminal queued for this core.
+///     tx: Feed channel to answer on.
+pub(super) fn answer_core_update(cmd: &crate::feed::CoreCmd, tx: &FeedTx) {
+    use crate::feed::{CoreCmd, CoreUpdateProgress, CoreUpdateStage};
+    if !matches!(
+        cmd,
+        CoreCmd::UpdateVersion {
+            addressed: true,
+            ..
+        }
+    ) {
+        return;
+    }
+    let Ok(raw) = std::env::var("MOON_SYNTH_CORE_UPDATE") else {
+        return;
+    };
+    let uid = SYNTH_CORE_UPDATE_UID;
+    let _ = tx.send(FeedMsg::CoreUpdateSent(Ok(uid)));
+    let stage = |stage, error: &str| {
+        FeedMsg::CoreUpdateProgress(Some(CoreUpdateProgress {
+            request_uid: uid,
+            stage,
+            error: error.to_string(),
+        }))
+    };
+    let msg = match raw.trim().to_ascii_lowercase().as_str() {
+        "downloading" => stage(CoreUpdateStage::Downloading, ""),
+        "preparing" => stage(CoreUpdateStage::Preparing, ""),
+        "closing" => stage(CoreUpdateStage::Closing, ""),
+        "failed" => stage(CoreUpdateStage::Failed, "Not enough free disk space"),
+        "ready" => FeedMsg::CoreUpdateReply {
+            reply_to: uid,
+            error: String::new(),
+        },
+        "refused" => FeedMsg::CoreUpdateReply {
+            reply_to: uid,
+            error: "Version MoonBot-N6 is not available".to_string(),
+        },
+        _ => return,
+    };
+    let _ = tx.send(msg);
+}
+
+/// The test-build discovery `MOON_SYNTH_TEST_BUILD` names, or `None` when it is unset.
+///
+/// The only way to put the latest-test-build button on screen without a 7.73 N8 core. `ready`
+/// advertises `7.73 N9`, `checking` is a first check with nothing found yet, `failed` is a failed
+/// check that keeps the earlier `7.73 N9`, and `none` is a check that found no test build.
+fn test_build() -> Option<crate::feed::CoreTestBuild> {
+    use crate::feed::{CoreTestBuild, CoreTestBuildStatus as Status, CoreTestBuildVersion};
+    let raw = std::env::var("MOON_SYNTH_TEST_BUILD").ok()?;
+    let n9 = || CoreTestBuildVersion {
+        version: 773,
+        suffix: "N9".to_string(),
+        display: "7.73 N9".to_string(),
+        install_name: "MoonBot-N9".to_string(),
+    };
+    let (status, latest, error) = match raw.trim().to_ascii_lowercase().as_str() {
+        "ready" => (Status::Ready, Some(n9()), ""),
+        "checking" => (Status::Checking, None, ""),
+        "failed" => (
+            Status::Failed,
+            Some(n9()),
+            "Update server returned HTTP 503",
+        ),
+        "none" => (Status::Ready, None, ""),
+        _ => return None,
+    };
+    Some(CoreTestBuild {
+        status,
+        latest,
+        error: error.to_string(),
+    })
+}
+
+/// A VPS Ubuntu status in the phase `MOON_SYNTH_LINUX_UPDATE` names, or `None` when it is unset.
+///
+/// The only way to put the Core Status Linux row on screen without a real VPS: a live core's
+/// status changes only when its host's packages do, and pressing the button there would hold that
+/// host's trading. Each synthetic core sits on its own address (see the endpoint above), so the
+/// host id follows the same `uid % 200`. Nothing answers a Start or Cancel: the command drain
+/// executes nothing.
+///
+/// Args:
+///     core_uid: The synthetic core's uid.
+///     now: The moment everything here is stamped with, in Unix milliseconds.
+fn linux_update(core_uid: u64, now: f64) -> Option<crate::feed::LinuxUpdateState> {
+    use crate::feed::{LinuxUpdateEvent, LinuxUpdatePhase, LinuxUpdateSeverity, LinuxUpdateState};
+    let raw = std::env::var("MOON_SYNTH_LINUX_UPDATE").ok()?;
+    let phase = LinuxUpdatePhase::parse(raw.trim());
+    let secs = (now / 1000.0) as i64;
+    let installing = phase == LinuxUpdatePhase::Installing;
+    let failed = phase == LinuxUpdatePhase::Failed;
+    let journal = phase.is_running() || phase == LinuxUpdatePhase::Done;
+    Some(LinuxUpdateState {
+        host_id: format!("synth-vps-{}", core_uid % 200),
+        host: format!("synth-vps-{}", core_uid % 200),
+        revision: 7,
+        detail: match phase {
+            LinuxUpdatePhase::Preparing => "Waiting for entry cancellations: BB1".to_string(),
+            LinuxUpdatePhase::Installing => "Installing Ubuntu packages".to_string(),
+            LinuxUpdatePhase::Done => "Linux updated; cores ready".to_string(),
+            _ => String::new(),
+        },
+        phase,
+        available: Some(7),
+        severity: LinuxUpdateSeverity::Noncritical,
+        checked_utc: Some(secs - 3_600),
+        check_error: if failed {
+            "apt-get exited with code 100".to_string()
+        } else {
+            String::new()
+        },
+        severity_error: String::new(),
+        cores: vec!["BB1".to_string(), "BinF1".to_string()],
+        progress_percent: if installing {
+            "42".to_string()
+        } else {
+            String::new()
+        },
+        progress_message: if installing {
+            "Unpacking libssl3".to_string()
+        } else {
+            String::new()
+        },
+        events: if journal {
+            vec![
+                LinuxUpdateEvent {
+                    utc: secs - 120,
+                    text: "Core will restart: BB1".to_string(),
+                },
+                LinuxUpdateEvent {
+                    utc: secs - 60,
+                    text: "Waiting for entry cancellations: BB1".to_string(),
+                },
+            ]
+        } else {
+            Vec::new()
+        },
+    })
 }
 
 /// Send the core's current health reading.
@@ -245,6 +405,8 @@ fn sys_status(core_uid: u64, now: f64) -> CoreSysStatus {
         logical_cpu_count: Some(8),
         round_trip_ms: Some(34 + u32::from(extra)),
         order_api_latency_ms: Some(112 + u16::from(extra) * 5),
+        // `MOON_SYNTH_COMPACT` reports every synthetic core as Compact, for shooting the badge.
+        extreme_memory_mode: Some(super::compact_mode()),
         updated_ms: now as i64,
     }
 }

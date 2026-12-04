@@ -166,6 +166,8 @@ pub fn screener_rows(provider: CoreId) -> Vec<ScreenerRow> {
                 d_15m: d_1h / 2.0,
                 d_1m,
                 d_72h: d_24h * 1.5,
+                // Compact only when the run asks every synthetic core to report Compact mode.
+                compact_history: crate::feed::synth::compact_mode(),
                 funding_pct: sample.funding_pct,
                 mark_delta_pct: Some(0.02),
                 price_step: ask / 5_000.0,

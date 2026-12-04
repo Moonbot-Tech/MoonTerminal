@@ -598,6 +598,13 @@ impl CoreStatusView {
             .collect();
         let (sort_key, sort_ascending) = problems::shown_sort(self.problems_sort.as_ref());
         let zone = moon_core::util::display_time::zone_or_utc(b.header_clock_zone());
+        // The VPS Ubuntu faults, built here in the reader's language and borrowed beside the
+        // cores' own findings. Independent of a core's problem-list support: a host can fail an
+        // update on a core too old to report anything else. `scope::count_unseen_problems` counts
+        // the same rows, except one attributed to a core with no list: no seen mark can be kept
+        // for that core, so the table shows it and the badge does not.
+        let scope_vec: Vec<CoreId> = scope_ids.to_vec();
+        let linux_rows = super::linux::problem_rows(&scope_vec, |id| b.session.store().core(id));
         let mut refs: Vec<problems::ProblemRef<'_>> = Vec::new();
         let mut silent: Vec<String> = Vec::new();
         // `matched` counts the cores in scope whatever their connection, `targets` only the
@@ -635,6 +642,14 @@ impl CoreStatusView {
             }
             problems::extend_supported(&mut refs, core, &data.problems);
         }
+        refs.extend(
+            linux_rows
+                .iter()
+                .map(|(core, problem)| problems::ProblemRef {
+                    core: *core,
+                    problem,
+                }),
+        );
         // Sort first, then cut. The notice states a cut list rather than shortening it in
         // silence, for the same reason a silent core is named. Only the rows that survive the cut
         // are cloned.

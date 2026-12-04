@@ -14,6 +14,30 @@ pub(crate) enum CandleUpload {
     Range { first: usize, len: usize },
 }
 
+/// Instance capacity a growable candle buffer starts at, and never shrinks below.
+///
+/// Only DX11 has a fixed-size buffer to grow; this module also builds for Metal and wgpu.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const MIN_GROWN_CAPACITY: usize = 4096;
+
+/// The instance capacity a growable candle buffer should have for `rows` retained rows, given the
+/// `current` one.
+///
+/// Grows to the next power of two as soon as the rows outrun the buffer, and shrinks only once the
+/// buffer is four times what the rows need, so a zoom that wobbles around one size never recreates
+/// the buffer twice in a row. The DX11 buffer is fixed-size at creation, unlike Metal's and wgpu's,
+/// which are recreated to fit on every overflow; without this the chart dropped its left candles
+/// once a zoomed-out range held more than the starting capacity.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn grown_capacity(rows: usize, current: usize) -> usize {
+    let fit = rows.next_power_of_two().max(MIN_GROWN_CAPACITY);
+    if rows > current || current >= fit.saturating_mul(4) {
+        fit
+    } else {
+        current
+    }
+}
+
 /// The instances one draw submits, starting at window slot `start`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CandleDrawSlice {
@@ -50,7 +74,8 @@ pub(crate) struct CandleWindow {
     /// Running maximum of each row's right edge, so the first visible row is a binary search even
     /// though coarse fillers are wider than the series buckets after them.
     end_max: Vec<f32>,
-    /// Instance capacity of the GPU buffer.
+    /// Most rows retained; older ones are cut from the left. DX11's series layer sizes its GPU
+    /// buffer separately, growing it toward this ceiling.
     cap: usize,
     /// Index within the full list at which the window starts.
     base: usize,
@@ -140,8 +165,8 @@ impl CandleWindow {
 
     /// How many rows the window currently retains.
     ///
-    /// wgpu's draw counts instances from this. That backend is not built on Windows.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// wgpu's draw counts instances from this, and DX11 sizes its growable buffer by it.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn len(&self) -> usize {
         self.rows.len()
     }

@@ -6,8 +6,9 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use moon_core::config::Secret;
 use moon_core::station_api::mcp::{
-    AdminRequest, AdminState, CoreAccess, CoreInfo, GrantInfo, Scope, TUNNEL_KEY_MISSING,
-    TUNNEL_KEY_REJECTED, TUNNEL_NOT_FOUND, TUNNEL_UNREACHABLE, TunnelState, valid_tunnel_id,
+    AdminRequest, AdminState, CoreAccess, CoreInfo, GrantInfo, OWNER_CODE_LEN, PendingConsent,
+    Scope, TUNNEL_KEY_MISSING, TUNNEL_KEY_REJECTED, TUNNEL_NOT_FOUND, TUNNEL_UNREACHABLE,
+    TunnelState, consent_code_check, normalized_consent_code, valid_tunnel_id,
 };
 use moon_ui::{
     MoonAlert, MoonButton, MoonCheckbox, MoonGroupBox, MoonInput, MoonInputEvent, MoonInputState,
@@ -43,6 +44,16 @@ const MCP_SCOPE_COL_W: f32 = 112.0;
 /// The permissions with a column of their own. Read has none: selecting a core grants it, and the
 /// Station requires it on every selected core.
 const WRITE_SCOPES: [Scope; 3] = [Scope::Strategies, Scope::Trading, Scope::Settings];
+/// Every permission, in the order the page names them.
+const ALL_SCOPES: [Scope; 4] = [
+    Scope::Read,
+    Scope::Strategies,
+    Scope::Trading,
+    Scope::Settings,
+];
+/// The connection section of the station guide in MoonDoc, which the prompt for Codex hands the
+/// assistant so it can walk the owner through authorization on its own.
+const MCP_GUIDE_URL: &str = "https://github.com/Moonbot-Tech/MoonDoc/blob/main/reference/station-mcp-guide.md#connection-and-permissions";
 
 /// The form for a connected client's permissions.
 struct AccessEdit {
@@ -86,6 +97,9 @@ pub(super) struct McpEd {
     tunnel_id: Entity<MoonInputState>,
     /// The OpenAI key for that tunnel; masked, and cleared once sent.
     tunnel_key: Entity<MoonInputState>,
+    /// The last full code no waiting request owned, for which the status was asked again. Once per
+    /// code: one that still matches nothing is left to the station's refusal, not polled for.
+    looked_up: Option<String>,
 }
 
 impl McpEd {
@@ -112,7 +126,14 @@ impl McpEd {
         let tunnel_id = cx.new(|cx| MoonInputState::new(window, cx));
         let tunnel_key = cx.new(|cx| MoonInputState::new(window, cx).masked(true));
         tunnel_key.update(cx, |state, cx| state.set_masked(true, window, cx));
-        for input in [&code, &tunnel_id, &tunnel_key] {
+        cx.subscribe(&code, |this, _, event: &MoonInputEvent, cx| {
+            if matches!(event, MoonInputEvent::Change) {
+                this.mcp_code_changed(cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        for input in [&tunnel_id, &tunnel_key] {
             cx.subscribe(input, |_, _, event: &MoonInputEvent, cx| {
                 if matches!(event, MoonInputEvent::Change) {
                     cx.notify();
@@ -126,6 +147,7 @@ impl McpEd {
             edit: None,
             tunnel_id,
             tunnel_key,
+            looked_up: None,
         }
     }
 
@@ -169,14 +191,103 @@ fn access_of(grant: &GrantInfo) -> BTreeMap<u64, BTreeSet<Scope>> {
         .collect()
 }
 
+/// The waiting request the typed code belongs to, found by the fingerprint the station sends with
+/// each one. With several clients waiting, the code alone says whose name and permissions the form
+/// is about. `None` for an empty or unknown code, and always from a station that sends no
+/// fingerprints: the station's own check then refuses what goes past the request.
+fn request_of<'a>(pending: &'a [PendingConsent], code: &str) -> Option<&'a PendingConsent> {
+    if normalized_consent_code(code).is_empty() {
+        return None;
+    }
+    pending.iter().find(|request| {
+        !request.code_check.is_empty()
+            && request.code_check == consent_code_check(&request.request_id, code)
+    })
+}
+
+/// The permissions ticked on some core that the client did not ask for, in the page's order. The
+/// station refuses an approval holding any of them, so the form names them before the click.
+fn excess_scopes(chosen: &[CoreAccess], requested: &[Scope]) -> Vec<Scope> {
+    ALL_SCOPES
+        .into_iter()
+        .filter(|scope| {
+            !requested.contains(scope) && chosen.iter().any(|entry| entry.scopes.contains(scope))
+        })
+        .collect()
+}
+
+/// What the client with the typed code asked for, in one sentence naming it.
+fn requested_text(request: &PendingConsent) -> String {
+    let client = request.client_name.as_str();
+    if request.scopes == [Scope::Read] {
+        return t!("station_mcp.requested_read_only", client = client).to_string();
+    }
+    let scopes: Vec<String> = ALL_SCOPES
+        .into_iter()
+        .filter(|scope| request.scopes.contains(scope))
+        .map(scope_short)
+        .collect();
+    t!(
+        "station_mcp.requested",
+        client = client,
+        scopes = scopes.join(", ")
+    )
+    .to_string()
+}
+
+/// How to get a permission the client did not ask for, or `None` when it asked for all of them:
+/// the station grants only within a request, so a wider grant takes a new authorization.
+fn more_rights_text(request: &PendingConsent) -> Option<String> {
+    WRITE_SCOPES
+        .iter()
+        .any(|scope| !request.scopes.contains(scope))
+        .then(|| {
+            t!(
+                "station_mcp.more_rights",
+                client = request.client_name.as_str()
+            )
+            .to_string()
+        })
+}
+
+/// The text the "copy the prompt for Codex" button puts on the clipboard: the request to connect,
+/// with the address the page shows, so the owner pastes one message and the assistant does the rest.
+fn codex_prompt(endpoint: &str) -> String {
+    t!(
+        "station_mcp.codex_prompt",
+        url = endpoint,
+        guide = MCP_GUIDE_URL
+    )
+    .to_string()
+}
+
 /// Why a new connection cannot be approved yet, or `None` when it can.
-fn approval_block(busy: bool, code_empty: bool, no_cores: bool) -> Option<String> {
+///
+/// Args:
+///     chosen: The cores selected and what each is being granted.
+///     request: The waiting request the typed code belongs to; `None` when it matched none, and
+///         the station then judges the approval itself.
+fn approval_block(
+    busy: bool,
+    code_empty: bool,
+    chosen: &[CoreAccess],
+    request: Option<&PendingConsent>,
+) -> Option<String> {
+    let excess = request.map_or_else(Vec::new, |request| excess_scopes(chosen, &request.scopes));
     if busy {
         Some(t!("station_mcp.hint_busy").to_string())
     } else if code_empty {
         Some(t!("station_mcp.hint_need_code").to_string())
-    } else if no_cores {
+    } else if chosen.is_empty() {
         Some(t!("station_mcp.hint_need_cores").to_string())
+    } else if let Some(request) = request.filter(|_| excess.contains(&Scope::Read)) {
+        // A selected core always holds read, so no tick here can bring the choice within a
+        // request that left it out: only a new authorization can.
+        let client = request.client_name.as_str();
+        Some(t!("station_mcp.hint_no_read", client = client).to_string())
+    } else if !excess.is_empty() {
+        let names: Vec<String> = excess.iter().copied().map(scope_column).collect();
+        Some(t!("station_mcp.hint_exceeds", scopes = names.join(", ")).to_string())
     } else {
         None
     }
@@ -453,19 +564,28 @@ fn mcp_core_row(
 impl SettingsView {
     /// The cores to choose from, each with its own write permissions and beside the access it
     /// already has. The checkboxes describe the client in `editing`, or else the connection being
-    /// approved; the right column the current grants. An edited client's permissions cannot go
-    /// past what it requested, so what the Station would refuse is not offered.
+    /// approved; the right column the current grants. Neither an edited client nor the one whose
+    /// code is typed can get past what it requested, so what the Station would refuse is not
+    /// offered — but a tick already there stays clickable, or it could never be taken back.
+    ///
+    /// Args:
+    ///     requested: What the client with the typed code asked for, when the code matched one.
     fn mcp_core_table(
         &self,
         state: &AdminState,
         editing: Option<&GrantInfo>,
+        requested: Option<&[Scope]>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let p = MoonPalette::active(cx);
         let muted = rgba_from(p.text_muted, 1.0);
         let is_editing = editing.is_some();
         let form = self.mcp.form(is_editing);
-        let ceiling = editing.and_then(|grant| grant.requested.as_ref());
+        let ceiling = match editing {
+            Some(grant) => grant.requested.as_deref(),
+            None => requested,
+        };
+        let offered = |scope: Scope| ceiling.is_none_or(|requested| requested.contains(&scope));
         let (all, partial) = select_all_state(&state.cores, form);
         let listed = state.cores.clone();
         let select_all_label = t!("station_mcp.select_all").to_string();
@@ -492,14 +612,17 @@ impl SettingsView {
                 let label = scope_column(scope);
                 let (all, partial) = column_state(&state.cores, form, scope);
                 let listed = state.cores.clone();
+                // A permission not requested can only be cleared, never spread to every core.
+                let allowed = offered(scope);
                 // Toggles from the drawn state, for the reason given at "Select all" above.
                 let checkbox = MoonCheckbox::new(SharedString::from(id.clone()))
                     .checked(all)
                     .indeterminate(partial)
-                    .disabled(ceiling.is_some_and(|requested| !requested.contains(&scope)))
+                    .disabled(!allowed && !all && !partial)
                     .label(label.clone())
                     .on_change(cx.listener(move |this, _: &bool, _, cx| {
-                        set_column(this.mcp.form_mut(is_editing), &listed, scope, !all);
+                        let on = allowed && !all;
+                        set_column(this.mcp.form_mut(is_editing), &listed, scope, on);
                         cx.notify();
                     }));
                 floored_checkbox(&id, &label, checkbox, cx)
@@ -534,9 +657,10 @@ impl SettingsView {
             mcp_core_row(
                 floored_checkbox(&id, &label, checkbox, cx),
                 WRITE_SCOPES.map(|scope| {
+                    let ticked = chosen.is_some_and(|scopes| scopes.contains(&scope));
                     MoonCheckbox::new(SharedString::from(format!("{id}-{}", scope.as_str())))
-                        .checked(chosen.is_some_and(|scopes| scopes.contains(&scope)))
-                        .disabled(ceiling.is_some_and(|requested| !requested.contains(&scope)))
+                        .checked(ticked)
+                        .disabled(!offered(scope) && !ticked)
                         .on_change(cx.listener(move |this, checked: &bool, _, cx| {
                             set_scope(this.mcp.form_mut(is_editing), uid, scope, *checked);
                             cx.notify();
@@ -564,6 +688,27 @@ impl SettingsView {
                 backend.station_start(Job::Mcp { target, request }, false, cx)
             });
         }
+    }
+
+    /// A full code that no waiting request owns is usually one the AI started after this page last
+    /// read the station: the owner opens the page, copies the address, and only then does the
+    /// client begin. Ask for the status once more, so the form can name the client and what it
+    /// requested before Approve. Runs on the input's change event, never from layout.
+    fn mcp_code_changed(&mut self, cx: &mut Context<Self>) {
+        let code = normalized_consent_code(&self.mcp.code.read(cx).value());
+        if code.len() != OWNER_CODE_LEN || self.mcp.looked_up.as_deref() == Some(code.as_str()) {
+            return;
+        }
+        let station = &self.backend.read(cx).station;
+        let known = station
+            .mcp
+            .as_ref()
+            .is_some_and(|state| request_of(&state.pending, &code).is_some());
+        if known || station.busy() {
+            return;
+        }
+        self.mcp.looked_up = Some(code);
+        self.mcp_admin(AdminRequest::Status, cx);
     }
 
     /// ChatGPT's way in: the steps and the form while the station has no tunnel; the tunnel, its
@@ -685,16 +830,33 @@ impl SettingsView {
             if let Some(state) = &station.mcp {
                 if let Some(endpoint) = &state.endpoint {
                     let endpoint = endpoint.clone();
+                    let prompt = codex_prompt(&endpoint);
                     connection = connection
                         .child(div().child(endpoint.clone()))
                         .child(
-                            MoonButton::new("mcp-copy")
-                                .label(t!("station_mcp.copy").to_string())
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        endpoint.clone(),
-                                    ))
-                                }),
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .flex_wrap()
+                                .gap(design::ui_px(cx, 8.0))
+                                .child(
+                                    MoonButton::new("mcp-copy")
+                                        .label(t!("station_mcp.copy").to_string())
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                endpoint.clone(),
+                                            ))
+                                        }),
+                                )
+                                .child(
+                                    MoonButton::new("mcp-copy-codex")
+                                        .label(t!("station_mcp.copy_codex").to_string())
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                prompt.clone(),
+                                            ))
+                                        }),
+                                ),
                         )
                         .child(div().child(t!("station_mcp.paste_where").to_string()))
                         .child(div().child(t!("station_mcp.path_claude").to_string()))
@@ -755,6 +917,11 @@ impl SettingsView {
                 .as_ref()
                 .filter(|_| state.enabled)
                 .and_then(|edit| state.grants.iter().find(|grant| grant.id == edit.grant_id));
+            let typed_code = self.mcp.code.read(cx).value().to_string();
+            let requested = editing
+                .is_none()
+                .then(|| request_of(&state.pending, &typed_code))
+                .flatten();
             if state.enabled {
                 let title = match editing {
                     Some(grant) => t!(
@@ -819,13 +986,26 @@ impl SettingsView {
                             .placeholder(t!("station_mcp.code").to_string())
                             .size(design::INPUT_SIZE),
                     );
+                    if let Some(request) = requested {
+                        consent = consent
+                            .child(div().child(requested_text(request)))
+                            .children(
+                                more_rights_text(request)
+                                    .map(|hint| div().text_color(muted).child(hint)),
+                            );
+                    }
                 }
                 consent = consent.child(div().child(t!("station_mcp.cores").to_string()));
                 if state.cores.is_empty() {
                     consent = consent.child(div().child(t!("station_mcp.no_cores").to_string()));
                 } else {
                     consent = consent
-                        .child(self.mcp_core_table(state, editing, cx))
+                        .child(self.mcp_core_table(
+                            state,
+                            editing,
+                            requested.map(|request| request.scopes.as_slice()),
+                            cx,
+                        ))
                         .child(div().child(t!("station_mcp.access_hint").to_string()));
                     for scope in WRITE_SCOPES {
                         consent = consent.child(div().text_color(muted).child(format!(
@@ -837,11 +1017,8 @@ impl SettingsView {
                 }
                 if editing.is_none() {
                     let chosen = listed_access(&state.cores, self.mcp.form(false));
-                    let blocked = approval_block(
-                        busy,
-                        self.mcp.code.read(cx).value().trim().is_empty(),
-                        chosen.is_empty(),
-                    );
+                    let blocked =
+                        approval_block(busy, typed_code.trim().is_empty(), &chosen, requested);
                     let disabled = blocked.is_some();
                     consent = consent
                         .children(blocked.map(|hint| div().text_color(muted).child(hint)))

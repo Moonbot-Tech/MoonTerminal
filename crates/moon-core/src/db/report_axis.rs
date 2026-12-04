@@ -175,6 +175,20 @@ impl ReportAxis {
         Self { segments, zone }
     }
 
+    /// Overlay a live observation on the dated segments loaded from disk.
+    pub fn observe(&mut self, uid: u64, segment: OffsetSegment) {
+        if !(MIN_OFFSET_SECS..=MAX_OFFSET_SECS).contains(&segment.offset_secs)
+            || self.offset_secs(uid, segment.from_utc) == Some(segment.offset_secs)
+        {
+            return;
+        }
+        let segments = self.segments.entry(uid).or_default();
+        match segments.binary_search_by_key(&segment.from_utc, |s| s.from_utc) {
+            Ok(i) => segments[i] = segment,
+            Err(i) => segments.insert(i, segment),
+        }
+    }
+
     /// Load every measured offset from the replica and pair it with a display zone.
     ///
     /// FAILS CLOSED, and that is the whole reason this returns a [`ReadResult`] rather than an

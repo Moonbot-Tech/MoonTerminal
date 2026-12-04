@@ -387,6 +387,42 @@ impl AssetsView {
             ))
     }
 
+    /// The note above the footer naming the in-scope Compact cores, or `None` when there are none.
+    ///
+    /// A Compact core loads only the markets its checked strategies' whitelists name, so the table
+    /// cannot show a position or balance it holds on any other coin — the core neither loads nor
+    /// manages those markets. Without the note an incomplete account reads as a complete one.
+    /// One line that clips on a narrow dock; the tooltip carries the full explanation.
+    pub(super) fn compact_note(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.cached_compact_cores.is_empty() {
+            return None;
+        }
+        let p = MoonPalette::active(cx);
+        let cores = self.cached_compact_cores.join(", ");
+        Some(
+            crate::panels::footer_row(cx)
+                .id("assets-compact-note")
+                .overflow_x_hidden()
+                .tooltip(|_window, cx| {
+                    cx.new(|_| {
+                        moon_ui::MoonTooltipView::new(t!("assets.compact_note_tip").to_string())
+                            .max_width(440.0)
+                    })
+                    .into()
+                })
+                .child(
+                    crate::panels::footer_caption(
+                        t!("assets.compact_note", cores = cores).to_string(),
+                        p,
+                        cx,
+                    )
+                    .min_w(px(0.0))
+                    .truncate(),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The footer balance group's tooltip for the panel as it is now.
     ///
     /// The one place that says what the tooltip covers — every in-scope core, the scope marker,
@@ -1563,11 +1599,21 @@ fn actions_cell(
                     // Assets row itself cannot give, and it claims only what `Ok` means here — the
                     // command reached the core's channel; what the core did with it shows in
                     // Orders and its log (`feed::trade::report`).
+                    //
+                    // The core builds that limit with its stop-loss OFF, so a stop the position had
+                    // is queued first and written onto the new order once it appears; a close that
+                    // never left takes its queued stops back with it.
                     let res = view_order.update(app, |this, cx| {
-                        this.backend
-                            .read(cx)
-                            .session
-                            .limit_close_position(core, market.clone())
+                        this.backend.update(cx, |b, _| {
+                            let carried = b.queue_position_stop_carry(core, &market);
+                            let res = b.session.limit_close_position(core, market.clone());
+                            if res.is_err() {
+                                for _ in 0..carried {
+                                    b.cancel_pending_stop(core, &market);
+                                }
+                            }
+                            res
+                        })
                     });
                     let note = match res {
                         Ok(()) => MoonNotification::info(

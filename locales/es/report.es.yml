@@ -271,3 +271,5 @@ report.trade_log.copy_all: "Copiar todo"
 report.trade_log.empty: "Sin registro: el archivo del día ya expiró, o la retransmisión del registro estaba apagada para este núcleo"
 
 report.access_denied: "El acceso a la réplica de informes no está disponible."
+report.only_real: "Solo se muestran operaciones reales."
+report.show_emu: "Ver operaciones del emulador"

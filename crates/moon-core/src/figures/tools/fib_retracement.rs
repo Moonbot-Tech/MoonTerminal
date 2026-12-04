@@ -11,7 +11,7 @@ use super::super::levels::{Emphasis, FIB_LEVELS, Level, fmt_ratio, price_at};
 use super::super::node::FigNode;
 use super::super::proj::{Proj, PxPoint, seg_dist};
 use super::super::sink::{BuildCtx, GeomSink, LabelPlace, LabelText, Stroke};
-use super::{FigureTool, ToolDef, ToolSetting, ToolShape};
+use super::{FigureTool, ToolDef, ToolSetting, ToolShape, move_pair_node, translate_pair};
 
 /// A move whose retracement levels are drawn: `a` is where it started, `b` where it ended.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -117,25 +117,11 @@ impl ToolShape for FibRetracement {
     }
 
     fn move_handle(&mut self, i: usize, to: FigNode) -> bool {
-        let n = match i {
-            0 => &mut self.a,
-            1 => &mut self.b,
-            _ => return false,
-        };
-        if *n == to {
-            return false;
-        }
-        *n = to;
-        true
+        move_pair_node(&mut self.a, &mut self.b, i, to)
     }
 
     fn translate(&mut self, dt_ms: f64, dp: f64) -> bool {
-        if dt_ms == 0.0 && dp == 0.0 {
-            return false;
-        }
-        self.a = self.a.shifted(dt_ms, dp);
-        self.b = self.b.shifted(dt_ms, dp);
-        true
+        translate_pair(&mut self.a, &mut self.b, dt_ms, dp)
     }
 
     /// Distance to the nearest LEVEL, or to the move itself — the levels are what the figure is,

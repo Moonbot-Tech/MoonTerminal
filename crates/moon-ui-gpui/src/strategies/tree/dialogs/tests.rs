@@ -309,6 +309,8 @@ fn bulk_folder_delete_confirmation_replans_current_snapshot() {
         kind: "Long".to_string(),
         kind_ordinal: 1,
         folder_path: "occupied-later".to_string(),
+        last_edit_ms: 0,
+        active: Some(false),
         checked: false,
         is_short: false,
         fields: Vec::new(),

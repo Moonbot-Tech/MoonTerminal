@@ -63,7 +63,7 @@ pub(crate) fn strat_field_value(
 /// `None` while no percentage is set: zero would ask the core to sell at the entry price.
 ///
 /// Args:
-///     entry: Price the order is placed at.
+///     entry: The order's expected fill ([`expected_fill`]), never the clicked price itself.
 ///     pct: Effective take profit, in percent.
 ///     short: Whether the position is short.
 ///
@@ -71,6 +71,61 @@ pub(crate) fn strat_field_value(
 ///     The absolute price to store with the order.
 pub(super) fn planned_sell_price(entry: f64, pct: f64, short: bool) -> Option<f64> {
     percentage_take_price(entry, pct, short)
+}
+
+/// Whether the core, pricing a bare order's sell itself, lands exactly on the visible take profit.
+///
+/// The core prices that sell once, when it places it right after the fill: the exact average
+/// entry moved by the take profit the barrier just confirmed, and the sell then rests at that
+/// price. Exact and the order's own — unless one of its own rules bends it: the scalp mode
+/// (`xSell = 0`) prices the sell from the live ask instead, the random-price setting adds a random
+/// offset, and "use leverage for TP" divides the percent by the market's leverage
+/// (`xSell / LevForSell`). The terminal reads a take profit as a move of the price on every core
+/// and ignores that switch, so with any of the three on the order keeps carrying the target as a
+/// price.
+///
+/// Args:
+///     mode: The visible take-profit mode.
+///     use_lev_for_take: The core's `trading.use_lev_for_take`.
+///     random_price: The core's `trading.random_price`.
+///
+/// Returns:
+///     Whether the order can leave its sell to the core.
+pub(super) fn core_take_profit_is_visible(
+    mode: TakeProfitMode,
+    use_lev_for_take: bool,
+    random_price: bool,
+) -> bool {
+    mode != TakeProfitMode::Scalp && !use_lev_for_take && !random_price
+}
+
+/// The price a manual order placed at `price` is expected to fill at.
+///
+/// An order is a limit at the clicked price, so where it fills depends on which side of the book
+/// the click landed. A long clicked ABOVE the best ask is marketable and fills at the ask; one
+/// clicked below rests and fills at its own price. A short mirrors that against the best bid. So
+/// the expected fill is the better of the two: `min(price, ask)` for a long, `max(price, bid)` for
+/// a short.
+///
+/// This is the base any absolute exit computed AT PLACEMENT must be measured from. Measuring from
+/// the click put a long clicked 2% above the ask a whole 2% further away than its take profit says
+/// (reported 2026-11-30). What is left is a large order's slippage through the book, which no
+/// estimate before the fill can see; Moonbot measures from the actual average fill.
+///
+/// Args:
+///     price: Clicked price, the order's limit.
+///     short: Whether the position is short.
+///     touch: Best price on the side the order meets — the best ask for a long, the best bid for
+///         a short — or `None` when unknown; the click is then all there is to go on.
+///
+/// Returns:
+///     The expected fill price.
+pub(super) fn expected_fill(price: f64, short: bool, touch: Option<f64>) -> f64 {
+    match touch {
+        Some(ask) if !short && ask < price => ask,
+        Some(bid) if short && bid > price => bid,
+        _ => price,
+    }
 }
 
 /// Resolve the sell-price flag to show: a fresh request the core has not answered yet, or the
@@ -181,7 +236,8 @@ pub(super) fn usd_to_base_amount(usd: f64, rate: Option<f64>) -> Option<f64> {
 /// Group-owned terms resolved before one manual order is submitted to a core.
 pub(crate) struct ManualOrderTerms {
     /// Sell target to store with the order, when the terminal's own exit controls are the ones
-    /// that apply. `None` leaves the field zero, which is what the core reads as "no target".
+    /// that apply, measured from the order's expected fill. `None` leaves the field zero, which is
+    /// what the core reads as "no target".
     pub(crate) planned_sell: Option<f64>,
     /// Whether the order must wait for the core to confirm the visible exit generation.
     ///

@@ -230,10 +230,18 @@ pub(super) fn outcome_progress_value(phase: &CoreUpdatePhase) -> f32 {
 
 /// Horizontal compact steps. The production column does not use these: they wrap at 220.
 fn phase_steps(ix: usize, phase: &CoreUpdatePhase) -> MoonSteps {
+    // The sent step names the stage an addressed update has reached, so a long download reads
+    // as progress rather than as a command that went nowhere.
+    let sent = match phase {
+        CoreUpdatePhase::Sent { addressed, .. } => {
+            super::presentation::sent_text(addressed.as_ref())
+        }
+        _ => t!("core_update.phase.sent").to_string(),
+    };
     MoonSteps::new(SharedString::from(format!("cs-update-steps-{ix}")))
         .steps([
             t!("core_update.phase.queued").to_string(),
-            t!("core_update.phase.sent").to_string(),
+            sent,
             t!("core_update.phase.waiting").to_string(),
             t!("core_update.phase.verifying").to_string(),
             t!("core_update.phase.succeeded").to_string(),

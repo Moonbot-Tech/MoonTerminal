@@ -62,6 +62,7 @@ fn build_test_rail<'a>(
         },
         |_| "1".into(),
         |_| None,
+        input.folded,
     );
     RailModel {
         items: items.into(),
@@ -86,8 +87,12 @@ fn test_rail_inputs<'a>(
         availability: &|server| rail_availability(&server.group, Some(server), false),
         locale: "en",
         logos_ready: false,
+        folded: &NOTHING_FOLDED,
     }
 }
+
+/// The fold state of a profile that never folded a heading.
+static NOTHING_FOLDED: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
 
 /// Apply the real status presentation builder to synthetic connection and license summaries.
 fn build_test_status(input: &StatusInputs<'_>, fixture: &PanelFixture) -> StatusModel {
@@ -319,6 +324,12 @@ fn rail_memo_matches_fresh_model_across_input_changes() {
     input.grouping.by_exchange = false;
     model = assert_rail_parity(&mut memo, &input, &fixture, Some(&model));
     input.grouping.by_server = true;
+    model = assert_rail_parity(&mut memo, &input, &fixture, Some(&model));
+    // A fold is a rail input like any other: a click must rebuild the rows, and the unchanged
+    // set on the next frame must hit again (`assert_rail_parity` checks both).
+    let folded: std::collections::BTreeSet<String> =
+        ["server/unknown".to_string()].into_iter().collect();
+    input.folded = &folded;
     model = assert_rail_parity(&mut memo, &input, &fixture, Some(&model));
 
     let mut input = test_rail_inputs(&fixture, &venues, &names);

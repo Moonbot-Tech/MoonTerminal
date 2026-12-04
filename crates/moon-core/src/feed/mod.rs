@@ -4,6 +4,7 @@
 pub(crate) mod assets;
 mod conn_verdict;
 mod core_label;
+pub mod core_order_lines;
 pub mod fault_keys;
 pub mod folder_tree;
 pub mod live;
@@ -27,6 +28,7 @@ pub mod types;
 
 pub use conn_verdict::{Diagnosis, FailureClass, diagnose};
 pub use core_label::{clear_core_name, core_label, set_core_name};
+pub use core_order_lines::{CoreLineFigure, CoreLineSegment, CoreOrderLines};
 pub use live::{FieldMask, percentage_stop_price, percentage_take_price};
 pub use mode_advice::{SiblingOutcome, suggest_alternate_mode};
 pub use news::{NewsItem, NewsSnapshot};
@@ -528,7 +530,7 @@ pub enum CoreCmd {
     /// Desired market role of the core as full state, not a delta.
     ///
     /// With `provider=true`, the core retains every exchange trade through
-    /// `subscribe_all_trades`, reads trades and history for each entry in `markets`, and subscribes
+    /// `subscribe_all_trades` (or only `retain`'s, through `subscribe_trades_for`), reads trades and history for each entry in `markets`, and subscribes
     /// to order books only for `orderbook_markets`. With `provider=false`, it has no market
     /// subscriptions and emits only account-plane data such as orders, detects, and strategies.
     SetMarket {
@@ -537,6 +539,10 @@ pub enum CoreCmd {
         /// Subset of `markets` that need an order book because at least one window enables it.
         /// Order-book subscriptions are retained only for these markets.
         orderbook_markets: Vec<String>,
+        /// A provider that retains history only for these markets (`subscribe_trades_for`): a
+        /// Compact core owning part of a Compact-only group. `None` retains every market, as
+        /// every other provider does.
+        retain: Option<Vec<String>>,
     },
     /// Action on the core's strategies. It first synchronizes changed checkboxes by calling
     /// `set_checked` for each pair and `send_checked_delta`, then optionally sends start checked
@@ -749,6 +755,11 @@ pub enum CoreCmd {
     /// head of the connection's paced trace queue (`live::trace_backfill`), ahead of the startup
     /// backfill, and the answer is filed in the local archive before it is reported.
     RequestReportTraces { report_uid: i64 },
+    /// Ask the core for the order lines its chart still keeps on one market (MoonBot 7.73 N5+,
+    /// `orders().request_lines`). The answer arrives as [`FeedMsg::CoreOrderLines`]; a failure is
+    /// only logged. Asked once per chart opening, never on a timer: the core's lines change only
+    /// as orders close, and those the terminal sees for itself.
+    RequestOrderLines { market: String },
     /// Targeted `ClientSettings` edit from the toolbar, such as TP, SL, or sell-preset selection.
     /// The feed patches the retained settings snapshot through its helper and sends it in full
     /// with `settings().send`.
@@ -875,12 +886,43 @@ pub enum CoreCmd {
     /// Ask the core to install a release or a named beta/test build through moonproto
     /// `settings().request_release_update()` / `request_version_update(name)`.
     ///
-    /// This is FIRE-AND-FORGET: both calls resolve to MoonProto's `send_no_reply`, so there is no
+    /// The coordinated command is FIRE-AND-FORGET: both calls resolve to MoonProto's `send_no_reply`, so there is no
     /// acknowledgement and completion can only ever be observed as a version change. MoonProto
     /// also EXPECTS THE LINK TO DROP after this command — `TUpdateVersionCommand`'s own doc in the
     /// pinned checkout says the server broadcasts the command back and marks the session so the
     /// next init takes the update-aware `BaseCheck` retry path.
-    UpdateVersion { target: UpdateTarget },
+    ///
+    /// `addressed` sends `settings().request_core_update` instead (MoonBot 7.73 N6+, see
+    /// [`addressed_update_supported`]): it updates only this core, and its request UID comes back
+    /// as [`FeedMsg::CoreUpdateSent`] so the answer and the reported stages can be matched to it.
+    UpdateVersion {
+        target: UpdateTarget,
+        addressed: bool,
+    },
+    /// Restart only the core's PROCESS through moonproto `settings().request_core_restart()`
+    /// (MoonBot 7.73 N10+, see [`core_restart_supported`]): the installed version and the saved
+    /// configuration stay, the core leaves through its normal shutdown path — entries are cancelled
+    /// on exit when that setting is on — and starts again. A Compact core rebuilds its market list
+    /// from the current whitelists on that start.
+    ///
+    /// Not to be confused with [`Self::RestartNow`], which starts the TRADING runtime inside the
+    /// running process. The request UID comes back as [`FeedMsg::CoreRestartSent`]; the feed never
+    /// resends it, as moonproto asks — a second restart of a process that is already leaving is
+    /// the operator's call, not a retry policy's.
+    RestartProcess,
+    /// Switch the core's extreme RAM savings (Compact) mode through moonproto
+    /// `settings().set_extreme_memory_mode()` (MoonBot 7.73 N7+, see
+    /// [`core_extreme_memory_supported`]). Only a Linux core running as a systemd service acts on
+    /// it: it saves the mode and restarts, and the new mode shows in its Ping after the restart.
+    /// Any other core refuses. Either answer arrives as an Engine action result, which the
+    /// terminal toasts; the ticket itself is not kept.
+    SetExtremeMemoryMode(bool),
+    /// Switch a spot core to another quote currency through moonproto
+    /// `settings().set_spot_currency()` (MoonBot 7.73 N11), by the currency's wire name. The
+    /// feed resolves the name against the client's current BaseCheck list and refuses one the core
+    /// no longer offers. The core's answer arrives as an Engine action result, which the terminal
+    /// toasts; on success every connected client re-initialises (`LifecycleEvent::MarketChanged`).
+    SetSpotCurrency(String),
     /// Turn the core's AutoDetect on or off through moonproto
     /// `settings().set_auto_detect_active()` — Moonbot's passive mode, the inverse of this flag.
     ///
@@ -891,6 +933,18 @@ pub enum CoreCmd {
     /// Reset the core's session or all-time profit counter through moonproto
     /// `settings().reset_profit`.
     ResetProfit(ResetProfitKind),
+    /// Reset ONE market's session on the core through moonproto
+    /// `settings().reset_sessions(Some(market), false)` — MoonBot's "Reset session on market".
+    ///
+    /// The core zeroes that market's session profit (the Screener's `Session` column, which the
+    /// strategy filters `SessionProfitMin`/`SessionProfitMax` read) and the strategy session on the
+    /// same coin. The hourly screenshot counter is deliberately left alone, as MoonBot's own menu
+    /// item does. Nothing local is zeroed: the new value arrives in the core's own session-profit
+    /// broadcast.
+    ///
+    /// `market` is never empty: MoonProto sends an empty name as "every market", so
+    /// `SessionManager::reset_market_session` refuses one and the feed drops one too.
+    ResetMarketSession { market: String },
     /// Cancel every order for the core from the confirmed core-settings action. This performs a
     /// live exchange action through moonproto `account().cancel_all_orders()`.
     CancelAllOrders,
@@ -1007,6 +1061,12 @@ pub enum CoreCmd {
     /// One action on the core's observers ("Защита от зависаний"). See [`WatchdogCmd`]; nested
     /// for the reason [`Self::Telegram`] is, with the handler in `feed/live/watchdog.rs`.
     Watchdog(WatchdogCmd),
+    /// Start or cancel the Ubuntu maintenance of the core's VPS, against the state revision the
+    /// user saw. HOST-WIDE: every core on that VPS holds entries while it runs.
+    LinuxUpdate {
+        action: LinuxUpdateAction,
+        revision: i64,
+    },
 }
 
 /// Complete market-role assignment published independently of the bounded command backlog.
@@ -1015,6 +1075,8 @@ pub(in crate::feed) struct MarketRoleAssignment {
     pub(in crate::feed) provider: bool,
     pub(in crate::feed) markets: Vec<String>,
     pub(in crate::feed) orderbook_markets: Vec<String>,
+    /// See [`CoreCmd::SetMarket::retain`].
+    pub(in crate::feed) retain: Option<Vec<String>>,
 }
 
 /// Latest successfully queued market-role assignment shared by every command sender clone.
@@ -1082,10 +1144,12 @@ impl CoreCmdTx {
                 provider,
                 markets,
                 orderbook_markets,
+                retain,
             } => Some(MarketRoleAssignment {
                 provider: *provider,
                 markets: markets.clone(),
                 orderbook_markets: orderbook_markets.clone(),
+                retain: retain.clone(),
             }),
             _ => None,
         };

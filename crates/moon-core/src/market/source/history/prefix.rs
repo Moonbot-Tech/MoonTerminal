@@ -94,8 +94,9 @@ pub(crate) fn poll_cache_prefix(
                     cursor.cache_rows = rows.native;
                     cursor.cache_rows_kind = pending.kind;
                     // Cache-only coarser layers extending the historical prefix. Kind-5 rows come
-                    // from the recorder and possible deep-history writeback; the retained 5-minute
-                    // snapshot is merged separately through `snap_part`.
+                    // from the recorder, possible deep-history writeback and the venue top-up
+                    // (`kline_fill`); the retained 5-minute snapshot is merged separately through
+                    // `snap_part`.
                     cursor.cache_rows_5m = rows.m5;
                     cursor.cache_rows_1d = rows.d1;
                     cursor.cache_generation = cursor.cache_generation.wrapping_add(1);

@@ -10,7 +10,7 @@ use super::super::kind::FigureKind;
 use super::super::node::FigNode;
 use super::super::proj::{Proj, PxPoint, seg_dist};
 use super::super::sink::{BuildCtx, GeomSink, LabelPlace, LabelText};
-use super::{FigureTool, ToolDef, ToolShape};
+use super::{FigureTool, ToolDef, ToolShape, translate_pair};
 
 /// Rectangle defined by two opposite corners.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -93,12 +93,7 @@ impl ToolShape for Rect {
     }
 
     fn translate(&mut self, dt_ms: f64, dp: f64) -> bool {
-        if dt_ms == 0.0 && dp == 0.0 {
-            return false;
-        }
-        self.a = self.a.shifted(dt_ms, dp);
-        self.b = self.b.shifted(dt_ms, dp);
-        true
+        translate_pair(&mut self.a, &mut self.b, dt_ms, dp)
     }
 
     /// Distance to the nearest EDGE. The filled interior is deliberately not a hit: a rectangle

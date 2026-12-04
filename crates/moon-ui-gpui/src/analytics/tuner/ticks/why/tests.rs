@@ -85,6 +85,7 @@ fn verdict(entry_finding: EntryFinding, exit_finding: ExitFinding) -> Verdict {
         fill_clock_ms: None,
         rules: Default::default(),
         stop: Default::default(),
+        ticker_phase: None,
     }
 }
 
@@ -119,6 +120,7 @@ fn row() -> DealRow {
             hook_stated_take_pct: None,
             strike_detect: None,
             step_lag_ms: 0.0,
+            ticker_phase: None,
             round_trip_ms: None,
             leverage: None,
             stop_anchor: None,

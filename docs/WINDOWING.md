@@ -78,6 +78,15 @@ configured/ready/problem across the application. Its `340 px` initial width is s
 follow actual width. Full and Compact keep truncating exchange/core labels. Icon uses the exchange
 logo when known, a short text fallback when unknown, and a reduced connector/gap budget that leaves
 core-label space at the minimum width. Tooltips retain the complete semantic label and status.
+
+A click on a group heading (server or exchange) folds the cores under it; a folded server also
+hides its exchange headings. Full and Compact draw a caret, Icon folds on the heading alone. A folded
+heading keeps two marks: the enlarged status dot when a hidden core is counted in `problem`, and
+the selected-row tint when the selected core is hidden under it. The fold never changes the
+selection, and the heading's run buttons stop their own clicks. Folded headings are stored as
+`auto_workspace_rail_folded` in `layout.toml` — keyed `server/<address>`, `exchange/<code>-<dex>`
+or both nested, never by position or caption — and broadcast like the width to every Auto window;
+an absent key means everything is expanded.
 Ready is an enlarged green dot without duplicate text; errors and unavailable states keep visible
 text in Full and diagnostic tooltips in Compact/Icon. A narrow window locally yields space to the
 dock without overwriting the global preference, which returns when the window expands.
@@ -164,9 +173,15 @@ scope, the request is cancelled instead of moving the action. Only an explicitly
 may follow a live core into a new group. Detached chart windows remain independent in OS
 ownership and do not gain an owner just because of Auto.
 
-A concrete click on the rail becomes the only way to change the Auto core: every scoped panel
-re-reads the effective scope, the header shows the same core as a passive indicator, and the current Main
-chart is replaced or focused without accumulating new tabs. The market is kept by exact-match,
+A concrete click on the rail is the user's way to change the Auto core. Two other routes reuse the
+rail's own setters (`select_auto_workspace_core`, or `activate_auto_workspace_core` for a core of
+another group) instead of a second path: clicking a `Detects` card from another core while one core
+is selected, and the Open action of an unseen-trade toast; both then request their own market on
+Main (a right-clicked card, a comparison tab) like any other open. `Detects` itself does not narrow
+to the selected core: it shows every available core of the group's active preset. After a switch,
+every other scoped panel re-reads the effective scope, the header shows the same core as a passive
+indicator, and on a rail switch the current Main chart is replaced or focused without accumulating
+new tabs. The market is kept by exact-match,
 then through match-key/quote fallback; if there is no matching market, the chart does not change. Overview does not
 pick an arbitrary core and does not retarget the Main chart. Classic selection and the Classic dock are not
 changed.
@@ -204,7 +219,12 @@ Backend mapping:
   logic. A group window's `AppUserModelID` is `MoonTerminal.<group>` when the group name is
   non-empty (`group_app_id`); every other factory sets `MoonTerminal`.
 - macOS: an owned floating window is added as an AppKit child window over the owner and
-  is excluded from the native Windows menu.
+  is excluded from the native Windows menu. When the user drags it onto another display,
+  MoonUI drops the child link and lists it in the Windows menu again: AppKit keeps a child on
+  its parent's Space, and with "Displays have separate Spaces" a child left on the other
+  display would be hidden (#1544). From then on it is an independent window: it no longer
+  moves, minimizes or hides with the main window. A window carried along by a drag of the
+  main window keeps its link.
 - Wayland: the owner becomes an xdg parent.
 - X11: the owner becomes a transient parent, and the hidden taskbar policy sets
   `_NET_WM_STATE_SKIP_TASKBAR`.

@@ -20,6 +20,7 @@ strat.settings.active_only: "Показувати лише активні стр
 strat.settings.text_step: "Більший текст дерева"
 strat.settings.params_full: "Показувати всі розділи параметрів одразу"
 strat.settings.human_labels: "Підписувати розділи й поля моєю мовою"
+strat.settings.compact_badge: "Значок Compact у ядер з економією пам'яті"
 strat.params_mode_sections: "за розділами"
 strat.params_mode_full: "усе одразу"
 strat.params_mode_sections_tip: "Показувати один розділ за раз"
@@ -98,7 +99,7 @@ strat.count_strategies: "%{n} стратегій"
 strat.folder_named: "папку «%{name}»"
 
 # --- Strategy tree: what an action says when it acts, or refuses to ---
-strat.note_delete_blocked: "Не видалено: увімкнено %{enabled} з %{total} — спершу зупиніть їх"
+strat.note_delete_blocked: "Для %{enabled} із %{total} стратегій зупиніть виконання, зніміть позначку й дочекайтеся підтвердження ядра."
 strat.note_core_delete: "Ядро не можна видалити з дерева — приберіть його з вибору"
 strat.note_goto_missing: "Стратегію #%{id} видалено на ядрі й не збережено локально — показувати нічого"
 strat.note_empty_folders_deleted: "Видалено порожніх папок: %{n}"
@@ -117,7 +118,7 @@ strat.note_cut: "Вирізано: %{n} — вставте, щоб перемі�
 strat.note_cut_cancelled: "Вирізання скасовано"
 strat.note_moved: "Переміщено: %{n}"
 strat.note_cut_waiting: "Скопійовано; джерело буде прибрано, коли ядро підтвердить"
-strat.note_cut_done: "Переміщено: %{moved}; лишилося увімкнених: %{kept}, змінених після копії: %{changed}"
+strat.note_cut_done: "Перенесено %{moved}. Залишилося %{kept} без підтвердження зупинки або зняття позначки та %{changed} змінених після копіювання."
 strat.note_cut_retire_failed: "Переміщено %{moved}, але %{failed} не вдалося прибрати з джерела — вони є на обох ядрах"
 strat.note_cut_source_gone: "Ядро-джерело зникло — стратегії лишилися на обох ядрах"
 strat.note_cut_scope_moved: "Вставку підтверджено, але область робочого простору змінилася — джерело збережено"
@@ -144,7 +145,7 @@ strat.note_forget_failed: "Не вдалося забути"
 # --- Strategy tree: why an action is unavailable (menu right labels) ---
 strat.reason_nothing_to_paste: "буфер порожній"
 strat.reason_empty: "порожньо"
-strat.reason_enabled: "увімкнено %{n}"
+strat.reason_enabled: "%{n} очікують зупинки або зняття позначки"
 
 # --- Strategy tree: core row and Deleted folder menus ---
 strat.menu_paste_all_cores: "Вставити в усі видимі ядра (%{n})"
@@ -201,14 +202,14 @@ strat.version_added: "нове поле"
 strat.versions_live: "Живі параметри"
 strat.version_view_nodiff: "Версія від %{date}: змін проти попередньої немає (точка відліку) — показано всі поля, лише читання. Версію можна відновити в поточну."
 strat.deleted_folder: "Видалені"
-strat.tree_counts_tip: "Позначених стратегій від загальної кількості в цій гілці (з урахуванням фільтрів типу й сторони)"
+strat.tree_counts_tip: "Ядро ще не повідомило, які стратегії працюють."
 # Shown when the core has CONFIRMED its global strategy engine is running, so everything ticked
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
-strat.tree_counts_tip_running: "Позначених стратегій від загальної кількості в цій гілці (з урахуванням фільтрів типу й сторони). Рушій стратегій на ядрі запущено, тож позначені працюють."
+strat.tree_counts_tip_running: "Стратегії, що працюють на ядрі, з урахуванням фільтрів за типом і напрямком."
 # Shown instead of the tooltip above while the core reported its global strategy engine
 # STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
-strat.tree_counts_tip_stopped: "Рушій стратегій на ядрі ЗУПИНЕНО — нічого не працює. Позначено й чекає: %{n}. Запустіть його кнопкою в рядку ядра."
+strat.tree_counts_tip_stopped: "Усі стратегії цього ядра зупинено."
 strat.tree_engine_stopped_tag: "стоп"
 strat.tree_open_orders_tip: "Відкриті ордери ядра"
 strat.tree_deleted_count_tip: "Скільки видалених на сервері, але збережених локально стратегій показує ця папка"
@@ -953,8 +954,8 @@ strat.tree_section_stopped_tip: "Ядра, які повідомили, що ї�
 strat.tree_core_empty_tip: "На цьому ядрі немає стратегій"
 strat.start_checked_n: "Запустити (%{n})"
 strat.stop_checked_n: "Зупинити (%{n})"
-strat.start_checked_tip_n: "Запустити %{n} стратегій на %{k} ядрах (включно з прихованими фільтром стратегіями на цих ядрах)"
-strat.stop_checked_tip_n: "Зупинити %{n} стратегій на %{k} ядрах (включно з прихованими фільтром стратегіями на цих ядрах)"
+strat.start_checked_tip_n: "Застосувати вибір для %{n} стратегій з урахуванням змін позначок."
+strat.stop_checked_tip_n: "Зупинити всі стратегії на вибраних ядрах (%{k})."
 strat.start_stop_none_tip: "Позначте стратегії в дереві"
 strat.overview_title: "Зведення групи"
 strat.overview_cores_label: "Ядра"

@@ -2,3 +2,4 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 errors.manual_order_quote: "%{core} giao dịch bằng %{account}; %{market} được định giá bằng %{quote}. Lệnh chưa được gửi."
+errors.manual_order_compact_missing: "%{core} là core Compact và chưa tải %{market}: core chỉ giữ các coin trong danh sách trắng của các chiến lược đã chọn. Lệnh chưa được gửi."

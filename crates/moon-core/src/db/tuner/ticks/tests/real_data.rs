@@ -16,7 +16,10 @@
 //! `MOON_TICKS_LATENCY_BASE_MS` with that plus each core's archived round trip, the entry's only
 //! unless `MOON_TICKS_LATENCY_EXIT` is set; `MOON_TICKS_PATH_DEBUG` prints each order's modelled
 //! and archived path; `MOON_TICKS_VARIANT="Key=value,…"` replays each deal under those values laid
-//! over its own and prints the line it walked; `MOON_TICKS_SEARCH=<kind>` runs the search over
+//! over its own and prints the line it walked; `MOON_TICKS_TICKER_STOP_MS=<ms>` judges a stop
+//! fired on the ticker's clock with that tolerance; `MOON_TICKS_STOP_ADMIT_MS=<ms>` admits a stop
+//! that missed only its moment by that much; `MOON_TICKS_TICKER_PHASES=<n>` replays a missed
+//! stop under n ticker phases; `MOON_TICKS_SEARCH=<kind>` runs the search over
 //! that kind's fit deals, the Delta Modifiers section alone, and prints what it found); the
 //! application never moves its data root on a variable.
 
@@ -1120,6 +1123,23 @@ fn print_reason_table(items: &[(Deal, Verdict, String)], short_tail: &[bool]) {
     );
 }
 
+/// The prints' range over `[at − window_ms, at]`, per cent of its low — the shape of the core's
+/// coin deltas — or NaN when the window holds no print.
+fn tape_range(ticks: &[Tick], at: i64, window_ms: i64) -> f64 {
+    let (lo, hi) = ticks
+        .iter()
+        .filter(|t| ((at - window_ms)..=at).contains(&(t.time_ms as i64)))
+        .map(|t| f64::from(t.price))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p), hi.max(p))
+        });
+    if lo.is_finite() && lo > 0.0 {
+        (hi / lo - 1.0) * 100.0
+    } else {
+        f64::NAN
+    }
+}
+
 fn round3(v: Option<f64>) -> Option<f64> {
     v.map(|d| (d * 1000.0).round() / 1000.0)
 }
@@ -1191,7 +1211,7 @@ fn real_data_reproduction() {
         let mut file = std::fs::File::create(path).expect("create pairing TSV");
         writeln!(
             file,
-            "core_uid\treport_uid\tkind\tcoin\tentry_ok2\texit_ok\texit_kind\tsell_reason"
+            "core_uid\treport_uid\tkind\tcoin\tentry_ok2\texit_ok\texit_kind\tsell_reason\texit_finding\tstop_moment_ms\tfast\tstop_ema\tstop_delay_s\tstop_mod\tsell_delay_ms\tladder\tstop_pct\tsum_start\tsum_2s\tclose_after_buy_ms\tadd_1m\tadd_5m\tsum_place\tr1m_now\tr1m_step\tr5m_now\tr5m_step\tstated\tbuy\tshort\tstop_loss_raw\tplace_after_buy_ms\theld_stop_level\theld_stop_fired_after_buy_ms\theld_kind\tstop_trigger\ttrailing_pct"
         )
         .expect("write pairing TSV header");
         file
@@ -1292,6 +1312,19 @@ fn real_data_reproduction() {
     if let Some(rule) = stop_fill {
         eprintln!("stop fill override: {rule:?}");
     }
+    // `MOON_TICKS_TICKER_STOP_MS=2300`: `ModelSettings::ticker_stop_time_ms` for the run.
+    let ticker_stop_ms = std::env::var("MOON_TICKS_TICKER_STOP_MS")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok());
+    // `MOON_TICKS_STOP_ADMIT_MS=60000`: `ModelSettings::stop_moment_admit_ms` for the run; the
+    // trades it admits count as fit.
+    let stop_admit_ms = std::env::var("MOON_TICKS_STOP_ADMIT_MS")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok());
+    // `MOON_TICKS_TICKER_PHASES=4`: `ModelSettings::ticker_phases` for the run.
+    let ticker_phases = std::env::var("MOON_TICKS_TICKER_PHASES")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok());
     eprintln!("replace round trip per core: {round_trips:?} · base {latency_base:?}");
     // The live deltas' history bars (`deltas::track_for`), off this data root's kline cache —
     // opened on a COPY of the data root: opening prunes past the retention, as the app does.
@@ -1374,6 +1407,8 @@ fn real_data_reproduction() {
             continue;
         }
         let ema_history_path;
+        // The held walk's stop as it fired: its level, its moment and how the walk closed.
+        let held_stop: (Option<f64>, Option<i64>, Option<ExitKind>);
         *kinds_seen.entry(deal.kind.clone()).or_default() += 1;
         // Every kind the axis takes, as the table does: a kind without an entry model replays
         // its exit from the factual entry.
@@ -1473,6 +1508,15 @@ fn real_data_reproduction() {
         }
         if let Some(rule) = stop_fill {
             exit.model.stop_fill = rule;
+        }
+        if let Some(ms) = ticker_stop_ms {
+            exit.model.ticker_stop_time_ms = ms;
+        }
+        if let Some(ms) = stop_admit_ms {
+            exit.model.stop_moment_admit_ms = ms;
+        }
+        if let Some(n) = ticker_phases {
+            exit.model.ticker_phases = n;
         }
         if std::env::var_os("MOON_TICKS_LATENCY_EXIT").is_some() {
             exit.model.latency_ms = core_latency;
@@ -1721,6 +1765,7 @@ fn real_data_reproduction() {
                 deal.close_ms,
             );
             ema_history_path = held.custom_ema_path;
+            held_stop = (held.stop_level, held.stop_fired_ms, Some(held.exit.kind));
             if let Ok(dir) = std::env::var("MOON_TICKS_DUMP") {
                 // The dump carries the custom-EMA sell formula too, for an analysis outside.
                 let mut dump_keys = keys.clone();
@@ -1778,10 +1823,15 @@ fn real_data_reproduction() {
             entry_line.as_deref(),
             exit_points.as_deref(),
         );
+        // Where the core places the sell (the walk's `armed_at` off the fact's own sell start),
+        // and the last five-second step of the delta track at or before it.
+        let place_ms = verify::fact_sell_start(&deal, &exit, exit_points.as_deref()).t_ms
+            + exit.sell_delay_ms.max(0.0) as i64;
+        let place_step_ms = place_ms.div_euclid(deltas::STEP_MS) * deltas::STEP_MS;
         if let Some(file) = pair_tsv.as_mut() {
             writeln!(
                 file,
-                "{}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{}",
+                "{}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{}\t{:?}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:?}\t{}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{}",
                 deal.core_uid,
                 deal.report_uid,
                 deal.kind,
@@ -1790,6 +1840,35 @@ fn real_data_reproduction() {
                 archived.exit,
                 archived.exit_kind,
                 deal.sell_reason,
+                archived.exit_finding,
+                archived.stop.moment_ms,
+                exit.fast_stop_loss,
+                exit.stop_loss_ema,
+                exit.stop_loss_delay_s,
+                exit.stop_loss_modifier,
+                exit.sell_delay_ms,
+                exit.second_stop.is_some() || exit.third_stop.is_some(),
+                super::super::exit::stops::stop_pct(&exit, &deal, deal.buy_ms),
+                super::super::exit::delta_mods::modifier_sum(&exit, &deal, deal.buy_ms),
+                super::super::exit::delta_mods::modifier_sum(&exit, &deal, deal.buy_ms + 2_000),
+                deal.close_ms - deal.buy_ms,
+                exit.sell_mods.add_1m,
+                exit.sell_mods.add_5m,
+                super::super::exit::delta_mods::modifier_sum(&exit, &deal, place_ms),
+                tape_range(&ticks, place_ms, 60_000),
+                tape_range(&ticks, place_step_ms, 60_000),
+                tape_range(&ticks, place_ms, 300_000),
+                tape_range(&ticks, place_step_ms, 300_000),
+                verify::stated_stop_level(&deal.sell_reason),
+                deal.buy_price,
+                deal.is_short,
+                exit.stop_loss_pct,
+                place_ms - deal.buy_ms,
+                held_stop.0,
+                held_stop.1.map(|t| t - deal.buy_ms),
+                held_stop.2,
+                archived.stop.trigger,
+                exit.trailing_pct,
             )
             .expect("write pairing TSV deal");
         }
@@ -1829,7 +1908,9 @@ fn real_data_reproduction() {
         // Which trades the search may run on, and — for those — how the trade's own settings
         // replay against the fact, with everything the fact proves in hand: the check that a
         // variant column counts the same money the "Fact" column does.
-        let fit = fit_for_search(&archived);
+        let fit = fit_for_search(&archived) || fit_on_fact_stop(&archived, &exit.model);
+        // The variants replay under the ticker phase the verdict found, as the table's do.
+        deal.ticker_phase = archived.ticker_phase;
         let own = simulate(&deal, &ticks, &entry, &exit, entry_line.as_deref());
         holes += usize::from(deal.gap.is_some());
         own_in_gap += usize::from(own.exit.is_some_and(|e| e.kind == ExitKind::InGap));
@@ -1881,7 +1962,9 @@ fn real_data_reproduction() {
             round3(fact),
         );
         // `MOON_TICKS_SEARCH=<kind>`: the fit deals of that kind go to a search after the loop.
-        if fit && search_kind.as_deref() == Some(deal.kind.as_str()) {
+        // The bench's search runs the Delta Modifiers section, which moves the fact's stop: a trade
+        // in the sample on that stop alone sits it out, as the app's runs do.
+        if fit_for_search(&archived) && search_kind.as_deref() == Some(deal.kind.as_str()) {
             searched.push(search::prepared(
                 &deal,
                 &ticks,
@@ -1973,6 +2056,11 @@ fn real_data_reproduction() {
         .iter()
         .map(|(kind, rows)| (kind.as_str(), (*rows, 0usize, 0usize, 0usize, 0usize)))
         .collect();
+    // The run's own admission of stops missed only by their moment, as `fit` above counts it.
+    let admit_model = ModelSettings {
+        stop_moment_admit_ms: stop_admit_ms.unwrap_or(0),
+        ..ModelSettings::default()
+    };
     for (deal, verdict, _) in &report_items {
         let (_, covered, exit_ok, exit_judged, fit) = kinds.entry(deal.kind.as_str()).or_default();
         *covered += 1;
@@ -1980,7 +2068,7 @@ fn real_data_reproduction() {
             *exit_judged += 1;
             *exit_ok += usize::from(ok);
         }
-        *fit += usize::from(fit_for_search(verdict));
+        *fit += usize::from(fit_for_search(verdict) || fit_on_fact_stop(verdict, &admit_model));
     }
     for (kind, (rows, covered, exit_ok, exit_judged, fit)) in kinds {
         eprintln!(

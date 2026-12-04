@@ -76,6 +76,15 @@ pub(super) fn html(status: &Status, release: &ReleaseCheck) -> String {
             ))),
         ),
     }
+    if let Some(version) = status.terminal.as_ref().and_then(|t| t.waits_for.as_ref()) {
+        paragraph(
+            &mut html,
+            &escape(&t!(
+                "telegram.station.update_waits_for_terminal",
+                version = version
+            )),
+        );
+    }
     match &status.host {
         Some(host) => readings(host, &mut html),
         None => paragraph(&mut html, &escape(&t!("telegram.station.no_host"))),
@@ -254,7 +263,7 @@ fn gigabytes(bytes: u64) -> String {
 
 /// Apply compact GB precision to files while retaining existing smaller-unit formatting.
 fn size_text(bytes: u64) -> String {
-    if bytes as f64 >= GIB {
+    if crate::units::reads_in_gigabytes(bytes) {
         t!("common.size_gb", value = gigabytes(bytes)).to_string()
     } else {
         crate::size_text(bytes)

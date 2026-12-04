@@ -1025,6 +1025,7 @@ fn page(face: PageFace, width: f32) -> Rc<dyn Fn(MoonPalette, &gpui::App) -> Any
     Rc::new(move |p, cx| {
         let cols = kpi_cols(width, 1.0);
         let acts = StateActs {
+            on_emulator: None,
             on_show_year: Rc::new(|_, _| {}),
             on_reset: Rc::new(|_, _| {}),
             on_retry: Rc::new(|_, _| {}),

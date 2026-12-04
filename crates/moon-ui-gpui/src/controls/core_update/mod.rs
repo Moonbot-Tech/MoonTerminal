@@ -22,6 +22,7 @@
 mod actions;
 mod named;
 mod scope;
+mod test_build;
 mod view;
 
 pub(crate) use actions::{retry_core, update_scope};
@@ -29,6 +30,7 @@ pub(crate) use named::{
     build_name_hint, build_name_input, open_named_dialog, scope_name_list, typed_build_name,
 };
 pub(crate) use scope::resolve_menu_scope;
+pub(crate) use test_build::{test_build_offer, test_build_row};
 pub(crate) use view::update_button;
 
 use moon_core::feed::ConnStatus;
@@ -61,6 +63,14 @@ pub(crate) fn skip_reasons(offline: usize, already: usize) -> Vec<String> {
         );
     }
     parts
+}
+
+/// What a named press skipped because the cores already run that build, or `None` for none.
+///
+/// Apart from [`skip_reasons`] because it exists only after the press: the counts worded before it
+/// do not know yet whether the press will name a build.
+pub(crate) fn current_reason(current: usize) -> Option<String> {
+    (current > 0).then(|| t!("core_update.skipped_current", n = current).to_string())
 }
 
 /// The warning a RELEASE update owes cores that run a lettered (named/test) build.

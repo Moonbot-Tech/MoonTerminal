@@ -148,7 +148,7 @@ pub fn agent() -> ureq::Agent {
     ureq::Agent::new_with_config(config)
 }
 
-/// Fetch one page of one-minute bars.
+/// Fetch one page of bars of one kind.
 ///
 /// The two matches below are deliberately exhaustive and carry no `_` arm, so adding a route to
 /// [`KlineRoute`] without teaching this layer to speak its grammar is a compile error rather than
@@ -157,6 +157,8 @@ pub fn agent() -> ureq::Agent {
 /// Args:
 ///     agent: Shared client.
 ///     route: Which endpoint family to ask.
+///     kind_min: Bar length in minutes — 1, 5, 30, 60, 240 or 1440. Each vendor module maps it
+///         to its own token; another value is a [`FetchError::RequestFault`] and sends nothing.
 ///     market: Exchange-native market name, as the core reports it.
 ///     category: Bybit product category; ignored by every other route.
 ///     from_ms: First millisecond of the page, inclusive.
@@ -165,9 +167,11 @@ pub fn agent() -> ureq::Agent {
 ///
 /// Returns:
 ///     Bars in ascending open time, or a classified failure.
+#[allow(clippy::too_many_arguments)] // each argument is one part of the request; a struct would only rename them
 pub fn fetch_klines(
     agent: &ureq::Agent,
     route: KlineRoute,
+    kind_min: u32,
     market: &str,
     category: Option<&str>,
     from_ms: i64,
@@ -175,23 +179,34 @@ pub fn fetch_klines(
     max_rows: usize,
 ) -> Result<Vec<ChartCandle>, FetchError> {
     clear_exchange_notice();
+    let no_bar = || FetchError::RequestFault(format!("{route:?} has no {kind_min}-minute bar"));
     let value = match route {
         KlineRoute::BinanceSpot | KlineRoute::BinanceUsdM | KlineRoute::BinanceCoinM => {
-            binance::fetch(agent, route, market, from_ms, to_ms, max_rows)?
+            let interval = binance::bar_token(kind_min).ok_or_else(no_bar)?;
+            binance::fetch(agent, route, interval, market, from_ms, to_ms, max_rows)?
         }
         KlineRoute::Bybit => {
-            bybit::fetch(agent, route, market, category, from_ms, to_ms, max_rows)?
+            let interval = bybit::bar_token(kind_min).ok_or_else(no_bar)?;
+            bybit::fetch(
+                agent, route, interval, market, category, from_ms, to_ms, max_rows,
+            )?
         }
         KlineRoute::GateSpot | KlineRoute::GateFutures => {
-            gateio::fetch(agent, route, market, from_ms, to_ms)?
+            let interval = gateio::bar_token(kind_min).ok_or_else(no_bar)?;
+            gateio::fetch(agent, route, interval, market, from_ms, to_ms)?
         }
         KlineRoute::BitgetSpot | KlineRoute::BitgetFutures => {
-            bitget::fetch(agent, route, market, from_ms, to_ms, max_rows)?
+            let interval = bitget::bar_token(route, kind_min).ok_or_else(no_bar)?;
+            bitget::fetch(agent, route, interval, market, from_ms, to_ms, max_rows)?
         }
         KlineRoute::OkxSpot | KlineRoute::OkxSwap => {
-            okx::fetch(agent, route, market, from_ms, to_ms, max_rows)?
+            let interval = okx::bar_token(kind_min).ok_or_else(no_bar)?;
+            okx::fetch(agent, route, interval, market, from_ms, to_ms, max_rows)?
         }
-        KlineRoute::Hyperliquid => hyperliquid::fetch(agent, route, market, from_ms, to_ms)?,
+        KlineRoute::Hyperliquid => {
+            let interval = hyperliquid::bar_token(kind_min).ok_or_else(no_bar)?;
+            hyperliquid::fetch(agent, route, interval, market, from_ms, to_ms)?
+        }
     };
     let mut rows = match route {
         // COIN-M's row carries no quote-turnover cell, only a base-asset one to estimate from —

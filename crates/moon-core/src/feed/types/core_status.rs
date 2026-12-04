@@ -139,6 +139,10 @@ pub struct CoreSysStatus {
     /// to the exchange (NOT a standalone REST ping, and NOT the transport ping above). `None` until
     /// the core has an order sample. This is moonproto's `order_api_latency_ms`.
     pub order_api_latency_ms: Option<u16>,
+    /// Whether the core runs in extreme RAM savings mode — a "Compact" core, which loads only the
+    /// markets its checked strategies' whitelists name. moonproto's `extreme_memory_mode`, refreshed
+    /// on every Ping; `None` until the first Ping of a connection.
+    pub extreme_memory_mode: Option<bool>,
     /// Receipt time of the last `KernelHealth`, unix ms (`0` — none yet).
     pub updated_ms: i64,
 }
@@ -156,6 +160,13 @@ impl CoreSysStatus {
             && self.logical_cpu_count == other.logical_cpu_count
             && self.round_trip_ms == other.round_trip_ms
             && self.order_api_latency_ms == other.order_api_latency_ms
+            && self.extreme_memory_mode == other.extreme_memory_mode
+    }
+
+    /// Whether the core reported itself Compact. An unknown mode — no Ping yet — is not Compact,
+    /// so no surface marks a core on a guess.
+    pub fn is_compact(&self) -> bool {
+        self.extreme_memory_mode == Some(true)
     }
 }
 

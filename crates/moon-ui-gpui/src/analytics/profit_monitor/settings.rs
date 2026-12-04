@@ -37,6 +37,8 @@ const CONTENT_WIDTH: f32 = 300.0;
 pub(super) struct MonitorPrefs {
     /// Whether a row draws its exchange logo before the name.
     pub(super) exchange_icons: bool,
+    /// Whether a Compact core's row carries the "Compact" badge after its name.
+    pub(super) compact_badge: bool,
     /// Whether the profit cell appends the newest closed trade in parentheses.
     pub(super) last_trade: bool,
     /// Whether a row lights up and fades when its core closes a new trade.
@@ -85,6 +87,8 @@ impl Default for MonitorPrefs {
     fn default() -> Self {
         Self {
             exchange_icons: true,
+            // A decoration of rows already on screen, drawn only for a Compact core.
+            compact_badge: true,
             last_trade: true,
             flash: true,
             group_sections: true,
@@ -220,7 +224,7 @@ const INTERACTION_GROUP: &str = "profit_monitor.settings.interaction";
 const CORE_CONTROL_GROUP: &str = "profit_monitor.settings.core_control";
 
 /// Every preference, in the order the popup shows them.
-const PREF_ROWS: [PrefRow; 11] = [
+const PREF_ROWS: [PrefRow; 12] = [
     PrefRow {
         id: "exchange-icons",
         releases_cores: false,
@@ -230,6 +234,16 @@ const PREF_ROWS: [PrefRow; 11] = [
         set: |prefs, value| prefs.exchange_icons = value,
         saved: |layout| layout.profit_monitor_exchange_icons,
         store: |layout, value| layout.profit_monitor_exchange_icons = Some(value),
+    },
+    PrefRow {
+        id: "compact-badge",
+        releases_cores: false,
+        group: DISPLAY_GROUP,
+        label: "profit_monitor.settings.compact_badge",
+        read: |prefs| prefs.compact_badge,
+        set: |prefs, value| prefs.compact_badge = value,
+        saved: |layout| layout.profit_monitor_compact_badge,
+        store: |layout, value| layout.profit_monitor_compact_badge = Some(value),
     },
     PrefRow {
         id: "last-trade",

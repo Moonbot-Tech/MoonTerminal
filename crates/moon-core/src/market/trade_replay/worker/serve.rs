@@ -5,8 +5,9 @@ use super::*;
 /// What one candle job resolves to: the outcome to send, and whether it earned a tick upgrade.
 pub(super) struct Served {
     pub(super) outcome: TradeReplayOutcome,
-    /// `Some` only when the CANDLE outcome above was `Ready` and the window was not cancelled,
-    /// so `run` may queue it onto the BACK of the deque; see [`tick_stage_for`].
+    /// `Some` when the CANDLE outcome above was `Ready` and the window was not cancelled, so
+    /// `run` may queue it onto the BACK of the deque; see [`tick_stage_for`]. Also `Some` behind
+    /// a bar-less answer, to serve the held tape alone; see [`held_tape_stage`].
     pub(super) tick_stage: Option<TickStage>,
 }
 
@@ -257,6 +258,7 @@ fn remembered_answer(
     remembered: Option<Remembered>,
     venue: Option<crate::venue::Venue>,
     key: &OutcomeKey,
+    intent: ReplayIntent,
 ) -> Option<Served> {
     Some(match remembered? {
         Remembered::Ready {
@@ -269,11 +271,91 @@ fn remembered_answer(
                 tick_stage,
             }
         }
-        Remembered::Empty => Served {
-            outcome: TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow),
-            tick_stage: None,
-        },
+        Remembered::Empty => held_tape_stage(
+            intent,
+            key,
+            TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow),
+        ),
     })
+}
+
+/// A bar-less candle answer — the venue answered the window empty or refused it as out of its
+/// retention — with a tick stage that asks no venue and serves the tape the terminal holds for
+/// the focus (tiles, the persisted trade cache, the core's ring).
+///
+/// The bars of an old window can be gone from the venue (Hyperliquid serves only its last
+/// 5 000 one-minute bars) while its prints are still on disk: the close-time capture keeps them
+/// with no age limit because for a venue with no trade route they are the only copy. With
+/// nothing held the stage sends `outcome` again ([`TickStage::fallback`]).
+///
+/// A chart's request only ([`ReplayIntent::awaits_core`]): a model's requester reads the tiles
+/// itself after the walk, and a bar-less row stays its final word, as before.
+///
+/// Args:
+///     intent: Who asked; only a chart's request gets the stage.
+///     key: The ring key of the window.
+///     outcome: The candle answer to send now, and again when nothing is held.
+///
+/// Returns:
+///     The answer, with its held-tape stage for a chart's request.
+pub(super) fn held_tape_stage(
+    intent: ReplayIntent,
+    key: &OutcomeKey,
+    outcome: TradeReplayOutcome,
+) -> Served {
+    if !intent.awaits_core() {
+        return Served {
+            outcome,
+            tick_stage: None,
+        };
+    }
+    Served {
+        outcome: outcome.clone(),
+        tick_stage: Some(TickStage {
+            baseline: None,
+            route: None,
+            archive: None,
+            key: key.clone(),
+            candles: Vec::new(),
+            fallback: Some(outcome),
+        }),
+    }
+}
+
+/// Answer a window the venue gave no bars for — an empty reply, or a range past its kline
+/// retention — with the bars the kline cache still holds short of the window.
+///
+/// Those bars are the only ones left: Hyperliquid serves only its last 5 000 one-minute bars
+/// (about three and a half days) while the kline cache keeps one-minute bars for 30 days, so a
+/// window the live recorder saw only in part has its part on disk and nowhere else. Dropped, the
+/// window drew the held tape alone, or "no data" with none.
+///
+/// Args:
+///     request: The request being served.
+///     venue: Venue the bars were asked of.
+///     key: The ring key of this window.
+///     cached: The bars the kline cache held short of the window.
+///     outcome: The venue's own bar-less answer.
+///
+/// Returns:
+///     The cached bars with the window's usual tick stage when there are any; otherwise
+///     `outcome` with the held-tape stage ([`held_tape_stage`]).
+pub(super) fn answer_without_bars(
+    request: &TradeReplayRequest,
+    venue: Option<crate::venue::Venue>,
+    key: &OutcomeKey,
+    cached: Vec<ChartCandle>,
+    outcome: TradeReplayOutcome,
+) -> Served {
+    if cached.is_empty() {
+        return held_tape_stage(request.intent, key, outcome);
+    }
+    let mut series = compose(request, venue, cached);
+    let tick_stage = stage_and_stamp(venue, key, &mut series);
+    Served {
+        outcome: TradeReplayOutcome::Ready(series),
+        tick_stage: Some(tick_stage),
+    }
 }
 
 /// Answer one request: memory cache, then SQLite cache, then the network.
@@ -317,13 +399,14 @@ pub(super) fn serve(
             true => remember_lookup(cache, &key, request.identity),
             false => None,
         };
-        if let Some(served) = remembered_answer(remembered, None, &key) {
+        if let Some(served) = remembered_answer(remembered, None, &key, request.intent) {
             return served;
         }
+        // No venue to ask, so whatever the cache holds is the answer, covering the window or not.
         let mut series = compose(
             request,
             None,
-            read_cached_bars(request.address.cache.as_ref(), request).unwrap_or_default(),
+            read_cached_rows(request.address.cache.as_ref(), request).unwrap_or_default(),
         );
         let stage = stage_and_stamp(None, &key, &mut series);
         return Served {
@@ -354,13 +437,15 @@ pub(super) fn serve(
         true => remember_lookup(cache, &key, request.identity),
         false => None,
     };
-    if let Some(served) = remembered_answer(remembered, Some(venue), &key) {
+    if let Some(served) = remembered_answer(remembered, Some(venue), &key, request.intent) {
         return served;
     }
 
     // The SQLite cache is read first and unconditionally: it costs no request and is not gated.
-    if let Some(rows) = read_cached_bars(request.address.cache.as_ref(), request) {
-        let mut series = compose(request, Some(venue), rows);
+    // What it holds short of the window is kept for a venue that no longer serves the window.
+    let cached = read_cached_rows(request.address.cache.as_ref(), request).unwrap_or_default();
+    if cached_rows_cover(&cached, request) {
+        let mut series = compose(request, Some(venue), cached);
         let tick_stage = stage_and_stamp(Some(venue), &key, &mut series);
         // Never settled here: a stage is always queued (`tick_stage_for`), its `Pending` must be
         // re-decided — or answered — on the next open, and the stage's own answer is what is
@@ -389,27 +474,33 @@ pub(super) fn serve(
     }
     let category = bybit_category(venue, &request.market);
     let deadline = asked_at + JOB_DEADLINE;
-    let mut rows: Vec<ChartCandle> = Vec::new();
-    // Whether every page of the window was actually fetched. Two independent things can make this
-    // false, and only `cancelled` below may still be true when this is — see the tick-stage
-    // decision after the forming-bar drop for why the two must not be read as one fact. A
-    // cancelled run keeps its rows — they were paid for — but must NOT be remembered as this
-    // window's answer.
-    let mut complete = true;
-    // Whether the WINDOW ITSELF closed mid-fetch, as opposed to `complete` going false for the
-    // forming-bar drop below: only this one discards the tick upgrade outright.
-    let mut cancelled = false;
     let page_spans = pages(request.window, BAR_MS, route.max_rows());
-    for (index, (from_ms, to_ms)) in page_spans.iter().copied().enumerate() {
-        if request.cancel.load(Ordering::Relaxed) {
-            // The window is gone, or a Retry superseded this request. Whatever was fetched is
-            // still worth merging into the shared cache, so fall through rather than discarding a
-            // page already paid for.
-            complete = false;
-            cancelled = true;
-            break;
-        }
-        if Instant::now() >= deadline {
+    // `complete`: whether every page of the window was actually fetched. Two independent things
+    // can make this false, and only `cancelled` may still be true when this is — see the
+    // tick-stage decision after the forming-bar drop for why the two must not be read as one
+    // fact. A cancelled run keeps its rows — they were paid for — but must NOT be remembered as
+    // this window's answer. `cancelled`: whether the WINDOW ITSELF closed mid-fetch, as opposed
+    // to `complete` going false for the forming-bar drop below: only this one discards the tick
+    // upgrade outright.
+    let walk = walk_klines(
+        agent,
+        gate,
+        route,
+        1,
+        &request.market,
+        category,
+        &page_spans,
+        asked_at,
+        deadline,
+        &request.cancel,
+    );
+    // Only a finished or cancelled walk's rows are served; every other ending answers as a
+    // failure and the trade window discards what it fetched, as it always has — save a range past
+    // the venue's retention, answered from what the terminal holds (`answer_without_bars`).
+    let (mut rows, mut complete, cancelled) = match walk.end {
+        WalkEnd::Done => (walk.rows, true, false),
+        WalkEnd::Cancelled => (walk.rows, false, true),
+        WalkEnd::Overdue => {
             return Served {
                 outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
                     diagnostic: format!("trade replay exceeded {}s", JOB_DEADLINE.as_secs()),
@@ -417,92 +508,32 @@ pub(super) fn serve(
                 tick_stage: None,
             };
         }
-        // The opening claim is before the loop. A later page looks again: the previous
-        // response, or the other lane of this host, may have stopped it since.
-        if index > 0 && gate.claim(route.host(), Instant::now()).is_err() {
-            return rate_limited(gate, route.host());
+        WalkEnd::RateLimited => return rate_limited(gate, route.host()),
+        WalkEnd::OutOfRetention => {
+            let outcome = TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
+                diagnostic: "candle range out of retention".into(),
+            });
+            return answer_without_bars(request, Some(venue), &key, cached, outcome);
         }
-        gate.pace_weighted(
-            route.host(),
-            super::gate::MIN_INTERVAL,
-            route.request_weight(),
-        );
-        match rest::fetch_klines(
-            agent,
-            route,
-            &request.market,
-            category,
-            from_ms,
-            to_ms,
-            route.max_rows(),
-        ) {
-            Ok(page) => {
-                rows.extend(page);
-                // Record the header. The next iteration's claim is what refuses another page,
-                // including when a stop was already in force and this call did not install a
-                // new one. The last page is kept: it was already paid for.
-                let _ = absorb_notice(gate, route.host());
-            }
-            Err(rest::FetchError::OutOfRetention) => {
+        WalkEnd::UnknownSymbol => {
+            let outcome = TradeReplayOutcome::Failed(TradeReplayFailure::UnknownSymbol);
+            // A delisted market: the cache's bars, kept for the trades on it, are all there is.
+            // With none the answer stays the venue's, with no held-tape stage, as before.
+            if cached.is_empty() {
                 return Served {
-                    outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
-                        diagnostic: "candle range out of retention".into(),
-                    }),
+                    outcome,
                     tick_stage: None,
                 };
             }
-            Err(rest::FetchError::UnknownSymbol) => {
-                // The venue ANSWERED; it simply does not list this symbol, and a refusal on
-                // record for the host is stale. A weight header on that answer can still stop
-                // the host for every other market that shares it.
-                gate.clear(route.host(), asked_at);
-                let _ = absorb_notice(gate, route.host());
-                return Served {
-                    outcome: TradeReplayOutcome::Failed(TradeReplayFailure::UnknownSymbol),
-                    tick_stage: None,
-                };
-            }
-            Err(rest::FetchError::Throttled { diagnostic, .. }) => {
-                let _ = absorb_notice(gate, route.host());
-                log::warn!("[x] trade-replay {diagnostic} on {}", route.host());
-                return rate_limited(gate, route.host());
-            }
-            Err(rest::FetchError::Transient(diagnostic)) => {
-                // A 5xx that already reports the IP over 75% waits out the minute. Anything
-                // else is the curve: the venue's own failure is what starts the backoff.
-                match absorb_notice(gate, route.host()) {
-                    NoticeEffect::WeightStop | NoticeEffect::Throttled => {
-                        return rate_limited(gate, route.host());
-                    }
-                    NoticeEffect::None => {
-                        gate.refuse(route.host(), Instant::now());
-                        return Served {
-                            outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
-                                diagnostic,
-                            }),
-                            tick_stage: None,
-                        };
-                    }
-                }
-            }
-            Err(rest::FetchError::RequestFault(diagnostic)) => {
-                if matches!(
-                    absorb_notice(gate, route.host()),
-                    NoticeEffect::WeightStop | NoticeEffect::Throttled
-                ) {
-                    return rate_limited(gate, route.host());
-                }
-                return Served {
-                    outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
-                        diagnostic,
-                    }),
-                    tick_stage: None,
-                };
-            }
+            return answer_without_bars(request, Some(venue), &key, cached, outcome);
         }
-    }
-    // The venue answered, so its refusal history is stale whatever the rows say.
-    gate.clear(route.host(), asked_at);
+        WalkEnd::Failed(diagnostic) => {
+            return Served {
+                outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient { diagnostic }),
+                tick_stage: None,
+            };
+        }
+    };
     // A window's right edge is routinely in the FUTURE: `replay_window_ms` pads the trade's close by
     // at least `TRAIL_FLOOR_MS`, and nothing clamps that to now. So replaying a trade that closed
     // minutes ago asks every venue for the minute currently forming, and most of them send it.
@@ -537,16 +568,24 @@ pub(super) fn serve(
     );
     if rows.is_empty() {
         // Only a COMPLETE run may be remembered, empty or not: a cancelled one proves nothing
-        // about the window it never finished reading.
-        if complete {
-            remember_store(cache, request.intent, key, Remembered::Empty);
+        // about the window it never finished reading. Nor one the cache answers in part: the
+        // remembered empty would hide those bars on every reopen.
+        if complete && cached.is_empty() {
+            remember_store(cache, request.intent, key.clone(), Remembered::Empty);
         }
-        return Served {
-            outcome: TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow),
-            tick_stage: None,
+        let outcome = TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow);
+        // A cancelled window has no one left to serve the held tape to.
+        return match cancelled {
+            true => Served {
+                outcome,
+                tick_stage: None,
+            },
+            false => answer_without_bars(request, Some(venue), &key, cached, outcome),
         };
     }
-    let mut series = compose(request, Some(venue), rows);
+    // A window straddling the venue's retention gets only its newer part from the venue; the
+    // cache may hold the older part, and nothing else will.
+    let mut series = compose(request, Some(venue), fill_from_cache(rows, cached));
     // Only a COMPLETE run may be remembered. Pages are issued left to right, so a cancelled run
     // holds the window's left-hand prefix — typically missing exactly the bars around the exit —
     // and the in-memory ring, unlike the SQLite path, has no coverage re-check to catch that on
@@ -590,11 +629,12 @@ pub(super) fn serve(
 /// to match: a tick series already in hand becomes the stage's baseline and reads `Streaming`;
 /// a candle series keeps the `Pending` [`compose`] gave it.
 ///
-/// One helper for the three sites in [`serve`] that each produce a fresh candle answer: the
-/// ring-hit-but-not-settled branch, the SQLite-cache-hit branch, and the completed-network-fetch
-/// branch — the last of these calls it only on its NON-CANCELLED path; the cancelled sub-branch
-/// skips it entirely and stamps [`TickStatus::Failed`] directly, since a window that is already
-/// gone has no stage to queue.
+/// One helper for every site in [`serve`] that produces a fresh candle answer: the
+/// ring-hit-but-not-settled branch, the unlisted-venue branch, the SQLite-cache-hit branch, the
+/// cached bars short of a window the venue gave none for ([`answer_without_bars`]), and the
+/// completed-network-fetch branch — the last of these calls it only on its NON-CANCELLED path;
+/// the cancelled sub-branch skips it entirely and stamps [`TickStatus::Failed`] directly, since a
+/// window that is already gone has no stage to queue.
 ///
 /// Args:
 ///     venue: Venue the candles came from.
@@ -650,6 +690,7 @@ pub(super) fn tick_stage_for(
         archive: venue.and_then(|venue| venue_caps::archive_route(venue, &key.market)),
         key: key.clone(),
         candles: candles.to_vec(),
+        fallback: None,
     }
 }
 

@@ -41,3 +41,55 @@ fn a_long_comment_keeps_its_comma_count() {
     let diff = changed(Some(&raw));
     assert_eq!(diff["Comment"]["new"]["items"], 2);
 }
+
+/// A disconnected observer can recover the pre-edit stop from the core; an uncovered entry cannot.
+#[test]
+fn core_edits_resolve_changes_on_both_sides_of_entry() {
+    use moonproto::{MoonTime, StrategyHistory, StrategyHistoryChange, StrategyHistoryEdit};
+    let time = MoonTime::from_unix_millis;
+    let edit = |id, at, old: &str, new: &str| StrategyHistoryEdit {
+        id,
+        at: time(at),
+        client_id: u64::MAX,
+        changes: vec![StrategyHistoryChange {
+            field: "StopLoss".into(),
+            old: old.into(),
+            new: new.into(),
+        }],
+    };
+    let history = StrategyHistory {
+        strategy_id: 1,
+        from: time(0),
+        until: time(100),
+        since: time(20),
+        edits: vec![edit(1, 60, "-2", "-3"), edit(2, 60, "-3", "-4")],
+    };
+    let mut args = super::CoreInterval {
+        core: "7".into(),
+        strategy_id: "1".into(),
+        from_ms: 0,
+        to_ms: 100,
+        at_ms: Some(40),
+        fields: vec!["StopLoss".into(), "Size".into()],
+        offset: 1,
+    };
+    let answer = super::core_edits(&args, &history);
+    assert_eq!(answer["field_edit_evidence"]["StopLoss"]["value"], "-2");
+    assert_eq!(
+        answer["field_edit_evidence"]["StopLoss"]["relation"],
+        "after"
+    );
+    assert_eq!(answer["field_edit_evidence"]["StopLoss"]["edit_ms"], 60);
+    assert_eq!(answer["unknown_fields"], serde_json::json!(["Size"]));
+    assert_eq!(answer["changes"][0]["client_id"], u64::MAX.to_string());
+    args.at_ms = Some(60);
+    assert_eq!(
+        super::core_edits(&args, &history)["field_edit_evidence"]["StopLoss"]["value"],
+        "-4"
+    );
+    args.at_ms = Some(19);
+    assert_eq!(
+        super::core_edits(&args, &history)["field_edit_evidence"],
+        serde_json::json!({})
+    );
+}

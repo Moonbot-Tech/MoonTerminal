@@ -41,6 +41,33 @@ pub enum EngineActionKind {
     /// refresh or the subscriber report. The terminal does not send these yet; one variant covers
     /// all six so the projection of moonproto's kinds stays total without a toast text per knob.
     MoonStreamerSettings,
+    /// The Linux core's extreme RAM savings mode was saved (moonproto `set_extreme_memory_mode`,
+    /// MoonBot 7.73 N7 and later); a changed mode restarts the core's service. The terminal does
+    /// not send this yet; another client of the same core can, and its result reaches here.
+    ExtremeMemoryMode {
+        on: bool,
+    },
+    /// A Compact core re-read its checked strategies' whitelists and loaded the markets it was
+    /// missing (moonproto `markets().expand_compact()`, MoonBot 7.73 N8 and later). The terminal
+    /// asks for it by itself when a confirmed whitelist gains a coin (`feed::live::compact_expand`).
+    ExpandCompactMarkets {
+        /// Markets the core added; `None` when the action failed.
+        added: Option<u32>,
+    },
+    /// A spot quote-currency switch (moonproto `settings().set_spot_currency()`, MoonBot 7.73
+    /// N11). The terminal does not send this yet; another client of the same core can, and its
+    /// result reaches here. An accepted switch closes the core's sessions and arrives as a
+    /// market change on the connection, so a success here may never be seen at all.
+    SpotCurrency {
+        /// The quote currency asked for, as the core names it (`USDC`).
+        currency: String,
+    },
+    /// This terminal's process restart request (moonproto `settings().request_core_restart()`,
+    /// MoonBot 7.73 N10+) could not leave or was refused. Only failures use it: an acceptance is
+    /// followed by the core leaving, and [`Self::CoreRestarted`] reports the return.
+    CoreRestart,
+    /// The core came back after the process restart this terminal asked for.
+    CoreRestarted,
 }
 
 /// Result of an asynchronous Engine action on the core.
@@ -57,6 +84,22 @@ pub struct EngineActionResult {
     pub error_msg: String,
 }
 
+impl EngineActionResult {
+    /// A failure for an action that never reached the core, so its toast still reports it.
+    ///
+    /// Args:
+    ///     kind: The action that was not sent.
+    ///     reason: Why, as the log states it.
+    pub fn not_sent(kind: EngineActionKind, reason: String) -> Self {
+        Self {
+            kind,
+            success: false,
+            error_code: 0,
+            error_msg: reason,
+        }
+    }
+}
+
 /// One core strategy for the Strategies window, decoupled from moonproto.
 #[derive(Debug, Clone)]
 pub struct StrategyRow {
@@ -71,9 +114,20 @@ pub struct StrategyRow {
     pub folder_path: String,
     /// Whether the strategy checkbox is checked; this selection does not prove it is running.
     pub checked: bool,
+    /// UTC revision timestamp carried even when the core omits the textual LastEditDate.
+    pub last_edit_ms: i64,
+    /// Last execution state confirmed by this connection, independent of the checkbox.
+    pub active: Option<bool>,
     pub is_short: bool,
     /// Strategy field values as name-to-formatted-string pairs that populate editable controls.
     pub fields: Vec<(String, String)>,
+}
+
+impl StrategyRow {
+    /// A selected or still-running strategy cannot be removed from the tree.
+    pub fn blocks_deletion(&self) -> bool {
+        self.checked || self.active != Some(false)
+    }
 }
 
 /// Phase of a strategy edit that has not yet reached a terminal outcome.

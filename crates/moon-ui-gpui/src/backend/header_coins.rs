@@ -101,7 +101,7 @@ impl Backend {
     ///
     /// Returns:
     ///     The configured stable UID, or `None` when the core has no configuration entry.
-    fn uid_of(&self, core: CoreId) -> Option<u64> {
+    pub(super) fn uid_of(&self, core: CoreId) -> Option<u64> {
         self.config
             .servers
             .iter()

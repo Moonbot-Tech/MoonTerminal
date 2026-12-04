@@ -113,6 +113,17 @@ impl ChartEngine {
         removed
     }
 
+    /// Visits every pane's core and market without cloning either — for a caller that only signs
+    /// them, on a path that runs at the feed's rate.
+    pub fn for_each_target(&self, mut visit: impl FnMut(CoreId, &str)) {
+        let container = self.container.borrow();
+        for idx in 0..container.pane_count() {
+            if let Some(pane) = container.pane(idx) {
+                visit(pane.core, &pane.market);
+            }
+        }
+    }
+
     /// Returns the active full-screen or first pane's core and market.
     pub fn active_target(&self) -> Option<(CoreId, String)> {
         let container = self.container.borrow();

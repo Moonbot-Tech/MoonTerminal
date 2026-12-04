@@ -300,7 +300,8 @@ Rules that are easy to break unnoticed:
 
 Workspace mode is selected independently for each group window. `layout.toml` owns the durable
 per-group `workspace_mode_by_group`, `auto_workspace_core_by_group`, and
-`auto_workspace_tab_by_group` maps, plus one application-wide Auto rail width. An absent core UID
+`auto_workspace_tab_by_group` maps, plus one application-wide Auto rail width and one
+application-wide set of folded rail headings (`auto_workspace_rail_folded`). An absent core UID
 means Overview. A legacy or malformed mode resolves to `Classic`; a stale UID remains part of
 `WindowLayout::max_core_uid` but resolves to Overview until a live core returns to that group.
 
@@ -329,8 +330,9 @@ For a group panel the effective scope is computed at read time:
 
 Auto shows the matching selector as pinned/disabled, but does not copy the scope into a local
 field. Validity of saved Classic filters is checked against the full configuration/live membership, not
-against the temporarily narrow Auto scope. `Detects`, for example, continues ingest and cursoring over the whole group
-and filters only the view, so a core switch neither loses nor replays events.
+against the temporarily narrow Auto scope. The `Detects` feed keeps group-wide ingestion and cursors
+and shows every available core in the active preset. In Auto with one core selected, clicking a card
+from another core selects that core through the rail's setter before requesting Main or comparison.
 
 `Analytics` and `Strategies` use the effective scope of the last live `WorkspaceFocus`; without one
 they fall back to their saved filters. Selection, details and mutating `Strategies` commands
@@ -443,7 +445,10 @@ rewriting that preference. The virtualized rail is a tree: Overview is the root,
 section headings, and canonically ordered cores are indented leaves with branch connectors and
 status dots. Optional server grouping (`workspace::roster`, off by default) puts machine headings
 above the exchange headings; both levels are switched in the rail's ⚙ popup (see
-`docs/WINDOWING.md`). Sections are keyed by venue identity — see the venue directory below — not by the name
+`docs/WINDOWING.md`). A click on a heading folds the cores under it (a folded machine hides its
+exchange headings too); the folded set is keyed by heading identity (`server/<address>`,
+`exchange/<code>-<dex>`, or both nested), never by position or caption, and is shared by every
+Auto window like the rail width. Sections are keyed by venue identity — see the venue directory below — not by the name
 a core reported, so two cores on one venue always share a heading however their builds spell it.
 Logos appear only on known exchange headings; unknown exchanges keep their text label
 without a placeholder, and core rows never inherit a logo. Entering Auto starts process-wide
@@ -552,9 +557,15 @@ quote currency; a mixed scope is unified in USDT only when every eligible row ha
 native notional and a rate from the Report snapshot's active historical/current valuation mode.
 The volume aggregate owns completeness separately from profit coverage because open and Funding
 rows still belong to Report count/profit. Inverse contracts whose prices and money use different
-quotes, explicit liquidations with non-economic prices, unknown quote identities, and missing or
-invalid quantity/price inputs fail closed, and they do so PER ROW: such a row is excluded from the
-summed money while still being counted, so every published native subtotal is dimensionally sound
+quotes, liquidations of a COIN-M contract shape (`*_RP`, `*_MMDD` — their quantity counts
+contracts, so quantity × price is no notional), unknown quote identities, and missing or invalid
+quantity/price inputs fail closed. A liquidation on a linear market is an ordinary trade here: the
+core books its position size and one price for both legs, so it rebuilds like any closed row —
+excluding it once blanked the volume of every period that held a single liquidation. The same
+proof gates the per-trade entry volume (the Mini App rate and the Telegram notification's
+minimum-volume floor), so a linear liquidation is judged there by its position size too, where it
+used to fail every set floor. The fail-closed rows are handled PER ROW: such a row is excluded
+from the summed money while still being counted, so every published native subtotal is dimensionally sound
 and each bucket carries its own reconstructed count beside its eligible count. Completeness is
 therefore a property the FOOTER states, not one the query withholds an amount for. Deciding it
 inside the bucket was the earlier design and it failed on the commonest scope of all: a
@@ -565,8 +576,11 @@ that carries the figure — warn tone, its own wording, and the excluded order c
 those orders belong to in the row tooltip. What stays forbidden is the opposite: a partial amount
 presented as the complete filter total, so an incomplete figure never wears the plain wording, the
 unified USDT conversion remains complete-only, and a scope where not one trade reconstructed still
-publishes no volume at all. A source without `sellreason` likewise cannot prove that a closed row is
-not Funding, so it contributes to completeness but cannot publish volume.
+publishes no volume at all. The Telegram report's Volume column follows the same rule per currency
+part: a partly rebuilt part prints its subtotal with the number of trades it leaves out
+(`telegram.report_volume_partial`), and only a part that rebuilt nothing reads unvalued. A source
+without `sellreason` likewise cannot prove that a closed row is not Funding, so it contributes to
+completeness but cannot publish volume.
 
 The footer states realized profit as a percentage of the average order for every real scope
 whose counted rows yield a ratio, including an All or multi-core selection. The short text does
@@ -800,7 +814,12 @@ station builds its clients without the periodic list and records nothing).
 
 - **One source per exchange and account currency** (`source.rs`): the first core whose list
   arrives owns its exchange and currency group while its lists keep coming; one silent for five
-  seconds is replaced by the next core of that group that delivers. The primary currency keeps the
+  seconds is replaced by the next core of that group that delivers. A Compact owner (a core in
+  extreme RAM savings mode, which lists only its whitelisted markets) yields at once to a core of
+  the group that is not Compact, and a Compact core never takes the group from a live owner that
+  is not; the feed reports each core's mode to the recorder before the station's event filter.
+  The tape recorder prefers a core that is not Compact the same way; on an exchange of Compact
+  cores alone it takes each pair from a core that loads it (`tape_recorder/route.rs`). The primary currency keeps the
   exchange's legacy storage key; another currency's group stores under `exchange|CURRENCY`.
   The rows are read on the feed thread right after the list was applied, before the station's
   event filter, from `MarketHandle::price` alone. Only markets with a mark are kept.
@@ -1128,8 +1147,10 @@ login / QR / code / reset / logout do not repeat themselves.
 
 ## Strategy version history between a station and its terminals
 
-A core keeps only a strategy's current state, so its history exists only with those who watched
-it. A station with the account profile writes `strategies.sqlite` too, from the same feed path a
+MoonBot 7.73 N11 and newer record saved strategy edits on the core. The Station MCP tool
+`strategy_edit_history` reads those changes over MoonProto for a UTC interval, including edits
+made while the station was offline. It reports the start of coverage and the saved edits around trade entry.
+A core can reuse a deleted strategy ID, so an adjacent edit alone cannot confirm the trade settings. Manual changes to a position have their own lifecycle. Separately, a station with the account profile writes `strategies.sqlite` too, from the same feed path a
 terminal's does, so an edit made anywhere reaches it through the core within about a second, with
 no terminal involved. The light profile has no strategies and keeps no archive; its status says so
 (`Status::strategies_sync`), and nothing is asked of it.
@@ -1180,7 +1201,14 @@ OAuth registration is public; approval is not. The browser's code must be entere
 Terminal's Station AI-access page through the existing pinned SSH/control-socket channel.
 The owner selects explicit core IDs and, per core, read/strategies/trading/settings scopes: read is
 required on every selected core, and a write permission on one core gives nothing on another. OAuth's
-single `scope` value is the union of them and grants nothing by itself. The owner can change a
+single `scope` value is the union of them and grants nothing by itself. Approval cannot go past what
+the client requested: each waiting request in the admin status carries `code_check`, a fingerprint of
+its owner code bound to the request (`consent_code_check` in `moon-core`), so the Terminal finds the
+request the typed code belongs to among several, names the client and its requested scopes, offers
+no write permission beyond them and blocks the approval while a tick goes past them (a request without read can only be renewed, since every selected core holds read); a full code it cannot match
+makes it read the status once more, since the client usually starts after the page was opened. The
+fingerprint is a matching aid, not a secret (a 40-bit code is brute-forceable), which is acceptable
+only because the status never leaves the owner's control channel. The station keeps its own check. The owner can change a
 connected client's permissions from the same page, up to what it requested when it connected, with
 no new consent code: tokens name a grant, so the next call reads the new permissions. A change made
 elsewhere since the owner last read them is refused, not overwritten. The change

@@ -63,3 +63,9 @@ workspace.settings.group_by_server: "По серверам"
 workspace.settings.group_by_exchange: "По биржам"
 # The server heading for cores that neither their feed nor their key places on an IP address.
 workspace.server_unknown: "Сервер не определён"
+# A group heading folds its cores away on a click. Its tooltip says what the click does, how many
+# cores a fold hides, and the two marks a folded heading keeps.
+workspace.fold.collapse_tip: "Нажмите, чтобы свернуть"
+workspace.fold.expand_tip: "Свёрнуто, ядер внутри: %{n}. Нажмите, чтобы развернуть"
+workspace.fold.problem_tip: "Внутри есть недоступное или проблемное ядро"
+workspace.fold.selected_tip: "Внутри — выбранное ядро"

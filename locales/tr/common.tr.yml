@@ -4,6 +4,8 @@
 _version: 1
 
 common.loading: "Yükleniyor…"
+common.compact_badge: "Compact"
+common.compact_badge_tip: "RAM tasarrufu modundaki çekirdek (Compact): yalnızca işaretli stratejilerin beyaz listelerindeki piyasalar yüklenir. Beyaz listeden çıkarılan coin, çekirdek yeniden başlatılana kadar yüklü kalır."
 common.empty_period: "Bu dönemde kapanmış işlem yok."
 common.db_read_failed: "Rapor veritabanı okunamadı."
 common.db_read_failed_corrupt: "Veritabanı dosyası bozuk — yeniden denemek işe yaramaz. Günlük sekmesine bakın."

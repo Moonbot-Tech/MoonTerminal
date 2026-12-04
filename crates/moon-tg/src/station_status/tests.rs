@@ -62,6 +62,7 @@ fn status(host: Option<Host>) -> Status {
         host: host.map(Box::new),
         last_update: None,
         auto_update: None,
+        terminal: None,
         core_uid_high_water: None,
         prices_pull: false,
         strategies_sync: false,
@@ -588,6 +589,20 @@ fn compact_files_and_day_peak_keep_aggregate_values() {
     assert!(!html.contains("20 %"));
 }
 
+/// A file one byte under a GiB rounds to `1024.0 MB`, so it carries into gigabytes — and in chat
+/// at chat's one-decimal precision (`1.0 GB`), as an exact GiB file prints, not `1.00 GB`.
+#[test]
+fn compact_file_rounding_up_to_a_gib_keeps_chat_gb_precision() {
+    let _locale = crate::test_locale::force("en");
+    let machine = host(vec![file("UNIT_01.db", GIB - 1)]);
+    let html = chat::html(&status(Some(machine)), &ReleaseCheck::Current);
+    assert!(html.contains("UNIT_01.db · 1.0 GB"), "{html}");
+    assert!(
+        html.contains("<summary>Largest files · 1.0 GB</summary>"),
+        "{html}"
+    );
+}
+
 /// Decimal formatting or truncation would widen the approved CPU/resource/file output in chat.
 #[test]
 fn compact_numbers_round_cpu_half_up_and_switch_gb_precision_in_every_locale() {
@@ -733,4 +748,35 @@ fn compact_health_diagnostics_are_kept_and_escaped() {
         );
         assert!(!html.contains("bot \u{2713}"));
     }
+}
+
+/// A held-back automatic update says in one plain line which terminal version it waits for.
+#[test]
+fn a_held_update_names_the_terminal_it_waits_for() {
+    let _locale = crate::test_locale::force("en");
+    let mut held = status(Some(host(Vec::new())));
+    held.terminal = Some(Box::new(moon_core::station_api::TerminalHold {
+        version: Some("v0.70.0".into()),
+        waits_for: Some("v0.71.0".into()),
+    }));
+    let facts = StatusFacts::of(&held);
+    assert_eq!(
+        facts.notes,
+        ["The update to v0.71.0 waits for the terminal to be updated to v0.71.0"]
+    );
+    assert!(
+        station_status_text(&held)
+            .lines()
+            .any(|line| line.contains("waits for the terminal")),
+        "the plain status shows it too"
+    );
+    assert!(
+        chat::html(&held, &ReleaseCheck::Current).contains("waits for the terminal"),
+        "the chat's Status reply shows it"
+    );
+    assert!(
+        StatusFacts::of(&status(Some(host(Vec::new()))))
+            .notes
+            .is_empty()
+    );
 }

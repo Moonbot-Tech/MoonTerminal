@@ -16,6 +16,44 @@ use crate::feed::{CoreCmd, CoreServiceResult, FeedMsg, ServiceDomain};
 /// Returns:
 ///     The message, or `None` for any command nobody waits on.
 pub(super) fn dropped(cmd: &CoreCmd, reason: &str) -> Option<FeedMsg> {
+    // A Linux maintenance request is not a service-settings action, but the person who pressed it
+    // waits on its answer the same way, so a drop reports through its own message.
+    if matches!(cmd, CoreCmd::LinuxUpdate { .. }) {
+        return Some(FeedMsg::LinuxUpdateSent(Err(format!("dropped: {reason}"))));
+    }
+    // The update queue waits on an addressed request's UID the same way.
+    if matches!(
+        cmd,
+        CoreCmd::UpdateVersion {
+            addressed: true,
+            ..
+        }
+    ) {
+        return Some(FeedMsg::CoreUpdateSent(Err(format!("dropped: {reason}"))));
+    }
+    // So is a process restart: the Core Status row would otherwise show a restart that never left.
+    if matches!(cmd, CoreCmd::RestartProcess) {
+        return Some(FeedMsg::CoreRestartSent(Err(format!("dropped: {reason}"))));
+    }
+    // A Compact switch is answered by an Engine action toast; a dropped one gets that toast too.
+    if let CoreCmd::SetExtremeMemoryMode(on) = cmd {
+        return Some(FeedMsg::EngineActions(vec![
+            crate::feed::EngineActionResult::not_sent(
+                crate::feed::EngineActionKind::ExtremeMemoryMode { on: *on },
+                format!("dropped: {reason}"),
+            ),
+        ]));
+    }
+    if let CoreCmd::SetSpotCurrency(currency) = cmd {
+        return Some(FeedMsg::EngineActions(vec![
+            crate::feed::EngineActionResult::not_sent(
+                crate::feed::EngineActionKind::SpotCurrency {
+                    currency: currency.clone(),
+                },
+                format!("dropped: {reason}"),
+            ),
+        ]));
+    }
     let action = match cmd {
         CoreCmd::Watchdog(cmd) => cmd.tracked_action(),
         CoreCmd::Telegram(cmd) => cmd.tracked_action(),

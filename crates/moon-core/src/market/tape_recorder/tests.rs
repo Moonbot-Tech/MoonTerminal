@@ -11,6 +11,7 @@ fn chart_recorder() -> Recorder {
         catchup: catchup::RecorderCatchup::default(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
+        routes: HashMap::new(),
         shunned: HashMap::new(),
         stats: Stats::default(),
         last_summary: now,
@@ -231,6 +232,7 @@ fn emulator_known_only_at_close_is_closed_and_dropped() {
         catchup: catchup::RecorderCatchup::default(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
+        routes: HashMap::new(),
         shunned: HashMap::new(),
         stats: Stats::default(),
         last_summary: now,
@@ -307,6 +309,7 @@ fn recorder_drops_emulator_tasks_when_turned_off() {
         catchup: catchup::RecorderCatchup::default(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
+        routes: HashMap::new(),
         shunned: HashMap::new(),
         stats: Stats::default(),
         last_summary: now,
@@ -448,6 +451,7 @@ fn a_close_on_an_unknown_venue_is_recorded_and_known_to_catchup() {
         catchup: catchup::RecorderCatchup::default(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
+        routes: HashMap::new(),
         shunned: HashMap::new(),
         stats: Stats::default(),
         last_summary: now,
@@ -611,4 +615,22 @@ fn live_cache_matches_full_rebuild_only_after_changes() {
     tasks.clear();
     sync_live(&tasks, &mut revisions, &mut live);
     assert!(live.is_empty() && revisions.is_empty());
+}
+
+/// A Compact core with the lowest id must not be the donor while a core that is not Compact can
+/// serve the exchange: it records only its whitelisted markets. A core whose mode is unknown counts
+/// as full; a lone Compact core is still taken rather than none.
+#[test]
+fn the_donor_prefers_a_core_that_is_not_compact() {
+    assert_eq!(
+        prefer([(1, Some(true)), (2, Some(false))].into_iter()),
+        Some(2)
+    );
+    assert_eq!(prefer([(1, Some(true)), (3, None)].into_iter()), Some(3));
+    assert_eq!(prefer([(2, None), (1, Some(false))].into_iter()), Some(1));
+    assert_eq!(
+        prefer([(4, Some(true)), (2, Some(true))].into_iter()),
+        Some(2)
+    );
+    assert_eq!(prefer(std::iter::empty()), None);
 }

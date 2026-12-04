@@ -43,6 +43,12 @@ fn order_trace(line: &OrderTraceLine) -> Option<OrderTrace> {
 /// believed, and a percent is converted the way the core would: a long is
 /// `entry * (1 - p/100)` and a short is `entry / (1 - p/100)`.
 ///
+/// An UNFIXED stop is normally not read from here at all: [`armed_unfixed_stop_price`] draws it
+/// where the core arms it, from the fill and the general drop level. This reading is what is left
+/// for a fixed stop, for an order before its fill whose strategy owns the stop (`UseStopLoss`, or
+/// a strategy not loaded yet), and for a core whose client settings have not arrived or carry a
+/// zero or positive drop level.
+///
 /// Args:
 ///     entry: Order entry price; `0` or non-finite when the order has none yet.
 ///     is_short: Whether the position is short, which flips the stop's side.
@@ -102,6 +108,99 @@ pub(super) fn stop_loss_line_price(
         return percentage_stop_price(entry, level, is_short);
     }
     Some(level)
+}
+
+/// The stop the core actually arms for an order whose stop is NOT fixed.
+///
+/// The core triggers an unfixed stop at a price it recomputes every time from the fill: the
+/// average entry moved by the general settings' `PriceDropLevel` (`NextStopPrice`: a long
+/// `entry * (1 - p)`, a short `entry / (1 - p)`). The wire's `sl_level` for such a stop is not that
+/// price. For an order placed from a click it is a placeholder computed once at creation — the
+/// ORDER price times `1 + PriceDropLevel/100`, the long's formula even for a short — and never
+/// updated; for a stop the terminal switched on it is the commanded percent, which the trigger
+/// does not read either. Drawing the placeholder put the stop wherever the book was clicked: a
+/// short filled at 0.015053 was drawn at 0.016037 (-6.5%) where the core held 0.015615 (-3.6%),
+/// a long at -3.21% instead of -3.6% (BB1 FIGHTUSDT, 2026-12-01).
+///
+/// Before the fill there is no trigger yet, and the stop the order will get depends on who owns
+/// it: a strategy with `UseStopLoss` FIXES its own stop from the fill when the sell is placed, and
+/// that one is drawn from the wire as before. Any other order will be armed by this same rule,
+/// measured from its limit price, which is where it fills.
+///
+/// Args:
+///     entry: The order's average entry, or its limit before the fill.
+///     is_short: Whether the position is short.
+///     fixed: The wire's `sl_fixed` — a resolved price, drawn as reported.
+///     filled: Whether the entry has filled.
+///     strategy_fixes_stop: Whether the order's effective strategy (its own or the core's manual
+///         one) has `UseStopLoss` on, so it will fix the stop at the fill.
+///     general_pct: The core's `price_drop_level` from its client settings: a NEGATIVE percent.
+///
+/// Returns:
+///     The armed stop price, or `None` when this rule does not apply or cannot be computed.
+pub(super) fn armed_unfixed_stop_price(
+    entry: f64,
+    is_short: bool,
+    fixed: bool,
+    filled: bool,
+    strategy_fixes_stop: bool,
+    general_pct: Option<f32>,
+) -> Option<f64> {
+    if fixed || (!filled && strategy_fixes_stop) {
+        return None;
+    }
+    let pct = f64::from(general_pct?);
+    // A drop level is a loss distance, stored negative. A positive one is not a setting the core
+    // turns into a protective price (its trigger collapses onto the entry), so it is left to the
+    // wire's own reading rather than drawn as a loss-side stop it is not.
+    if !pct.is_finite() || pct >= 0.0 {
+        return None;
+    }
+    percentage_stop_price(entry, pct, is_short)
+}
+
+/// The core's round-trip commission in percent, read off its filled orders.
+///
+/// The core stores a filled order's `buy_price` as the BREAK-EVEN price — the average fill moved by
+/// the commission of both legs — while the entry leg's `mean_price` stays the raw average. Their
+/// ratio is therefore the round trip Moonbot's chart subtracts from every line caption
+/// (`(Comission - 1) * 100 * 2`): 0.11% on a Bybit core (BB1, 2026-12-01: 0.013339844 against
+/// 0.013325186), whatever side the order is.
+///
+/// Args:
+///     snap: The core's snapshot.
+///
+/// Returns:
+///     The commission in percent, or `None` while no filled order shows a plausible one.
+pub(in crate::feed::live) fn round_trip_fee_pct(
+    snap: &moonproto::MoonStateSnapshot,
+) -> Option<f64> {
+    // Only an entry the core has COMPLETED, its sell placed: `buy_price` is rewritten to the
+    // break-even on that status change and not before, so a partly filled or still working entry
+    // carries its placement price and the ratio would be a price gap, not a commission.
+    let mut fees: Vec<f64> = snap
+        .orders()
+        .iter()
+        .filter(|o| {
+            matches!(
+                o.status,
+                moonproto::OrderWorkerStatus::SellSet
+                    | moonproto::OrderWorkerStatus::SellAlmostDone
+            )
+        })
+        .filter_map(|o| {
+            let mean = o.buy_order.mean_price;
+            let breakeven = o.buy_price;
+            (mean.is_finite() && mean > 0.0 && breakeven.is_finite() && breakeven > 0.0)
+                .then(|| (breakeven / mean - 1.0).abs() * 100.0)
+                // Above a couple of percent it is not a commission but a price the core moved.
+                .filter(|fee| *fee > 0.0 && *fee < 2.0)
+        })
+        .collect();
+    // The median, so the value holds still while orders come and go instead of following
+    // whichever one the snapshot lists first.
+    fees.sort_by(f64::total_cmp);
+    fees.get(fees.len() / 2).copied()
 }
 
 /// Absolute price of a percentage stop-loss, the way the core resolves `StopLoss = -pct`.
@@ -451,13 +550,43 @@ fn build_order_row(
         .stops
         .stop_loss_enabled()
         .then(|| {
-            stop_loss_line_price(
+            // An unfixed stop is drawn where the core ARMS it, not from the wire's placeholder;
+            // see `armed_unfixed_stop_price`. Whether a strategy will fix it instead matters only
+            // before the fill, so its flags are read only then. The effective strategy includes the
+            // core's own manual one, which a zero `strat_id` hands the order to.
+            let filled = crate::feed::order_entry_filled(o);
+            let fixed = o.stops.stop_loss_fixed();
+            // A strategy whose snapshot has not arrived (or with strategies not followed) counts
+            // as owning the stop: nothing says it will NOT fix one, and the wire's reading is what
+            // such an order was drawn with before this rule existed.
+            let strategy_fixes_stop = !filled && !fixed && {
+                let eff = crate::feed::strategies::effective_strat_id(snap, o.strat_id);
+                eff != 0
+                    && (snap.strats().snapshot(eff).is_none()
+                        || strategy_stop_flags(snap, o.strat_id).0)
+            };
+            let general_pct = snap
+                .settings()
+                .client_settings
+                .as_ref()
+                .map(|c| c.price_drop_level);
+            armed_unfixed_stop_price(
                 entry,
                 o.is_short,
-                o.stops.stop_loss_fixed(),
-                o.stops.stop_loss_level(),
-                crate::feed::order_entry_filled(o),
+                fixed,
+                filled,
+                strategy_fixes_stop,
+                general_pct,
             )
+            .or_else(|| {
+                stop_loss_line_price(
+                    entry,
+                    o.is_short,
+                    o.stops.stop_loss_fixed(),
+                    o.stops.stop_loss_level(),
+                    crate::feed::order_entry_filled(o),
+                )
+            })
         })
         .flatten();
     let trailing = stop(
@@ -775,10 +904,17 @@ fn diag_order_prices(server_id: u64, snap: &moonproto::MoonStateSnapshot, row: &
     let leg = &o.buy_order;
     let pct = |level: Option<f64>, base: f64| stop_distance_pct(level, base, row.is_short);
     crate::order_diag::line(&format!(
-        "core {} uid={} prices pos={pos_price} buy={} actual={} mean={} sell_mean={} fill={}% \
-         stop={:?} tp={:?} | stop%: pos={:?} buy={:?} actual={:?} mean={:?}",
+        "core {} uid={} strat={} wire_sl: on={} fixed={} level={} | prices pos={pos_price} buy={} \
+         actual={} mean={} sell_mean={} fill={}% stop={:?} tp={:?} | stop%: pos={:?} buy={:?} \
+         actual={:?} mean={:?}",
         crate::feed::core_label(server_id),
         row.uid,
+        // The raw stop as the wire carries it, beside the line drawn from it: whether a resolved
+        // stop arrives FIXED decides which of the field's two meanings applies.
+        o.strat_id,
+        o.stops.stop_loss_enabled(),
+        o.stops.stop_loss_fixed(),
+        o.stops.stop_loss_level(),
         o.buy_price,
         leg.actual_price,
         leg.mean_price,

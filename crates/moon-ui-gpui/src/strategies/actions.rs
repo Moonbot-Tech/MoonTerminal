@@ -38,11 +38,8 @@ pub(super) struct FieldEditPlan {
 }
 
 impl StartStopPlan {
-    /// How many strategies the Start and Stop buttons act on: every captured target — the
-    /// strategies that run once ticked, plus the staged unticks the same press sends.
-    ///
-    /// Zero exactly when the plan holds no per-core action, which is when `apply_start_stop`
-    /// returns without sending anything; the footer disables both buttons on it.
+    /// Rows selected for Start, including staged unticks that the click applies.
+    /// Stop can still act on a running core when this count is zero.
     pub(super) fn target_count(&self) -> usize {
         self.targets.len()
     }
@@ -110,7 +107,7 @@ fn start_stop_payload<'a>(
             continue;
         };
         let (core_targets, checks) = core_start_stop_targets(*core, &cd.strategies, staged);
-        if !core_targets.is_empty() {
+        if !core_targets.is_empty() || tree::moon::confirmed_engine(cd) == Some(true) {
             targets.extend(core_targets);
             actions.push((*core, checks));
         }
@@ -376,6 +373,9 @@ impl StrategiesView {
         }
         let b = self.backend.read(cx);
         for (core, checks) in &plan.actions {
+            if start && !plan.targets.iter().any(|(target, _)| target == core) {
+                continue;
+            }
             if let Err(error) = b
                 .session
                 .apply_strategies(*core, checks.clone(), Some(start))

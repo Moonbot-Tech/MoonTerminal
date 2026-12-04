@@ -3,6 +3,10 @@
 use std::sync::Arc;
 
 use crate::Backend;
+use crate::media::sound::TradeTurn;
+use crate::workspace::{EffectiveCoreScope, RetainedCoreScope};
+use gpui::{AnyWindowHandle, Context};
+use moon_core::config::WorkspaceMode;
 use moon_core::config::trade_sounds::{TradeSounds, exchange_key};
 use moon_core::feed::ConnStatus;
 use moon_core::feed::ExchangeId;
@@ -44,6 +48,21 @@ impl PendingTradeSound {
         // sound file gets noticed at all.
         (!name.trim().is_empty()).then(|| name.clone())
     }
+
+    /// Keep a played edge only when the active Auto scope does not contain its core.
+    fn into_unseen_trade(self, scope: &EffectiveCoreScope) -> Option<(CoreId, TradeSound)> {
+        (scope.is_workspace_owned() && !scope.contains(self.core))
+            .then_some((self.core, self.event))
+    }
+}
+
+/// One unseen trade and the window that was active when the player started it.
+pub(crate) struct TradeSoundToast {
+    pub(crate) window: AnyWindowHandle,
+    pub(crate) core: CoreId,
+    pub(crate) core_name: String,
+    pub(crate) core_group: String,
+    pub(crate) event: TradeSound,
 }
 
 /// The newest trade edge waiting behind the clip on the device, in a slot of its own so that
@@ -58,19 +77,24 @@ pub(crate) struct TradePlayback {
 }
 
 impl TradePlayback {
-    /// Reauthorize the waiting edge before offering it; a busy player keeps it waiting, and an
-    /// edge no longer authorized is spent, so it cannot reappear on unmute.
+    /// Reauthorize before offering the edge. Return it only when audio started, while spending
+    /// both revoked and selected-but-silent edges to preserve the existing playback lane.
     fn pump(
         &mut self,
         authorize: impl Fn(&PendingTradeSound) -> Option<String>,
-        play: impl FnOnce(Option<&str>) -> bool,
-    ) {
+        play: impl FnOnce(Option<&str>) -> TradeTurn,
+    ) -> Option<PendingTradeSound> {
         let name = self.pending.as_ref().and_then(&authorize);
         if name.is_none() {
             self.pending = None;
         }
-        if play(name.as_deref()) {
-            self.pending = None;
+        match play(name.as_deref()) {
+            TradeTurn::Waiting => None,
+            TradeTurn::Silent => {
+                self.pending = None;
+                None
+            }
+            TradeTurn::Started => self.pending.take(),
         }
     }
 
@@ -99,15 +123,92 @@ impl Backend {
         }
     }
 
-    /// Revalidate the waiting edge on every turn, so a temporary mute or disconnect spends it
-    /// immediately rather than letting it reappear on unmute.
-    pub(crate) fn pump_sounds(&mut self) {
+    /// Revalidate the waiting edge, then publish a single window-owned toast if it started
+    /// and its core lies outside the active Auto view.
+    pub(crate) fn pump_sounds(&mut self, cx: &mut Context<Self>) {
         let mut playback = std::mem::take(&mut self.trade_playback);
-        playback.pump(
+        let started = playback.pump(
             |edge| self.trade_sound_name(edge),
             |trade| crate::media::sound::pump(trade, self.layout.trade_sound_volume_percent()),
         );
         self.trade_playback = playback;
+        if let Some(toast) = started.and_then(|edge| self.trade_sound_toast(edge, cx)) {
+            self.trade_sound_toast = Some(toast);
+            cx.notify();
+        }
+    }
+
+    /// Capture scope and window identity at playback time so focus changes cannot replay a toast.
+    fn trade_sound_toast(
+        &self,
+        edge: PendingTradeSound,
+        cx: &Context<Self>,
+    ) -> Option<TradeSoundToast> {
+        let window = cx.active_window()?;
+        let (group, _) = self
+            .group_windows
+            .iter()
+            .find(|(_, handle)| AnyWindowHandle::from(**handle) == window)?;
+        if self.workspace_mode(group) != WorkspaceMode::AutoTrading {
+            // Classic Orders and Report have independent panel-local filters.
+            return None;
+        }
+        let scope = self.effective_workspace_scope(group, RetainedCoreScope::All);
+        let (core, event) = edge.into_unseen_trade(&scope)?;
+        let session = self.session.sessions().iter().find(|s| s.id == core)?;
+        Some(TradeSoundToast {
+            window,
+            core,
+            core_name: session.name.clone(),
+            core_group: session.group.clone(),
+            event,
+        })
+    }
+
+    /// Drain the single slot only from its matched active Shell, discarding it on focus changes.
+    pub(crate) fn take_trade_sound_toast(
+        &mut self,
+        window: AnyWindowHandle,
+        active: Option<AnyWindowHandle>,
+    ) -> Option<TradeSoundToast> {
+        if Some(self.trade_sound_toast.as_ref()?.window) != active {
+            self.trade_sound_toast = None;
+        }
+        (Some(window) == active)
+            .then(|| self.trade_sound_toast.take())
+            .flatten()
+    }
+
+    /// Check that the captured core still has a selectable row in a live Auto destination.
+    pub(crate) fn trade_sound_target_available(&self, group: &str, core: CoreId) -> bool {
+        self.group_windows.contains_key(group)
+            && self.workspace_core_availability(group, core).is_available()
+            && self.core_displayed(Some(WorkspaceMode::AutoTrading), core)
+    }
+
+    /// Select the toast's core before requesting its market through the Detects Main-chart path.
+    pub(crate) fn open_trade_sound_target(
+        &mut self,
+        source_group: &str,
+        group: &str,
+        core: CoreId,
+        market: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workspace_mode(source_group) != WorkspaceMode::AutoTrading
+            || !self.trade_sound_target_available(group, core)
+        {
+            return;
+        }
+        let activate = group != source_group;
+        if activate {
+            self.activate_auto_workspace_core(group, core, cx);
+        } else {
+            self.select_auto_workspace_core(group, Some(core), cx);
+        }
+        if self.open_on_main_if_authorized(Some(group), (core, market), activate) {
+            cx.notify();
+        }
     }
 
     /// Resolve current settings only for the exact live connection and captured venue/platform.

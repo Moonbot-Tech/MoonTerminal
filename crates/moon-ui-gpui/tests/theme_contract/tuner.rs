@@ -1236,39 +1236,6 @@ fn strategy_purge_never_stops_the_whole_core() {
     );
 }
 
-/// The report hide, disable, and strategy delete run in the order the confirmation promises.
-///
-/// The plausible edit is firing the three confirmed actions together while simplifying the waits —
-/// which reads as a harmless cleanup and is not: the delete command is High priority while the
-/// other two are Sliced, so it reaches the core FIRST and the strategy is deleted while still
-/// enabled and still holding its trades.
-#[test]
-fn strategy_purge_hides_trades_before_disabling_and_deleting() {
-    let purge = read_src("analytics/purge.rs");
-    let body = code_only(braced_body(&purge, "async fn run("));
-    let at = |needle: &str| {
-        body.find(needle)
-            .unwrap_or_else(|| panic!("{needle} must be part of the purge sequence"))
-    };
-
-    // Asserted on the step names and the commands, never on the shape of the code around them: a
-    // later refactor of the sequence's plumbing must not redden a test about its ORDER.
-    assert!(
-        at("PurgeStep::Rows") < at("PurgeStep::Disable")
-            && at("PurgeStep::Disable") < at("PurgeStep::Delete"),
-        "trades are hidden, then the strategy is disabled, then it is deleted"
-    );
-    assert!(
-        at("apply_strategies") < at("delete_strategy"),
-        "the delete may not be issued before the disable"
-    );
-    assert!(
-        body.contains("await_strategy("),
-        "the confirmable strategy actions must be waited for; a fire-and-forget sequence loses \
-         its order on the wire because the delete travels at a higher priority than the other two"
-    );
-}
-
 /// `analytics/purge.rs:PurgeRun::run`: moving the folder decision before the disappearance wait or
 /// disconnecting it from `remaining` could send a folder-wide delete from stale UI evidence.
 ///

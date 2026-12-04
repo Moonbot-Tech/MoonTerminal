@@ -130,11 +130,45 @@ impl Shell {
                 use moon_ui::MoonWindowExt as _;
                 for (core, r, brand) in toasts {
                     let action = engine_action_label(&r.kind, brand);
-                    let note = if r.success {
+                    // A switched core restarts, and a restart that wins the race with the
+                    // answer ends the wait as a timeout or a closed receiver: the switch may
+                    // well have worked, so this is no failure — the badge tells after the
+                    // reconnect. An accepted spot-currency switch never answers at all: the
+                    // core closes every session instead (moonproto docs/ui.md), so the same
+                    // two endings are its success as often as not.
+                    let no_answer_key = match r.kind {
+                        moon_core::feed::EngineActionKind::ExtremeMemoryMode { .. } => {
+                            Some("shell.engine_action.extreme_memory_no_answer")
+                        }
+                        moon_core::feed::EngineActionKind::SpotCurrency { .. } => {
+                            Some("shell.engine_action.spot_currency_no_answer")
+                        }
+                        _ => None,
+                    }
+                    .filter(|_| {
+                        !r.success
+                            && (r.error_msg.contains("timed out")
+                                || r.error_msg.contains("closed before response"))
+                    });
+                    let note = if let Some(key) = no_answer_key {
+                        moon_ui::MoonNotification::warning(rust_i18n::t!(key).to_string())
+                            .title(format!("{core}: {action}"))
+                    } else if r.success {
                         moon_ui::MoonNotification::success(action)
                             .title(rust_i18n::t!("shell.engine_toast.ok", core = core).to_string())
                     } else {
-                        let err = engine_error_text(&r.error_msg, r.error_code);
+                        let err = match r.kind {
+                            // The core can switch the mode remotely only as a Linux systemd
+                            // service; any other core says so in English, and the reader needs
+                            // where to do it instead.
+                            moon_core::feed::EngineActionKind::ExtremeMemoryMode { .. }
+                                if r.error_msg.contains("systemd") =>
+                            {
+                                rust_i18n::t!("shell.engine_action.extreme_memory_needs_linux")
+                                    .to_string()
+                            }
+                            _ => engine_error_text(&r.error_msg, r.error_code),
+                        };
                         moon_ui::MoonNotification::error(format!("{action}: {err}"))
                             .title(
                                 rust_i18n::t!("shell.engine_toast.fail", core = core).to_string(),
@@ -143,6 +177,106 @@ impl Shell {
                     };
                     window.push_notification(note, app);
                 }
+            });
+        });
+    }
+
+    /// Offer to restart a Compact core whose whitelists dropped coins it still holds markets for.
+    ///
+    /// Drained only by the active window's shell, like [`Self::drain_engine_action_toasts`]. The
+    /// toast's button does not restart anything by itself: it opens the same confirmation as the
+    /// Core Status menu, because a restart stops the core's strategies and, with the matching core
+    /// setting, cancels its entries on the way out.
+    pub(super) fn drain_restart_offers(&mut self, cx: &mut Context<Self>) {
+        if !self.window_active {
+            return;
+        }
+        let offers = self
+            .backend
+            .update(cx, |b, _| b.session.take_restart_offers());
+        if offers.is_empty() {
+            return;
+        }
+        let handle = self.window_handle;
+        let backend = self.backend.clone();
+        cx.defer(move |app| {
+            let _ = handle.update(app, move |_, window, app| {
+                use moon_ui::MoonWindowExt as _;
+                use rust_i18n::t;
+                for (core, name, coins) in offers {
+                    let backend = backend.clone();
+                    let core_name = crate::display_text::flatten_lines(&name);
+                    let restart_name = core_name.clone();
+                    let note = moon_ui::MoonNotification::info(
+                        t!("shell.compact_restart.body", coins = coins.join(", ")).to_string(),
+                    )
+                    .title(t!("shell.compact_restart.title", core = core_name).to_string())
+                    .action(
+                        t!("shell.compact_restart.action").to_string(),
+                        move |window, app| {
+                            crate::panels::confirm_core_restart(
+                                backend.clone(),
+                                std::rc::Rc::from([core]),
+                                std::rc::Rc::from([restart_name.clone()]),
+                                window,
+                                app,
+                            );
+                        },
+                    )
+                    // The offer waits for an answer: dismissing it is the answer "not now".
+                    .autohide(false);
+                    window.push_notification(note, app);
+                }
+            });
+        });
+    }
+
+    /// Show an unseen trade once, in the group window that was active when the sound started.
+    pub(super) fn drain_trade_sound_toast(&mut self, cx: &mut Context<Self>) {
+        use moon_core::feed::trade_sound::TradeEdge;
+        use rust_i18n::t;
+
+        let handle = self.window_handle;
+        let active = cx.active_window();
+        let Some(toast) = self
+            .backend
+            .update(cx, |b, _| b.take_trade_sound_toast(handle, active))
+        else {
+            return;
+        };
+        let backend = self.backend.clone();
+        let source_group = self.group.clone();
+        cx.defer(move |app| {
+            if app.active_window() != Some(handle) {
+                return;
+            }
+            let _ = handle.update(app, move |_, window, app| {
+                use moon_ui::MoonWindowExt as _;
+                let market = toast.event.market;
+                let coin = crate::display_text::flatten_lines(&market);
+                let message = match toast.event.edge {
+                    TradeEdge::Open => t!("shell.trade_sound_toast.open", coin = coin),
+                    TradeEdge::Close => t!("shell.trade_sound_toast.close", coin = coin),
+                };
+                let mut note = moon_ui::MoonNotification::info(message.to_string())
+                    .title(crate::display_text::flatten_lines(&toast.core_name));
+                if backend
+                    .read(app)
+                    .trade_sound_target_available(&toast.core_group, toast.core)
+                {
+                    note = note.action(t!("coin_menu.open").to_string(), move |_, app| {
+                        backend.update(app, |b, cx| {
+                            b.open_trade_sound_target(
+                                &source_group,
+                                &toast.core_group,
+                                toast.core,
+                                market.clone(),
+                                cx,
+                            );
+                        });
+                    });
+                }
+                window.push_notification(note, app);
             });
         });
     }
@@ -669,8 +803,27 @@ fn engine_action_label(
             t!("shell.engine_action.request_strategies_snapshot").to_string()
         }
         K::MoonStreamerSettings => t!("shell.engine_action.moon_streamer_settings").to_string(),
+        K::ExtremeMemoryMode { on: true } => {
+            t!("shell.engine_action.extreme_memory_on").to_string()
+        }
+        K::ExtremeMemoryMode { on: false } => {
+            t!("shell.engine_action.extreme_memory_off").to_string()
+        }
+        K::ExpandCompactMarkets { added: Some(n) } => {
+            t!("shell.engine_action.expand_compact_added", n = n).to_string()
+        }
+        K::ExpandCompactMarkets { added: None } => {
+            t!("shell.engine_action.expand_compact").to_string()
+        }
+        K::SpotCurrency { currency } => {
+            t!("shell.engine_action.spot_currency", currency = currency).to_string()
+        }
+        K::CoreRestart => t!("shell.engine_action.core_restart").to_string(),
+        K::CoreRestarted => t!("shell.engine_action.core_restarted").to_string(),
     }
 }
+
+mod server_chart;
 
 #[cfg(test)]
 mod tests;

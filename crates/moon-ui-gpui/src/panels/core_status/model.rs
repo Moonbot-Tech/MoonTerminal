@@ -85,6 +85,9 @@ pub(super) struct CoreStatusRow {
     pub(super) version_behind: Option<u32>,
     /// This core's current update-queue phase, or `None` if it has never been enqueued.
     pub(super) update: Option<CoreUpdatePhase>,
+    /// A process restart this terminal asked for is under way (`CoreData::restart`): from the
+    /// press until the core is back.
+    pub(super) restarting: bool,
 }
 
 /// What is known about one core's exchange API key, as of a given moment.
@@ -370,6 +373,9 @@ pub(super) struct ServerStatusGroup {
     pub(super) free_physical_memory_mb: Option<u16>,
     /// Freshest available logical-CPU count.
     pub(super) logical_cpu_count: Option<u8>,
+    /// The VPS Ubuntu update as this server's cores report it, filled by the panel from the
+    /// store after aggregation; `None` when no core reported one (a Windows machine).
+    pub(super) linux: Option<super::linux::ServerLinux>,
 }
 
 impl ServerStatusGroup {
@@ -433,6 +439,7 @@ pub(super) fn aggregate_servers(
                 process_memory_mb: None,
                 free_physical_memory_mb: None,
                 logical_cpu_count: None,
+                linux: None,
             });
             position
         });

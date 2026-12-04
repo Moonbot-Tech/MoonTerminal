@@ -432,13 +432,15 @@ as they come — so it can be compared with what the terminal captured from its 
 `trades.sqlite`.
 Answers \"is the station's tape good enough for the tuner, and where does it lose prints\".
 
-UNLIKE every other key here, this one CHANGES what the terminal does: on, it opens ONE EXTRA
-CONNECTION to one core per exchange (with that core's own key) and subscribes it to the pairs of
-the trades in progress. It sends no trading command. Off, those connections close; the database
-stays until you delete it.
+UNLIKE every other key here, this one CHANGES what the terminal does: on, it opens EXTRA
+CONNECTIONS to the cores (each with that core's own key) and subscribes them to the pairs of the
+trades in progress: one core per exchange, or, on an exchange served only by Compact cores, each
+pair from a Compact core that loads it, over as few of those cores as cover the pairs. It sends no trading command. Off, those
+connections close; the database stays until you delete it.
 COST: per exchange with trades, one client that receives the exchange's whole trade stream while
-any pair is subscribed (tens to hundreds of KB/s, depending on the exchange), plus one
-multi-megabyte archive per entry and per exit of a long position.
+any pair is subscribed (tens to hundreds of KB/s, depending on the exchange) — one per Compact core
+in use, when the exchange has only those — plus one multi-megabyte archive per entry and per exit
+of a long position.
 ENV: none — a switch that opens connections is not taken from the environment.",
     },
     KeyDoc {

@@ -1264,6 +1264,8 @@ impl CoreStatusView {
                 let confirm_cores = confirmed.clone();
                 let confirm_input = input.clone();
                 let field = input.clone();
+                let offer_backend = backend.clone();
+                let offer_cores = confirmed.clone();
                 let names = names.clone();
                 let replaces_test = replaces_test.clone();
                 let question = fleet_question(named, core_count, lane_count);
@@ -1351,6 +1353,19 @@ impl CoreStatusView {
                                                 .state(&field)
                                                 .size(design::INPUT_SIZE),
                                         )
+                                        // The latest test build the scope's cores report, as the
+                                        // row menu's prompt offers it; it only fills the field,
+                                        // so Yes stays the one gate. Re-read on every render.
+                                        .children(core_update::test_build_row(
+                                            &core_update::test_build_offer(
+                                                &offer_backend,
+                                                &offer_cores,
+                                                cx,
+                                            ),
+                                            &field,
+                                            p,
+                                            cx,
+                                        ))
                                         .child(core_update::build_name_hint(p, cx))
                                 })),
                         )
@@ -1438,11 +1453,12 @@ impl CoreStatusView {
     }
 }
 
-/// The chrome both diagnostic confirms share: title, question, No, and a coloured Yes.
+/// The chrome the panel's confirms share — the two diagnostic ones and the VPS Linux update
+/// (`linux.rs`): title, question, No, and a coloured Yes.
 ///
-/// One builder rather than two copies of forty lines, because the two dialogs differ in exactly
-/// three things — their words, their button colour, and what Yes does — and a second copy is how
-/// only one of them gets a fix.
+/// One builder rather than copies of forty lines, because the dialogs differ in exactly three
+/// things — their words, their button colour, and what Yes does — and a second copy is how only
+/// one of them gets a fix.
 ///
 /// The flat frame — `shell_high` fill, `border` edge, solid rule under the title — is the Flat
 /// skin's. Under Facet the dialog keeps the popup surface MoonUI gives it, and that rule fades.
@@ -1459,7 +1475,7 @@ impl CoreStatusView {
 /// Returns:
 ///     The built dialog.
 #[allow(clippy::too_many_arguments)]
-fn problem_confirm_dialog(
+pub(crate) fn problem_confirm_dialog(
     dialog: moon_ui::MoonDialog,
     title: String,
     question: String,

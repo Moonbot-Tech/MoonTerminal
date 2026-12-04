@@ -207,6 +207,7 @@ fn the_station_calls_only_its_share_of_the_session() {
     let tg_host = workspace().join("crates/moon-station/src/tg.rs");
     let mcp_bridge = workspace().join("crates/moon-station/src/mcp/bridge.rs");
     let mcp_capture = workspace().join("crates/moon-station/src/mcp/capture.rs");
+    let mcp_history = workspace().join("crates/moon-station/src/mcp/history.rs");
     for (path, code) in station_sources() {
         let mut allowed: BTreeSet<String> = SESSION_CALLS.iter().map(|s| s.to_string()).collect();
         if path == tg_host {
@@ -217,6 +218,10 @@ fn the_station_calls_only_its_share_of_the_session() {
                 [
                     "sessions",
                     "store",
+                    // `market_candles`: the core's market list and exchange key, read only.
+                    "automation_candle_scope",
+                    // `core_status`: whether the core runs Compact, read only.
+                    "automation_compact",
                     "automation_market",
                     "automation_orders",
                     "automation_positions",
@@ -229,6 +234,10 @@ fn the_station_calls_only_its_share_of_the_session() {
                 ]
                 .map(str::to_string),
             );
+        }
+        if path == mcp_history {
+            // Read saved edits from this core with the caller's scoped read grant.
+            allowed.insert("automation_strategy_history".to_owned());
         }
         if path == mcp_capture {
             allowed.extend(["sessions", "store", "automation_logs"].map(str::to_string));

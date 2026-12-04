@@ -131,6 +131,10 @@ pub struct AssetsView {
     sale_sig: Option<u64>,
     /// Effective cores represented by the current rows and sale markers.
     cached_cores: Vec<(CoreId, String)>,
+    /// Names of the cores in [`Self::cached_cores`] that reported Compact mode, for the note above
+    /// the footer: such a core loads only its strategies' whitelisted markets, so a position or
+    /// balance on any other coin of its account never reaches this table.
+    cached_compact_cores: Vec<String>,
     cached_entries: Rc<Vec<AssetEntry>>,
     /// `(core, uppercase coin)` pairs with an active `SellSet` or `SellAlmostDone` order. Their rows
     /// are marked as currently for sale. Full rebuilds and order-only refreshes replace these
@@ -428,6 +432,7 @@ impl AssetsView {
             has_unresolved_market: false,
             sale_sig: None,
             cached_cores: Vec::new(),
+            cached_compact_cores: Vec::new(),
             cached_entries: Rc::new(Vec::new()),
             sell_marked: Rc::new(std::collections::HashSet::new()),
             cached_aggs: Rc::new(Vec::new()),

@@ -163,6 +163,55 @@ impl MainChartStack {
         true
     }
 
+    /// Close every Main chart of a core that changed market (MoonBot 7.73 N11 `MarketChanged`).
+    ///
+    /// Each shows a market the core no longer has, and MoonBot asks clients to drop that
+    /// selection. Pinned charts go too: a pin keeps a chart from ageing out, not alive on a market
+    /// that is gone. Same teardown and selection rules as [`Self::prune_idle`].
+    ///
+    /// Args:
+    ///     core: The core whose market changed.
+    ///     cx: Stack context used to close panels and publish the new state.
+    ///
+    /// Returns:
+    ///     Whether a chart closed.
+    pub(crate) fn close_core(&mut self, core: CoreId, cx: &mut Context<Self>) -> bool {
+        let doomed: Vec<usize> = self
+            .charts
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.core == core)
+            .map(|(ix, _)| ix)
+            .collect();
+        if doomed.is_empty() {
+            return false;
+        }
+        let active_closed = self.active.is_some_and(|a| doomed.contains(&a));
+        let keep = self
+            .active
+            .filter(|active| !doomed.contains(active))
+            .and_then(|active| self.charts.get(active))
+            .map(|entry| (entry.core, entry.market.clone()));
+        let fallback = self.active;
+        for &ix in doomed.iter().rev() {
+            self.remove_chart_at(ix, cx);
+        }
+        if self.charts.is_empty() {
+            self.active = None;
+            self.show_stack = false;
+        } else {
+            if active_closed && !self.show_stack {
+                self.show_stack = true;
+            }
+            let charts = &self.charts;
+            self.active = remap_active_index(charts.len(), keep.as_ref(), fallback, |ix, key| {
+                charts[ix].is(key)
+            });
+        }
+        self.publish(cx);
+        true
+    }
+
     /// Auto-close unpinned charts after the configured window inactivity interval in seconds.
     /// Each deadline is `max(last_input, arrived_at) + interval`, with `arrived_at` used when no
     /// input exists. Closing the active fullscreen chart returns the remainder to stack view and

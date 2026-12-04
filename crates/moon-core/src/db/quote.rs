@@ -223,12 +223,7 @@ fn coin_m_liquidation_guard(
     {
         return None;
     }
-    let shapes = DENOMINATION_RULES
-        .iter()
-        .flat_map(|rule| rule.contract_shapes)
-        .map(|shape| format!("{alias}.coin GLOB '{shape}'"))
-        .collect::<Vec<_>>()
-        .join(" OR ");
+    let shapes = contract_shape_sql(alias);
     // The shape and the missing name are NOT enough on their own. EVERY liquidation on every core
     // is nameless — measured: 232 of them on one Bybit core alone — and a USD-M core trades the
     // same dated contracts (106 live rows). Those two facts would therefore multiply an ordinary
@@ -251,6 +246,59 @@ fn coin_m_liquidation_guard(
           AND ({shapes})
           AND {alias}.core_uid IN ({core_list}))"
     ))
+}
+
+/// OR of every [`DENOMINATION_RULES`] contract shape over `{alias}.coin`, or `0` when none exists.
+///
+/// Args:
+///     alias: Report source alias the row is selected through.
+///
+/// Returns:
+///     A parenthesised predicate that is safe to embed even with no shape declared.
+fn contract_shape_sql(alias: &str) -> String {
+    let shapes = DENOMINATION_RULES
+        .iter()
+        .flat_map(|rule| rule.contract_shapes)
+        .map(|shape| format!("{alias}.coin GLOB '{shape}'"))
+        .collect::<Vec<_>>();
+    if shapes.is_empty() {
+        "0".to_string()
+    } else {
+        format!("({})", shapes.join(" OR "))
+    }
+}
+
+/// Build a predicate for a liquidation whose `quantity × price` is not a notional in money.
+///
+/// The core books a liquidation with one price for both legs and the position size in `boughtq`,
+/// so on a linear market `boughtq × price` IS the position's notional. Measured on the replica:
+/// 463 liquidations across 19 linear cores rebuild to 0.1–8 100 USDT. A COIN-M contract shape is
+/// the exception — its quantity counts contracts and the row carries no market name a
+/// [`DENOMINATION_RULES`] rule could relabel, so the same product reaches 13 million on the 100
+/// such rows of 5 cores (BTC_RP, ETH_1226, BNB_0627 …). That is decided by the shape alone, whatever core the row is on:
+/// [`coin_m_liquidation_guard`] needs the probed COIN-M core set, and a core whose only rows are
+/// liquidations is never probed. A USD-M dated-contract liquidation is therefore withheld too —
+/// the safe direction, since withholding it only leaves the volume incomplete.
+///
+/// Args:
+///     alias: Report source alias the row is selected through.
+///     columns: Columns the source actually carries.
+///
+/// Returns:
+///     SQL predicate; every liquidation counts as unpriceable when the source lacks `coin`, and
+///     the constant `0` when it lacks `sellreason` (nothing there can be called a liquidation).
+pub(crate) fn unpriceable_liquidation_expr(
+    alias: &str,
+    columns: &std::collections::HashSet<String>,
+) -> String {
+    if !columns.contains("sellreason") {
+        return "0".to_string();
+    }
+    let liquidation = format!("UPPER({alias}.\"sellreason\") = 'LIQUIDATION'");
+    if !columns.contains("coin") {
+        return liquidation;
+    }
+    format!("({liquidation} AND {})", contract_shape_sql(alias))
 }
 
 /// Rewrite a COIN-M liquidation's money into the currency it is actually settled in.

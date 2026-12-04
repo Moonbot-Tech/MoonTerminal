@@ -161,11 +161,11 @@ fn stalled_drain_retains_snapshot_only_terminal_orders() {
     terminal.status = "Done".into();
     let sequence = [
         FeedMsg::Orders(vec![terminal].into()),
-        FeedMsg::StrategiesRunning(true),
+        FeedMsg::StrategiesRunning(true, None),
         FeedMsg::OrderLines(Vec::new().into()),
-        FeedMsg::StrategiesRunning(false),
+        FeedMsg::StrategiesRunning(false, None),
         FeedMsg::Orders(vec![row(2)].into()),
-        FeedMsg::StrategiesRunning(true),
+        FeedMsg::StrategiesRunning(true, None),
     ];
     let mut reference = CoreData::new();
     for message in sequence {

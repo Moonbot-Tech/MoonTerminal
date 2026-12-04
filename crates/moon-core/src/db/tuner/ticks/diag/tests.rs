@@ -27,6 +27,7 @@ fn verdict(entry: EntryFinding, exit: ExitFinding) -> Verdict {
             ..RuleFlags::default()
         },
         stop: StopFacts::default(),
+        ticker_phase: None,
     }
 }
 

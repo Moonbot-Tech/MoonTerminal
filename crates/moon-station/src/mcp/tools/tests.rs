@@ -253,3 +253,61 @@ fn the_strategy_edit_schema_takes_a_bounded_list() {
     let old = json!({"core":"1","action":{"kind":"strategy_edit","id":"1","fields":{}}});
     assert!(!validator.is_valid(&old));
 }
+
+/// An integer the schema admits is the integer the tool reads. JSON Schema calls `50.0` an
+/// integer (a number with a zero fraction), so the validator lets it through; reading it with
+/// `as_u64` alone would see no value and fall back to the default — the first page again for an
+/// `offset`, sixty lines for a `lines` of a hundred, events from the start for an `after` cursor.
+#[test]
+fn an_integer_written_with_a_zero_fraction_is_read_as_that_integer() {
+    for (name, arguments, key, default, expected) in [
+        (
+            "strategy_list",
+            json!({"core":"1","offset":50.0}),
+            "offset",
+            0,
+            50,
+        ),
+        (
+            "logs_get",
+            json!({"capture_id":"x","lines":100.0}),
+            "lines",
+            60,
+            100,
+        ),
+        ("events_read", json!({"after":7e1}), "after", 0, 70),
+        (
+            "market_candles",
+            json!({"core":"1","markets":["BTCUSDT"],"interval":"1h","limit":500.0}),
+            "limit",
+            200,
+            500,
+        ),
+    ] {
+        let (_, validator) = catalog()
+            .iter()
+            .find(|(tool, _)| tool.name == name)
+            .unwrap();
+        assert!(validator.is_valid(&arguments), "{name} {arguments}");
+        assert_eq!(
+            number(&arguments, key, default),
+            expected,
+            "{name} {arguments}"
+        );
+    }
+}
+
+/// The schema admits `3.0` as the integer 3; the bridge reads `strategy_kind` through
+/// `optional_number`, which must see kind 3 — not no kind, which answers the schema of every kind.
+/// An absent kind stays absent.
+#[test]
+fn strategy_kind_written_with_a_zero_fraction_is_read_as_that_kind() {
+    let arguments = json!({"core":"1","strategy_kind":3.0});
+    let (_, validator) = catalog()
+        .iter()
+        .find(|(tool, _)| tool.name == "strategy_schema")
+        .unwrap();
+    assert!(validator.is_valid(&arguments));
+    assert_eq!(optional_number(&arguments, "strategy_kind"), Some(3));
+    assert_eq!(optional_number(&json!({"core":"1"}), "strategy_kind"), None);
+}

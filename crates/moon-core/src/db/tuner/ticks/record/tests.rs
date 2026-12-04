@@ -107,6 +107,7 @@ fn stopped() -> Deal {
         hook_stated_take_pct: None,
         strike_detect: None,
         step_lag_ms: 0.0,
+        ticker_phase: None,
         round_trip_ms: None,
         leverage: None,
         stop_anchor: None,
@@ -369,6 +370,7 @@ fn only_a_reproduced_trade_is_searched() {
         fill_clock_ms: None,
         rules: crate::db::tuner::ticks::verify::RuleFlags::default(),
         stop: crate::db::tuner::ticks::verify::StopFacts::default(),
+        ticker_phase: None,
     };
     assert!(fit_for_search(&verdict(None, Some(true))));
     assert!(fit_for_search(&verdict(Some(true), Some(true))));
@@ -629,4 +631,71 @@ fn a_variant_flipping_use_stop_loss_does_not_hold_the_anchor() {
     d.stop_anchor = Some(anchor);
     let w = walk(&d, &ticks, fact_fill(), 101.0, &off);
     assert_ne!(w.exit.kind, ExitKind::Stop, "{w:?}");
+}
+
+/// A stop the model fired at the core's level and on its line, only at another moment, joins
+/// the search on the fact's stop when the setting admits that moment — and never a stop whose
+/// level or line missed, an entry that missed, or a moment past the bound.
+#[test]
+fn a_stop_missed_only_by_its_moment_is_admitted_on_the_fact_stop() {
+    use crate::db::tuner::ticks::verify::{
+        EntryFinding, ExitFinding, ExitMiss, MissParts, RuleFlags, StopFacts,
+    };
+    let verdict = |entry: EntryFinding, parts: MissParts| Verdict {
+        entry: entry.verdict(),
+        entry_dev_pct: None,
+        exit: Some(false),
+        exit_dev_pct: None,
+        fill: None,
+        exit_kind: Some(ExitKind::Stop),
+        line_points: None,
+        entry_finding: entry,
+        exit_finding: ExitFinding::Miss(ExitMiss::Off(parts)),
+        fill_clock_ms: None,
+        rules: RuleFlags::default(),
+        stop: StopFacts::default(),
+        ticker_phase: None,
+    };
+    let moment = |late_ms| MissParts {
+        level: false,
+        late_ms: Some(late_ms),
+        first_unmatched: None,
+    };
+    let on = ModelSettings {
+        stop_moment_admit_ms: 10_000,
+        ..ModelSettings::default()
+    };
+    assert!(fit_on_fact_stop(
+        &verdict(EntryFinding::Hit, moment(-7_000)),
+        &on
+    ));
+    assert!(fit_on_fact_stop(
+        &verdict(EntryFinding::Fact, moment(9_000)),
+        &on
+    ));
+    // Off by default.
+    let off = ModelSettings::default();
+    assert!(!fit_on_fact_stop(
+        &verdict(EntryFinding::Hit, moment(-7_000)),
+        &off
+    ));
+    // Past the bound, a missed entry, a missed level or line: not the fact's stop to lean on.
+    assert!(!fit_on_fact_stop(
+        &verdict(EntryFinding::Hit, moment(11_000)),
+        &on
+    ));
+    assert!(!fit_on_fact_stop(
+        &verdict(EntryFinding::Off, moment(1_500)),
+        &on
+    ));
+    let level = MissParts {
+        level: true,
+        ..moment(1_500)
+    };
+    assert!(!fit_on_fact_stop(&verdict(EntryFinding::Hit, level), &on));
+    let line = MissParts {
+        first_unmatched: Some(0),
+        ..moment(1_500)
+    };
+    assert!(!fit_on_fact_stop(&verdict(EntryFinding::Hit, line), &on));
 }

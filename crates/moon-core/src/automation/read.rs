@@ -38,10 +38,10 @@ impl SessionManager {
     pub fn automation_market(&self, core: u64, name: &str) -> Result<Value> {
         let client = self.automation_client(core)?;
         let snapshot = client.snapshot().context("snapshot unavailable")?;
-        let market = snapshot
-            .markets()
-            .get(name)
-            .context("market not found; use its exact core name")?;
+        let compact = self.automation_compact(core) == Some(true);
+        let market = snapshot.markets().get(name).with_context(|| {
+            super::missing_market(compact, "market not found; use its exact core name")
+        })?;
         Ok(market.with(|m| json!({"market":name,"bid":m.price.bid,"ask":m.price.ask,"midpoint":m.price.p_last,
             "mark_price":m.price.mark_price,"mark_price_known":m.price.mark_price_found,
             "tick_size":m.tick_size(),"quantity_step":m.step_size(),"min_quantity":m.min_qty(),"max_quantity":m.max_qty(),

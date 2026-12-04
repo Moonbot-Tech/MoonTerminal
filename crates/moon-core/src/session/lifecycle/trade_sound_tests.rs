@@ -38,13 +38,18 @@ pub(super) fn fixture() -> (SessionManager, FeedTx) {
         mode: MarketDataMode::default(),
         core_venue: HashMap::new(),
         core_base: HashMap::new(),
+        core_market: HashMap::new(),
+        core_spot_currencies: Default::default(),
+        market_switches: Default::default(),
         core_provider: HashMap::new(),
         providers: HashMap::new(),
+        ready_lapses: Default::default(),
         wanted: HashMap::new(),
         pending_drop: HashMap::new(),
         wanted_orderbook: HashMap::new(),
         pending_ob_drop: HashMap::new(),
         last_cmd: HashMap::new(),
+        compact_split: Default::default(),
         core_updates: Default::default(),
         identity_respawns: Default::default(),
     };
@@ -63,6 +68,7 @@ fn saturated_disposal_defers_the_next_feed_message_without_replaying_orders() {
     session.order_retirement = retirement;
     tx.send(FeedMsg::Orders(crate::feed::OrderRows {
         rows: Vec::new(),
+        round_trip_fee_pct: None,
         captured_turns: vec![Vec::new()],
     }))
     .unwrap();

@@ -53,7 +53,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::gate::{NoticeEffect, ReplayGate, absorb_notice};
+use super::gate::ReplayGate;
+use super::kline_walk::{WalkEnd, walk_klines};
 use super::tick_tiles::{TickTileStore, TileKey, TileSource, residual_plan};
 use super::venue_caps::{TradeRoute, bybit_category, kline_route, trade_route};
 use super::{

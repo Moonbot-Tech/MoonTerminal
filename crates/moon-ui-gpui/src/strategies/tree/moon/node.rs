@@ -17,7 +17,7 @@ pub(crate) enum NodeData {
     Core {
         core: CoreId,
         label: String,
-        active: usize,
+        active: Option<usize>,
         total: usize,
         open_orders: usize,
         selected: bool,
@@ -25,6 +25,9 @@ pub(crate) enum NodeData {
         checked: bool,
         /// The core's global strategy engine: Some(true) running, Some(false) stopped, None when the core has not confirmed either.
         engine: Option<bool>,
+        /// Whether the core runs in extreme RAM savings mode (a "Compact" core). Not named
+        /// `compact`: in this tree that word already means the narrow-pane layout.
+        ram_saver: bool,
     },
     Folder {
         /// What the folder holds, which decides whether its caret and checkbox are drawn at all.
@@ -32,7 +35,7 @@ pub(crate) enum NodeData {
         core: CoreId,
         path: Vec<String>,
         label: String,
-        active: usize,
+        active: Option<usize>,
         total: usize,
         /// Whether a click selected the folder for highlighting and Ctrl+C folder copying.
         selected: bool,
@@ -49,8 +52,7 @@ pub(crate) enum NodeData {
         open_orders: usize,
         server_checked: bool,
         staged: Option<bool>,
-        /// Same confirmed engine state used by the core heading; unknown is not running.
-        engine: Option<bool>,
+        active: Option<bool>,
         highlighted: bool,
         is_short: bool,
         /// Marked by Cut and waiting for the paste that moves it, so the row draws dimmed.

@@ -47,6 +47,7 @@ screener.listed_short_both: "Обидва"
 screener.listed_short_spot_only: "Спот"
 screener.listed_short_futures_only: "Ф’юч"
 screener.default_view: "Типовий вигляд"
+screener.rows_per_core: "Рядок на кожне ядро"
 # The auto-figures column (docs-internal/AUTO_FIGURES.md 13.4): its filter list and approach box,
 # the Calculate button with its progress (`%{done}` of `%{total}` markets) and tooltips, the words a
 # cell shows, and what an empty table says while the filter has nothing to go by. The column's own
@@ -70,3 +71,4 @@ screener.af_running: "Іде розрахунок автофігур…"
 screener.copy_coins_on_screen: "Копіювати монети на екрані"
 screener.copy_coins_through_row: "Копіювати монети до цього рядка"
 screener.coins_copied: "Скопійовано монет: %{n}"
+screener.d72h_compact_tip: "Дані з Compact-ядра: воно зберігає близько 25 год свічок, тому тут рух приблизно за 25 год, а не за 72"

@@ -662,19 +662,15 @@ impl StrategiesView {
         // different set. With nothing to act on they are disabled and say what to do instead.
         let targets = pane.plan.target_count();
         let core_count = pane.plan.core_count();
-        let (start_label, stop_label) = pane_cache::start_stop_labels(targets);
+        let (start_label, stop_label) = pane_cache::start_stop_labels(targets, core_count);
         // The button says the verb; the tooltip says the whole sentence. Deriving the tooltip from
         // the caption instead would drop the object the moment the caption is shortened to fit.
-        let (start_tip, stop_tip) = match targets {
-            0 => {
-                let none = t!("strat.start_stop_none_tip").to_string();
-                (none.clone(), none)
-            }
-            n => (
-                t!("strat.start_checked_tip_n", n = n, k = core_count).to_string(),
-                t!("strat.stop_checked_tip_n", n = n, k = core_count).to_string(),
-            ),
+        let start_tip = if targets == 0 {
+            t!("strat.start_stop_none_tip").to_string()
+        } else {
+            t!("strat.start_checked_tip_n", n = targets).to_string()
         };
+        let stop_tip = t!("strat.stop_checked_tip_n", k = core_count).to_string();
         // The same count the cached width was measured against, so the rendered label and the
         // density decision cannot describe different states.
         let staged = pane.staged;
@@ -707,7 +703,7 @@ impl StrategiesView {
             .outline()
             .leading_icon(MoonButtonIconSlot::new("icons/pause.svg"))
             .tooltip(format!("■ {stop_tip}"))
-            .disabled(targets == 0)
+            .disabled(core_count == 0)
             .on_click({
                 let plan = plan.clone();
                 cx.listener(move |this, _, _, cx| {
@@ -722,7 +718,7 @@ impl StrategiesView {
             // Too narrow for the verb: the count alone, the verb being the icon beside it.
             pane_cache::FooterDensity::Counts => {
                 start = start.padding_x(7.0).label(targets.to_string());
-                stop = stop.padding_x(7.0).label(targets.to_string());
+                stop = stop.padding_x(7.0).label(core_count.to_string());
             }
             pane_cache::FooterDensity::Icons => {
                 start = start.width(icon_width);

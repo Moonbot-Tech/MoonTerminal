@@ -299,6 +299,7 @@ fn sample_inputs() -> LabelInputs {
             allowed: true,
             panic_armed: false,
             ban_until_ms: Some(4 * 3_600_000 + 12 * 60_000),
+            permanent_ban: false,
             favorite: None,
             // The eye previews OPEN, the state a chart with auto figures on draws it in.
             auto_figures: true,

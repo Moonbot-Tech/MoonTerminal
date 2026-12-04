@@ -58,17 +58,6 @@ pub enum Period {
     Dates(NaiveDate, NaiveDate),
 }
 
-impl Period {
-    /// Whether the period can cover more than one calendar day, so a split by days says something.
-    pub fn spans_days(&self) -> bool {
-        match self {
-            Self::Hour | Self::Today | Self::Yesterday => false,
-            Self::Month | Self::LastMonth => true,
-            Self::Dates(from, to) => from != to,
-        }
-    }
-}
-
 /// One read-only report view, independent of a chat's previous navigation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportRequest {

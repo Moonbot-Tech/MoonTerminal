@@ -74,14 +74,4 @@ impl CoreStore {
             .values()
             .fold(0u64, |a, c| a.wrapping_add(c.chart_alerts_rev))
     }
-
-    /// Return the combined log revision across all cores.
-    ///
-    /// This cheaply detects new log lines on any core so the application can request a frame for
-    /// windows whose Log tab is active.
-    pub fn log_activity(&self) -> u64 {
-        self.cores
-            .values()
-            .fold(0u64, |a, c| a.wrapping_add(c.log_rev))
-    }
 }

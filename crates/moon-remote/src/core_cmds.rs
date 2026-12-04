@@ -197,6 +197,18 @@ fn address_changed(key: Zeroizing<String>, retarget: anyhow::Result<()>) -> Addr
     }
 }
 
+/// List the working directories of running MoonBot services without accessing their keys.
+pub fn running_instances(conn: &Conn, privilege: &Privilege) -> anyhow::Result<Vec<String>> {
+    let out = privilege.run(conn, &command("running-instances", &[]), &[], STEP_TIMEOUT)?;
+    let mut dirs: Vec<_> = std::str::from_utf8(&out.stdout)?
+        .split_terminator('\0')
+        .map(str::to_owned)
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    Ok(dirs)
+}
+
 /// Read the core's existing MoonProto connection key without exposing an unreadable reply in errors.
 pub fn moonproto_key(
     conn: &Conn,

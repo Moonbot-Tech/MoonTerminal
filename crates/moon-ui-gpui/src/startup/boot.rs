@@ -275,6 +275,8 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         switch_charts_rev: 0,
         close_all_charts_rev: 0,
         center_chart_rev: 0,
+        market_switch_log: Vec::new(),
+        market_switch_seq: 0,
         close_active_chart_group: None,
         close_active_chart_rev: 0,
         last_chart_close: None,
@@ -291,6 +293,8 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         fav_local: HashMap::new(),
         fav_rev: 0,
         pending_stops: HashMap::new(),
+        stops_at_fill: HashMap::new(),
+        stop_bound_uids: std::collections::HashSet::new(),
         manual_strat_checked: HashMap::new(),
         manual_exit_checked: HashMap::new(),
         ms_exit_local: HashMap::new(),
@@ -367,6 +371,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         fig_selected: None,
         last_chart_alerts_activity: 0,
         trade_playback: Default::default(),
+        trade_sound_toast: None,
         last_detect_seq: std::collections::HashMap::new(),
         last_detect_rev: std::collections::HashMap::new(),
         last_orders_alert_rev: std::collections::HashMap::new(),
@@ -657,7 +662,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                         b.play_problem_sounds();
                     }
                     b.collect_trade_sounds();
-                    b.pump_sounds();
+                    b.pump_sounds(cx);
                     if drain.order_lines_data {
                         let chart_consumers = b.live_chart_consumers();
                         for chart in chart_consumers {
@@ -674,6 +679,11 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                         b.adopt_traces(cx);
                     }
                     if drain.ui_state {
+                        // A market switch arrives as an identity-stale message, which is UI state.
+                        let switched = b.session.take_market_switches();
+                        if !switched.is_empty() {
+                            b.note_market_switches(switched);
+                        }
                         b.mark_backend_dirty(cx);
                     }
                 });
@@ -838,7 +848,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                     // already be in force for the alerts this tick opens.
                     b.tick_quiet(cx);
                     // Audio must finish its queue even when no more market events arrive.
-                    b.pump_sounds();
+                    b.pump_sounds(cx);
                     let now_ms_f = moon_chart::paint::now_unix_ms();
                     let now_ms = now_ms_f as i64;
                     let telemetry_tick = b.warn.tick_due(now_ms);

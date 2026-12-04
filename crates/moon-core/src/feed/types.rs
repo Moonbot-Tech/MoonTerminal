@@ -1,14 +1,21 @@
 //! Domain types sent from the backend to the UI. They are independent of moonproto so the UI and
 //! rendering layer do not need to know about the transport.
 
+mod chart_archive;
+mod compact_mode;
 mod core_features;
 mod core_folders;
 mod core_problem;
 mod core_settings;
 mod core_status;
 mod core_telegram;
+mod core_test_build;
+mod core_update_progress;
 mod core_watchdog;
+mod linux_update;
 
+pub use chart_archive::ChartArchiveAnswer;
+pub use compact_mode::{COMPACT_MARKET_LIMIT, CompactWhitelist, compact_whitelist};
 pub use core_features::{CoreFeatures, ForceCancelGate};
 pub use core_folders::CoreFolders;
 pub use core_problem::{CoreProblem, CoreProblemCategory, CoreProblems};
@@ -31,10 +38,19 @@ pub use core_telegram::{
     CoreTelegramError, CoreTelegramLoginMode, CoreTelegramProxy, CoreTelegramService,
     CoreTelegramState, ResendState, TelegramCmd, auth_controls_visible, auth_step, resend_state,
 };
+pub use core_test_build::{CoreTestBuild, CoreTestBuildStatus, CoreTestBuildVersion};
+pub use core_update_progress::{
+    CoreUpdateProgress, CoreUpdateStage, addressed_update_supported, core_extreme_memory_supported,
+    core_restart_supported,
+};
 pub use core_watchdog::{
     CoreServiceResult, CoreWatchdogEntry, CoreWatchdogState, ServiceAction, ServiceDomain,
     ServicePending, ServiceTrack, ServiceTracks, ServiceVerdict, WATCHDOG_MIN_CREDENTIAL_CHARS,
     WatchdogCmd, WatchdogEditError, WatchdogEntryEdit, WatchdogSettingsEdit, WatchdogStatus,
+};
+pub use linux_update::{
+    LINUX_UPDATE_PROBLEM_KIND, LinuxUpdateAction, LinuxUpdateEvent, LinuxUpdatePhase,
+    LinuxUpdateSeverity, LinuxUpdateState,
 };
 
 mod client_trade;
@@ -65,6 +81,9 @@ pub struct OrderRows {
     pub rows: Vec<OrderRow>,
     /// Ordered partial turns retained so intermediate line reprices reach the store.
     pub captured_turns: Vec<Vec<OrderRow>>,
+    /// The core's round-trip commission in percent, read off a filled order (see
+    /// `feed::live::convert::round_trip_fee_pct`); `None` while no order shows it.
+    pub round_trip_fee_pct: Option<f64>,
 }
 
 impl From<Vec<OrderRow>> for OrderRows {
@@ -73,6 +92,7 @@ impl From<Vec<OrderRow>> for OrderRows {
         Self {
             rows,
             captured_turns: Vec::new(),
+            round_trip_fee_pct: None,
         }
     }
 }
@@ -129,6 +149,20 @@ pub enum FeedMsg {
     CoreBase {
         base: String,
     },
+    /// The book a Hyperliquid core trades — its deployer on futures, Crypto or Predict on spot —
+    /// read from the same handshake as `Identity` (#855).
+    ///
+    /// Sent when the client's handshake first yields one and again whenever a later handshake on
+    /// the same client reads differently; only for a core that has one: silence means a venue
+    /// with no book of its own, exactly like an absent `CoreBase`.
+    CoreMarket(crate::venue::market::CoreMarket),
+    /// The spot quote currencies the core offers to switch to (MoonBot 7.73 N11 BaseCheck,
+    /// `ServerInfo::spot_currencies`), the current one included, as their wire names.
+    ///
+    /// Sent from the same handshake as `CoreBase` when the list differs from the one this client
+    /// last published; never sent by an older core, whose BaseCheck carries no list. An empty list
+    /// means a core that offers no switch, a futures core for one.
+    SpotCurrencies(Vec<String>),
     /// MoonBot build number the core reported in its `BaseCheck` payload, sent at most once per
     /// connection independently of `Identity` and `CoreBase`.
     ///
@@ -170,10 +204,14 @@ pub enum FeedMsg {
     /// elected provider with a wanted market. `epoch` is the client slot's epoch the answering
     /// client was installed under: a network reconnect keeps the slot and bumps the epoch, and an
     /// answer still in this channel from the previous connection must not settle the new one's
-    /// request for the same market.
+    /// request for the same market. `ticket` is MoonProto's request id, which tells the core's own
+    /// archive apart from a ChartServer download of the same market; `answer` says whether it
+    /// merged or why it was refused.
     ChartArchiveAnswered {
         market: String,
         epoch: u64,
+        ticket: u64,
+        answer: ChartArchiveAnswer,
     },
     /// Open core orders across all markets.
     Orders(OrderRows),
@@ -257,19 +295,20 @@ pub enum FeedMsg {
     /// caps and reset through [`CoreCmd::ResetProfit`].
     ProfitState(ProfitState),
     /// Forget everything known about the core's run state: a DIFFERENT MoonBot process now answers
-    /// on this connection (`LifecycleEvent::ServerRestart`, a changed `PeerAppToken`).
+    /// on this connection (`LifecycleEvent::ServerRestart`, a changed `PeerAppToken`), or the core
+    /// switched its market and stopped its strategies (`LifecycleEvent::MarketChanged`).
     ///
-    /// MoonProto keeps its own retained settings/strategy state across that event — it clears only
-    /// news and session profits — so the values behind it describe the process that just went away.
-    /// Sent for the same reason the store drops `server_version`: a replacement instance has to
-    /// speak for itself.
+    /// On a restart MoonProto keeps its own retained settings/strategy state — it clears only news
+    /// and session profits — so the values behind it describe the process that just went away; on
+    /// a market change it starts from an empty snapshot, and the core stopped its strategies.
+    /// Either way the core has to speak for itself again, the same reason the store drops
+    /// `server_version`.
     RunStateForgotten,
     /// The exchange identity this client published may no longer describe the core, and only a
     /// fresh client can learn the new one (#734).
     ///
-    /// MoonProto reads `ServerInfo` once, in its init (BaseCheck), and neither an internal
-    /// reconnect nor a `ServerRestart` repeats it, so the feed cannot re-read the venue itself.
-    /// The session answers with the same respawn the Settings Reconnect button issues, debounced
+    /// The feed publishes the venue once per client; see `feed::live::identity_refresh` for the
+    /// signals that make it stale. The session answers with the same respawn the Settings Reconnect button issues, debounced
     /// per core; see `session::identity_respawn`.
     IdentityStale(IdentityStaleCause),
     /// Whether the core's global strategy engine is running, sent on
@@ -278,7 +317,7 @@ pub enum FeedMsg {
     /// Deliberately NOT a field of [`RuntimeState`]: the core reports the two over different
     /// commands (`TRuntimeStateCommand` and `TStratRuntimeState`) and at different moments, so
     /// merging them would force one arrival to invent a value for the other half.
-    StrategiesRunning(bool),
+    StrategiesRunning(bool, Option<std::sync::Arc<[u64]>>),
     /// Core account hedge mode for dual-side positions, sent on `HedgeModeUpdated`.
     HedgeMode(bool),
     /// Exchange API-key expiration for this core, sent on a successful
@@ -309,6 +348,9 @@ pub enum FeedMsg {
         report_uid: i64,
         outcome: super::report_traces::ReportTracesOutcome,
     },
+    /// The core's answer to [`super::CoreCmd::RequestOrderLines`]: every order line its chart
+    /// still keeps on that market. Replaces whatever an earlier answer held for the market.
+    CoreOrderLines(std::sync::Arc<super::core_order_lines::CoreOrderLines>),
     /// A report row of this core just OPENED a trade: the first live `RowUpsert` that carries its
     /// coin and entry (`live::capture`). Not sent for rows a catch-up page carried; but the
     /// open-row check after a (re)connect resends open rows as upserts, and those ARE sent again —
@@ -389,6 +431,48 @@ pub enum FeedMsg {
     },
     /// The core acknowledged a service-settings request — this terminal's or anyone's.
     ServiceResult(CoreServiceResult),
+    /// The host's Ubuntu update status RECEIVED from the core, read from MoonProto's retained
+    /// state (newest revision per host). `None` means the library holds none — an older core, or
+    /// a Windows one.
+    LinuxUpdate(Option<std::sync::Arc<LinuxUpdateState>>),
+    /// A Start or Cancel left this terminal as `Ok(request_id)`, or could not (`Err` carries a
+    /// technical token for the log). Sent before any answer to it can be processed.
+    LinuxUpdateSent(Result<u64, String>),
+    /// The core answered a Linux update request: an empty `error` means it was accepted, and the
+    /// outcome then shows in the following states.
+    LinuxUpdateReply {
+        reply_to: u64,
+        error: String,
+    },
+    /// An addressed core update left this terminal as `Ok(request_uid)`, or could not (`Err`
+    /// carries a technical token for the log). Sent before any answer to it can be processed.
+    CoreUpdateSent(Result<u64, String>),
+    /// A process restart request (`settings().request_core_restart()`, MoonBot 7.73 N10+) left
+    /// this terminal as `Ok(request_uid)`, or could not (`Err` carries a technical token for the
+    /// log). Sent before the core can answer it, so the store opens the wait first.
+    CoreRestartSent(Result<u64, String>),
+    /// The core answered a restart request: an empty `error` means it accepted and is shutting
+    /// down. The answer can be lost when the process exits first, so the wait never depends on it.
+    CoreRestartReply {
+        request_uid: u64,
+        error: String,
+    },
+    /// A Compact core still holds markets for coins its checked strategies' whitelists no longer
+    /// name: the core unloads a market only when it starts again. Upper-cased coins, sorted.
+    CompactRestartOffer(Vec<String>),
+    /// The core's retained progress of its latest addressed update, on every runtime-state report
+    /// and on a reconnect. `None` before the first addressed update in this core process.
+    CoreUpdateProgress(Option<CoreUpdateProgress>),
+    /// The core's latest test-build discovery (MoonBot 7.73 N8+), on every change moonproto
+    /// announces. A reconnect to the same process announces nothing new, so the store keeps the
+    /// last value across a lost link. `None` after the core process was replaced.
+    CoreTestBuild(Option<CoreTestBuild>),
+    /// The core answered this terminal's addressed update: an empty `error` means the package is
+    /// ready, and preparation can still fail afterward.
+    CoreUpdateReply {
+        reply_to: u64,
+        error: String,
+    },
     /// The core's folder tree, empty folders included, whenever it or the folders the strategies
     /// imply have changed.
     ///

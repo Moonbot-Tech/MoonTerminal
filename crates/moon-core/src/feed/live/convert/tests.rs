@@ -220,9 +220,13 @@ fn kernel_health_maps_each_field_by_scope() {
         logical_cpu_count: Some(16),
         core_round_trip_ms: Some(250),
         order_api_latency_ms: Some(90),
+        extreme_memory_mode: Some(true),
         ..Default::default()
     };
     let sys = sys_status_from_proto(h, 1_780_000_000_000);
+    // The Compact badge on every core list reads this one field.
+    assert_eq!(sys.extreme_memory_mode, Some(true));
+    assert!(sys.is_compact());
     assert_eq!(sys.process_cpu_percent, Some(12));
     assert_eq!(sys.system_cpu_percent, Some(77));
     assert_eq!(sys.used_memory_mb, Some(345));
@@ -246,6 +250,8 @@ fn kernel_health_preserves_absent_memory() {
         ..Default::default()
     };
     let sys = sys_status_from_proto(h, 42);
+    // No Ping has said Compact, so no surface may mark the core.
+    assert!(!sys.is_compact());
     assert_eq!(sys.process_cpu_percent, Some(5));
     assert_eq!(sys.system_cpu_percent, Some(9));
     assert_eq!(sys.used_memory_mb, None);
@@ -1102,4 +1108,65 @@ fn profit_state_puts_the_first_wire_pair_on_the_hours_stop() {
     assert_eq!(state.hourly_trades, 103);
     assert_eq!(state.total_profit, 4.5);
     assert_eq!(state.total_trades, 7);
+}
+
+/// Regression target (BB1 FIGHTUSDT, 2026-12-01): a manual order's unfixed stop arrives as a
+/// placeholder priced from the CLICK with the long's formula, while the core arms its trigger from
+/// the average fill and the general -3.6%. The short below was drawn at 0.016037 (-6.5% of the
+/// entry) and the long at -3.21%; the core held both at exactly -3.6% of the fill.
+///
+/// Mutation: draw the wire level, or measure from anything but `entry`, and both sides go red.
+#[test]
+fn an_unfixed_stop_is_drawn_where_the_core_arms_it() {
+    // The live short: fill 0.015052806, placeholder 0.014129348 = click 0.014657 * 0.964.
+    let fill = 0.015_052_806_167_400_882;
+    let short =
+        armed_unfixed_stop_price(fill, true, false, true, false, Some(-3.6)).expect("armed stop");
+    assert!((short - fill / 0.964).abs() < 1e-9, "short stop {short}");
+    // The live long: fill 0.014996713, placeholder 0.014514948.
+    let fill = 0.014_996_713_423_831_071;
+    let long =
+        armed_unfixed_stop_price(fill, false, false, true, false, Some(-3.6)).expect("armed stop");
+    assert!((long - fill * 0.964).abs() < 1e-9, "long stop {long}");
+    // After the fill the core arms EVERY unfixed stop this way, a strategy order's included.
+    // `price_drop_level` is an f32 on the wire, so -3.6 arrives as -3.5999999.
+    let strategy =
+        armed_unfixed_stop_price(100.0, false, false, true, true, Some(-3.6)).expect("armed stop");
+    assert!(
+        (strategy - 96.4).abs() < 1e-6,
+        "strategy order stop {strategy}"
+    );
+}
+
+/// What stays on the wire's reading: a fixed price, a strategy that will fix the stop at the fill
+/// (before that fill), and a drop level that is unknown, zero or positive.
+///
+/// Mutation: drop the `!filled` condition and a strategy order's pending stop is drawn at the
+/// general level its strategy is about to replace.
+#[test]
+fn a_fixed_or_strategy_owned_stop_keeps_the_wire_reading() {
+    assert_eq!(
+        armed_unfixed_stop_price(100.0, true, true, true, false, Some(-3.6)),
+        None
+    );
+    assert_eq!(
+        armed_unfixed_stop_price(100.0, true, false, false, true, Some(-3.6)),
+        None
+    );
+    assert_eq!(
+        armed_unfixed_stop_price(100.0, true, false, true, false, None),
+        None
+    );
+    assert_eq!(
+        armed_unfixed_stop_price(100.0, true, false, true, false, Some(0.0)),
+        None
+    );
+    assert_eq!(
+        armed_unfixed_stop_price(100.0, false, false, true, false, Some(3.6)),
+        None
+    );
+    // A manual order before its fill is measured from its limit, where it will fill.
+    let pending = armed_unfixed_stop_price(100.0, false, false, false, false, Some(-3.6))
+        .expect("armed stop");
+    assert!((pending - 96.4).abs() < 1e-6, "unfilled stop {pending}");
 }

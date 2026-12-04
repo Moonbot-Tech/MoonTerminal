@@ -1227,14 +1227,127 @@ impl SessionManager {
         self.send_core_cmd(core, CoreCmd::RestartNow, "restart now")
     }
 
+    /// Restart the core's PROCESS (MoonBot 7.73 N10+): same build, same saved configuration.
+    ///
+    /// Refused here for a build that does not take the request — it would be decoded as a bare UI
+    /// command and ignored, leaving the row waiting for a restart that never comes — and for a core
+    /// that is not connected now, since the feed drops a live action that waited out an outage.
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued; the row then shows the restart from the request's
+    ///     `FeedMsg::CoreRestartSent`. `Err` for an unsupported build, a core that is not
+    ///     connected or is already restarting at this terminal's request, or a command channel
+    ///     that did not accept it.
+    pub fn restart_core_process(&self, core: CoreId) -> Result<()> {
+        let data = self
+            .store
+            .core(core)
+            .ok_or_else(|| anyhow!("no such core"))?;
+        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
+            return Err(anyhow!("core is not connected"));
+        }
+        // A core still shutting down after an earlier press stays Ready for a while; sending the
+        // same request again would only reach a process that is already leaving.
+        if data.restart.is_some() {
+            return Err(anyhow!("core is already restarting"));
+        }
+        if !crate::feed::core_restart_supported(
+            data.server_version,
+            data.server_version_suffix.as_deref(),
+        ) {
+            return Err(anyhow!(
+                "core build does not restart on request (needs MoonBot 7.73 N10)"
+            ));
+        }
+        self.send_core_cmd(core, CoreCmd::RestartProcess, "restart process")
+    }
+
+    /// Switch a core's extreme RAM savings (Compact) mode (MoonBot 7.73 N7+).
+    ///
+    /// Only a Linux core running as a systemd service acts on it: it saves the mode and restarts
+    /// into it, and its Ping reports the new mode after the restart. A Windows core refuses, and
+    /// the refusal reaches the user as the Engine action toast. Refused here for a build that does
+    /// not take the request — it would never answer — and for a core that is not connected now,
+    /// since the feed drops a live action that waited out an outage.
+    ///
+    /// Args:
+    ///     core: Core to switch.
+    ///     on: `true` to turn Compact on, `false` to turn it off.
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued; `Err` for an unsupported build, a core that is not
+    ///     connected, or a command channel that did not accept it.
+    pub fn set_core_compact_mode(&self, core: CoreId, on: bool) -> Result<()> {
+        let data = self
+            .store
+            .core(core)
+            .ok_or_else(|| anyhow!("no such core"))?;
+        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
+            return Err(anyhow!("core is not connected"));
+        }
+        if !crate::feed::core_extreme_memory_supported(
+            data.server_version,
+            data.server_version_suffix.as_deref(),
+        ) {
+            return Err(anyhow!(
+                "core build does not switch Compact mode on request (needs MoonBot 7.73 N7)"
+            ));
+        }
+        self.send_core_cmd(
+            core,
+            CoreCmd::SetExtremeMemoryMode(on),
+            "set extreme memory mode",
+        )
+    }
+
+    /// Ask a core for the order lines its chart still keeps on one market (MoonBot 7.73 N5+).
+    ///
+    /// The answer lands in the store as `CoreData::order_line_snapshots[market]`. An older core
+    /// does not answer, which leaves the market without a snapshot and costs nothing else.
+    ///
+    /// Args:
+    ///     core: Core to ask.
+    ///     market: Exchange-native market name, as the chart pane holds it.
+    ///
+    /// Returns:
+    ///     Whether the command reached the core's channel.
+    pub fn request_core_order_lines(&self, core: CoreId, market: &str) -> Result<()> {
+        self.send_core_cmd(
+            core,
+            CoreCmd::RequestOrderLines {
+                market: market.to_string(),
+            },
+            "request order lines",
+        )
+    }
+
     /// Ask a core to install a release or a named beta/test build.
     ///
-    /// This is an INTENT with no acknowledgement: the command channel accepting it proves only
-    /// that it was sent, never that the update happened. The caller observes completion through
-    /// the core's reported version and its connection-episode counter, never through this
-    /// function's `Ok`.
-    pub fn update_core_version(&self, core: CoreId, target: UpdateTarget) -> Result<()> {
-        self.send_core_cmd(core, CoreCmd::UpdateVersion { target }, "update version")
+    /// This is an INTENT: the command channel accepting it proves only that it was sent, never
+    /// that the update happened. The caller observes completion through the core's reported
+    /// version and its connection-episode counter, never through this function's `Ok`; an
+    /// addressed request also reports its UID, stages and the core's answer through the store.
+    ///
+    /// A core whose reported build acts on it (MoonBot 7.73 N6+,
+    /// [`crate::feed::addressed_update_supported`]) gets the addressed request, which updates only
+    /// that core and reports its stages; every other core gets the coordinated command as before.
+    ///
+    /// Returns:
+    ///     Whether the addressed request was the one sent, so the caller knows to wait for its
+    ///     UID. `Err` when the command channel did not accept it.
+    pub fn update_core_version(&self, core: CoreId, target: UpdateTarget) -> Result<bool> {
+        let addressed = self.store.core(core).is_some_and(|data| {
+            crate::feed::addressed_update_supported(
+                data.server_version,
+                data.server_version_suffix.as_deref(),
+            )
+        });
+        self.send_core_cmd(
+            core,
+            CoreCmd::UpdateVersion { target, addressed },
+            "update version",
+        )
+        .map(|()| addressed)
     }
 
     /// Ask one core to publish a TEST diagnostic, proving the confirmed-diagnostics channel works.
@@ -1364,6 +1477,34 @@ impl SessionManager {
         self.send_core_cmd(core, CoreCmd::Watchdog(cmd), "watchdog")
     }
 
+    /// Start or cancel the Ubuntu maintenance of a core's VPS.
+    ///
+    /// HOST-WIDE: every core on that VPS stops new entries and cancels its entry orders while it
+    /// runs, and installation can restart the cores and reboot the machine. The feed reports the
+    /// request id (`FeedMsg::LinuxUpdateSent`) and the core's answer (`FeedMsg::LinuxUpdateReply`),
+    /// tracked on `CoreData::linux_update_pending` / `linux_update_error`; progress arrives as new
+    /// states. Dropped rather than delivered late across a lost link.
+    ///
+    /// Args:
+    ///     core: Any core on the VPS; the core forwards the request to the host's maintenance.
+    ///     action: Start or Cancel.
+    ///     revision: The state revision the user saw, which the core checks the request against.
+    ///
+    /// Returns:
+    ///     Whether the command reached the core's channel.
+    pub fn linux_update(
+        &self,
+        core: CoreId,
+        action: crate::feed::LinuxUpdateAction,
+        revision: i64,
+    ) -> Result<()> {
+        self.send_core_cmd(
+            core,
+            CoreCmd::LinuxUpdate { action, revision },
+            "linux update",
+        )
+    }
+
     /// Turn one core's AutoDetect on or off — Moonbot's passive mode, inverted.
     ///
     /// The command is an intent: the core answers with a new runtime state, which is what any
@@ -1402,6 +1543,44 @@ impl SessionManager {
     /// Reset the core's session or all-time profit counter.
     pub fn reset_profit(&self, core: CoreId, kind: ResetProfitKind) -> Result<()> {
         self.send_core_cmd(core, CoreCmd::ResetProfit(kind), "reset profit")
+    }
+
+    /// Reset one market's session on the core — MoonBot's "Reset session on market".
+    ///
+    /// Not [`Self::reset_profit`]: that one moves the account loss-stop window, while this zeroes
+    /// the per-market session profit the Screener's `Session` column shows and the strategy session
+    /// on that coin. The hourly screenshot counter is left alone. Nothing local is zeroed; the core's
+    /// own broadcast brings the new value.
+    ///
+    /// Refused, with nothing queued, for an empty market — MoonProto sends an empty name as "every
+    /// market", which a click on one coin must never become — and for a core that is not
+    /// connected, for the reason [`Self::cancel_all_orders`] gives: the queue outlives a disconnect.
+    ///
+    /// Args:
+    ///     core: Core that owns the market.
+    ///     market: The market as that core's catalog names it (`BTCUSDT`, `1000BONKUSDT`).
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued for the core — not that the core has reset anything.
+    pub fn reset_market_session(&self, core: CoreId, market: &str) -> Result<()> {
+        let market = market.trim();
+        if market.is_empty() {
+            return Err(anyhow!(
+                "core {core}: no market named, session reset not sent"
+            ));
+        }
+        if !self.core_run_state(core).online {
+            return Err(anyhow!(
+                "core {core} is not connected: session reset not sent"
+            ));
+        }
+        self.send_core_cmd(
+            core,
+            CoreCmd::ResetMarketSession {
+                market: market.to_string(),
+            },
+            "reset market session",
+        )
     }
 
     /// Cancel every order for the core. This is a live exchange action.
@@ -1804,6 +1983,66 @@ impl SessionManager {
     /// identified it. The UI uses this currency for group-USD-to-base order-size conversion.
     pub fn core_base(&self, core: CoreId) -> Option<&str> {
         self.core_base.get(&core).map(String::as_str)
+    }
+
+    /// The book a Hyperliquid core trades (#855), as its last handshake stated it.
+    ///
+    /// Returns:
+    ///     `None` for a venue with no book of its own and for a core not yet through its handshake.
+    pub fn core_market(&self, core: CoreId) -> Option<&crate::venue::market::CoreMarket> {
+        self.core_market.get(&core)
+    }
+
+    /// The spot quote currencies a core offers to switch to, current one included (MoonBot 7.73
+    /// N11), as its last handshake stated them.
+    ///
+    /// Returns:
+    ///     An empty slice for an older core, a core that offers none, and one not yet through its
+    ///     handshake.
+    pub fn core_spot_currencies(&self, core: CoreId) -> &[String] {
+        self.core_spot_currencies
+            .get(&core)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Switch a spot core to another quote currency (MoonBot 7.73 N11 `SetSpotCurrency`).
+    ///
+    /// The core reloads its market list and every connected client re-initialises
+    /// (`LifecycleEvent::MarketChanged`); its answer, a refusal included, reaches the user as the
+    /// Engine action toast. Refused here for a core that is not connected now (the feed drops a
+    /// live action that waited out an outage), a currency the core did not offer, and the one it
+    /// already trades — a switch to it would reload the market list for nothing.
+    ///
+    /// Args:
+    ///     core: Core to switch.
+    ///     currency: Wire name of the currency, one of [`Self::core_spot_currencies`].
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued; `Err` naming why it was not.
+    pub fn set_core_spot_currency(&self, core: CoreId, currency: &str) -> Result<()> {
+        let data = self
+            .store
+            .core(core)
+            .ok_or_else(|| anyhow!("no such core"))?;
+        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
+            return Err(anyhow!("core is not connected"));
+        }
+        if !self
+            .core_spot_currencies(core)
+            .iter()
+            .any(|c| c == currency)
+        {
+            return Err(anyhow!("the core does not offer {currency}"));
+        }
+        if self.core_base(core) == Some(currency) {
+            return Err(anyhow!("the core already trades {currency}"));
+        }
+        self.send_core_cmd(
+            core,
+            CoreCmd::SetSpotCurrency(currency.to_string()),
+            "set spot currency",
+        )
     }
 
     pub fn feed_wake(&self) -> Option<FeedWakeTx> {

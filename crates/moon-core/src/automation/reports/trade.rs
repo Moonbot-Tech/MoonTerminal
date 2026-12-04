@@ -30,6 +30,8 @@ pub struct Trade {
     /// Entry and close, UTC milliseconds; a core without a measured clock offset reads on its own
     /// clock and is listed in the answer.
     pub open_ms: Option<i64>,
+    /// Resolution of the recorded entry, for distinguishing edits in the same second.
+    pub open_precision_ms: Option<u16>,
     pub close_ms: i64,
     pub hold_sec: Option<i64>,
     pub currency: Option<&'static str>,
@@ -58,6 +60,16 @@ pub struct Trade {
     pub entry: Vec<Option<f64>>,
 }
 
+impl Trade {
+    /// Apply the half-open millisecond range after the index selected the two boundary seconds.
+    fn in_window(&self, basis: filter::DateField, range: std::ops::Range<i64>) -> bool {
+        match basis {
+            filter::DateField::Buy => self.open_ms.is_some_and(|ms| range.contains(&ms)),
+            filter::DateField::Close => range.contains(&self.close_ms),
+        }
+    }
+}
+
 #[cfg(test)]
 impl Trade {
     /// A valued long trade for unit tests, closed at `close_ms` with `profit` USDT.
@@ -71,6 +83,7 @@ impl Trade {
             short: false,
             lev: 1.0,
             open_ms: Some(close_ms - 30_000),
+            open_precision_ms: Some(1000),
             close_ms,
             hold_sec: Some(30),
             currency: Some("USDT"),
@@ -128,6 +141,8 @@ const COLUMNS: &[&str] = &[
     "comment",
     crate::db::NOTIFY_ENTRY_VOLUME_NATIVE_COLUMN,
     crate::db::MINI_ENTRY_VOLUME_RATE_COLUMN,
+    "buydatems",
+    "closedatems",
 ];
 
 /// Every entry field a filter, a group or a column may name: the tuner's whitelist.
@@ -174,9 +189,8 @@ pub fn load<T>(
     let archive = crate::db::archive_strategy_names(&snapshot).map_err(read_error)?;
     let report = crate::db::ReportFilter {
         core_uids: scope.cores.clone(),
-        // Rows carry whole seconds and the Report's upper bound is inclusive: the second `s` is
-        // in `[from_ms, to_ms)` exactly when `s * 1000` is, so adjacent windows never share one.
-        date_from: Some(from_ms.saturating_add(999).div_euclid(1000)),
+        // SQL uses inclusive whole-second indexes. Refine boundary rows by their actual stamp below.
+        date_from: Some(from_ms.div_euclid(1000)),
         date_to: Some((to_ms - 1).div_euclid(1000)),
         emulator: if filter.include_emulator {
             None
@@ -228,6 +242,9 @@ pub fn load<T>(
         let Some(trade) = builder.build(core, rec, sid as u64, cells) else {
             return true;
         };
+        if !trade.in_window(filter.date_field, from_ms..to_ms) {
+            return true;
+        }
         if !residual.keeps(&trade) {
             return true;
         }
@@ -298,8 +315,15 @@ impl Builder<'_> {
         };
         let close = int(0).filter(|s| *s > 0)?;
         let open = int(1).filter(|s| *s > 0);
-        let close_ms = self.axis.to_utc(close, core).saturating_mul(1000);
-        let open_ms = open.map(|s| self.axis.to_utc(s, core).saturating_mul(1000));
+        let close_stamp = crate::db::ReportStamp::resolve(close, int(18));
+        let open_stamp = open.map(|s| crate::db::ReportStamp::resolve(s, int(17)));
+        let (open_ms, close_ms) = match open_stamp {
+            Some(buy) => {
+                let (start, end) = self.axis.stamp_pair_to_utc_ms(buy, close_stamp, core);
+                (Some(start), end)
+            }
+            None => (None, self.axis.stamp_to_utc_ms(close_stamp, core)),
+        };
         let coin = text(2).unwrap_or_default().to_string();
         let coin_key = crate::symbol::coin_match_key(&coin);
         let channel = text(5);
@@ -324,6 +348,10 @@ impl Builder<'_> {
             short: int(3).is_some_and(|v| v != 0),
             lev: num(4).unwrap_or(0.0),
             open_ms,
+            open_precision_ms: open_stamp.map(|s| match s {
+                crate::db::ReportStamp::Seconds(_) => 1000,
+                crate::db::ReportStamp::Millis(_) => 1,
+            }),
             close_ms,
             hold_sec: open.map(|o| close - o).filter(|h| *h >= 0),
             currency: int(7)
@@ -367,3 +395,6 @@ pub fn name_in_channel(channel: &str) -> Option<&str> {
     let name = channel[open + 1..close].trim();
     (!name.is_empty()).then_some(name)
 }
+
+#[cfg(test)]
+mod tests;

@@ -93,6 +93,31 @@ pub fn enabled() -> bool {
     profile().is_some()
 }
 
+/// Product label the core records for a MoonTerminal connection (MoonBot 7.73 N10+).
+///
+/// Issued by the core developers, identical for every user and every release of the product, and
+/// self-declared — it identifies the application, never the person or the machine.
+const TERMINAL_APPLICATION: (u64, &str) = (0xD7A7_23C1_AFD0_6DD0, "Official MoonTerminal");
+
+/// Product label the core records for a MoonStation connection; see [`TERMINAL_APPLICATION`].
+const STATION_APPLICATION: (u64, &str) = (0x47C0_6E4A_941D_73B4, "MoonStation");
+
+/// Label a connection with this process's product, so the core can tell which application holds
+/// it.
+///
+/// Read from [`enabled`] rather than passed in, because a station process also opens connections
+/// outside the feed — the tape recorder's donors — and every connection of one process must carry
+/// the same product. moonproto sends the label itself once the core's settings arrive; a core
+/// older than 7.73 N10 receives it as an unknown application message and ignores it.
+pub fn with_application(config: moonproto::ClientConfig) -> moonproto::ClientConfig {
+    let (id, name) = if enabled() {
+        STATION_APPLICATION
+    } else {
+        TERMINAL_APPLICATION
+    };
+    config.with_application(id, name)
+}
+
 /// Whether the light station keeps a domain event.
 ///
 /// `ServerLog` is not kept: its last reader on a station was the clock-offset estimator, replaced

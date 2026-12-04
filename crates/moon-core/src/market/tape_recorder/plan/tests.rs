@@ -111,7 +111,9 @@ fn an_open_selects_the_pair_and_is_seeded_once() {
     assert!(!task.needs_seed(), "one archive in flight is enough");
 
     // A deep ring: the whole run-up is in it.
-    let lost = task.seeded(prints(T0 - 120_000, T0 + 1_000, 100), T0 + 1_000, 0);
+    let lost = task
+        .seeded(prints(T0 - 120_000, T0 + 1_000, 100), T0 + 1_000, 0)
+        .lost;
     assert!(lost.is_empty());
     assert!(task.is_live());
     assert!(!task.needs_seed(), "a recording pair is never asked again");
@@ -167,7 +169,9 @@ fn a_resumed_trade_records_only_what_the_file_lacks() {
     assert!(part.wants_pair());
     assert!(part.needs_seed());
     part.seed_asked(T0 + 180_000, 0);
-    let lost = part.seeded(prints(T0 + 100_000, T0 + 180_000, 1_000), T0 + 180_000, 0);
+    let lost = part
+        .seeded(prints(T0 + 100_000, T0 + 180_000, 1_000), T0 + 180_000, 0)
+        .lost;
     // Only the downtime the archive no longer holds is lost, not the stretch already filed.
     assert_eq!(lost.spans(), &[(T0 + 60_001, T0 + 99_999)]);
     let filing = part.flush(T0 + 200_000, true).unwrap();
@@ -190,7 +194,9 @@ fn a_hot_ring_names_the_run_up_it_no_longer_holds() {
     );
     task.seed_asked(T0 + 1_000, 0);
     // BTC-level churn: the ring starts 12 s before the entry.
-    let lost = task.seeded(prints(T0 - 12_000, T0 + 1_000, 10), T0 + 1_000, 0);
+    let lost = task
+        .seeded(prints(T0 - 12_000, T0 + 1_000, 10), T0 + 1_000, 0)
+        .lost;
     assert_eq!(lost.spans(), &[(T0 - MARGIN, T0 - 12_001)]);
     let filing = task.flush(T0 + 40_000, false).unwrap();
     assert_eq!(filing.file.spans(), &[(T0 - 12_000, T0 + 40_000)]);
@@ -363,7 +369,9 @@ fn a_long_position_lets_the_pair_go_and_seeds_again_at_the_exit() {
     );
 
     task.seed_asked(close + 1_000, 0);
-    let lost = task.seeded(prints(close - 20_000, close + 1_000, 500), close + 1_000, 0);
+    let lost = task
+        .seeded(prints(close - 20_000, close + 1_000, 500), close + 1_000, 0)
+        .lost;
     assert_eq!(lost.spans(), &[(close - MARGIN, close - 20_001)]);
     let filing = task.flush(close + MARGIN, false).unwrap();
     assert_eq!(filing.file.spans(), &[(close - 20_000, close + MARGIN)]);
@@ -485,6 +493,67 @@ fn an_archive_that_never_comes_records_the_live_rows_alone() {
     assert_eq!(filing.file.spans(), &[(T0 + 2_000, T0 + 40_000)]);
 }
 
+/// The archive answered after the wait ran out, when the run-up was already named lost and the
+/// live rows were being filed. What its ring reaches must still be written; what lies before its
+/// oldest print stays lost, and nothing already filed is written twice.
+#[test]
+fn a_late_archive_files_the_run_up_named_lost_at_the_timeout() {
+    let mut task = KeyTask::new();
+    task.opened(
+        ID,
+        T0,
+        &Shape {
+            margin_ms: MARGIN,
+            long_ms: LONG,
+            tail_ms: MARGIN,
+        },
+        None,
+    );
+    task.seed_asked(T0 + 2_000, 0);
+    task.seed_failed();
+    task.drained(&prints(T0 + 2_000, T0 + 50_000, 1_000));
+    let live = task.flush(T0 + 50_000, true).unwrap();
+    assert_eq!(live.file.spans(), &[(T0 + 2_000, T0 + 50_000)]);
+
+    // The ring after the late merge: 20 s of run-up — less than the margin — and the live rows.
+    let seeded = task.seeded(prints(T0 - 20_000, T0 + 60_000, 1_000), T0 + 60_000, 0);
+    assert_eq!(seeded.regained.spans(), &[(T0 - 20_000, T0 + 1_999)]);
+    assert!(seeded.lost.is_empty());
+    let filing = task.flush(T0 + 60_000, true).unwrap();
+    assert_eq!(
+        filing.file.spans(),
+        &[(T0 - 20_000, T0 + 1_999), (T0 + 50_001, T0 + 60_000)]
+    );
+    assert_eq!(filing.ticks.len(), 22 + 10);
+    assert!(
+        !task.needs_seed(),
+        "the 10 s before the ring's oldest print stay lost, not asked for again"
+    );
+}
+
+/// The log must not claim tape it will never file: rows overwritten in the middle of a position
+/// that turned out long are needed by nothing once it closes, whatever a later ring holds.
+#[test]
+fn a_ring_over_a_loss_nothing_needs_any_more_regains_nothing() {
+    let shape = Shape {
+        margin_ms: MARGIN,
+        long_ms: LONG,
+        tail_ms: MARGIN,
+    };
+    let mut task = KeyTask::new();
+    task.opened(ID, T0, &shape, None);
+    task.seed_asked(T0 + 2_000, 0);
+    task.seed_failed();
+    task.drained(&prints(T0 + 2_000, T0 + 100_000, 1_000));
+    let overwritten = task.clipped(T0 + 150_000);
+    assert_eq!(overwritten.spans(), &[(T0 + 100_001, T0 + 149_999)]);
+
+    let close = T0 + LONG + 200_000;
+    task.closed(ID, T0, close, &shape, None);
+    let seeded = task.seeded(prints(T0 + 90_000, close, 1_000), close, 0);
+    assert!(seeded.regained.is_empty());
+}
+
 /// A closing trade can need a past exit window that the live frontier never filed.
 #[test]
 fn a_need_behind_the_frontier_is_seeded_again() {
@@ -531,11 +600,13 @@ fn a_need_behind_the_frontier_is_seeded_again() {
     );
     assert!(task.needs_seed());
     task.seed_asked(close + 6_000, 0);
-    let lost = task.seeded(
-        prints(close - MARGIN - 5_000, close + 6_000, 1_000),
-        close + 6_000,
-        0,
-    );
+    let lost = task
+        .seeded(
+            prints(close - MARGIN - 5_000, close + 6_000, 1_000),
+            close + 6_000,
+            0,
+        )
+        .lost;
     assert!(lost.is_empty());
     let filing = task.flush(close + 6_000, true).unwrap();
     assert_eq!(filing.file.spans(), &[(close - MARGIN, close + 6_000)]);

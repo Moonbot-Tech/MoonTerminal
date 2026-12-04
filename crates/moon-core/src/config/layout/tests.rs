@@ -183,6 +183,41 @@ fn restored_window_overlap_threshold_and_chosen_monitor_are_respected() {
     assert_eq!((actual.x, actual.y, actual.w, actual.h), (0, 100, 600, 400));
 }
 
+/// A saved window belongs to the monitor it covers most, not to the one holding its top-left corner.
+///
+/// The layout is a real one: a 125% primary (logical 2752x1152) under three 100% monitors. A chart
+/// window saved four pixels above the top of the middle-right monitor has its corner on no display
+/// at all; choosing by that corner reopened it on the primary. Reverting to a corner test, or
+/// picking the first display touched rather than the most covered, fails here.
+#[test]
+fn saved_window_is_assigned_to_the_display_it_covers_most() {
+    let displays = [
+        (0, 0, 2752, 1152),
+        (2410, -806, 1280, 800),
+        (1130, -800, 1280, 800),
+        (-150, -811, 1280, 800),
+    ];
+    // Corner above every display, body on the second.
+    assert_eq!(
+        most_covered_display((2835, -810, 429, 801), &displays),
+        Some(1)
+    );
+    // Straddling the primary and the third monitor: the larger share wins, whichever comes first.
+    assert_eq!(
+        most_covered_display((1500, -700, 400, 800), &displays),
+        Some(2)
+    );
+    assert_eq!(
+        most_covered_display((1500, -100, 400, 800), &displays),
+        Some(0)
+    );
+    // Off every display: no answer, so the caller falls back to the owner window.
+    assert_eq!(
+        most_covered_display((9000, 9000, 400, 300), &displays),
+        None
+    );
+}
+
 /// `config/layout/first_run.rs:first_run_workspace_mode` must not collapse to
 /// `stored.or(Some(WorkspaceMode::AutoTrading))`; otherwise an established profile with no
 /// workspace entry is silently moved from Classic to Auto on its next launch.
@@ -550,6 +585,55 @@ fn auto_workspace_rail_width_defaults_decodes_and_clamps() {
         assert_eq!(decoded.analytics_period.as_deref(), Some("p-cur-month"));
         assert_eq!(decoded.auto_workspace_rail_width(), expected);
     }
+}
+
+/// Protects the folded Auto rail headings as an optional, lenient, round-tripping preference.
+///
+/// Plausible breakage: dropping `#[serde(default)]` makes every layout written before the fold
+/// existed fail to parse (every saved window position lost); replacing the lenient decoder with a
+/// plain set makes one hand-edited wrong shape do the same; dropping `skip_serializing_if` writes
+/// an empty key into every file; a lossy encoding loses a folded heading across a restart.
+#[test]
+fn auto_workspace_rail_folded_defaults_decodes_and_round_trips() {
+    // The neighbouring keys of a real pre-fold layout, verbatim in shape: the rail's own
+    // preferences and width were already there, the fold key was not.
+    let legacy: WindowLayout = toml::from_str(
+        "analytics_period = \"p-cur-month\"\nauto_workspace_rail_width = 340.0\n\
+         workspace_rail_group_by_server = true\nworkspace_rail_group_by_exchange = true\n\
+         workspace_rail_exchange_controls = true\n\n[core_server_names]\n\
+         \"192.0.2.14\" = \"Tokyo\"\n",
+    )
+    .expect("a layout written before the fold existed must still load");
+    assert!(legacy.auto_workspace_rail_folded.is_empty());
+    assert_eq!(legacy.workspace_rail_group_by_server, Some(true));
+    assert_eq!(legacy.core_server_names.len(), 1);
+
+    for written in ["\"server/192.0.2.14\"", "7", "[1, 2]", "{ a = 1 }"] {
+        let doc =
+            format!("analytics_period = \"p-cur-month\"\nauto_workspace_rail_folded = {written}\n");
+        let decoded: WindowLayout = toml::from_str(&doc)
+            .unwrap_or_else(|error| panic!("{written} must not reject the layout: {error}"));
+        assert_eq!(decoded.analytics_period.as_deref(), Some("p-cur-month"));
+        assert!(decoded.auto_workspace_rail_folded.is_empty(), "{written}");
+    }
+
+    let mut layout = WindowLayout::default();
+    let empty = toml::to_string(&layout).expect("default layout serializes");
+    assert!(!empty.contains("auto_workspace_rail_folded"));
+    layout
+        .auto_workspace_rail_folded
+        .insert("server/192.0.2.14/exchange/4-0".to_string());
+    layout
+        .auto_workspace_rail_folded
+        .insert("exchange/unknown".to_string());
+    let written = toml::to_string(&layout).expect("folded layout serializes");
+    let read: WindowLayout = toml::from_str(&written).expect("folded layout reads back");
+    assert_eq!(
+        read.auto_workspace_rail_folded
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["exchange/unknown", "server/192.0.2.14/exchange/4-0"]
+    );
 }
 
 /// `config/layout/bounds.rs:clamp_strategies_tree_text_step` and
@@ -1395,6 +1479,37 @@ fn assets_grouping_round_trips_without_endangering_layout() {
             "{written}: a malformed Assets preference discarded a neighboring setting"
         );
         assert_eq!(decoded.assets_group_by_venue, None);
+    }
+}
+
+/// `layout.rs:WindowLayout::screener_rows_per_core` must keep the trader's per-core choice across a
+/// restart, load an older file as the grouped default, and never let a malformed hand edit take the
+/// neighbouring Screener settings down with it.
+#[test]
+fn screener_rows_per_core_round_trips_without_endangering_layout() {
+    let saved = WindowLayout {
+        screener_rows_per_core: Some(true),
+        screener_columns_migration: Some(4),
+        ..WindowLayout::default()
+    };
+    let encoded = toml::to_string(&saved).expect("the layout must serialize");
+    let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load");
+    assert_eq!(decoded.screener_rows_per_core, Some(true));
+
+    let absent: WindowLayout = toml::from_str("screener_columns_migration = 4\n")
+        .expect("a layout written before the Screener preference must remain readable");
+    assert_eq!(absent.screener_rows_per_core, None);
+
+    for written in ["17", "\"maybe\"", "[true]", "{ enabled = true }"] {
+        let doc = format!("screener_columns_migration = 4\nscreener_rows_per_core = {written}\n");
+        let decoded: WindowLayout = toml::from_str(&doc)
+            .unwrap_or_else(|error| panic!("{written} must not reject the layout: {error}"));
+        assert_eq!(
+            decoded.screener_columns_migration,
+            Some(4),
+            "{written}: a malformed Screener preference discarded a neighbouring setting"
+        );
+        assert_eq!(decoded.screener_rows_per_core, None);
     }
 }
 

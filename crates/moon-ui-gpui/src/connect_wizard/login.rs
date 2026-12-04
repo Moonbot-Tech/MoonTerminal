@@ -184,6 +184,7 @@ impl ConnectWizardView {
         if self.branch == Some(Branch::Login) {
             return;
         }
+        self.attach = None;
         self.server.login_only = false;
         self.login.restart_flow();
     }
@@ -212,6 +213,6 @@ fn finish_login(
 }
 
 /// Reuse the install wizard's credential-refusal explanation without exposing the underlying error.
-fn login_failure(error: &anyhow::Error, first: &FirstAccess) -> String {
+pub(super) fn login_failure(error: &anyhow::Error, first: &FirstAccess) -> String {
     crate::backend::core_new::login_failure_text(error, first)
 }

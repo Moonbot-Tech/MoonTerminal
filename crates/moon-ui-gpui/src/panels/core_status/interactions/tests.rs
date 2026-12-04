@@ -61,6 +61,7 @@ fn scoped_row(id: u64, behind: Option<u32>) -> CoreStatusRow {
         server_version_suffix: None,
         version_behind: behind,
         update: None,
+        restarting: false,
     }
 }
 

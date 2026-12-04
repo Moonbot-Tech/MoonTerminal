@@ -271,3 +271,5 @@ report.trade_log.copy_all: "Copy all"
 report.trade_log.empty: "No log found: the day's file is past its retention, or log relaying was off for this core"
 
 report.access_denied: "Access to the reports replica is unavailable."
+report.only_real: "Showing real trades only."
+report.show_emu: "Show emulator trades"

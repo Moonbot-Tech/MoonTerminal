@@ -3,6 +3,7 @@
 mod arb;
 mod archive;
 mod catalog_lookup;
+mod compact_catalog;
 pub(crate) use archive::ARCHIVE_WAIT;
 /// How far back a core's chart archive serves trade prints.
 pub const CORE_ARCHIVE_RETENTION_MS: i64 = 48 * 3_600_000;
@@ -17,11 +18,15 @@ mod read;
 mod refresh;
 mod replay;
 mod replay_prices;
+mod server_chart;
+pub use archive::ServerChartResult;
+pub use server_chart::ServerChartRefusal;
 pub(super) mod routing;
 #[cfg(test)]
 mod tests;
 mod volume;
 
+pub(crate) use read::listed_names;
 pub use read::{ReplayAddress, ReplayAddressError};
 pub(crate) use replay::CoreReplayTicks;
 pub use replay::LiveTicks;
@@ -99,6 +104,16 @@ pub(super) struct MarketDataSourceInner {
     core_provider: HashMap<CoreId, CoreId>,
     /// Same-exchange quote groups whose elected tape differs from the core's catalog provider.
     market_provider_overrides: HashMap<CoreId, HashMap<Box<str>, CoreId>>,
+    /// Per consumer core of a Compact-only group: which Compact core owns each market's tape
+    /// (`session::coordinator::election::assign_markets`). Read before the quote overrides; a
+    /// market missing from it falls back to the core's own catalog provider.
+    market_owners: HashMap<CoreId, std::sync::Arc<HashMap<Box<str>, CoreId>>>,
+    /// Providers whose trade storage scope changed since the kline recorder's last pass: their
+    /// recorder cursors are forgotten, so the next pass reads them as first passes. A market that
+    /// enters a core's scope gets a FRESH trade ring (MoonProto drops a market's store when it
+    /// leaves the scope), and a cursor left from an earlier term would merge the ring's leading,
+    /// half-traded 5-minute bucket over the complete row another core cached.
+    recorder_rescan: std::collections::HashSet<CoreId>,
     provider_orderbook_kind: HashMap<CoreId, OrderBookKind>,
     cursors: HashMap<(CoreId, String), MarketPullCursor>,
     market_revisions: HashMap<CoreId, HashMap<String, MarketRevisionCounters>>,

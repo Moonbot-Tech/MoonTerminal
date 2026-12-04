@@ -1,8 +1,8 @@
 //! Manual order sizing and group trade edits.
 
 use super::terms::{
-    ManualOrderTerms, apply_group_exit_edit, manual_quote_mismatch, planned_sell_price,
-    update_group_trade_pair, usd_to_base_amount,
+    ManualOrderTerms, apply_group_exit_edit, core_take_profit_is_visible, expected_fill,
+    manual_quote_mismatch, planned_sell_price, update_group_trade_pair, usd_to_base_amount,
 };
 use crate::Backend;
 use moon_core::config::{GroupExitSettings, GroupTradeSettings};
@@ -111,7 +111,8 @@ impl Backend {
             .map(|_| usd)
     }
 
-    /// Refuse a known spot quote mismatch before resolving terms or queuing any order side effects.
+    /// Refuse a known spot quote mismatch, or a market a Compact core did not load, before
+    /// resolving terms or queuing any order side effects.
     ///
     /// `Err` carries the localized refusal for the existing notification surface; `Ok(None)`
     /// retains the other sizing/strategy refusals. Unknown account or venue identities and
@@ -126,6 +127,27 @@ impl Backend {
         short: bool,
         size_base_override: Option<f64>,
     ) -> Result<Option<crate::backend::ManualOrderTerms>, String> {
+        // A Compact core loads only its whitelisted markets, and an order for any other is dropped
+        // by the core without an answer: refuse it here, where the trader still sees why. The
+        // stored mode stands in while a reconnect has reset the Ping's.
+        let known_mode = self
+            .session
+            .store()
+            .core(core)
+            .and_then(|data| data.sys.extreme_memory_mode);
+        if self
+            .session
+            .market_source()
+            .compact_catalog_with(core, known_mode)
+            .is_some_and(|own| !own.carries(market))
+        {
+            return Err(rust_i18n::t!(
+                "errors.manual_order_compact_missing",
+                core = moon_core::feed::core_label(core),
+                market = market
+            )
+            .to_string());
+        }
         let kind = self
             .session
             .core_venues()
@@ -181,10 +203,6 @@ impl Backend {
                 (size, Some(usd))
             }
         };
-        // The visible take profit rides ALONG WITH the order, Moonbot-style, and only where it is
-        // the thing that applies: with a manual strategy selected, the core sells at that
-        // strategy's own price unless its "ignore the strategy's sell price" checkbox is on. Ask
-        // for a target in the other case and the core would have two answers for one order.
         let (_, strategy_id) = self.manual_strat_state(core);
         // A selection the retained snapshot cannot resolve is the one case that must not become an
         // order. It happens when the strategy was renamed or deleted on the core, or has simply not
@@ -210,15 +228,41 @@ impl Backend {
         // order waits behind switches the core's own mode off in the same packet as the exits
         // (`feed::live::client_settings`, `SettingsMutation::NoManualStrategy`), so the order the
         // terminal priced from the group generation is also the one the core prices that way.
+        //
+        // The visible take profit rides ALONG WITH the order, Moonbot-style, and only where it is
+        // the thing that applies: with a manual strategy selected, the core sells at that
+        // strategy's own price unless its "ignore the strategy's sell price" checkbox is on. Ask
+        // for a target in the other case and the core would have two answers for one order. The
+        // core keeps the target as a fixed sell and never re-prices it, so it is measured from
+        // where the order is expected to FILL, not from the click: a long clicked above the ask
+        // fills at the ask, and a target from the click sat that whole gap further away (reported
+        // 2026-11-30).
+        let entry = self.manual_expected_fill(core, market, price, short);
         let terminal_owns_sell = !manual_on || self.ignore_strat_sell_price(core).unwrap_or(false);
-        // The take profit the trader SEES: the manual-strategy overlay while it is in force, the
-        // saved generation otherwise.
-        let take_profit_pct = self
-            .manual_exit_overlay(core)
-            .and_then(|ms| ms.take_profit_pct)
-            .unwrap_or_else(|| exit.effective_take_profit_pct());
-        let planned_sell = terminal_owns_sell
-            .then(|| planned_sell_price(price, take_profit_pct, short))
+        // A bare order normally sends NO target at all: the core then prices the sell once, when it
+        // places it right after the fill, from the exact average entry and the take profit the
+        // barrier just confirmed — and never moves it again, so it is both exact and the order's
+        // own. A target from here could only be an estimate of that entry (see `expected_fill`),
+        // off by up to a couple of percent on a fast market (BB1 FIGHTUSDT, 2026-12-01).
+        // Only a MARKETABLE click: a limit clicked on the resting side fills at its own price, so a
+        // target from it is already exact — and it is fixed now, where the core would price the
+        // sell from whatever take profit is in force when the limit finally fills.
+        let marketable = entry != price;
+        let core_prices_sell =
+            !manual_on && marketable && self.core_sells_at_visible_take_profit(core, &exit);
+        let planned_sell = (terminal_owns_sell && !core_prices_sell)
+            .then(|| {
+                // The take profit the trader SEES: the manual-strategy overlay while it holds one,
+                // the saved generation otherwise.
+                let take_profit_pct = self
+                    .manual_exit_overlay(core)
+                    .and_then(|ms| ms.take_profit_pct)
+                    .unwrap_or_else(|| exit.effective_take_profit_pct());
+                // The take profit is a move of the PRICE on every core, whatever the core's own
+                // "use leverage for TP" says: a trader switching between cores must get the same
+                // sell for the same number (decided 2026-12-01).
+                planned_sell_price(entry, take_profit_pct, short)
+            })
             .flatten();
         Some(ManualOrderTerms {
             size_base,
@@ -228,6 +272,47 @@ impl Backend {
             sync_exit: !manual_on,
             strategy_id: manual_on.then_some(strategy_id),
         })
+    }
+
+    /// Whether the core, left to price a bare order's sell itself, puts it exactly at the visible
+    /// take profit from the fill — see [`core_take_profit_is_visible`]. `false` while the core's
+    /// configuration is unknown or stale, which keeps the estimated target.
+    fn core_sells_at_visible_take_profit(&self, core: CoreId, exit: &GroupExitSettings) -> bool {
+        let data = self.session.store().core(core);
+        let stale = data.is_none_or(|data| data.core_config_stale);
+        let rules = data
+            .and_then(|data| data.core_config.as_ref())
+            .map(|c| (c.manual.use_lev_for_take, c.special.random_price));
+        let visible = !stale
+            && rules.is_some_and(|(lev, random)| {
+                core_take_profit_is_visible(exit.take_profit_mode, lev, random)
+            });
+        // Which of the conditions decided it: the trader reads a take profit that is not exactly
+        // where they set it, and this is the line that says whether the core priced it or why not.
+        log::info!(
+            "core {} manual order sell priced by the {}: mode={:?} stale={stale} \
+             (use_lev_for_take, random_price)={rules:?}",
+            moon_core::feed::core_label(core),
+            if visible { "core" } else { "terminal" },
+            exit.take_profit_mode
+        );
+        visible
+    }
+
+    /// Where a manual order placed at `price` on `core`'s `market` is expected to fill: against
+    /// the best ask for a long, the best bid for a short — see [`expected_fill`].
+    pub(super) fn manual_expected_fill(
+        &self,
+        core: CoreId,
+        market: &str,
+        price: f64,
+        short: bool,
+    ) -> f64 {
+        let touch = self
+            .session
+            .market_source()
+            .touch_price(core, market, !short);
+        expected_fill(price, short, touch)
     }
 
     /// Write one USD-equivalent F1-F6 preset into the group's set, or into the active core's own

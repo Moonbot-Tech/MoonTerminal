@@ -29,7 +29,7 @@ pub(super) fn execute(
                 &request.expected,
                 crate::util::now_unix_ms_i64() as u64,
             )?;
-            client.strategies().delete(*id, "")?;
+            super::delete_stopped_strategy(client, *id)?;
             Ok(json!({"status":"submitted","strategy_id":id.to_string(),"execution_confirmed":false}).into())
         }
         Action::StrategyEdit { .. } | Action::StrategyCreate { .. } => {

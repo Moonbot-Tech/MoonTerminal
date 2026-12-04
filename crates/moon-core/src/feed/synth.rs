@@ -18,6 +18,23 @@
 //! that often, cycling through every shape a core can send (see `entry_correction_case`). It is the
 //! only way to drive the chart's entry-range notice without placing a real order that hits an
 //! exchange limit. Off unless set; a still market sends none.
+//!
+//! `MOON_SYNTH_LINUX_UPDATE=<phase>` (with `MOON_SYNTH_CORE_STATE`) reports a VPS Ubuntu status in
+//! that phase — `idle`, `preparing`, `installing`, `failed`, `done`… — so the Core Status Linux row
+//! can be shot without a real host. Nothing answers its buttons.
+//!
+//! `MOON_SYNTH_CORE_UPDATE=<stage>` (with `MOON_SYNTH_CORE_STATE`) makes the core report 7.73 N6, so
+//! the update queue sends it the addressed request, and answers that request with a UID and the
+//! named stage — `downloading`, `preparing`, `closing`, `ready` (the package-ready answer), `failed`
+//! (the stage, with a reason) or `refused` (the answer, with a reason). The core never actually
+//! leaves, so a stage that waits on it ends in the queue's own timeout.
+//!
+//! `MOON_SYNTH_TEST_BUILD=<state>` (with `MOON_SYNTH_CORE_STATE`) reports a latest-test-build
+//! discovery (MoonBot 7.73 N8) — `ready` (7.73 N9), `checking`, `failed` (keeping 7.73 N9) or
+//! `none` — so the named-update prompts' test-build button can be shot without a real N8 core.
+//!
+//! `MOON_SYNTH_COMPACT` reports every synthetic core in extreme RAM savings mode, so the Compact
+//! badge can be shot without a real Compact core.
 
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -43,6 +60,15 @@ use crate::util::now_unix_ms as now_ms;
 ///     Whether the branch it selects is on.
 fn env_flag(k: &str) -> bool {
     std::env::var(k).is_ok_and(|v| v != "0")
+}
+
+/// Whether `MOON_SYNTH_COMPACT` asks every synthetic core to report Compact mode.
+///
+/// One reader for both halves a synthetic run shows: the core's health report (the Compact badge
+/// and the Assets note) and the sample Screener rows (`fixture::sample`), whose "72h" cell
+/// explains a Compact core's short history.
+pub(crate) fn compact_mode() -> bool {
+    env_flag("MOON_SYNTH_COMPACT")
 }
 
 fn env_usize(k: &str, d: usize) -> usize {
@@ -238,13 +264,13 @@ fn run_from(
         exchange_buys_cancel: true,
         force_cancel: true,
     }));
-    let _ = tx.send(FeedMsg::StrategiesRunning(!env_flag(
-        "MOON_SYNTH_TRADING_OFF",
-    )));
+    let running = !env_flag("MOON_SYNTH_TRADING_OFF");
     let core_state = env_flag("MOON_SYNTH_CORE_STATE");
     let strategy = if core_state {
-        recorded::send_core_state(server.uid, tx)
+        // Sends the run state itself, after the strategies, with the ids it confirms running.
+        recorded::send_core_state(server.uid, running, tx)
     } else {
+        let _ = tx.send(FeedMsg::StrategiesRunning(running, None));
         (0, String::new())
     };
     if core_state {
@@ -359,7 +385,12 @@ fn run_from(
         let mut commanded = false;
         loop {
             match cmd_rx.try_recv() {
-                Ok(_) => commanded = true,
+                Ok(queued) => {
+                    commanded = true;
+                    if core_state {
+                        account::answer_core_update(&queued.cmd, tx);
+                    }
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(()),
             }

@@ -14,7 +14,100 @@ fn core(id: CoreId, currency: Option<&str>, ready: bool) -> ElectionCore<'_> {
         exchange: Some(EXCHANGE),
         currency,
         ready,
+        compact: None,
     }
+}
+
+/// The same fixture with the core's Compact mode as its Ping reports it.
+fn core_mode(id: CoreId, ready: bool, compact: Option<bool>) -> ElectionCore<'static> {
+    ElectionCore {
+        id,
+        exchange: Some(EXCHANGE),
+        currency: Some("USDT"),
+        ready,
+        compact,
+    }
+}
+
+/// A Compact core listed first must not become the group's provider while a full core is Ready:
+/// every other core's catalog, prices and order rules would shrink to its at most 400 markets.
+#[test]
+fn a_ready_full_core_wins_over_a_compact_core_listed_first() {
+    let (providers, mapping) = elect(
+        &[
+            core_mode(CORE_A, true, Some(true)),
+            core_mode(CORE_B, true, Some(false)),
+        ],
+        &HashMap::new(),
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+    assert_eq!(mapping, HashMap::from([(CORE_A, CORE_B), (CORE_B, CORE_B)]));
+}
+
+/// The current provider is sticky only within its rank: a full core that becomes Ready takes the
+/// group from a Compact provider, and gives it back when it leaves.
+#[test]
+fn a_full_core_takes_the_group_from_a_compact_provider_and_gives_it_back() {
+    let current = HashMap::from([(key(Some("USDT")), CORE_A)]);
+    let (providers, _) = elect(
+        &[
+            core_mode(CORE_A, true, Some(true)),
+            core_mode(CORE_B, true, Some(false)),
+        ],
+        &current,
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+    let (providers, _) = elect(
+        &[
+            core_mode(CORE_A, true, Some(true)),
+            core_mode(CORE_B, false, Some(false)),
+        ],
+        &providers,
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_A)]));
+}
+
+/// A build older than 7.73 N6 never reports the mode, and it is a full core: it must not lose the
+/// group to a Compact core.
+#[test]
+fn an_unknown_mode_beats_a_compact_core() {
+    let (providers, _) = elect(
+        &[
+            core_mode(CORE_A, true, Some(true)),
+            core_mode(CORE_B, true, None),
+        ],
+        &HashMap::new(),
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+}
+
+/// Without a Compact core nothing moves: an incumbent whose mode is still unknown (an old build,
+/// or a core before its first Ping) keeps the group against a core that already reported full.
+#[test]
+fn an_unknown_incumbent_keeps_the_group_against_a_confirmed_full_core() {
+    let current = HashMap::from([(key(Some("USDT")), CORE_B)]);
+    let (providers, _) = elect(
+        &[
+            core_mode(CORE_C, true, Some(false)),
+            core_mode(CORE_B, true, None),
+        ],
+        &current,
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+}
+
+/// A Ready Compact core serves the group while the full one reconnects; a group of Compact cores
+/// alone still elects one of them.
+#[test]
+fn a_ready_compact_core_beats_a_full_core_that_is_not_ready() {
+    let (providers, _) = elect(
+        &[
+            core_mode(CORE_A, false, Some(false)),
+            core_mode(CORE_B, true, Some(true)),
+        ],
+        &HashMap::new(),
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
 }
 
 /// Construct expected keys independently of currency normalization.
@@ -222,4 +315,251 @@ fn unidentified_cores_are_skipped() {
     let (providers, mapping) = elect(&[unidentified, core(CORE_B, None, true)], &HashMap::new());
     assert_eq!(providers, HashMap::from([(key(None), CORE_B)]));
     assert_eq!(mapping, HashMap::from([(CORE_B, CORE_B)]));
+}
+
+/// Markets as the assignment takes them.
+fn markets(names: &[&str]) -> HashSet<Box<str>> {
+    names.iter().map(|name| Box::from(*name)).collect()
+}
+
+/// Every market goes to exactly one core holding it, and a market two cores hold is not taken
+/// twice: that is the whole point of deduplicating a Compact-only group.
+#[test]
+fn each_market_goes_to_one_core_that_holds_it() {
+    let cores = [
+        (CORE_A, markets(&["BTC", "ACE", "SOL"])),
+        (CORE_B, markets(&["BTC", "ETH"])),
+    ];
+    let owners = assign_markets(&cores, &HashMap::new());
+    assert_eq!(owners.len(), 4);
+    assert_eq!(owners[&Box::from("ACE")], CORE_A);
+    assert_eq!(owners[&Box::from("ETH")], CORE_B);
+    // BTC goes with the core that covers the most, so fewer cores are subscribed.
+    assert_eq!(owners[&Box::from("BTC")], CORE_A);
+}
+
+/// A core whose markets another core already covers gets nothing, so it is not subscribed at all.
+#[test]
+fn a_core_covered_by_another_gets_nothing() {
+    let cores = [
+        (CORE_A, markets(&["BTC", "ACE"])),
+        (CORE_B, markets(&["BTC", "ACE", "SOL"])),
+    ];
+    let owners = assign_markets(&cores, &HashMap::new());
+    assert!(owners.values().all(|&owner| owner == CORE_B));
+}
+
+/// A core that covers what several owners split takes all of it: the fewest subscribed cores win
+/// over keeping owners in place, since every subscribed core sends its whole tape anyway.
+#[test]
+fn a_core_covering_everything_takes_the_group_from_split_owners() {
+    let current = HashMap::from([
+        (Box::from("BTC"), CORE_A),
+        (Box::from("ACE"), CORE_B),
+        (Box::from("SOL"), CORE_B),
+    ]);
+    let cores = [
+        (CORE_A, markets(&["BTC"])),
+        (CORE_B, markets(&["ACE", "SOL"])),
+        (CORE_C, markets(&["BTC", "ACE", "SOL"])),
+    ];
+    let owners = assign_markets(&cores, &current);
+    assert!(owners.values().all(|&owner| owner == CORE_C));
+}
+
+/// Between cores holding as many markets, the current owner keeps them, so an unchanged pass moves
+/// nothing whatever the session order — a move costs both cores a resubscription.
+#[test]
+fn a_tie_keeps_the_current_owner() {
+    let current = HashMap::from([(Box::from("BTC"), CORE_B), (Box::from("ACE"), CORE_B)]);
+    let cores = [
+        (CORE_A, markets(&["BTC", "ACE"])),
+        (CORE_B, markets(&["BTC", "ACE"])),
+    ];
+    let owners = assign_markets(&cores, &current);
+    assert!(owners.values().all(|&owner| owner == CORE_B));
+}
+
+/// A market its owner no longer holds goes to a core that does.
+#[test]
+fn a_market_its_owner_lost_moves_to_a_core_that_holds_it() {
+    let current = HashMap::from([(Box::from("BTC"), CORE_B), (Box::from("ACE"), CORE_B)]);
+    let cores = [(CORE_A, markets(&["ACE"])), (CORE_B, markets(&["BTC"]))];
+    let owners = assign_markets(&cores, &current);
+    assert_eq!(owners[&Box::from("BTC")], CORE_B);
+    assert_eq!(owners[&Box::from("ACE")], CORE_A);
+}
+
+/// On a tie the earlier core in session order wins, so the assignment does not depend on hashing.
+#[test]
+fn a_tie_goes_to_the_earlier_core() {
+    let cores = [(CORE_B, markets(&["ACE"])), (CORE_A, markets(&["ACE"]))];
+    assert_eq!(
+        assign_markets(&cores, &HashMap::new())[&Box::from("ACE")],
+        CORE_B
+    );
+}
+
+/// Two Hyperliquid spot cores of one account currency, one on the Crypto book and one on Predict,
+/// list disjoint markets. MoonBot names no deployer on spot, so their venue identities are equal;
+/// grouped by it, the Predict core would read the Crypto core's catalogue and prices.
+#[test]
+fn spot_crypto_and_predict_books_elect_separate_providers() {
+    use crate::venue::market::{CoreMarket, SpotBook};
+    let spot = ExchangeId::new(12);
+    let crypto = CoreMarket::Spot(SpotBook::Crypto);
+    let predict = CoreMarket::Spot(SpotBook::Predict);
+    let cores = [
+        ElectionCore {
+            id: CORE_A,
+            exchange: Some(provider_identity(spot, Some(&crypto))),
+            currency: Some("USDC"),
+            ready: true,
+            compact: None,
+        },
+        ElectionCore {
+            id: CORE_B,
+            exchange: Some(provider_identity(spot, Some(&predict))),
+            currency: Some("USDC"),
+            ready: true,
+            compact: None,
+        },
+    ];
+    let (_, mapping) = elect(&cores, &HashMap::new());
+    assert_eq!(mapping.get(&CORE_B), Some(&CORE_B));
+    assert_eq!(mapping.get(&CORE_A), Some(&CORE_A));
+    assert_eq!(
+        provider_identity(spot, Some(&crypto)),
+        spot,
+        "the Crypto book keeps the identity every existing group is keyed by"
+    );
+}
+
+/// Readiness through the grace, as `reconcile_providers` reads it.
+fn ready(lapses: &mut ReadyLapses, core: CoreId, ready: bool, serving: bool, now: Instant) -> bool {
+    lapses.election_ready(core, ready, serving, now)
+}
+
+/// One election pass over A (the group's provider) and B (Ready), with A's status and the time
+/// both fed through the grace, as `reconcile_providers` does.
+fn pass_with_grace(
+    lapses: &mut ReadyLapses,
+    current: &HashMap<ProviderKey, CoreId>,
+    a_ready: bool,
+    now: Instant,
+) -> CoreId {
+    let serving = |core: CoreId| current.values().any(|provider| *provider == core);
+    let cores = [
+        core(
+            CORE_A,
+            Some("USDT"),
+            ready(lapses, CORE_A, a_ready, serving(CORE_A), now),
+        ),
+        core(
+            CORE_B,
+            Some("USDT"),
+            ready(lapses, CORE_B, true, serving(CORE_B), now),
+        ),
+    ];
+    let (providers, _) = elect(&cores, current);
+    *providers.values().next().expect("one group")
+}
+
+/// A provider whose link drops for less than the grace keeps its group: the core that would take
+/// over starts with empty rings, so a blip must not wipe every open chart of the group.
+#[test]
+fn a_provider_that_lapses_keeps_its_group_until_the_grace_runs_out() {
+    let mut lapses = ReadyLapses::default();
+    let t0 = Instant::now();
+    let mut current = HashMap::new();
+    current.insert(
+        ProviderKey {
+            exchange: EXCHANGE,
+            currency: Some("USDT".into()),
+        },
+        CORE_A,
+    );
+    assert_eq!(pass_with_grace(&mut lapses, &current, true, t0), CORE_A);
+    let lapse = t0 + Duration::from_secs(1);
+    assert_eq!(pass_with_grace(&mut lapses, &current, false, lapse), CORE_A);
+    assert_eq!(
+        pass_with_grace(
+            &mut lapses,
+            &current,
+            false,
+            lapse + FAILOVER_GRACE - Duration::from_millis(1),
+        ),
+        CORE_A,
+        "the grace runs from the first pass that saw the lapse, not from each pass"
+    );
+    assert_eq!(
+        pass_with_grace(&mut lapses, &current, false, lapse + FAILOVER_GRACE),
+        CORE_B,
+        "past the grace the group fails over as before"
+    );
+}
+
+/// A provider back within the grace starts its next lapse with a full grace again.
+#[test]
+fn a_provider_back_in_time_gets_a_fresh_grace_on_its_next_lapse() {
+    let mut lapses = ReadyLapses::default();
+    let t0 = Instant::now();
+    assert!(ready(&mut lapses, CORE_A, true, true, t0));
+    assert!(ready(
+        &mut lapses,
+        CORE_A,
+        false,
+        true,
+        t0 + Duration::from_secs(1)
+    ));
+    assert!(ready(
+        &mut lapses,
+        CORE_A,
+        true,
+        true,
+        t0 + Duration::from_secs(2)
+    ));
+    let second = t0 + Duration::from_secs(10);
+    assert!(ready(&mut lapses, CORE_A, false, true, second));
+    assert!(ready(
+        &mut lapses,
+        CORE_A,
+        false,
+        true,
+        second + FAILOVER_GRACE - Duration::from_millis(1)
+    ));
+}
+
+/// The grace protects a tape that exists: a core never seen Ready (a starting one) and a lapsed
+/// core that serves no group are not Ready to the election, so neither wins a group it cannot
+/// serve.
+#[test]
+fn only_a_serving_core_once_ready_is_held() {
+    let mut lapses = ReadyLapses::default();
+    let t0 = Instant::now();
+    assert!(!ready(&mut lapses, CORE_A, false, true, t0));
+    assert!(ready(&mut lapses, CORE_B, true, false, t0));
+    assert!(!ready(
+        &mut lapses,
+        CORE_B,
+        false,
+        false,
+        t0 + Duration::from_millis(1)
+    ));
+}
+
+/// A core removed from the session and added back under its id starts as never Ready.
+#[test]
+fn a_removed_core_forgets_its_readiness() {
+    let mut lapses = ReadyLapses::default();
+    let t0 = Instant::now();
+    assert!(ready(&mut lapses, CORE_A, true, true, t0));
+    lapses.retain(|core| core != CORE_A);
+    assert!(!ready(
+        &mut lapses,
+        CORE_A,
+        false,
+        true,
+        t0 + Duration::from_millis(1)
+    ));
 }

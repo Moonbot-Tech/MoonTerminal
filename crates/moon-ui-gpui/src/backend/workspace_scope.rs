@@ -349,6 +349,24 @@ impl Backend {
         group: &str,
         retained: crate::workspace::RetainedCoreScope<'_>,
     ) -> crate::workspace::EffectiveCoreScope {
+        self.live_workspace_scope(group, retained, self.valid_auto_workspace_core(group))
+    }
+
+    /// Resolve the group's live display scope for feeds that show every available member.
+    pub(crate) fn group_workspace_scope(
+        &self,
+        group: &str,
+    ) -> crate::workspace::EffectiveCoreScope {
+        self.live_workspace_scope(group, crate::workspace::RetainedCoreScope::All, None)
+    }
+
+    /// Apply availability and preset membership before narrowing to any retained selection.
+    fn live_workspace_scope(
+        &self,
+        group: &str,
+        retained: crate::workspace::RetainedCoreScope<'_>,
+        selected_core: Option<CoreId>,
+    ) -> crate::workspace::EffectiveCoreScope {
         let available: Vec<CoreId> = self
             .group_cores(group)
             .into_iter()
@@ -366,7 +384,7 @@ impl Backend {
         let membership_shown = cores.len();
         crate::workspace::resolve_group_scope(
             self.workspace_mode(group),
-            self.valid_auto_workspace_core(group),
+            selected_core,
             &cores,
             retained,
         )

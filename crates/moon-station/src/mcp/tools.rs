@@ -323,6 +323,9 @@ impl Server {
         if let Some(call) = site_tool(&name) {
             return self.site_call(&who, call, arguments).await;
         }
+        if name == "market_candles" {
+            return self.candles(who, arguments).await;
+        }
         self.owner_call(who, name, arguments).await
     }
 
@@ -354,6 +357,16 @@ impl Server {
                 )
             })??
             .map_err(anyhow::Error::msg)?;
+        let result = match result {
+            super::OwnerReply::Value(value) => value,
+            super::OwnerReply::StrategyHistory(read) => {
+                let core = read.core;
+                // The SDK keeps paging if an HTTP caller leaves; keep its read slot until completion.
+                let value = tokio::spawn(read.finish()).await??;
+                super::bridge::authorize(&self.0, &who, Scope::Read, &[core])?;
+                value
+            }
+        };
         // Revocation while the owner was reading also suppresses the delayed response.
         self.0
             .auth
@@ -471,6 +484,113 @@ impl Server {
     }
 }
 
+/// Name of the owner call that resolves a candle call's exchange and markets. Not in the catalog,
+/// so no client can send it: `invoke` rejects any name the catalog lacks.
+pub(super) const CANDLES_SCOPE: &str = "__candles_scope";
+
+/// A `from_ms`/`to_ms` bound as milliseconds. JSON Schema calls `1.7e12` an integer too, and
+/// `as_i64` would read that spelling as absent and silently answer another window.
+fn time_bound(arguments: &Value, key: &str) -> Option<i64> {
+    let value = arguments.get(key)?;
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().map(|ms| ms as i64))
+}
+
+/// The latest `from_ms`/`to_ms` the schema admits: 2100-01-01 UTC. A bound past it is refused by
+/// validation, never read as "absent" (`as_i64` of a larger integer) or carried to the edge of i64.
+const CANDLE_TIME_MAX_MS: i64 = 4_102_444_800_000;
+
+/// How long `market_candles` waits for the exchange before answering with what the station holds.
+/// The fetch goes on after the answer; the next call reads what it stored.
+const CANDLES_WAIT: Duration = Duration::from_secs(20);
+
+impl Server {
+    /// Run `market_candles`: the core's exchange and markets from the owner, then the station's
+    /// copy and the exchange's public API on a blocking worker, then the grant rechecked.
+    ///
+    /// The plan is checked first, so a call over the limits costs neither the owner nor a worker.
+    async fn candles(&self, who: auth::Principal, arguments: Value) -> anyhow::Result<Value> {
+        use moon_core::automation::candles;
+        let core = moon_core::automation::ids::parse(&arguments["core"])?;
+        let interval = string(&arguments, "interval")?.to_owned();
+        let names: Vec<String> = arguments["markets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect();
+        let plan = candles::plan(
+            candles::kind_min(&interval)?,
+            time_bound(&arguments, "from_ms"),
+            time_bound(&arguments, "to_ms"),
+            number(&arguments, "limit", candles::DEFAULT_LIMIT as u64) as usize,
+            names.len(),
+            auth::now(),
+        )?;
+        let scope = self
+            .owner_call(
+                who.clone(),
+                CANDLES_SCOPE.into(),
+                json!({"core":arguments["core"],"markets":names}),
+            )
+            .await?;
+        let exchange_key = scope["exchange_key"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("core exchange unknown"))?
+            .to_owned();
+        let compact = scope["compact"].as_bool().unwrap_or(false);
+        let markets: Vec<candles::Market> = scope["markets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                Some(candles::Market {
+                    name: m["market"].as_str()?.to_owned(),
+                    known: m["known"].as_bool()?,
+                    compact,
+                })
+            })
+            .collect();
+        let permit = self
+            .0
+            .candle_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| anyhow::anyhow!("candle reads busy; retry shortly"))?;
+        let shared = self.0.clone();
+        let mut value = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+            let _permit = permit;
+            let cache = shared
+                .candle_cache()
+                .ok_or_else(|| anyhow::anyhow!("the station's candle store could not be opened"))?;
+            Ok(candles::read(
+                &cache,
+                &exchange_key,
+                &markets,
+                &plan,
+                candles::disk_has_room,
+                CANDLES_WAIT,
+            ))
+        })
+        .await??;
+        self.0
+            .auth
+            .lock()
+            .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
+            .check(&who, Scope::Read, &[core], auth::now())?;
+        value["core"] = json!(core.to_string());
+        value["interval"] = json!(interval);
+        value["columns"] = json!(candles::COLUMNS);
+        value["from_ms"] = json!(plan.from_ms);
+        value["to_ms"] = json!(plan.to_ms);
+        value["next_from_ms"] = json!(plan.next_from_ms);
+        value["limit_per_market"] = json!(plan.limit);
+        value["read_at_ms"] = json!(auth::now());
+        Ok(value)
+    }
+}
+
 /// What kind of failure a call ended in, for the call's log line: an answer over the budget is the
 /// one that says a tool needs narrowing, and it must not read like a refused permission.
 fn error_class(error: &anyhow::Error) -> &'static str {
@@ -504,8 +624,23 @@ pub(super) fn string<'a>(value: &'a Value, key: &str) -> anyhow::Result<&'a str>
 }
 
 /// An optional unsigned integer with the schema's documented default.
+///
+/// JSON Schema calls `50.0` an integer too, so the validator admits it; `as_u64` alone would read
+/// that spelling as absent and answer with the default (the first page again for an `offset`).
 pub(super) fn number(value: &Value, key: &str, default: u64) -> u64 {
-    value.get(key).and_then(Value::as_u64).unwrap_or(default)
+    optional_number(value, key).unwrap_or(default)
+}
+
+/// An optional unsigned integer with no default: `None` when absent, read like [`number`] —
+/// `3.0` is the integer 3 the schema admitted, not a missing value.
+pub(super) fn optional_number(value: &Value, key: &str) -> Option<u64> {
+    let value = value.get(key)?;
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|v| v.fract() == 0.0 && *v >= 0.0 && *v < u64::MAX as f64)
+            .map(|v| v as u64)
+    })
 }
 
 /// Construct a tool with explicit side-effect annotations; these are hints, never enforcement.
@@ -611,7 +746,7 @@ fn build_catalog() -> Vec<Tool> {
     vec![
         tool(
             "station_overview",
-            "Read all authorized bots: connection, trading and problems, plus stale, runtime_started false or report_catch_up only on a core where they depart from normal. Start here; no log capture or commands are started. problems counts what the core's own detectors confirmed (null: the core sent no list, which is not healthy); core_state section problems has the details, section status the load, latencies and version.",
+            "Read all authorized bots: connection, trading and problems, plus stale, runtime_started false, report_catch_up, or compact true (the core runs extreme RAM savings and loads only its checked strategies' whitelisted markets) only on a core where they depart from normal. Start here; no log capture or commands are started. problems counts what the core's own detectors confirmed (null: the core sent no list, which is not healthy); core_state section problems has the details, section status the load, latencies and version.",
             json!({}),
             &[],
             true,
@@ -651,6 +786,16 @@ fn build_catalog() -> Vec<Tool> {
             &["core", "market"],
             true,
         ),
+        open_world(tool(
+            "market_candles",
+            "Read closed OHLCV candles of 1 to 10 markets of one core: the forming candle is never included (market_read has the live price). Rows are [open_time_ms, open, high, low, close, volume, quote_volume], UTC, ascending, values to about 7 significant digits; volume is the exchange's own figure (base coins, but contracts on Binance COIN-M), quote_volume is turnover in the quote currency, estimated where the exchange sends none, 0 when unknown. Without from_ms: the newest limit candles up to to_ms (default now). With from_ms: the oldest limit candles from it, and next_from_ms where the rest starts. limit is per market, default 200, at most 1000, and the whole call at most 2000 rows (limit_per_market says what applied). The station fetches missing candles from the exchange's public API once and keeps them, so repeating a call is cheap; pending true means the exchange is still answering or retrying after a refusal: call again in a minute with the same arguments, never in a loop. A market with missing_bars and pending false carries a note saying why. 1m candles reach about 29 days back and 5m about 14; older ranges need 30m or coarser.",
+            json!({"core":core,"markets":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64},"minItems":1,"maxItems":moon_core::automation::candles::MAX_MARKETS,"uniqueItems":true},
+                "interval":{"enum":moon_core::automation::candles::INTERVALS.iter().map(|(name, _)| *name).collect::<Vec<_>>()},
+                "from_ms":{"type":"integer","minimum":0,"maximum":CANDLE_TIME_MAX_MS},"to_ms":{"type":"integer","minimum":0,"maximum":CANDLE_TIME_MAX_MS},
+                "limit":{"type":"integer","minimum":1,"maximum":moon_core::automation::candles::MAX_ROWS_PER_MARKET}}),
+            &["core", "markets", "interval"],
+            true,
+        )),
         tool(
             "settings_read",
             "Read the current full safe-share settings with exact SDK field paths, types, constraints and MoonDoc references. Page by offset or select one field. Service versions are read-only; schema defaults are not current values. Use action_preview/settings_patch to edit named fields on a fresh base.",
@@ -691,7 +836,7 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "reports_query",
-            "List the closed trades a filter selects, newest close first, as columns. Default fields: core, coin, strategy_id, strategy_name, side, lev, open_utc_ms, close_utc_ms, hold_sec, buyprice, sellprice, profit_pct, profit_usdt, reason; on request also sellreason, strategy_name_at_trade, record_id, channelname, comment, currency, profit_native, volume_usdt and tuner entry fields. Prefer reports_aggregate for totals.",
+            "List the closed trades a filter selects, newest close first, as columns. Default fields: core, coin, strategy_id, strategy_name, side, lev, open_utc_ms, open_precision_ms, close_utc_ms, hold_sec, buyprice, sellprice, profit_pct, profit_usdt, reason; on request also sellreason, strategy_name_at_trade, record_id, channelname, comment, currency, profit_native, volume_usdt and tuner entry fields. Prefer reports_aggregate for totals.",
             json!({"filter":filter.clone(),"fields":{"type":"array","items":{"type":"string","maxLength":32},"maxItems":40},"sort":sort.clone(),"limit":{"type":"integer","minimum":1,"maximum":1000},"offset":offset}),
             &["filter"],
             true,
@@ -711,8 +856,14 @@ fn build_catalog() -> Vec<Tool> {
             true,
         ),
         tool(
+            super::history::TOOL,
+            "Read saved strategy edits directly from a connected MoonBot 7.73 N11+ core, including edits while Station was offline. For a trade use core, strategy_id and open_utc_ms from reports_query. With open_precision_ms=1000, edits in that second cannot be ordered against entry. A core without a measured clock offset has no confirmed UTC entry. Supply a UTC interval [from_ms,to_ms) of up to 31 days around entry and optionally at_ms to locate relevant recorded edits per field. Strategy IDs can be reused; the journal cannot establish a strategy lifecycle. These are saved settings, not an open position's effective stop.",
+            json!({"core":core,"strategy_id":core,"from_ms":{"type":"integer","minimum":0},"to_ms":{"type":"integer","minimum":1},"at_ms":{"type":"integer","minimum":0},"fields":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":64},"offset":offset}),
+            &["core","strategy_id","from_ms","to_ms"], true,
+        ),
+        tool(
             "strategy_versions",
-            "Read one strategy's archived versions (valid_from, change kind, origin, what changed; long coin lists shown as their size), newest first, with history_since_ms. With at_ms: the version in effect at that instant and its values, optionally only the named fields.",
+            "Read one strategy's archived versions (valid_from, change kind, origin, what changed; long coin lists shown as their size), newest first, with history_since_ms. With at_ms: the version observed by Station or a terminal at that instant and its values, optionally only the named fields.",
             json!({"core":core,"strategy_id":core,"from_ms":{"type":"integer"},"to_ms":{"type":"integer"},"at_ms":{"type":"integer"},"fields":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":64},"offset":offset}),
             &["core", "strategy_id"],
             true,

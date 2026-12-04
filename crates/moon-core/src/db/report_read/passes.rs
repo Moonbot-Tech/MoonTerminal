@@ -482,7 +482,9 @@ pub fn query_reports(
 /// Read closed Mini App trades with the Report's safe entry-notional conversion rate.
 ///
 /// The extra column is confined to this read, leaving desktop display/export columns intact.
-/// Missing inputs, inverse denomination, Funding and liquidation withhold the rate; database
+/// Missing inputs, inverse denomination, Funding and a COIN-M-shaped liquidation withhold the
+/// rate (a linear liquidation rebuilds like any closed trade, see
+/// [`crate::db::quote::unpriceable_liquidation_expr`]); database
 /// failures retain the same `ReadFail` contract as [`query_reports`].
 pub fn query_mini_trades(
     conn: &Connection,
@@ -498,6 +500,9 @@ pub fn query_mini_trades(
             "reportuid",
             "newrecid",
             "sellreason",
+            // The fills the Mini App charts mark; NULL from a source that predates them.
+            "buydatems",
+            "closedatems",
         ],
     )
 }
@@ -563,6 +568,8 @@ impl ReportFilter {
                 "reportuid",
                 "newrecid",
                 "sellreason",
+                "buydatems",
+                "closedatems",
             ]
             .map(str::to_owned),
         );

@@ -11,7 +11,8 @@
 //! cores on the same exchange share the cache. Deduplication follows naturally from the
 //! PRIMARY KEY plus a merge by `t_open` within each chunk, where incoming rows override
 //! stored ones. Startup retention varies by kind; see `retention_days` (30 days for 1
-//! minute, 15 for 5 minutes, 10 years for larger kinds).
+//! minute, 15 for 5 minutes, 10 years for larger kinds). A one-minute day a closed trade's window
+//! lies in is kept past its 30 days (`kept`).
 //!
 //! `chunks` is the legacy v1 table, 24 bytes a row (`u32 offset_ms + 5×f32`, no turnover),
 //! and is now READ-ONLY: nothing writes to it any more. `chunks_v2` is the write target,
@@ -37,6 +38,11 @@
 //!
 //! See [`legacy_volume_is_quote`] for the full argument. `chunks_v2` rows are NEVER
 //! reinterpreted on read, at any kind: a v2 row stores both volumes, so it is read as written.
+//!
+//! The chart's venue top-up ([`crate::market::kline_fill`]) is a third producer of kinds 5, 30,
+//! 60, 240 and 1440, writing the venue's own public REST bars under the real exchange key. It
+//! writes `chunks_v2` only, after the one-time repair has run, so it adds no row to the v1 table
+//! above and none the repair would touch.
 //!
 //! # The one-time repair of v2 rows (`repair`)
 //!
@@ -129,7 +135,7 @@ pub const KIND_5M_MS: i64 = 5 * 60_000;
 /// retains 15 days to keep kind 5 near 250 MB instead of multiple gigabytes
 /// (measured 2026-07-15). Distant small-timeframe history is unnecessary because larger
 /// layers fill the tail. One-minute data comes from deep-history replies for open charts
-/// and is retained for 30 days.
+/// and is retained for 30 days, save the days a closed trade's window lies in (`kept`).
 ///
 /// The core's ring ([`RING_5M_KIND`]) is kept as long as kind 5: it fills kind 5's holes, and a
 /// hole older than kind 5's retention is one no reader looks at. Its size is NOT inside the
@@ -236,6 +242,8 @@ pub(crate) enum Op {
     },
     MergeBatch {
         items: Vec<MergeItem>,
+        /// Keep a stored row at the same `t_open` instead of replacing it (a hole-only fill).
+        keep_existing: bool,
         /// Signalled after the transaction settles, so a producer can wait for one chunk before
         /// queueing the next, with whether each item was stored (`write_batch`). `None` means
         /// backpressure without a completion acknowledgement.
@@ -254,7 +262,21 @@ pub(crate) enum Op {
         req: PrefixReadRequest,
         reply: mpsc::Sender<PrefixRows>,
     },
+    /// What kind 1 holds, for the list of kept days ([`kept`]).
+    MinuteInventory {
+        reply: mpsc::Sender<rusqlite::Result<MinuteInventory>>,
+    },
+    /// Write the list of kept one-minute days ([`kept`]); `replace` drops the days not listed.
+    KeepMinutes {
+        days: Vec<KeptDay>,
+        replace: bool,
+        reply: mpsc::Sender<rusqlite::Result<usize>>,
+    },
 }
+
+/// How long a caller on the background executor waits for an answer about the kept days: behind
+/// a deep chart's write burst the queue can hold 64 batches.
+const KEPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Releases a `merge_batch_blocking` / `merge_batch_confirmed` caller when the worker's arm ends,
 /// however it ends, with which items were stored — none, unless the arm got as far as recording
@@ -343,6 +365,48 @@ impl KlineCache {
         Some(Self { tx, pruned })
     }
 
+    /// What the cache holds of kind 1, for building the list of kept days ([`kept`]).
+    ///
+    /// Blocking; call from a background thread. Queuing waits for room in the bounded queue, the
+    /// answer up to [`KEPT_TIMEOUT`] more.
+    ///
+    /// Returns:
+    ///     `None` when the worker did not answer in time.
+    pub fn minute_inventory(&self) -> Option<rusqlite::Result<MinuteInventory>> {
+        let (reply, rx) = mpsc::channel();
+        self.tx.send(Op::MinuteInventory { reply }).ok()?;
+        rx.recv_timeout(KEPT_TIMEOUT).ok()
+    }
+
+    /// Write the list of one-minute days the startup prune spares ([`kept`]).
+    ///
+    /// Blocking; call from a background thread. Queuing waits for room in the bounded queue, the
+    /// answer up to [`KEPT_TIMEOUT`] more.
+    ///
+    /// Args:
+    ///     days: Days a closed trade's window lies in, on the markets the cache holds.
+    ///     replace: `true` when `days` is a complete claim and the days it leaves out may go;
+    ///         `false` adds `days` to the list.
+    ///
+    /// Returns:
+    ///     How many distinct days the list now holds; `None` when the worker did not answer in
+    ///     time.
+    pub fn keep_minute_days(
+        &self,
+        days: Vec<KeptDay>,
+        replace: bool,
+    ) -> Option<rusqlite::Result<usize>> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .send(Op::KeepMinutes {
+                days,
+                replace,
+                reply,
+            })
+            .ok()?;
+        rx.recv_timeout(KEPT_TIMEOUT).ok()
+    }
+
     /// A handle whose queue is handed back instead of served: nothing it is asked ever answers.
     #[cfg(test)]
     pub(crate) fn stalled_for_tests() -> (Self, mpsc::Receiver<Op>) {
@@ -398,7 +462,11 @@ impl KlineCache {
         if items.is_empty() {
             return;
         }
-        let _ = self.tx.send(Op::MergeBatch { items, done: None });
+        let _ = self.tx.send(Op::MergeBatch {
+            items,
+            keep_existing: false,
+            done: None,
+        });
     }
 
     /// Same as [`Self::merge_batch`], but returns only once the worker has settled the transaction.
@@ -421,6 +489,22 @@ impl KlineCache {
     /// the worker is gone, the transaction did not commit, or the session is read-only after a
     /// failed one-time repair (`repair`).
     pub fn merge_batch_confirmed(&self, items: Vec<MergeItem>) -> Vec<bool> {
+        self.send_confirmed(items, false)
+    }
+
+    /// [`Self::merge_batch_confirmed`] for a writer that only fills holes: a row lands only where
+    /// the cache holds nothing at its `t_open`, so whatever is already stored there wins.
+    ///
+    /// The venue top-up (`kline_fill`) asks one window per kind spanning every hole, and the bars
+    /// between those holes are the terminal's own — aggregated from the trades it received, with
+    /// their own volume. Replacing them with the venue's would silently rewrite real history; the
+    /// check runs inside the write so nothing can land between a read and it.
+    pub fn fill_missing_confirmed(&self, items: Vec<MergeItem>) -> Vec<bool> {
+        self.send_confirmed(items, true)
+    }
+
+    /// Queues one batch and waits for its per-item answer; `keep_existing` picks the merge rule.
+    fn send_confirmed(&self, items: Vec<MergeItem>, keep_existing: bool) -> Vec<bool> {
         let count = items.len();
         if count == 0 {
             return Vec::new();
@@ -430,6 +514,7 @@ impl KlineCache {
             .tx
             .send(Op::MergeBatch {
                 items,
+                keep_existing,
                 done: Some(done),
             })
             .is_err()
@@ -511,6 +596,7 @@ fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             PRIMARY KEY(exchange, market, kind, day)
         );",
     )?;
+    conn.execute_batch(kept::CREATE_TABLE)?;
     // Marks the schema generation for a future migration to read; nothing here gates on it.
     conn.pragma_update(None, "user_version", 2)?;
     Ok(())
@@ -529,7 +615,8 @@ fn prune_expired(conn: &rusqlite::Connection) {
     // single authority for the three distinct numbers it can produce across those seven kinds —
     // bound as parameters here, never hard-coded into the SQL. Only the listed kinds are pruned —
     // the seven timeframes and the core's ring (`?4`, [`RING_5M_KIND`], kind 5's cutoff); an
-    // unlisted kind's chunk is untouched by either statement.
+    // unlisted kind's chunk is untouched by either statement. A kind-1 chunk on a day the
+    // `kept_minutes` list names is spared ([`kept`]): a closed trade's window lies in it.
     let today = now_unix_ms() / DAY_MS;
     let cutoffs = rusqlite::params![
         today - retention_days(1),
@@ -537,16 +624,18 @@ fn prune_expired(conn: &rusqlite::Connection) {
         today - retention_days(1440),
         RING_5M_KIND,
     ];
-    let _ = conn.execute(
-        "DELETE FROM chunks WHERE kind IN (0,1,5,30,60,240,1440,?4)
-         AND day < CASE WHEN kind <= 1 THEN ?1 WHEN kind <= 5 OR kind = ?4 THEN ?2 ELSE ?3 END",
-        cutoffs,
-    );
-    let _ = conn.execute(
-        "DELETE FROM chunks_v2 WHERE kind IN (0,1,5,30,60,240,1440,?4)
-         AND day < CASE WHEN kind <= 1 THEN ?1 WHEN kind <= 5 OR kind = ?4 THEN ?2 ELSE ?3 END",
-        cutoffs,
-    );
+    for table in ["chunks", "chunks_v2"] {
+        let _ = conn.execute(
+            &format!(
+                "DELETE FROM {table} WHERE kind IN (0,1,5,30,60,240,1440,?4)
+                 AND day < CASE WHEN kind <= 1 THEN ?1 WHEN kind <= 5 OR kind = ?4 THEN ?2 ELSE ?3 END
+                 AND NOT (kind = 1 AND EXISTS (SELECT 1 FROM kept_minutes k
+                     WHERE k.exchange = {table}.exchange AND k.market = {table}.market
+                     AND k.day = {table}.day))"
+            ),
+            cutoffs,
+        );
+    }
 }
 
 /// Level for the per-key merge trace.
@@ -625,6 +714,7 @@ type TraceKey<'a> = (&'a str, &'a str, u32);
 fn write_batch(
     conn: &rusqlite::Connection,
     items: Vec<MergeItem>,
+    keep_existing: bool,
     announced: &mut bool,
     seen: &mut std::collections::HashSet<(String, String, u32)>,
 ) -> Vec<bool> {
@@ -645,7 +735,15 @@ fn write_batch(
     let mut merged_any = false;
     let mut stored = Vec::with_capacity(items.len());
     for it in &items {
-        let merged = upsert_one(&tx, &it.exchange, &it.market, it.kind_min, &it.rows, now);
+        let merged = upsert_one(
+            &tx,
+            &it.exchange,
+            &it.market,
+            it.kind_min,
+            &it.rows,
+            now,
+            keep_existing,
+        );
         stored.push(merged.is_ok());
         match merged {
             Ok(wrote) => {
@@ -726,9 +824,13 @@ fn run(conn: rusqlite::Connection, rx: mpsc::Receiver<Op>, pruned: Arc<(Mutex<bo
                     kind_min,
                     rows,
                 };
-                write_batch(&conn, vec![item], &mut announced, &mut seen);
+                write_batch(&conn, vec![item], false, &mut announced, &mut seen);
             }
-            Op::MergeBatch { items, done } => {
+            Op::MergeBatch {
+                items,
+                keep_existing,
+                done,
+            } => {
                 // Released however this arm ends, so a blocking producer is never parked.
                 let mut settled = done.map(|done| SettledOnDrop {
                     done,
@@ -737,7 +839,7 @@ fn run(conn: rusqlite::Connection, rx: mpsc::Receiver<Op>, pruned: Arc<(Mutex<bo
                 // Read-only after a failed repair: every item reported as not stored, so the
                 // recorder keeps its marks and offers the rows again next session.
                 let stored = if writable {
-                    write_batch(&conn, items, &mut announced, &mut seen)
+                    write_batch(&conn, items, keep_existing, &mut announced, &mut seen)
                 } else {
                     vec![false; items.len()]
                 };
@@ -759,6 +861,18 @@ fn run(conn: rusqlite::Connection, rx: mpsc::Receiver<Op>, pruned: Arc<(Mutex<bo
                 }
                 let rows = read_or_empty(&conn, &exchange, &market, kind_min, from_ms, to_ms);
                 let _ = reply.send(rows);
+            }
+            Op::MinuteInventory { reply } => {
+                let _ = reply.send(kept::minute_inventory(&conn));
+            }
+            // Not gated on `writable`: the list holds no rows, and a failed unit repair says
+            // nothing about which days a trade lies in.
+            Op::KeepMinutes {
+                days,
+                replace,
+                reply,
+            } => {
+                let _ = reply.send(kept::replace_kept(&conn, &days, replace));
             }
             Op::ReadPrefix { req, reply } => {
                 let read = |kind: u32| {
@@ -848,11 +962,17 @@ fn read_or_empty(
 /// [`read_rows`] intact: when the legacy `chunks` row for that day is NEWER than the stored v2 one,
 /// the day is rewritten anyway, so the fresh `updated_ms` lets these rows win over it as before.
 ///
+/// With `keep_existing` (a hole-only fill, [`KlineCache::fill_missing_confirmed`]) a row lands only
+/// where neither table holds one at its `t_open` — the legacy `chunks` row counts, since
+/// [`read_rows`] serves it too — and a day keeps its stored `updated_ms`, so the fill never moves
+/// the precedence between the two tables. The downgrade exception above does not apply.
+///
 /// Returns:
 ///     Whether any chunk was written. `false` means every row failed the timestamp/`high` filter,
-///     or every day it touched already held exactly these rows; both are successful calls that
-///     stored nothing new — the distinction the liveness line needs, and one a bare `Ok(())` hid
-///     from its caller. The rows are in the cache either way once the call returns `Ok`.
+///     or every day it touched already held exactly these rows (with `keep_existing`: held a row
+///     at every one of their `t_open`s); both are successful calls that stored nothing new — the
+///     distinction the liveness line needs, and one a bare `Ok(())` hid from its caller. Without
+///     `keep_existing` the rows are in the cache either way once the call returns `Ok`.
 fn upsert_one(
     conn: &rusqlite::Connection,
     exchange: &str,
@@ -860,6 +980,7 @@ fn upsert_one(
     kind_min: u32,
     rows: &[ChartCandle],
     now: i64,
+    keep_existing: bool,
 ) -> rusqlite::Result<bool> {
     // Group by day and merge by t_open within each day; BTreeMap preserves ordering.
     let mut by_day: BTreeMap<i64, Vec<&ChartCandle>> = BTreeMap::new();
@@ -895,25 +1016,67 @@ fn upsert_one(
                 merged.insert((c.t_open_ms as i64 - day_start) as u32, c);
             }
         }
-        for r in day_rows {
-            merged.insert((r.t_open_ms as i64 - day_start) as u32, *r);
-        }
+        let stamp = if keep_existing {
+            let legacy = legacy_offsets(conn, exchange, market, kind_min, day);
+            let mut added = false;
+            for r in day_rows {
+                let key = (r.t_open_ms as i64 - day_start) as u32;
+                if !legacy.contains(&key) && !merged.contains_key(&key) {
+                    merged.insert(key, *r);
+                    added = true;
+                }
+            }
+            if !added {
+                continue;
+            }
+            existing.as_ref().map_or(now, |(_, stored_ms)| *stored_ms)
+        } else {
+            for r in day_rows {
+                merged.insert((r.t_open_ms as i64 - day_start) as u32, *r);
+            }
+            now
+        };
         let blob = pack_rows_v2(merged.values(), day_start);
-        let unchanged = existing.as_ref().is_some_and(|(stored, stored_ms)| {
-            *stored == blob
-                && !legacy_day_is_newer(conn, exchange, market, kind_min, day, *stored_ms)
-        });
+        let unchanged = !keep_existing
+            && existing.as_ref().is_some_and(|(stored, stored_ms)| {
+                *stored == blob
+                    && !legacy_day_is_newer(conn, exchange, market, kind_min, day, *stored_ms)
+            });
         if unchanged {
             continue;
         }
         conn.execute(
             "INSERT OR REPLACE INTO chunks_v2(exchange, market, kind, day, rows, updated_ms)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![exchange, market, kind_min, day, blob, now],
+            rusqlite::params![exchange, market, kind_min, day, blob, stamp],
         )?;
         wrote = true;
     }
     Ok(wrote)
+}
+
+/// Day offsets of the rows the legacy `chunks` table holds for one day; empty when it has none or
+/// the row cannot be read. Only the offsets matter here, so the volume reading is irrelevant.
+fn legacy_offsets(
+    conn: &rusqlite::Connection,
+    exchange: &str,
+    market: &str,
+    kind_min: u32,
+    day: i64,
+) -> std::collections::BTreeSet<u32> {
+    let day_start = day * DAY_MS;
+    conn.query_row(
+        "SELECT rows FROM chunks WHERE exchange=?1 AND market=?2 AND kind=?3 AND day=?4",
+        rusqlite::params![exchange, market, kind_min, day],
+        |r| r.get::<_, Vec<u8>>(0),
+    )
+    .map(|blob| {
+        unpack_rows_v1(&blob, day_start, false)
+            .iter()
+            .map(|c| (c.t_open_ms as i64 - day_start) as u32)
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// Whether the legacy `chunks` row of one day was written after the `chunks_v2` row stamped
@@ -1142,7 +1305,10 @@ fn now_unix_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+mod kept;
 mod repair;
+
+pub use kept::{KeptDay, MinuteInventory};
 
 #[cfg(test)]
 mod tests;

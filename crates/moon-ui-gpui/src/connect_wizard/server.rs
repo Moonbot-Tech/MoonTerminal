@@ -136,7 +136,7 @@ impl ServerFields {
     pub(super) fn target(&self, cx: &App) -> Result<Target, String> {
         let target = parse_target(&text(&self.host, cx))
             .ok_or_else(|| t!("connect_wizard.server.need_host").to_string())?;
-        if target.host.parse::<Ipv4Addr>().is_err() {
+        if !self.login_only && target.host.parse::<Ipv4Addr>().is_err() {
             return Err(t!("connect_wizard.server.need_ipv4").to_string());
         }
         effective_login(&text(&self.login, cx))
@@ -150,7 +150,7 @@ impl ServerFields {
         target: Target,
         cx: &App,
     ) -> Result<(Target, FirstAccess), String> {
-        if target.host.parse::<Ipv4Addr>().is_err() {
+        if !self.login_only && target.host.parse::<Ipv4Addr>().is_err() {
             return Err(t!("connect_wizard.server.need_ipv4").to_string());
         }
         let typed_login = text(&self.login, cx);

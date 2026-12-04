@@ -83,15 +83,26 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::MoveOrdersToPrice { .. }
         | CoreCmd::SellsToZone { .. }
         | CoreCmd::RestartNow
+        // A restart delivered after an outage would stop a process the operator never saw again,
+        // at a moment nobody chose; the reconnect may already be to a freshly started one.
+        | CoreCmd::RestartProcess
+        // Restarts the core into another mode: as late and unseen as a restart.
+        | CoreCmd::SetExtremeMemoryMode(_)
+        // Reloads the core's whole market list: as late and unseen as a mode switch.
+        | CoreCmd::SetSpotCurrency(_)
         | CoreCmd::UpdateVersion { .. }
         | CoreCmd::SetAutoDetect(_)
         | CoreCmd::CancelAllOrders
         | CoreCmd::CancelAllExchangeBuys
         // Irreversible one-shots: a late one wipes what accumulated since the press.
         | CoreCmd::ResetProfit(_)
+        | CoreCmd::ResetMarketSession { .. }
         | CoreCmd::ClearProblems
         // A ban's duration counts from delivery, so a late one outlasts what was asked for.
-        | CoreCmd::SetTempBlacklist { .. } => true,
+        | CoreCmd::SetTempBlacklist { .. }
+        // Host-wide maintenance holds every core's entries; a late start would begin it at a
+        // moment nobody chose, against a state the reconnect has since replaced.
+        | CoreCmd::LinuxUpdate { .. } => true,
         // moonproto forbids replaying an observer change or a cancellation after a reconnect, and
         // the row ids an edit carries belong to the session that issued them. A refresh changes
         // nothing and is right to arrive late.
@@ -111,6 +122,8 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::RefreshTransferAssets
         | CoreCmd::SetReportRowsDeleted { .. }
         | CoreCmd::RequestReportTraces { .. }
+        // A late request after a reconnect is answered with the core's current lines.
+        | CoreCmd::RequestOrderLines { .. }
         | CoreCmd::EditClientSettings(_)
         | CoreCmd::EditCoreConfig { .. }
         | CoreCmd::RefreshSharedConfig

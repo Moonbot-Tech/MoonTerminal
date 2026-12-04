@@ -359,12 +359,17 @@ pub(super) fn traded_volume_sql(src: &ReadSource, rate: Option<&str>) -> TradedV
         "0".to_string()
     };
     let ordinary = if has("sellreason") {
-        "typeof(r.\"sellreason\")='text'
-         AND TRIM(r.\"sellreason\") <> ''
-         AND UPPER(r.\"sellreason\") <> 'LIQUIDATION'"
+        // A liquidation is a trade like any other and rebuilds from its booked size and price;
+        // only one whose quantity counts COIN-M contracts cannot, and it alone stays out.
+        format!(
+            "typeof(r.\"sellreason\")='text'
+             AND TRIM(r.\"sellreason\") <> ''
+             AND NOT {}",
+            crate::db::quote::unpriceable_liquidation_expr("r", &src.cols)
+        )
     } else {
         // Without the reason, a closed row cannot prove that it is a trade rather than Funding.
-        "0"
+        "0".to_string()
     };
     let quote_matches = crate::db::quote::prices_share_money_quote_expr("r", &src.cols);
     TradedVolumeSql {

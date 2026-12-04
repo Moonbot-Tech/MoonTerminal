@@ -3,6 +3,8 @@
 //! The archive is the one the Station keeps in step with every terminal, so its versions start
 //! when a terminal or the Station first saw the strategy; `history_since` says when that was.
 
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result, ensure};
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
@@ -99,7 +101,10 @@ pub fn run(args: Args) -> Result<Value> {
 /// The strategy schema the core streams carries a type and a widget kind per field but no list
 /// marker, so the names are kept here, once, for every reader that sizes or diffs a strategy
 /// value: `strategy_versions` below, and the Station's `action_preview` and `strategy_compare`.
-const COIN_LIST_FIELDS: [&str; 2] = [crate::feed::FIELD_COINS_BLACK_LIST, "CoinsWhiteList"];
+const COIN_LIST_FIELDS: [&str; 2] = [
+    crate::feed::FIELD_COINS_BLACK_LIST,
+    crate::feed::FIELD_COINS_WHITE_LIST,
+];
 
 /// The items of one strategy field's value, trimmed, non-empty and as written.
 ///
@@ -130,6 +135,16 @@ pub fn field_items<'a>(field: &str, value: &'a str) -> Vec<&'a str> {
     }
 }
 
+/// Keep large settings such as coin lists within the MCP response budget.
+fn history_text(name: &str, text: &str) -> Value {
+    let count = text.chars().count();
+    if count > LONG_VALUE {
+        json!({"long_text_chars":count, "items":field_items(name, text).len()})
+    } else {
+        json!(text)
+    }
+}
+
 /// A version's diff with long values shown as their length and their item count.
 ///
 /// Items are counted by [`field_items`]: a coin list coin by coin, any other field by commas.
@@ -138,9 +153,7 @@ fn changed(raw: Option<&str>) -> Value {
         return Value::Null;
     };
     let short = |name: &str, v: &Value| match v {
-        Value::String(s) if s.chars().count() > LONG_VALUE => {
-            json!({"long_text_chars": s.chars().count(), "items": field_items(name, s).len()})
-        }
+        Value::String(text) => history_text(name, text),
         other => other.clone(),
     };
     map.into_iter()
@@ -203,6 +216,74 @@ fn at_instant(
         answer["absent_fields"] = json!(absent);
     }
     Ok(answer)
+}
+
+/// A UTC interval and an optional trade entry inside it.
+#[derive(Deserialize)]
+pub struct CoreInterval {
+    pub core: String,
+    pub strategy_id: String,
+    pub from_ms: i64,
+    pub to_ms: i64,
+    pub at_ms: Option<i64>,
+    #[serde(default)]
+    fields: Vec<String>,
+    #[serde(default)]
+    offset: usize,
+}
+
+/// Return the nearest saved edit per field with its source time; a core can reuse an ID.
+pub fn core_edits(args: &CoreInterval, history: &moonproto::StrategyHistory) -> Value {
+    let since = history.since.unix_millis();
+    let mut values = BTreeMap::new();
+    let mut changes = Vec::new();
+    let mut total = 0usize;
+    for edit in &history.edits {
+        let time = edit.at.unix_millis();
+        for change in &edit.changes {
+            if !args.fields.is_empty()
+                && !args
+                    .fields
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case(&change.field))
+            {
+                continue;
+            }
+            if let Some(at) = args.at_ms.filter(|at| *at >= since) {
+                if time <= at {
+                    values.insert(&change.field, (time, edit.id, "at_or_before", &change.new));
+                } else {
+                    values
+                        .entry(&change.field)
+                        .or_insert((time, edit.id, "after", &change.old));
+                }
+            }
+            if total >= args.offset && changes.len() < 50 {
+                changes.push(json!({"edit_id":edit.id.to_string(),"at_ms":time,"client_id":edit.client_id.to_string(),
+                    "field":change.field,"old":history_text(&change.field, &change.old),"new":history_text(&change.field, &change.new)}));
+            }
+            total += 1;
+        }
+    }
+    let next = args.offset + changes.len();
+    let unknown: Vec<_> = args
+        .fields
+        .iter()
+        .filter(|name| !values.keys().any(|field| field.eq_ignore_ascii_case(name)))
+        .collect();
+    let evidence: Map<_, _> = values
+        .into_iter()
+        .map(|(field, (time, id, relation, value))| {
+            (
+                field.clone(),
+                json!({"edit_id":id.to_string(),"edit_ms":time,"relation":relation,"value":history_text(field, value)}),
+            )
+        })
+        .collect();
+    json!({"core":args.core,"strategy_id":args.strategy_id,"source":"core_saved_edits","history_since_ms":since,
+        "from_ms":args.from_ms,"to_ms":args.to_ms,"partial_coverage":args.from_ms < since,"changes":changes,"has_more":next < total,
+        "next_offset":next,"at_ms":args.at_ms,"field_edit_evidence":evidence,"unknown_fields":unknown,
+        "meaning":"These edits belong to a strategy ID. The core can reuse IDs after deletion and does not journal strategy lifetimes or manual position overrides. Values between edits are not confirmed."})
 }
 
 #[cfg(test)]

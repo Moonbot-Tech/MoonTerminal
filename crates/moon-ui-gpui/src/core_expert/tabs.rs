@@ -12,7 +12,16 @@
 use gpui::ElementId;
 use rust_i18n::t;
 
-use moon_core::feed::CoreConfigArea;
+use moon_core::feed::{CoreConfigArea, CoreField};
+
+/// Fields a page draws away from the page of their area, keyed as `CORE_FIELDS` spells them.
+///
+/// The projection groups a field by where the terminal reads and writes it, Moonbot by where its
+/// dialog shows it, and the two part for these. `order_rules.cancel_buys_on_exit` is projected
+/// with the General page's expert rows, but Moonbot 7.73 N5 moved its checkbox to the AutoStart
+/// page under auto-update, and this window follows Moonbot's layout.
+const DRAWN_ELSEWHERE: &[(&str, ExpertTab)] =
+    &[("order_rules.cancel_buys_on_exit", ExpertTab::AutoStart)];
 
 /// How far one page's values actually reach this window — the answer to "why can I not edit this".
 ///
@@ -148,6 +157,8 @@ impl ExpertTab {
     /// here so the strip can count, per tab, the parameters the selected cores disagree on.
     /// Moonbot's layout, not the projection's: the alert sounds of `signals` sit on the Interface
     /// page, `btc_blink` on AutoStart, and the General page spans `general` and `order_rules`.
+    /// A field drawn away from its area's page is answered by [`Self::for_field`], which every
+    /// per-field caller uses instead of this.
     pub(crate) fn for_area(area: CoreConfigArea) -> Option<Self> {
         Some(match area {
             CoreConfigArea::General | CoreConfigArea::OrderRules => Self::General,
@@ -163,6 +174,17 @@ impl ExpertTab {
                 return None;
             }
         })
+    }
+
+    /// The page that draws one field: its area's page, unless [`DRAWN_ELSEWHERE`] places it on
+    /// another. This is what the strip counts by, so a tab's badge points at the page that
+    /// actually shows the differing row.
+    pub(crate) fn for_field(field: &CoreField) -> Option<Self> {
+        DRAWN_ELSEWHERE
+            .iter()
+            .find(|(key, _)| *key == field.key)
+            .map(|&(_, tab)| tab)
+            .or_else(|| Self::for_area(field.area))
     }
 
     /// The page at one position in the strip, used by the tab strip's index-based click.

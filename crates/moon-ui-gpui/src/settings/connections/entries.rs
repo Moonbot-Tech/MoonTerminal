@@ -234,6 +234,8 @@ pub(crate) struct CoreListRow {
     pub(crate) feeds_on: u8,
     pub(crate) active: bool,
     pub(crate) dot: CoreDot,
+    /// Whether the core reported itself Compact (extreme RAM savings mode); draws the badge.
+    pub(crate) compact: bool,
 }
 
 /// One exchange inside a group of the Cores list.

@@ -1381,10 +1381,18 @@ impl CandleSeries {
         std::mem::swap(&mut self.candles, &mut merged);
         self.merge_scratch = merged;
         // Buckets from here on are ours to accumulate into; earlier ones keep a base candle whose
-        // volume is already complete. See `push_trades`.
-        self.live_from = local
-            .get(usize::from(skip_partial_first))
-            .map_or(f64::INFINITY, |c| c.t_open_ms);
+        // volume is already complete. See `push_trades`. It is the start of the TRAILING run of
+        // trade-built buckets, not the first trade-built one: the per-bucket overlay can leave base
+        // buckets after that one, and the series can end on one of them.
+        let mut trade_i = self.trade_opens.len();
+        self.live_from = f64::INFINITY;
+        for c in self.candles.iter().rev() {
+            if trade_i == 0 || self.trade_opens[trade_i - 1] != c.t_open_ms as i64 {
+                break;
+            }
+            trade_i -= 1;
+            self.live_from = c.t_open_ms;
+        }
 
         local.clear();
         self.scratch = local;
@@ -1459,17 +1467,23 @@ impl CandleSeries {
                 }
                 _ => {
                     // Update high, low, and volume for a late resend into a recent old bucket.
+                    // A bucket still holding its base candle keeps the source's complete volume,
+                    // as at the live edge above; only a trade-derived bucket accumulates.
                     let lo = n.saturating_sub(4);
                     if let Some(i) = self.candles[lo..]
                         .iter()
                         .rposition(|c| c.t_open_ms == open_ms)
                         .map(|i| lo + i)
                     {
+                        let trade_derived =
+                            live_here || self.trade_opens.binary_search(&(open_ms as i64)).is_ok();
                         let c = &mut self.candles[i];
                         c.high = c.high.max(t.price);
                         c.low = c.low.min(t.price);
-                        c.volume += t.qty.max(0.0);
-                        c.quote_volume += t.price * t.qty.max(0.0);
+                        if trade_derived {
+                            c.volume += t.qty.max(0.0);
+                            c.quote_volume += t.price * t.qty.max(0.0);
+                        }
                         self.dirty_from = self.dirty_from.min(i);
                         changed = true;
                     }

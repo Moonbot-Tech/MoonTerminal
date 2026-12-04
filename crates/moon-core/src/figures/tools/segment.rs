@@ -6,7 +6,7 @@ use super::super::kind::FigureKind;
 use super::super::node::FigNode;
 use super::super::proj::{Proj, PxPoint, seg_dist};
 use super::super::sink::{BuildCtx, GeomSink, LabelPlace, LabelText};
-use super::{FigureTool, ToolDef, ToolShape};
+use super::{FigureTool, ToolDef, ToolShape, move_pair_node, translate_pair};
 
 /// Segment between two nodes.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -54,25 +54,11 @@ impl ToolShape for Segment {
     }
 
     fn move_handle(&mut self, i: usize, to: FigNode) -> bool {
-        let n = match i {
-            0 => &mut self.a,
-            1 => &mut self.b,
-            _ => return false,
-        };
-        if *n == to {
-            return false;
-        }
-        *n = to;
-        true
+        move_pair_node(&mut self.a, &mut self.b, i, to)
     }
 
     fn translate(&mut self, dt_ms: f64, dp: f64) -> bool {
-        if dt_ms == 0.0 && dp == 0.0 {
-            return false;
-        }
-        self.a = self.a.shifted(dt_ms, dp);
-        self.b = self.b.shifted(dt_ms, dp);
-        true
+        translate_pair(&mut self.a, &mut self.b, dt_ms, dp)
     }
 
     fn hit(&self, pos: PxPoint, proj: &dyn Proj) -> f32 {

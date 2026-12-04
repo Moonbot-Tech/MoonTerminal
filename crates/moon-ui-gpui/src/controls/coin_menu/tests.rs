@@ -177,6 +177,63 @@ fn shared_menu_navigation_revalidates_captured_workspace_scope() {
     assert!(goto.contains("workspace_group.clone(),"));
 }
 
+/// The session reset must revalidate the workspace inside its Backend update and BEFORE it sends,
+/// and must send exactly the one-market reset of the clicked row's own market.
+///
+/// Mutation: move the guard after the send, send from outside the update, or call `reset_profit`.
+/// A menu opened on core 7 could then reset a coin on core 9 after Auto switched the group, or the
+/// account loss-stop window would move instead of the coin's session.
+#[test]
+fn session_reset_revalidates_before_it_sends_the_clicked_market() {
+    let source = include_str!("session_reset.rs");
+    let click = source
+        .split_once(".on_click(")
+        .expect("the session-reset row must have a click")
+        .1;
+    let update = click.find(".update(app, |b, _|").expect("re-reads Backend");
+    let guard = click
+        .find("workspace_action_allows_cores(")
+        .expect("re-checks the workspace");
+    let send = click
+        .find("b.session.reset_market_session(core, &market)")
+        .expect("sends the clicked market's reset");
+    assert!(update < guard && guard < send);
+    assert!(
+        !source.contains("reset_profit("),
+        "never the account counter"
+    );
+    let built = source
+        .split_once("pub(super) fn item(")
+        .expect("the row builder")
+        .1;
+    assert!(
+        built.contains("let market = ctx.market.clone();"),
+        "the reset names the clicked core's own market, not a display ticker"
+    );
+}
+
+/// The session reset needs a market and comes last, so every older row keeps its atlas number.
+///
+/// Mutation: offer it without a market (an empty name resets every market on the core), or move
+/// it ahead of the blacklist (every row after it would be renumbered on the site).
+#[test]
+fn plan_session_reset_is_last_and_needs_a_market() {
+    let slots = plan(&market_facts());
+    assert_eq!(slots.last(), Some(&ResetSession));
+    assert_eq!(slots[slots.len() - 2], Blacklist);
+    // No blacklist token, still a market: the reset stands alone behind its separator.
+    let alone = plan(&MenuFacts {
+        blacklist: false,
+        ..market_facts()
+    });
+    assert_eq!(alone[alone.len() - 2..], [Sep, ResetSession]);
+    let no_market = plan(&MenuFacts {
+        has_market: false,
+        ..market_facts()
+    });
+    assert!(!no_market.contains(&ResetSession));
+}
+
 /// Strategy Report must still open a Report for the clicked strategy.
 #[test]
 fn strategy_report_opens_the_scoped_report() {
@@ -239,7 +296,8 @@ fn plan_report_row_with_strategy() {
             StrategyGoto(19),
             StrategyReport(19),
             Sep,
-            Blacklist
+            Blacklist,
+            ResetSession
         ]
     );
 }
@@ -259,7 +317,8 @@ fn plan_report_row_without_strategy() {
             Compare,
             CopyTicker,
             Sep,
-            Blacklist
+            Blacklist,
+            ResetSession
         ]
     );
 }
@@ -281,7 +340,8 @@ fn plan_report_row_missing_task_keeps_disabled_log_in_place() {
             Compare,
             CopyTicker,
             Sep,
-            Blacklist
+            Blacklist,
+            ResetSession
         ]
     );
     // A stored Report ticker remains usable even when the market catalog cannot resolve it.
@@ -326,7 +386,10 @@ fn plan_chart_sell_line_splits_behind_own_separator() {
             StrategyGoto(19),
             StrategyReport(19),
             Sep,
-            Blacklist
+            Blacklist,
+            ResetSession,
+            Sep,
+            ServerHistory
         ]
     );
     facts.split_n = 3;
@@ -345,7 +408,10 @@ fn plan_chart_sell_line_splits_behind_own_separator() {
             StrategyGoto(19),
             StrategyReport(19),
             Sep,
-            Blacklist
+            Blacklist,
+            ResetSession,
+            Sep,
+            ServerHistory
         ]
     );
 }
@@ -369,9 +435,47 @@ fn plan_chart_buy_line_cancel_after_separator_no_filter() {
             Compare,
             CopyTicker,
             Sep,
-            Blacklist
+            Blacklist,
+            ResetSession,
+            Sep,
+            ServerHistory
         ]
     );
+}
+
+/// The ChartServer load is the chart's own: offered on a chart surface that names a market, never
+/// in a table (nothing there draws what it loads), and always last, so every older row keeps its
+/// atlas number.
+///
+/// Mutation: offer it in Orders/Report/Screener, offer it without a market (an empty name is not a
+/// market ChartServer knows), or move it ahead of the session reset.
+#[test]
+fn plan_server_history_is_the_charts_last_row() {
+    let chart = MenuFacts {
+        surface: CoinMenuOrigin::ChartLine,
+        ..market_facts()
+    };
+    let slots = plan(&chart);
+    assert_eq!(slots[slots.len() - 3..], [ResetSession, Sep, ServerHistory]);
+    assert!(!plan(&market_facts()).contains(&ServerHistory));
+    assert!(!plan(&report_facts()).contains(&ServerHistory));
+    assert!(
+        !plan(&MenuFacts {
+            has_market: false,
+            ..chart
+        })
+        .contains(&ServerHistory)
+    );
+}
+
+/// The row must load through the market source the chart reads, for the clicked market — not
+/// send a core command or touch any list.
+#[test]
+fn server_history_row_loads_the_clicked_charts_market() {
+    let source = include_str!("server_history.rs");
+    assert!(source.contains(".market_source()"));
+    assert!(source.contains(".request_server_chart(core, &market)"));
+    assert!(source.contains("let market = ctx.market.clone();"));
 }
 
 /// Orders still opens the chart before order actions, unlike an order line on the chart.
@@ -393,7 +497,8 @@ fn plan_orders_table_row() {
             Compare,
             CopyTicker,
             Sep,
-            Blacklist
+            Blacklist,
+            ResetSession
         ]
     );
 }
@@ -411,7 +516,8 @@ fn plan_assets_screener_row_no_strategy_no_order() {
             Compare,
             CopyTicker,
             Sep,
-            Blacklist
+            Blacklist,
+            ResetSession
         ]
     );
     facts.screener_copy = true;
@@ -426,7 +532,8 @@ fn plan_assets_screener_row_no_strategy_no_order() {
             Compare,
             CopyTicker,
             Sep,
-            Blacklist
+            Blacklist,
+            ResetSession
         ]
     );
 }

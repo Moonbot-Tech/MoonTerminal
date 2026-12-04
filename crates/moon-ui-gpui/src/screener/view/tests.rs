@@ -744,6 +744,30 @@ fn footer_counter_names_cores_on_multi_scope() {
     }
 }
 
+/// The per-core choice keeps a multi-core scope on one row per core: no row carries a group, so
+/// its leverage, PnL and Session are that core's own and the footer counts no cores.
+#[test]
+fn per_core_choice_keeps_a_multi_core_scope_ungrouped() {
+    use super::super::prepared::Prepared;
+
+    let _locale = crate::test_locale::force("en");
+    let prepared = Prepared::new(vec![filter_entry()], "market", false);
+    let admitted = [(1, Some(0)), (2, Some(1))].into();
+    let grouped = super::grouped_scope(&admitted, true);
+    assert!(!grouped);
+    let selection = prepared.select(
+        &prepared.ranks_for(&admitted),
+        &super::CoinQuery::new(""),
+        0.0,
+        "market",
+        false,
+        grouped,
+    );
+
+    assert_eq!(selection.rows.len(), 1);
+    assert!(selection.rows[0].group.is_none());
+}
+
 /// A second admitted core still activates grouping before publishing its first row.
 #[test]
 fn all_core_scope_groups_before_the_second_core_publishes() {
@@ -752,7 +776,7 @@ fn all_core_scope_groups_before_the_second_core_publishes() {
     let _locale = crate::test_locale::force("en");
     let prepared = Prepared::new(vec![filter_entry()], "market", false);
     let admitted = [(1, Some(0)), (2, Some(1))].into();
-    let grouped = super::grouped_scope(&admitted);
+    let grouped = super::grouped_scope(&admitted, false);
     let selection = prepared.select(
         &prepared.ranks_for(&admitted),
         &super::CoinQuery::new(""),

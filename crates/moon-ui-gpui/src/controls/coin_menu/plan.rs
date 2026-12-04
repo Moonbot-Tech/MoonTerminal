@@ -66,6 +66,11 @@ pub(super) enum Slot<Row, Log> {
     StrategyGoto(u64),
     StrategyReport(u64),
     Blacklist,
+    /// Reset the clicked market's session on its core, offered wherever the click names a market.
+    ResetSession,
+    /// Load the chart's deeper history from Moonbot's ChartServer through the core — on the chart
+    /// only, where that history is drawn.
+    ServerHistory,
     Sep,
 }
 
@@ -147,13 +152,27 @@ pub(super) fn plan<Row: Copy, Log: Copy>(facts: &MenuFacts<Row, Log>) -> Vec<Slo
         .strategy
         .map(|sid| vec![StrategyGoto(sid), StrategyReport(sid)])
         .unwrap_or_default();
-    let blacklist = if facts.blacklist {
-        vec![Blacklist]
+    // The commands that change what the core does with this coin. The session reset comes LAST:
+    // the site's atlas numbers the rows by position, so every row that existed before it keeps
+    // its number.
+    let mut core_writes = Vec::new();
+    if facts.blacklist {
+        core_writes.push(Blacklist);
+    }
+    // One market on one core: a row without a market has nothing to name, and an empty name is
+    // "every market" on the wire.
+    if facts.has_market {
+        core_writes.push(ResetSession);
+    }
+    // The chart's own history, last of all for the same atlas reason: it arrived after every row
+    // above. Only a chart draws what it loads, so only a chart surface offers it.
+    let chart = if facts.surface == CoinMenuOrigin::ChartLine && facts.has_market {
+        vec![ServerHistory]
     } else {
         Vec::new()
     };
     let mut slots = Vec::new();
-    for group in [own, screener, coin, strategy, blacklist] {
+    for group in [own, screener, coin, strategy, core_writes, chart] {
         if !group.is_empty() {
             if !slots.is_empty() {
                 slots.push(Sep);

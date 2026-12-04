@@ -156,6 +156,7 @@ pub struct LogPanel {
     query: Entity<MoonInputState>,
     /// The last displayed named page and its in-flight replacement.
     named_page: paging::NamedPage,
+    file_axis_rev: u64,
     /// Time of day to move a named file's window to.
     page_time: Entity<MoonInputState>,
     /// This panel's side of pulling a day of a core's log from its server; see [`server_day`].
@@ -251,6 +252,15 @@ impl LogPanel {
         // Reload only while visible and only when the effective live source's revision changes.
         cx.observe(&backend, |this, backend, cx| {
             let (source, file, _) = this.effective_selection(backend.read(cx));
+            if this.refresh.is_active()
+                && matches!(file, LogFile::Named(_))
+                && let LogSource::Core(id) = &source
+                && let Some(core) = backend.read(cx).session.store().core(*id)
+                && this.file_axis_rev != core.time_offset_rev
+            {
+                this.reload_rows(backend.read(cx), cx);
+                cx.notify();
+            }
             if !this.refresh.is_active() || !matches!(file, LogFile::Live) {
                 return;
             }
@@ -300,6 +310,7 @@ impl LogPanel {
             coin_filter: None,
             query,
             named_page: paging::NamedPage::default(),
+            file_axis_rev: 0,
             page_time,
             day_sync: server_day::DaySync::default(),
             available_files_label: None,
@@ -478,7 +489,33 @@ impl LogPanel {
                     ),
                 ),
             },
-            LogFile::Named(_) => self.named_page.page.lines().to_vec(),
+            LogFile::Named(_) => {
+                let mut lines = self.named_page.page.lines().to_vec();
+                if let Some((uid, axis)) = &mut self.named_page.page.clock {
+                    if let LogSource::Core(id) = source
+                        && let Some(core) = b.session.store().core(*id)
+                        && let Some(offset_secs) = core.time_offset.offset_secs
+                    {
+                        axis.observe(
+                            *uid,
+                            moon_core::db::OffsetSegment {
+                                from_utc: core.time_offset.observed_at_utc.div_euclid(1000),
+                                offset_secs,
+                            },
+                        );
+                    }
+                    for line in &mut lines {
+                        if let Ok(stamp) =
+                            chrono::NaiveDateTime::parse_from_str(&line.ts, "%Y-%m-%d %H:%M:%S%.3f")
+                        {
+                            line.ts = applog::ts_from_unix_ms(
+                                axis.to_utc_ms(stamp.and_utc().timestamp_millis(), *uid),
+                            );
+                        }
+                    }
+                }
+                lines
+            }
         }
     }
 
@@ -859,10 +896,19 @@ impl LogPanel {
             .record_reload(render::log_sig(b, &self.group, &source));
         match &file {
             LogFile::Named(name) => {
+                let core = match source {
+                    LogSource::Core(id) => {
+                        self.file_axis_rev =
+                            b.session.store().core(id).map_or(0, |c| c.time_offset_rev);
+                        b.config.servers.iter().find(|s| s.id == id).map(|s| s.uid)
+                    }
+                    _ => None,
+                };
                 let opened = Self::request_named_page(
                     &mut self.named_page,
                     &mut self.buf,
                     name,
+                    core,
                     cx.background_executor(),
                 );
                 if let Some((generation, opened)) = opened {
@@ -915,12 +961,13 @@ impl LogPanel {
         page: &mut paging::NamedPage,
         buf: &mut buffer::RowBuffer,
         name: &str,
+        core: Option<u64>,
         executor: &BackgroundExecutor,
     ) -> Option<(u64, Task<paging::FilePage>)> {
         if !page.shows(name) {
             buf.clear();
         }
-        page.request(name, executor)
+        page.request(name, core, executor)
     }
 
     /// Apply a worker's named page only to the panel and selection that still want it.

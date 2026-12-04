@@ -14,8 +14,8 @@ use moon_core::session::CoreId;
 use moon_core::venue::CoreVenue;
 use moon_ui::{
     DockTopologyByName, DockTopologyNode, MoonBackgroundPolicy, MoonBadge, MoonBadgeVariant,
-    MoonPalette, MoonScrollbarVisibility, MoonTooltipView, MoonVirtualList, PanelView, h_flex,
-    moon_h_resizable, moon_resizable_panel, v_flex,
+    MoonDisclosure, MoonPalette, MoonScrollbarVisibility, MoonTooltipView, MoonVirtualList,
+    PanelView, h_flex, moon_h_resizable, moon_resizable_panel, v_flex,
 };
 use rust_i18n::t;
 
@@ -500,6 +500,7 @@ impl Shell {
             availability: &availability,
             locale: locale.as_ref(),
             logos_ready,
+            folded: backend.auto_workspace_rail_folded(),
         };
         let roster = self
             .rail_model
@@ -615,6 +616,7 @@ impl Shell {
                             .and_then(|venue| venue.brand())
                             .and_then(crate::media::exchange_logos::exchange_logo)
                     },
+                    inputs.folded,
                 );
                 RailModel {
                     items: items.into(),

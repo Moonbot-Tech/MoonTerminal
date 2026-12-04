@@ -292,8 +292,9 @@ impl OrderLineStore {
         }
     }
 
-    /// Files one archived order in the map, closure ring, and per-market draw index.
-    fn insert_closed(&mut self, order: RetainedOrder) {
+    /// Files one archived order in the map, closure ring, and per-market draw index. Shared with
+    /// the core's chart-line snapshot (`core_snapshot`), whose orders are closed the same way.
+    pub(super) fn insert_closed(&mut self, order: RetainedOrder) {
         self.closed_draw_per_market
             .entry(order.market.clone())
             .or_default()
@@ -309,7 +310,7 @@ impl OrderLineStore {
 /// the sale's, [`own_exit_line`]): the chart draws the straight
 /// primary line at that price over the order's life and the repricing path beside it from
 /// `server_points`, exactly as it does for a live order whose core sent a trace.
-fn archived_line(trace: &ArchivedOrderTrace) -> LineTrace {
+pub(super) fn archived_line(trace: &ArchivedOrderTrace) -> LineTrace {
     // The one place the archive's `f64` prices narrow to the chart's `f32`: the store is drawn,
     // never persisted, so nothing downstream loses what the local archive keeps.
     let server_points: Vec<(f64, f32)> = trace

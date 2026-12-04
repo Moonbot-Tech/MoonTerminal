@@ -154,7 +154,9 @@ says it did not. Commands go only to connected cores, through the same calls as 
 a station, showing Control switches it to the full feed profile (orders, strategies, trading state;
 more traffic and CPU) from its next start.
 On a station-hosted bot, the owner also has a Status reply button and `/status`. Its status answer
-offers Update when a newer release contains the station binary, and a way to Settings. Status, Update and Settings are
+offers Update when a newer release contains the station binary, and a way to Settings. While the
+station's automatic update holds a newer release back until a terminal of that version or newer
+reports, the answer names that release. Status, Update and Settings are
 refused for viewers; a terminal-hosted bot cannot run either station action.
 
 Reports
@@ -211,7 +213,9 @@ always keep their hashtags.
 The Report tab keeps the first column fixed and lets you reorder or hide Profit, Trades,
 Average %, Volume and Quote (profit in each core's own quote currency). At least one of these
 columns stays visible; four or more may not fit a phone, and the editor says so.
-Volume shows a native amount only for a complete single-currency scope. Quote lists one sum per
+Volume shows a native amount for a single-currency scope; when some of its trades could not be
+rebuilt (a COIN-M liquidation, an unknown quote), it shows the rebuilt part and how many trades it
+leaves out, and only a scope that rebuilt nothing reads unvalued. Quote lists one sum per
 currency on a mixed row and leaves the total cell empty: totals across currencies are not added.
 The total goes at the Bottom by default, or at the Top. Separation is Band by default, a shaded
 row with bold text and values; Spacer + band adds an empty row beside it. There is no line option
@@ -296,7 +300,9 @@ tape as a cross in the colour of its side, the volume, the entry and exit orders
 core archived for them, the stop, both fills with their prices, the result, the position size and
 the core's day so far. Its caption is the trade card. The picture is drawn by the station from its
 own recorded tape, without a graphics library; a terminal-hosted bot draws one only while the
-terminal records tape. A picture decided but not yet drawn when the process stops is not sent.
+terminal records tape. A trade whose window still holds no print to draw when its 90-second
+wait runs out (for example, no core streamed the pair) gets no picture. A picture decided but not yet drawn when
+the process stops is not sent.
 
 Automatic reports are the rich report a menu button opens, sent by the bot on its own. They are
 switched per chat from the bot's Settings -> Notifications or the terminal's Settings -> Telegram ->

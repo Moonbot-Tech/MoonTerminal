@@ -583,10 +583,12 @@ fn resolve(part: &ChartLabelPart, inputs: &LabelInputs) -> Option<(String, Optio
             (glyph.to_string(), None)
         }),
         // The lock, and nothing but the lock: OPEN while the coin trades, CLOSED while it is
-        // banned. A glyph rather than a word for the same reason the chart's own pin and lock
-        // buttons are glyphs — the state IS the picture, and a label beside it would repeat it.
+        // banned — by a running temporary ban OR by the core's own switched-on blacklist, because
+        // either one keeps the core from trading it. Which of the two is the control's colour,
+        // not this text.
         ChartLabelField::ActTempBan => inputs.actions.live.then(|| {
-            let glyph = match inputs.actions.ban_until_ms.is_some() {
+            let banned = inputs.actions.ban_until_ms.is_some() || inputs.actions.permanent_ban;
+            let glyph = match banned {
                 true => LOCK_CLOSED,
                 false => LOCK_OPEN,
             };

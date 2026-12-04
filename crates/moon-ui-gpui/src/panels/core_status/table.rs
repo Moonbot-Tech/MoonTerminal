@@ -14,7 +14,7 @@ use super::presentation::{
     LoadLevel, api_expiry_level, api_expiry_text, api_expiry_tooltip, api_quota_level,
     api_quota_text, build_parts, card_attention_color, connection_presentation, cpu_level,
     free_mem_level, lat_level, level_color, memory_u16, percent, ping, ping_cell_level,
-    status_level, update_badge, version_behind_tooltip, version_color,
+    status_level, update_badge, update_tooltip, version_behind_tooltip, version_color,
 };
 use super::startup::{
     startup_cell, startup_cell_text, startup_facts, startup_level, startup_tooltip,
@@ -647,6 +647,7 @@ pub(super) fn core_status_table(
             update_menu::open_update_row_menu(
                 &backend,
                 scope,
+                Vec::new(),
                 window.mouse_position(),
                 window,
                 app,
@@ -1247,7 +1248,15 @@ fn name_cell(
                 .truncate()
                 .font_family(design::mono())
                 .child(r.name.clone()),
-        );
+        )
+        // Beside the name, before the reason: it says what kind of core this is, not what is
+        // wrong with it. `flex_none`, so the name truncates first.
+        .when(r.sys.is_compact(), |cell| {
+            cell.child(crate::controls::compact_badge::compact_badge(
+                SharedString::from(format!("cs-core-compact-{}", r.id)),
+                app,
+            ))
+        });
     if let Some((text, level)) = reason {
         let selector = format!("cs-core-reason-{}", r.id);
         // The name gives way first, since the reason is what the row is tinted for. Only a
@@ -1280,7 +1289,18 @@ const NAME_SHRINK: f32 = 1000.0;
 /// Ready is healthy even when a fault is still retained. A verdict supplies `fault.short` plus
 /// the elapsed time when that class has one. Without a verdict the coarse connection label is
 /// used, so a connecting core is not given a fabricated cause.
+///
+/// A restart this terminal asked for outranks both: from the press until the core is back the
+/// reason says it is restarting — while it is still connected and shutting down, and while it
+/// reconnects — so the outage it causes is explained beside the name. The status dot still shows
+/// the connection as it is.
 fn problem_reason(r: &CoreStatusRow, diag: Option<&Diagnosis>) -> Option<(String, LoadLevel)> {
+    if r.restarting {
+        return Some((
+            t!("core_status.restart.status").to_string(),
+            LoadLevel::Warning,
+        ));
+    }
     let level = status_level(&r.status);
     if matches!(level, LoadLevel::Normal) {
         return None;
@@ -1407,8 +1427,12 @@ fn version_hover_cell(
                     .flex_none()
                     .text_color(rgb(level_color(badge.level, p)))
                     .child(badge.glyph)
+                    // A badge exists only for a tracked phase, so the phrase is always there.
                     .tooltip(crate::panels::common::text_tooltip(
-                        t!(badge.locale_key).to_string(),
+                        r.update
+                            .as_ref()
+                            .map(|phase| update_tooltip(phase, None))
+                            .unwrap_or_default(),
                     )),
             )
         })

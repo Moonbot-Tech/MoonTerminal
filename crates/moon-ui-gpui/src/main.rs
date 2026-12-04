@@ -35,6 +35,7 @@ mod diagnostics;
 mod display_text;
 mod figstyle;
 mod firetest;
+mod gpu_cli;
 mod hotkeys;
 mod load_state;
 mod media;
@@ -342,6 +343,10 @@ struct Backend {
     /// Global "Center chart" request revision (Moonbot's Ctrl+Right): every `ChartTabs` drops the
     /// manual Y view of every chart it holds, recentres on the price and resumes live when it grows.
     center_chart_rev: u64,
+    /// Cores that changed market, as `(sequence, core)`, newest last; see `backend::market_switch`.
+    market_switch_log: Vec<(u64, CoreId)>,
+    /// Sequence of the newest `market_switch_log` entry; 0 before any.
+    market_switch_seq: u64,
     /// Window group whose Main stack should close its active chart for the built-in Esc binding.
     close_active_chart_group: Option<String>,
     /// Active-chart close-request revision, incremented on Esc.
@@ -403,11 +408,20 @@ struct Backend {
     /// Bumped whenever a favourite override is queued or settles, so the chart's star repaints on a
     /// press and again when the override ends — the same mechanism `panic_rev` is.
     fav_rev: u64,
-    /// Visible stops waiting for the manual order they belong to, keyed by `(core, market)`.
+    /// Visible stops waiting for the manual order they belong to, one queue per `(core, market)`
+    /// with one entry per click.
     ///
     /// A manual order placed with a strategy takes its stop from that strategy, so the terminal's
-    /// own stop has to be applied to the ORDER once the core publishes it.
-    pending_stops: HashMap<(CoreId, String), crate::backend::PendingStop>,
+    /// own stop has to be applied to the ORDER once the core publishes it; a bare order's stop is
+    /// pinned at its fill so it is its own rather than the core's shared general level.
+    pending_stops:
+        HashMap<(CoreId, String), std::collections::VecDeque<crate::backend::PendingStop>>,
+    /// Bare manual orders whose stop is pinned once they fill, keyed by `(core, uid)`, with the
+    /// visible stop percent they were placed under (see `Backend::tick_pending_stops`).
+    stops_at_fill: HashMap<(CoreId, u64), f32>,
+    /// Orders a queued stop has already been bound to, so a later click's intent never binds to
+    /// them again; forgotten once the order leaves the snapshot.
+    stop_bound_uids: std::collections::HashSet<(CoreId, u64)>,
     /// Take profit and stop shown while a manual strategy owns them, keyed by `(core, strategy)`.
     ///
     /// An overlay, deliberately: the group's and the core's own saved exits stay untouched while MS
@@ -694,6 +708,8 @@ struct Backend {
     last_chart_alerts_activity: u64,
     /// Trade edges waiting for their serialized playback turn.
     trade_playback: backend::trade_sound::TradePlayback,
+    /// Latest out-of-view trade sound started while an Auto group window was active.
+    trade_sound_toast: Option<backend::trade_sound::TradeSoundToast>,
     /// Last processed detect sequence per core, used for detect and alert sound traversal.
     /// It may be seeded or advanced after observing a detect without playing a sound.
     last_detect_seq: std::collections::HashMap<CoreId, u64>,
@@ -789,6 +805,11 @@ fn main() -> anyhow::Result<()> {
     #[cfg(uidoc)]
     if uidoc::run_offline_tools(std::env::args()) {
         return Ok(());
+    }
+    // `--help`, `--list-gpus` and a malformed GPU option answer here, before the updater, a
+    // setting, a database or a window: they must work on a machine where none of that would.
+    if let Some(code) = gpu_cli::handle_early() {
+        std::process::exit(code);
     }
     match update::dispatch_process_mode()? {
         update::ProcessDispatch::Run(receipt) => startup::run(receipt),

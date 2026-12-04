@@ -346,12 +346,13 @@ diag_counters!(
     // before the next frame is counted once on the CPU side and never on the GPU side, because
     // `set` overwrites a vector that was never mapped.
     CHART_CANDLE_UPLOAD_US => "candle_upload_us",
-    // Candle instances DROPPED because the series outgrew the layer's buffer, per second. The
-    // layer keeps the newest `CANDLE_CAPACITY`; the chart's left then simply has no candles while
-    // the grid and the trades still draw there.
+    // Candle instances DROPPED because the series outgrew the layer's window, per second. The
+    // layer keeps the newest `CANDLE_WINDOW_CAP` (its DX11 buffer grows toward that with the
+    // rows); the chart's left then simply has no candles while the grid and the trades still draw
+    // there.
     //
-    // Zero at every size seen so far. Anything else means the visible range now outruns the buffer
-    // — a fine timeframe zoomed out far is what reaches it. It is a RATE, and the whole buffer is
+    // Zero in practice since the DX11 buffer grows; anything else means the series outran even
+    // that ceiling. It is a RATE, and the whole buffer is
     // re-shipped on every revision, so it reads as "missing candles multiplied by uploads a
     // second": divide by `base_bake` for how many are actually absent from the left edge.
     CHART_CANDLE_DROPPED => "candle_dropped",

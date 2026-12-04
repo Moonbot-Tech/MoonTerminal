@@ -39,7 +39,7 @@ detects.cfg.vpos_below: "Phía dưới biểu đồ (nhấn — phía trên)"
 # What the feed states instead of a blank pane. Four different facts, four strings: only
 # `empty_no_cores` asks the user to go and connect something, and the shared hidden-by-preset
 # sentence (`workspace.scope.all_hidden`) outranks all three from `scope_empty_text`.
-detects.empty: "Chưa có tín hiệu — thẻ hiện ngay khi một core phát tín hiệu"
+detects.empty: "Hiện không có cảnh báo. Bật SoundAlert để xem thẻ chiến lược. KeepAlert xác định thời gian hiển thị."
 detects.empty_settings_hint: "Kiểu thẻ — dùng bánh răng góc trên trái"
 detects.empty_filtered: "Có tín hiệu, nhưng phạm vi hiện tại đang ẩn chúng"
 detects.empty_no_cores: "Nhóm này không có core khả dụng — chưa thể có tín hiệu"

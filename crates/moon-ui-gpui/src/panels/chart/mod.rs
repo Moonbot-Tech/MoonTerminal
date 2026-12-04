@@ -16,6 +16,7 @@
 mod arb_open;
 mod auto_figures;
 mod click_series;
+mod core_lines;
 mod figures;
 mod filter_headers;
 mod geom;
@@ -265,6 +266,8 @@ pub struct ChartPanel {
     report_trades: report_trades::ReportTradesState,
     /// The closed trades' archived lines for the "Moonbot lines" style — see [`trace_lines`].
     trace_lines: trace_lines::TraceLinesState,
+    /// Which panes' cores were asked for their kept order lines — see [`core_lines`].
+    core_lines: core_lines::CoreLinesState,
     /// Hover over a drawn closed-trade arrow, and the card it opens; see [`trade_history_hover`].
     trade_hover: trade_history_hover::TradeHoverState,
     /// The percent ruler while the left button holds it; see [`ruler`].
@@ -293,6 +296,12 @@ pub struct ChartPanel {
     /// `Backend::fav_rev` this panel last repainted for. The favourite star is an overlay element
     /// on the same terms as the panic control above; see `last_panic_rev`.
     last_fav_rev: u64,
+    /// `ChartPanel::ban_lists_rev` this panel last repainted for: the ban lock is an overlay
+    /// element too, and a list that moved on a quiet market has nothing else to repaint it.
+    last_ban_rev: u64,
+    /// Whether this chart's captions place the ban lock (or its remaining-time readout), as of the
+    /// last render: the gate that keeps a chart without one from repainting on every settings edit.
+    lock_shown: bool,
     /// Whether right-button down opened an order context menu, suppressing the matching button-up
     /// so the Main-stack parent cannot interpret it as a fullscreen toggle.
     suppress_rmb_up: bool,

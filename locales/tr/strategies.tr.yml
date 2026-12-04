@@ -20,6 +20,7 @@ strat.settings.active_only: "Yalnız açık stratejileri göster"
 strat.settings.text_step: "Daha büyük ağaç yazısı"
 strat.settings.params_full: "Tüm parametre bölümlerini birden göster"
 strat.settings.human_labels: "Bölüm ve alanları kendi dilimde yaz"
+strat.settings.compact_badge: "RAM tasarruflu çekirdeklerde Compact rozeti"
 strat.params_mode_sections: "bölüm bölüm"
 strat.params_mode_full: "tümü birden"
 strat.params_mode_sections_tip: "Bir seferde bir bölüm göster"
@@ -98,7 +99,7 @@ strat.count_strategies: "%{n} strateji"
 strat.folder_named: "klasör “%{name}”"
 
 # --- Strategy tree: what an action says when it acts, or refuses to ---
-strat.note_delete_blocked: "Silinmedi: %{total} taneden %{enabled} açık — önce durdurun"
+strat.note_delete_blocked: "%{total} stratejiden %{enabled} tanesini durdurup işaretini kaldırın ve çekirdeğin onayını bekleyin."
 strat.note_core_delete: "Çekirdek ağaçtan silinemez — seçimden çıkarın"
 strat.note_goto_missing: "Strateji #%{id} çekirdekte silinmiş ve yerelde tutulmuyor — gösterilecek bir şey yok"
 strat.note_empty_folders_deleted: "Silinen boş klasör: %{n}"
@@ -117,7 +118,7 @@ strat.note_cut: "%{n} kesildi — taşımak için yapıştırın; Esc iptal eder
 strat.note_cut_cancelled: "Kesme iptal"
 strat.note_moved: "%{n} taşındı"
 strat.note_cut_waiting: "Kopyalandı; çekirdek onaylayınca kaynak silinir"
-strat.note_cut_done: "%{moved} taşındı; %{kept} açık kaldı, %{changed} kopyadan sonra düzenlendi"
+strat.note_cut_done: "%{moved} taşındı. %{kept} durdurma veya işaret kaldırma onayı bekliyor, %{changed} kopyalama sonrasında değişti."
 strat.note_cut_retire_failed: "%{moved} taşındı, ama %{failed} kaynaktan silinemedi — ikisinde de duruyorlar"
 strat.note_cut_source_gone: "Kaynak çekirdek kayboldu — stratejiler iki çekirdekte de duruyor"
 strat.note_cut_scope_moved: "Yapıştırma onaylandı, ama çalışma alanı kapsamı değişti — kaynak duruyor"
@@ -144,7 +145,7 @@ strat.note_forget_failed: "Unutma olmadı"
 # --- Strategy tree: why an action is unavailable (menu right labels) ---
 strat.reason_nothing_to_paste: "pano boş"
 strat.reason_empty: "boş"
-strat.reason_enabled: "%{n} açık"
+strat.reason_enabled: "%{n} durdurma veya işaret kaldırma onayı bekliyor"
 
 # --- Strategy tree: core row and Deleted folder menus ---
 strat.menu_paste_all_cores: "Görünür her çekirdeğe yapıştır (%{n})"
@@ -201,14 +202,14 @@ strat.version_added: "yeni alan"
 strat.versions_live: "Live parametreler"
 strat.version_view_nodiff: "%{date} sürümü: öncekinden fark yok (başlangıç noktası) — tüm alanlar gösterilir, salt okunur. Sürüm güncel olana geri yüklenebilir."
 strat.deleted_folder: "Silinenler"
-strat.tree_counts_tip: "Bu daldaki toplam içinde işaretli strateji (tür ve yön süzgeçleri uygulanmış)"
+strat.tree_counts_tip: "Çekirdek hangi stratejilerin çalıştığını henüz bildirmedi."
 # Shown when the core has CONFIRMED its global strategy engine is running, so everything ticked
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
-strat.tree_counts_tip_running: "Bu daldaki toplam içinde işaretli strateji (tür ve yön süzgeçleri uygulanmış). Çekirdeğin strateji motoru çalışıyor, bu yüzden işaretliler işliyor."
+strat.tree_counts_tip_running: "Tür ve yön filtrelerine göre bu çekirdekte çalışan stratejiler."
 # Shown instead of the tooltip above while the core reported its global strategy engine
 # STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
-strat.tree_counts_tip_stopped: "Çekirdeğin strateji motoru DURDU — hiçbir strateji çalışmıyor. İşaretli ve başlatmayı bekleyen: %{n}. Çekirdek satırındaki düğmeyle başlatılır."
+strat.tree_counts_tip_stopped: "Bu çekirdekteki tüm stratejiler durduruldu."
 strat.tree_engine_stopped_tag: "durdu"
 strat.tree_open_orders_tip: "Çekirdeğin açık emirleri"
 strat.tree_deleted_count_tip: "Bu klasörde görünen, sunucuda silinmiş ama yerelde duran strateji sayısı"
@@ -953,8 +954,8 @@ strat.tree_section_stopped_tip: "Strateji motorunun durduğunu bildiren çekirde
 strat.tree_core_empty_tip: "Bu çekirdekte strateji yok"
 strat.start_checked_n: "Başlat (%{n})"
 strat.stop_checked_n: "Durdur (%{n})"
-strat.start_checked_tip_n: "%{k} çekirdekte %{n} stratejiyi başlat (bu çekirdeklerde filtreyle gizlenen stratejiler dahil)"
-strat.stop_checked_tip_n: "%{k} çekirdekte %{n} stratejiyi durdur (bu çekirdeklerde filtreyle gizlenen stratejiler dahil)"
+strat.start_checked_tip_n: "Bekleyen değişikliklerle birlikte %{n} stratejinin seçimini uygula."
+strat.stop_checked_tip_n: "Seçili %{k} çekirdekteki tüm stratejileri durdur."
 strat.start_stop_none_tip: "Ağaçta strateji işaretleyin"
 strat.overview_title: "Grup özeti"
 strat.overview_cores_label: "Çekirdekler"

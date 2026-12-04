@@ -125,6 +125,7 @@ impl ChartEngine {
                 allowed: state.allowed,
                 panic_armed: state.panic_armed,
                 ban_until_ms: state.ban_until_ms,
+                permanent_ban: state.permanent_ban,
                 favorite: state.favorite,
                 auto_figures: state.auto_figures,
             },
@@ -210,7 +211,9 @@ impl ChartEngine {
                 let (on, ready) = match placement.mark.action {
                     moon_core::config::ChartAction::CancelBuy => (false, true),
                     moon_core::config::ChartAction::PanicSell => (state.panic_armed, true),
-                    moon_core::config::ChartAction::TempBan => (state.ban_until_ms.is_some(), true),
+                    moon_core::config::ChartAction::TempBan => {
+                        (state.ban_until_ms.is_some() || state.permanent_ban, true)
+                    }
                     moon_core::config::ChartAction::Favorite => {
                         (state.favorite.unwrap_or(false), state.favorite.is_some())
                     }
@@ -230,6 +233,8 @@ impl ChartEngine {
                     // unpressed.
                     // Both answers from ONE match on the action; see `on`/`ready` above.
                     active: on,
+                    permanent_ban: placement.mark.action == moon_core::config::ChartAction::TempBan
+                        && state.permanent_ban,
                     enabled: rail_ok && ready,
                     label: label.text.clone(),
                     size: placement.size,

@@ -413,17 +413,21 @@ fn report_volume_falls_back_to_one_native_quote_only() {
     }
 }
 
-/// Partial reconstructions, unknown trades and empty scopes must not print a native subtotal.
+/// A partly rebuilt scope prints its rebuilt subtotal marked with the trades it leaves out (unknown
+/// quotes included); a scope that rebuilt nothing stays unvalued. One liquidation among a row's
+/// trades used to blank the whole cell.
 #[test]
-fn report_native_volume_requires_complete_scope() {
+fn report_native_volume_marks_a_partial_scope_and_withholds_an_empty_one() {
     let _locale = crate::test_locale::force("en");
     let page = layout_page(ReportLayout {
         columns: vec![ReportColumn::Volume],
         ..Default::default()
     });
+    // The wording is pinned as a literal, so a lost key or a dropped placeholder fails here.
     for (eligible, reconstructed, unknown, expected) in [
-        (2, 1, 0, crate::t!("telegram.report_unvalued").to_string()),
-        (1, 1, 1, crate::t!("telegram.report_unvalued").to_string()),
+        (2, 1, 0, "0.01 BTC (left out: 1)".to_string()),
+        (3, 1, 2, "0.01 BTC (left out: 4)".to_string()),
+        (2, 0, 0, crate::t!("telegram.report_unvalued").to_string()),
         (0, 0, 0, crate::t!("telegram.report_unvalued").to_string()),
         (1, 1, 0, "0.01 BTC".to_string()),
     ] {
@@ -530,7 +534,8 @@ fn report_four_columns_page_within_rich_message_caps_and_auto_uses_layout() {
             .filter(|row| !matches!(row, super::Row::Group(..)))
             .count();
         request.page += 1;
-        if request.page == page.pages {
+        // `>=`: a page count that shrinks between two pages fails on `seen` instead of hanging.
+        if request.page >= page.pages {
             break;
         }
     }
@@ -873,6 +878,7 @@ fn detail_money_uses_readable_currency_precision() {
 /// a core list that fits the message is one page, not six-row pages.
 #[test]
 fn inactive_cores_do_not_consume_page_slots() {
+    let _locale = crate::test_locale::force("en");
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER,core_name TEXT,newrecid INTEGER,closedate INTEGER,profitbtc REAL,spentbtc REAL,basecurrency INTEGER);").unwrap();
     for id in 1..=18 {
@@ -991,6 +997,7 @@ fn daily_pages_include_partial_day_after_zone_change() {
 /// A month of daily rows and a handful of exchanges fit one message.
 #[test]
 fn breakdown_views_render_every_row_until_the_rich_message_limit() {
+    let _locale = crate::test_locale::force("en");
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER, core_name TEXT, newrecid INTEGER, closedate INTEGER, profitbtc REAL, spentbtc REAL, basecurrency INTEGER);").unwrap();
     let mut daily = ReportRequest::dates("2026-01-01", "2026-01-31").unwrap();
@@ -1098,6 +1105,7 @@ fn breakdown_views_render_every_row_until_the_rich_message_limit() {
 /// largest page that fits, not six rows.
 #[test]
 fn oversized_daily_report_still_pages() {
+    let _locale = crate::test_locale::force("en");
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER, core_name TEXT, newrecid INTEGER, closedate INTEGER, profitbtc REAL, spentbtc REAL, basecurrency INTEGER);").unwrap();
     let mut request = ReportRequest::dates("2026-01-01", "2026-06-30").unwrap();
@@ -1156,8 +1164,13 @@ fn oversized_daily_report_still_pages() {
 /// page it makes fits the rich-message caps.
 ///
 /// Mutation: restore the fixed six-row page for cores. The roster then needs 50 pages.
+///
+/// The page count follows the rendered text's length (Spanish makes 5 pages of this roster,
+/// English 4), so the test holds the locale: a neighbour switching it between two pages once made
+/// the count shrink under the loop, which then never reached its exit and hung the suite.
 #[test]
 fn an_oversized_core_list_pages_with_large_fitting_pages() {
+    let _locale = crate::test_locale::force("en");
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER,core_name TEXT,newrecid INTEGER,closedate INTEGER,profitbtc REAL,spentbtc REAL,basecurrency INTEGER);").unwrap();
     for id in 1..=300 {
@@ -1194,7 +1207,8 @@ fn an_oversized_core_list_pages_with_large_fitting_pages() {
         assert!(super::rich_message_fits(&super::report_html(&page)));
         seen += page.rows.len();
         page_index += 1;
-        if page_index == page.pages {
+        // `>=`: a page count that shrinks between two pages fails on `seen` instead of hanging.
+        if page_index >= page.pages {
             break;
         }
     }
@@ -1250,6 +1264,7 @@ fn native_average_keeps_small_btc_amount_visible() {
 /// stale page index to the pages that exist.
 #[test]
 fn report_reader_preserves_filters_and_full_total_across_pages() {
+    let _locale = crate::test_locale::force("en");
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch(
         "CREATE TABLE orders_rep (
@@ -1835,6 +1850,61 @@ fn mini_app_trades_keep_safe_entry_inputs_separate_from_exit_quantity() {
             .unwrap()
             .entry_volume_rate,
         None
+    );
+}
+
+/// Mini App chart marks sit on the fill: `buydatems` / `closedatems` lifted through the report
+/// axis, the whole second only when a column is NULL or zero, and a same-second mixed pair is
+/// never inverted. Read on seconds alone, every mark lands up to 999 ms before its print.
+#[test]
+fn mini_app_trades_carry_millisecond_fills() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER, core_name TEXT, id INTEGER, newrecid INTEGER, coin TEXT, buydate INTEGER, closedate INTEGER, buydatems INTEGER, closedatems INTEGER, profitbtc REAL, spentbtc REAL, basecurrency INTEGER, emulator INTEGER);
+        CREATE TABLE core_time_offset (core_uid INTEGER, from_utc INTEGER, offset_secs INTEGER, observed_at INTEGER, source TEXT);
+        INSERT INTO core_time_offset VALUES (1,0,3600,0,'fixture');
+        INSERT INTO orders_rep VALUES
+        (1,'CORE_A',1,1,'XALPHA',10000,10060,10000420,10060870,1,100,1,0),
+        (1,'CORE_A',2,2,'XALPHA',20000,20030,0,NULL,1,100,1,0),
+        (1,'CORE_A',3,3,'XALPHA',30000,30000,30000500,0,1,100,1,0),
+        (1,'CORE_A',4,4,'XALPHA',0,40010,40000250,40010125,1,100,1,0);").unwrap();
+    let trades = super::read_mini_trades_on(
+        &conn,
+        chrono_tz::UTC,
+        super::TelegramReportAccess::Owner,
+        Default::default(),
+        10,
+        None,
+    )
+    .unwrap();
+    let mut fills: Vec<(i64, Option<i64>, i64)> = trades
+        .iter()
+        .map(|trade| (trade.rec_id, trade.buy_utc_ms, trade.close_utc_ms))
+        .collect();
+    fills.sort();
+    assert_eq!(
+        fills,
+        vec![
+            (1, Some(6_400_420), 6_460_870),
+            (2, Some(16_400_000), 16_430_000),
+            (3, Some(26_400_500), 26_400_500),
+            (4, Some(36_400_250), 36_410_125),
+        ]
+    );
+    let chart = super::read_mini_chart_trade_on(
+        &conn,
+        chrono_tz::UTC,
+        Default::default(),
+        1,
+        Ok(super::TradeKey {
+            rec_id: 1,
+            new_rec_id: 1,
+        }),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (chart.buy_utc_ms, chart.close_utc_ms),
+        (Some(6_400_420), 6_460_870)
     );
 }
 

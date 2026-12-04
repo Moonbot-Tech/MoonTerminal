@@ -24,6 +24,8 @@ fn strategy(id: u64, folder_path: &str) -> StrategyRow {
         kind: "Demo".to_string(),
         kind_ordinal: 1,
         folder_path: folder_path.to_string(),
+        last_edit_ms: 0,
+        active: Some(false),
         checked: false,
         is_short: false,
         fields: Vec::new(),

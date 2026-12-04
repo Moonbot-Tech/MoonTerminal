@@ -37,6 +37,16 @@ use placement::{anchor_on_core, plan_insert_positions};
 #[cfg(test)]
 mod tests;
 
+/// Guard every single-strategy deletion against the latest core state before queueing it.
+fn delete_stopped_strategy(client: &MoonClient, id: u64) -> anyhow::Result<()> {
+    let snap = client
+        .snapshot()
+        .ok_or_else(|| anyhow::anyhow!("no live strategy snapshot"))?;
+    crate::automation::require_deletable(snap.strats(), id)?;
+    client.strategies().delete(id, "")?;
+    Ok(())
+}
+
 /// Maximum commands processed before a coalesced market role is applied and control is yielded.
 const MAX_COMMANDS_PER_DRAIN: usize = 256;
 
@@ -71,11 +81,13 @@ pub(super) fn lock_and_adopt_latest_market_role<'a>(
             assignment.provider,
             &assignment.markets,
             &assignment.orderbook_markets,
+            assignment.retain.as_deref(),
         ) {
             *force_market_sample |= market_role.update(
                 assignment.provider,
                 assignment.markets.clone(),
                 assignment.orderbook_markets.clone(),
+                assignment.retain.clone(),
             );
         }
     }
@@ -477,8 +489,7 @@ pub(super) fn drain_commands(
             }
             Ok(CoreCmd::SetMarket { .. }) => {}
             Ok(CoreCmd::StrategiesAction { checks, start_stop }) => {
-                // 1. Synchronize checkboxes: update local `checked` on changed entries and send
-                //    the delta (CheckedSync) to the server.
+                // Start/Stop carries the pending checkbox edits in the same command.
                 for (id, checked) in &checks {
                     if let Err(error) = client.strategies().set_checked(*id, *checked) {
                         log::warn!(
@@ -487,7 +498,7 @@ pub(super) fn drain_commands(
                         );
                     }
                 }
-                if !checks.is_empty() {
+                if start_stop.is_none() && !checks.is_empty() {
                     if let Err(error) = client.strategies().send_checked_delta() {
                         log::warn!(
                             "core {} send checked delta failed: {error}",
@@ -495,7 +506,7 @@ pub(super) fn drain_commands(
                         );
                     }
                 }
-                // 2. Start or stop checked strategies (a separate engine command).
+                // With no engine action the checkbox sync above is sufficient.
                 match start_stop {
                     Some(true) => {
                         if let Err(error) = client.strategies().start() {
@@ -632,26 +643,22 @@ pub(super) fn drain_commands(
                     }
                 }
             }
-            Ok(CoreCmd::DeleteStrategy { id }) => {
-                // `TStratDelete(strategy_id=id, folder_path="")` deletes one strategy.
-                // The UI enforces the "unchecked only" rule before sending the command.
-                if let Err(error) = client.strategies().delete(id, "") {
-                    log::warn!(
-                        "core {} delete strategy {id} failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
-                }
-                log::info!(
+            Ok(CoreCmd::DeleteStrategy { id }) => match delete_stopped_strategy(client, id) {
+                Ok(()) => log::info!(
                     "core {} delete strategy {id}",
                     crate::feed::core_label(server.id)
-                );
-            }
+                ),
+                Err(error) => log::warn!(
+                    "core {} delete strategy {id} failed: {error}",
+                    crate::feed::core_label(server.id)
+                ),
+            },
             Ok(CoreCmd::DeleteStrategyIfUnchanged {
                 id,
                 expected_placements,
             }) => {
                 if strategy_placements.allows(client, expected_placements) {
-                    if let Err(error) = client.strategies().delete(id, "") {
+                    if let Err(error) = delete_stopped_strategy(client, id) {
                         log::warn!(
                             "core {} delete unchanged strategy {id} failed: {error}",
                             crate::feed::core_label(server.id)
@@ -1154,6 +1161,16 @@ pub(super) fn drain_commands(
                 // when `TraceReady`/`TraceFailed` arrives.
                 trace_asks.push(report_uid);
             }
+            Ok(CoreCmd::RequestOrderLines { market }) => {
+                // The answer comes back as `Event::OrderLines` with this ticket's market; nothing
+                // here waits for it.
+                if let Err(error) = client.orders().request_lines(Some(&market)) {
+                    log::warn!(
+                        "core {} request_lines({market}) failed: {error}",
+                        crate::feed::core_label(server.id)
+                    );
+                }
+            }
             Ok(CoreCmd::PanicSellMarket { market, on }) => {
                 trade::panic_sell_market(client, server.id, market, on);
                 *orders_mutated = true;
@@ -1278,7 +1295,115 @@ pub(super) fn drain_commands(
                     );
                 }
             }
-            Ok(CoreCmd::UpdateVersion { target }) => {
+            Ok(CoreCmd::RestartProcess) => {
+                // MoonBot 7.73 N10+: the UID is what the core's answer carries. Sent on the feed
+                // channel before the answer can exist, so the store has the wait open by then.
+                let sent = client
+                    .settings()
+                    .request_core_restart()
+                    .map_err(|error| error.to_string());
+                match &sent {
+                    Ok(uid) => log::info!(
+                        "core {} process restart sent, request {uid:016x}",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => log::warn!(
+                        "core {} process restart failed: {error}",
+                        crate::feed::core_label(server.id)
+                    ),
+                }
+                let _ = tx.send(FeedMsg::CoreRestartSent(sent));
+            }
+            Ok(CoreCmd::SetExtremeMemoryMode(on)) => {
+                // MoonBot 7.73 N7+. The answer arrives as an `Event::EngineAction` the store
+                // toasts; a success means the mode was saved and the restart accepted, and the
+                // Ping reports the new mode only after the restart.
+                match client.settings().set_extreme_memory_mode(on) {
+                    Ok(_ticket) => log::info!(
+                        "core {} set extreme memory mode -> {on}",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => {
+                        log::warn!(
+                            "core {} set extreme memory mode -> {on} failed: {error}",
+                            crate::feed::core_label(server.id)
+                        );
+                        // The confirmation has closed already: without this the press would
+                        // look accepted while nothing left.
+                        let _ = tx.send(FeedMsg::EngineActions(vec![
+                            crate::feed::EngineActionResult::not_sent(
+                                crate::feed::EngineActionKind::ExtremeMemoryMode { on },
+                                error.to_string(),
+                            ),
+                        ]));
+                    }
+                }
+            }
+            Ok(CoreCmd::SetSpotCurrency(name)) => {
+                // MoonBot 7.73 N11. Resolved here, against the answer this client holds now: the
+                // list the header showed may predate a handshake that has since replaced it.
+                let offered = client.snapshot().and_then(|snap| {
+                    crate::venue::market::offered_spot_currency(snap.server_info(), &name)
+                });
+                let sent = match offered {
+                    Some(currency) => client
+                        .settings()
+                        .set_spot_currency(currency)
+                        .map(|_ticket| ())
+                        .map_err(|error| error.to_string()),
+                    None => Err(format!("the core does not offer {name}")),
+                };
+                match sent {
+                    Ok(()) => log::info!(
+                        "core {} set spot currency -> {name}",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => {
+                        log::warn!(
+                            "core {} set spot currency -> {name} failed: {error}",
+                            crate::feed::core_label(server.id)
+                        );
+                        // The confirmation has closed already: without this the pick would look
+                        // accepted while nothing left.
+                        let _ = tx.send(FeedMsg::EngineActions(vec![
+                            crate::feed::EngineActionResult::not_sent(
+                                crate::feed::EngineActionKind::SpotCurrency { currency: name },
+                                error,
+                            ),
+                        ]));
+                    }
+                }
+            }
+            Ok(CoreCmd::UpdateVersion {
+                target,
+                addressed: true,
+            }) => {
+                // MoonBot 7.73 N6+: only this core, and the returned UID is what the answer and
+                // the reported stages carry. On the feed channel before either can exist.
+                let (name, is_release) = match target {
+                    UpdateTarget::Release => (String::new(), true),
+                    UpdateTarget::Named(n) => (n, false),
+                };
+                let sent = client
+                    .settings()
+                    .request_core_update(name, is_release)
+                    .map_err(|error| error.to_string());
+                match &sent {
+                    Ok(uid) => log::info!(
+                        "core {} addressed update sent, request {uid:016x}",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => log::warn!(
+                        "core {} addressed update failed: {error}",
+                        crate::feed::core_label(server.id)
+                    ),
+                }
+                let _ = tx.send(FeedMsg::CoreUpdateSent(sent));
+            }
+            Ok(CoreCmd::UpdateVersion {
+                target,
+                addressed: false,
+            }) => {
                 // Fire-and-forget: no ack, and MoonProto expects the link to drop. Completion is
                 // observed only as a version change through the store; see `CoreCmd::UpdateVersion`.
                 let result = match target {
@@ -1353,6 +1478,11 @@ pub(super) fn drain_commands(
                     let _ = tx.send(msg);
                 }
             }
+            Ok(CoreCmd::LinuxUpdate { action, revision }) => {
+                // On the feed channel before the answer can exist, as an observer request is.
+                let msg = super::linux_update::handle(client, server.id, action, revision);
+                let _ = tx.send(msg);
+            }
             Ok(CoreCmd::SetAutoDetect(on)) => {
                 // Passive mode off/on; the new value reaches the store via RuntimeStateUpdated,
                 // the same command that carries `is_started`.
@@ -1383,6 +1513,25 @@ pub(super) fn drain_commands(
                 } else {
                     log::info!(
                         "core {} reset_profit({kind:?}) sent",
+                        crate::feed::core_label(server.id)
+                    );
+                }
+            }
+            Ok(CoreCmd::ResetMarketSession { market }) => {
+                // An empty name is "all markets" on the wire; one coin's reset must never widen.
+                if market.trim().is_empty() {
+                    log::warn!(
+                        "core {} reset_sessions dropped: no market named",
+                        crate::feed::core_label(server.id)
+                    );
+                } else if let Err(error) = client.settings().reset_sessions(Some(&market), false) {
+                    log::warn!(
+                        "core {} reset_sessions({market}) failed: {error}",
+                        crate::feed::core_label(server.id)
+                    );
+                } else {
+                    log::info!(
+                        "core {} reset_sessions({market}) sent",
                         crate::feed::core_label(server.id)
                     );
                 }

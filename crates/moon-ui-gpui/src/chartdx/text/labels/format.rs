@@ -242,17 +242,20 @@ pub(in crate::chartdx) fn hours_and_minutes(hours: i64, minutes: i64) -> String 
     )
 }
 
-/// The star a favourite button draws, in its two states.
+/// The favourite star's caption text, in its two states.
 ///
-/// Glyphs rather than icon assets, for the reason the lock beside it is one: a control drawn from a
-/// font the whole application already loads.
+/// The chart's own control draws MoonUI's `star` / `star-fill` icons instead, so the star matches
+/// the lock and the eye beside it in weight and takes the button's colour. This text is what the
+/// caption pass measures and compares, and what the label popup's preview prints.
 pub(super) const STAR_ON: &str = "\u{2605}";
 pub(super) const STAR_OFF: &str = "\u{2606}";
 
-/// The lock a temporary-ban button draws, in its two states.
+/// The ban lock's caption text, in its two states.
 ///
-/// Glyphs rather than icon assets, matching the chart's own pin, lock and broom buttons beside
-/// them: one control drawn from a font the whole application already loads.
+/// The chart's own control draws MoonUI's `lock` / `lock-open` icons instead: this emoji is drawn
+/// from a colour glyph table and ignores the button's colour, so it could not tell a temporary ban
+/// from the core's own blacklist. The text remains what the caption pass measures and compares, and
+/// what the label popup's preview prints.
 pub(super) const LOCK_OPEN: &str = "\u{1F513}";
 pub(super) const LOCK_CLOSED: &str = "\u{1F512}";
 

@@ -337,6 +337,7 @@ fn a_replacement_feed_clears_endpoint_scoped_health() {
         logical_cpu_count: Some(16),
         round_trip_ms: Some(180),
         order_api_latency_ms: Some(60),
+        extreme_memory_mode: None,
         updated_ms: 123,
     };
     let mut core = CoreData::new();
@@ -350,6 +351,46 @@ fn a_replacement_feed_clears_endpoint_scoped_health() {
     assert_eq!(core.endpoint, None);
     assert_eq!(core.sys, CoreSysStatus::default());
     assert_eq!(core.sys_rev, previous_rev + 1);
+}
+
+/// A replacement feed may reach a different MoonBot (an edited address, a respawn), so the
+/// Compact mark of the previous connection must not survive it: every core list would otherwise
+/// badge a core on the old one's word. The next report decides again.
+#[test]
+fn a_replacement_feed_drops_the_compact_mark_until_the_core_reports_again() {
+    let report = |mode| CoreSysStatus {
+        extreme_memory_mode: mode,
+        ..CoreSysStatus::default()
+    };
+    let mut core = CoreData::new();
+    assert!(!core.is_compact(), "never reported");
+    core.apply(FeedMsg::SysStatus(report(Some(true))));
+    assert!(core.is_compact());
+
+    core.begin_connection_attempt();
+    assert!(!core.is_compact());
+    core.apply(FeedMsg::SysStatus(report(Some(true))));
+    assert!(core.is_compact());
+}
+
+/// moonproto reports health with the mode unset after a hard reconnect, before the next Ping. On
+/// the same connection that is "not reported yet", not "no longer Compact": the mark stays until
+/// the core reports a mode again, and a reported change still lands.
+#[test]
+fn an_unset_mode_on_the_same_connection_keeps_the_compact_mark() {
+    let report = |mode| CoreSysStatus {
+        extreme_memory_mode: mode,
+        ..CoreSysStatus::default()
+    };
+    let mut core = CoreData::new();
+    core.apply(FeedMsg::SysStatus(report(Some(true))));
+    core.apply(FeedMsg::SysStatus(report(None)));
+    assert!(
+        core.is_compact(),
+        "a reconnect's unset mode is not a change"
+    );
+    core.apply(FeedMsg::SysStatus(report(Some(false))));
+    assert!(!core.is_compact(), "a reported mode still replaces it");
 }
 
 /// The API-key poll re-reports the same answer every few hours, and MoonProto rebuilds the absolute
@@ -415,6 +456,26 @@ fn feed_log(cd: &mut CoreData, msgs: &[&str]) {
             })
             .collect(),
     ));
+}
+
+/// With a UTC+3 core, the live ring and raw archive deliberately use different clocks.
+#[test]
+fn server_log_displays_utc_and_retains_original_core_time() {
+    let mut core = CoreData::new();
+    let line = CoreLogLine {
+        time_ms: 12_600_000,
+        recv_ms: 1_800_250,
+        msg: "entry".into(),
+    };
+    core.apply(FeedMsg::ServerLog(vec![line.clone()]));
+    assert_eq!(core.log.back().unwrap().ts, "1970-01-01 00:30:00.250");
+    core.apply(FeedMsg::TimeOffset(crate::feed::CoreTimeOffsetStatus {
+        offset_secs: Some(10_800),
+        ..Default::default()
+    }));
+    core.apply(FeedMsg::ServerLog(vec![line]));
+    assert_eq!(core.log.back().unwrap().ts, "1970-01-01 00:30:00.000");
+    assert_eq!(core.server_log_raw.back().unwrap().time_ms, 12_600_000);
 }
 
 /// `log_seq` counts LINES, unlike `log_rev`, which counts batches.
@@ -827,10 +888,10 @@ fn a_repeated_run_state_report_is_silent_but_a_lost_connection_is_not() {
         is_started: true,
         auto_detect_active: true,
     }));
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     let (runtime_rev, trading_rev) = (core.runtime_state_rev, core.strategies_running_rev);
 
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     assert_eq!(
         core.strategies_running_rev, trading_rev,
         "same value, same connection"
@@ -844,7 +905,7 @@ fn a_repeated_run_state_report_is_silent_but_a_lost_connection_is_not() {
 
     // The same value again, but now it re-confirms a connection that had reported nothing.
     core.apply(FeedMsg::Status(ConnStatus::Ready));
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     assert_ne!(
         core.strategies_running_rev, trading_rev,
         "re-confirmation is a change a control renders"
@@ -862,7 +923,7 @@ fn each_run_state_half_moves_only_its_own_revision() {
     core.apply(FeedMsg::Status(ConnStatus::Ready));
     let (runtime_rev, trading_rev) = (core.runtime_state_rev, core.strategies_running_rev);
 
-    core.apply(FeedMsg::StrategiesRunning(false));
+    core.apply(FeedMsg::StrategiesRunning(false, None));
     assert_ne!(core.strategies_running_rev, trading_rev);
     assert_eq!(core.runtime_state_rev, runtime_rev);
 
@@ -890,7 +951,7 @@ fn a_reconnect_keeps_the_run_state_but_marks_it_unconfirmed() {
         is_started: true,
         auto_detect_active: true,
     }));
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     assert!(core.runtime_state_confirmed && core.strategies_running_confirmed);
     let (runtime_rev, trading_rev) = (core.runtime_state_rev, core.strategies_running_rev);
 
@@ -919,7 +980,7 @@ fn a_reconnect_keeps_the_run_state_but_marks_it_unconfirmed() {
     );
 
     // A fresh push re-confirms its own half only.
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     assert!(core.strategies_running_confirmed);
     assert!(!core.runtime_state_confirmed);
 }
@@ -938,7 +999,7 @@ fn a_server_restart_forgets_the_previous_instances_run_state() {
         is_started: true,
         auto_detect_active: true,
     }));
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     let (runtime_rev, trading_rev) = (core.runtime_state_rev, core.strategies_running_rev);
 
     core.apply(FeedMsg::RunStateForgotten);
@@ -1527,6 +1588,67 @@ fn the_ban_list_and_one_lookup_read_the_same_deadline() {
     );
 }
 
+/// `CoreData::core_blacklist_blocks` answers whether the core TRADES the coin, which is what the
+/// chart's lock closes on — not merely whether the coin is written on the list.
+///
+/// Breakage this pins: dropping the `use_blacklist` half (a switched-off list would then paint every
+/// listed coin as banned), or matching an empty coin against an empty list, which
+/// `coin_list::contains` alone reports as a hit.
+#[test]
+fn core_blacklist_blocks_only_on_a_switched_on_list() {
+    let settings = |on: bool, text: &str| crate::feed::ClientSettings {
+        take_profit_pct: 0.0,
+        take_profit_main_pct: 0.0,
+        take_profit_extended: false,
+        take_profit_mode: crate::config::TakeProfitMode::Normal,
+        fixed_sell_mode: false,
+        stop_loss_pct: 0.0,
+        trailing_drop_pct: 0.0,
+        use_global_take_profit: false,
+        global_take_profit_pct: 0.0,
+        panic_if_price_drop: false,
+        emu_mode: false,
+        buy_iceberg: false,
+        sell_iceberg: false,
+        sign_orders: false,
+        use_stop_market: false,
+        vol_drop_level: 0,
+        use_blacklist: on,
+        blacklist_text: text.to_string(),
+        fixed_sell_pcts: [0.0; 6],
+        fixed_sell_slot: 1,
+        use_manual_strategy: false,
+        manual_strategy_id: 0,
+    };
+    let mut core = CoreData::new();
+    assert!(
+        !core.core_blacklist_blocks("PARTI"),
+        "no settings yet: nothing is known to be blocked"
+    );
+
+    core.client_settings = Some(settings(true, "BTC, parti ,ETH"));
+    assert!(
+        core.core_blacklist_blocks("PARTI"),
+        "listed on a switched-on list, matched the way the core matches it"
+    );
+    assert!(
+        !core.core_blacklist_blocks("ACE"),
+        "an unlisted coin trades"
+    );
+
+    core.client_settings = Some(settings(false, "BTC,PARTI"));
+    assert!(
+        !core.core_blacklist_blocks("PARTI"),
+        "a switched-off list blocks nothing"
+    );
+
+    core.client_settings = Some(settings(true, ""));
+    assert!(
+        !core.core_blacklist_blocks(""),
+        "an unnamed coin is never blocked by an empty list"
+    );
+}
+
 /// `store.rs:FeedMsg::ChartText` must drop the previous selection and ignore an identical repeat.
 #[test]
 fn chart_text_tracks_selection_and_ignores_an_identical_repeat() {
@@ -1879,6 +2001,7 @@ fn coalesced_turns_preserve_every_line_reprice_for_both_publications() {
     for table in [false, true] {
         let mut core = CoreData::new();
         let payload = crate::feed::OrderRows {
+            round_trip_fee_pct: None,
             rows: turns.last().unwrap().clone(),
             captured_turns: turns.clone(),
         };
@@ -1900,6 +2023,7 @@ fn coalesced_terminal_row_survives_an_empty_snapshot() {
     row.job_is_done = true;
     let mut core = CoreData::new();
     core.apply(FeedMsg::Orders(crate::feed::OrderRows {
+        round_trip_fee_pct: None,
         rows: vec![row.clone()],
         captured_turns: vec![vec![row]],
     }));
@@ -1939,6 +2063,7 @@ fn coalesced_partial_turns_after_a_gap_do_not_close_unrelated_orders() {
     std::thread::sleep(std::time::Duration::from_millis(2_600));
     for (mut core, table, empty, revision) in cases {
         let payload = crate::feed::OrderRows {
+            round_trip_fee_pct: None,
             rows: rows.clone(),
             captured_turns: vec![if empty { vec![] } else { vec![rows[0].clone()] }],
         };
@@ -2067,4 +2192,124 @@ fn entry_price_notices_are_per_market_and_restart_on_repeat() {
         "a notice past the retention is pruned"
     );
     assert!(core.entry_price_notices.contains_key("XBETAUSDT"));
+}
+
+/// A Linux host state with packages waiting, nothing running.
+fn linux_state(revision: i64) -> Arc<crate::feed::LinuxUpdateState> {
+    Arc::new(crate::feed::LinuxUpdateState {
+        host_id: "vps-1".to_string(),
+        host: "vps".to_string(),
+        revision,
+        phase: crate::feed::LinuxUpdatePhase::Idle,
+        available: Some(7),
+        severity: crate::feed::LinuxUpdateSeverity::Noncritical,
+        checked_utc: Some(1_700_000_000),
+        check_error: String::new(),
+        severity_error: String::new(),
+        detail: String::new(),
+        cores: vec!["one".to_string()],
+        progress_percent: String::new(),
+        progress_message: String::new(),
+        events: Vec::new(),
+    })
+}
+
+/// Only the answer to the request this terminal waits on settles it, and a refusal is kept for
+/// the reader; an answer to an id the store gave up on changes nothing.
+#[test]
+fn a_linux_update_answer_settles_only_the_request_it_answers() {
+    let mut cd = CoreData::new();
+    cd.apply(FeedMsg::Status(ConnStatus::Ready));
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(4))));
+    assert!(cd.linux_update_fresh);
+
+    cd.apply(FeedMsg::LinuxUpdateSent(Ok(11)));
+    assert_eq!(cd.linux_update_pending, Some(11));
+    let rev = cd.linux_update_rev;
+    cd.apply(FeedMsg::LinuxUpdateReply {
+        reply_to: 99,
+        error: "stale".to_string(),
+    });
+    assert_eq!(cd.linux_update_pending, Some(11));
+    assert_eq!(cd.linux_update_rev, rev);
+
+    cd.apply(FeedMsg::LinuxUpdateReply {
+        reply_to: 11,
+        error: "revision changed".to_string(),
+    });
+    assert_eq!(cd.linux_update_pending, None);
+    assert_eq!(cd.linux_update_error.as_deref(), Some("revision changed"));
+
+    cd.apply(FeedMsg::LinuxUpdateSent(Ok(12)));
+    assert_eq!(
+        cd.linux_update_error, None,
+        "a new send clears the old refusal"
+    );
+    cd.apply(FeedMsg::LinuxUpdateReply {
+        reply_to: 12,
+        error: String::new(),
+    });
+    assert_eq!(cd.linux_update_error, None);
+}
+
+/// A lost link keeps the phase on screen — a rebooting VPS drops its cores — but nothing may be
+/// started from it, and a request sent before the drop is no longer waited on. A replacement
+/// connection forgets the machine entirely.
+#[test]
+fn a_lost_link_keeps_the_linux_state_stale_and_a_replacement_clears_it() {
+    let mut cd = CoreData::new();
+    cd.apply(FeedMsg::Status(ConnStatus::Ready));
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(4))));
+    cd.apply(FeedMsg::LinuxUpdateSent(Ok(5)));
+    cd.linux_update_error = Some("old".to_string());
+
+    cd.apply(FeedMsg::Status(ConnStatus::Disconnected));
+    assert!(cd.linux_update.is_some());
+    assert!(!cd.linux_update_fresh);
+    assert_eq!(cd.linux_update_pending, None);
+
+    cd.begin_connection_attempt();
+    assert!(cd.linux_update.is_none());
+    assert_eq!(cd.linux_update_error, None);
+}
+
+/// A refusal is about the state it was refused against: a newer revision (typically another
+/// terminal's maintenance starting) clears it, so it stops covering the live progress.
+#[test]
+fn a_newer_linux_state_clears_an_old_refusal() {
+    let mut cd = CoreData::new();
+    cd.apply(FeedMsg::Status(ConnStatus::Ready));
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(4))));
+    cd.apply(FeedMsg::LinuxUpdateSent(Ok(1)));
+    cd.apply(FeedMsg::LinuxUpdateReply {
+        reply_to: 1,
+        error: "revision changed".to_string(),
+    });
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(4))));
+    assert!(
+        cd.linux_update_error.is_some(),
+        "the same revision keeps it"
+    );
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(5))));
+    assert_eq!(cd.linux_update_error, None);
+}
+
+/// The feed applies a status change before the settings events of the same batch, so a refusal
+/// queued just behind a link drop arrives after the wait has ended — and must still be shown.
+#[test]
+fn a_refusal_behind_a_link_drop_is_still_reported() {
+    let mut cd = CoreData::new();
+    cd.apply(FeedMsg::Status(ConnStatus::Ready));
+    cd.apply(FeedMsg::LinuxUpdate(Some(linux_state(4))));
+    cd.apply(FeedMsg::LinuxUpdateSent(Ok(8)));
+    cd.apply(FeedMsg::Status(ConnStatus::Disconnected));
+    assert_eq!(cd.linux_update_pending, None);
+    cd.apply(FeedMsg::LinuxUpdateReply {
+        reply_to: 8,
+        error: "maintenance already running".to_string(),
+    });
+    assert_eq!(
+        cd.linux_update_error.as_deref(),
+        Some("maintenance already running")
+    );
 }

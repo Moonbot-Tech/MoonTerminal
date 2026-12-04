@@ -433,11 +433,20 @@ pub(crate) fn discard_pending() {
     PLAYBACK.with(|player| player.borrow_mut().discard_ordinary());
 }
 
-/// Offer the waiting trade edge and advance one fair, noninterrupting playback turn. A trade sound
-/// whose file is gone plays the default and is reported, like every other lane.
-/// Returns true only when the trade was selected, so contention never consumes its edge.
-/// The current trade gain applies at playback time; ordinary detects and alerts keep their bytes.
-pub(crate) fn pump(trade: Option<&str>, trade_volume: u8) -> bool {
+/// What happened to the offered trade edge during one scheduler turn.
+#[derive(Clone, Copy)]
+pub(crate) enum TradeTurn {
+    /// The trade lane was not selected and may retry if still authorized.
+    Waiting,
+    /// The scheduler spent the edge, but the sound was silent or did not start.
+    Silent,
+    /// The native player accepted the clip at nonzero gain.
+    Started,
+}
+
+/// Advance one noninterrupting playback turn and report trade ownership separately from audio start.
+/// A missing file still falls back to the default, and ordinary sounds keep their original gain.
+pub(crate) fn pump(trade: Option<&str>, trade_volume: u8) -> TradeTurn {
     let trade = trade.and_then(|name| resolve(MissingSound::Name(name.to_string())));
     let next = PLAYBACK.with(|player| player.borrow_mut().next(std::time::Instant::now(), trade));
     if let Some((clip, is_trade)) = next {
@@ -446,14 +455,19 @@ pub(crate) fn pump(trade: Option<&str>, trade_volume: u8) -> bool {
         } else {
             Some(clip.wav)
         };
-        if let Some(wav) = wav {
-            play_bytes(wav);
+        let started = if let Some(wav) = wav {
+            play_bytes(wav)
         } else {
             log::warn!("trade sound skipped: unsupported PCM sample format");
+            false
+        };
+        match (is_trade, started && trade_volume > 0) {
+            (true, true) => TradeTurn::Started,
+            (true, false) => TradeTurn::Silent,
+            (false, _) => TradeTurn::Waiting,
         }
-        is_trade
     } else {
-        false
+        TradeTurn::Waiting
     }
 }
 
@@ -464,7 +478,7 @@ pub(crate) fn pump(trade: Option<&str>, trade_volume: u8) -> bool {
 /// stops the previous sound before the slot is overwritten. Embedded sounds were `'static` and
 /// never needed this; a user's file is not.
 #[cfg(windows)]
-fn play_bytes(wav: Arc<[u8]>) {
+fn play_bytes(wav: Arc<[u8]>) -> bool {
     use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
     use windows::core::PCWSTR;
 
@@ -474,14 +488,16 @@ fn play_bytes(wav: Arc<[u8]>) {
         static CURRENT: RefCell<Option<Arc<[u8]>>> = const { RefCell::new(None) };
     }
 
-    unsafe {
-        let _ = PlaySoundW(
+    let started = unsafe {
+        PlaySoundW(
             PCWSTR(wav.as_ptr() as *const u16),
             None,
             SND_ASYNC | SND_MEMORY | SND_NODEFAULT,
-        );
-    }
+        )
+        .as_bool()
+    };
     CURRENT.with(|current| *current.borrow_mut() = Some(wav));
+    started
 }
 
 /// Play one WAV through AppKit's `NSSound`.
@@ -514,7 +530,7 @@ fn play_bytes(wav: Arc<[u8]>) {
 #[cfg(target_os = "macos")]
 #[allow(unexpected_cfgs)]
 #[cfg_attr(target_arch = "aarch64", allow(clippy::bool_comparison))]
-fn play_bytes(wav: Arc<[u8]>) {
+fn play_bytes(wav: Arc<[u8]>) -> bool {
     use objc::rc::autoreleasepool;
     use objc::runtime::{BOOL, Class, NO, Object};
     use objc::{msg_send, sel, sel_impl};
@@ -532,7 +548,7 @@ fn play_bytes(wav: Arc<[u8]>) {
     // without AppKit loaded simply stays silent.
     let (Some(data_class), Some(sound_class)) = (Class::get("NSData"), Class::get("NSSound"))
     else {
-        return;
+        return false;
     };
 
     autoreleasepool(|| unsafe {
@@ -548,26 +564,30 @@ fn play_bytes(wav: Arc<[u8]>) {
             freeWhenDone: NO
         ];
         if data.is_null() {
-            return;
+            return false;
         }
         let sound: *mut Object = msg_send![sound_class, alloc];
         let sound: *mut Object = msg_send![sound, initWithData: data];
         if sound.is_null() {
-            return;
+            return false;
         }
         // A format Core Audio cannot decode answers NO rather than raising; release it instead of
         // parking a silent object in CURRENT, where it would swallow the next sound's `stop`.
         let started: BOOL = msg_send![sound, play];
         if started == NO {
             let _: () = msg_send![sound, release];
-            return;
+            return false;
         }
         CURRENT.with(|current| *current.borrow_mut() = Some((sound, wav)));
-    });
+        true
+    })
 }
 
+/// Audio is unavailable on platforms without a native player.
 #[cfg(not(any(windows, target_os = "macos")))]
-fn play_bytes(_wav: Arc<[u8]>) {}
+fn play_bytes(_wav: Arc<[u8]>) -> bool {
+    false
+}
 
 #[cfg(test)]
 pub(crate) mod tests;

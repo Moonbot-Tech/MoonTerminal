@@ -254,11 +254,10 @@ fn remaining(deadline: Instant, cap: Duration) -> Duration {
 
 /// Keep row stamps on unavailable responses while omitting data whose provenance is unknown.
 fn trade_base(trade: &MiniTrade) -> TradeTicksDto {
-    let close_ms = trade.close_utc.saturating_mul(1000);
+    let close_ms = trade.close_utc_ms;
     TradeTicksDto {
         open_ms: trade
-            .buy_utc
-            .map(|time| time.saturating_mul(1000))
+            .buy_utc_ms
             .unwrap_or_else(|| close_ms.saturating_sub(1000)),
         close_ms,
         ..Default::default()
@@ -932,8 +931,8 @@ pub(super) fn mini_coin_ticks(
                 is_short: trade.is_short,
                 profit_usd: trade.profit_usdt,
                 profit_pct: trade.pct,
-                open_ms: trade.buy_utc.map(|time| time.saturating_mul(1000)),
-                close_ms: trade.close_utc.saturating_mul(1000),
+                open_ms: trade.buy_utc_ms,
+                close_ms: trade.close_utc_ms,
                 open_price: trade.buy_price,
                 close_price: trade.sell_price,
             }).collect();

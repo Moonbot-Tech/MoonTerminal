@@ -63,3 +63,9 @@ workspace.settings.group_by_server: "按服务器"
 workspace.settings.group_by_exchange: "按交易所"
 # The server heading for cores that neither their feed nor their key places on an IP address.
 workspace.server_unknown: "未知服务器"
+# A group heading folds its cores away on a click. Its tooltip says what the click does, how many
+# cores a fold hides, and the two marks a folded heading keeps.
+workspace.fold.collapse_tip: "点击折叠"
+workspace.fold.expand_tip: "已折叠，其中内核：%{n}。点击展开"
+workspace.fold.problem_tip: "其中有内核不可用或出现问题"
+workspace.fold.selected_tip: "所选内核在其中"

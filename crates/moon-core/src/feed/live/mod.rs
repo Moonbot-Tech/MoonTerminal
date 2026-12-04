@@ -18,7 +18,7 @@ use alive_map::{AliveAction, alive_map_action};
 pub(crate) use client_slot::connection_target;
 use client_slot::{ClientSlotGuard, RunStateSeen};
 use loop_helpers::{
-    closed_row_uid, hex_dump, should_publish_assets, tg_opened, trace_field_indices,
+    closed_row_uid, hex_dump, listed_names, should_publish_assets, tg_opened, trace_field_indices,
 };
 use publish_gate::{
     ORDER_LINES_PERIOD, ORDERS_TABLE_PERIOD, OrderDebts, OrdersPublish, order_waits,
@@ -37,6 +37,7 @@ mod archive_probe;
 mod capture;
 mod client_settings;
 mod commands;
+mod compact_expand;
 // The format a new strategy is sent in; the automation create stamps through it too.
 pub(crate) use commands::revision_stamp;
 mod convert;
@@ -44,6 +45,7 @@ mod deadline;
 mod default_settings;
 mod dirty;
 mod identity_refresh;
+mod linux_update;
 mod market_role;
 mod pending_turns;
 mod ping_clock;
@@ -109,8 +111,9 @@ pub(in crate::feed) use commands::ChartTextWanted;
 use commands::{CommandDrain, LocalStratEdits, StrategyPlacementGuard, drain_commands};
 use convert::{
     build_captured_rows, build_snapshot_rows, client_settings_from_proto, core_features_from_proto,
-    license_state_from_proto, overlay_captured_rows, profit_state_from_proto,
-    runtime_state_from_proto, settings_event_snapshot, sys_status_from_proto, telegram_from_proto,
+    core_test_build_from_proto, core_update_progress_from_proto, license_state_from_proto,
+    overlay_captured_rows, profit_state_from_proto, runtime_state_from_proto,
+    settings_event_snapshot, sys_status_from_proto, telegram_from_proto,
 };
 pub use convert::{percentage_stop_price, percentage_take_price};
 use deadline::CoalescedDeadline;
@@ -141,6 +144,7 @@ pub(crate) fn coalesced_order_rows(
     crate::feed::OrderRows {
         rows,
         captured_turns,
+        round_trip_fee_pct: None,
     }
 }
 
@@ -274,8 +278,10 @@ pub(super) fn run(
         server.market
     );
 
-    let client_cfg = ClientConfig::new(host, port, info.keys.master_key, info.keys.mac_key)
-        .with_transport_mode(transport);
+    let client_cfg = crate::feed::station::with_application(
+        ClientConfig::new(host, port, info.keys.master_key, info.keys.mac_key)
+            .with_transport_mode(transport),
+    );
     // The station charts nothing and elects no provider: the smallest rings. The light station
     // also drops the periodic market-list and tag refresh — the Init steps still load the catalog
     // once; the Mini App's keeps it, since its balances are priced from those ticks.
@@ -299,7 +305,9 @@ pub(super) fn run(
     // 3. Initialize WITHOUT market subscriptions. The coordinator assigns the core's market role
     //    via SetMarket after learning its exchange (Identity) and electing a provider. Only ONE
     //    core per exchange and account currency calls subscribe_all_trades; the others publish
-    //    account data only. This fetches each group's trades once instead of once per core.
+    //    account data only. This fetches each group's trades once instead of once per core. A
+    //    group of Compact cores alone is split instead: each core that owns markets keeps only
+    //    those (subscribe_trades_for), and one that owns none stays account-only.
     //    initial_strategies IS REQUIRED, or initialization hangs after Connected.
     //    Whether the core sends its log at all is the user's `log_delivery` (Connections). The
     //    station never asks for it — the clock offset comes from the Ping (`ping_clock`) and it
@@ -363,6 +371,15 @@ pub(super) fn run(
 
     let mut identity_sent = false;
     let mut last_base_sent: Option<String> = None;
+    // The Hyperliquid book last published (#855). Compared rather than latched: a later handshake
+    // on the same client may name another book.
+    let mut last_market_sent: Option<crate::venue::market::CoreMarket> = None;
+    // Address of the `ServerInfo` the book was last read from. The read allocates the deployer
+    // name, so it runs only when the answer was replaced, not on every pass.
+    let mut market_read_from: Option<usize> = None;
+    // The spot currencies last published (MoonBot 7.73 N11). Read with the book, from the same
+    // replaced answer, and compared for the same reason.
+    let mut last_spot_sent: Option<Vec<String>> = None;
     // Tracked separately from `identity_sent`: the two facts come from one payload but are gated
     // on different fields, so one can be publishable while the other is not.
     let mut version_sent = false;
@@ -408,6 +425,13 @@ pub(super) fn run(
     // changes because strategy fields are expensive and need not be sent every second.
     let mut last_schema_rev: u64 = u64::MAX;
     let mut last_strat_sig: u64 = u64::MAX;
+    // The checked strategies' whitelist coins this client last saw confirmed; a Compact core is
+    // asked to load new ones when the set gains a coin (`compact_expand`).
+    let mut whitelist_watch = compact_expand::WhitelistWatch::default();
+    // Whether the core runs Compact, kept across the Ping-less gap after a hard reconnect.
+    let mut compact_flag = compact_expand::CompactFlag::default();
+    // The mode last handed to the station's recorders, so only a change is sent.
+    let mut compact_published: Option<bool> = None;
     // Folder-tree cursors. Two of them because the tree moves for two independent reasons: the core
     // versions it whenever a folder is created or deleted, and the folders the STRATEGIES imply
     // change whenever a strategy's path does — which the version does not see.
@@ -624,10 +648,11 @@ pub(super) fn run(
             if let Some(snap) = client.snapshot() {
                 if tx.order_batch_admitted() {
                     snapshotless_orders = false;
-                    let rows = coalesced_order_rows(
+                    let mut rows = coalesced_order_rows(
                         build_snapshot_rows(server.id, &snap),
                         pending_turns.take(),
                     );
+                    rows.round_trip_fee_pct = convert::round_trip_fee_pct(&snap);
                     let published_at = Instant::now();
                     orders_table.mark_attempt(published_at);
                     orders_lines.mark_attempt(published_at);
@@ -721,6 +746,23 @@ pub(super) fn run(
                     let _ = tx.send(FeedMsg::CoreBase { base: base.clone() });
                     last_base_sent = Some(base);
                 }
+                if market_read_from != Some(info_addr) {
+                    market_read_from = Some(info_addr);
+                    let market = crate::venue::market::CoreMarket::from_handshake(info);
+                    if market.is_some() && market != last_market_sent {
+                        if let Some(market) = &market {
+                            let _ = tx.send(FeedMsg::CoreMarket(market.clone()));
+                        }
+                        last_market_sent = market;
+                    }
+                    let spot = crate::venue::market::spot_currencies_from_handshake(info);
+                    if spot.is_some() && spot != last_spot_sent {
+                        if let Some(spot) = &spot {
+                            let _ = tx.send(FeedMsg::SpotCurrencies(spot.clone()));
+                        }
+                        last_spot_sent = spot;
+                    }
+                }
             }
         }
 
@@ -753,12 +795,22 @@ pub(super) fn run(
             // and every core in the process writes them into ONE file: without the label, telling
             // which of twenty-two cores never reached `Ready` means correlating by timestamp
             // against unrelated lines that happen to carry a name.
-            log::info!(
-                "core {} lifecycle: {ev:?}",
-                crate::feed::core_label(server.id)
-            );
-            // The restarted process may run on another exchange, and this client will never read
-            // its `ServerInfo` again: only a respawn can publish the venue it has now.
+            //
+            // `MarketChanged` carries two whole `ServerInfo`s, whose derived `Debug` prints the
+            // core's exchange API key; its own arm below logs the venue fields instead.
+            if matches!(ev, LifecycleEvent::MarketChanged { .. }) {
+                log::info!(
+                    "core {} lifecycle: MarketChanged",
+                    crate::feed::core_label(server.id)
+                );
+            } else {
+                log::info!(
+                    "core {} lifecycle: {ev:?}",
+                    crate::feed::core_label(server.id)
+                );
+            }
+            // The restarted process may run on another exchange, and this run publishes the venue
+            // only once: only a respawn can publish the venue it has now.
             if let Some(cause) = identity_refresh::stale_on_lifecycle(&ev) {
                 let _ = tx.send(FeedMsg::IdentityStale(cause));
             }
@@ -816,8 +868,11 @@ pub(super) fn run(
                     // The one moment initialization is known to have finished. Everything that
                     // treats a later re-handshake as a resumed connection — the status mapping
                     // above, the licence re-request, the startup watchdog — hangs off this latch,
-                    // and nothing clears it: a client whose init completed never runs init again,
-                    // and a client that is rebuilt gets a fresh `run` with a fresh latch.
+                    // and nothing clears it: a client that is rebuilt gets a fresh `run` with a
+                    // fresh latch. The one re-init inside a client, after `MarketChanged`, starts
+                    // on a new MoonProto connection that announces itself `Connected { fresh: true }`;
+                    // a link blip later in that re-init can still read as resumed here, until the
+                    // respawn the event requests (up to `MIN_RESPAWN_GAP` later) replaces the client.
                     init_completed = true;
                     ping_clock.note_ready();
                     if std::mem::take(&mut log_delivery_ignored) {
@@ -847,6 +902,15 @@ pub(super) fn run(
                     // token), and their row ids die with the process that issued them.
                     let _ = tx.send(FeedMsg::Watchdog(None));
                     watchdog_seen = false;
+                    // And for the VPS Ubuntu state, which moonproto clears in the same place. The
+                    // replacement process answers its own GetState, which refills it.
+                    let _ = tx.send(FeedMsg::LinuxUpdate(None));
+                    // An addressed update's stage belongs to the process that went away; the
+                    // replacement starts without one.
+                    let _ = tx.send(FeedMsg::CoreUpdateProgress(None));
+                    // The discovered test build too: moonproto clears it on the same token change
+                    // without an event, and the replacement reports its own.
+                    let _ = tx.send(FeedMsg::CoreTestBuild(None));
                     // The wallet lists were answered by the process that went away, and MoonProto
                     // keeps them. Republish them as never answered: the replacement may run
                     // another account, and only its own answer may date them again.
@@ -857,6 +921,28 @@ pub(super) fn run(
                     // that allocation until its letter-publication decision is made.
                     version_restart_info = client.snapshot().map(PinnedRestartInfo::pin);
                     ConnStatus::Stage("server restart…".into())
+                }
+                LifecycleEvent::MarketChanged { previous, current } => {
+                    // The core switched its exchange, quote currency, DEX or prediction book
+                    // (MoonBot 7.73 N11) and closed every session. MoonProto re-enters through a
+                    // primary Hello, which never fires `ServerRestart`, and runs a fresh Init on
+                    // an empty market universe; the respawn requested above rebuilds this feed
+                    // on it. Until then nothing queued for the old market may reach the new one:
+                    // the core stopped its strategies on the switch, and a queued manual order
+                    // was priced off a chart of the market that is gone.
+                    log::info!(
+                        "core {} market changed: {:?}/{:?} -> {:?}/{:?}",
+                        crate::feed::core_label(server.id),
+                        previous.exchange_code,
+                        previous.base_currency_code,
+                        current.exchange_code,
+                        current.base_currency_code,
+                    );
+                    let _ = tx.send(FeedMsg::RunStateForgotten);
+                    run_state_seen = RunStateSeen::default();
+                    shared_config_sequence.forget_queue();
+                    client_settings_sequence.forget_queue(server.id);
+                    ConnStatus::Stage("market change…".into())
                 }
                 LifecycleEvent::ConnectFailed { error } => {
                     // The typed failure is the whole point of this arm. `ConnStatus::Failed` keeps
@@ -1009,16 +1095,27 @@ pub(super) fn run(
                             let _ = tx.send(FeedMsg::CoreFeatures(
                                 convert::core_features_from_proto(runtime),
                             ));
+                            // An addressed update survives a dropped link on the same process: its
+                            // stage is retained here and nowhere else.
+                            let _ = tx.send(FeedMsg::CoreUpdateProgress(
+                                core_update_progress_from_proto(runtime),
+                            ));
                         }
                     }
                     if run_state_seen.trading {
                         if let Some(running) = state.strats().strategies_running() {
-                            let _ = tx.send(FeedMsg::StrategiesRunning(running));
+                            let _ = tx.send(FeedMsg::StrategiesRunning(
+                                running,
+                                state.strats().active_strategy_ids(),
+                            ));
                         }
                     }
                 }
                 // Request the complete ClientSettings snapshot (TP/SL/sell/...). The core sends
                 // LevManage/RuntimeState after connection itself, so only refresh settings here.
+                // Kept beside moonproto's own settings recovery (`80f99ca`), which asks only for a
+                // core session that has not answered yet: after a blip on the SAME session it asks
+                // nothing, and only a fresh snapshot clears `CoreData::client_settings_stale`.
                 if let Err(error) = client.settings().refresh() {
                     log::warn!(
                         "core {} request client settings failed: {error}",
@@ -1100,12 +1197,18 @@ pub(super) fn run(
             if !turnover_armed {
                 continue;
             }
-            let total = || {
-                client
-                    .snapshot()
-                    .map_or(0, |snap| snap.markets().iter().count())
+            let catalog = || {
+                let snap = client.snapshot();
+                // Through the remembered flag: the turnover after a hard reconnect lands before the
+                // first Ping refills the mode, and that is exactly when a Compact core's grown
+                // catalogue arrives in one piece.
+                let health = snap.as_ref().map(|s| s.kernel_health()).unwrap_or_default();
+                identity_refresh::RetainedCatalog {
+                    total: snap.map_or(0, |snap| snap.markets().iter().count()),
+                    compact: compact_flag.read(&health) == Some(true),
+                }
             };
-            if let Some(cause) = identity_refresh::stale_on_markets(markets_ev, total) {
+            if let Some(cause) = identity_refresh::stale_on_markets(markets_ev, catalog) {
                 let _ = tx.send(FeedMsg::IdentityStale(cause));
             }
         }
@@ -1117,6 +1220,28 @@ pub(super) fn run(
         if catalog_changed {
             client_slot.note_catalog_change();
             let _ = tx.send(FeedMsg::MarketCatalogChanged);
+            // A Compact core's list decides which pairs the tape recorder takes from it; a few
+            // hundred names, read only for a core whose Ping said Compact.
+            if compact_published == Some(true) {
+                crate::market::tape_recorder::core_catalog(server.id, listed_names(&client));
+            }
+        }
+        // The tape and price recorders pick their source by the core's Compact mode, on every
+        // profile — the light station's filter below drops the health events that carry it.
+        if events.iter().any(|ev| matches!(ev, Event::KernelHealth(_))) {
+            let health = client
+                .snapshot()
+                .map(|snap| snap.kernel_health())
+                .unwrap_or_default();
+            let mode = compact_flag.read(&health);
+            if mode != compact_published {
+                compact_published = mode;
+                let catalog = (mode == Some(true))
+                    .then(|| listed_names(&client))
+                    .flatten();
+                crate::market::tape_recorder::core_compact(server.id, mode, catalog);
+                crate::market::price_recorder::core_compact(server.id, mode);
+            }
         }
         if let Some(profile) = station {
             // Temporary diagnostic consumers use this client's existing subscription registry.
@@ -1129,31 +1254,40 @@ pub(super) fn run(
         // v4 delivers Stop/VStop changes as ordinary `OrderEvent::Updated` field
         // mutations rather than dedicated events, so `Updated` (already matched
         // below) covers them.
-        let has_order_line_event = events.iter().any(|ev| {
-            matches!(
-                ev,
-                Event::Order(
-                    OrderEvent::Created(_)
-                        | OrderEvent::Updated(_)
-                        | OrderEvent::Removed(_)
-                        | OrderEvent::TracePoint { .. }
-                        | OrderEvent::CorridorChanged(_)
-                        | OrderEvent::Snapshot
+        // A client-settings snapshot rebuilds the order rows too: an unfixed stop is drawn from the
+        // general drop level it carries (`convert::orders::armed_unfixed_stop_price`), so an SL edit
+        // from the toolbar, or settings arriving after the orders, must move the line on a held
+        // position that sends no order event of its own.
+        let settings_moved_stops = events
+            .iter()
+            .any(|ev| matches!(ev, Event::Settings(SettingsEvent::ClientSettingsUpdated)));
+        let has_order_line_event = settings_moved_stops
+            || events.iter().any(|ev| {
+                matches!(
+                    ev,
+                    Event::Order(
+                        OrderEvent::Created(_)
+                            | OrderEvent::Updated(_)
+                            | OrderEvent::Removed(_)
+                            | OrderEvent::TracePoint { .. }
+                            | OrderEvent::CorridorChanged(_)
+                            | OrderEvent::Snapshot
+                    )
                 )
-            )
-        });
-        let has_orders_table_event = events.iter().any(|ev| {
-            matches!(
-                ev,
-                Event::Order(
-                    OrderEvent::Created(_)
-                        | OrderEvent::Updated(_)
-                        | OrderEvent::Removed(_)
-                        | OrderEvent::Snapshot
-                        | OrderEvent::CorridorChanged(_)
+            });
+        let has_orders_table_event = settings_moved_stops
+            || events.iter().any(|ev| {
+                matches!(
+                    ev,
+                    Event::Order(
+                        OrderEvent::Created(_)
+                            | OrderEvent::Updated(_)
+                            | OrderEvent::Removed(_)
+                            | OrderEvent::Snapshot
+                            | OrderEvent::CorridorChanged(_)
+                    )
                 )
-            )
-        });
+            });
         // Account changes normally produce incremental balance/wallet pushes. Explicit repair
         // requests run immediately after an idle period and then coalesce inside their cooldown:
         // presentation-only order events are ignored, and authoritative full/Spot updates cancel
@@ -1394,7 +1528,21 @@ pub(super) fn run(
                             );
                         }
                     }
-                    engine_actions.push(convert::engine_action_result(e));
+                    let result = convert::engine_action_result(e);
+                    if matches!(
+                        result.kind,
+                        crate::feed::EngineActionKind::ExpandCompactMarkets { .. }
+                    ) {
+                        whitelist_watch.settled(result.success);
+                    }
+                    if compact_expand::toasts(&result) {
+                        engine_actions.push(result);
+                    } else {
+                        log::info!(
+                            "core {} compact market expansion added no markets",
+                            crate::feed::core_label(server.id)
+                        );
+                    }
                 }
                 Event::CandlesSnapshot(moonproto::state::CandlesSnapshotEvent::Ready {
                     summary,
@@ -1452,6 +1600,13 @@ pub(super) fn run(
                     let _ = tx.send(FeedMsg::ChartArchiveAnswered {
                         market: ticket.market.clone(),
                         epoch: client_epoch,
+                        ticket: ticket.id(),
+                        answer: crate::feed::ChartArchiveAnswer::Merged {
+                            trades: summary.received.futures_trades,
+                            range_ms: summary
+                                .received_trade_range
+                                .map(|(first, last)| (first.unix_millis(), last.unix_millis())),
+                        },
                     });
                 }
                 Event::MarketHistory(moonproto::state::MarketHistoryEvent::Failed {
@@ -1466,6 +1621,10 @@ pub(super) fn run(
                     let _ = tx.send(FeedMsg::ChartArchiveAnswered {
                         market: ticket.market.clone(),
                         epoch: client_epoch,
+                        ticket: ticket.id(),
+                        answer: crate::feed::ChartArchiveAnswer::Failed {
+                            error: error.clone(),
+                        },
                     });
                 }
                 // A failed CoinCard request for deep chart history used to fall into `_ => {}`
@@ -1515,6 +1674,9 @@ pub(super) fn run(
                             &mut pending_strat_edit_notes,
                         );
                     }
+                    // The core's whole list replaced moonproto's: a coin missing from the
+                    // whitelists from here on is really gone, not still arriving.
+                    StratEvent::SnapshotFull { .. } => whitelist_watch.note_full_snapshot(),
                     _ => {}
                 },
                 // `Event::KernelHealth` is consumed below via `settings_event_snapshot`
@@ -1598,17 +1760,61 @@ pub(super) fn run(
                     (
                         runtime_state_from_proto(runtime),
                         core_features_from_proto(runtime),
+                        core_update_progress_from_proto(runtime),
                     )
                 })
             },
         );
-        if let Some((state, features)) = runtime_state {
+        if let Some((state, features, update)) = runtime_state {
             run_state_seen.runtime = true;
             if tx.send(FeedMsg::RuntimeState(state)).is_err()
                 || tx.send(FeedMsg::CoreFeatures(features)).is_err()
+                || tx.send(FeedMsg::CoreUpdateProgress(update)).is_err()
             {
                 break;
             }
+        }
+        // Answers to this terminal's addressed update, after the stage above, so the queue finds
+        // the stage the answer refers to already in the store. A result without `reply_to` came
+        // from a core that does not correlate it and identifies no request.
+        let mut update_replies_sent = true;
+        for ev in &events {
+            if let Event::Settings(SettingsEvent::CoreUpdateResult {
+                reply_to: Some(reply_to),
+                error,
+                ..
+            }) = ev
+            {
+                let msg = FeedMsg::CoreUpdateReply {
+                    reply_to: *reply_to,
+                    error: error.clone(),
+                };
+                if tx.send(msg).is_err() {
+                    update_replies_sent = false;
+                    break;
+                }
+            }
+        }
+        if !update_replies_sent {
+            break;
+        }
+        // Answers to a process restart request. Only a refusal changes what the row shows: an
+        // acceptance is followed by the core leaving, and the reconnect is what ends the wait.
+        let mut restart_replies_sent = true;
+        for ev in &events {
+            if let Event::Settings(SettingsEvent::CoreRestartResult { request_uid, error }) = ev {
+                let msg = FeedMsg::CoreRestartReply {
+                    request_uid: *request_uid,
+                    error: error.clone(),
+                };
+                if tx.send(msg).is_err() {
+                    restart_replies_sent = false;
+                    break;
+                }
+            }
+        }
+        if !restart_replies_sent {
+            break;
         }
         // Full safe-share configuration. The runtime requests it in the background after Ready
         // and retries until it arrives, so reading it here adds no request of its own; it carries
@@ -1806,6 +2012,75 @@ pub(super) fn run(
                 break;
             }
         }
+        // The VPS Ubuntu status. Read from the RETAINED state, where moonproto keeps the newest
+        // revision per host, so a reply carrying an older one cannot roll the screen back. The
+        // event arrives before `Ready` too, which is what lets a rebooting host show its recovery
+        // while the core is still logging in. Answers to this terminal's requests follow the
+        // state, so a refusal finds the state it was refused against already in the store.
+        let linux = settings_event_snapshot(
+            &events,
+            &client,
+            |ev| matches!(ev, Event::Settings(SettingsEvent::LinuxUpdate { .. })),
+            |state| {
+                Some(
+                    state
+                        .settings()
+                        .linux_update
+                        .as_ref()
+                        .map(|s| Arc::new(linux_update::state_from_proto(s))),
+                )
+            },
+        );
+        if let Some(linux) = linux {
+            if tx.send(FeedMsg::LinuxUpdate(linux)).is_err() {
+                break;
+            }
+        }
+        // The latest test build (MoonBot 7.73 N8+). Read from the RETAINED state, where moonproto
+        // keeps the newest revision, so a delayed duplicate cannot roll it back. It arrives before
+        // `Ready`; a reconnect to the same process re-announces nothing, which is why the store
+        // keeps it across a lost link. Reading it starts no check and installs nothing.
+        let test_build = settings_event_snapshot(
+            &events,
+            &client,
+            |ev| matches!(ev, Event::Settings(SettingsEvent::TestUpdateChanged)),
+            |state| {
+                Some(
+                    state
+                        .settings()
+                        .test_update
+                        .as_deref()
+                        .map(core_test_build_from_proto),
+                )
+            },
+        );
+        if let Some(test_build) = test_build {
+            if tx.send(FeedMsg::CoreTestBuild(test_build)).is_err() {
+                break;
+            }
+        }
+        let mut linux_sent = true;
+        for ev in &events {
+            if let Event::Settings(SettingsEvent::LinuxUpdate {
+                reply_to, error, ..
+            }) = ev
+            {
+                if *reply_to == 0 {
+                    continue;
+                }
+                let msg = FeedMsg::LinuxUpdateReply {
+                    reply_to: *reply_to,
+                    error: error.clone(),
+                };
+                if tx.send(msg).is_err() {
+                    linux_sent = false;
+                    break;
+                }
+            }
+        }
+        if !linux_sent {
+            break;
+        }
         // Every acknowledgement, for either service block, AFTER the snapshots above: a banner
         // that settles on one must find the state it describes already in the store.
         let mut service_sent = true;
@@ -1880,11 +2155,16 @@ pub(super) fn run(
             &events,
             &client,
             |ev| matches!(ev, &Event::Strat(StratEvent::RuntimeState { .. })),
-            |state| state.strats().strategies_running(),
+            |state| {
+                state
+                    .strats()
+                    .strategies_running()
+                    .map(|running| (running, state.strats().active_strategy_ids()))
+            },
         );
-        if let Some(running) = strategies_running {
+        if let Some((running, ids)) = strategies_running {
             run_state_seen.trading = true;
-            if tx.send(FeedMsg::StrategiesRunning(running)).is_err() {
+            if tx.send(FeedMsg::StrategiesRunning(running, ids)).is_err() {
                 break;
             }
         }
@@ -2167,6 +2447,40 @@ pub(super) fn run(
                                 outcome: crate::feed::ReportTracesOutcome::Ready(lines),
                             });
                         }
+                    }
+                    // The order lines the core's chart still keeps on one market, asked for by a
+                    // chart that opened it. Only answers to a one-market request are this
+                    // terminal's: it never asks for all markets at once.
+                    Event::OrderLines(moonproto::OrderLinesEvent::Ready {
+                        ticket,
+                        lines,
+                        segments,
+                    }) => {
+                        if let Some(market) = ticket.market.as_deref() {
+                            let snapshot =
+                                crate::feed::core_order_lines::core_order_lines_from_proto(
+                                    market,
+                                    lines,
+                                    segments.as_deref(),
+                                );
+                            // The size of one market's answer, which is what decides whether
+                            // asking per chart opening stays cheap.
+                            log::info!(
+                                "core {} order lines {market}: {} segment(s), {} figure(s), {} point(s)",
+                                crate::feed::core_label(server.id),
+                                snapshot.segments.len(),
+                                snapshot.figures.len(),
+                                snapshot.point_count()
+                            );
+                            let _ = tx.send(FeedMsg::CoreOrderLines(snapshot));
+                        }
+                    }
+                    Event::OrderLines(moonproto::OrderLinesEvent::Failed { ticket, error }) => {
+                        log::warn!(
+                            "core {} order lines {:?} failed: {error}",
+                            crate::feed::core_label(server.id),
+                            ticket.market
+                        );
                     }
                     Event::Report(ReportEvent::TraceFailed { ticket, error }) => {
                         log::warn!(
@@ -2517,10 +2831,11 @@ pub(super) fn run(
                 match client.snapshot() {
                     Some(snap) => {
                         snapshotless_orders = false;
-                        let rows = coalesced_order_rows(
+                        let mut rows = coalesced_order_rows(
                             build_snapshot_rows(server.id, &snap),
                             pending_turns.take(),
                         );
+                        rows.round_trip_fee_pct = convert::round_trip_fee_pct(&snap);
                         let published_at = Instant::now();
                         orders_lines.mark_attempt(published_at);
                         if publish == OrdersPublish::Table {
@@ -2664,6 +2979,59 @@ pub(super) fn run(
                 let strategies_changed = sig != last_strat_sig;
                 if strategies_changed {
                     last_strat_sig = sig;
+                    // A confirmed whitelist edit or a check toggle moves the signature, so it lands
+                    // here; a same-revision completion of fields does not, and is seen with the
+                    // next change instead.
+                    let info = snap.server_info();
+                    let compact = compact_flag.read(&snap.kernel_health());
+                    let eligible = compact_expand::eligibility(
+                        compact,
+                        compact_expand::supports_expand(
+                            info.server_version,
+                            info.version_suffix.as_deref(),
+                        ),
+                    );
+                    let restartable = compact == Some(true)
+                        && crate::feed::core_restart_supported(
+                            info.server_version,
+                            info.version_suffix.as_deref(),
+                        );
+                    let change = whitelist_watch.observe(
+                        strats.snapshots().filter_map(|s| {
+                            match s.fields.get(crate::feed::FIELD_COINS_WHITE_LIST) {
+                                Some(moonproto::FieldValue::String(text)) if s.checked => {
+                                    Some(text.as_str())
+                                }
+                                _ => None,
+                            }
+                        }),
+                        eligible,
+                        restartable,
+                    );
+                    if !change.unloaded.is_empty() {
+                        log::info!(
+                            "core {} whitelists dropped {} coin(s) the Compact core keeps until a restart: {}",
+                            crate::feed::core_label(server.id),
+                            change.unloaded.len(),
+                            change.unloaded.join(",")
+                        );
+                        let _ = tx.send(FeedMsg::CompactRestartOffer(change.unloaded));
+                    }
+                    if change.expand {
+                        match client.markets().expand_compact() {
+                            Ok(_) => log::info!(
+                                "core {} whitelist gained a coin; compact market expansion requested",
+                                crate::feed::core_label(server.id)
+                            ),
+                            Err(error) => {
+                                whitelist_watch.settled(false);
+                                log::warn!(
+                                    "core {} compact market expansion request failed: {error}",
+                                    crate::feed::core_label(server.id)
+                                );
+                            }
+                        }
+                    }
                     // The order table's Strat column resolves strat_id to kind through this same
                     // registry in `build_order_row`. The registry is populated AFTER orders, while
                     // the table normally rebuilds only on order events, so raw strat_id values are
@@ -2688,6 +3056,8 @@ pub(super) fn run(
                                 kind: strat_kind_name(s.kind().ordinal()).to_string(),
                                 kind_ordinal: s.kind().ordinal(),
                                 folder_path: s.path.to_string(),
+                                last_edit_ms: s.last_edit_time().unix_millis(),
+                                active: None,
                                 checked: s.checked,
                                 is_short: s.is_short(),
                                 fields,

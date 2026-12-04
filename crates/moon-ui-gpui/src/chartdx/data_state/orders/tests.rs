@@ -155,6 +155,7 @@ fn bench_goal_b_order_labels_revision() {
                 "XALPHAUSDT",
                 &theme,
                 Some(1.0),
+                0.0,
                 None,
                 None,
                 &[],
@@ -194,6 +195,7 @@ fn only_a_holders_entry_line_states_its_age() {
         "XALPHAUSDT",
         &theme,
         None,
+        0.0,
         None,
         None,
         &fills,
@@ -227,6 +229,7 @@ fn only_a_holders_entry_line_states_its_age() {
         "XALPHAUSDT",
         &theme,
         None,
+        0.0,
         None,
         None,
         &[],
@@ -293,4 +296,45 @@ fn bench_goal_e_orderbook_notionals() {
         "goal_e_notionals_200_labels_1000_levels: {} ns/iter",
         start.elapsed().as_nanos() / 50
     );
+}
+
+/// Regression target (BB1, 2026-12-01): the order-line captions read as the bare price move, where
+/// Moonbot's chart subtracts the round-trip commission from both lines. A long entered at 10 with
+/// its sell at 12 and stop at 9 reads +20% / -10% bare; less a 0.11% round trip it reads +19.89%
+/// and -10.11%. No leverage factor on either line: the terminal ignores the core's "use leverage
+/// for TP" everywhere.
+///
+/// Mutation: drop the commission from either line, or bring a leverage factor back, and one of the
+/// two captions goes red.
+#[test]
+fn order_captions_subtract_the_round_trip_commission() {
+    let rows = vec![row(1, false)];
+    let mut store = OrderLineStore::default();
+    store.update(&rows, 0);
+    let theme = moon_core::config::ChartTheme::default();
+    let (mut labels, mut book) = (Vec::new(), Vec::new());
+    build_order_labels(
+        &mut labels,
+        &mut book,
+        &store,
+        "XALPHAUSDT",
+        &theme,
+        None,
+        0.11,
+        None,
+        None,
+        &[],
+        0,
+    );
+    let text = |priority: u8| {
+        labels
+            .iter()
+            .find(|l| l.priority == priority)
+            .map(|l| l.text.clone())
+            .unwrap_or_default()
+    };
+    let sell = text(crate::chartdx::PRIO_SELL_PCT);
+    assert!(sell.contains("19.89"), "sell caption {sell}");
+    let stop = text(crate::chartdx::PRIO_STOP_PCT);
+    assert!(stop.contains("10.11"), "stop caption {stop}");
 }

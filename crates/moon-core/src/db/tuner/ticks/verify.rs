@@ -42,12 +42,18 @@
 //! A stop is judged by its firing, not by a resting line, and not by its sale either — a panic
 //! sell or a market order walked through a book the tape does not carry: by the level the core
 //! fixed, when the stored reason keeps it, and the moment it activated ([`verify_stop`]). A stop the core fired and the model never did is a miss.
+//!
+//! The book stop, the ladder and the trailing read the core's REST ticker, whose phase is on no
+//! record: the walk runs its own grid. Under `ModelSettings::ticker_phases` a stop the walk's own
+//! grid missed is replayed under that many phases, and the first that reproduces the fact is the
+//! trade's (`Verdict::ticker_phase`, `Deal::ticker_phase`) — the share of ✓ then speaks for the
+//! best of those phases, not for one.
 
 use super::exit::ExitModel;
 use super::exit::line::LinePoint;
 use super::exit::sell_order::{take_is_recorded, take_model_for};
 use super::exit::stops::trailing::trailing_level;
-use super::exit::stops::{guarded_stop_level, immediate_stop, stop_pct};
+use super::exit::stops::{StopTrigger, guarded_stop_level, immediate_stop, stop_pct};
 use super::mshot::MshotParams;
 use super::settings::ModelSettings;
 use super::{
@@ -74,12 +80,14 @@ pub const POINT_TIME_TOLERANCE_MS: i64 = 1_000;
 /// price past the level, the model on its own sample clock, and the ticker's phase is on no
 /// record: a dump through the level fires both at their next arrival, up to a whole gap apart.
 /// On the 192 live book-watching stops of 2026-09-23, a second judged 112 on time, the gap 141.
+/// A stop the trailing or the ladder's step fired may be timed wider still, by
+/// `ModelSettings::ticker_stop_time_ms`.
 pub const BOOK_STOP_TIME_TOLERANCE_MS: i64 = 2_300;
 
 /// Tolerance on a STOP's level: the modelled level against the one the core fixed carries
 /// `StopLossModifier` over deltas the model only partly re-reads live — the coin's and BTC's where
 /// the deal has a track, the market, mark and price-bug terms as the report's one snapshot
-/// (`exit::delta_mods::modifier_sum`) — and the residual sits right there wherever the record
+/// (`exit::delta_mods::stop_modifier_sum`) — and the residual sits right there wherever the record
 /// did not keep the core's own sum (`Deal::fact_modifier`). Where it did, the sum is the one
 /// that places the recorded level to the price step, and a stop read off the take's band carries
 /// that band's width times `StopLossModifier / SellModifier`.
@@ -129,6 +137,10 @@ pub struct Verdict {
     pub rules: RuleFlags,
     /// What the report reads about a stop the core fired, beside the verdict.
     pub stop: StopFacts,
+    /// The absolute ticker phase the verdict was reached under (`Deal::ticker_phase`): `None` for
+    /// the walk's own grid, `Some` when only another phase reproduced a stop the walk's own
+    /// missed (`ModelSettings::ticker_phases`). The trade's variants replay under it.
+    pub ticker_phase: Option<i64>,
 }
 
 /// Relative deviation of `modelled` from `fact`, per cent of the fact.
@@ -160,8 +172,46 @@ pub fn verify(
     exit_points: Option<&[(i64, f64)]>,
 ) -> Verdict {
     // The model is what is tested: what the fact proves (the stop's firing, the entry's own
-    // fill) is the variants' to lean on, never the verdict's.
+    // fill) is the variants' to lean on, never the verdict's — nor a phase an earlier verdict
+    // found, which this one finds afresh.
     let deal = &super::record::unanchored(deal);
+    let first = verify_at(deal, ticks, entry, exit, entry_line, exit_points);
+    let phases = exit.model.ticker_phases;
+    // A stop the model missed may be the ticker's phase, which no record keeps: replayed under
+    // the other phases, the first that reproduces the fact is the trade's
+    // (`ModelSettings::ticker_phases`).
+    let stop_miss = matches!(first.exit_finding, ExitFinding::Miss(_))
+        && (first.exit_kind == Some(ExitKind::Stop) || is_stop_reason(&deal.sell_reason));
+    if phases <= 1 || !stop_miss {
+        return first;
+    }
+    // The phases as shifts off the grid the judged walk runs on — one period past the fact's sell
+    // start — kept as absolute moments, so the variants carry the same arrivals.
+    let period = exit.model.ticker_period_ms.max(1);
+    let grid = fact_sell_start(deal, exit, exit_points).t_ms + period;
+    (1..phases)
+        .map(|k| (grid + period * k / phases).rem_euclid(period))
+        .find_map(|phase| {
+            let shifted = Deal {
+                ticker_phase: Some(phase),
+                ..deal.clone()
+            };
+            let verdict = verify_at(&shifted, ticks, entry, exit, entry_line, exit_points);
+            (verdict.exit == Some(true)).then_some(verdict)
+        })
+        .unwrap_or(first)
+}
+
+/// [`verify`] under the deal's own ticker phase (`Deal::ticker_phase`), on a deal already
+/// stripped of what the fact proves (`record::unanchored`).
+fn verify_at(
+    deal: &Deal,
+    ticks: &[Tick],
+    entry: &EntryParams,
+    exit: &ExitParams,
+    entry_line: Option<&[(i64, f64)]>,
+    exit_points: Option<&[(i64, f64)]>,
+) -> Verdict {
     let outcome = simulate(deal, ticks, entry, exit, entry_line);
     let (entry_finding, entry_dev) = match (entry, outcome.fill) {
         (EntryParams::Fact, _) => (EntryFinding::Fact, None),
@@ -381,6 +431,15 @@ pub fn verify(
         // No line stood at the close: a miss of the exit group, not an unanswered question.
         (ExitFinding::Miss(ExitMiss::NoLevel), None, None)
     } else if closed.kind == ExitKind::Stop && exit_rule_matches(closed.kind, &deal.sell_reason) {
+        // A stop the trailing fired, or one that fired within a ticker period of the ladder's
+        // step, fired on the ticker's clock (`ModelSettings::ticker_stop_time_ms`).
+        let ticker_clocked = walked.stop_trigger == Some(StopTrigger::Trailing)
+            || walked
+                .stop_step_ms
+                .zip(walked.stop_fired_ms)
+                .is_some_and(|(step, fired)| {
+                    (0..=model.ticker_period_ms).contains(&(fired - step))
+                });
         let (finding, dev, points, moment_ms) = verify_stop(
             deal,
             &fact_exit,
@@ -391,6 +450,7 @@ pub fn verify(
             },
             walked.stop_level,
             exit_points,
+            ticker_clocked,
         );
         stop_moment_ms = moment_ms;
         (finding, dev, points)
@@ -471,6 +531,7 @@ pub fn verify(
             moment_ms: stop_moment_ms,
             ..stop_facts::quote_facts(deal, ticks, &fact_exit, exit_points)
         },
+        ticker_phase: deal.ticker_phase,
     }
 }
 
@@ -667,6 +728,9 @@ fn is_fill_point(deal: &Deal, exit: &ExitParams, last: (i64, f64), prev: (i64, f
 ///     stop_level: Where the walk's stop stood when it fired — a ladder step's level once one was
 ///         taken; `None` falls back to the first stop's level.
 ///     exit_points: The archived Exit line, when the archive holds it.
+///     ticker_clocked: The modelled stop fired on the ticker's clock — by the trailing, or on the
+///         ladder's step — and is timed with `ModelSettings::ticker_stop_time_ms` when that is
+///         wider than the stop's own tolerance.
 fn verify_stop(
     deal: &Deal,
     exit: &ExitParams,
@@ -674,6 +738,7 @@ fn verify_stop(
     closed: Exit,
     stop_level: Option<f64>,
     exit_points: Option<&[(i64, f64)]>,
+    ticker_clocked: bool,
 ) -> (
     ExitFinding,
     Option<f64>,
@@ -707,10 +772,15 @@ fn verify_stop(
     });
     let line_ok = points.is_none_or(|(matched, total)| matched == total);
     let trailing_fact = reason_starts_with(deal.sell_reason.trim(), REASON_TRAILING);
-    let tolerance_ms = if exit.fast_stop_loss && !trailing_fact {
+    let own_tolerance_ms = if exit.fast_stop_loss && !trailing_fact {
         exit.model.point_time_ms
     } else {
         exit.model.book_stop_time_ms
+    };
+    let tolerance_ms = if ticker_clocked {
+        own_tolerance_ms.max(exit.model.ticker_stop_time_ms)
+    } else {
+        own_tolerance_ms
     };
     let late_ms = closed.t_ms - activation.unwrap_or(deal.close_ms);
     let on_time = late_ms.abs() <= tolerance_ms;

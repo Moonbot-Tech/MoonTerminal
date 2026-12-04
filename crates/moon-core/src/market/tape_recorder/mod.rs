@@ -8,8 +8,10 @@
 //! as long as a trade of it needs recording. That cannot run through the terminal's own client —
 //! its archive request would REPLACE the overlap in the live ring with the coarsened archive
 //! (moonproto `docs/trades.md`), spoiling both the capture and the reference it is compared with.
-//! So the recorder runs one extra client per exchange — a donor, any core of that exchange, with
-//! the same key — in the station's mode ([`donor`]).
+//! So the recorder runs extra clients of its own — donors, with the same key — in the station's
+//! mode ([`donor`]): one per exchange, a core of it that is not Compact when one can serve
+//! ([`prefer`]); with only Compact cores, as few of them as load the pairs being recorded, each
+//! pair from a core that loads it ([`route`]).
 //!
 //! # What it does
 //!
@@ -52,7 +54,7 @@
 //!
 //! `channels.tape_recorder` in `cfg/diagnostics.toml`, off by default and re-read live. It is the
 //! one key in that file that changes what the program does: on, it opens a connection to one core
-//! per exchange. It lives there because it is a measuring instrument, switched by the developer for
+//! per exchange (several Compact ones, when that is all an exchange has). It lives there because it is a measuring instrument, switched by the developer for
 //! a run and off again, not a setting a user keeps. Off, nothing is connected and the trade events
 //! are not even queued; switched off while running, the donors disconnect and the tasks are dropped.
 //!
@@ -70,8 +72,9 @@ mod donor;
 mod peek;
 mod plan;
 mod retention;
+mod route;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -158,6 +161,28 @@ struct Core {
     /// The endpoint the core's feed resolved for this configuration, once it did: a donor dials
     /// it instead of resolving a host name on the recorder's thread (`StationLink::connect`).
     endpoint: Option<crate::feed::CoreEndpoint>,
+    /// The core's extreme RAM savings ("Compact") mode from its Ping, once its feed read one;
+    /// `None` before that and for builds older than 7.73 N6, which never report it.
+    compact: Option<bool>,
+    /// The markets a Compact core loads, from its feed's latest list; `None` for any other core,
+    /// which loads them all, and before the list was read. Decides which pairs it may record
+    /// ([`route`]).
+    catalog: Option<Arc<HashSet<Box<str>>>>,
+}
+
+/// The donor to take among an exchange's eligible cores: the lowest id that is not a confirmed
+/// Compact core, else the lowest id.
+///
+/// A Compact core loads at most 400 whitelisted markets, so as a donor it can record only those;
+/// every other market would wait for catch-up from the venue. A core whose mode is unknown counts
+/// as full: a build older than 7.73 N6 never reports the mode, and it is a full core.
+///
+/// Args:
+///     cores: `(core, compact mode)` of the eligible cores, in any order.
+fn prefer(cores: impl Iterator<Item = (CoreId, Option<bool>)>) -> Option<CoreId> {
+    cores
+        .min_by_key(|&(id, compact)| (compact == Some(true), id))
+        .map(|(id, _)| id)
 }
 
 /// Every running core, whether or not the recorder is on: switching it on must find them.
@@ -256,16 +281,66 @@ pub fn core_up(server: &ServerConfig) {
         server: server.clone(),
         exchange: None,
         endpoint: None,
+        compact: None,
+        catalog: None,
     });
     drop(cores);
     // A donor built from the previous configuration is stale.
     notify(Cmd::CoreGone(server.id));
 }
 
-/// A core named its exchange.
+/// A core named its exchange. The routes are made again on the recorder's next tick, from
+/// whatever the registry holds then, so nothing has to be told.
 pub fn core_exchange(id: CoreId, exchange_key: String) {
     if let Some(core) = cores().iter_mut().find(|c| c.server.id == id) {
+        // Another venue's list says nothing about this one: the next list refills it. The first
+        // name keeps a list the feed thread may have handed over before it.
+        if core
+            .exchange
+            .as_deref()
+            .is_some_and(|named| named != exchange_key)
+        {
+            core.catalog = None;
+        }
         core.exchange = Some(exchange_key);
+    }
+}
+
+/// A core's feed read its Compact mode: a Compact core also hands over the markets it loads, and
+/// any other core drops a list it no longer needs ([`route`]).
+///
+/// The feed reads the names, not the recorder: the recorder names no client but its own
+/// `StationLink` donors (`moon-station`'s `station_contract`).
+///
+/// Args:
+///     id: The core.
+///     compact: Its mode from the Ping.
+///     catalog: For a Compact core, the markets its list holds; `None` while it lists none yet.
+pub fn core_compact(id: CoreId, compact: Option<bool>, catalog: Option<HashSet<Box<str>>>) {
+    let catalog = catalog.filter(|_| compact == Some(true)).map(Arc::new);
+    if let Some(core) = cores().iter_mut().find(|c| c.server.id == id) {
+        core.compact = compact;
+        // A Ping can land before the list: a list not read yet keeps the one already held, so a
+        // reconnect does not take every pair off the core and seed them again a moment later.
+        core.catalog = match compact {
+            Some(true) => catalog.or(core.catalog.take()),
+            _ => None,
+        };
+    }
+}
+
+/// A Compact core's feed applied a market list — an `expand_compact`, or a whitelist change
+/// after a restart, moves it. An empty list (`None`) keeps the one already held, and a core not
+/// known to be Compact keeps none.
+pub fn core_catalog(id: CoreId, catalog: Option<HashSet<Box<str>>>) {
+    let Some(catalog) = catalog else {
+        return;
+    };
+    if let Some(core) = cores()
+        .iter_mut()
+        .find(|c| c.server.id == id && c.compact == Some(true))
+    {
+        core.catalog = Some(Arc::new(catalog));
     }
 }
 
@@ -464,6 +539,9 @@ struct Stats {
     spans: u64,
     gaps: u64,
     lost_ms: i64,
+    /// Named lost and found after all in a ring read later — an archive that answered past its
+    /// wait; `lost_ms` keeps counting what was named, so the two are read together.
+    regained_ms: i64,
     /// Drains that found unread rows overwritten.
     clipped: u64,
     /// Prints that arrived stamped behind what was already filed.
@@ -501,7 +579,12 @@ struct Recorder {
     /// Catch-up owns its latches, but all cache reads and filings stay on this thread.
     catchup: catchup::RecorderCatchup,
     tasks: HashMap<Key, KeyTask>,
-    donors: HashMap<String, Donor>,
+    /// One per core recording something, keyed by core: an exchange of Compact cores alone can
+    /// have several.
+    donors: HashMap<CoreId, Donor>,
+    /// The core each wanted key is recorded from ([`route`]); a key no eligible core loads has
+    /// none.
+    routes: HashMap<Key, CoreId>,
     shunned: HashMap<CoreId, Instant>,
     stats: Stats,
     last_summary: Instant,
@@ -603,6 +686,7 @@ impl Recorder {
             catchup: catchup::RecorderCatchup::default(),
             tasks: HashMap::new(),
             donors: HashMap::new(),
+            routes: HashMap::new(),
             shunned: HashMap::new(),
             stats: Stats::default(),
             last_summary: now,
@@ -773,18 +857,13 @@ impl Recorder {
                 self.cache.evict_oldest(bytes);
                 self.catchup.evicted();
             }
-            Cmd::CoreGone(core) => {
-                let gone: Vec<String> = self
-                    .donors
-                    .iter()
-                    .filter(|(_, d)| d.core == core)
-                    .map(|(exchange, _)| exchange.clone())
-                    .collect();
-                for exchange in gone {
-                    self.drop_donor(&exchange, "its core went away");
-                }
-            }
+            Cmd::CoreGone(core) => self.drop_donor(core, "its core went away"),
         }
+    }
+
+    /// The donor `key` is recorded from, if it has a route and that donor is connected.
+    fn donor_of(&self, key: &Key) -> Option<&Donor> {
+        self.donors.get(self.routes.get(key)?)
     }
 
     /// Count as filed what the file already holds of `key` over `[from_ms, to_ms]`. Maintenance
@@ -874,18 +953,18 @@ impl Recorder {
         }
         // A key done here is dropped from its donor's selection by the next reconcile.
         self.tasks.retain(|_, task| !task.is_done());
-        let idle: Vec<String> = self
+        let idle: Vec<CoreId> = self
             .donors
             .iter()
-            .filter(|(exchange, d)| {
+            .filter(|(core, d)| {
                 d.selected() == 0
                     && now.duration_since(d.last_used) > DONOR_IDLE
-                    && !self.tasks.keys().any(|(e, _)| e == *exchange)
+                    && !self.routes.values().any(|routed| routed == *core)
             })
-            .map(|(exchange, _)| exchange.clone())
+            .map(|(core, _)| *core)
             .collect();
-        for exchange in idle {
-            self.drop_donor(&exchange, "idle");
+        for core in idle {
+            self.drop_donor(core, "idle");
         }
         if now.duration_since(self.last_summary) >= SUMMARY_EVERY {
             self.last_summary = now;
@@ -905,37 +984,41 @@ impl Recorder {
 
     /// Pump every donor and seed what its archive answers brought.
     fn collect_replies(&mut self, now: Instant, now_ms: i64) {
-        let exchanges: Vec<String> = self.donors.keys().cloned().collect();
-        for exchange in exchanges {
+        let cores: Vec<CoreId> = self.donors.keys().copied().collect();
+        for core in cores {
             let mut replies = std::mem::take(&mut self.replies);
-            let Some(donor) = self.donors.get_mut(&exchange) else {
+            let Some(donor) = self.donors.get_mut(&core) else {
                 continue;
             };
             let was_ready = donor.is_ready();
             donor.pump(now, now_ms, &mut replies);
             if let Some(took) = donor.init_took().filter(|_| !was_ready) {
                 line(&format!(
-                    "donor {exchange} core={} ready after {} ms",
-                    crate::feed::core_label(donor.core),
+                    "donor {} core={} ready after {} ms",
+                    donor.exchange,
+                    crate::feed::core_label(core),
                     took.as_millis()
                 ));
             }
             for reply in replies.drain(..) {
-                self.on_reply(&exchange, reply, now_ms);
+                self.on_reply(core, reply, now_ms);
             }
             self.replies = replies;
         }
     }
 
-    fn on_reply(&mut self, exchange: &str, reply: Reply, now_ms: i64) {
-        let Some(donor) = self.donors.get_mut(exchange) else {
+    fn on_reply(&mut self, core: CoreId, reply: Reply, now_ms: i64) {
+        let Some(donor) = self.donors.get_mut(&core) else {
             return;
         };
         let market = match &reply {
             Reply::Ready(market) | Reply::Failed(market, _) => market.clone(),
         };
-        let key = (exchange.to_string(), market);
-        // An answer for a pair let go in the meantime.
+        let key = (donor.exchange.clone(), market);
+        // An answer for a pair let go in the meantime, or moved to another core's donor.
+        if self.routes.get(&key) != Some(&core) {
+            return;
+        }
         let Some(task) = self.tasks.get_mut(&key).filter(|t| t.wants_pair()) else {
             return;
         };
@@ -944,7 +1027,9 @@ impl Recorder {
                 self.stats.answers += 1;
                 // A recording already running files what it drained before the ring is read
                 // again from its oldest row: the new ring may no longer reach back that far.
-                let alive_ms = task.live_epoch().and_then(|epoch| donor.alive_ms(epoch));
+                let alive_ms = task
+                    .live_epoch()
+                    .and_then(|epoch| donor.frontier_ms(&market, epoch));
                 if let Some(filing) = flush_to(task, alive_ms, true) {
                     file(&self.cache, &mut self.stats, &key, filing);
                 }
@@ -964,14 +1049,15 @@ impl Recorder {
                 let oldest = ticks.iter().map(|t| t.time_ms as i64).min().unwrap_or(0);
                 let newest = ticks.iter().map(|t| t.time_ms as i64).max().unwrap_or(0);
                 let count = ticks.len();
-                let lost = task.seeded(ticks, asked_ms, epoch);
+                let plan::Seeded { lost, regained } = task.seeded(ticks, asked_ms, epoch);
                 line(&format!(
-                    "archive {} {} core={}: ring {count} prints {oldest}..{newest} ({} s deep), lost {lost}",
+                    "archive {} {} core={}: ring {count} prints {oldest}..{newest} ({} s deep), lost {lost}, regained {regained}",
                     key.0,
                     key.1,
                     crate::feed::core_label(donor.core),
                     (newest - oldest) / 1_000,
                 ));
+                self.stats.regained_ms += regained.width_ms();
                 note_lost(&mut self.stats, &key, &lost, "");
             }
             Reply::Failed(market, error) => {
@@ -997,11 +1083,15 @@ impl Recorder {
     /// Record archives that never came from the live rows alone, and drop donors that never
     /// finished Init.
     fn expire(&mut self, now: Instant) {
-        for (exchange, donor) in &mut self.donors {
+        for (core, donor) in &mut self.donors {
             for market in donor.expired(now) {
+                let key = (donor.exchange.clone(), market);
+                // A pair moved to another core's donor is seeded there, not here.
+                if self.routes.get(&key) != Some(core) {
+                    continue;
+                }
                 self.stats.failed += 1;
-                line(&format!("no answer {exchange} {market}"));
-                let key = (exchange.clone(), market);
+                line(&format!("no answer {} {}", key.0, key.1));
                 if let Some(task) = self.tasks.get_mut(&key) {
                     let fresh = !task.is_live();
                     let lost = task.seed_failed();
@@ -1017,15 +1107,28 @@ impl Recorder {
                 }
             }
         }
-        let stalled: Vec<(String, CoreId)> = self
+        let stalled: Vec<CoreId> = self
             .donors
             .iter()
             .filter(|(_, d)| d.stalled(now))
-            .map(|(exchange, d)| (exchange.clone(), d.core))
+            .map(|(core, _)| *core)
             .collect();
-        for (exchange, core) in stalled {
+        for core in stalled {
             self.shunned.insert(core, now);
-            self.drop_donor(&exchange, "Init did not finish");
+            self.drop_donor(core, "Init did not finish");
+        }
+        // Shunned although the core is healthy: the registry keeps the old exchange key until the
+        // main feed's identity respawn, which `MIN_RESPAWN_GAP` may hold back, and a donor rebuilt
+        // before that would file the new venue's prints under the old key. [`SHUN`] outlasts it.
+        let switched: Vec<CoreId> = self
+            .donors
+            .iter()
+            .filter(|(_, d)| d.market_changed())
+            .map(|(core, _)| *core)
+            .collect();
+        for core in switched {
+            self.shunned.insert(core, now);
+            self.drop_donor(core, "its core changed market");
         }
         self.shunned.retain(|_, at| now.duration_since(*at) < SHUN);
     }
@@ -1036,7 +1139,11 @@ impl Recorder {
             let Some(epoch) = task.live_epoch() else {
                 continue;
             };
-            let Some(donor) = self.donors.get_mut(&key.0) else {
+            let Some(donor) = self
+                .routes
+                .get(key)
+                .and_then(|core| self.donors.get_mut(core))
+            else {
                 task.stop();
                 continue;
             };
@@ -1045,11 +1152,16 @@ impl Recorder {
             if let Some(resumed_ms) = drained.resumed_ms {
                 self.stats.clipped += 1;
                 let lost = task.clipped(resumed_ms);
-                note_lost(&mut self.stats, key, &lost, "ring overwrote unread rows");
+                let why = if drained.late {
+                    "the donor's ring for this market appeared late"
+                } else {
+                    "ring overwrote unread rows"
+                };
+                note_lost(&mut self.stats, key, &lost, why);
             }
             self.stats.late += task.drained(&self.ticks) as u64;
             let broke = epoch != donor.epoch();
-            if let Some(filing) = flush_to(task, donor.alive_ms(epoch), broke) {
+            if let Some(filing) = flush_to(task, donor.frontier_ms(&key.1, epoch), broke) {
                 file(&self.cache, &mut self.stats, key, filing);
             }
             if broke {
@@ -1065,8 +1177,9 @@ impl Recorder {
         }
     }
 
-    /// Let go of the pairs nobody needs, keep every donor's selection the complete set still
-    /// needed, and ask the archive for every pair that must be seeded.
+    /// Let go of the pairs nobody needs, route every wanted pair to the core that records it
+    /// ([`Self::reroute`]), keep every donor's selection the complete set routed to it, and ask the
+    /// archive for every pair that must be seeded.
     fn reconcile(&mut self, now: Instant, now_ms: i64) {
         let mut wanted: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for (key, task) in &mut self.tasks {
@@ -1080,41 +1193,57 @@ impl Recorder {
             if !task.is_live() && task.seed().is_none() {
                 continue;
             }
-            let alive_ms = task
-                .live_epoch()
-                .and_then(|epoch| self.donors.get(&key.0)?.alive_ms(epoch));
+            let alive_ms = task.live_epoch().and_then(|epoch| {
+                self.donors
+                    .get(self.routes.get(key)?)?
+                    .frontier_ms(&key.1, epoch)
+            });
             if let Some(filing) = flush_to(task, alive_ms, true) {
                 file(&self.cache, &mut self.stats, key, filing);
             }
             task.stop();
             line(&format!("released {} {}", key.0, key.1));
         }
-        for exchange in self.donors.keys() {
-            wanted.entry(exchange.clone()).or_default();
+        self.routes
+            .retain(|key, _| wanted.get(&key.0).is_some_and(|m| m.contains(&key.1)));
+        self.reroute(&wanted);
+        // Every donor gets its complete set, an empty one included: that lets its last pair go.
+        let mut selections: BTreeMap<CoreId, BTreeSet<String>> = self
+            .donors
+            .keys()
+            .map(|&core| (core, BTreeSet::new()))
+            .collect();
+        for ((_, market), &core) in &self.routes {
+            selections.entry(core).or_default().insert(market.clone());
         }
         let mut in_flight: usize = self.donors.values().map(Donor::in_flight).sum();
-        for (exchange, markets) in wanted {
+        for (core, markets) in selections {
             if !markets.is_empty()
-                && !self.donors.contains_key(&exchange)
-                && !self.connect_donor(&exchange, now)
+                && !self.donors.contains_key(&core)
+                && !self.connect_donor(core, now)
             {
                 continue;
             }
-            let Some(donor) = self.donors.get_mut(&exchange) else {
+            let Some(donor) = self.donors.get_mut(&core) else {
                 continue;
             };
             if !donor.is_ready() {
                 continue;
             }
             if let Err(e) = donor.select(&markets, now) {
-                line(&format!("select {exchange} ({} pairs): {e}", markets.len()));
+                line(&format!(
+                    "select {} core={} ({} pairs): {e}",
+                    donor.exchange,
+                    crate::feed::core_label(core),
+                    markets.len()
+                ));
                 continue;
             }
             for market in markets {
                 if in_flight >= MAX_IN_FLIGHT {
                     break;
                 }
-                let key = (exchange.clone(), market);
+                let key = (donor.exchange.clone(), market);
                 let Some(task) = self.tasks.get_mut(&key).filter(|t| t.needs_seed()) else {
                     continue;
                 };
@@ -1128,7 +1257,7 @@ impl Recorder {
                             "asked {} {} core={}{}",
                             key.0,
                             key.1,
-                            crate::feed::core_label(donor.core),
+                            crate::feed::core_label(core),
                             if fresh {
                                 ""
                             } else {
@@ -1155,24 +1284,121 @@ impl Recorder {
         }
     }
 
-    /// Connect a donor for `exchange` from the first core of it that is not shunned.
-    fn connect_donor(&mut self, exchange: &str, now: Instant) -> bool {
+    /// Route every wanted pair to the core that records it ([`route::route`]), from the registry
+    /// as it is now: modes, lists and names arrive on the feed threads, and a pass every tick
+    /// picks them up without being told. A pair whose core changes is moved
+    /// ([`Self::move_key`]).
+    ///
+    /// Args:
+    ///     wanted: The pairs some recording wants selected, by exchange.
+    fn reroute(&mut self, wanted: &BTreeMap<String, BTreeSet<String>>) {
+        self.drop_moved_donors();
+        let mut moves: Vec<(Key, Option<CoreId>)> = Vec::new();
+        let registry = cores();
+        for (exchange, markets) in wanted {
+            let candidates: Vec<route::Candidate<'_>> = registry
+                .iter()
+                .filter(|c| c.exchange.as_deref() == Some(exchange.as_str()))
+                .filter(|c| !self.shunned.contains_key(&c.server.id))
+                .map(|c| route::Candidate {
+                    id: c.server.id,
+                    compact: c.compact,
+                    catalog: c.catalog.as_deref(),
+                    running: self.donors.contains_key(&c.server.id),
+                })
+                .collect();
+            let current: HashMap<Box<str>, CoreId> = self
+                .routes
+                .iter()
+                .filter(|(key, _)| key.0 == *exchange)
+                .map(|(key, &core)| (Box::from(key.1.as_str()), core))
+                .collect();
+            let routed = route::route(&candidates, markets, &current);
+            for market in markets {
+                let to = routed.get(market).copied();
+                if current.get(market.as_str()).copied() != to {
+                    moves.push(((exchange.clone(), market.clone()), to));
+                }
+            }
+        }
+        drop(registry);
+        for (key, to) in moves {
+            self.move_key(key, to);
+        }
+    }
+
+    /// Drop every donor whose core no longer names the exchange the donor was connected for. A
+    /// feed that reconnects onto another venue renames its core without restarting it
+    /// (`FeedMsg::Identity`), and a donor keys its pairs by the exchange it was connected for: kept,
+    /// it would be handed the new venue's pairs and look them up under the old key.
+    fn drop_moved_donors(&mut self) {
+        let moved: Vec<CoreId> = {
+            let registry = cores();
+            self.donors
+                .iter()
+                .filter(|(core, donor)| {
+                    registry
+                        .iter()
+                        .find(|c| c.server.id == **core)
+                        .and_then(|c| c.exchange.as_deref())
+                        != Some(donor.exchange.as_str())
+                })
+                .map(|(core, _)| *core)
+                .collect()
+        };
+        for core in moved {
+            self.drop_donor(core, "its core no longer names this exchange");
+        }
+    }
+
+    /// Route `key` to `to`, or to no core. A recording running on the previous core files what
+    /// that donor's stream brought and stops; the new core seeds it again on this same pass.
+    fn move_key(&mut self, key: Key, to: Option<CoreId>) {
+        let from = match to {
+            Some(core) => self.routes.insert(key.clone(), core),
+            None => self.routes.remove(&key),
+        };
+        let Some(from) = from else {
+            return;
+        };
+        if let Some(task) = self.tasks.get_mut(&key) {
+            let alive_ms = task
+                .live_epoch()
+                .and_then(|epoch| self.donors.get(&from)?.frontier_ms(&key.1, epoch));
+            if let Some(filing) = flush_to(task, alive_ms, true) {
+                file(&self.cache, &mut self.stats, &key, filing);
+            }
+            task.stop();
+        }
+        let to = to.map_or_else(
+            || "none (no eligible core loads it)".to_string(),
+            |core| format!("core={}", crate::feed::core_label(core)),
+        );
+        line(&format!(
+            "moved {} {}: core={} -> {to}",
+            key.0,
+            key.1,
+            crate::feed::core_label(from)
+        ));
+    }
+
+    /// Connect a donor of `core`, the core a pair was routed to, while the registry still holds
+    /// it under an exchange.
+    fn connect_donor(&mut self, core: CoreId, now: Instant) -> bool {
         let picked = cores()
             .iter()
-            .filter(|c| c.exchange.as_deref() == Some(exchange))
-            .filter(|c| !self.shunned.contains_key(&c.server.id))
-            .min_by_key(|c| c.server.id)
-            .map(|c| (c.server.clone(), c.endpoint));
-        let Some((server, endpoint)) = picked else {
+            .find(|c| c.server.id == core)
+            .and_then(|c| Some((c.server.clone(), c.endpoint, c.exchange.clone()?)));
+        let Some((server, endpoint, exchange)) = picked else {
             return false;
         };
-        match Donor::connect(&server, endpoint, now) {
+        match Donor::connect(&server, endpoint, exchange.clone(), now) {
             Ok(donor) => {
                 line(&format!(
                     "donor {exchange} core={}: connecting",
-                    crate::feed::core_label(server.id)
+                    crate::feed::core_label(core)
                 ));
-                self.donors.insert(exchange.to_string(), donor);
+                self.donors.insert(core, donor);
                 true
             }
             // Its feed has not resolved the host name yet: the next tick tries again, and a shun
@@ -1184,44 +1410,54 @@ impl Recorder {
                 false
             }
             Err(e) => {
-                self.shunned.insert(server.id, now);
+                self.shunned.insert(core, now);
                 line(&format!(
                     "donor {exchange} core={}: connect failed: {e:#}",
-                    crate::feed::core_label(server.id)
+                    crate::feed::core_label(core)
                 ));
                 false
             }
         }
     }
 
-    /// Disconnect a donor. Its recordings file what its stream brought and stop; the next donor
-    /// of the exchange seeds them again.
-    fn drop_donor(&mut self, exchange: &str, why: &str) {
-        let Some(donor) = self.donors.remove(exchange) else {
+    /// Disconnect a donor. The recordings routed to it file what its stream brought, stop, and
+    /// lose their route; the next pass routes them again.
+    fn drop_donor(&mut self, core: CoreId, why: &str) {
+        let Some(donor) = self.donors.remove(&core) else {
             return;
         };
-        for (key, task) in &mut self.tasks {
-            if key.0 != exchange {
+        let routed: Vec<Key> = self
+            .routes
+            .iter()
+            .filter(|(_, routed)| **routed == core)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in routed {
+            self.routes.remove(&key);
+            let Some(task) = self.tasks.get_mut(&key) else {
                 continue;
-            }
-            let alive_ms = task.live_epoch().and_then(|epoch| donor.alive_ms(epoch));
+            };
+            let alive_ms = task
+                .live_epoch()
+                .and_then(|epoch| donor.frontier_ms(&key.1, epoch));
             if let Some(filing) = flush_to(task, alive_ms, true) {
-                file(&self.cache, &mut self.stats, key, filing);
+                file(&self.cache, &mut self.stats, &key, filing);
             }
             task.stop();
         }
         line(&format!(
-            "donor {exchange} core={}: dropped ({why})",
-            crate::feed::core_label(donor.core)
+            "donor {} core={}: dropped ({why})",
+            donor.exchange,
+            crate::feed::core_label(core)
         ));
     }
 
     /// File every recording up to its frontier, disconnect the donors, write the summary, and
     /// wait for the file to take it all.
     fn shutdown(&mut self) {
-        let exchanges: Vec<String> = self.donors.keys().cloned().collect();
-        for exchange in exchanges {
-            self.drop_donor(&exchange, "stopping");
+        let cores: Vec<CoreId> = self.donors.keys().copied().collect();
+        for core in cores {
+            self.drop_donor(core, "stopping");
         }
         self.summary("stopped");
         if !self.cache.sync(SHUTDOWN_SYNC) {
@@ -1311,11 +1547,33 @@ impl Recorder {
         let ready = self.donors.values().filter(|d| d.is_ready()).count();
         let pairs: usize = self.donors.values().map(Donor::selected).sum();
         let asking: usize = self.donors.values().map(Donor::in_flight).sum();
-        let recording = self.tasks.values().filter(|t| t.is_live()).count();
+        // A live task whose donor has no observed ring for the market records nothing: it is
+        // counted apart, so the summary does not report as recording what files nothing.
+        let (recording, unobserved) = self
+            .tasks
+            .iter()
+            .filter_map(|(key, task)| task.live_epoch().map(|epoch| (key, epoch)))
+            .fold((0usize, 0usize), |(rec, blind), (key, epoch)| {
+                let observed = self
+                    .donor_of(key)
+                    .and_then(|d| d.frontier_ms(&key.1, epoch))
+                    .is_some();
+                if observed {
+                    (rec + 1, blind)
+                } else {
+                    (rec, blind + 1)
+                }
+            });
+        // Wanted pairs no eligible core loads: their tape is left to catch-up from the venue.
+        let unrouted = self
+            .tasks
+            .iter()
+            .filter(|(key, task)| task.wants_pair() && !self.routes.contains_key(*key))
+            .count();
         let (known, queued, skipped) = self.catchup.sizes();
         let (live_closes, listed_closes) = self.closed.sizes();
         line(&format!(
-            "{what}: keys {} (recording {recording}), pairs {pairs} (asking {asking}), donors {} ({ready} ready), requests {}, answers {}, failed {}, filed {} prints in {} spans, lost {} s in {} gaps, clipped {}, late {}, breaks {}, stale opens skipped {}, resumed {}, known trades {known} (queued {queued}, skipped {skipped}), chart closes {live_closes} live + {listed_closes} listed, {}",
+            "{what}: keys {} (recording {recording}, no ring {unobserved}, no core {unrouted}), pairs {pairs} (asking {asking}), donors {} ({ready} ready), requests {}, answers {}, failed {}, filed {} prints in {} spans, lost {} s in {} gaps (regained {} s), clipped {}, late {}, breaks {}, stale opens skipped {}, resumed {}, known trades {known} (queued {queued}, skipped {skipped}), chart closes {live_closes} live + {listed_closes} listed, {}",
             self.tasks.len(),
             self.donors.len(),
             s.requests,
@@ -1325,6 +1583,7 @@ impl Recorder {
             s.spans,
             s.lost_ms / 1_000,
             s.gaps,
+            s.regained_ms / 1_000,
             s.clipped,
             s.late,
             s.breaks,

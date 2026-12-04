@@ -246,6 +246,7 @@ fn row(
         server_version_suffix: None,
         version_behind,
         update: None,
+        restarting: false,
     }
 }
 
@@ -279,5 +280,6 @@ fn server(
         process_memory_mb: Some(400),
         free_physical_memory_mb: Some(800),
         logical_cpu_count: Some(4),
+        linux: None,
     }
 }

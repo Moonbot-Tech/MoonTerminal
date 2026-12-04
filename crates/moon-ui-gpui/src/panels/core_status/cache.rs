@@ -587,6 +587,7 @@ impl CoreStatusView {
                 // number only: a build letter never makes a core behind (user decision)
                 version_behind: model::version_behind_of(server_version, fleet_newest),
                 update: b.session.core_update_phase(id).cloned(),
+                restarting: core.is_some_and(|core| core.restart.is_some()),
             });
         }
         out
@@ -682,6 +683,13 @@ impl CoreStatusView {
                     .cores
                     .iter()
                     .any(|core| b.warn.core_exch_warn(core.id));
+                // Read here, on the same 1 Hz rebuild as the rest of the card, rather than on its
+                // own trigger: a maintenance phase changes over minutes, not frames.
+                let store = b.session.store();
+                group.linux =
+                    super::linux::server_linux(group.cores.iter().map(|core| core.id), |id| {
+                        store.core(id)
+                    });
             }
             let scope = self.effective_scope(b);
             let core_ids: HashSet<CoreId> = scope.ids().iter().copied().collect();

@@ -302,6 +302,8 @@ fn the_kind_filter_omits_hidden_chart_wall_rows() {
         kind: kind.to_string(),
         kind_ordinal,
         folder_path: String::new(),
+        last_edit_ms: 0,
+        active: Some(false),
         checked: false,
         is_short: false,
         fields: Vec::new(),
@@ -322,12 +324,12 @@ fn the_kind_filter_omits_hidden_chart_wall_rows() {
 #[test]
 fn start_stop_labels_carry_the_count_only_when_there_is_one() {
     let _locale = crate::test_locale::force("en");
-    let (start, stop) = super::start_stop_labels(0);
+    let (start, stop) = super::start_stop_labels(0, 0);
     assert!(
         !start.contains('0') && !stop.contains('0'),
         "{start} / {stop}"
     );
-    let (start, stop) = super::start_stop_labels(12);
+    let (start, stop) = super::start_stop_labels(12, 12);
     assert!(
         start.contains("(12)") && stop.contains("(12)"),
         "{start} / {stop}"
@@ -366,7 +368,7 @@ fn the_footer_keeps_one_row_and_its_count_in_every_locale(cx: &mut gpui::TestApp
                 "{code}: icon footer {:.1}px wider than the {MIN_TREE_W}px minimum",
                 footer_icons_width(cx)
             );
-            let widths = footer_label_width(cx, 12, 999);
+            let widths = footer_label_width(cx, 12, 999, 999);
             let at_default = footer_density(DEFAULT_TREE_W, &widths, 999, cx);
             assert_ne!(at_default, FooterDensity::Icons, "{code}: count hidden");
             let mut last = rank(footer_density(2000.0, &widths, 999, cx));
@@ -378,7 +380,7 @@ fn the_footer_keeps_one_row_and_its_count_in_every_locale(cx: &mut gpui::TestApp
             // With nothing to act on the footer has two states and never a count: every label
             // where the pane holds them all (a compact script does at the default width), bare
             // icons otherwise.
-            let idle = footer_density(DEFAULT_TREE_W, &footer_label_width(cx, 0, 0), 0, cx);
+            let idle = footer_density(DEFAULT_TREE_W, &footer_label_width(cx, 0, 0, 0), 0, cx);
             assert!(
                 matches!(idle, FooterDensity::Full | FooterDensity::Icons),
                 "{code}: nothing to act on has no count to show, got {idle:?}"

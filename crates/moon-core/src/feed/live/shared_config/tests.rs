@@ -1280,7 +1280,7 @@ fn wire_round_trip(cfg: &SharedConfig) -> SharedConfig {
     moonproto::shared_config::parse_payload(&bytes).expect("and parses back")
 }
 
-/// The exit-cancel flag of Moonbot 7.73 N2 reaches the wire from the "Основные" page, both ways.
+/// The exit-cancel flag of Moonbot 7.73 N2 reaches the wire from the order-rules area, both ways.
 ///
 /// Through the whole path — projection, page edit, writer, moonproto's own serializer and parser —
 /// so a projection that dropped the field or a writer that never named it fails here, not on a

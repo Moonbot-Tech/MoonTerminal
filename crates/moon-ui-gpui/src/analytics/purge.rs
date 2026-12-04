@@ -66,7 +66,7 @@ const PURGE_PASSES: usize = 3;
 pub(in crate::analytics) enum PurgeMode {
     /// Hide only the exact report rows counted for confirmation.
     RowsOnly,
-    /// Hide all rows, disable and delete the strategy, then clean an empty folder.
+    /// Uncheck a stopped strategy, confirm its deletion, hide its rows and clean its empty folder.
     Whole,
 }
 
@@ -118,6 +118,7 @@ impl PurgeMode {
             (Self::RowsOnly, PurgeFail::Confirm) => "analytics.purge.rows.timeout",
             (_, PurgeFail::Send) => "analytics.purge.send_failed",
             (_, PurgeFail::Confirm) => "analytics.purge.timeout",
+            (_, PurgeFail::Activity) => "analytics.purge.need_stopped",
             (_, PurgeFail::CoreLost) => "analytics.purge.core_lost",
         }
     }
@@ -169,14 +170,12 @@ fn purge_core_visible(workspace: Option<&[u64]>, core_uid: u64) -> bool {
 /// steps directly instead of looking their positions up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PurgeStep {
-    /// Hide the closed trades currently attributed to the strategy.
-    Rows,
-    /// Disable the strategy without changing the core-wide trading state.
+    /// Uncheck an inactive strategy before deleting it.
     Disable,
-    /// Trades that closed while the strategy was still enabled, caught after it went off.
-    Sweep,
-    /// Delete the strategy only after its closed trades have been swept.
+    /// Wait for the core to confirm removal before modifying its report.
     Delete,
+    /// Hide the closed trades attributed to the strategy.
+    Rows,
 }
 
 impl PurgeStep {
@@ -185,23 +184,19 @@ impl PurgeStep {
         match self {
             PurgeStep::Rows => "analytics.purge.step_rows",
             PurgeStep::Disable => "analytics.purge.step_disable",
-            PurgeStep::Sweep => "analytics.purge.step_sweep",
             PurgeStep::Delete => "analytics.purge.step_delete",
         }
     }
 
     /// Every step, for rendering the progress list.
-    const ORDER: [PurgeStep; 4] = [
-        PurgeStep::Rows,
-        PurgeStep::Disable,
-        PurgeStep::Sweep,
-        PurgeStep::Delete,
-    ];
+    const ORDER: [PurgeStep; 3] = [PurgeStep::Disable, PurgeStep::Delete, PurgeStep::Rows];
 }
 
 /// How a step ended badly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PurgeFail {
+    /// The core must confirm this strategy is stopped before a complete purge.
+    Activity,
     /// The command could not be queued on the local session channel.
     Send,
     /// The command was queued but the core never confirmed it.
@@ -746,12 +741,10 @@ impl PurgeRun {
 
     /// The whole ordered sequence.
     async fn run(&mut self, cx: &mut AsyncApp) -> Result<(), PurgeStop> {
-        self.open_step(cx, PurgeStep::Rows)?;
         if self.mode == PurgeMode::RowsOnly {
+            self.open_step(cx, PurgeStep::Rows)?;
             return self.purge_exact_rows(cx).await;
         }
-        self.purge_rows(cx, PurgeStep::Rows).await?;
-
         self.open_step(cx, PurgeStep::Disable)?;
         // Read BEFORE the send: the core's acknowledgement is the only proof the checkbox change
         // was committed, and `StrategyRow.checked` is not — the protocol library flips its own
@@ -759,15 +752,12 @@ impl PurgeRun {
         let before = self.with_view(cx, |view, cx| {
             let backend = view.backend.read(cx);
             let core = backend.session.store().core(self.core_uid)?;
-            let checked = core
-                .strategies
-                .iter()
-                .find(|s| s.id == self.sid)
-                .is_some_and(|s| s.checked);
-            Some((core.strategies_ack_rev, checked))
+            let row = core.strategies.iter().find(|s| s.id == self.sid)?;
+            Some((core.strategies_ack_rev, row.checked, row.active))
         });
         let (ack_before, was_checked) = match before.flatten() {
-            Some(before) => before,
+            Some((ack, checked, Some(false))) => (ack, checked),
+            Some(_) => return Err(PurgeStop::Failed(PurgeStep::Disable, PurgeFail::Activity)),
             None => return Err(PurgeStop::Failed(PurgeStep::Disable, PurgeFail::CoreLost)),
         };
         // An already-disabled strategy needs no delta, and the protocol sends no packet for an
@@ -792,11 +782,6 @@ impl PurgeRun {
             .await?;
         }
 
-        // Trades that closed between the first purge and the disable would otherwise outlive the
-        // strategy that made them.
-        self.open_step(cx, PurgeStep::Sweep)?;
-        self.purge_rows(cx, PurgeStep::Sweep).await?;
-
         self.open_step(cx, PurgeStep::Delete)?;
         // Capture provenance immediately before deletion. Analytics labels and report rows do not
         // carry the core's authoritative folder spelling, and a strategy already absent here must
@@ -820,6 +805,9 @@ impl PurgeRun {
         }
         self.await_strategy(cx, PurgeStep::Delete, |strategy, _| strategy.is_none())
             .await?;
+
+        self.open_step(cx, PurgeStep::Rows)?;
+        self.purge_rows(cx, PurgeStep::Rows).await?;
 
         // Folder deletion has no dedicated acknowledgement. Capture the complete placement state
         // with the fresh post-delete snapshot so the feed thread can fail closed if this terminal
@@ -1012,7 +1000,7 @@ impl AnalyticsView {
         let Some(op) = self.strat_purge.as_mut().filter(|op| op.seq == seq) else {
             return;
         };
-        op.state = PurgeState::Running(PurgeStep::Rows);
+        op.state = PurgeState::Running(mode.steps()[0]);
         cx.notify();
 
         // The sequence's own reads bypass `spawn_db`, so count them here: the refresh gate uses
@@ -1142,7 +1130,7 @@ fn purge_body(view: Entity<AnalyticsView>, cx: &mut gpui::App) -> AnyElement {
             if let PurgeState::Failed { step, fail } = state {
                 let key = op.mode.failure_key(*fail);
                 let message = match fail {
-                    PurgeFail::CoreLost => t!(key).to_string(),
+                    PurgeFail::CoreLost | PurgeFail::Activity => t!(key).to_string(),
                     _ => t!(key, step = t!(step.label_key())).to_string(),
                 };
                 body = body.child(MoonAlert::error("an-purge-error", message));

@@ -396,18 +396,36 @@ pub(super) fn run_lane(rx: &Receiver<LaneJob>, shared: &Shared) {
                         // rather than pin the same partial answer until unrelated cache eviction.
                         // The same holds when the walk was abandoned and the tile store served
                         // the part of the focus it held: what it did not hold is still owed.
-                        remember_store(
-                            cache,
-                            request.intent,
-                            stage.key,
-                            Remembered::Ready {
-                                series: series.clone(),
-                                ticks_settled: !retry_on_reopen,
-                            },
-                        );
+                        // A held-tape stage leaves the remembered bar-less answer in place: a
+                        // reopen queues the same stage, which asks no venue either.
+                        if stage.fallback.is_none() {
+                            remember_store(
+                                cache,
+                                request.intent,
+                                stage.key,
+                                Remembered::Ready {
+                                    series: series.clone(),
+                                    ticks_settled: !retry_on_reopen,
+                                },
+                            );
+                        }
                         // Normal, not an error, for the same reason as the candle send above.
                         let mut served = Served {
                             outcome: TradeReplayOutcome::Ready(series),
+                            tick_stage: None,
+                        };
+                        let wait = arm_native_wait(&request, &mut served, Instant::now());
+                        if request.reply.send(served.outcome).is_ok() {
+                            if let Some(wait) = wait {
+                                hand_back(request, wait);
+                            }
+                        }
+                    }
+                    // Nothing held behind a bar-less answer: send that answer again, so the
+                    // requester keeps it rather than an empty chart.
+                    Err(Some(_)) if stage.fallback.is_some() => {
+                        let mut served = Served {
+                            outcome: stage.fallback.expect("checked by the guard"),
                             tick_stage: None,
                         };
                         let wait = arm_native_wait(&request, &mut served, Instant::now());

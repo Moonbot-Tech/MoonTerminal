@@ -144,6 +144,7 @@ fn fixture() -> (Vec<CoreStatusRow>, Vec<ServerStatusGroup>) {
             server_version_suffix: None,
             version_behind: None,
             update: None,
+            restarting: false,
         })
         .collect();
     let mut groups = aggregate_servers(&rows, None);
@@ -343,6 +344,7 @@ fn sample(id: u64, name: &str, status: ConnStatus) -> CoreStatusRow {
         server_version_suffix: None,
         version_behind: None,
         update: None,
+        restarting: false,
     }
 }
 

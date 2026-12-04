@@ -36,12 +36,14 @@ pub(super) use identity::{
 pub(super) use news_trace::{
     license_state_from_proto, news_snapshot_from_proto, problems_from_proto, telegram_from_proto,
 };
-pub(super) use orders::{build_captured_rows, build_snapshot_rows, overlay_captured_rows};
+pub(super) use orders::{
+    build_captured_rows, build_snapshot_rows, overlay_captured_rows, round_trip_fee_pct,
+};
 pub use orders::{percentage_stop_price, percentage_take_price};
 pub(super) use settings::{
-    client_settings_from_proto, core_features_from_proto, profit_state_from_proto,
-    runtime_state_from_proto, settings_event_snapshot, snapshot_when, startup_status_from_proto,
-    sys_status_from_proto,
+    client_settings_from_proto, core_features_from_proto, core_test_build_from_proto,
+    core_update_progress_from_proto, profit_state_from_proto, runtime_state_from_proto,
+    settings_event_snapshot, snapshot_when, startup_status_from_proto, sys_status_from_proto,
 };
 pub(super) use wallet::{engine_action_result, folders_from_proto, strategies_publish_sig};
 
@@ -50,7 +52,7 @@ use identity::{api_days_and_unlimited, kept_at_unix};
 #[cfg(test)]
 use news_trace::{problems_supported, wire_text};
 #[cfg(test)]
-use orders::{stop_distance_pct, stop_loss_line_price};
+use orders::{armed_unfixed_stop_price, stop_distance_pct, stop_loss_line_price};
 #[cfg(test)]
 use wallet::display_folder_paths;
 

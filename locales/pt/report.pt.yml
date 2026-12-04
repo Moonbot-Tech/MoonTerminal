@@ -271,3 +271,5 @@ report.trade_log.copy_all: "Copiar tudo"
 report.trade_log.empty: "Log não encontrado: o arquivo do dia passou da retenção, ou o repasse de log estava desligado neste núcleo"
 
 report.access_denied: "O acesso à réplica dos relatórios não está disponível."
+report.only_real: "Exibindo apenas operações reais."
+report.show_emu: "Mostrar operações do emulador"

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{
     Shared, auth,
     capture::Captures,
-    tools::{number, string},
+    tools::{number, optional_number, string},
 };
 
 /// One preview is also its idempotency key; applying it twice cannot submit twice.
@@ -317,9 +317,7 @@ impl Owner {
             }
             "strategy_schema" => session.automation_schema(
                 require_core()?,
-                args.get("strategy_kind")
-                    .and_then(Value::as_u64)
-                    .map(|v| v as u8),
+                optional_number(&args, "strategy_kind").map(|v| v as u8),
                 args.get("field").and_then(Value::as_str),
                 number(&args, "offset", 0) as usize,
             )?,
@@ -446,6 +444,17 @@ impl Owner {
                     .unwrap_or(self.sequence);
                 json!({"events":events,"next_cursor":cursor,"gap":after > self.sequence || self.events.front().is_some_and(|first| after>0 && after.saturating_add(1)<first.seq),
                     "delivery":"poll while connected; the AI host must schedule observation and notifications"})
+            }
+            // `market_candles` asks only this of the owner — the core's exchange and which of the
+            // named markets it lists; the read and any exchange fetch run off this thread.
+            super::tools::CANDLES_SCOPE => {
+                let markets: Vec<String> = args["markets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| m.as_str().map(str::to_owned))
+                    .collect();
+                session.automation_candle_scope(require_core()?, &markets)?
             }
             super::tools::REPORT_SCOPE => {
                 let cores = readable(cfg, &grant, &args["filter"]["cores"])?;
@@ -614,7 +623,12 @@ pub(super) fn cores(args: &Value) -> Result<Vec<u64>> {
 }
 
 /// Recheck capability without retaining the mutex over a core operation.
-fn authorize(shared: &Shared, who: &auth::Principal, scope: Scope, cores: &[u64]) -> Result<()> {
+pub(super) fn authorize(
+    shared: &Shared,
+    who: &auth::Principal,
+    scope: Scope,
+    cores: &[u64],
+) -> Result<()> {
     shared
         .auth
         .lock()
@@ -633,7 +647,10 @@ fn core_status(session: &SessionManager, id: u64) -> Value {
         "runtime_started":core.runtime_state.map(|s|s.is_started),"autodetect":core.runtime_state.map(|s|s.auto_detect_active),
         "cpu_percent":core.sys.process_cpu_percent,"memory_mb":core.sys.used_memory_mb,"transport_round_trip_ms":core.sys.round_trip_ms,
         "exchange_order_latency_ms":core.sys.order_api_latency_ms,"strategy_count":core.strategies.len(),"report_sync":core.report_sync.as_ref().map(|p|format!("{p:?}")),
-        "problems":core.problems.supported.then_some(core.problems.items.len())})
+        "problems":core.problems.supported.then_some(core.problems.items.len()),
+        // A Compact core (extreme RAM savings) loads only its checked strategies' whitelisted
+        // markets: a reader must not take a market missing from it for a missing market.
+        "compact":session.automation_compact(id)})
 }
 
 /// The cores a tool names, or every core the grant reaches when it names none.
@@ -757,6 +774,10 @@ fn brief(full: &Value) -> Value {
     }
     if !full["report_sync"].is_null() {
         row["report_catch_up"] = json!(true);
+    }
+    // Only a confirmed Compact core is a departure worth the overview's room.
+    if full["compact"] == true {
+        row["compact"] = json!(true);
     }
     row
 }

@@ -145,8 +145,12 @@ pub struct ScreenerView {
     shown: usize,
     /// Distinct cores represented by the rows after filtering.
     cores_shown: usize,
-    /// Whether the current publication scope contains multiple cores, even if none match.
+    /// Whether the current selection folds a multi-core scope into one row per coin per exchange;
+    /// false for a single core and for the per-core choice below.
     grouped_scope: bool,
+    /// The saved choice to list a multi-core scope one row per core
+    /// (`layout.screener_rows_per_core`), mirrored here so a re-select reads no layout.
+    rows_per_core: bool,
     /// Workspace scope marker over every live session, or `None` when the preset is unresolved.
     /// A resolved full scope still keeps a marker whose facts are empty. Screener is a group-less
     /// singleton with no `EffectiveCoreScope` of its own, so this is built with
@@ -363,11 +367,17 @@ impl ScreenerView {
         })
         .detach();
 
+        let rows_per_core = backend
+            .read(cx)
+            .layout
+            .screener_rows_per_core
+            .unwrap_or(false);
         let mut this = Self {
             backend,
             rows: Rc::new(Vec::new()),
             cores_shown: 0,
             grouped_scope: false,
+            rows_per_core,
             prepared: Default::default(),
             prepare_task: None,
             prepare_seq: 0,
@@ -465,6 +475,8 @@ impl ScreenerView {
         let seq = self.prepare_seq;
         let sort_key = self.sort_key.clone();
         let sort_desc = self.sort_desc;
+        // The same answer the selection gives, so a per-core choice primes no grouped cache.
+        let grouped = grouped_scope(&visible, self.rows_per_core);
         self.prepare_task = Some(cx.spawn(async move |this, cx| {
             let prepared = cx
                 .background_spawn(async move {
@@ -487,7 +499,7 @@ impl ScreenerView {
                     }
                     let mut prepared =
                         super::prepared::Prepared::new(entries, &sort_key, sort_desc);
-                    prepared.prime_partial_groups(&visible);
+                    prepared.prime_partial_groups(&visible, grouped);
                     // Read after the rows were signed: the kept book is the one they were signed
                     // with, or a newer one, and either says when the waiting rows settle.
                     prepared.listing_settles_ms = source.listing_settles_ms();
@@ -553,7 +565,7 @@ impl ScreenerView {
         });
         displayed.retain(|&core, rank| rank.is_some() && self.source_admits(core, venues));
         let allowed = self.prepared.ranks_for(&displayed);
-        let grouped = grouped_scope(&displayed);
+        let grouped = grouped_scope(&displayed, self.rows_per_core);
         self.grouped_scope = grouped;
         if self.prepared.needs_scope_prime(&allowed, grouped) {
             self.prime_scope(allowed, cx);
@@ -791,6 +803,25 @@ impl ScreenerView {
             .update(cx, |state, cx| state.set_value(DEFAULT_MIN_VOL, window, cx));
         // The saved sort was written with the rest of the layout above.
         self.apply_sort((DEFAULT_SORT.0.to_string(), DEFAULT_SORT.1), false, cx);
+    }
+
+    /// Switch a multi-core scope between one row per coin per exchange and one row per core, and
+    /// persist the choice.
+    ///
+    /// The published rows already hold every core's line, so the switch is a new selection over
+    /// them: no publication is started and no other panel is woken. "Default view" leaves this
+    /// choice alone; it restores columns, sort and the volume filter, not the row model.
+    fn set_rows_per_core(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.rows_per_core == on {
+            return;
+        }
+        self.rows_per_core = on;
+        self.backend.update(cx, |b, _| {
+            b.layout.screener_rows_per_core = Some(on);
+            b.layout_dirty = true;
+        });
+        self.filter_cached(cx);
+        cx.notify();
     }
 
     /// Persist visible column keys in canonical `COLS` order.
@@ -1134,6 +1165,20 @@ impl ScreenerView {
                     default_view.update(app, |t, cx| t.restore_default_view(window, cx));
                 }),
         );
+        // The row model sits with the view controls rather than the column list. The click reads
+        // the current state, as the column toggles below do: the menu stays open between clicks.
+        let rows_view = view.clone();
+        menu = menu.item(
+            MoonMenuItem::with_key(
+                "col-rows-per-core",
+                t!("screener.rows_per_core").to_string(),
+            )
+            .checked(self.rows_per_core)
+            .on_click(move |_, _, app| {
+                rows_view.update(app, |t, cx| t.set_rows_per_core(!t.rows_per_core, cx));
+            }),
+        );
+        menu = menu.item(MoonMenuItem::separator());
         // The All item enables every column or, when already checked, leaves only the first.
         let all_on = COLS.iter().all(|c| self.visible_cols.contains(c.0));
         let all_view = view.clone();
@@ -1347,9 +1392,10 @@ fn footer_counter(shown: usize, total: usize, cores: Option<usize>) -> String {
     }
 }
 
-/// Group by the selector's admitted sessions, including cores awaiting their first publication.
-fn grouped_scope(admitted: &HashMap<CoreId, Option<usize>>) -> bool {
-    admitted.len() > 1
+/// Group by the selector's admitted sessions, including cores awaiting their first publication,
+/// unless the trader chose one row per core.
+fn grouped_scope(admitted: &HashMap<CoreId, Option<usize>>, rows_per_core: bool) -> bool {
+    !rows_per_core && admitted.len() > 1
 }
 
 /// Explain the empty result using the filters that can account for it.
@@ -1772,7 +1818,7 @@ pub fn open(
     // Choose a display from saved geometry when supported, otherwise fall back to the owner display.
     let display_id = crate::window::windowing::saved_or_owner_display_id(
         saved.and_then(|g| g.display_uuid),
-        saved.map(|g| point(px(g.x as f32), px(g.y as f32))),
+        saved.is_some().then_some(bounds),
         owner,
         owner_display,
         cx,

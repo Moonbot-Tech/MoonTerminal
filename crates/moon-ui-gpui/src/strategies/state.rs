@@ -211,6 +211,8 @@ fn strategies_sig(b: &Backend, workspace_cores: Option<&[CoreId]>) -> u64 {
             a.wrapping_mul(31)
                 .wrapping_add(c.strategies_rev)
                 .wrapping_mul(31)
+                .wrapping_add(c.strategies_running_rev)
+                .wrapping_mul(31)
                 // The core's folder tree, which moves on its own: an empty folder created or
                 // deleted changes no strategy, and without this the window would not repaint for
                 // it — not even for the confirmation of a folder it created itself. It is also what

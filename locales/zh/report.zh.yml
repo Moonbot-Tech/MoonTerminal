@@ -271,3 +271,5 @@ report.trade_log.copy_all: "复制全部"
 report.trade_log.empty: "未找到日志：当天的文件已超过保留期限被删除，或该内核的日志接收已关闭"
 
 report.access_denied: "无法访问报告副本。"
+report.only_real: "仅显示实盘交易。"
+report.show_emu: "显示模拟交易"

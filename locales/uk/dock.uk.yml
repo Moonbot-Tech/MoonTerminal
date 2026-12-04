@@ -39,7 +39,7 @@ detects.cfg.vpos_below: "Під графіком (клік — над ним)"
 # What the feed states instead of a blank pane. Four different facts, four strings: only
 # `empty_no_cores` asks the user to go and connect something, and the shared hidden-by-preset
 # sentence (`workspace.scope.all_hidden`) outranks all three from `scope_empty_text`.
-detects.empty: "Детектів ще немає — картка з'явиться, щойно ядро надішле один"
+detects.empty: "Зараз сповіщень немає. Для карток стратегій увімкніть SoundAlert. Час показу задає KeepAlert."
 detects.empty_settings_hint: "Вигляд карток — шестірня ліворуч зверху"
 detects.empty_filtered: "Детекти є, але поточна область їх ховає"
 detects.empty_no_cores: "У цій групі немає доступних ядер — детектам нізвідки прийти"
