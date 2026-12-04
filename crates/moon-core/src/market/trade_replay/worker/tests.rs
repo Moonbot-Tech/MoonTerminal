@@ -1795,3 +1795,26 @@ fn bars_cached_short_of_the_window_outlive_the_venue() {
         ))
     ));
 }
+
+/// A window straddling the venue's retention: the venue sends only the newer minutes, the cache
+/// adds the older ones it holds, and where both hold a minute the venue's bar wins.
+///
+/// Breakage: the venue's partial rows served alone (the chart starts mid-window although the
+/// cache held the start), the cached bar overriding the fresh one, or the union out of order.
+#[test]
+fn venue_bars_are_filled_from_the_cache_where_it_sent_none() {
+    let bar = |t_open_ms: f64, close: f32| ChartCandle {
+        t_open_ms,
+        open: close,
+        high: close,
+        low: close,
+        close,
+        volume: 1.0,
+        quote_volume: close,
+    };
+    let venue = vec![bar(180_000.0, 30.0), bar(240_000.0, 40.0)];
+    let cached = vec![bar(60_000.0, 1.0), bar(120_000.0, 2.0), bar(180_000.0, 3.0)];
+    let merged = fill_from_cache(venue, cached);
+    let closes: Vec<f32> = merged.iter().map(|bar| bar.close).collect();
+    assert_eq!(closes, vec![1.0, 2.0, 30.0, 40.0]);
+}

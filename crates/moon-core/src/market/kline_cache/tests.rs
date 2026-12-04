@@ -1081,3 +1081,79 @@ fn a_fill_leaves_a_legacy_bar_in_place() {
     assert_eq!(rows[0].open, legacy_row.open, "{rows:?}");
     assert_eq!(rows[1], venue_new);
 }
+
+/// A one-minute day the kept list names outlives its 30 days, in both tables; an unlisted day of
+/// the same market, a kept day of another market and a day the list stops naming do not.
+///
+/// Breakage: the prune ignoring the list (an old trade's bars are lost on the next start, the
+/// report of 2026-12-03), sparing by market or day alone (a whole market kept forever), or a
+/// replacement that keeps a day no longer claimed.
+#[test]
+fn a_kept_minute_day_outlives_its_retention() {
+    let conn = rusqlite::Connection::open_in_memory().expect("in-memory db");
+    init_schema(&conn).expect("v2 schema");
+    let today = now_unix_ms() / DAY_MS;
+    let old = today - retention_days(1) - 5;
+    for (table, quote, market, day) in [
+        ("chunks_v2", true, "KEPT", old),
+        ("chunks", false, "KEPT", old),
+        ("chunks_v2", true, "KEPT", old - 1),
+        ("chunks_v2", true, "GONE", old),
+    ] {
+        conn.execute(
+            &format!(
+                "INSERT INTO {table}(exchange, market, kind, day, rows, updated_ms) VALUES(?1, ?2, 1, ?3, ?4, 0)"
+            ),
+            rusqlite::params![
+                "x",
+                market,
+                day,
+                packed_rows(&[candle((day * DAY_MS) as f64, 10.0)], day * DAY_MS, quote)
+            ],
+        )
+        .expect("seed minute chunk");
+    }
+    let inventory = kept::minute_inventory(&conn).expect("inventory");
+    assert_eq!(inventory.floor_day, Some(old - 1));
+    assert_eq!(inventory.keys.len(), 2);
+    let listed = kept::replace_kept(
+        &conn,
+        &[
+            ("x".into(), "KEPT".into(), old),
+            ("x".into(), "KEPT".into(), old),
+            ("x".into(), "GONE".into(), old - 1),
+        ],
+        true,
+    )
+    .expect("replace");
+    assert_eq!(listed, 2, "a duplicate claim is one day");
+    // An incomplete claim adds to the list: the days a row it could not resolve kept stay.
+    let added =
+        kept::replace_kept(&conn, &[("x".into(), "OTHER".into(), old)], false).expect("add");
+    assert_eq!(added, 3, "adding keeps the days already listed");
+    kept::replace_kept(
+        &conn,
+        &[
+            ("x".into(), "KEPT".into(), old),
+            ("x".into(), "GONE".into(), old - 1),
+        ],
+        true,
+    )
+    .expect("replace back");
+    prune_expired(&conn);
+    let left = |table: &str| -> Vec<(String, i64)> {
+        conn.prepare(&format!(
+            "SELECT market, day FROM {table} WHERE kind = 1 ORDER BY market, day"
+        ))
+        .expect("query")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("rows")
+        .collect::<Result<_, _>>()
+        .expect("left")
+    };
+    assert_eq!(left("chunks_v2"), vec![("KEPT".to_string(), old)]);
+    assert_eq!(left("chunks"), vec![("KEPT".to_string(), old)]);
+    assert_eq!(kept::replace_kept(&conn, &[], true).expect("clear"), 0);
+    prune_expired(&conn);
+    assert!(left("chunks_v2").is_empty(), "a day no longer claimed goes");
+}

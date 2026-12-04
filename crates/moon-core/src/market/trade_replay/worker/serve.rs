@@ -402,10 +402,11 @@ pub(super) fn serve(
         if let Some(served) = remembered_answer(remembered, None, &key, request.intent) {
             return served;
         }
+        // No venue to ask, so whatever the cache holds is the answer, covering the window or not.
         let mut series = compose(
             request,
             None,
-            read_cached_bars(request.address.cache.as_ref(), request).unwrap_or_default(),
+            read_cached_rows(request.address.cache.as_ref(), request).unwrap_or_default(),
         );
         let stage = stage_and_stamp(None, &key, &mut series);
         return Served {
@@ -515,10 +516,16 @@ pub(super) fn serve(
             return answer_without_bars(request, Some(venue), &key, cached, outcome);
         }
         WalkEnd::UnknownSymbol => {
-            return Served {
-                outcome: TradeReplayOutcome::Failed(TradeReplayFailure::UnknownSymbol),
-                tick_stage: None,
-            };
+            let outcome = TradeReplayOutcome::Failed(TradeReplayFailure::UnknownSymbol);
+            // A delisted market: the cache's bars, kept for the trades on it, are all there is.
+            // With none the answer stays the venue's, with no held-tape stage, as before.
+            if cached.is_empty() {
+                return Served {
+                    outcome,
+                    tick_stage: None,
+                };
+            }
+            return answer_without_bars(request, Some(venue), &key, cached, outcome);
         }
         WalkEnd::Failed(diagnostic) => {
             return Served {
@@ -576,7 +583,9 @@ pub(super) fn serve(
             false => answer_without_bars(request, Some(venue), &key, cached, outcome),
         };
     }
-    let mut series = compose(request, Some(venue), rows);
+    // A window straddling the venue's retention gets only its newer part from the venue; the
+    // cache may hold the older part, and nothing else will.
+    let mut series = compose(request, Some(venue), fill_from_cache(rows, cached));
     // Only a COMPLETE run may be remembered. Pages are issued left to right, so a cancelled run
     // holds the window's left-hand prefix — typically missing exactly the bars around the exit —
     // and the in-memory ring, unlike the SQLite path, has no coverage re-check to catch that on

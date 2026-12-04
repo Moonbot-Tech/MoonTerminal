@@ -202,19 +202,34 @@ pub(super) fn total_ticks(cache: &VecDeque<(OutcomeKey, Remembered)>) -> usize {
         .sum()
 }
 
-/// Read the window's bars from the shared kline cache, when it covers the window.
+/// The venue's bars with the cache's bars added where the venue sent none.
+///
+/// Both are the venue's own one-minute bars — the cache's were fetched from it earlier — so they
+/// never disagree in kind; where both hold a minute the venue's fresh one wins. A window
+/// straddling the venue's kline retention gets only its newer part from the venue, and the cache
+/// may hold the older part: dropped, the chart started mid-window.
 ///
 /// Args:
-///     cache: The open cache, if the terminal supplied one.
-///     request: The request being served.
+///     venue: Bars the venue sent, ascending.
+///     cached: Bars the cache held for the window, ascending.
 ///
 /// Returns:
-///     Bars covering the whole window, or `None` to fall through to the network.
-pub(super) fn read_cached_bars(
-    cache: Option<&KlineCache>,
-    request: &TradeReplayRequest,
-) -> Option<Vec<ChartCandle>> {
-    read_cached_rows(cache, request).filter(|rows| cached_rows_cover(rows, request))
+///     The union, ascending by open time.
+pub(super) fn fill_from_cache(
+    venue: Vec<ChartCandle>,
+    cached: Vec<ChartCandle>,
+) -> Vec<ChartCandle> {
+    if cached.is_empty() {
+        return venue;
+    }
+    let mut by_open: std::collections::BTreeMap<i64, ChartCandle> = cached
+        .into_iter()
+        .map(|bar| (bar.t_open_ms as i64, bar))
+        .collect();
+    for bar in venue {
+        by_open.insert(bar.t_open_ms as i64, bar);
+    }
+    by_open.into_values().collect()
 }
 
 /// Whether bars read from the cache cover the whole window, gaps of a quiet market allowed.

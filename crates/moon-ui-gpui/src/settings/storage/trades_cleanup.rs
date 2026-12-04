@@ -17,6 +17,7 @@
 //! the trim itself all block. The one thing taken on the UI thread is the [`CleanupContext`] —
 //! handles and settings, not state.
 
+mod candles;
 pub(crate) mod startup;
 
 use std::collections::HashMap;
@@ -256,9 +257,11 @@ struct Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
-    fn new(inventory: &Inventory, quotes: &'a HashMap<u64, String>) -> Self {
+    /// A resolver whose name fallback matches against `keys` — the markets of the file being
+    /// claimed on.
+    fn new(keys: &[(String, String)], quotes: &'a HashMap<u64, String>) -> Self {
         Self {
-            by_name: NameIndex::of(inventory),
+            by_name: NameIndex::of(keys),
             quotes,
             addresses: HashMap::new(),
         }
@@ -328,7 +331,7 @@ fn build_keep(
     margins: Margins,
     mut live: impl FnMut(&TapeOwner) -> Option<(String, String)>,
 ) -> (KeepMap, CleanupPreview) {
-    let mut resolver = Resolver::new(inventory, quotes);
+    let mut resolver = Resolver::new(&inventory.keys, quotes);
     let mut keep = KeepMap::new();
     let mut preview = CleanupPreview {
         claimants: claimants.len(),
@@ -377,7 +380,7 @@ fn count_with_tape(
     mut live: impl FnMut(&TapeOwner) -> Option<(String, String)>,
     mut held: impl FnMut(&(String, String)) -> anyhow::Result<Option<Coverage>>,
 ) -> anyhow::Result<TapeCount> {
-    let mut resolver = Resolver::new(inventory, quotes);
+    let mut resolver = Resolver::new(&inventory.keys, quotes);
     let mut stored: HashMap<(String, String), Coverage> = HashMap::new();
     let mut out = TapeCount::default();
     for owner in claimants {
@@ -445,9 +448,10 @@ struct NameIndex {
 }
 
 impl NameIndex {
-    fn of(inventory: &Inventory) -> Self {
+    /// Index `keys` — a file's `(exchange, market)` pairs — by the upper-cased market.
+    fn of(keys: &[(String, String)]) -> Self {
         let mut markets: HashMap<String, Vec<(String, String)>> = HashMap::new();
-        for key in &inventory.keys {
+        for key in keys {
             markets
                 .entry(key.1.to_ascii_uppercase())
                 .or_default()
