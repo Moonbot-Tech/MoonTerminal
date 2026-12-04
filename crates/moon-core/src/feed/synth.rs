@@ -264,14 +264,13 @@ fn run_from(
         exchange_buys_cancel: true,
         force_cancel: true,
     }));
-    let _ = tx.send(FeedMsg::StrategiesRunning(
-        !env_flag("MOON_SYNTH_TRADING_OFF"),
-        None,
-    ));
+    let running = !env_flag("MOON_SYNTH_TRADING_OFF");
     let core_state = env_flag("MOON_SYNTH_CORE_STATE");
     let strategy = if core_state {
-        recorded::send_core_state(server.uid, tx)
+        // Sends the run state itself, after the strategies, with the ids it confirms running.
+        recorded::send_core_state(server.uid, running, tx)
     } else {
+        let _ = tx.send(FeedMsg::StrategiesRunning(running, None));
         (0, String::new())
     };
     if core_state {
