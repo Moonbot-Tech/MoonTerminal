@@ -40,3 +40,25 @@ fn a_spot_core_reads_its_book_from_the_predict_bit() {
         Some(CoreMarket::Spot(SpotBook::Predict))
     );
 }
+
+#[test]
+fn an_older_core_offers_no_spot_currency_list() {
+    assert_eq!(spot_currencies_from_handshake(&ServerInfo::default()), None);
+}
+
+#[test]
+fn offered_spot_currencies_keep_only_nameable_ones() {
+    let info = ServerInfo {
+        spot_currencies: Some(vec![
+            BaseCurrency::USDT,
+            BaseCurrency::EMPTY,
+            BaseCurrency::USDC,
+            BaseCurrency::UNKNOWN,
+        ]),
+        ..ServerInfo::default()
+    };
+    assert_eq!(
+        spot_currencies_from_handshake(&info),
+        Some(vec!["USDT".to_string(), "USDC".to_string()])
+    );
+}

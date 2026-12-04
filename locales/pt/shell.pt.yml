@@ -30,12 +30,18 @@ header.trade_real: "Real"
 header.trade_emu_tip: "Modo emulador. Mude nas configurações do núcleo (a engrenagem)."
 header.trade_real_tip: "Modo real. Mude nas configurações do núcleo (a engrenagem)."
 # Market badge beside the core selector (#855): the book a Hyperliquid core trades and the token
-# it settles in, or a core's quote currency; read-only.
+# it settles in, or a core's quote currency; a picker on a spot core offering several currencies.
 # crypto / Crypto / Predict are MoonBot's own book names and stay Latin in every language.
 header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
 header.market.tip: "O mercado e a moeda com que o núcleo opera. Alteram-se numa janela do MoonBot; para outro mercado, um núcleo separado mantém o histórico de operações à parte."
+# Spot-currency picker on the market badge (MoonBot 7.73 N11): tooltip, confirmation, refusal.
+header.market.switch_tip: "Moeda spot do núcleo. Clique para alterá-la."
+header.market.switch_title: "Mudar a moeda para %{to}?"
+header.market.switch_question: "O núcleo \"%{core}\" passará de %{from} para %{to}."
+header.market.switch_note: "O núcleo recarrega sua lista de mercados e seu conjunto de estratégias (o MoonBot mantém um por moeda), e os gráficos deste núcleo são fechados."
+header.market.switch_not_sent: "Mudança de moeda não enviada: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Clique duplo abre Ativos"
 # Price ticker in the header, on the right beside the clock.
@@ -1016,3 +1022,4 @@ shell.compact_restart.body: "Estas moedas não estão mais nas listas brancas da
 shell.compact_restart.action: "Reiniciar…"
 shell.engine_action.extreme_memory_needs_linux: "este núcleo não troca o modo remotamente; só um núcleo Linux executado como serviço faz isso. No Windows, ative a economia extrema de RAM nas configurações de sistema do MoonBot e reinicie o núcleo."
 shell.engine_action.extreme_memory_no_answer: "O núcleo não respondeu: talvez já esteja reiniciando. Depois de reconectar, o selo Compact mostrará o novo modo."
+shell.engine_action.spot_currency_no_answer: "O núcleo não respondeu: uma mudança de moeda aceita fecha todas as conexões. Depois de reconectar, o selo de mercado no cabeçalho mostrará a nova moeda."

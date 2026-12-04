@@ -30,12 +30,18 @@ header.trade_real: "Gerçek"
 header.trade_emu_tip: "Emülatör kipi. Çekirdek ayarlarından değişir (dişli)."
 header.trade_real_tip: "Gerçek kip. Çekirdek ayarlarından değişir (dişli)."
 # Market badge beside the core selector (#855): the book a Hyperliquid core trades and the token
-# it settles in, or a core's quote currency; read-only.
+# it settles in, or a core's quote currency; a picker on a spot core offering several currencies.
 # crypto / Crypto / Predict are MoonBot's own book names and stay Latin in every language.
 header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
 header.market.tip: "Çekirdeğin işlem yaptığı piyasa ve para birimi. Bir MoonBot penceresinde değiştirilir; başka bir piyasa için ayrı bir çekirdek işlem geçmişini ayrı tutar."
+# Spot-currency picker on the market badge (MoonBot 7.73 N11): tooltip, confirmation, refusal.
+header.market.switch_tip: "Çekirdeğin spot para birimi. Değiştirmek için tıklayın."
+header.market.switch_title: "Para birimi %{to} olarak değiştirilsin mi?"
+header.market.switch_question: "\"%{core}\" çekirdeği %{from} biriminden %{to} birimine geçecek."
+header.market.switch_note: "Çekirdek piyasa listesini ve strateji setini yeniden yükler (MoonBot her para birimi için ayrı bir set tutar) ve bu çekirdeğin grafikleri kapanır."
+header.market.switch_not_sent: "Para birimi değişikliği gönderilmedi: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Çift tıklama Varlıkları açar"
 # Price ticker in the header, on the right beside the clock.
@@ -1016,3 +1022,4 @@ shell.compact_restart.body: "Bu coinler artık işaretli stratejilerin beyaz lis
 shell.compact_restart.action: "Yeniden başlat…"
 shell.engine_action.extreme_memory_needs_linux: "bu çekirdek modu uzaktan değiştirmez; bunu yalnızca hizmet olarak çalışan bir Linux çekirdeği yapar. Windows'ta MoonBot'un sistem ayarlarından aşırı RAM tasarrufunu açın ve çekirdeği yeniden başlatın."
 shell.engine_action.extreme_memory_no_answer: "Çekirdek yanıt vermedi: zaten yeniden başlıyor olabilir. Yeniden bağlandıktan sonra Compact rozeti yeni modu gösterir."
+shell.engine_action.spot_currency_no_answer: "Çekirdek yanıt vermedi: kabul edilen bir para birimi değişikliği tüm bağlantıları kapatır. Yeniden bağlandıktan sonra başlıktaki piyasa rozeti yeni para birimini gösterir."

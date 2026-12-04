@@ -133,20 +133,26 @@ impl Shell {
                     // A switched core restarts, and a restart that wins the race with the
                     // answer ends the wait as a timeout or a closed receiver: the switch may
                     // well have worked, so this is no failure — the badge tells after the
-                    // reconnect.
-                    let no_answer = !r.success
-                        && matches!(
-                            r.kind,
-                            moon_core::feed::EngineActionKind::ExtremeMemoryMode { .. }
-                        )
-                        && (r.error_msg.contains("timed out")
-                            || r.error_msg.contains("closed before response"));
-                    let note = if no_answer {
-                        moon_ui::MoonNotification::warning(
-                            rust_i18n::t!("shell.engine_action.extreme_memory_no_answer")
-                                .to_string(),
-                        )
-                        .title(format!("{core}: {action}"))
+                    // reconnect. An accepted spot-currency switch never answers at all: the
+                    // core closes every session instead (moonproto docs/ui.md), so the same
+                    // two endings are its success as often as not.
+                    let no_answer_key = match r.kind {
+                        moon_core::feed::EngineActionKind::ExtremeMemoryMode { .. } => {
+                            Some("shell.engine_action.extreme_memory_no_answer")
+                        }
+                        moon_core::feed::EngineActionKind::SpotCurrency { .. } => {
+                            Some("shell.engine_action.spot_currency_no_answer")
+                        }
+                        _ => None,
+                    }
+                    .filter(|_| {
+                        !r.success
+                            && (r.error_msg.contains("timed out")
+                                || r.error_msg.contains("closed before response"))
+                    });
+                    let note = if let Some(key) = no_answer_key {
+                        moon_ui::MoonNotification::warning(rust_i18n::t!(key).to_string())
+                            .title(format!("{core}: {action}"))
                     } else if r.success {
                         moon_ui::MoonNotification::success(action)
                             .title(rust_i18n::t!("shell.engine_toast.ok", core = core).to_string())

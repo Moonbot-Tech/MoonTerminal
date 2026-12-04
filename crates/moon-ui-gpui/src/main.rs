@@ -343,6 +343,10 @@ struct Backend {
     /// Global "Center chart" request revision (Moonbot's Ctrl+Right): every `ChartTabs` drops the
     /// manual Y view of every chart it holds, recentres on the price and resumes live when it grows.
     center_chart_rev: u64,
+    /// Cores that changed market, as `(sequence, core)`, newest last; see `backend::market_switch`.
+    market_switch_log: Vec<(u64, CoreId)>,
+    /// Sequence of the newest `market_switch_log` entry; 0 before any.
+    market_switch_seq: u64,
     /// Window group whose Main stack should close its active chart for the built-in Esc binding.
     close_active_chart_group: Option<String>,
     /// Active-chart close-request revision, incremented on Esc.

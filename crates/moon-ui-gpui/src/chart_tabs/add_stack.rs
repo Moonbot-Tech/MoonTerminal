@@ -1218,6 +1218,36 @@ impl AddChartStack {
         }
     }
 
+    /// Close every chart of a core that changed market (MoonBot 7.73 N11 `MarketChanged`).
+    ///
+    /// Each shows a market the core no longer has. The panels empty themselves and the stack's
+    /// usual pruning removes or holds their slots, as when the user closes one; a custom tab's
+    /// observer then re-persists its coin list without them.
+    ///
+    /// Args:
+    ///     core: The core whose market changed.
+    ///     cx: Stack context.
+    ///
+    /// Returns:
+    ///     Whether a chart closed.
+    pub(crate) fn close_core(&mut self, core: CoreId, cx: &mut Context<Self>) -> bool {
+        let mut closed = false;
+        for entry in &self.charts {
+            if entry.core == core && entry.is_live(cx) {
+                entry
+                    .panel
+                    .update(cx, |panel, pcx| panel.close_all_panes(pcx));
+                closed = true;
+            }
+        }
+        if closed {
+            self.prune_or_hold(cx);
+            self.sync_compare(cx);
+            cx.notify();
+        }
+        closed
+    }
+
     pub(crate) fn close_all_panes(&mut self, cx: &mut Context<Self>) {
         for entry in &self.charts {
             entry

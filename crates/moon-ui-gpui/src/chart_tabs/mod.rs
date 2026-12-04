@@ -343,6 +343,8 @@ pub struct ChartTabs {
     last_switch_charts_rev: u64,
     /// Last observed `close_all_charts_rev`; a larger revision closes the Main stack.
     last_close_all_charts_rev: u64,
+    /// Last processed `Backend::market_switch_seq`; see [`Self::sync_market_switch_closes`].
+    last_market_switch_seq: u64,
     /// Last observed `center_chart_rev`; a larger revision centres every chart this group holds.
     last_center_chart_rev: u64,
     /// Last observed `close_active_chart_rev`; a larger revision closes Main's active chart.
@@ -431,6 +433,7 @@ impl ChartTabs {
         // Nor a Center chart press: replaying one would resume live on the new window's charts and
         // republish that into the application-wide Live flag, clearing a Pause set before it opened.
         let initial_center_chart_rev = backend.read(cx).center_chart_rev;
+        let initial_market_switch_seq = backend.read(cx).market_switch_seq();
         // Nor a scale pick addressed to a group of the same name: the consumer now FORCES the
         // scale, so a replay would drop the manual Y view of every fresh panel on creation.
         let initial_scale_rev = backend.read(cx).price_scale_rev;
@@ -621,6 +624,9 @@ impl ChartTabs {
             // Main or the selected core can change through ordinary Backend requests. An unchanged
             // failed target stays parked here; only the catalog channel re-arms catalog lookup.
             this.sync_auto_workspace_chart(cx);
+            // A core that changed market: a sequence compare, so it runs before the signature
+            // early return rather than widening the signature.
+            this.sync_market_switch_closes(cx);
             // The tool-settings panel belongs to an ARMED tool. Disarming — through the picker's
             // Cursor entry or a per-tool hotkey — closes it HERE, before the signature early return
             // below, so the slot cannot survive to re-open a panel nobody asked for the next time a
@@ -769,6 +775,7 @@ impl ChartTabs {
             last_super_zoom_rev: initial_super_zoom_rev,
             last_switch_charts_rev: 0,
             last_close_all_charts_rev: 0,
+            last_market_switch_seq: initial_market_switch_seq,
             last_center_chart_rev: initial_center_chart_rev,
             last_close_active_chart_rev: 0,
             last_x_sync_rev: initial_x_sync_rev,
@@ -1265,6 +1272,43 @@ impl ChartTabs {
         self.last_switch_charts_rev = rev;
         if ours {
             self.main.update(cx, |s, scx| s.cycle_active(scx));
+        }
+    }
+
+    /// Close every chart this group holds on a core that changed market — Main, AddToChart,
+    /// custom and detached stacks alike (MoonBot 7.73 N11 `MarketChanged`).
+    ///
+    /// The core's old markets are gone (a spot-currency switch turns BTCUSDT into BTCUSDC) and
+    /// MoonBot asks clients to drop that selection; left open, a chart keeps requesting a market
+    /// the core no longer serves and shows nothing. Each group follows the backend's switch log by
+    /// its own sequence, so every window acts on every switch exactly once.
+    fn sync_market_switch_closes(&mut self, cx: &mut Context<Self>) {
+        let (cores, seq) = self
+            .backend
+            .read(cx)
+            .market_switches_after(self.last_market_switch_seq);
+        if seq == self.last_market_switch_seq {
+            return;
+        }
+        self.last_market_switch_seq = seq;
+        for core in cores {
+            log::info!(
+                "group {}: closing the charts of core {core} after its market changed",
+                self.group
+            );
+            self.main.update(cx, |s, scx| {
+                s.close_core(core, scx);
+            });
+            for (_, _, stack) in self
+                .add
+                .iter()
+                .chain(self.custom.iter())
+                .chain(self.detached.iter())
+            {
+                stack.update(cx, |s, scx| {
+                    s.close_core(core, scx);
+                });
+            }
         }
     }
 

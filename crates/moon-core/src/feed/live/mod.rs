@@ -377,6 +377,9 @@ pub(super) fn run(
     // Address of the `ServerInfo` the book was last read from. The read allocates the deployer
     // name, so it runs only when the answer was replaced, not on every pass.
     let mut market_read_from: Option<usize> = None;
+    // The spot currencies last published (MoonBot 7.73 N11). Read with the book, from the same
+    // replaced answer, and compared for the same reason.
+    let mut last_spot_sent: Option<Vec<String>> = None;
     // Tracked separately from `identity_sent`: the two facts come from one payload but are gated
     // on different fields, so one can be publishable while the other is not.
     let mut version_sent = false;
@@ -751,6 +754,13 @@ pub(super) fn run(
                             let _ = tx.send(FeedMsg::CoreMarket(market.clone()));
                         }
                         last_market_sent = market;
+                    }
+                    let spot = crate::venue::market::spot_currencies_from_handshake(info);
+                    if spot.is_some() && spot != last_spot_sent {
+                        if let Some(spot) = &spot {
+                            let _ = tx.send(FeedMsg::SpotCurrencies(spot.clone()));
+                        }
+                        last_spot_sent = spot;
                     }
                 }
             }
