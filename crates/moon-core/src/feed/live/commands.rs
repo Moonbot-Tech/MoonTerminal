@@ -83,7 +83,8 @@ fn delete_stopped_strategy(client: &MoonClient, id: u64) -> Result<(), DeleteNot
 ///
 /// Reported as an Engine-action failure, so the user sees a toast: the dialog's own check ran
 /// against an older snapshot, and without the report a strategy the core started in between
-/// would simply stay in the tree with no word why, only a log line.
+/// would simply stay in the tree with no word why, only a log line. Only the user's own
+/// `CoreCmd::DeleteStrategy` reports it; the Analytics purge shows its own failure.
 #[derive(Debug)]
 struct DeleteNotSent {
     /// Display name of the strategy, or `strat <id>` when the snapshot had no row for it.
@@ -742,7 +743,8 @@ pub(super) fn drain_commands(
                             "core {} delete unchanged strategy {id} failed: {error}",
                             crate::feed::core_label(server.id)
                         );
-                        error.report(tx);
+                        // No toast: the Analytics purge, this command's one sender, waits for
+                        // the row to leave and shows its own failure; a toast would say it twice.
                     } else {
                         log::info!(
                             "core {} delete unchanged strategy {id}",

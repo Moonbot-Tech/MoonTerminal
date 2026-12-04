@@ -293,27 +293,31 @@ fn a_delete_not_sent_reports_one_failed_engine_action() {
     assert!(rx.try_recv().is_err(), "exactly one message per failure");
 }
 
-/// Both single-strategy delete arms hand their failure to the toast, not only to the log.
+/// The user's own delete hands its failure to the toast; the Analytics purge's conditional
+/// delete does not, because the purge reports a failed Delete step itself.
 ///
-/// Mutation: drop `error.report(tx)` from either arm — the refused delete is a log line again and
-/// the strategy silently stays in the tree.
+/// Mutation: drop `error.report(tx)` from the `DeleteStrategy` arm — the refused delete is a log
+/// line again and the strategy silently stays in the tree — or add it to the
+/// `DeleteStrategyIfUnchanged` arm — one refusal reaches the user twice, once as a sticky toast.
 #[test]
-fn both_delete_arms_report_a_delete_not_sent() {
-    for (start, end) in [
+fn only_the_users_delete_arm_reports_a_delete_not_sent() {
+    for (start, end, reports) in [
         (
             "Ok(CoreCmd::DeleteStrategy { id })",
             "Ok(CoreCmd::DeleteStrategyIfUnchanged",
+            1,
         ),
         (
             "Ok(CoreCmd::DeleteStrategyIfUnchanged",
             "Ok(CoreCmd::DeleteFolder",
+            0,
         ),
     ] {
         let arm = command_arm(SRC, start, end);
         assert_eq!(
             arm.matches("error.report(tx)").count(),
-            1,
-            "{start} must report its failed delete once"
+            reports,
+            "{start} must report its failed delete {reports} time(s)"
         );
     }
 }

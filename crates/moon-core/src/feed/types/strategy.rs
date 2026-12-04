@@ -68,8 +68,9 @@ pub enum EngineActionKind {
     CoreRestart,
     /// The core came back after the process restart this terminal asked for.
     CoreRestarted,
-    /// A single-strategy deletion this terminal asked for never left for the core. Only failures
-    /// use it: moonproto's delete is fire-and-forget, and a sent one shows as the row leaving.
+    /// A single-strategy deletion the user asked for never left for the core. Only failures use
+    /// it: moonproto's delete is fire-and-forget, and a sent one shows as the row leaving. The
+    /// Analytics purge's conditional delete does not use it: the purge reports its own failure.
     DeleteStrategy {
         /// The strategy's display name, or `strat <id>` when the core sent none.
         name: String,
