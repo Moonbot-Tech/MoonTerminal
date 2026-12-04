@@ -1972,7 +1972,12 @@ impl CoreData {
                         if idx >= raw_from {
                             self.server_log_raw.push_back(l.clone());
                         }
-                        self.log.push_back(LogLine::core(l.time_ms, l.msg));
+                        // The server stamps its local wall clock. The UI ring sorts UTC instants;
+                        // until ping measures the server offset, reception is our only UTC clock.
+                        let utc_ms = self.time_offset.offset_secs.map_or(l.recv_ms, |offset| {
+                            l.time_ms.saturating_sub(i64::from(offset) * 1000)
+                        });
+                        self.log.push_back(LogLine::core(utc_ms, l.msg));
                     }
                     if self.log.len() > MAX_LOG {
                         let drop = self.log.len() - MAX_LOG;

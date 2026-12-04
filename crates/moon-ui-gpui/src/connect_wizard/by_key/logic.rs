@@ -52,17 +52,63 @@ pub(super) enum FailScreen {
     Fallback,
 }
 
+/// A remote core cannot be reached at the loopback fallback encoded by an unconfigured key.
+pub(super) fn needs_remote_address(key: &CoreTarget) -> bool {
+    key.localhost_fallback
+        || matches!(&key.host, CoreHost::Ip(ip) if ip.is_loopback())
+        || matches!(&key.host, CoreHost::Name(name) if name.eq_ignore_ascii_case("localhost"))
+}
+
+/// Match an SSH export by its stable credential and destination. The boolean requests correction
+/// of an existing row's endpoint; its UID owns its local trade and strategy history.
+pub(super) fn existing_connection(
+    servers: &[moon_core::config::ServerConfig],
+    key: &str,
+    wanted: Option<&CoreTarget>,
+    discovered: bool,
+) -> Option<(u64, bool)> {
+    use moon_core::{
+        config::{parse_endpoint_override, target_from_key},
+        core_move::key_packet::ConnectionPacket,
+    };
+    let packet = discovered.then(|| ConnectionPacket::parse(key)).flatten();
+    let mut known = None;
+    for row in servers {
+        let saved_key = row.key.expose().trim();
+        let exact_key = saved_key == key;
+        if !exact_key
+            && !packet.as_ref().is_some_and(|new| {
+                ConnectionPacket::parse(saved_key).is_some_and(|old| old.same_key(new))
+            })
+        {
+            continue;
+        }
+        let saved = parse_endpoint_override(&row.endpoint_override)
+            .ok()
+            .flatten();
+        let target = target_from_key(saved_key, saved.as_ref());
+        if (!discovered && exact_key)
+            || target.as_ref().map(CoreTarget::text) == wanted.map(CoreTarget::text)
+        {
+            known = Some((row.uid, false));
+            break;
+        }
+        // A previously pasted addressless package belongs to this server once SSH identifies it.
+        // Allow the same credential at another explicit endpoint (a separate cloned core).
+        if discovered && (exact_key || target.as_ref().is_some_and(needs_remote_address)) {
+            known = Some((row.uid, true));
+        }
+    }
+    known
+}
+
 /// Missing server addresses take precedence; silence requires zero packets AND bytes.
 pub(super) fn pick_failure(
     class: Option<&FailureClass>,
     key: Option<&CoreTarget>,
     host: Host,
 ) -> FailScreen {
-    if host == Host::WindowsServer && key.is_some_and(|key| {
-        key.localhost_fallback
-            || matches!(&key.host, CoreHost::Ip(ip) if ip.is_loopback())
-            || matches!(&key.host, CoreHost::Name(name) if name.eq_ignore_ascii_case("localhost"))
-    }) {
+    if host == Host::WindowsServer && key.is_some_and(needs_remote_address) {
         return FailScreen::NoAddress;
     }
     match class {

@@ -458,6 +458,26 @@ fn feed_log(cd: &mut CoreData, msgs: &[&str]) {
     ));
 }
 
+/// With a UTC+3 core, the live ring and raw archive deliberately use different clocks.
+#[test]
+fn server_log_displays_utc_and_retains_original_core_time() {
+    let mut core = CoreData::new();
+    let line = CoreLogLine {
+        time_ms: 12_600_000,
+        recv_ms: 1_800_250,
+        msg: "entry".into(),
+    };
+    core.apply(FeedMsg::ServerLog(vec![line.clone()]));
+    assert_eq!(core.log.back().unwrap().ts, "1970-01-01 00:30:00.250");
+    core.apply(FeedMsg::TimeOffset(crate::feed::CoreTimeOffsetStatus {
+        offset_secs: Some(10_800),
+        ..Default::default()
+    }));
+    core.apply(FeedMsg::ServerLog(vec![line]));
+    assert_eq!(core.log.back().unwrap().ts, "1970-01-01 00:30:00.000");
+    assert_eq!(core.server_log_raw.back().unwrap().time_ms, 12_600_000);
+}
+
 /// `log_seq` counts LINES, unlike `log_rev`, which counts batches.
 ///
 /// The Log panel subtracts cursors from it to learn how many lines it missed; advancing it per

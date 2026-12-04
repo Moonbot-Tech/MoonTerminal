@@ -233,6 +233,15 @@ impl AnalyticsView {
                     )
                 }
             }
+            Err(crate::load_state::Note::Empty) if self.emu == Some(false) => (
+                crate::panels::common::emulator_empty_action(
+                    cx.listener(|this, _, _, cx| this.set_emu(Some(true), cx)),
+                    cx,
+                ),
+                0,
+                0,
+                0,
+            ),
             Err(note) => (
                 super::super::super::note_el("an-strat-list-note", note, 18.0, p, cx),
                 0,

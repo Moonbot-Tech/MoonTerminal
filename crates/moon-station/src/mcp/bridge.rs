@@ -623,7 +623,12 @@ pub(super) fn cores(args: &Value) -> Result<Vec<u64>> {
 }
 
 /// Recheck capability without retaining the mutex over a core operation.
-fn authorize(shared: &Shared, who: &auth::Principal, scope: Scope, cores: &[u64]) -> Result<()> {
+pub(super) fn authorize(
+    shared: &Shared,
+    who: &auth::Principal,
+    scope: Scope,
+    cores: &[u64],
+) -> Result<()> {
     shared
         .auth
         .lock()

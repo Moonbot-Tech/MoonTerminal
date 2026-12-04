@@ -275,6 +275,7 @@ fn recorded_strategies(core_uid: u64) -> Vec<StrategyRow> {
                 kind: head.kind,
                 kind_ordinal: head.kind_ordinal,
                 folder_path: head.folder_path,
+                last_edit_ms: 0,
                 active: None,
                 checked,
                 is_short: head.is_short,

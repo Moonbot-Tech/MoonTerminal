@@ -99,7 +99,7 @@ strat.count_strategies: "%{n} стратегій"
 strat.folder_named: "папку «%{name}»"
 
 # --- Strategy tree: what an action says when it acts, or refuses to ---
-strat.note_delete_blocked: "Не видалено: увімкнено %{enabled} з %{total} — спершу зупиніть їх"
+strat.note_delete_blocked: "Для %{enabled} із %{total} стратегій зупиніть виконання, зніміть позначку й дочекайтеся підтвердження ядра."
 strat.note_core_delete: "Ядро не можна видалити з дерева — приберіть його з вибору"
 strat.note_goto_missing: "Стратегію #%{id} видалено на ядрі й не збережено локально — показувати нічого"
 strat.note_empty_folders_deleted: "Видалено порожніх папок: %{n}"
@@ -118,7 +118,7 @@ strat.note_cut: "Вирізано: %{n} — вставте, щоб перемі�
 strat.note_cut_cancelled: "Вирізання скасовано"
 strat.note_moved: "Переміщено: %{n}"
 strat.note_cut_waiting: "Скопійовано; джерело буде прибрано, коли ядро підтвердить"
-strat.note_cut_done: "Переміщено: %{moved}; лишилося увімкнених: %{kept}, змінених після копії: %{changed}"
+strat.note_cut_done: "Перенесено %{moved}. Залишилося %{kept} без підтвердження зупинки або зняття позначки та %{changed} змінених після копіювання."
 strat.note_cut_retire_failed: "Переміщено %{moved}, але %{failed} не вдалося прибрати з джерела — вони є на обох ядрах"
 strat.note_cut_source_gone: "Ядро-джерело зникло — стратегії лишилися на обох ядрах"
 strat.note_cut_scope_moved: "Вставку підтверджено, але область робочого простору змінилася — джерело збережено"
@@ -145,7 +145,7 @@ strat.note_forget_failed: "Не вдалося забути"
 # --- Strategy tree: why an action is unavailable (menu right labels) ---
 strat.reason_nothing_to_paste: "буфер порожній"
 strat.reason_empty: "порожньо"
-strat.reason_enabled: "увімкнено %{n}"
+strat.reason_enabled: "%{n} очікують зупинки або зняття позначки"
 
 # --- Strategy tree: core row and Deleted folder menus ---
 strat.menu_paste_all_cores: "Вставити в усі видимі ядра (%{n})"

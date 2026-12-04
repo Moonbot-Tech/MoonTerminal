@@ -36,21 +36,28 @@ fn a_typed_time_is_taken_in_the_display_zone() {
     let new_york: chrono_tz::Tz = "America/New_York".parse().unwrap();
     let day = "2026-01-02";
 
-    assert_eq!(&stored_clock(*b"15:00:00", day, moscow), b"12:00:00");
-    // Shown after midnight, stored late the same file day.
-    assert_eq!(&stored_clock(*b"02:30:10", day, moscow), b"23:30:10");
-    // A zone behind UTC: winter is five hours, summer four.
-    assert_eq!(&stored_clock(*b"19:00:00", day, new_york), b"00:00:00");
     assert_eq!(
-        &stored_clock(*b"19:00:00", "2026-07-02", new_york),
+        &stored_clock(*b"16:23:00", day, moscow, |s| s + 10_800),
+        b"16:23:00"
+    );
+    assert_eq!(&stored_clock(*b"15:00:00", day, moscow, |s| s), b"12:00:00");
+    // Shown after midnight, stored late the same file day.
+    assert_eq!(&stored_clock(*b"02:30:10", day, moscow, |s| s), b"23:30:10");
+    // A zone behind UTC: winter is five hours, summer four.
+    assert_eq!(
+        &stored_clock(*b"19:00:00", day, new_york, |s| s),
+        b"00:00:00"
+    );
+    assert_eq!(
+        &stored_clock(*b"19:00:00", "2026-07-02", new_york, |s| s),
         b"23:00:00"
     );
     assert_eq!(
-        &stored_clock(*b"15:00:00", day, chrono_tz::UTC),
+        &stored_clock(*b"15:00:00", day, chrono_tz::UTC, |s| s),
         b"15:00:00"
     );
     // A file whose name carries no day cannot be placed in a zone; the time is used as typed.
-    assert_eq!(&stored_clock(*b"15:00:00", "", moscow), b"15:00:00");
+    assert_eq!(&stored_clock(*b"15:00:00", "", moscow, |s| s), b"15:00:00");
 }
 
 /// A file shorter than one screen starts at its first line.

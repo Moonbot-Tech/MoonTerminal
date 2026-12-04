@@ -47,6 +47,13 @@ impl ConnectWizardView {
                 )
                 .child(demo_toggle),
             )
+            .child(self.option(
+                Branch::Attach,
+                t!("connect_wizard.attach.title").to_string(),
+                t!("connect_wizard.attach.desc").to_string(),
+                None,
+                cx,
+            ))
             .child(self.move_option(first_run, cx))
             .child(self.option(
                 Branch::ByKey,
@@ -157,6 +164,7 @@ impl ConnectWizardView {
         let id = match branch {
             Branch::NewCore => "cw-opt-new",
             Branch::ByKey => "cw-opt-key",
+            Branch::Attach => "cw-opt-attach",
             Branch::Move => "cw-opt-move",
             Branch::Login => "cw-opt-login",
         };

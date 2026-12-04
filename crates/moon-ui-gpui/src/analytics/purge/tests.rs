@@ -38,7 +38,7 @@ fn workspace_switch_before_confirm_refuses_purge_without_dispatch() {
         .find("if !purge_core_visible(workspace, core_uid)")
         .expect("confirmation must revalidate its captured core");
     let running = confirm
-        .find("op.state = PurgeState::Running(PurgeStep::Rows)")
+        .find("op.state = PurgeState::Running(mode.steps()[0])")
         .expect("confirmation must still start the sequence");
     assert!(guard < running, "scope refusal must precede Running");
     assert!(confirm[guard..running].contains("PurgeState::CountFailed"));
@@ -92,6 +92,7 @@ fn strategy(id: u64, folder_path: &str) -> StrategyRow {
         kind: "Demo".to_string(),
         kind_ordinal: 1,
         folder_path: folder_path.to_string(),
+        last_edit_ms: 0,
         active: Some(false),
         checked: false,
         is_short: false,
@@ -191,7 +192,7 @@ fn report_rows_only_uses_the_exact_confirmation_snapshot() {
     let branch = run
         .split("if self.mode == PurgeMode::RowsOnly")
         .nth(1)
-        .and_then(|tail| tail.split("self.purge_rows").next())
+        .and_then(|tail| tail.split("self.open_step(cx, PurgeStep::Disable)").next())
         .expect("rows-only branch must return before the whole purge");
     assert!(branch.contains("return self.purge_exact_rows(cx).await"));
     for forbidden in ["apply_strategies", "delete_strategy", "send_empty_folder"] {
@@ -236,4 +237,17 @@ fn direct_and_descendant_strategies_block_only_their_real_folder() {
         deletable_folder_after(Some("alpha"), &[strategy(2, "alpha2")]),
         Some("alpha".to_string())
     );
+}
+
+/// A refused core deletion must leave every report row visible.
+#[test]
+fn whole_purge_waits_for_strategy_removal_before_hiding_reports() {
+    let run = purge_run_method(include_str!("../purge.rs"), "async fn run(");
+    let activity = run.find("Some((ack, checked, Some(false)))").unwrap();
+    let delete = run.find("session.delete_strategy_if_unchanged").unwrap();
+    let confirmed = run
+        .find("self.await_strategy(cx, PurgeStep::Delete")
+        .unwrap();
+    let rows = run.find("self.purge_rows(cx, PurgeStep::Rows)").unwrap();
+    assert!(activity < delete && delete < confirmed && confirmed < rows);
 }

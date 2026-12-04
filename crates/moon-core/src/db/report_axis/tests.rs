@@ -347,3 +347,25 @@ fn report_stamp_prefers_only_positive_millisecond_values() {
         ReportStamp::Seconds(100)
     );
 }
+
+/// A new live measurement must leave the historical file's earlier rows on their original clock.
+#[test]
+fn live_observation_keeps_historical_offsets() {
+    let mut axis = ReportAxis::identity_core_local();
+    axis.observe(
+        7,
+        OffsetSegment {
+            from_utc: 10,
+            offset_secs: 7200,
+        },
+    );
+    axis.observe(
+        7,
+        OffsetSegment {
+            from_utc: 1_000_000,
+            offset_secs: 10_800,
+        },
+    );
+    assert_eq!(axis.to_utc(500_000, 7), 492_800);
+    assert_eq!(axis.from_utc(1_200_000, 7), 1_210_800);
+}

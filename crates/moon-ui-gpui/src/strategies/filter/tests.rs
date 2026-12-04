@@ -88,6 +88,7 @@ fn row(name: &str, kind_ordinal: u8, is_short: bool, checked: bool) -> StrategyR
         kind: "Test".to_string(),
         kind_ordinal,
         folder_path: String::new(),
+        last_edit_ms: 0,
         active: Some(checked),
         checked,
         is_short,

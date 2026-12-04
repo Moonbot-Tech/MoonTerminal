@@ -29,6 +29,7 @@ fn row(id: u64, checked: bool) -> StrategyRow {
         kind: "Test".to_string(),
         kind_ordinal: 0,
         folder_path: String::new(),
+        last_edit_ms: 0,
         active: Some(checked),
         checked,
         is_short: false,

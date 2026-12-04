@@ -8,12 +8,13 @@ fn address_save_reports_changed_then_unchanged() {
     saved.servers[0].endpoint_override = ":5010".into();
     let mut draft = Some(saved.clone());
     assert!(
-        super::save_wizard_address(&mut saved, &mut draft, 42, "203.0.113.24", |_| Ok(())).unwrap()
+        super::save_wizard_address(&mut saved, &mut draft, 42, "203.0.113.24", None, |_| Ok(()))
+            .unwrap()
     );
     assert_eq!(saved.servers[0].endpoint_override, "203.0.113.24:5010");
     draft.as_mut().unwrap().servers[0].endpoint_override = "203.0.113.25:6000".into();
     assert!(
-        !super::save_wizard_address(&mut saved, &mut draft, 42, "203.0.113.24", |_| {
+        !super::save_wizard_address(&mut saved, &mut draft, 42, "203.0.113.24", None, |_| {
             panic!("unchanged address reached persistence")
         })
         .unwrap()
@@ -32,10 +33,17 @@ fn address_save_preserves_key_port_and_open_draft() {
     let mut draft = Some(saved.clone());
     draft.as_mut().unwrap().servers[0].name = "Draft name".into();
     let mut committed = None;
-    super::save_wizard_address(&mut saved, &mut draft, 42, "203.0.113.24", |candidate| {
-        committed = Some(candidate.clone());
-        Ok(())
-    })
+    super::save_wizard_address(
+        &mut saved,
+        &mut draft,
+        42,
+        "203.0.113.24",
+        None,
+        |candidate| {
+            committed = Some(candidate.clone());
+            Ok(())
+        },
+    )
     .unwrap();
     for config in [&saved, draft.as_ref().unwrap(), committed.as_ref().unwrap()] {
         let row = &config.servers[0];
@@ -62,7 +70,7 @@ fn address_save_preserves_existing_override_port() {
         let mut draft = Some(saved.clone());
         draft.as_mut().unwrap().servers[0].endpoint_override = ":6000".into();
         let mut committed = None;
-        super::save_wizard_address(&mut saved, &mut draft, 42, host, |candidate| {
+        super::save_wizard_address(&mut saved, &mut draft, 42, host, None, |candidate| {
             committed = Some(candidate.clone());
             Ok(())
         })
@@ -94,7 +102,7 @@ fn address_save_rejects_invalid_host_before_persistence() {
     ] {
         let mut saved = address_config();
         let mut draft = Some(saved.clone());
-        let error = super::save_wizard_address(&mut saved, &mut draft, 42, host, |_| {
+        let error = super::save_wizard_address(&mut saved, &mut draft, 42, host, None, |_| {
             panic!("invalid input reached persistence")
         })
         .unwrap_err();
@@ -111,7 +119,7 @@ fn address_save_failure_publishes_nothing() {
     saved.servers[0].endpoint_to_station = true;
     let mut draft = Some(saved.clone());
     assert!(
-        super::save_wizard_address(&mut saved, &mut draft, 42, "203.0.113.24", |_| {
+        super::save_wizard_address(&mut saved, &mut draft, 42, "203.0.113.24", None, |_| {
             Err(anyhow::anyhow!("synthetic disk failure"))
         })
         .is_err()

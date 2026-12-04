@@ -60,6 +60,7 @@ fn row(id: u64, folder_path: &str, kind_ordinal: u8, is_short: bool, checked: bo
         kind: "Test".to_string(),
         kind_ordinal,
         folder_path: folder_path.to_string(),
+        last_edit_ms: 0,
         active: Some(checked),
         checked,
         is_short,
@@ -809,6 +810,7 @@ fn named_row(id: u64, name: &str, folder_path: &str) -> StrategyRow {
         kind: "Test".to_string(),
         kind_ordinal: 0,
         folder_path: folder_path.to_string(),
+        last_edit_ms: 0,
         active: Some(true),
         checked: true,
         is_short: false,
@@ -1029,6 +1031,7 @@ fn heavy_selection() -> (CoreStore, Vec<(CoreId, u64)>) {
                 kind: "MoonShot".into(),
                 kind_ordinal: (id % 3) as u8,
                 folder_path: format!("Folder{id}"),
+                last_edit_ms: 0,
                 active: None,
                 checked: id % 2 == 0,
                 is_short: false,
@@ -1179,4 +1182,21 @@ fn scale_probe_folder_checks_1700_per_core() {
         }
     }));
     println!("[probe] folder_checks=10x1700 naive={naive:.3}ms aggregated={aggregated:.3}ms");
+}
+
+/// An omitted text field still has the header date, even on the first snapshot after connecting.
+#[test]
+fn edit_date_uses_snapshot_header_only_when_text_is_empty() {
+    let mut strategy = row(17, "", 1, false, false);
+    strategy.last_edit_ms = 1_700_000_000_000;
+    let mut field = edit_field("String");
+    field.name = super::super::tree::ops::LAST_EDIT_DATE_FIELD.into();
+    assert_eq!(
+        super::field_value(&strategy, &field),
+        "2023-11-14 22:13 UTC"
+    );
+    strategy
+        .fields
+        .push((field.name.clone(), "2023-11-15 01:13".into()));
+    assert_eq!(super::field_value(&strategy, &field), "2023-11-15 01:13");
 }

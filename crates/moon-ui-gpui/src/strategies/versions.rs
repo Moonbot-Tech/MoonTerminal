@@ -633,6 +633,7 @@ impl StrategiesView {
                             kind: h.kind,
                             kind_ordinal: h.kind_ordinal,
                             folder_path: h.folder_path,
+                            last_edit_ms: 0,
                             active: None,
                             checked: false,
                             is_short: h.is_short,
@@ -645,6 +646,7 @@ impl StrategiesView {
                         {
                             r.name = n.clone();
                         }
+                        r.last_edit_ms = view.last_edit_ms;
                         r.fields = view.fields;
                         this.versions.changed = view
                             .changed

@@ -8,6 +8,7 @@
 //! the backend, so closing the window stops neither, and opening the wizard again shows where
 //! they stand.
 
+mod attach;
 mod by_key;
 mod done;
 #[cfg(windows)]
@@ -48,6 +49,8 @@ const DEFAULT_DIR: &str = "mbcore";
 pub(crate) enum Branch {
     /// A new core on a Linux server.
     NewCore,
+    /// An already running Linux service, discovered through a confirmed SSH login.
+    Attach,
     /// A core of the user's Moonbot, by the key it copies.
     ByKey,
     /// A connected core moved to a Linux server.
@@ -105,6 +108,8 @@ pub(crate) struct ConnectWizardView {
     move_egress: Entity<MoonInputState>,
     /// The session-only provider login branch and its injectable network call.
     login: login::LoginState,
+    /// Authenticated server and its running instances while the owner chooses one.
+    attach: Option<attach::Instances>,
     /// A folder name for the server step, set where no window is at hand to set it.
     pending_dir: Option<String>,
     #[cfg(windows)]
@@ -152,6 +157,7 @@ impl ConnectWizardView {
             move_log_open: false,
             move_egress: input(false, window, cx),
             login: login::LoginState::default(),
+            attach: None,
             pending_dir: None,
             #[cfg(windows)]
             download: download::Download::default(),
@@ -260,6 +266,13 @@ impl ConnectWizardView {
         }
         self.branch = Some(self.choice);
         self.leave_login();
+        if self.choice == Branch::Attach {
+            self.by_key.forget_attempt();
+            self.backend
+                .update(cx, |b, cx| b.core_new_prepare_login(cx));
+            self.server.fingerprint_ok = false;
+            self.server.login_only = true;
+        }
         cx.notify();
     }
 
@@ -318,6 +331,15 @@ impl ConnectWizardView {
         self.error = None;
         self.move_uid = None;
         self.move_at_server = false;
+        if self.branch == Some(Branch::Attach) {
+            self.backend
+                .update(cx, |b, cx| b.core_new_prepare_login(cx));
+            self.by_key.forget_attempt();
+            self.branch = None;
+            self.leave_login();
+            cx.notify();
+            return;
+        }
         if self.branch == Some(Branch::Move) {
             self.branch = None;
             self.leave_login();
@@ -370,6 +392,10 @@ impl ConnectWizardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.branch == Some(Branch::Attach) {
+            self.discover_instances(target, pin, cx);
+            return;
+        }
         if self.branch == Some(Branch::Login) {
             self.login_server(target, pin, window, cx);
             return;

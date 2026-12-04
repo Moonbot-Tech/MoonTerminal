@@ -75,10 +75,24 @@ impl ReportPanel {
         // "no reports under the filter (or the DB is empty)" sends the user to widen a filter or
         // suspect their database; when the preset hid every core neither is true and neither
         // helps. The totals row directly below already says "0 of N cores".
-        let empty_text = crate::workspace::scope_marker::scope_empty_text(
-            self.scope_marker(self.backend.read(cx)).as_ref(),
-            t!("report.empty").to_string(),
-        );
+        let marker = self.scope_marker(self.backend.read(cx));
+        let empty_text = if row_count == 0
+            && self.kind == ReportKind::Real
+            && !marker
+                .as_ref()
+                .is_some_and(crate::workspace::scope_marker::ScopeMarker::hides_everything)
+        {
+            crate::panels::common::emulator_empty_action(
+                cx.listener(|this, _, _, cx| this.set_kind(ReportKind::Emu, cx)),
+                cx,
+            )
+        } else {
+            crate::workspace::scope_marker::scope_empty_text(
+                marker.as_ref(),
+                t!("report.empty").to_string(),
+            )
+            .into_any_element()
+        };
         crate::panels::common::data_table_host(
             "rep-table-host",
             row_count == 0,

@@ -274,7 +274,7 @@ fn conditional_strategy_handler_requires_an_unchanged_snapshot() {
         "CoreCmd::DeleteFolder",
     );
 
-    assert_shadow_guarded_delete(arm, "client.strategies().delete(id, \"\")");
+    assert_shadow_guarded_delete(arm, "delete_stopped_strategy(client, id)");
 }
 
 /// `feed/live/commands.rs:DeleteEmptyFolder`: bypassing its exact snapshot comparison would send an

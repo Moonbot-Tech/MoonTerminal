@@ -1138,8 +1138,10 @@ login / QR / code / reset / logout do not repeat themselves.
 
 ## Strategy version history between a station and its terminals
 
-A core keeps only a strategy's current state, so its history exists only with those who watched
-it. A station with the account profile writes `strategies.sqlite` too, from the same feed path a
+MoonBot 7.73 N11 and newer record saved strategy edits on the core. The Station MCP tool
+`strategy_edit_history` reads those changes over MoonProto for a UTC interval, including edits
+made while the station was offline. It reports the start of coverage and the saved edits around trade entry.
+A core can reuse a deleted strategy ID, so an adjacent edit alone cannot confirm the trade settings. Manual changes to a position have their own lifecycle. Separately, a station with the account profile writes `strategies.sqlite` too, from the same feed path a
 terminal's does, so an edit made anywhere reaches it through the core within about a second, with
 no terminal involved. The light profile has no strategies and keeps no archive; its status says so
 (`Status::strategies_sync`), and nothing is asked of it.

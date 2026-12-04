@@ -357,6 +357,16 @@ impl Server {
                 )
             })??
             .map_err(anyhow::Error::msg)?;
+        let result = match result {
+            super::OwnerReply::Value(value) => value,
+            super::OwnerReply::StrategyHistory(read) => {
+                let core = read.core;
+                // The SDK keeps paging if an HTTP caller leaves; keep its read slot until completion.
+                let value = tokio::spawn(read.finish()).await??;
+                super::bridge::authorize(&self.0, &who, Scope::Read, &[core])?;
+                value
+            }
+        };
         // Revocation while the owner was reading also suppresses the delayed response.
         self.0
             .auth
@@ -826,7 +836,7 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "reports_query",
-            "List the closed trades a filter selects, newest close first, as columns. Default fields: core, coin, strategy_id, strategy_name, side, lev, open_utc_ms, close_utc_ms, hold_sec, buyprice, sellprice, profit_pct, profit_usdt, reason; on request also sellreason, strategy_name_at_trade, record_id, channelname, comment, currency, profit_native, volume_usdt and tuner entry fields. Prefer reports_aggregate for totals.",
+            "List the closed trades a filter selects, newest close first, as columns. Default fields: core, coin, strategy_id, strategy_name, side, lev, open_utc_ms, open_precision_ms, close_utc_ms, hold_sec, buyprice, sellprice, profit_pct, profit_usdt, reason; on request also sellreason, strategy_name_at_trade, record_id, channelname, comment, currency, profit_native, volume_usdt and tuner entry fields. Prefer reports_aggregate for totals.",
             json!({"filter":filter.clone(),"fields":{"type":"array","items":{"type":"string","maxLength":32},"maxItems":40},"sort":sort.clone(),"limit":{"type":"integer","minimum":1,"maximum":1000},"offset":offset}),
             &["filter"],
             true,
@@ -846,8 +856,14 @@ fn build_catalog() -> Vec<Tool> {
             true,
         ),
         tool(
+            super::history::TOOL,
+            "Read saved strategy edits directly from a connected MoonBot 7.73 N11+ core, including edits while Station was offline. For a trade use core, strategy_id and open_utc_ms from reports_query. With open_precision_ms=1000, edits in that second cannot be ordered against entry. A core without a measured clock offset has no confirmed UTC entry. Supply a UTC interval [from_ms,to_ms) of up to 31 days around entry and optionally at_ms to locate relevant recorded edits per field. Strategy IDs can be reused; the journal cannot establish a strategy lifecycle. These are saved settings, not an open position's effective stop.",
+            json!({"core":core,"strategy_id":core,"from_ms":{"type":"integer","minimum":0},"to_ms":{"type":"integer","minimum":1},"at_ms":{"type":"integer","minimum":0},"fields":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":64},"offset":offset}),
+            &["core","strategy_id","from_ms","to_ms"], true,
+        ),
+        tool(
             "strategy_versions",
-            "Read one strategy's archived versions (valid_from, change kind, origin, what changed; long coin lists shown as their size), newest first, with history_since_ms. With at_ms: the version in effect at that instant and its values, optionally only the named fields.",
+            "Read one strategy's archived versions (valid_from, change kind, origin, what changed; long coin lists shown as their size), newest first, with history_since_ms. With at_ms: the version observed by Station or a terminal at that instant and its values, optionally only the named fields.",
             json!({"core":core,"strategy_id":core,"from_ms":{"type":"integer"},"to_ms":{"type":"integer"},"at_ms":{"type":"integer"},"fields":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":64},"offset":offset}),
             &["core", "strategy_id"],
             true,

@@ -20,6 +20,7 @@ fn bulk_cores() -> (Vec<(u64, String)>, HashMap<u64, CoreData>) {
         kind: "Test".into(),
         kind_ordinal: 0,
         folder_path: String::new(),
+        last_edit_ms: 0,
         active: Some(checked),
         checked,
         is_short: false,
@@ -67,6 +68,7 @@ fn running_unchecked_strategy_survives_catalog_refresh_and_can_be_stopped() {
     assert_eq!(core.strategies[1].active, None);
     core.apply(FeedMsg::StrategiesRunning(true, None));
     assert_eq!(core.strategies[1].active, None);
+    assert!(core.strategies[1].blocks_deletion());
     core.apply(FeedMsg::StrategiesRunning(false, None));
     assert_eq!(core.strategies[1].active, Some(false));
 }
@@ -353,6 +355,7 @@ fn draft_row(id: u64, folder: &str) -> StrategyRow {
         kind: "Test".into(),
         kind_ordinal: 0,
         folder_path: folder.into(),
+        last_edit_ms: 0,
         active: Some(false),
         checked: false,
         is_short: false,
@@ -522,6 +525,7 @@ fn start_stop_targets_count_ticked_rows_and_staged_changes_only() {
         kind: "Test".to_string(),
         kind_ordinal: 0,
         folder_path: String::new(),
+        last_edit_ms: 0,
         active: Some(checked),
         checked,
         is_short: false,

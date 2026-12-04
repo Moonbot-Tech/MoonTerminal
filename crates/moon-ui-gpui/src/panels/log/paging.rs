@@ -26,6 +26,7 @@ pub(super) enum PageTarget {
 #[derive(Default)]
 pub(super) struct FilePage {
     pager: Option<FilePager>,
+    pub(super) clock: Option<(u64, moon_core::db::ReportAxis)>,
     /// Zero-based line the window starts at.
     first: usize,
     lines: Vec<LogLine>,
@@ -118,6 +119,7 @@ impl NamedPage {
     pub(super) fn request(
         &mut self,
         name: &str,
+        core: Option<u64>,
         executor: &BackgroundExecutor,
     ) -> Option<(u64, Task<FilePage>)> {
         if self.shows(name) || self.pending.as_deref() == Some(name) {
@@ -129,6 +131,12 @@ impl NamedPage {
         let opened = executor.spawn(async move {
             let mut page = FilePage::default();
             page.open(&name);
+            page.clock = core.map(|uid| {
+                let axis = moon_core::db::open_reader()
+                    .and_then(|conn| moon_core::db::ReportAxis::load(&conn, chrono_tz::UTC))
+                    .unwrap_or_default();
+                (uid, axis)
+            });
             page
         });
         Some((self.generation, opened))
@@ -152,44 +160,43 @@ impl NamedPage {
     }
 }
 
-/// The file's own clock for a time of day read in the display zone.
-///
-/// A file's lines are stamped in one reckoning and shown in another: every row's clock is moved
-/// into the selected display zone on the way to the screen. A time the user reads there and types
-/// back has to make the opposite trip, or the jump lands a zone's width away. A day file holds
-/// twenty-four hours, so each shown time of day names exactly one stored one; the zone's offset is
-/// taken at the file's noon, which is right for every line except the hour around a clock change.
-///
-/// Args:
-///     shown: `HH:MM:SS` as the rows display it.
-///     date: The file's day, `YYYY-MM-DD`; without one the time is taken as stored.
-///     zone: The selected display zone.
-///
-/// Returns:
-///     `HH:MM:SS` in the file's clock.
-fn stored_clock(shown: [u8; 8], date: &str, zone: chrono_tz::Tz) -> [u8; 8] {
-    use chrono::{NaiveDate, Offset, TimeZone};
+/// Invert row display for a clock jump. The displayed calendar date can differ from the
+/// file's core-local date; try neighboring days and retain the instant owned by this file.
+fn stored_clock(
+    shown: [u8; 8],
+    date: &str,
+    zone: chrono_tz::Tz,
+    file_seconds: impl Fn(i64) -> i64,
+) -> [u8; 8] {
+    use chrono::{NaiveDate, NaiveTime, TimeZone, Utc};
 
-    let Some(noon) = NaiveDate::parse_from_str(date, "%Y-%m-%d")
-        .ok()
-        .and_then(|day| day.and_hms_opt(12, 0, 0))
+    let Ok(file_day) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
+        return shown;
+    };
+    let Ok(time) = NaiveTime::parse_from_str(std::str::from_utf8(&shown).unwrap_or(""), "%H:%M:%S")
     else {
         return shown;
     };
-    let ahead = i64::from(zone.offset_from_utc_datetime(&noon).fix().local_minus_utc());
-    let field = |at: usize| i64::from(shown[at] - b'0') * 10 + i64::from(shown[at + 1] - b'0');
-    let seconds = (field(0) * 3600 + field(3) * 60 + field(6) - ahead).rem_euclid(86_400);
-    let mut stored = [0u8; 8];
-    stored.copy_from_slice(
-        format!(
-            "{:02}:{:02}:{:02}",
-            seconds / 3600,
-            seconds / 60 % 60,
-            seconds % 60
-        )
-        .as_bytes(),
-    );
-    stored
+    for day in [Some(file_day), file_day.pred_opt(), file_day.succ_opt()]
+        .into_iter()
+        .flatten()
+    {
+        let instants = zone.from_local_datetime(&day.and_time(time));
+        for instant in [instants.earliest(), instants.latest()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(stamp) =
+                chrono::DateTime::<Utc>::from_timestamp(file_seconds(instant.timestamp()), 0)
+                && stamp.date_naive() == file_day
+            {
+                let mut clock = [0; 8];
+                clock.copy_from_slice(stamp.format("%H:%M:%S").to_string().as_bytes());
+                return clock;
+            }
+        }
+    }
+    shown
 }
 
 /// First line of the window that ends at the file's last line.
@@ -244,9 +251,15 @@ impl LogPanel {
         let Some(shown) = pager::parse_clock(&typed) else {
             return;
         };
-        let zone =
-            moon_core::util::display_time::zone_or_utc(self.backend.read(cx).header_clock_zone());
-        let clock = stored_clock(shown, self.named_page.page.date(), zone);
+        let backend = self.backend.read(cx);
+        let zone = moon_core::util::display_time::zone_or_utc(backend.header_clock_zone());
+        let clock = stored_clock(shown, self.named_page.page.date(), zone, |utc| {
+            self.named_page
+                .page
+                .clock
+                .as_ref()
+                .map_or(utc, |(uid, axis)| axis.from_utc(utc, *uid))
+        });
         self.move_file_page(PageTarget::Clock(clock), cx);
     }
 

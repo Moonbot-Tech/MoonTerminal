@@ -83,6 +83,7 @@ impl Render for ConnectWizardView {
             Some(Branch::NewCore) => self.new_core_screen(window, cx),
             Some(Branch::ByKey) => self.by_key_screen(cx),
             Some(Branch::Move) => self.move_screen(cx),
+            Some(Branch::Attach) => self.attach_screen(window, cx),
             Some(Branch::Login) => self.login_screen(window, cx),
         };
         let (steps, current) = self.rail(cx);
@@ -315,6 +316,12 @@ impl ConnectWizardView {
                 t!("connect_wizard.rail.move").to_string(),
                 t!("connect_wizard.rail.done").to_string(),
             ],
+            Branch::Attach => vec![
+                first,
+                t!("connect_wizard.rail.server").to_string(),
+                t!("connect_wizard.rail.core").to_string(),
+                t!("connect_wizard.rail.done").to_string(),
+            ],
             Branch::Login => vec![first, t!("connect_wizard.rail.server").to_string()],
         };
         let current = match self.branch {
@@ -360,6 +367,22 @@ impl ConnectWizardView {
                     Some(MovePhase::Probing | MovePhase::Review { .. }) => 2,
                     Some(MovePhase::Done { .. }) => 4,
                     Some(_) => 3,
+                }
+            }
+            Some(Branch::Attach) => {
+                if let Some(uid) = self.by_key.uid {
+                    if matches!(
+                        self.backend.read(cx).session.status_map().get(&uid),
+                        Some(moon_core::feed::ConnStatus::Ready)
+                    ) {
+                        3
+                    } else {
+                        2
+                    }
+                } else if self.attach.is_some() {
+                    2
+                } else {
+                    1
                 }
             }
             Some(Branch::Login) => 1,

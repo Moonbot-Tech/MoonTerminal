@@ -290,6 +290,12 @@ impl AnalyticsView {
         let view = cx.entity().downgrade();
         let (v1, v2) = (view.clone(), view.clone());
         states::StateActs {
+            on_emulator: (self.emu == Some(false)).then(|| {
+                let view = view.clone();
+                std::rc::Rc::new(move |_: &mut Window, app: &mut App| {
+                    let _ = view.update(app, |this, cx| this.set_emu(Some(true), cx));
+                }) as _
+            }),
             on_show_year: std::rc::Rc::new(move |window, app| {
                 let _ = view.update(app, |this, cx| {
                     this.set_period(super::Period::Year, window, cx);

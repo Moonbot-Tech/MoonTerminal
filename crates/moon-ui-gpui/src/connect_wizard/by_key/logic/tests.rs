@@ -250,3 +250,40 @@ fn replacement_key_uses_the_initial_keys_port_decision() {
         vec![Action::Drop, Action::NewKey]
     );
 }
+
+/// Exporting the same running core twice must not create two UIDs. An explicitly different
+/// destination can host a cloned instance; an addressless paste can be completed in place.
+#[test]
+fn ssh_reexport_matches_identity_and_effective_address() {
+    use moon_core::{
+        config::{Secret, TransportVersion, target_from_key},
+        core_move::key_packet::ConnectionPacket,
+    };
+    let ip = "203.0.113.24".parse().unwrap();
+    let packet = ConnectionPacket::generate(ip, 3000, TransportVersion::V2).unwrap();
+    let exported = packet.export().unwrap();
+    let previous = packet.export().unwrap();
+    let wanted = target_from_key(&exported, None).unwrap();
+    let mut row = crate::settings::connections::table::new_server_row(
+        1,
+        "Existing".into(),
+        moon_core::config::servers::default_group(),
+        &previous,
+        [0; 3],
+    );
+    row.uid = 77;
+    let find = |row: &moon_core::config::ServerConfig| {
+        super::existing_connection(std::slice::from_ref(row), &exported, Some(&wanted), true)
+    };
+    assert_eq!(find(&row), Some((77, false)));
+    row.endpoint_override = "203.0.113.33:3001".into();
+    assert_eq!(find(&row), None);
+    row.key = Secret::new(
+        packet
+            .with_endpoint(std::net::Ipv4Addr::LOCALHOST, 3000)
+            .export()
+            .unwrap(),
+    );
+    row.endpoint_override.clear();
+    assert_eq!(find(&row), Some((77, true)));
+}
