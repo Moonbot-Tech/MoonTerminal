@@ -296,11 +296,16 @@ impl Runtime {
     fn fail(&mut self, reason: &str) {
         self.finish();
         self.stop_storm();
-        firetest_error(&format!(
-            "[firetest] result=FAIL FIRETEST FAIL reason={reason}"
-        ));
-        std::process::exit(2);
+        exit_failed(reason);
     }
+}
+
+/// Publish a failed run after its input cleanup, including a native storm restoring the cursor.
+fn exit_failed(reason: &str) -> ! {
+    firetest_error(&format!(
+        "[firetest] result=FAIL FIRETEST FAIL reason={reason}"
+    ));
+    std::process::exit(2);
 }
 
 /// Advance the run, if this process was launched with `--debug-script`.
