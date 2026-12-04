@@ -149,3 +149,12 @@ trade_window.traces.not_askable: "ключ рядка не отримано — 
 trade_window.traces.failed: "ядро не відповіло — старе ядро або обрив зв'язку"
 trade_window.traces.retry_tip: "Запитати траси ордерів у ядра ще раз"
 trade_window.traces.neighbours: "+%{n} сусідніх"
+# The core's saved trade chart (MoonBot 7.73 N12), asked when the replay left the trade without
+# prints: caption fragments joined after the source caption, one per state.
+trade_window.saved_chart.asking: "запитуємо в ядра збережений графік"
+trade_window.saved_chart.no_trades: "у збереженому графіку ядра немає угод"
+trade_window.saved_chart.unavailable: "збережений графік ядра зараз недоступний — відкрийте вікно пізніше"
+trade_window.saved_chart.refused: "ядро відмовило у збереженому графіку"
+trade_window.saved_chart.timed_out: "ядро не надіслало збережений графік вчасно"
+trade_window.saved_chart.interrupted: "запит збереженого графіка перервано"
+trade_window.saved_chart.invalid: "збережений графік ядра не прочитано"

@@ -149,3 +149,12 @@ trade_window.traces.not_askable: "未收到行键——该交易在内核更新�
 trade_window.traces.failed: "内核未响应——内核版本过旧或连接中断"
 trade_window.traces.retry_tip: "再次向内核请求订单轨迹"
 trade_window.traces.neighbours: "+%{n} 条相邻"
+# The core's saved trade chart (MoonBot 7.73 N12), asked when the replay left the trade without
+# prints: caption fragments joined after the source caption, one per state.
+trade_window.saved_chart.asking: "正在向内核请求已保存的图表"
+trade_window.saved_chart.no_trades: "内核已保存的图表中没有成交"
+trade_window.saved_chart.unavailable: "内核已保存的图表暂时不可用 - 请稍后重新打开窗口"
+trade_window.saved_chart.refused: "内核拒绝提供已保存的图表"
+trade_window.saved_chart.timed_out: "内核未及时发送已保存的图表"
+trade_window.saved_chart.interrupted: "已保存图表的请求被中断"
+trade_window.saved_chart.invalid: "无法读取内核已保存的图表"

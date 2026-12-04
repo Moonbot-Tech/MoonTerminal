@@ -43,6 +43,8 @@ const ADDRESSED_SERIES_FIRST: u32 = 6;
 const RESTART_SERIES_FIRST: u32 = 10;
 /// First 7.73 test build that switches its extreme RAM savings (Compact) mode on request: N7.
 const EXTREME_MEMORY_SERIES_FIRST: u32 = 7;
+/// First 7.73 test build that serves a closed trade's saved chart by `ReportUID`: N12.
+const REPORT_CHART_SERIES_FIRST: u32 = 12;
 
 /// Whether this core build acts on an addressed update.
 ///
@@ -99,6 +101,24 @@ pub fn core_restart_supported(version: Option<u32>, suffix: Option<&str>) -> boo
 ///     `true` for 7.73 N7 and later, and for any version after 7.73.
 pub fn core_extreme_memory_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
     series_build_at_least(version, suffix, EXTREME_MEMORY_SERIES_FIRST)
+}
+
+/// Whether this core build serves a closed trade's saved chart (moonproto
+/// `reports().request_chart()`, MoonBot 7.73 N12).
+///
+/// The same build rule as [`core_restart_supported`]. An older core stays silent on the request,
+/// and moonproto turns that silence into a timeout only after its pending window, so a trade
+/// window would spend that window captioned as asking for nothing; the request is therefore sent
+/// only where the build proves it is understood.
+///
+/// Args:
+///     version: `ServerInfo::server_version`, `773` for 7.73.
+///     suffix: `ServerInfo::version_suffix`, `Some("N12")` for a test build.
+///
+/// Returns:
+///     `true` for 7.73 N12 and later, and for any version after 7.73.
+pub fn report_chart_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
+    series_build_at_least(version, suffix, REPORT_CHART_SERIES_FIRST)
 }
 
 /// Whether the reported build is 7.73 test build `first` or newer, or any version after 7.73.

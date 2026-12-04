@@ -4103,10 +4103,14 @@
         return false;
     }
 
-    // Core header: "on N of M" strategies, muted at the right.
+    // Core header: "on N of M" checked strategies, muted at the right, and how many the core
+    // actually runs once it reports that (MoonBot 7.73 N12: checked is not running). A core
+    // that has not reported, or an older station without the field, adds nothing.
     function strategyGroupSummary(items) {
         var on = 0;
         var total = 0;
+        var running = 0;
+        var reported = false;
         var i;
         var j;
         for (i = 0; i < items.length; i++) {
@@ -4114,9 +4118,13 @@
             for (j = 0; j < list.length; j++) {
                 total += 1;
                 if (list[j].checked) on += 1;
+                if (list[j].active === true || list[j].active === false) reported = true;
+                if (list[j].active === true) running += 1;
             }
         }
-        return el("span", "count num hint", trf("mini_on_of", { on: on, total: total }));
+        var text = trf("mini_on_of", { on: on, total: total });
+        if (reported) text += " · " + trf("mini_strategies_running", { n: running });
+        return el("span", "count num hint", text);
     }
 
     // The app's one on/off look: an ON / OFF pill (labels stay untranslated). `state` null is
@@ -4140,13 +4148,17 @@
         return el("span", "tag " + (known ? (state ? "on" : "off") : "unknown"), known ? (state ? "ON" : "OFF") : "—");
     }
 
-    // The pill is the core's confirmed state; the sub line says when a change is unconfirmed.
+    // The pill is the core's confirmed checkbox; the sub lines say when the core reports the
+    // strategy running and when a change is unconfirmed. Unknown activity draws no marker.
     function strategyRow(core, strategy, canControl) {
         var row = el("div", "row spread strategy-row");
         var body = el("div", "grow");
         var name = el("div", "name core-name", strategy.name || "");
         name.title = strategy.name || "";
         body.appendChild(name);
+        if (strategy.active === true) {
+            body.appendChild(el("div", "sub pos", "● " + tr("mini_strategy_running")));
+        }
         if (strategy.pending === "pending") {
             body.appendChild(el("div", "sub", tr("mini_strategy_pending")));
         } else if (strategy.pending === "timed_out") {

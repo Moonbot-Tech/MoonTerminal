@@ -494,7 +494,14 @@ pub struct StrategyDto {
     #[cfg_attr(test, serde(deserialize_with = "id_text::deserialize"))]
     pub id: u64,
     pub name: String,
+    /// The checkbox: the strategy is selected to run. Since MoonBot 7.73 N12 that is not the
+    /// same as running — see `active`.
     pub checked: bool,
+    /// Whether the core is actually running this strategy (MoonBot 7.73 N12), or `None` while
+    /// it has not reported. Additive: a payload from an older station has no field and reads as
+    /// unknown, which the page draws as no marker.
+    #[serde(default)]
+    pub active: Option<bool>,
     pub wanted: Option<bool>,
     pub pending: Option<StrategyPendingDto>,
     #[serde(default)]

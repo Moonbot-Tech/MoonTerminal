@@ -35,6 +35,7 @@ pub(crate) mod kline_walk;
 mod read_ticks;
 pub use read_ticks::ReplayTickWindow;
 pub mod rest;
+pub mod saved_chart;
 mod settings;
 mod span_volume;
 pub(crate) mod tick_tiles;

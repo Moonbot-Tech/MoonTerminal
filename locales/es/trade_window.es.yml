@@ -149,3 +149,12 @@ trade_window.traces.not_askable: "clave de fila no recibida: la operación se re
 trade_window.traces.failed: "el núcleo no respondió: núcleo antiguo o enlace caído"
 trade_window.traces.retry_tip: "Volver a pedir las trazas de órdenes al núcleo"
 trade_window.traces.neighbours: "+%{n} vecinas"
+# The core's saved trade chart (MoonBot 7.73 N12), asked when the replay left the trade without
+# prints: caption fragments joined after the source caption, one per state.
+trade_window.saved_chart.asking: "pidiendo al núcleo su gráfico guardado"
+trade_window.saved_chart.no_trades: "el gráfico guardado del núcleo no tiene operaciones"
+trade_window.saved_chart.unavailable: "el gráfico guardado del núcleo no está disponible ahora - vuelve a abrir la ventana más tarde"
+trade_window.saved_chart.refused: "el núcleo rechazó el gráfico guardado"
+trade_window.saved_chart.timed_out: "el núcleo no envió el gráfico guardado a tiempo"
+trade_window.saved_chart.interrupted: "la petición del gráfico guardado se interrumpió"
+trade_window.saved_chart.invalid: "no se pudo leer el gráfico guardado del núcleo"

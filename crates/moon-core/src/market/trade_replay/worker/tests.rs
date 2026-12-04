@@ -1818,3 +1818,48 @@ fn venue_bars_are_filled_from_the_cache_where_it_sent_none() {
     let closes: Vec<f32> = merged.iter().map(|bar| bar.close).collect();
     assert_eq!(closes, vec![1.0, 2.0, 30.0, 40.0]);
 }
+
+/// Prints filed from a core's saved chart must reach the next open of ANY window of that market:
+/// a remembered settled answer would be served without a tick stage and never read them. Another
+/// market's, or another exchange's, answers stay.
+#[test]
+fn forgetting_a_market_drops_its_answers_and_keeps_the_rest() {
+    let series = core_series(false);
+    let key = |exchange: &str, market: &str, from_ms: i64| OutcomeKey {
+        venue: series.venue,
+        exchange: exchange.into(),
+        host: "",
+        market: market.to_owned(),
+        from_ms,
+        to_ms: series.window.to_ms,
+        margin_ms: series.window.margin_ms,
+        long_position_ms: series.window.long_position_ms,
+    };
+    let cache = Mutex::new(VecDeque::new());
+    let kept = [
+        key("3:00000000", "ETHUSDT", 0),
+        key("4:00000000", "BTCUSDT", 0),
+    ];
+    let dropped = [
+        key("3:00000000", "BTCUSDT", 0),
+        key("3:00000000", "BTCUSDT", 1),
+    ];
+    for key in kept.iter().chain(dropped.iter()) {
+        remember_store(
+            &cache,
+            ReplayIntent::Chart,
+            key.clone(),
+            Remembered::Ready {
+                series: series.clone(),
+                ticks_settled: true,
+            },
+        );
+    }
+    forget_market(&cache, "3:00000000", "BTCUSDT");
+    for key in &kept {
+        assert!(remember_lookup(&cache, key, 1).is_some(), "{key:?} dropped");
+    }
+    for key in &dropped {
+        assert!(remember_lookup(&cache, key, 1).is_none(), "{key:?} kept");
+    }
+}

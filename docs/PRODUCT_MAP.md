@@ -81,7 +81,8 @@ feature — a row in the map, a new user word — a row in the dictionary.
 - **«Реплей» / «окно сделки»** (“replay” / “Trade window”) — viewing a closed trade: candle context
   6h before entry / 2h after exit, tick detail around the position,
   history from the core's archives, Last and Mark lines from the market-list prices the terminal
-  (or its station) recorded around the trade.
+  (or its station) recorded around the trade; when none of that holds the trade's own prints, the
+  core's saved chart of the deal (MoonBot 7.73 N12).
 - **«Супер-растяжка»** (“super stretch”) — Moonbot's Ctrl+Shift+wheel zooms time down to
   0.6 seconds, Moonbot's own floor (#1345). Plain wheel and Ctrl+wheel still stop at 30 seconds.
   The super-zoom hotkeys use that same 0.6-second floor and are unbound by default (#493).

@@ -404,6 +404,10 @@ fn new_view(
         traces: super::traces::TraceState::Pending,
         traces_sig: 0,
         stored_prices_at: None,
+        stored_prices_held: None,
+        saved_prices: None,
+        saved_chart: super::saved_chart::SavedChartState::Idle,
+        chart_gap: moon_core::market::trade_replay::saved_chart::ChartGap::None,
         neighbours_drawn: 0,
         frozen_rev: 0,
         sequence: 0,
@@ -461,6 +465,7 @@ fn new_view(
     // when one changed (captions reach the panel on their own, since it holds no override).
     vcx.observe(owner, |this: &mut TradeWindowView, _backend, cx| {
         this.retry_strategy_name(cx);
+        this.retry_saved_chart(cx);
         this.follow_candle_default(cx);
         this.follow_graphics(cx);
     })

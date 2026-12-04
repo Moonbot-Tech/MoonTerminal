@@ -41,7 +41,7 @@ pub use core_telegram::{
 pub use core_test_build::{CoreTestBuild, CoreTestBuildStatus, CoreTestBuildVersion};
 pub use core_update_progress::{
     CoreUpdateProgress, CoreUpdateStage, addressed_update_supported, core_extreme_memory_supported,
-    core_restart_supported,
+    core_restart_supported, report_chart_supported,
 };
 pub use core_watchdog::{
     CoreServiceResult, CoreWatchdogEntry, CoreWatchdogState, ServiceAction, ServiceDomain,

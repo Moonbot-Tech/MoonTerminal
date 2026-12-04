@@ -804,6 +804,42 @@ exists anywhere.
 - Point prices are stored as `f64` (the wire docs forbid a downcast on save); they narrow to the chart's `f32`
   only when building `LineTrace`.
 
+### The core's saved trade chart (MoonBot 7.73 N12)
+
+From 7.73 N12 a core serves each closed deal's saved chart by the report row's signed `ReportUID`
+(moonproto `reports().request_chart`, `docs/reports.md` "Saved Trade Chart"). The trade window
+asks for it only when its replay left the trade itself without prints — candles, nothing, or
+ticks short of the position (on a long position, short of its two ends) — because the core's
+ring, the tick tiles, `trades.sqlite` and the venue route did not have them: typically a trade
+that closed while the terminal was down on a venue whose public trades do not reach back to it.
+
+- **Gate** (`market/trade_replay/saved_chart.rs`, `feed::report_chart_supported`): only a
+  connected core of 7.73 N12 or later that is not Compact is asked; an older core would stay
+  silent until moonproto's timeout, and a Compact core saves no chart. Each skip logs
+  `report-chart core=… uid=…: not asked (…)`. An old build or Compact is final for the window;
+  a core not connected or one whose build has not arrived yet (it is reported after Ready) is
+  asked as soon as it can be, from the window's backend observer, and its skip logs at debug. Only a trade window asks, once per window — the
+  tuner's pane does not, or walking a deal table would ask for every row.
+- **Sections**: trades, plus Last and Mark when the price file holds no lines over the window. Order
+  lines come from `request_traces`, mini candles have no renderer, and the average last price
+  has no line, so none of them is asked or kept.
+- **One thread** (`report-chart`): the answer is a ticket polled with `try_result()` — no event
+  wakes anyone — so one thread owns every pending ticket, polling every 100 ms while one is
+  pending and blocking otherwise; asks for the same core, `ReportUID` and sections share a
+  ticket. One info line per ask and per answer: `report-chart core=… uid=… sections=… ->
+  trades=N filed=a..b prices(last=… mark=…)` or `-> err=…`.
+- **Filed, not drawn**: the saved trades are filed into the tile store and `trades.sqlite` as
+  `Core` tape over exactly their first-to-last stretch (`worker::file_saved_prints`), the
+  market's remembered replay answers are dropped, and the window fetches again through its
+  ordinary request — so a reopen finds the prints held and asks nothing. The Last and Mark lines
+  are laid as `StoredPriceLines` where the price file holds nothing and live only in that
+  window: they are not written to `market_prices.sqlite`, whose bid/ask feed the tuner.
+- **Failures** each leave one line under the window's chart (`trade_window.saved_chart.*`) and a
+  log line. None is remembered and none is retried on its own; reopening the window asks again,
+  as does the Retry an empty or failed replay offers (a drawn chart offers none). No answer is
+  kept either: a reopen whose replay still lacks the prints — after a Storage trim, or on a core
+  whose replaced report database reissued the `ReportUID` — asks the core again.
+
 ### Market-list prices around trades (`market_prices.sqlite`)
 
 The core's market list (`UpdateMarketsList`, about every two seconds) carries per market the bid,

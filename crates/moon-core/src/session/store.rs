@@ -195,6 +195,12 @@ pub struct CoreData {
     /// would offer a Start button for a core that may already be trading. Read it through
     /// [`super::SessionManager::core_run_state`] rather than field by field.
     pub strategies_running: Option<bool>,
+    /// Sorted ids of the strategies the core is actually running, or `None` until it reports them.
+    ///
+    /// MoonBot 7.73 N12 tracks running strategies apart from the checkbox: a checked strategy
+    /// may be stopped, and only a stopped one can be deleted. `None` is an older core or one that
+    /// has not reported yet, never "nothing runs". Each row's [`crate::feed::StrategyRow::active`]
+    /// is derived from it (`refresh_strategy_activity`), and that is what readers use.
     pub active_strategy_ids: Option<Arc<[u64]>>,
     /// Account hedge mode for dual-side positions, or `None` until the core responds.
     pub hedge_mode: Option<bool>,

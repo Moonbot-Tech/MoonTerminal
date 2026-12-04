@@ -797,35 +797,68 @@ fn core_card(host: &dyn TgHost, core: CoreId, said: Option<String>) -> Rendered 
     (name(host, core), lines, rows)
 }
 
+/// Marks a strategy the core reports as actually running, beside its checkbox mark.
+const RUNNING_MARK: &str = "\u{1f7e2}";
+
+/// The strategies screen's count line: the checkbox count, and the running count once the core
+/// reports one.
+///
+/// Since MoonBot 7.73 N12 a checked strategy is only SELECTED to run; which ones run is reported
+/// apart. A core that has not reported (`running` is `None`) gets the checkbox count alone, never
+/// passed off as running.
+///
+/// Args:
+///     checked: Strategies with the checkbox set.
+///     running: Strategies the core reports running, or `None` while it has not reported.
+///     total: All strategies of the core.
+fn strategies_summary(checked: usize, running: Option<usize>, total: usize) -> String {
+    match running {
+        Some(run) => t!(
+            "telegram.control.strategies_count_running",
+            on = checked,
+            n = total,
+            run = run
+        ),
+        None => t!("telegram.control.strategies_count", on = checked, n = total),
+    }
+    .to_string()
+}
+
 /// One core's strategies, `page` of them, in the core's order: each a button that checks or
-/// unchecks it, marked while the core has not confirmed the change.
+/// unchecks it, marked while the core has not confirmed the change, and marked as running when
+/// the core reports it runs.
 fn strategies(host: &dyn TgHost, core: CoreId, page: usize, said: Option<String>) -> Rendered {
-    let all: Vec<(u64, String, bool)> = host
+    let all: Vec<(u64, String, bool, Option<bool>)> = host
         .session()
         .store()
         .core(core)
         .map(|data| {
             data.strategies
                 .iter()
-                .map(|row| (row.id, row.name.clone(), row.checked))
+                .map(|row| (row.id, row.name.clone(), row.checked, row.active))
                 .collect()
         })
         .unwrap_or_default();
     let pages = all.len().div_ceil(STRATEGY_PAGE).max(1);
     let page = page.min(pages - 1);
-    let checked = all.iter().filter(|(_, _, on)| *on).count();
+    let checked = all.iter().filter(|(_, _, on, _)| *on).count();
+    // The store derives every row's `active` from one report, so all rows are known or none is.
+    let running = all.iter().any(|(.., active)| active.is_some()).then(|| {
+        all.iter()
+            .filter(|(.., active)| *active == Some(true))
+            .count()
+    });
     let mut lines: Vec<String> = said.into_iter().collect();
     match all.is_empty() {
         true => lines.push(t!("telegram.control.no_strategies").to_string()),
         false => {
-            lines.push(
-                t!(
-                    "telegram.control.strategies_count",
-                    on = checked,
-                    n = all.len()
-                )
-                .to_string(),
-            );
+            lines.push(strategies_summary(checked, running, all.len()));
+            if running.is_some() {
+                lines.push(format!(
+                    "{RUNNING_MARK} \u{2014} {}",
+                    t!("telegram.control.strategy_running")
+                ));
+            }
             lines.push(format!(
                 "\u{23f3} \u{2014} {}",
                 t!("telegram.control.strategy_waiting")
@@ -837,7 +870,7 @@ fn strategies(host: &dyn TgHost, core: CoreId, page: usize, said: Option<String>
         .iter()
         .skip(page * STRATEGY_PAGE)
         .take(STRATEGY_PAGE)
-        .map(|(id, strategy, on)| {
+        .map(|(id, strategy, on, active)| {
             // A row still waiting for the core only shows the page again: its mark may already
             // be the asked state, and a toggle from it would send the switch back.
             if control::strategy_waiting(host, core, *id) {
@@ -847,8 +880,13 @@ fn strategies(host: &dyn TgHost, core: CoreId, page: usize, said: Option<String>
                 )];
             }
             let mark = if *on { "\u{2705}" } else { "\u{2b1c}" };
+            let running = if *active == Some(true) {
+                format!("{RUNNING_MARK} ")
+            } else {
+                String::new()
+            };
             vec![button(
-                format!("{mark} {strategy}"),
+                format!("{mark} {running}{strategy}"),
                 ControlAction::StrategyToggle {
                     core,
                     id: *id,

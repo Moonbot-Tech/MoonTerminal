@@ -823,6 +823,7 @@ fn big_ids_round_trip_as_decimal_strings() {
             id,
             name: "S".into(),
             checked: true,
+            active: None,
             wanted: None,
             pending: None,
             coins: Vec::new(),
@@ -842,6 +843,28 @@ fn big_ids_round_trip_as_decimal_strings() {
     let mut out = Vec::new();
     id_text::serialize(&7, &mut serde_json::Serializer::new(&mut out)).expect("serialize");
     assert_eq!(out, br#""7""#);
+}
+
+/// The running flag is additive: an older payload reads as unknown, and the page always gets
+/// the key, `null` for unknown, so it never mistakes a stopped strategy for a missing field.
+///
+/// Mutation: drop `#[serde(default)]` on `StrategyDto.active` (the older payload no longer
+/// parses), or skip serializing `None` (the key disappears and `false` and unknown look alike to
+/// a page that tests the key). Oracle: literal JSON values.
+#[test]
+fn strategy_active_is_additive_and_always_serialized() {
+    let old = serde_json::json!({"id":"7", "name":"UNIT_01", "checked":true, "wanted":null, "pending":null});
+    let mut dto: StrategyDto = serde_json::from_value(old).unwrap();
+    assert_eq!(dto.active, None);
+    assert_eq!(
+        serde_json::to_value(&dto).unwrap()["active"],
+        serde_json::Value::Null
+    );
+    dto.active = Some(false);
+    assert_eq!(
+        serde_json::to_value(&dto).unwrap()["active"],
+        serde_json::json!(false)
+    );
 }
 
 /// Older station strategy payloads remain readable and empty coin lists stay on the wire.

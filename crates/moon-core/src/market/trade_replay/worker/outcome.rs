@@ -183,6 +183,29 @@ pub(super) fn remember_store(
     }
 }
 
+/// Drop every remembered answer for one market, whatever its window.
+///
+/// For prints filed from outside a walk — a core's saved trade chart: a reopen of a window the
+/// ring remembers as settled would otherwise be served the old answer, without a tick stage, and
+/// never read the tape just filed. Every window of the market goes, not only the one that asked:
+/// the filed stretch can sit inside a neighbouring trade's focus too, and an entry costs one
+/// candle page to rebuild.
+///
+/// Args:
+///     cache: The ring.
+///     exchange: The exchange key the prints were filed under.
+///     market: Exchange-native market name.
+pub(super) fn forget_market(
+    cache: &Mutex<VecDeque<(OutcomeKey, Remembered)>>,
+    exchange: &str,
+    market: &str,
+) {
+    cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|(key, _)| key.exchange != exchange || key.market != market);
+}
+
 /// Sum the ticks carried by every remembered entry.
 ///
 /// Args:

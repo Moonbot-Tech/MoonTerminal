@@ -149,3 +149,12 @@ trade_window.traces.not_askable: "row key not received — the trade was replica
 trade_window.traces.failed: "the core did not answer — an old core or a dropped link"
 trade_window.traces.retry_tip: "Ask the core for the order traces again"
 trade_window.traces.neighbours: "+%{n} neighbouring"
+# The core's saved trade chart (MoonBot 7.73 N12), asked when the replay left the trade without
+# prints: caption fragments joined after the source caption, one per state.
+trade_window.saved_chart.asking: "asking the core for its saved chart"
+trade_window.saved_chart.no_trades: "the core's saved chart holds no trades"
+trade_window.saved_chart.unavailable: "the core's saved chart is not available now - reopen the window later"
+trade_window.saved_chart.refused: "the core refused the saved chart"
+trade_window.saved_chart.timed_out: "the core did not send the saved chart in time"
+trade_window.saved_chart.interrupted: "the saved chart request was interrupted"
+trade_window.saved_chart.invalid: "the core's saved chart could not be read"

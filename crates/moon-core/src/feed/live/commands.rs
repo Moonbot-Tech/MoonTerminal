@@ -38,13 +38,90 @@ use placement::{anchor_on_core, plan_insert_positions};
 mod tests;
 
 /// Guard every single-strategy deletion against the latest core state before queueing it.
-fn delete_stopped_strategy(client: &MoonClient, id: u64) -> anyhow::Result<()> {
-    let snap = client
-        .snapshot()
-        .ok_or_else(|| anyhow::anyhow!("no live strategy snapshot"))?;
-    crate::automation::require_deletable(snap.strats(), id)?;
-    client.strategies().delete(id, "")?;
+///
+/// Args:
+///     client: Live client whose snapshot is checked and through which the delete is sent.
+///     id: Strategy to delete.
+///
+/// Returns:
+///     `Ok` once moonproto took the delete; otherwise why it did not leave, for the log and for
+///     [`DeleteNotSent::report`].
+fn delete_stopped_strategy(client: &MoonClient, id: u64) -> Result<(), DeleteNotSent> {
+    let fail = |name: Option<String>, stop_first: bool, error: String| DeleteNotSent {
+        name: name.unwrap_or_else(|| format!("strat {id}")),
+        stop_first,
+        error,
+    };
+    let Some(snap) = client.snapshot() else {
+        return Err(fail(None, false, "no live strategy snapshot".into()));
+    };
+    // A strategy the core no longer lists also fails the guard below, but "stop it and uncheck
+    // it" would be the wrong remedy for it: it is gone already, deleted elsewhere or twice.
+    let Some(name) = snap
+        .strats()
+        .snapshot(id)
+        .map(crate::feed::strategies::strat_display_name)
+    else {
+        return Err(fail(
+            None,
+            false,
+            "the core no longer has this strategy".into(),
+        ));
+    };
+    let name = Some(name);
+    if let Err(error) = crate::automation::require_deletable(snap.strats(), id) {
+        return Err(fail(name, true, error.to_string()));
+    }
+    client
+        .strategies()
+        .delete(id, "")
+        .map_err(|error| fail(name, false, error.to_string()))?;
     Ok(())
+}
+
+/// A single-strategy deletion that never left for the core.
+///
+/// Reported as an Engine-action failure, so the user sees a toast: the dialog's own check ran
+/// against an older snapshot, and without the report a strategy the core started in between
+/// would simply stay in the tree with no word why, only a log line. Only the user's own
+/// `CoreCmd::DeleteStrategy` reports it; the Analytics purge shows its own failure.
+#[derive(Debug)]
+struct DeleteNotSent {
+    /// Display name of the strategy, or `strat <id>` when the snapshot had no row for it.
+    name: String,
+    /// Whether the stopped-and-unchecked guard refused it, rather than the send failing.
+    stop_first: bool,
+    /// Why, as the log states it.
+    error: String,
+}
+
+impl std::fmt::Display for DeleteNotSent {
+    /// The log text: the reason alone, since the caller's line already names the strategy id.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.error)
+    }
+}
+
+/// Lets the station's MCP delete (`commands/automation.rs`) return it through `anyhow` as the
+/// tool's error, where no toast belongs.
+impl std::error::Error for DeleteNotSent {}
+
+impl DeleteNotSent {
+    /// Queue the failure for the UI's Engine-action toast.
+    ///
+    /// Args:
+    ///     tx: Feed channel of the core that was asked to delete.
+    fn report(self, tx: &FeedTx) {
+        let _ = tx.send(FeedMsg::EngineActions(vec![
+            crate::feed::EngineActionResult::not_sent(
+                crate::feed::EngineActionKind::DeleteStrategy {
+                    name: self.name,
+                    stop_first: self.stop_first,
+                },
+                self.error,
+            ),
+        ]));
+    }
 }
 
 /// Maximum commands processed before a coalesced market role is applied and control is yielded.
@@ -648,10 +725,13 @@ pub(super) fn drain_commands(
                     "core {} delete strategy {id}",
                     crate::feed::core_label(server.id)
                 ),
-                Err(error) => log::warn!(
-                    "core {} delete strategy {id} failed: {error}",
-                    crate::feed::core_label(server.id)
-                ),
+                Err(error) => {
+                    log::warn!(
+                        "core {} delete strategy {id} failed: {error}",
+                        crate::feed::core_label(server.id)
+                    );
+                    error.report(tx);
+                }
             },
             Ok(CoreCmd::DeleteStrategyIfUnchanged {
                 id,
@@ -663,6 +743,8 @@ pub(super) fn drain_commands(
                             "core {} delete unchanged strategy {id} failed: {error}",
                             crate::feed::core_label(server.id)
                         );
+                        // No toast: the Analytics purge, this command's one sender, waits for
+                        // the row to leave and shows its own failure; a toast would say it twice.
                     } else {
                         log::info!(
                             "core {} delete unchanged strategy {id}",
