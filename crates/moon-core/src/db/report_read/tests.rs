@@ -1288,7 +1288,7 @@ fn window_bound_stays_on_a_bare_unwrapped_closedate_column() {
     );
 }
 
-/// An inverse-denominated row, an explicit liquidation, a missing reason and a source without the
+/// An inverse-denominated row, a COIN-M liquidation, a missing reason and a source without the
 /// reason column must all stay OUT of the summed money while still being counted, so the published
 /// subtotal is dimensionally sound and its shortfall is recoverable. Widening the summed predicate
 /// would mix incomparable quotes into one figure; dropping the reconstruction count would leave the
@@ -1307,7 +1307,7 @@ fn traded_volume_sums_only_provable_rows_and_publishes_its_shortfall() {
              (2, 1, 1700000000, 1, 1.0, 9.0, 2.0, 100.0, 110.0,
               'Sell Price', 'BTC', NULL),
              (2, 2, 1700000060, 1, 2.0, 8.0, 3.0, 80.0, 70.0,
-              'LIQUIDATION', 'ETH', NULL),
+              'LIQUIDATION', 'ETH_RP', NULL),
              (1, 3, 1700000120, 1, 3.0, 7.0, 5.0, 3000.0, 3100.0,
               'Sell Price', 'ETH_0927', 'Pump_USD-ETH_0927_x'),
              (1, 4, 1700000180, 1, 4.0, 6.0, 7.0, 2000.0, 2100.0,
@@ -1380,6 +1380,70 @@ fn traded_volume_sums_only_provable_rows_and_publishes_its_shortfall() {
         buckets[1].amount, 420.0,
         "only the one ordinary same-quote row contributes: 2 * 100 entry plus 2 * 110 exit"
     );
+}
+
+/// A liquidation on an ordinary linear market is a real trade: the core books its position size
+/// and one price for both legs, so the notional rebuilds exactly like any other closed row. One
+/// such row in the period used to withhold the WHOLE volume ("no estimate" for every trade beside
+/// it). A nameless liquidation of a COIN-M contract shape still cannot rebuild — its quantity
+/// counts contracts, so quantity × price reads millions — and keeps the volume incomplete.
+#[test]
+fn traded_volume_counts_a_linear_liquidation_and_withholds_a_coin_m_one() {
+    let conn = Connection::open_in_memory().expect("open liquidation-volume fixture");
+    conn.execute_batch(
+        "CREATE TABLE orders_rep (
+             core_uid INTEGER NOT NULL, newrecid INTEGER NOT NULL, closedate INTEGER,
+             basecurrency INTEGER, profitbtc REAL, spentbtc REAL, boughtq REAL,
+             buyprice REAL, sellprice REAL, sellreason TEXT, coin TEXT, fname TEXT
+         );
+         INSERT INTO orders_rep VALUES
+             (2, 1, 1700000000, 1, 1.0, 9.0, 2.0, 100.0, 110.0,
+              'Sell Price', 'BTC', 'Pump_USDT-BTC_x'),
+             (2, 2, 1700000060, 1, -21.0, 21.0, 3000.0, 0.035, 0.035,
+              'LIQUIDATION', 'BERA', NULL);",
+    )
+    .expect("seed linear liquidation rows");
+    let filter = ReportFilter {
+        valuation: super::ValuationMode::Current,
+        ..Default::default()
+    };
+
+    let volume = query_totals(&conn, &filter)
+        .expect("query volume with a linear liquidation")
+        .quotes
+        .traded_volume;
+    assert_eq!(volume.eligible_orders, 2);
+    assert_eq!(
+        volume.reconstructed_orders, 2,
+        "the linear liquidation rebuilds like any closed trade"
+    );
+    let expected = 2.0 * 100.0 + 2.0 * 110.0 + 2.0 * 3000.0 * 0.035;
+    assert_eq!(volume.totals.len(), 1);
+    assert!((volume.totals[0].amount - expected).abs() < 1e-9);
+    assert!(
+        volume
+            .usdt
+            .is_some_and(|usdt| (usdt - expected).abs() < 1e-9),
+        "a USDT scope with a liquidation publishes its whole volume, got {:?}",
+        volume.usdt
+    );
+
+    conn.execute_batch(
+        "INSERT INTO orders_rep VALUES
+             (2, 3, 1700000120, 1, -0.00001, 0.00001, 25.0, 52403.5, 52403.5,
+              'LIQUIDATION', 'BTC_RP', NULL);",
+    )
+    .expect("seed a COIN-M liquidation");
+    let volume = query_totals(&conn, &filter)
+        .expect("query volume with a COIN-M liquidation")
+        .quotes
+        .traded_volume;
+    assert_eq!(volume.eligible_orders, 3);
+    assert_eq!(
+        volume.reconstructed_orders, 2,
+        "a nameless liquidation of a COIN-M contract shape never rebuilds from contracts × price"
+    );
+    assert_eq!(volume.usdt, None);
 }
 
 /// Build two typed cores with the same signed strategy id plus an unidentifiable legacy row.

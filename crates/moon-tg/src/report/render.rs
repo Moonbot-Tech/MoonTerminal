@@ -210,25 +210,53 @@ fn average_cell(total: &QuoteBreakdown) -> (String, Option<DeltaSign>) {
     )
 }
 
-/// Traded volume in whole dollars, or in its one native currency when the scope is complete.
+/// Traded volume in whole dollars, or in its one native currency, partial when trades are missing.
+///
+/// A complete scope prints the plain figure. A single-currency scope that rebuilt SOME of its
+/// trades prints what it rebuilt and how many trades that leaves out — the same rule the terminal's
+/// Report footer follows: the bucket sums only rebuilt rows, so the figure is sound, and the count
+/// keeps it from passing as the whole. One unrebuildable trade used to blank the cell instead. A
+/// mixed row reaches this per currency through [`per_part`]; a scope that rebuilt nothing stays
+/// unvalued.
 fn volume_cell(total: &QuoteBreakdown) -> (String, Option<DeltaSign>) {
+    let volume = &total.traded_volume;
+    let text = match volume.usdt {
+        Some(usdt) => crate::notify::render::whole_dollar_volume(Some(usdt)),
+        None => single_currency_volume(volume),
+    };
     (
-        crate::notify::render::whole_dollar_volume(total.traded_volume.usdt)
-            .or_else(|| match total.traded_volume.totals.as_slice() {
-                [bucket]
-                    if total.traded_volume.usdt.is_none()
-                        && total.traded_volume.unknown_orders == 0
-                        && total.traded_volume.reconstructed_orders
-                            == total.traded_volume.eligible_orders
-                        && total.traded_volume.eligible_orders > 0 =>
-                {
-                    crate::notify::render::native_volume_text(bucket.currency, bucket.amount)
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| t!("telegram.report_unvalued").to_string()),
+        text.unwrap_or_else(|| t!("telegram.report_unvalued").to_string()),
         None,
     )
+}
+
+/// The one known currency's rebuilt volume, marked partial with the trades it leaves out.
+///
+/// Args:
+///     volume: The row's traded-volume carrier, with no unified USDT figure.
+///
+/// Returns:
+///     The figure, or `None` when the scope holds several currencies or rebuilt no trade.
+fn single_currency_volume(volume: &moon_core::db::TradedVolume) -> Option<String> {
+    let [bucket] = volume.totals.as_slice() else {
+        return None;
+    };
+    if bucket.reconstructed <= 0 {
+        return None;
+    }
+    let amount = crate::notify::render::native_volume_text(bucket.currency, bucket.amount)?;
+    // Trades of an unknown quote are eligible too and belong to no bucket, so they join the gap.
+    let missing = bucket.orders.saturating_sub(bucket.reconstructed).max(0) + volume.unknown_orders;
+    Some(if missing > 0 {
+        t!(
+            "telegram.report_volume_partial",
+            amount = amount,
+            n = missing
+        )
+        .to_string()
+    } else {
+        amount
+    })
 }
 
 /// Native currency subtotals preserve useful evidence even when conversion is incomplete.
@@ -571,7 +599,7 @@ fn value_cells(
         .collect()
 }
 
-/// Share column formatting with previews; native volume requires a complete single-currency scope.
+/// Share column formatting with previews; a partly rebuilt volume is marked with what it leaves out.
 ///
 /// `total_row` blanks the native-currency cell: the report's total mixes cores of different
 /// quote currencies, and a list of per-currency sums there is not a total the reader can use.

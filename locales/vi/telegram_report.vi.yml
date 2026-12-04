@@ -92,6 +92,7 @@ telegram.report_prev: "Trước"
 telegram.report_next: "Sau"
 
 telegram.report_unvalued: "Chưa định giá"
+telegram.report_volume_partial: "%{amount} (trừ %{n} giao dịch)"
 telegram.report_quote_unknown: "tiền tệ không rõ"
 
 telegram.report_empty: "Không có giao dịch đã đóng trong kỳ này"

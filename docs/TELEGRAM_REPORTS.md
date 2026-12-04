@@ -213,7 +213,9 @@ always keep their hashtags.
 The Report tab keeps the first column fixed and lets you reorder or hide Profit, Trades,
 Average %, Volume and Quote (profit in each core's own quote currency). At least one of these
 columns stays visible; four or more may not fit a phone, and the editor says so.
-Volume shows a native amount only for a complete single-currency scope. Quote lists one sum per
+Volume shows a native amount for a single-currency scope; when some of its trades could not be
+rebuilt (a COIN-M liquidation, an unknown quote), it shows the rebuilt part and how many trades it
+leaves out, and only a scope that rebuilt nothing reads unvalued. Quote lists one sum per
 currency on a mixed row and leaves the total cell empty: totals across currencies are not added.
 The total goes at the Bottom by default, or at the Top. Separation is Band by default, a shaded
 row with bold text and values; Spacer + band adds an empty row beside it. There is no line option

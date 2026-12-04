@@ -92,6 +92,7 @@ telegram.report_prev: "Назад"
 telegram.report_next: "Далі"
 
 telegram.report_unvalued: "Недоступно"
+telegram.report_volume_partial: "%{amount} (без %{n} уг.)"
 telegram.report_quote_unknown: "валюта невідома"
 
 telegram.report_empty: "За цей період закритих угод немає"

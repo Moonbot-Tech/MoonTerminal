@@ -92,6 +92,7 @@ telegram.report_prev: "Previous"
 telegram.report_next: "Next"
 
 telegram.report_unvalued: "Unavailable"
+telegram.report_volume_partial: "%{amount} (left out: %{n})"
 telegram.report_quote_unknown: "unknown currency"
 
 telegram.report_empty: "No closed trades in this period"

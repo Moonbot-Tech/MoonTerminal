@@ -413,17 +413,21 @@ fn report_volume_falls_back_to_one_native_quote_only() {
     }
 }
 
-/// Partial reconstructions, unknown trades and empty scopes must not print a native subtotal.
+/// A partly rebuilt scope prints its rebuilt subtotal marked with the trades it leaves out (unknown
+/// quotes included); a scope that rebuilt nothing stays unvalued. One liquidation among a row's
+/// trades used to blank the whole cell.
 #[test]
-fn report_native_volume_requires_complete_scope() {
+fn report_native_volume_marks_a_partial_scope_and_withholds_an_empty_one() {
     let _locale = crate::test_locale::force("en");
     let page = layout_page(ReportLayout {
         columns: vec![ReportColumn::Volume],
         ..Default::default()
     });
+    // The wording is pinned as a literal, so a lost key or a dropped placeholder fails here.
     for (eligible, reconstructed, unknown, expected) in [
-        (2, 1, 0, crate::t!("telegram.report_unvalued").to_string()),
-        (1, 1, 1, crate::t!("telegram.report_unvalued").to_string()),
+        (2, 1, 0, "0.01 BTC (left out: 1)".to_string()),
+        (3, 1, 2, "0.01 BTC (left out: 4)".to_string()),
+        (2, 0, 0, crate::t!("telegram.report_unvalued").to_string()),
         (0, 0, 0, crate::t!("telegram.report_unvalued").to_string()),
         (1, 1, 0, "0.01 BTC".to_string()),
     ] {

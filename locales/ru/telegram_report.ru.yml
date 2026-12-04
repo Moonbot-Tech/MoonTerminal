@@ -92,6 +92,7 @@ telegram.report_prev: "Назад"
 telegram.report_next: "Далее"
 
 telegram.report_unvalued: "Нет оценки"
+telegram.report_volume_partial: "%{amount} (без %{n} сд.)"
 telegram.report_quote_unknown: "валюта неизвестна"
 
 telegram.report_empty: "За этот период закрытых сделок нет"
