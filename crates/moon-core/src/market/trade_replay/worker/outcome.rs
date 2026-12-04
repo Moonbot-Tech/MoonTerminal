@@ -214,6 +214,38 @@ pub(super) fn read_cached_bars(
     cache: Option<&KlineCache>,
     request: &TradeReplayRequest,
 ) -> Option<Vec<ChartCandle>> {
+    read_cached_rows(cache, request).filter(|rows| cached_rows_cover(rows, request))
+}
+
+/// Whether bars read from the cache cover the whole window, gaps of a quiet market allowed.
+///
+/// Args:
+///     rows: Bars read for the window.
+///     request: The request being served.
+///
+/// Returns:
+///     `true` when the window needs no network page.
+pub(super) fn cached_rows_cover(rows: &[ChartCandle], request: &TradeReplayRequest) -> bool {
+    super::cache_covers(rows, request.window, BAR_MS, MAX_GAP_BARS)
+}
+
+/// Read whatever one-minute bars the shared kline cache holds inside the window, covering it or
+/// not.
+///
+/// The bars short of the window are still worth keeping: when the venue no longer serves the
+/// window at all (its kline retention has passed it), they are the only bars there will be —
+/// see `answer_without_bars`.
+///
+/// Args:
+///     cache: The open cache, if the terminal supplied one.
+///     request: The request being served.
+///
+/// Returns:
+///     The bars, possibly empty, or `None` when there is no cache or it timed out twice.
+pub(super) fn read_cached_rows(
+    cache: Option<&KlineCache>,
+    request: &TradeReplayRequest,
+) -> Option<Vec<ChartCandle>> {
     let cache = cache?;
     // `read_range` answers `None` for a TIMEOUT and `Some(vec![])` for an authoritative empty, and
     // the two must never be conflated: folding a timeout into "the cache holds nothing" would send
@@ -237,10 +269,7 @@ pub(super) fn read_cached_bars(
             )?
         }
     };
-    match super::cache_covers(&rows, request.window, BAR_MS, MAX_GAP_BARS) {
-        true => Some(rows),
-        false => None,
-    }
+    Some(rows)
 }
 
 /// Merge freshly fetched bars into the shared kline cache.
