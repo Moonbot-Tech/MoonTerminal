@@ -180,6 +180,48 @@ impl Backend {
         true
     }
 
+    /// Queue the stop-loss a position's closing orders hold, so the limit close the core is about
+    /// to put in their place keeps it.
+    ///
+    /// Called by the Assets `Order` button right before it sends the close; see
+    /// [`super::selectors::position_stops_to_carry`] for why the core's new order has no stop of its
+    /// own. Each stop goes out the way the Active-order dialog sets one — a fixed price through
+    /// `update_order_stops` — the moment the new order appears, through the same queue a click on
+    /// the chart uses. A position with no stop queues nothing, and its close stays as the core
+    /// makes it.
+    ///
+    /// Args:
+    ///     core: Core holding the position.
+    ///     market: Core market name the close command addresses.
+    ///
+    /// Returns:
+    ///     How many stops were queued, so a close that failed to send can take back exactly those.
+    pub(crate) fn queue_position_stop_carry(&mut self, core: CoreId, market: &str) -> usize {
+        let stops = self
+            .session
+            .store()
+            .core(core)
+            .map(|data| super::selectors::position_stops_to_carry(&data.orders, market))
+            .unwrap_or_default();
+        for &(short, price) in &stops {
+            log::info!(
+                "core {} market {market}: carrying the position's stop {price} (short={short}) onto \
+                 its limit close",
+                moon_core::feed::core_label(core)
+            );
+            let form = moon_core::feed::OrderStopsForm {
+                sl: Some(moon_core::feed::StopGroupEdit {
+                    on: true,
+                    fixed: true,
+                    price,
+                }),
+                ..Default::default()
+            };
+            self.queue_stop_intent(core, market, short, StopIntent::Carry(form));
+        }
+        stops.len()
+    }
+
     /// Remember what to write to the next order of this side that appears in `market`.
     ///
     /// Queued per click, not one per market: two quick clicks must each find their own order,
@@ -256,7 +298,7 @@ impl Backend {
             let mut claimed: Vec<u64> = Vec::new();
             for (index, pending) in queue.iter().enumerate() {
                 let ttl = match pending.intent {
-                    StopIntent::Now(_) => PENDING_STOP_TTL,
+                    StopIntent::Now(_) | StopIntent::Carry(_) => PENDING_STOP_TTL,
                     StopIntent::AtFill { .. } => PIN_MATCH_TTL,
                 };
                 if pending.at.elapsed() >= ttl {
@@ -273,8 +315,19 @@ impl Backend {
                             && !self.stop_bound_uids.contains(&(*core, order.uid))
                             // A pin is for a BARE order: a bot or strategy order opening on the
                             // same market inside the window must never take a manual click's stop.
-                            && (matches!(pending.intent, StopIntent::Now(_)) || order.strat_id == 0)
-                            // A stop is queued only by an IMMEDIATE order, so a row still waiting on
+                            && (!matches!(pending.intent, StopIntent::AtFill { .. })
+                                || order.strat_id == 0)
+                            // A carried position stop is for the core's limit close, which holds
+                            // the position the moment it appears; a fresh entry of a bot or a click
+                            // opening on this market inside the window does not, and must not take
+                            // the old position's stop. Read from the order table: the lines carry
+                            // no phase. A close the table has not published yet waits a tick.
+                            && (!matches!(pending.intent, StopIntent::Carry(_))
+                                || data
+                                    .orders
+                                    .iter()
+                                    .any(|row| row.uid == order.uid && row.filled))
+                            // A stop is queued only for an IMMEDIATE order, so a row still waiting on
                             // its trigger is never that order. The core publishes a pending in the
                             // ordinary order stream the moment it is created, so without this a
                             // pending gesture fired within the TTL of an immediate click would take
@@ -316,10 +369,8 @@ impl Backend {
             // appeared must not bind to it again.
             self.stop_bound_uids.insert((core, uid));
             match intent {
-                StopIntent::Now(form) => {
-                    log::info!(
-                        "core {core} market {market} order {uid}: applying the visible stop"
-                    );
+                StopIntent::Now(form) | StopIntent::Carry(form) => {
+                    log::info!("core {core} market {market} order {uid}: applying the queued stop");
                     if let Err(error) = self.session.update_order_stops(core, uid, form) {
                         log::warn!("pending stop failed: core={core} order={uid}: {error:#}");
                         continue;

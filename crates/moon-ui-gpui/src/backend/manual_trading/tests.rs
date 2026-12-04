@@ -926,6 +926,97 @@ fn cancel_all_buys_addresses_every_market_with_an_unfinished_order() {
     );
 }
 
+/// Regression target (reported 2026-12-04): the Assets Order button left a position without the
+/// stop it had, because the core's limit close is built with its stop OFF. What gets carried is the
+/// stop the position's own filled orders hold on that market — per side, the tightest — and nothing
+/// where there was no stop.
+///
+/// Mutation A: drop the `filled` gate and a resting entry's promised stop is pinned onto the close.
+/// Mutation B: take `min` for a long and the looser stop wins. Mutation C: ignore `sl_on` and a stop
+/// the trader switched off comes back.
+#[test]
+fn the_order_button_carries_only_a_stop_the_position_had() {
+    use super::selectors::position_stops_to_carry;
+
+    let held = |uid, short, stop| OrderRow {
+        is_short: short,
+        sl_on: true,
+        filled: true,
+        fill_pct: 100.0,
+        stop_loss: Some(stop),
+        ..resting_buy(uid, "BTCUSDT")
+    };
+    assert_eq!(
+        position_stops_to_carry(&[held(1, false, 95.0), held(2, false, 97.0)], "BTCUSDT"),
+        vec![(false, 97.0)],
+        "two entries of one long: the higher, tighter stop is kept"
+    );
+    assert_eq!(
+        position_stops_to_carry(&[held(2, false, 97.0), held(1, false, 95.0)], "BTCUSDT"),
+        vec![(false, 97.0)],
+        "whichever order comes first: the tighter stop is chosen, not the last one read"
+    );
+    assert_eq!(
+        position_stops_to_carry(&[held(3, true, 106.0), held(4, true, 104.0)], "BTCUSDT"),
+        vec![(true, 104.0)],
+        "a short's tighter stop is the lower one"
+    );
+    assert_eq!(
+        position_stops_to_carry(&[held(4, true, 104.0), held(3, true, 106.0)], "BTCUSDT"),
+        vec![(true, 104.0)],
+        "and for a short too, regardless of order"
+    );
+    assert_eq!(
+        position_stops_to_carry(&[held(5, true, 104.0), held(6, false, 95.0)], "BTCUSDT"),
+        vec![(false, 95.0), (true, 104.0)],
+        "a hedged market carries each side's own stop"
+    );
+
+    let switched_off = OrderRow {
+        sl_on: false,
+        ..held(7, false, 95.0)
+    };
+    let not_filled = OrderRow {
+        filled: false,
+        fill_pct: 0.0,
+        ..held(8, false, 95.0)
+    };
+    let finished = OrderRow {
+        job_is_done: true,
+        ..held(9, false, 95.0)
+    };
+    let no_price = OrderRow {
+        stop_loss: None,
+        ..held(10, false, 95.0)
+    };
+    let other_market = OrderRow {
+        market: "ETHUSDT".into(),
+        ..held(11, false, 95.0)
+    };
+    let pending = OrderRow {
+        pending: true,
+        ..held(12, false, 95.0)
+    };
+    assert!(
+        position_stops_to_carry(
+            &[
+                switched_off,
+                not_filled,
+                finished,
+                no_price,
+                other_market,
+                pending,
+                held(13, false, 0.0),
+                held(14, false, -95.0),
+                held(15, false, f64::NAN),
+            ],
+            "BTCUSDT"
+        )
+        .is_empty(),
+        "no stop on the position, nothing carried: the close stays as the core makes it"
+    );
+}
+
 /// The all-cores key (#767) must reach every online core and nothing else: a core that is still
 /// connecting, failed or dropped gets no command, and is counted so the log line can say so.
 #[test]

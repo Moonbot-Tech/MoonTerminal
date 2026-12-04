@@ -232,6 +232,12 @@ pub(crate) enum StopIntent {
     /// Write this stop the moment the order appears: a manual-strategy order's override, which
     /// must be fixed BEFORE the fill or the strategy fixes its own at the fill.
     Now(moon_core::feed::OrderStopsForm),
+    /// Write a position's existing stop onto the limit close the core places for it when the
+    /// Assets `Order` button replaces the position's sell orders — the core builds that close with
+    /// its stop OFF. Binds only to an order that already HOLDS the position, which the core's close
+    /// does from its first publication (it starts in the sell phase), while a bot's or a click's
+    /// fresh entry does not: a carried stop must never become an unrelated entry's stop.
+    Carry(moon_core::feed::OrderStopsForm),
     /// Pin a bare order's stop once its entry has filled, at `entry ± pct` — see
     /// [`pin_at_fill_step`].
     AtFill {
