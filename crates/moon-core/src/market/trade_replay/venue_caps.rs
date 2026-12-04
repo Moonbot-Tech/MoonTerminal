@@ -825,10 +825,16 @@ pub fn bybit_category(venue: Venue, market: &str) -> Option<&'static str> {
     if market.trim().to_ascii_uppercase().ends_with("PERP") {
         return Some("linear");
     }
-    let quote = crate::symbol::resolve_quote_on(market, crate::symbol::Exchange::Bybit);
+    let parts = crate::symbol::parse::split_market(market, crate::symbol::Exchange::Bybit);
+    // Bybit's USDC dated futures are spelled `<BASE>-<DDMONYY>` (`ETH-27DEC24`), again with no
+    // quote, and are USDC-settled on `linear`; its coin-margined dated futures carry no dash
+    // (`BTCUSDH26`), so the parser finds no contract tail on them.
+    if parts.quote.is_empty() && parts.is_dated() {
+        return Some("linear");
+    }
     // Settled in the quote asset -> linear. Everything else, bare `USD` included, is settled in
     // the base and is a coin-margined contract.
-    match quote.as_str() {
+    match parts.quote.to_ascii_uppercase().as_str() {
         "USDT" | "USDC" => Some("linear"),
         _ => Some("inverse"),
     }
