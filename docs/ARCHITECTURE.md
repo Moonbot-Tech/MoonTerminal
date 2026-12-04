@@ -564,9 +564,8 @@ core books its position size and one price for both legs, so it rebuilds like an
 excluding it once blanked the volume of every period that held a single liquidation. The same
 proof gates the per-trade entry volume (the Mini App rate and the Telegram notification's
 minimum-volume floor), so a linear liquidation is judged there by its position size too, where it
-used to fail every set floor. The
-fail-closed rows are handled PER ROW: such a row is excluded from the
-summed money while still being counted, so every published native subtotal is dimensionally sound
+used to fail every set floor. The fail-closed rows are handled PER ROW: such a row is excluded
+from the summed money while still being counted, so every published native subtotal is dimensionally sound
 and each bucket carries its own reconstructed count beside its eligible count. Completeness is
 therefore a property the FOOTER states, not one the query withholds an amount for. Deciding it
 inside the bucket was the earlier design and it failed on the commonest scope of all: a
@@ -577,8 +576,11 @@ that carries the figure — warn tone, its own wording, and the excluded order c
 those orders belong to in the row tooltip. What stays forbidden is the opposite: a partial amount
 presented as the complete filter total, so an incomplete figure never wears the plain wording, the
 unified USDT conversion remains complete-only, and a scope where not one trade reconstructed still
-publishes no volume at all. A source without `sellreason` likewise cannot prove that a closed row is
-not Funding, so it contributes to completeness but cannot publish volume.
+publishes no volume at all. The Telegram report's Volume column follows the same rule per currency
+part: a partly rebuilt part prints its subtotal with the number of trades it leaves out
+(`telegram.report_volume_partial`), and only a part that rebuilt nothing reads unvalued. A source
+without `sellreason` likewise cannot prove that a closed row is not Funding, so it contributes to
+completeness but cannot publish volume.
 
 The footer states realized profit as a percentage of the average order for every real scope
 whose counted rows yield a ratio, including an All or multi-core selection. The short text does
