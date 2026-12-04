@@ -8,7 +8,10 @@
 //! **Settings** are what a fresh core holds, through the live feed's own conversions
 //! (`live::default_core_settings`). **Strategies** are the ones recorded for this core's uid in
 //! `strategies.sqlite`, at their latest version. Nothing here writes them back: the database's
-//! writer hangs off the live feed, and `FeedMsg::Strategies` only fills the session's list.
+//! writer hangs off the live feed, and `FeedMsg::Strategies` only fills the session's list. The run
+//! state follows them, confirming every checked strategy as executing while the engine runs, the
+//! way a live core reports it; the set never changes afterwards, because this core executes no
+//! command.
 //!
 //! **The schema is derived, and that is a known difference from a real core.** It reaches the
 //! terminal only over the wire, a recording holds none, and without one the editor says "no schema"
@@ -225,12 +228,14 @@ fn put_manual_on_buttons(config: &mut CoreConfig, rows: &[StrategyRow]) {
 ///
 /// Args:
 ///     core_uid: The core these belong to, as the record files them.
+///     running: Whether the core's strategy engine runs; sent after the strategies together with
+///         the ids it confirms executing.
 ///     tx: The feed's channel to the terminal.
 ///
 /// Returns:
 ///     The id and name of this core's first strategy, for whatever else it reports to name; zero and
 ///     empty when the record holds none.
-pub(super) fn send_core_state(core_uid: u64, tx: &FeedTx) -> (u64, String) {
+pub(super) fn send_core_state(core_uid: u64, running: bool, tx: &FeedTx) -> (u64, String) {
     let rows = recorded_strategies(core_uid);
     log::info!(
         "synthetic feed: core {core_uid}, {} strategies from the record",
@@ -256,8 +261,33 @@ pub(super) fn send_core_state(core_uid: u64, tx: &FeedTx) -> (u64, String) {
         None => schema_of(&rows),
     };
     let _ = tx.send(FeedMsg::StrategySchema(schema));
+    let active = running.then(|| confirmed_running_ids(&rows));
     let _ = tx.send(FeedMsg::Strategies(rows));
+    let _ = tx.send(FeedMsg::StrategiesRunning(running, active));
     first
+}
+
+/// The ids a running core confirms executing: every checked strategy, ascending.
+///
+/// A live core reports this set with its run state, and the session reads each row's execution
+/// from it (`refresh_strategy_activity` binary-searches it, hence the order). Sending none left
+/// every recorded strategy unconfirmed, so the tree counted "— of N on" in every capture shot,
+/// where a live core shows the number.
+///
+/// Args:
+///     rows: The recorded strategies about to be sent.
+///
+/// Returns:
+///     Sorted, deduplicated ids of the checked rows.
+fn confirmed_running_ids(rows: &[StrategyRow]) -> std::sync::Arc<[u64]> {
+    let mut ids: Vec<u64> = rows
+        .iter()
+        .filter(|row| row.checked)
+        .map(|row| row.id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into()
 }
 
 /// The strategies recorded for one core, at their latest versions.
