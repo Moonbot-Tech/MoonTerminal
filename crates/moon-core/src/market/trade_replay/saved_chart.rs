@@ -113,8 +113,9 @@ pub fn classify(outcome: &TradeReplayOutcome) -> ChartGap {
 pub enum SavedChartSkip {
     /// The core is not connected.
     NotConnected,
-    /// The core has not reported its build yet — it does so after it is ready, so a window
-    /// opened right after a reconnect sees this for a moment.
+    /// The core's build is not known yet: no number — it is reported after Ready, so a window
+    /// opened right after a reconnect sees this for a moment — or a 7.73 number whose letter,
+    /// which decides, has not arrived (after a `ServerRestart` the number is published first).
     VersionUnknown,
     /// The core's build predates 7.73 N12 and would stay silent on the request.
     OldBuild,
@@ -139,7 +140,7 @@ impl SavedChartSkip {
     fn as_str(self) -> &'static str {
         match self {
             Self::NotConnected => "core not connected",
-            Self::VersionUnknown => "core build not reported yet",
+            Self::VersionUnknown => "core build or its letter not reported yet",
             Self::OldBuild => "core build predates 7.73 N12",
             Self::Compact => "core runs Compact",
             Self::NoClient => "no client for the core",
@@ -148,6 +149,11 @@ impl SavedChartSkip {
 }
 
 /// Whether a core with this build and mode is asked for a saved chart.
+///
+/// An unknown build passes rather than refusing: the number arrives after Ready, and after a
+/// `ServerRestart` the number is published with no letter until the fresh one arrives
+/// (`feed/live/publish_gate.rs`, `letter_to_publish`). A missing letter matters only where the
+/// letter decides — the 7.73 series; an explicit empty letter is the 7.73 release and is final.
 ///
 /// Args:
 ///     version: `ServerInfo::server_version`.
@@ -165,7 +171,14 @@ pub fn askable(
         return Err(SavedChartSkip::VersionUnknown);
     }
     if !crate::feed::report_chart_supported(version, suffix) {
-        return Err(SavedChartSkip::OldBuild);
+        // Whether any letter could make this number supported — true only for the series whose
+        // letter decides, so 7.72 and older stay final without restating the series number here.
+        let letter_decides =
+            suffix.is_none() && crate::feed::report_chart_supported(version, Some("N4294967295"));
+        return Err(match letter_decides {
+            true => SavedChartSkip::VersionUnknown,
+            false => SavedChartSkip::OldBuild,
+        });
     }
     if compact {
         return Err(SavedChartSkip::Compact);

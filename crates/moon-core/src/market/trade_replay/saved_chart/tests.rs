@@ -167,6 +167,20 @@ fn only_a_full_n12_core_is_asked() {
         askable(None, None, false),
         Err(SavedChartSkip::VersionUnknown)
     );
+    // 7.73 with no letter is a letter still on its way (after a ServerRestart the number comes
+    // first); the empty letter is the 7.73 release, and 7.72 needs no letter to be old.
+    assert_eq!(
+        askable(Some(773), None, false),
+        Err(SavedChartSkip::VersionUnknown)
+    );
+    assert_eq!(
+        askable(Some(773), Some(""), false),
+        Err(SavedChartSkip::OldBuild)
+    );
+    assert_eq!(
+        askable(Some(772), None, false),
+        Err(SavedChartSkip::OldBuild)
+    );
     assert!(SavedChartSkip::VersionUnknown.passes());
     assert!(!SavedChartSkip::OldBuild.passes());
     assert!(!SavedChartSkip::Compact.passes());
