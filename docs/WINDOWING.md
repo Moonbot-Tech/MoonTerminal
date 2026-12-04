@@ -219,7 +219,12 @@ Backend mapping:
   logic. A group window's `AppUserModelID` is `MoonTerminal.<group>` when the group name is
   non-empty (`group_app_id`); every other factory sets `MoonTerminal`.
 - macOS: an owned floating window is added as an AppKit child window over the owner and
-  is excluded from the native Windows menu.
+  is excluded from the native Windows menu. When the user drags it onto another display,
+  MoonUI drops the child link and lists it in the Windows menu again: AppKit keeps a child on
+  its parent's Space, and with "Displays have separate Spaces" a child left on the other
+  display would be hidden (#1544). From then on it is an independent window: it no longer
+  moves, minimizes or hides with the main window. A window carried along by a drag of the
+  main window keeps its link.
 - Wayland: the owner becomes an xdg parent.
 - X11: the owner becomes a transient parent, and the hidden taskbar policy sets
   `_NET_WM_STATE_SKIP_TASKBAR`.
