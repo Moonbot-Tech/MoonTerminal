@@ -868,10 +868,10 @@ fn a_repeated_run_state_report_is_silent_but_a_lost_connection_is_not() {
         is_started: true,
         auto_detect_active: true,
     }));
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     let (runtime_rev, trading_rev) = (core.runtime_state_rev, core.strategies_running_rev);
 
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     assert_eq!(
         core.strategies_running_rev, trading_rev,
         "same value, same connection"
@@ -885,7 +885,7 @@ fn a_repeated_run_state_report_is_silent_but_a_lost_connection_is_not() {
 
     // The same value again, but now it re-confirms a connection that had reported nothing.
     core.apply(FeedMsg::Status(ConnStatus::Ready));
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     assert_ne!(
         core.strategies_running_rev, trading_rev,
         "re-confirmation is a change a control renders"
@@ -903,7 +903,7 @@ fn each_run_state_half_moves_only_its_own_revision() {
     core.apply(FeedMsg::Status(ConnStatus::Ready));
     let (runtime_rev, trading_rev) = (core.runtime_state_rev, core.strategies_running_rev);
 
-    core.apply(FeedMsg::StrategiesRunning(false));
+    core.apply(FeedMsg::StrategiesRunning(false, None));
     assert_ne!(core.strategies_running_rev, trading_rev);
     assert_eq!(core.runtime_state_rev, runtime_rev);
 
@@ -931,7 +931,7 @@ fn a_reconnect_keeps_the_run_state_but_marks_it_unconfirmed() {
         is_started: true,
         auto_detect_active: true,
     }));
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     assert!(core.runtime_state_confirmed && core.strategies_running_confirmed);
     let (runtime_rev, trading_rev) = (core.runtime_state_rev, core.strategies_running_rev);
 
@@ -960,7 +960,7 @@ fn a_reconnect_keeps_the_run_state_but_marks_it_unconfirmed() {
     );
 
     // A fresh push re-confirms its own half only.
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     assert!(core.strategies_running_confirmed);
     assert!(!core.runtime_state_confirmed);
 }
@@ -979,7 +979,7 @@ fn a_server_restart_forgets_the_previous_instances_run_state() {
         is_started: true,
         auto_detect_active: true,
     }));
-    core.apply(FeedMsg::StrategiesRunning(true));
+    core.apply(FeedMsg::StrategiesRunning(true, None));
     let (runtime_rev, trading_rev) = (core.runtime_state_rev, core.strategies_running_rev);
 
     core.apply(FeedMsg::RunStateForgotten);

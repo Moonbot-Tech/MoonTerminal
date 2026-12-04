@@ -195,6 +195,7 @@ pub struct CoreData {
     /// would offer a Start button for a core that may already be trading. Read it through
     /// [`super::SessionManager::core_run_state`] rather than field by field.
     pub strategies_running: Option<bool>,
+    pub active_strategy_ids: Option<Arc<[u64]>>,
     /// Account hedge mode for dual-side positions, or `None` until the core responds.
     pub hedge_mode: Option<bool>,
     /// Exchange API-key expiration, or `None` while this core has never answered. A LATER failure
@@ -720,6 +721,7 @@ impl CoreData {
             runtime_state: None,
             features: CoreFeatures::default(),
             strategies_running: None,
+            active_strategy_ids: None,
             hedge_mode: None,
             api_expiry: None,
             api_quota: None,
@@ -1194,6 +1196,17 @@ impl CoreData {
         changed
     }
 
+    fn refresh_strategy_activity(&mut self) {
+        let stopped = self.strategies_running_confirmed && self.strategies_running == Some(false);
+        for row in &mut self.strategies {
+            row.active = match &self.active_strategy_ids {
+                Some(ids) => Some(ids.binary_search(&row.id).is_ok()),
+                None if stopped => Some(false),
+                None => None,
+            };
+        }
+    }
+
     /// Apply an account-plane message to this core.
     ///
     /// The coordinator routes `Identity`, `CoreBase`, and `MarketDataChanged` without applying them
@@ -1299,6 +1312,8 @@ impl CoreData {
                     }
                     if self.strategies_running_confirmed {
                         self.strategies_running_confirmed = false;
+                        self.active_strategy_ids = None;
+                        self.refresh_strategy_activity();
                         self.strategies_running_rev = self.strategies_running_rev.wrapping_add(1);
                     }
                 }
@@ -1401,6 +1416,7 @@ impl CoreData {
             }
             FeedMsg::Strategies(strategies) => {
                 self.strategies = strategies;
+                self.refresh_strategy_activity();
                 self.strategies_rev = self.strategies_rev.wrapping_add(1);
             }
             FeedMsg::StrategiesAck => {
@@ -1632,6 +1648,8 @@ impl CoreData {
                 }
                 if self.strategies_running.take().is_some() || self.strategies_running_confirmed {
                     self.strategies_running_confirmed = false;
+                    self.active_strategy_ids = None;
+                    self.refresh_strategy_activity();
                     self.strategies_running_rev = self.strategies_running_rev.wrapping_add(1);
                 }
                 // Archived-trace answers are keyed by `ReportUID`, which is unique only within
@@ -1659,12 +1677,15 @@ impl CoreData {
                     self.profit_state_rev = self.profit_state_rev.wrapping_add(1);
                 }
             }
-            FeedMsg::StrategiesRunning(running) => {
-                let changed =
-                    self.strategies_running != Some(running) || !self.strategies_running_confirmed;
+            FeedMsg::StrategiesRunning(running, ids) => {
+                let changed = self.strategies_running != Some(running)
+                    || !self.strategies_running_confirmed
+                    || self.active_strategy_ids != ids;
+                self.active_strategy_ids = ids;
                 self.strategies_running = Some(running);
                 self.strategies_running_confirmed = true;
                 if changed {
+                    self.refresh_strategy_activity();
                     self.strategies_running_rev = self.strategies_running_rev.wrapping_add(1);
                 }
             }

@@ -511,6 +511,7 @@ fn strategy(id: u64, kind_ordinal: u8) -> StrategyRow {
         kind: "Test".to_string(),
         kind_ordinal,
         folder_path: String::new(),
+        active: Some(false),
         checked: false,
         is_short: false,
         fields: Vec::new(),

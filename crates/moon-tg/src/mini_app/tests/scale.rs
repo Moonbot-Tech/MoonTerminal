@@ -74,6 +74,7 @@ fn scale_store(matching: usize) -> CoreStore {
                 kind: String::new(),
                 kind_ordinal: 0,
                 folder_path: format!("UNIT_{:02}", id % 7),
+                active: Some(true),
                 checked: true,
                 is_short: false,
                 fields: Vec::new(),

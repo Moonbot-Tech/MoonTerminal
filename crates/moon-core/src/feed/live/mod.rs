@@ -1094,7 +1094,10 @@ pub(super) fn run(
                     }
                     if run_state_seen.trading {
                         if let Some(running) = state.strats().strategies_running() {
-                            let _ = tx.send(FeedMsg::StrategiesRunning(running));
+                            let _ = tx.send(FeedMsg::StrategiesRunning(
+                                running,
+                                state.strats().active_strategy_ids(),
+                            ));
                         }
                     }
                 }
@@ -2142,11 +2145,16 @@ pub(super) fn run(
             &events,
             &client,
             |ev| matches!(ev, &Event::Strat(StratEvent::RuntimeState { .. })),
-            |state| state.strats().strategies_running(),
+            |state| {
+                state
+                    .strats()
+                    .strategies_running()
+                    .map(|running| (running, state.strats().active_strategy_ids()))
+            },
         );
-        if let Some(running) = strategies_running {
+        if let Some((running, ids)) = strategies_running {
             run_state_seen.trading = true;
-            if tx.send(FeedMsg::StrategiesRunning(running)).is_err() {
+            if tx.send(FeedMsg::StrategiesRunning(running, ids)).is_err() {
                 break;
             }
         }
@@ -3038,6 +3046,7 @@ pub(super) fn run(
                                 kind: strat_kind_name(s.kind().ordinal()).to_string(),
                                 kind_ordinal: s.kind().ordinal(),
                                 folder_path: s.path.to_string(),
+                                active: None,
                                 checked: s.checked,
                                 is_short: s.is_short(),
                                 fields,

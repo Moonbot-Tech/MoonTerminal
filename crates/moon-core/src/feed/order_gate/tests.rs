@@ -76,7 +76,7 @@ fn a_batch_nobody_waits_behind_is_taken_without_a_wake() {
 fn other_mail_passes_the_gate_and_does_not_open_it() {
     let (tx, feed, wakes) = order_gate_test_feed();
 
-    tx.send(FeedMsg::StrategiesRunning(true)).unwrap();
+    tx.send(FeedMsg::StrategiesRunning(true, None)).unwrap();
     assert!(
         tx.order_batch_admitted(),
         "an unrelated message closed the gate"
@@ -87,7 +87,7 @@ fn other_mail_passes_the_gate_and_does_not_open_it() {
 
     assert!(matches!(
         feed.rx.try_recv(),
-        Ok(FeedMsg::StrategiesRunning(true))
+        Ok(FeedMsg::StrategiesRunning(true, None))
     ));
     assert!(
         !tx.order_batch_admitted(),

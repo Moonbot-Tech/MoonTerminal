@@ -221,7 +221,7 @@ pub struct DeleteBlock {
 
 /// Returns why a delete is blocked, or `None` when every affected strategy is disabled.
 pub fn delete_block(rows: &[&StrategyRow]) -> Option<DeleteBlock> {
-    let enabled = rows.iter().filter(|r| r.checked).count();
+    let enabled = rows.iter().filter(|r| r.blocks_deletion()).count();
     (enabled > 0).then_some(DeleteBlock {
         enabled,
         total: rows.len(),
@@ -1200,7 +1200,7 @@ pub fn cut_retire_plan(
         let Some(row) = by_id.get(&want.id) else {
             continue;
         };
-        if row.checked {
+        if row.blocks_deletion() {
             kept_enabled += 1;
             continue;
         }

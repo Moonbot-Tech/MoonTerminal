@@ -17,7 +17,7 @@ pub(crate) enum NodeData {
     Core {
         core: CoreId,
         label: String,
-        active: usize,
+        active: Option<usize>,
         total: usize,
         open_orders: usize,
         selected: bool,
@@ -35,7 +35,7 @@ pub(crate) enum NodeData {
         core: CoreId,
         path: Vec<String>,
         label: String,
-        active: usize,
+        active: Option<usize>,
         total: usize,
         /// Whether a click selected the folder for highlighting and Ctrl+C folder copying.
         selected: bool,
@@ -52,8 +52,7 @@ pub(crate) enum NodeData {
         open_orders: usize,
         server_checked: bool,
         staged: Option<bool>,
-        /// Same confirmed engine state used by the core heading; unknown is not running.
-        engine: Option<bool>,
+        active: Option<bool>,
         highlighted: bool,
         is_short: bool,
         /// Marked by Cut and waiting for the paste that moves it, so the row draws dimmed.

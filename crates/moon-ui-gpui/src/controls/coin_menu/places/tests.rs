@@ -54,6 +54,7 @@ fn strategy(id: u64, name: &str, folder: &str, blacklist: Option<&str>) -> Strat
         kind: "Kind".to_string(),
         kind_ordinal: 0,
         folder_path: folder.to_string(),
+        active: Some(false),
         checked: false,
         is_short: false,
         fields,

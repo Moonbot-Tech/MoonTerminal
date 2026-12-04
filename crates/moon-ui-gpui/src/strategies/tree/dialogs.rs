@@ -44,7 +44,7 @@ fn tree_op_authorized(
 fn folder_targets(rows: &[&StrategyRow]) -> Vec<(u64, bool)> {
     let mut targets = rows
         .iter()
-        .map(|row| (row.id, row.checked))
+        .map(|row| (row.id, row.blocks_deletion()))
         .collect::<Vec<_>>();
     targets.sort_unstable();
     targets
@@ -1717,7 +1717,7 @@ impl StrategiesView {
             };
             // Revalidate the destructive precondition atomically too: one restarted strategy
             // rejects the whole confirmation instead of deleting its disabled siblings.
-            if rows.iter().any(|(_, row)| row.checked) {
+            if rows.iter().any(|(_, row)| row.blocks_deletion()) {
                 return Ok(());
             }
             rows

@@ -380,7 +380,9 @@ pub(super) fn build_core_root(
         NodeData::Core {
             core,
             label: core_name.to_string(),
-            active,
+            active: engine
+                .filter(|running| !*running || cd.active_strategy_ids.is_some())
+                .map(|_| active),
             total,
             open_orders: open_orders_total,
             selected: view.folder_sel.contains(&(core, String::new())),
@@ -578,7 +580,7 @@ pub(super) fn build_core_subtree(
         view,
         checks,
         searching,
-        engine,
+        engine.filter(|running| !*running || cd.active_strategy_ids.is_some()),
         children,
         data,
         flat,

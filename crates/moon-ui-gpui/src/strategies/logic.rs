@@ -1010,7 +1010,7 @@ impl FolderCounts {
         // it stands, not from the rows a filter happens to leave. Only the numbers are gated.
         // `(checked, counted)` as numbers, once: the three sites below add exactly these two.
         let (hit, one) = match filter.counts(row) {
-            true => (usize::from(row.checked), 1),
+            true => (usize::from(row.active == Some(true)), 1),
             false => (0, 0),
         };
         self.root.0 += hit;

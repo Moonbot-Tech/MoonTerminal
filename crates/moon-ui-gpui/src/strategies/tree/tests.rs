@@ -88,7 +88,7 @@ impl Render for StratDragHarness {
         let core_dest = drop_dest(&NodeData::Core {
             core: 7,
             label: "core".into(),
-            active: 0,
+            active: None,
             total: 0,
             open_orders: 0,
             selected: false,
@@ -101,7 +101,7 @@ impl Render for StratDragHarness {
             core: 7,
             path: vec!["desk".into(), "live".into()],
             label: "folder".into(),
-            active: 0,
+            active: None,
             total: 0,
             selected: false,
             checked: false,

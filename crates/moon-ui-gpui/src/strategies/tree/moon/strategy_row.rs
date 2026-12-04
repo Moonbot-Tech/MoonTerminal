@@ -121,7 +121,7 @@ pub(super) fn deleted_strategy_row(
 ///     open_orders: Current open-order count.
 ///     server_checked: Checkbox state acknowledged by the core.
 ///     staged: Visible retained checkbox override, when one exists for this row.
-///     engine: Confirmed core-engine state; stopped or unknown rows cannot look running.
+///     active: Execution state confirmed by the core for this strategy.
 ///     highlighted: Whether filtering should emphasize the row.
 ///     is_short: Whether the strategy trades the short side.
 ///     cut: Whether a pending Cut dims the strategy caption.
@@ -140,7 +140,7 @@ pub(super) fn strategy_row(
     open_orders: usize,
     server_checked: bool,
     staged: Option<bool>,
-    engine: Option<bool>,
+    active: Option<bool>,
     highlighted: bool,
     _is_short: bool,
     cut: bool,
@@ -151,8 +151,18 @@ pub(super) fn strategy_row(
     let p = MoonPalette::active(app);
     let key: Key = (core, id);
     let val = staged.unwrap_or(server_checked);
-    let (tone, active) = checks::strategy_state_style(server_checked, staged, engine == Some(true));
-    let dot = if active { p.green } else { p.text_muted };
+    let tone = checks::strategy_checkbox_tone(val, active == Some(true));
+    let dot_size = 9.0 + step;
+    let dot = match active {
+        Some(on) => {
+            design::status_dot_sized(if on { p.green } else { p.text_muted }, dot_size, app)
+                .into_any_element()
+        }
+        None => div()
+            .flex_none()
+            .size(design::ui_px(app, dot_size))
+            .into_any_element(),
+    };
     let kind_txt = if open_orders > 0 {
         format!("{kind}({open_orders})")
     } else {
@@ -272,10 +282,7 @@ pub(super) fn strategy_row(
                 });
             }),
         )
-        .child(
-            // A solid nine-unit disc stays legible without depending on a font's tiny bullet.
-            design::status_dot_sized(dot, 9.0 + step, app),
-        )
+        .child(dot)
         .child(name_row)
         .into_any_element()
 }
