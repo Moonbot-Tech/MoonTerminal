@@ -5,8 +5,9 @@ use super::*;
 /// What one candle job resolves to: the outcome to send, and whether it earned a tick upgrade.
 pub(super) struct Served {
     pub(super) outcome: TradeReplayOutcome,
-    /// `Some` only when the CANDLE outcome above was `Ready` and the window was not cancelled,
-    /// so `run` may queue it onto the BACK of the deque; see [`tick_stage_for`].
+    /// `Some` when the CANDLE outcome above was `Ready` and the window was not cancelled, so
+    /// `run` may queue it onto the BACK of the deque; see [`tick_stage_for`]. Also `Some` behind
+    /// a bar-less answer, to serve the held tape alone; see [`held_tape_stage`].
     pub(super) tick_stage: Option<TickStage>,
 }
 
@@ -257,6 +258,7 @@ fn remembered_answer(
     remembered: Option<Remembered>,
     venue: Option<crate::venue::Venue>,
     key: &OutcomeKey,
+    intent: ReplayIntent,
 ) -> Option<Served> {
     Some(match remembered? {
         Remembered::Ready {
@@ -269,11 +271,55 @@ fn remembered_answer(
                 tick_stage,
             }
         }
-        Remembered::Empty => Served {
-            outcome: TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow),
-            tick_stage: None,
-        },
+        Remembered::Empty => held_tape_stage(
+            intent,
+            key,
+            TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow),
+        ),
     })
+}
+
+/// A bar-less candle answer — the venue answered the window empty or refused it as out of its
+/// retention — with a tick stage that asks no venue and serves the tape the terminal holds for
+/// the focus (tiles, the persisted trade cache, the core's ring).
+///
+/// The bars of an old window can be gone from the venue (Hyperliquid serves only its last
+/// 5 000 one-minute bars) while its prints are still on disk: the close-time capture keeps them
+/// with no age limit because for a venue with no trade route they are the only copy. With
+/// nothing held the stage sends `outcome` again ([`TickStage::fallback`]).
+///
+/// A chart's request only ([`ReplayIntent::awaits_core`]): a model's requester reads the tiles
+/// itself after the walk, and a bar-less row stays its final word, as before.
+///
+/// Args:
+///     intent: Who asked; only a chart's request gets the stage.
+///     key: The ring key of the window.
+///     outcome: The candle answer to send now, and again when nothing is held.
+///
+/// Returns:
+///     The answer, with its held-tape stage for a chart's request.
+pub(super) fn held_tape_stage(
+    intent: ReplayIntent,
+    key: &OutcomeKey,
+    outcome: TradeReplayOutcome,
+) -> Served {
+    if !intent.awaits_core() {
+        return Served {
+            outcome,
+            tick_stage: None,
+        };
+    }
+    Served {
+        outcome: outcome.clone(),
+        tick_stage: Some(TickStage {
+            baseline: None,
+            route: None,
+            archive: None,
+            key: key.clone(),
+            candles: Vec::new(),
+            fallback: Some(outcome),
+        }),
+    }
 }
 
 /// Answer one request: memory cache, then SQLite cache, then the network.
@@ -317,7 +363,7 @@ pub(super) fn serve(
             true => remember_lookup(cache, &key, request.identity),
             false => None,
         };
-        if let Some(served) = remembered_answer(remembered, None, &key) {
+        if let Some(served) = remembered_answer(remembered, None, &key, request.intent) {
             return served;
         }
         let mut series = compose(
@@ -354,7 +400,7 @@ pub(super) fn serve(
         true => remember_lookup(cache, &key, request.identity),
         false => None,
     };
-    if let Some(served) = remembered_answer(remembered, Some(venue), &key) {
+    if let Some(served) = remembered_answer(remembered, Some(venue), &key, request.intent) {
         return served;
     }
 
@@ -424,12 +470,13 @@ pub(super) fn serve(
         }
         WalkEnd::RateLimited => return rate_limited(gate, route.host()),
         WalkEnd::OutOfRetention => {
-            return Served {
-                outcome: TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
+            return held_tape_stage(
+                request.intent,
+                &key,
+                TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
                     diagnostic: "candle range out of retention".into(),
                 }),
-                tick_stage: None,
-            };
+            );
         }
         WalkEnd::UnknownSymbol => {
             return Served {
@@ -480,11 +527,16 @@ pub(super) fn serve(
         // Only a COMPLETE run may be remembered, empty or not: a cancelled one proves nothing
         // about the window it never finished reading.
         if complete {
-            remember_store(cache, request.intent, key, Remembered::Empty);
+            remember_store(cache, request.intent, key.clone(), Remembered::Empty);
         }
-        return Served {
-            outcome: TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow),
-            tick_stage: None,
+        let outcome = TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow);
+        // A cancelled window has no one left to serve the held tape to.
+        return match cancelled {
+            true => Served {
+                outcome,
+                tick_stage: None,
+            },
+            false => held_tape_stage(request.intent, &key, outcome),
         };
     }
     let mut series = compose(request, Some(venue), rows);
@@ -591,6 +643,7 @@ pub(super) fn tick_stage_for(
         archive: venue.and_then(|venue| venue_caps::archive_route(venue, &key.market)),
         key: key.clone(),
         candles: candles.to_vec(),
+        fallback: None,
     }
 }
 

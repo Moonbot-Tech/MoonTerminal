@@ -309,6 +309,7 @@ fn core_replay_rechecks_after_candles_and_keeps_context() {
             long_position_ms: bars.window.long_position_ms,
         },
         candles: bars.candles.clone(),
+        fallback: None,
     };
     let served = core_first(
         || {
@@ -793,6 +794,7 @@ fn tile_stage(request: &TradeReplayRequest) -> TickStage {
             long_position_ms: request.window.long_position_ms,
         },
         candles: Vec::new(),
+        fallback: None,
     }
 }
 
@@ -1597,6 +1599,85 @@ fn unlisted_settled_answer_is_reused() {
     };
     assert_eq!(series.identity, expected);
     assert_eq!(series.source, TradeReplaySource::CoreTicks);
+}
+
+/// #1565: a venue that no longer serves a window's bars (Hyperliquid keeps only its last 5 000
+/// one-minute bars) answers it empty, and that empty answer is remembered. Reopening the window
+/// must still read the tape the terminal holds for the focus — the close-time capture filed it,
+/// and for a venue with no trade route it is the only copy — and with nothing held it must send
+/// the same empty answer again, so the window keeps today's message.
+#[test]
+fn a_remembered_empty_candle_answer_still_serves_the_held_tape() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    let venue = crate::venue::Venue {
+        brand: crate::venue::Brand::Hyperliquid,
+        kind: crate::venue::MarketKind::Futures,
+    };
+    request.address.venue = Some(venue);
+    request.market = "SYN".into();
+    let route = kline_route(venue).expect("Hyperliquid candle route");
+    let cache = Mutex::new(VecDeque::new());
+    remember_store(
+        &cache,
+        request.intent,
+        OutcomeKey {
+            venue: Some(venue),
+            exchange: request.address.exchange_key.clone(),
+            host: route.host(),
+            market: request.market.clone(),
+            from_ms: request.window.from_ms,
+            to_ms: request.window.to_ms,
+            margin_ms: request.window.margin_ms,
+            long_position_ms: request.window.long_position_ms,
+        },
+        Remembered::Empty,
+    );
+    let served = serve(&rest::agent(), &ReplayGate::new(), &cache, &request);
+    assert!(
+        matches!(
+            served.outcome,
+            TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow)
+        ),
+        "{:?}",
+        served.outcome
+    );
+    let stage = served
+        .tick_stage
+        .expect("an empty candle answer still queues the held-tape stage");
+    assert!(stage.route.is_none(), "the stage asks no venue");
+    assert!(stage.archive.is_none(), "the stage asks no archive");
+    assert!(
+        matches!(
+            stage.fallback,
+            Some(TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow))
+        ),
+        "with nothing held the empty answer is sent again"
+    );
+    let tiles = Mutex::new(TickTileStore::default());
+    assert!(matches!(
+        serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles),
+        Err(Some(TickStatus::NoRoute))
+    ));
+    tiles.lock().unwrap().insert(
+        (request.address.exchange_key.clone(), request.market.clone()),
+        1_700_000,
+        1_900_000,
+        vec![tick(1_750_000, 9.0), tick(1_850_000, 10.0)],
+        TileSource::Core,
+    );
+    let (series, _) = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
+        .expect("served from the held tape");
+    assert!(series.source.is_ticks());
+    assert_eq!(series.ticks.len(), 2);
+    assert!(series.candles.is_empty(), "prints without bars");
+    // A model's requester reads the tiles itself: its bar-less answer stays final, as before.
+    let model = held_tape_stage(
+        ReplayIntent::Model,
+        &stage.key,
+        TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow),
+    );
+    assert!(model.tick_stage.is_none());
 }
 
 /// Dropping unlisted closes at ingress would lose the free archive capture at close time.
