@@ -39,7 +39,7 @@ detects.cfg.vpos_below: "Below the chart (click — above)"
 # What the feed states instead of a blank pane. Four different facts, four strings: only
 # `empty_no_cores` asks the user to go and connect something, and the shared hidden-by-preset
 # sentence (`workspace.scope.all_hidden`) outranks all three from `scope_empty_text`.
-detects.empty: "No detects yet — a card appears as soon as a core fires one"
+detects.empty: "No current alerts. For a strategy card, enable SoundAlert. KeepAlert sets how long it stays here."
 detects.empty_settings_hint: "Card view — use the gear at the top left"
 detects.empty_filtered: "There are detects, but the current scope hides them"
 detects.empty_no_cores: "No cores are available in this group — nothing can detect yet"

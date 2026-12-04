@@ -114,6 +114,8 @@ pub struct StrategyRow {
     pub folder_path: String,
     /// Whether the strategy checkbox is checked; this selection does not prove it is running.
     pub checked: bool,
+    /// UTC revision timestamp carried even when the core omits the textual LastEditDate.
+    pub last_edit_ms: i64,
     /// Last execution state confirmed by this connection, independent of the checkbox.
     pub active: Option<bool>,
     pub is_short: bool,
@@ -124,7 +126,7 @@ pub struct StrategyRow {
 impl StrategyRow {
     /// A selected or still-running strategy cannot be removed from the tree.
     pub fn blocks_deletion(&self) -> bool {
-        self.checked || self.active == Some(true)
+        self.checked || self.active != Some(false)
     }
 }
 

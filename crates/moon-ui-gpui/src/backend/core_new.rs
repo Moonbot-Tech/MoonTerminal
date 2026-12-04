@@ -465,7 +465,7 @@ impl Backend {
                     (None, dir) => {
                         let dir = dir.unwrap_or_default();
                         let base = dir.rsplit('/').next().unwrap_or(&dir).to_owned();
-                        self.wizard_add_row(&base, &key, cx).map(Some)
+                        self.wizard_add_row(&base, &key, "", cx).map(Some)
                     }
                 };
                 let Some(job) = self.core_new.as_mut() else {
@@ -564,21 +564,22 @@ impl Backend {
         &mut self,
         base: &str,
         key: &str,
+        endpoint: &str,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<u64> {
         let color = design::u32_to_rgb(MoonPalette::active(cx).accent);
         let mut candidate = self.config.clone();
         let name = unique_name(base, candidate.servers.iter().map(|s| s.name.as_str()));
         let id = candidate.servers.iter().map(|s| s.id).max().unwrap_or(0) + 1;
-        candidate
-            .servers
-            .push(crate::settings::connections::table::new_server_row(
-                id,
-                name,
-                moon_core::config::servers::default_group(),
-                key,
-                color,
-            ));
+        let mut row = crate::settings::connections::table::new_server_row(
+            id,
+            name,
+            moon_core::config::servers::default_group(),
+            key,
+            color,
+        );
+        row.endpoint_override = endpoint.to_owned();
+        candidate.servers.push(row);
         self.finish_pending_persistence();
         candidate.save()?;
         let row = candidate
@@ -682,6 +683,7 @@ impl Backend {
         &mut self,
         uid: u64,
         host: &str,
+        discovered_port: Option<u16>,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<bool> {
         self.finish_pending_persistence();
@@ -690,6 +692,7 @@ impl Backend {
             &mut self.preview,
             uid,
             host,
+            discovered_port,
             moon_core::config::AppConfig::save,
         )? {
             return Ok(false);
@@ -748,6 +751,7 @@ fn save_wizard_address(
     draft: &mut Option<moon_core::config::AppConfig>,
     uid: u64,
     host: &str,
+    discovered_port: Option<u16>,
     save: impl FnOnce(&mut moon_core::config::AppConfig) -> anyhow::Result<()>,
 ) -> anyhow::Result<bool> {
     let endpoint = moon_core::config::parse_endpoint_override(host)
@@ -764,7 +768,7 @@ fn save_wizard_address(
         .map_err(|_| anyhow::anyhow!("invalid saved core endpoint"))?
         .and_then(|endpoint| endpoint.port);
     let host = endpoint.host.expect("validated host");
-    let address = match port {
+    let address = match discovered_port.or(port) {
         Some(port) => moon_core::config::CoreTarget {
             host,
             port,

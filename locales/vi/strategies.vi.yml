@@ -99,7 +99,7 @@ strat.count_strategies: "%{n} chiến lược"
 strat.folder_named: "thư mục “%{name}”"
 
 # --- Strategy tree: what an action says when it acts, or refuses to ---
-strat.note_delete_blocked: "Chưa xóa: %{enabled} trong %{total} đang bật — dừng chúng trước"
+strat.note_delete_blocked: "Dừng và bỏ chọn %{enabled} trong %{total} chiến lược, rồi đợi lõi xác nhận."
 strat.note_core_delete: "Không xóa core từ cây được — bỏ nó khỏi vùng chọn"
 strat.note_goto_missing: "Chiến lược #%{id} đã bị xóa trên core và không giữ ở máy — không có gì để hiện"
 strat.note_empty_folders_deleted: "Đã xóa %{n} thư mục trống"
@@ -118,7 +118,7 @@ strat.note_cut: "Đã cắt %{n} — dán để chuyển; Esc hủy"
 strat.note_cut_cancelled: "Đã hủy cắt"
 strat.note_moved: "Đã chuyển %{n}"
 strat.note_cut_waiting: "Đã chép; nguồn bị gỡ khi core xác nhận"
-strat.note_cut_done: "Đã chuyển %{moved}; %{kept} vẫn bật, %{changed} bị sửa sau lúc chép"
+strat.note_cut_done: "Đã chuyển %{moved}. Còn %{kept} chiến lược chờ xác nhận dừng hoặc bỏ chọn và %{changed} chiến lược đã thay đổi sau khi sao chép."
 strat.note_cut_retire_failed: "Đã chuyển %{moved}, nhưng không gỡ được %{failed} khỏi nguồn — chúng có trên cả hai core"
 strat.note_cut_source_gone: "Core nguồn đã mất — chiến lược còn trên cả hai core"
 strat.note_cut_scope_moved: "Đã xác nhận dán, nhưng phạm vi workspace đổi — nguồn được giữ"
@@ -145,7 +145,7 @@ strat.note_forget_failed: "Không quên được"
 # --- Strategy tree: why an action is unavailable (menu right labels) ---
 strat.reason_nothing_to_paste: "clipboard trống"
 strat.reason_empty: "trống"
-strat.reason_enabled: "%{n} đang bật"
+strat.reason_enabled: "%{n} đang chờ dừng hoặc bỏ chọn"
 
 # --- Strategy tree: core row and Deleted folder menus ---
 strat.menu_paste_all_cores: "Dán vào mọi core đang hiện (%{n})"

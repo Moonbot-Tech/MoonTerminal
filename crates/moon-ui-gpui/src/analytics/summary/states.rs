@@ -51,6 +51,8 @@ pub(in crate::analytics) fn face_of<T>(derived: &Result<T, Note>) -> Face {
 /// Callbacks of the empty and error faces; the view owns what they change.
 #[derive(Clone)]
 pub(in crate::analytics) struct StateActs {
+    /// Offer the emulator filter only from a real-only empty period.
+    pub(in crate::analytics) on_emulator: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     /// "Show 365 days".
     pub(in crate::analytics) on_show_year: Rc<dyn Fn(&mut Window, &mut App)>,
     /// "Reset filters".
@@ -242,6 +244,9 @@ pub(in crate::analytics) fn empty_el(
     state_frame("sum-state-empty", p, cx)
         .child(state_title(title, cx))
         .child(state_body(body, p, cx))
+        .children(acts.on_emulator.clone().map(|pick| {
+            crate::panels::common::emulator_empty_action(move |_, window, cx| pick(window, cx), cx)
+        }))
         .children(marker.map(|(line, tip)| {
             div()
                 .id("an-summary-scope-marker")

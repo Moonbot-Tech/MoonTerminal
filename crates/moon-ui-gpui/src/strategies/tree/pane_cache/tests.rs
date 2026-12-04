@@ -302,6 +302,7 @@ fn the_kind_filter_omits_hidden_chart_wall_rows() {
         kind: kind.to_string(),
         kind_ordinal,
         folder_path: String::new(),
+        last_edit_ms: 0,
         active: Some(false),
         checked: false,
         is_short: false,

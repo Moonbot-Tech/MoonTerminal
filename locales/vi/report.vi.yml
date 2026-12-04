@@ -271,3 +271,5 @@ report.trade_log.copy_all: "Chép tất cả"
 report.trade_log.empty: "Không thấy nhật ký: file trong ngày đã quá hạn lưu, hoặc core này đã tắt chuyển nhật ký"
 
 report.access_denied: "Không truy cập được bản sao báo cáo."
+report.only_real: "Chỉ hiển thị giao dịch thực."
+report.show_emu: "Hiện giao dịch giả lập"

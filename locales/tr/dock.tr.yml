@@ -39,7 +39,7 @@ detects.cfg.vpos_below: "Grafiğin altında (tıklayınca — üst)"
 # What the feed states instead of a blank pane. Four different facts, four strings: only
 # `empty_no_cores` asks the user to go and connect something, and the shared hidden-by-preset
 # sentence (`workspace.scope.all_hidden`) outranks all three from `scope_empty_text`.
-detects.empty: "Henüz tespit yok — bir çekirdek üretince kart görünür"
+detects.empty: "Şu anda uyarı yok. Strateji kartları için SoundAlert açılmalıdır. Gösterim süresini KeepAlert belirler."
 detects.empty_settings_hint: "Kart görünümü — sol üstteki dişli"
 detects.empty_filtered: "Tespit var ama geçerli kapsam onları gizliyor"
 detects.empty_no_cores: "Bu grupta kullanılabilir çekirdek yok — henüz tespit gelemez"

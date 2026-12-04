@@ -60,11 +60,29 @@ pub(super) fn schema(
     )
 }
 
+/// A stopped engine also confirms inactivity on older cores without per-strategy membership.
+fn execution_state(state: &moonproto::state::StratsState, id: u64) -> Option<bool> {
+    state
+        .active_strategy_ids()
+        .map(|ids| ids.binary_search(&id).is_ok())
+        .or_else(|| state.strategies_running().filter(|running| !running))
+}
+
+/// Recheck live execution and selection at submission; older cores do not guard active deletion.
+pub(crate) fn require_deletable(state: &moonproto::state::StratsState, id: u64) -> Result<()> {
+    ensure!(
+        state.snapshot(id).is_some_and(|s| !s.checked) && execution_state(state, id) == Some(false),
+        "the core must confirm the strategy is stopped and unchecked before deletion"
+    );
+    Ok(())
+}
+
 /// Read retained core state; unresolved local desired values are not passed off as applied values.
 pub(super) fn read(client: &MoonClient, id: Option<u64>, offset: usize) -> Result<Value> {
     let snapshot = client.snapshot().context("no live snapshot")?;
     let rows: Vec<_> = snapshot.strategy_snapshots().filter(|s| id.is_none_or(|id| s.strategy_id == id)).skip(offset).take(if id.is_some() { 1 } else { 50 }).map(|s| {
         let mut result = if id.is_some() { row(s) } else { json!({"id":s.strategy_id.to_string(),"name":s.fields.get("StrategyName").map(value),"kind":s.kind().ordinal(),"checked":s.checked,"path":s.path}) };
+        result["active"] = json!(execution_state(snapshot.strats(), s.strategy_id));
         result["pending_edit"] = json!(snapshot.strategy_edit(s.strategy_id).is_some());
         result
     }).collect();
@@ -94,10 +112,13 @@ pub(super) fn preview(client: &MoonClient, action: &Action) -> Result<Value> {
                 );
             }
         }
-        Action::StrategyDelete { id } => ensure!(
-            snapshot.strategy_edit(*id).is_none(),
-            "strategy already has a pending edit; observe its result first"
-        ),
+        Action::StrategyDelete { id } => {
+            require_deletable(snapshot.strats(), *id)?;
+            ensure!(
+                snapshot.strategy_edit(*id).is_none(),
+                "strategy already has a pending edit; observe its result first"
+            );
+        }
         Action::StrategyCreate { .. } => ensure!(
             snapshot.strats().strategy_edits().next().is_none(),
             "wait for pending strategy edits before creating a strategy"

@@ -271,3 +271,5 @@ report.trade_log.copy_all: "Tümünü kopyala"
 report.trade_log.empty: "Günlük bulunamadı: günün dosyası saklama süresini aştı veya bu çekirdekte günlük aktarımı kapalıydı"
 
 report.access_denied: "Rapor kopyasına erişim yok."
+report.only_real: "Yalnızca gerçek işlemler gösteriliyor."
+report.show_emu: "Emülatör işlemlerini göster"

@@ -99,7 +99,7 @@ strat.count_strategies: "%{n} strateji"
 strat.folder_named: "klasör “%{name}”"
 
 # --- Strategy tree: what an action says when it acts, or refuses to ---
-strat.note_delete_blocked: "Silinmedi: %{total} taneden %{enabled} açık — önce durdurun"
+strat.note_delete_blocked: "%{total} stratejiden %{enabled} tanesini durdurup işaretini kaldırın ve çekirdeğin onayını bekleyin."
 strat.note_core_delete: "Çekirdek ağaçtan silinemez — seçimden çıkarın"
 strat.note_goto_missing: "Strateji #%{id} çekirdekte silinmiş ve yerelde tutulmuyor — gösterilecek bir şey yok"
 strat.note_empty_folders_deleted: "Silinen boş klasör: %{n}"
@@ -118,7 +118,7 @@ strat.note_cut: "%{n} kesildi — taşımak için yapıştırın; Esc iptal eder
 strat.note_cut_cancelled: "Kesme iptal"
 strat.note_moved: "%{n} taşındı"
 strat.note_cut_waiting: "Kopyalandı; çekirdek onaylayınca kaynak silinir"
-strat.note_cut_done: "%{moved} taşındı; %{kept} açık kaldı, %{changed} kopyadan sonra düzenlendi"
+strat.note_cut_done: "%{moved} taşındı. %{kept} durdurma veya işaret kaldırma onayı bekliyor, %{changed} kopyalama sonrasında değişti."
 strat.note_cut_retire_failed: "%{moved} taşındı, ama %{failed} kaynaktan silinemedi — ikisinde de duruyorlar"
 strat.note_cut_source_gone: "Kaynak çekirdek kayboldu — stratejiler iki çekirdekte de duruyor"
 strat.note_cut_scope_moved: "Yapıştırma onaylandı, ama çalışma alanı kapsamı değişti — kaynak duruyor"
@@ -145,7 +145,7 @@ strat.note_forget_failed: "Unutma olmadı"
 # --- Strategy tree: why an action is unavailable (menu right labels) ---
 strat.reason_nothing_to_paste: "pano boş"
 strat.reason_empty: "boş"
-strat.reason_enabled: "%{n} açık"
+strat.reason_enabled: "%{n} durdurma veya işaret kaldırma onayı bekliyor"
 
 # --- Strategy tree: core row and Deleted folder menus ---
 strat.menu_paste_all_cores: "Görünür her çekirdeğe yapıştır (%{n})"

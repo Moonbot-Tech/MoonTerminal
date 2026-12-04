@@ -643,7 +643,7 @@ fn locate_reports_none() {
 
 /// Broadening the unmarked `mb` allowlist would let a hand-installed core be reconfigured.
 #[test]
-fn mb_allows_only_status_and_retry_on_unmarked_directory() {
+fn unmarked_core_allows_key_export_but_refuses_reconfiguration() {
     let Some(sandbox) = Sandbox::new() else {
         return;
     };
@@ -651,9 +651,15 @@ fn mb_allows_only_status_and_retry_on_unmarked_directory() {
     sandbox.executable(&dir.join("mb"), "#!/bin/sh\nexit 0\n");
     let dir = sandbox.posix(&dir);
 
-    for allowed in ["--status", "--retry-login"] {
+    for allowed in ["--status", "--retry-login", "--moonProtoKey"] {
         assert_ok(&sandbox.run(&["mb", &dir, allowed]));
     }
+    assert!(
+        !sandbox
+            .run(&["mb", &dir, "--moonProtoKey", "--rotate-key"])
+            .status
+            .success()
+    );
     let refused = sandbox.run(&["mb", &dir, "--exchange", "X"]);
     assert!(!refused.status.success());
 }
@@ -679,6 +685,25 @@ fn running_core(sandbox: &Sandbox, dir: &str, uid: u32, gid: u32) {
         ),
     );
     sandbox.answer("readlink_exe", &format!("{dir}/MoonBot\n"));
+}
+
+/// Accept an active custom unit with spaces in its path, but never a child of another service.
+#[test]
+fn running_instances_finds_only_the_service_main_process() {
+    let Some(sandbox) = Sandbox::new() else {
+        return;
+    };
+    let dir = sandbox.instance("manual core");
+    let path = sandbox.posix(&dir);
+    running_core(&sandbox, &path, 1000, 1000);
+    sandbox.live_owner(&dir, "custom.service", "MoonBot");
+    let found = sandbox.run(&["running-instances"]);
+    assert!(found.status.success());
+    assert_eq!(found.stdout, format!("{path}\0").as_bytes());
+    sandbox.answer("main_pid", "124\n");
+    let skipped = sandbox.run(&["running-instances"]);
+    assert!(skipped.status.success());
+    assert!(skipped.stdout.is_empty());
 }
 
 /// Assert the command went through `setpriv` under this account and the root-run wrapper stayed out.

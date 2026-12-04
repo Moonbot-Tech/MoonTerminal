@@ -39,7 +39,7 @@ detects.cfg.vpos_below: "Abaixo do gráfico (clique — acima)"
 # What the feed states instead of a blank pane. Four different facts, four strings: only
 # `empty_no_cores` asks the user to go and connect something, and the shared hidden-by-preset
 # sentence (`workspace.scope.all_hidden`) outranks all three from `scope_empty_text`.
-detects.empty: "Ainda sem detecções — um cartão aparece assim que um núcleo dispara uma"
+detects.empty: "Nenhum alerta no momento. Ative SoundAlert para ver cartões de estratégia. KeepAlert define sua duração."
 detects.empty_settings_hint: "Exibição do cartão — use a engrenagem no canto superior esquerdo"
 detects.empty_filtered: "Há detecções, mas o escopo atual as oculta"
 detects.empty_no_cores: "Não há núcleos disponíveis neste grupo — nada pode detectar ainda"

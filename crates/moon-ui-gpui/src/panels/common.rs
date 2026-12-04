@@ -791,6 +791,26 @@ pub(crate) fn strategy_query_tip(lead: impl std::fmt::Display) -> String {
     format!("{lead}\n{}", rust_i18n::t!("common.strategy_query_syntax"))
 }
 
+/// Explain a real-only empty report and change only its trade-kind filter on request.
+pub(crate) fn emulator_empty_action(
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    moon_ui::h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap(design::ui_px(cx, 8.0))
+        .child(rust_i18n::t!("report.only_real").to_string())
+        .child(
+            MoonButton::new("show-emulator-trades")
+                .size(MoonSize::Sm)
+                .label(rust_i18n::t!("report.show_emu").to_string())
+                .on_click(click)
+                .render(),
+        )
+        .into_any_element()
+}
+
 /// Hosts a caller-built data table in the shared table-body surface. The container fills available
 /// flex space and clips overflow; when `empty` is true, it adds an absolute placeholder row below
 /// the table header. `empty_msg` must already be localized by the caller.
@@ -800,7 +820,7 @@ pub(crate) fn strategy_query_tip(lead: impl std::fmt::Display) -> String {
 pub(crate) fn data_table_host(
     host_id: impl Into<SharedString>,
     empty: bool,
-    empty_msg: String,
+    empty_msg: impl IntoElement,
     p: MoonPalette,
     cx: &App,
     table: impl IntoElement,

@@ -83,6 +83,7 @@ fn strategy_row(index: usize) -> StrategyRow {
         kind: "MoonShot".into(),
         kind_ordinal: MOONSHOT_KIND,
         folder_path: unit_name(index / 10),
+        last_edit_ms: 0,
         active: None,
         checked: index.is_multiple_of(2),
         is_short: false,

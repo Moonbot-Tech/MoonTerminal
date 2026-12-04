@@ -129,6 +129,7 @@ fn ordering_row(id: u64, path: &str) -> moon_core::feed::StrategyRow {
         kind: "Long".into(),
         kind_ordinal: 1,
         folder_path: path.into(),
+        last_edit_ms: 0,
         active: Some(false),
         checked: false,
         is_short: false,

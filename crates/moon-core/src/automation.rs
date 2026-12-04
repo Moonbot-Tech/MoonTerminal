@@ -24,7 +24,7 @@ use crate::feed::{ConnStatus, CoreCmd};
 use crate::session::{CoreId, SessionManager};
 use crate::station_api::mcp::Scope;
 
-pub use moonproto::OrderActionTicket;
+pub use moonproto::{OrderActionTicket, StrategyHistoryTicket};
 
 /// Explicit semantic actions. No shell, arbitrary command ID, or raw MoonProto packet is accepted.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -255,6 +255,21 @@ impl SessionManager {
     ) -> Result<Value> {
         let client = self.automation_client(core)?;
         strategies::read(&client, id, offset)
+    }
+
+    /// Fetch the core's own saved edits, including those made while Station was offline.
+    pub fn automation_strategy_history(
+        &self,
+        core: CoreId,
+        sid: u64,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Result<StrategyHistoryTicket> {
+        Ok(self.automation_client(core)?.strategies().request_history(
+            sid,
+            moonproto::MoonTime::from_unix_millis(from_ms),
+            moonproto::MoonTime::from_unix_millis(to_ms),
+        )?)
     }
 
     /// The core's verdict on one strategy revision this client sent.
@@ -730,4 +745,4 @@ pub(crate) fn execute(
     Ok(json!({"status":"submitted","execution_confirmed":false}).into())
 }
 
-pub(crate) use strategies::apply as apply_strategy;
+pub(crate) use strategies::{apply as apply_strategy, require_deletable};

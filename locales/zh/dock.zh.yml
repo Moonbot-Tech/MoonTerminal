@@ -39,7 +39,7 @@ detects.cfg.vpos_below: "图表下方（点击切换到上方）"
 # What the feed states instead of a blank pane. Four different facts, four strings: only
 # `empty_no_cores` asks the user to go and connect something, and the shared hidden-by-preset
 # sentence (`workspace.scope.all_hidden`) outranks all three from `scope_empty_text`.
-detects.empty: "暂无检测——内核触发后会出现卡片"
+detects.empty: "当前没有提醒。启用 SoundAlert 可显示策略卡片，KeepAlert 决定卡片的显示时长。"
 detects.empty_settings_hint: "卡片视图：左上角的齿轮"
 detects.empty_filtered: "有检测，但被当前的查看范围隐藏"
 detects.empty_no_cores: "此分组中没有可用的内核——检测无从产生"

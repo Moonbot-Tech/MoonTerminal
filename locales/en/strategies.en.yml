@@ -99,7 +99,7 @@ strat.count_strategies: "%{n} strategies"
 strat.folder_named: "folder “%{name}”"
 
 # --- Strategy tree: what an action says when it acts, or refuses to ---
-strat.note_delete_blocked: "Not deleted: %{enabled} of %{total} are enabled — stop them first"
+strat.note_delete_blocked: "Stop and uncheck %{enabled} of %{total} strategies, then wait for core confirmation."
 strat.note_core_delete: "A core cannot be deleted from the tree — drop it from the selection"
 strat.note_goto_missing: "Strategy #%{id} was deleted on the core and is not kept locally — nothing to show"
 strat.note_empty_folders_deleted: "Deleted %{n} empty folders"
@@ -118,7 +118,7 @@ strat.note_cut: "Cut %{n} — paste to move; Esc cancels"
 strat.note_cut_cancelled: "Cut cancelled"
 strat.note_moved: "Moved %{n}"
 strat.note_cut_waiting: "Copied; the source is removed once the core confirms"
-strat.note_cut_done: "Moved %{moved}; %{kept} stayed enabled, %{changed} were edited after the copy"
+strat.note_cut_done: "Moved %{moved}. Kept %{kept} awaiting stop or uncheck confirmation, and %{changed} edited after copying."
 strat.note_cut_retire_failed: "Moved %{moved}, but %{failed} could not be removed from the source — they exist on both cores"
 strat.note_cut_source_gone: "The source core disappeared — the strategies remain on both cores"
 strat.note_cut_scope_moved: "The paste was confirmed, but the workspace scope changed — the source is kept"
@@ -145,7 +145,7 @@ strat.note_forget_failed: "Forget failed"
 # --- Strategy tree: why an action is unavailable (menu right labels) ---
 strat.reason_nothing_to_paste: "clipboard empty"
 strat.reason_empty: "empty"
-strat.reason_enabled: "%{n} enabled"
+strat.reason_enabled: "%{n} awaiting stop or uncheck"
 
 # --- Strategy tree: core row and Deleted folder menus ---
 strat.menu_paste_all_cores: "Paste into every visible core (%{n})"

@@ -921,6 +921,21 @@ command_account() {
 step=$1
 shift
 case "$step" in
+running-instances)
+    # Enumerate the service's actual process, including manually installed units.
+    for exe in "$PROC"/[0-9]*/exe; do
+        binary=$(readlink "$exe") || continue
+        binary=${binary% (deleted)}
+        test "${binary##*/}" = MoonBot || continue
+        process=${exe%/exe}
+        dir=$(readlink "$process/cwd") || continue
+        test "$binary" = "$dir/MoonBot" || continue
+        unit=$(sed -n 's|.*/\([^/]*\.service\)$|\1|p' "$process/cgroup" | tail -n 1)
+        test -n "$unit" && test "$(systemctl show -p MainPID --value -- "$unit")" = "${process##*/}" || continue
+        # A NUL separator preserves spaces and newlines in instance directory names.
+        printf '%s\0' "$dir"
+    done
+    ;;
 check)
     port=$1
     arch=$(uname -m)
@@ -1379,6 +1394,7 @@ mb)
     if test ! -f "$dest/$marker"; then
         case ${1:-} in
         --status|--retry-login) ;;
+        --moonProtoKey) test "$#" = 1 || exit 1 ;;
         *) echo "$dest was not installed by MoonTerminal" >&2; exit 1 ;;
         esac
     fi
@@ -1387,6 +1403,7 @@ mb)
     if test -z "$account"; then
         # The wrapper finds its instance by the working directory and runs as root, without the
         # service's library path: system tools it calls must not see the core's libraries.
+        if test "$1" = --moonProtoKey && ! test -x ./mb; then exec ./MoonBot "$@"; fi
         exec ./mb "$@"
     fi
     # The wrapper refuses everyone but root, so another account runs its program directly.

@@ -99,7 +99,7 @@ strat.count_strategies: "estratégias: %{n}"
 strat.folder_named: "pasta “%{name}”"
 
 # --- Strategy tree: what an action says when it acts, or refuses to ---
-strat.note_delete_blocked: "Não excluídas: %{enabled} de %{total} estão ligadas — pare-as primeiro"
+strat.note_delete_blocked: "Pare e desmarque %{enabled} de %{total} estratégias e aguarde a confirmação do núcleo."
 strat.note_core_delete: "Um núcleo não se exclui da árvore — tire-o da seleção"
 strat.note_goto_missing: "A estratégia #%{id} foi excluída no núcleo e não ficou guardada aqui — não há o que mostrar"
 strat.note_empty_folders_deleted: "Pastas vazias excluídas: %{n}"
@@ -118,7 +118,7 @@ strat.note_cut: "Recortadas: %{n} — cole para mover; Esc cancela"
 strat.note_cut_cancelled: "Recorte cancelado"
 strat.note_moved: "Movidas: %{n}"
 strat.note_cut_waiting: "Copiadas; a origem sai quando o núcleo confirmar"
-strat.note_cut_done: "Movidas: %{moved}; ficaram ligadas: %{kept}, editadas depois da cópia: %{changed}"
+strat.note_cut_done: "%{moved} movidas. Ficaram %{kept} aguardando parada ou desmarcação e %{changed} alteradas após a cópia."
 strat.note_cut_retire_failed: "Movidas: %{moved}, mas %{failed} não saíram da origem — elas existem nos dois núcleos"
 strat.note_cut_source_gone: "O núcleo de origem sumiu — as estratégias ficam nos dois núcleos"
 strat.note_cut_scope_moved: "A colagem foi confirmada, mas o escopo da área de trabalho mudou — a origem foi mantida"
@@ -145,7 +145,7 @@ strat.note_forget_failed: "Falha ao esquecer"
 # --- Strategy tree: why an action is unavailable (menu right labels) ---
 strat.reason_nothing_to_paste: "área de transferência vazia"
 strat.reason_empty: "vazia"
-strat.reason_enabled: "ligadas: %{n}"
+strat.reason_enabled: "%{n} aguardando parada ou desmarcação"
 
 # --- Strategy tree: core row and Deleted folder menus ---
 strat.menu_paste_all_cores: "Colar em todos os núcleos visíveis (%{n})"

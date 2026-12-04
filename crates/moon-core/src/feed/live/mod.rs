@@ -3046,6 +3046,7 @@ pub(super) fn run(
                                 kind: strat_kind_name(s.kind().ordinal()).to_string(),
                                 kind_ordinal: s.kind().ordinal(),
                                 folder_path: s.path.to_string(),
+                                last_edit_ms: s.last_edit_time().unix_millis(),
                                 active: None,
                                 checked: s.checked,
                                 is_short: s.is_short(),

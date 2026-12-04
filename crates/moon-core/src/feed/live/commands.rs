@@ -37,6 +37,16 @@ use placement::{anchor_on_core, plan_insert_positions};
 #[cfg(test)]
 mod tests;
 
+/// Guard every single-strategy deletion against the latest core state before queueing it.
+fn delete_stopped_strategy(client: &MoonClient, id: u64) -> anyhow::Result<()> {
+    let snap = client
+        .snapshot()
+        .ok_or_else(|| anyhow::anyhow!("no live strategy snapshot"))?;
+    crate::automation::require_deletable(snap.strats(), id)?;
+    client.strategies().delete(id, "")?;
+    Ok(())
+}
+
 /// Maximum commands processed before a coalesced market role is applied and control is yielded.
 const MAX_COMMANDS_PER_DRAIN: usize = 256;
 
@@ -633,26 +643,22 @@ pub(super) fn drain_commands(
                     }
                 }
             }
-            Ok(CoreCmd::DeleteStrategy { id }) => {
-                // `TStratDelete(strategy_id=id, folder_path="")` deletes one strategy.
-                // The UI enforces the "unchecked only" rule before sending the command.
-                if let Err(error) = client.strategies().delete(id, "") {
-                    log::warn!(
-                        "core {} delete strategy {id} failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
-                }
-                log::info!(
+            Ok(CoreCmd::DeleteStrategy { id }) => match delete_stopped_strategy(client, id) {
+                Ok(()) => log::info!(
                     "core {} delete strategy {id}",
                     crate::feed::core_label(server.id)
-                );
-            }
+                ),
+                Err(error) => log::warn!(
+                    "core {} delete strategy {id} failed: {error}",
+                    crate::feed::core_label(server.id)
+                ),
+            },
             Ok(CoreCmd::DeleteStrategyIfUnchanged {
                 id,
                 expected_placements,
             }) => {
                 if strategy_placements.allows(client, expected_placements) {
-                    if let Err(error) = client.strategies().delete(id, "") {
+                    if let Err(error) = delete_stopped_strategy(client, id) {
                         log::warn!(
                             "core {} delete unchanged strategy {id} failed: {error}",
                             crate::feed::core_label(server.id)

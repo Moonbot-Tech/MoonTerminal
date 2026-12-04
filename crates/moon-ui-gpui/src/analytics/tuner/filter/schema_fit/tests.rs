@@ -137,6 +137,7 @@ fn row(kind_ordinal: u8) -> StrategyRow {
         kind: String::new(),
         kind_ordinal,
         folder_path: String::new(),
+        last_edit_ms: 0,
         active: Some(false),
         checked: false,
         is_short: false,

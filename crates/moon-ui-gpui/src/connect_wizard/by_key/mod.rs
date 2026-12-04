@@ -281,26 +281,67 @@ impl ConnectWizardView {
     /// Reuse an existing key's row without taking ownership, or persist a new one.
     fn by_key_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = text(&self.by_key.key, cx);
-        if !moon_core::config::key_is_readable(&key) {
+        let name = text(&self.by_key.name, cx);
+        self.connect_key(&key, &name, "", window, cx);
+    }
+
+    /// Persist one connection then observe its normal MoonProto handshake to Ready.
+    pub(super) fn connect_key(
+        &mut self,
+        key: &str,
+        name: &str,
+        endpoint: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !moon_core::config::key_is_readable(key) {
             self.error = Some(t!("connect_wizard.by_key.bad_key").to_string());
             cx.notify();
             return;
         }
-        let known = self
-            .backend
-            .read(cx)
-            .config
-            .servers
-            .iter()
-            .find(|row| row.key.expose().trim() == key)
-            .map(|row| row.uid);
-        let result = if let Some(uid) = known {
-            Ok(uid)
-        } else {
-            let name = text(&self.by_key.name, cx);
-            self.backend.update(cx, |b, cx| {
-                b.wizard_add_row(if name.is_empty() { DEFAULT_NAME } else { &name }, &key, cx)
-            })
+        let discovered = !endpoint.is_empty();
+        let override_host = target_from_key(key, None)
+            .filter(logic::needs_remote_address)
+            .map_or("", |_| endpoint);
+        let host = parse_endpoint_override(override_host).ok().flatten();
+        let wanted = target_from_key(key, host.as_ref());
+        let known = logic::existing_connection(
+            &self.backend.read(cx).config.servers,
+            key,
+            wanted.as_ref(),
+            discovered,
+        );
+        if let Some((uid, _)) = known {
+            let config = &self.backend.read(cx).config;
+            if let Some(row) = config.servers.iter().find(|row| row.uid == uid)
+                && (!row.active || !config.group(&row.group).active)
+            {
+                self.error = Some(
+                    t!(
+                        "connect_wizard.by_key.inactive",
+                        core = &row.name,
+                        group = &row.group
+                    )
+                    .to_string(),
+                );
+                cx.notify();
+                return;
+            }
+        }
+        let result = match (known, wanted.as_ref()) {
+            (Some((uid, true)), Some(target)) => self.backend.update(cx, |b, cx| {
+                b.wizard_set_address(uid, &target.host.to_string(), Some(target.port), cx)
+                    .map(|_| uid)
+            }),
+            (Some((uid, _)), _) => Ok(uid),
+            _ => self.backend.update(cx, |b, cx| {
+                b.wizard_add_row(
+                    if name.is_empty() { DEFAULT_NAME } else { name },
+                    key,
+                    override_host,
+                    cx,
+                )
+            }),
         };
         match result {
             Ok(uid) => {
@@ -428,6 +469,12 @@ impl ConnectWizardView {
 
     /// Recovery screens retain one primary action and an ownership-aware delete action.
     fn by_key_failure(&self, failure: Failure, cx: &mut Context<Self>) -> Screen {
+        if self.branch == Some(super::Branch::Attach) {
+            let screen = Screen::new(t!("connect_wizard.by_key.fail_title"))
+                .sub(failure.address)
+                .child(note(failure.detail, cx));
+            return self.by_key_footer(screen, Footer::Failure(FailScreen::Fallback), None, cx);
+        }
         let mismatch = (failure.screen == FailScreen::KeyRefused)
             .then(|| self.by_key_mismatch(cx))
             .flatten();
@@ -521,7 +568,7 @@ impl ConnectWizardView {
         };
         match self
             .backend
-            .update(cx, |b, cx| b.wizard_set_address(uid, &ip, cx))
+            .update(cx, |b, cx| b.wizard_set_address(uid, &ip, None, cx))
         {
             Ok(changed) => {
                 if !changed {

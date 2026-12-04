@@ -8,6 +8,7 @@ mod auth;
 mod bridge;
 mod capture;
 mod edit_view;
+mod history;
 mod http;
 mod knowledge;
 mod site;
@@ -100,7 +101,13 @@ struct Call {
     name: String,
     arguments: Value,
     expires: Instant,
-    reply: oneshot::Sender<std::result::Result<Value, String>>,
+    reply: oneshot::Sender<std::result::Result<OwnerReply, String>>,
+}
+
+/// A core read returns its ticket so the owner can keep serving the core while HTTP waits.
+enum OwnerReply {
+    Value(Value),
+    StrategyHistory(history::Read),
 }
 
 /// Shared protocol state; the network worker never owns or locks SessionManager.
@@ -286,17 +293,22 @@ impl Mcp {
             if call.reply.is_closed() || Instant::now() >= call.expires {
                 continue;
             }
-            let result = self
-                .bridge
-                .call(
-                    session,
-                    cfg,
-                    &self.shared,
-                    &call.who,
-                    &call.name,
-                    call.arguments,
-                )
-                .map_err(|e| e.to_string());
+            let result = if call.name == history::TOOL {
+                history::request(session, &self.shared, &call.who, call.arguments)
+                    .map(OwnerReply::StrategyHistory)
+            } else {
+                self.bridge
+                    .call(
+                        session,
+                        cfg,
+                        &self.shared,
+                        &call.who,
+                        &call.name,
+                        call.arguments,
+                    )
+                    .map(OwnerReply::Value)
+            }
+            .map_err(|e| e.to_string());
             let _ = call.reply.send(result);
         }
     }
