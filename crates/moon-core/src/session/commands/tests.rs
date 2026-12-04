@@ -97,6 +97,7 @@ fn fixture(on: bool, text: &str) -> Fixture {
         core_market: Default::default(),
         core_provider: Default::default(),
         providers: Default::default(),
+        ready_lapses: Default::default(),
         wanted: Default::default(),
         pending_drop: Default::default(),
         wanted_orderbook: Default::default(),

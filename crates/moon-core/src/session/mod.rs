@@ -198,6 +198,9 @@ pub struct SessionManager {
     core_provider: HashMap<CoreId, CoreId>,
     /// Selected provider per exchange and account currency for shared-mode retention and failover.
     providers: HashMap<coordinator::election::ProviderKey, CoreId>,
+    /// When each provider lapsed from Ready, so failover waits out its grace; see
+    /// `coordinator::election::FAILOVER_GRACE`.
+    ready_lapses: coordinator::election::ReadyLapses,
     /// Provider-to-served-markets mapping: the union of open charts and lingering markets.
     wanted: HashMap<CoreId, HashSet<String>>,
     /// Deadline for releasing each `(provider, market)` after its last chart closes.

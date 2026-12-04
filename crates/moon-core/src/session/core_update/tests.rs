@@ -97,6 +97,7 @@ fn manager() -> SessionManager {
         core_market: HashMap::new(),
         core_provider: HashMap::new(),
         providers: HashMap::new(),
+        ready_lapses: Default::default(),
         wanted: HashMap::new(),
         pending_drop: HashMap::new(),
         wanted_orderbook: HashMap::new(),
