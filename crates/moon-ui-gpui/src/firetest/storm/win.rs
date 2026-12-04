@@ -10,6 +10,7 @@ use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, HWND_TOP, IsIconic, PostMessageW, SW_RESTORE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_SHOWWINDOW, SetCursorPos, SetForegroundWindow, SetWindowPos, ShowWindow, WM_MOUSEMOVE,
+    WindowFromPoint,
 };
 
 use crate::diag;
@@ -68,26 +69,37 @@ pub(in crate::firetest) fn start_mouse_storm(
             let r = (width.min(height) * 0.35).max(12.0);
             let step = (2.0 * std::f32::consts::PI) / 96.0;
             let mut sent = 0_u64;
-            while start.elapsed() < duration && !thread_stop.load(Ordering::Relaxed) {
+            let failure = loop {
+                if start.elapsed() >= duration || thread_stop.load(Ordering::Relaxed) {
+                    break None;
+                }
                 let angle = sent as f32 * step;
-                let x = (cx + angle.cos() * r).round() as i32;
-                let y = (cy + angle.sin() * r).round() as i32;
+                // The probe is logical; both Win32 hit testing and WM_MOUSEMOVE use device pixels.
+                let x = ((cx + angle.cos() * r) * probe.scale_factor).round() as i32;
+                let y = ((cy + angle.sin() * r) * probe.scale_factor).round() as i32;
                 let mut point = POINT { x, y };
-                let moved = unsafe {
-                    let posted = PostMessageW(
+                let posted = unsafe {
+                    if !ClientToScreen(hwnd, &mut point).as_bool() {
+                        break Some("mouse storm could not locate the chart on screen");
+                    }
+                    // A posted move bypasses Windows hit testing. Sending it behind another window
+                    // alternates fake enters with real leaves and measures whole-window redraws.
+                    if WindowFromPoint(point) != hwnd {
+                        break Some("mouse storm: chart is covered at the cursor target; uncover it and rerun");
+                    }
+                    if SetCursorPos(point.x, point.y).is_err() {
+                        break Some("mouse storm could not move the system cursor to the chart");
+                    }
+                    PostMessageW(
                         Some(hwnd),
                         WM_MOUSEMOVE,
                         WPARAM(0),
                         LPARAM(((y as isize) << 16) | (x as u16 as isize)),
                     )
-                    .is_ok();
-                    let cursor_moved = ClientToScreen(hwnd, &mut point).as_bool()
-                        && SetCursorPos(point.x, point.y).is_ok();
-                    posted || cursor_moved
+                    .is_ok()
                 };
-                if moved {
-                    diag::bump(&diag::FIRETEST_MOUSE_SENT);
-                } else {
+                diag::bump(&diag::FIRETEST_MOUSE_SENT);
+                if !posted {
                     diag::bump(&diag::FIRETEST_MOUSE_POST_FAIL);
                 }
                 sent = sent.wrapping_add(1);
@@ -98,11 +110,14 @@ pub(in crate::firetest) fn start_mouse_storm(
                 } else if sent.is_multiple_of(128) {
                     std::thread::yield_now();
                 }
-            }
+            };
             if restore_cursor {
                 unsafe {
                     let _ = SetCursorPos(restore.x, restore.y);
                 }
+            }
+            if let Some(reason) = failure {
+                crate::firetest::exit_failed(reason);
             }
             thread_done.store(true, Ordering::Relaxed);
         })
