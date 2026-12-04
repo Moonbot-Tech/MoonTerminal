@@ -39,6 +39,8 @@ pub(super) fn fixture() -> (SessionManager, FeedTx) {
         core_venue: HashMap::new(),
         core_base: HashMap::new(),
         core_market: HashMap::new(),
+        core_spot_currencies: Default::default(),
+        market_switches: Default::default(),
         core_provider: HashMap::new(),
         providers: HashMap::new(),
         ready_lapses: Default::default(),

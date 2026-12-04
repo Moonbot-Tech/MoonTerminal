@@ -583,6 +583,7 @@ impl Shell {
             window_active: true,
             header_core_selector_open: false,
             header_workspace_mode_open: false,
+            header_market_open: false,
             core_settings_open: false,
             core_settings_target: None,
             core_settings_armed: None,

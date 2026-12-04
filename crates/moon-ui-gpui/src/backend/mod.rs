@@ -11,6 +11,7 @@ mod detect_sound;
 mod favorites;
 mod figures;
 mod manual_trading;
+mod market_switch;
 mod open_request;
 mod persistence;
 mod problem_sound;

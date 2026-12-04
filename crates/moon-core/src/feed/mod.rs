@@ -917,6 +917,12 @@ pub enum CoreCmd {
     /// Any other core refuses. Either answer arrives as an Engine action result, which the
     /// terminal toasts; the ticket itself is not kept.
     SetExtremeMemoryMode(bool),
+    /// Switch a spot core to another quote currency through moonproto
+    /// `settings().set_spot_currency()` (MoonBot 7.73 N11), by the currency's wire name. The
+    /// feed resolves the name against the client's current BaseCheck list and refuses one the core
+    /// no longer offers. The core's answer arrives as an Engine action result, which the terminal
+    /// toasts; on success every connected client re-initialises (`LifecycleEvent::MarketChanged`).
+    SetSpotCurrency(String),
     /// Turn the core's AutoDetect on or off through moonproto
     /// `settings().set_auto_detect_active()` — Moonbot's passive mode, the inverse of this flag.
     ///

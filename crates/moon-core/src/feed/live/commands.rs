@@ -1339,6 +1339,41 @@ pub(super) fn drain_commands(
                     }
                 }
             }
+            Ok(CoreCmd::SetSpotCurrency(name)) => {
+                // MoonBot 7.73 N11. Resolved here, against the answer this client holds now: the
+                // list the header showed may predate a handshake that has since replaced it.
+                let offered = client.snapshot().and_then(|snap| {
+                    crate::venue::market::offered_spot_currency(snap.server_info(), &name)
+                });
+                let sent = match offered {
+                    Some(currency) => client
+                        .settings()
+                        .set_spot_currency(currency)
+                        .map(|_ticket| ())
+                        .map_err(|error| error.to_string()),
+                    None => Err(format!("the core does not offer {name}")),
+                };
+                match sent {
+                    Ok(()) => log::info!(
+                        "core {} set spot currency -> {name}",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => {
+                        log::warn!(
+                            "core {} set spot currency -> {name} failed: {error}",
+                            crate::feed::core_label(server.id)
+                        );
+                        // The confirmation has closed already: without this the pick would look
+                        // accepted while nothing left.
+                        let _ = tx.send(FeedMsg::EngineActions(vec![
+                            crate::feed::EngineActionResult::not_sent(
+                                crate::feed::EngineActionKind::SpotCurrency { currency: name },
+                                error,
+                            ),
+                        ]));
+                    }
+                }
+            }
             Ok(CoreCmd::UpdateVersion {
                 target,
                 addressed: true,

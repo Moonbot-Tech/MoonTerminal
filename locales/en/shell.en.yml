@@ -30,12 +30,18 @@ header.trade_real: "Real"
 header.trade_emu_tip: "Emulator mode. Change it in core settings (the gear)."
 header.trade_real_tip: "Real mode. Change it in core settings (the gear)."
 # Market badge beside the core selector (#855): the book a Hyperliquid core trades and the token
-# it settles in, or a core's quote currency; read-only.
+# it settles in, or a core's quote currency; a picker on a spot core offering several currencies.
 # crypto / Crypto / Predict are MoonBot's own book names and stay Latin in every language.
 header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
 header.market.tip: "The market and currency this core trades. They are changed in a MoonBot window; for another market a separate core keeps the trade history apart."
+# Spot-currency picker on the market badge (MoonBot 7.73 N11): tooltip, confirmation, refusal.
+header.market.switch_tip: "The core's spot currency. Click to change it."
+header.market.switch_title: "Switch the currency to %{to}?"
+header.market.switch_question: "Core \"%{core}\" will move from %{from} to %{to}."
+header.market.switch_note: "The core reloads its market list and its strategy set (MoonBot keeps one per currency), and this core's charts close."
+header.market.switch_not_sent: "Currency switch not sent: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Double-click opens Assets"
 # Price ticker in the header, on the right beside the clock.
@@ -1016,3 +1022,4 @@ shell.compact_restart.body: "These coins are no longer in the checked strategies
 shell.compact_restart.action: "Restart…"
 shell.engine_action.extreme_memory_needs_linux: "this core does not switch the mode remotely — only a Linux core running as a service does. On Windows, turn on extreme RAM savings in MoonBot's system settings and restart the core."
 shell.engine_action.extreme_memory_no_answer: "The core did not answer: it may already be restarting. After it reconnects, the Compact badge shows the new mode."
+shell.engine_action.spot_currency_no_answer: "The core did not answer: an accepted currency switch closes every connection. After it reconnects, the market badge in the header shows the new currency."

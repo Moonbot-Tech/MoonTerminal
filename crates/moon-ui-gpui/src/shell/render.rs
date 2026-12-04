@@ -268,6 +268,7 @@ impl Render for Shell {
         // longer the active one — its editors hold that core's values, not this one's. In Overview
         // it closes outright, on the predicate above.
         self.reconcile_core_settings_popup(cx);
+        self.reconcile_header_market_picker(cx);
         self.drain_core_settings_goto(window, cx);
 
         if strands_focus {
@@ -382,6 +383,7 @@ impl Render for Shell {
                     ticker_sel,
                     self.header_workspace_mode_open,
                     self.header_core_selector_open,
+                    self.header_market_open,
                     self.core_settings_open,
                     core_settings_content,
                     self.quiet_settings_open,

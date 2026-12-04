@@ -1993,6 +1993,58 @@ impl SessionManager {
         self.core_market.get(&core)
     }
 
+    /// The spot quote currencies a core offers to switch to, current one included (MoonBot 7.73
+    /// N11), as its last handshake stated them.
+    ///
+    /// Returns:
+    ///     An empty slice for an older core, a core that offers none, and one not yet through its
+    ///     handshake.
+    pub fn core_spot_currencies(&self, core: CoreId) -> &[String] {
+        self.core_spot_currencies
+            .get(&core)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Switch a spot core to another quote currency (MoonBot 7.73 N11 `SetSpotCurrency`).
+    ///
+    /// The core reloads its market list and every connected client re-initialises
+    /// (`LifecycleEvent::MarketChanged`); its answer, a refusal included, reaches the user as the
+    /// Engine action toast. Refused here for a core that is not connected now (the feed drops a
+    /// live action that waited out an outage), a currency the core did not offer, and the one it
+    /// already trades — a switch to it would reload the market list for nothing.
+    ///
+    /// Args:
+    ///     core: Core to switch.
+    ///     currency: Wire name of the currency, one of [`Self::core_spot_currencies`].
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued; `Err` naming why it was not.
+    pub fn set_core_spot_currency(&self, core: CoreId, currency: &str) -> Result<()> {
+        let data = self
+            .store
+            .core(core)
+            .ok_or_else(|| anyhow!("no such core"))?;
+        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
+            return Err(anyhow!("core is not connected"));
+        }
+        if !self
+            .core_spot_currencies(core)
+            .iter()
+            .any(|c| c == currency)
+        {
+            return Err(anyhow!("the core does not offer {currency}"));
+        }
+        if self.core_base(core) == Some(currency) {
+            return Err(anyhow!("the core already trades {currency}"));
+        }
+        self.send_core_cmd(
+            core,
+            CoreCmd::SetSpotCurrency(currency.to_string()),
+            "set spot currency",
+        )
+    }
+
     pub fn feed_wake(&self) -> Option<FeedWakeTx> {
         self.feed_wake.clone()
     }

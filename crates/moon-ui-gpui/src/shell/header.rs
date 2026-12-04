@@ -36,4 +36,38 @@ impl Shell {
         self.header_workspace_mode_open = open;
         cx.notify();
     }
+
+    /// Close the spot-currency picker once the badge stops being one — the core disconnected, its
+    /// list shrank, or the header's core changed while the menu was open — so it does not reopen
+    /// by itself when a picker is drawn again. Called from render, before the header is built.
+    ///
+    /// Args:
+    ///     cx: Application context used to read the header's scoped core.
+    pub(crate) fn reconcile_header_market_picker(&mut self, cx: &gpui::App) {
+        if !self.header_market_open {
+            return;
+        }
+        let b = self.backend.read(cx);
+        let core = if b.is_auto_overview_scope(&self.group) {
+            None
+        } else {
+            b.active_trade_core(&self.group)
+        };
+        if !crate::chrome::market_badge::picker_available(core, &self.backend, cx) {
+            self.header_market_open = false;
+        }
+    }
+
+    /// Open or close the header's spot-currency picker beside the core selector.
+    ///
+    /// Args:
+    ///     open: Whether the picker menu should be visible.
+    ///     cx: Shell context used to request a repaint after state changes.
+    pub(crate) fn set_header_market_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.header_market_open == open {
+            return;
+        }
+        self.header_market_open = open;
+        cx.notify();
+    }
 }
