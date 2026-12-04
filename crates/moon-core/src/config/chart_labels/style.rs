@@ -141,17 +141,6 @@ impl ChartLabelPart {
         }
     }
 
-    /// How far back this caption reaches, in milliseconds — `None` for a trade-count span, which
-    /// has no length until the trades are read.
-    pub fn span_millis(&self) -> Option<i64> {
-        match self.span {
-            LabelSpan::Window => Some(self.window.millis()),
-            LabelSpan::Seconds(n) => Some(i64::from(n) * 1_000),
-            LabelSpan::Minutes(n) => Some(i64::from(n) * 60_000),
-            LabelSpan::Trades(_) => None,
-        }
-    }
-
     /// Whether this part carries a field at all, occupied or not by a hidden flag.
     pub fn is_used(&self) -> bool {
         self.field != ChartLabelField::None

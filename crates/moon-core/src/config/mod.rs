@@ -1172,12 +1172,6 @@ impl AppConfig {
             .last_mut()
             .expect("a group was inserted immediately before lookup")
     }
-
-    /// Whether config has been set up, defined as at least one server with a key. False means
-    /// first launch with no input yet, when only the Settings window is shown.
-    pub fn has_keyed_server(&self) -> bool {
-        self.servers.iter().any(|s| !s.key.is_empty())
-    }
 }
 
 /// Sentinel uid used to represent a present-but-empty core scope.
