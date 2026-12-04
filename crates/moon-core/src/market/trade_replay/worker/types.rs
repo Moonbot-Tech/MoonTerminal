@@ -147,6 +147,10 @@ pub(crate) struct TickStage {
     pub(super) key: OutcomeKey,
     /// The exchange klines to carry forward as the bar layer of the eventual tick series.
     pub(super) candles: Vec<ChartCandle>,
+    /// The bar-less candle answer this stage was queued behind ([`held_tape_stage`]), sent
+    /// again when the tiles hold nothing for the focus, so the requester keeps that answer
+    /// rather than an empty chart. `None` on every stage queued behind bars.
+    pub(super) fallback: Option<TradeReplayOutcome>,
 }
 
 /// One unit of the coordinator's priority queue: native probes and captures.
