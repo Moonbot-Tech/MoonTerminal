@@ -298,7 +298,9 @@ tape as a cross in the colour of its side, the volume, the entry and exit orders
 core archived for them, the stop, both fills with their prices, the result, the position size and
 the core's day so far. Its caption is the trade card. The picture is drawn by the station from its
 own recorded tape, without a graphics library; a terminal-hosted bot draws one only while the
-terminal records tape. A picture decided but not yet drawn when the process stops is not sent.
+terminal records tape. A trade whose window still holds no print to draw when its 90-second
+wait runs out (for example, no core streamed the pair) gets no picture. A picture decided but not yet drawn when
+the process stops is not sent.
 
 Automatic reports are the rich report a menu button opens, sent by the bot on its own. They are
 switched per chat from the bot's Settings -> Notifications or the terminal's Settings -> Telegram ->
