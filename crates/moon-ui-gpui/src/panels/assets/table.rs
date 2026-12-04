@@ -1599,11 +1599,21 @@ fn actions_cell(
                     // Assets row itself cannot give, and it claims only what `Ok` means here — the
                     // command reached the core's channel; what the core did with it shows in
                     // Orders and its log (`feed::trade::report`).
+                    //
+                    // The core builds that limit with its stop-loss OFF, so a stop the position had
+                    // is queued first and written onto the new order once it appears; a close that
+                    // never left takes its queued stops back with it.
                     let res = view_order.update(app, |this, cx| {
-                        this.backend
-                            .read(cx)
-                            .session
-                            .limit_close_position(core, market.clone())
+                        this.backend.update(cx, |b, _| {
+                            let carried = b.queue_position_stop_carry(core, &market);
+                            let res = b.session.limit_close_position(core, market.clone());
+                            if res.is_err() {
+                                for _ in 0..carried {
+                                    b.cancel_pending_stop(core, &market);
+                                }
+                            }
+                            res
+                        })
                     });
                     let note = match res {
                         Ok(()) => MoonNotification::info(

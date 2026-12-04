@@ -213,3 +213,39 @@ fn the_order_button_limit_closes_a_position_and_opens_the_sell_window_on_spot() 
         "the position press must answer with a toast; the order itself lands in another panel"
     );
 }
+
+/// Regression target (reported 2026-12-04): the core answers the Order button's close with a new
+/// limit whose stop-loss is OFF, so a position that had a stop lost it until it closed. The stop is
+/// queued BEFORE the close goes out — queued after, the core's new order could already be in the
+/// store and be taken for an order that existed before the press — and a close that failed to send
+/// takes its queued stops back, or they would wait for an unrelated order.
+///
+/// Mutation A: the carry call is dropped and the position is left without its stop again.
+/// Mutation B: it moves below the close. Mutation C: the failure branch stops unwinding the queue.
+#[test]
+fn the_order_button_carries_the_positions_stop_onto_the_cores_close() {
+    let source = include_str!("../table.rs");
+    let handler = source
+        .split_once("MoonButton::new(order_id)")
+        .expect("the Order button must exist")
+        .1
+        .split_once(".render()")
+        .expect("the handler ends before render")
+        .0;
+    let carry = handler
+        .find("b.queue_position_stop_carry(core, &market)")
+        .expect("the position's stop must be queued for the core's new order");
+    let close = handler
+        .find("b.session.limit_close_position(core, market.clone())")
+        .expect("a position sends the limit close of the whole position");
+    assert!(carry < close, "the stop is queued before the close is sent");
+    let failed = &handler[close..];
+    let unwind = failed
+        .find("if res.is_err()")
+        .expect("a failed close must be handled");
+    assert!(
+        failed[unwind..].contains("for _ in 0..carried")
+            && failed[unwind..].contains("b.cancel_pending_stop(core, &market)"),
+        "a close that never left takes back every stop it queued, and only those"
+    );
+}
