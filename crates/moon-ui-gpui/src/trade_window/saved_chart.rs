@@ -16,7 +16,7 @@ use std::sync::mpsc;
 
 use gpui::*;
 use moon_core::market::trade_replay::saved_chart::{
-    self, ChartGap, SavedChartFailure, SavedChartRequest, SavedTrades,
+    self, ChartGap, SavedChartFailure, SavedChartRequest, SavedChartSkip, SavedTrades,
 };
 use rust_i18n::t;
 
@@ -70,8 +70,13 @@ impl TradeWindowView {
     }
 
     /// Ask again once the core can be asked: called from the backend observer. Cheap while there
-    /// is nothing to do — the window not idle, no gap due, or the core still not ready or its
-    /// build still unknown — so a notification costs a few compares and logs nothing.
+    /// is nothing to do — the window not idle, no gap due, the core not ready, or its build or
+    /// the letter that decides it still unknown — so a notification costs a few compares, looks
+    /// up nothing and logs nothing; a 7.73 core that never reports its letter stays that way for
+    /// the whole connection. A known build goes on to the ask, which settles it — asked, or final
+    /// for an older build or a Compact core — except while a ready core's client or market
+    /// address is still being handed over, a moment in which each notification repeats the
+    /// lookup and a debug line until it settles.
     ///
     /// Args:
     ///     cx: View context.
@@ -87,7 +92,14 @@ impl TradeWindowView {
             .core(self.core)
             .is_some_and(|core| {
                 matches!(core.status, moon_core::feed::ConnStatus::Ready)
-                    && core.server_version.is_some()
+                    && !matches!(
+                        saved_chart::askable(
+                            core.server_version,
+                            core.server_version_suffix.as_deref(),
+                            core.is_compact(),
+                        ),
+                        Err(SavedChartSkip::VersionUnknown)
+                    )
             });
         if askable {
             self.ask_saved_chart(cx);
