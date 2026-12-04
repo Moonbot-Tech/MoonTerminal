@@ -11,7 +11,8 @@
 //! cores on the same exchange share the cache. Deduplication follows naturally from the
 //! PRIMARY KEY plus a merge by `t_open` within each chunk, where incoming rows override
 //! stored ones. Startup retention varies by kind; see `retention_days` (30 days for 1
-//! minute, 15 for 5 minutes, 10 years for larger kinds).
+//! minute, 15 for 5 minutes, 10 years for larger kinds). A one-minute day a closed trade's window
+//! lies in is kept past its 30 days (`kept`).
 //!
 //! `chunks` is the legacy v1 table, 24 bytes a row (`u32 offset_ms + 5×f32`, no turnover),
 //! and is now READ-ONLY: nothing writes to it any more. `chunks_v2` is the write target,
@@ -134,7 +135,7 @@ pub const KIND_5M_MS: i64 = 5 * 60_000;
 /// retains 15 days to keep kind 5 near 250 MB instead of multiple gigabytes
 /// (measured 2026-07-15). Distant small-timeframe history is unnecessary because larger
 /// layers fill the tail. One-minute data comes from deep-history replies for open charts
-/// and is retained for 30 days.
+/// and is retained for 30 days, save the days a closed trade's window lies in (`kept`).
 ///
 /// The core's ring ([`RING_5M_KIND`]) is kept as long as kind 5: it fills kind 5's holes, and a
 /// hole older than kind 5's retention is one no reader looks at. Its size is NOT inside the
@@ -261,7 +262,21 @@ pub(crate) enum Op {
         req: PrefixReadRequest,
         reply: mpsc::Sender<PrefixRows>,
     },
+    /// What kind 1 holds, for the list of kept days ([`kept`]).
+    MinuteInventory {
+        reply: mpsc::Sender<rusqlite::Result<MinuteInventory>>,
+    },
+    /// Write the list of kept one-minute days ([`kept`]); `replace` drops the days not listed.
+    KeepMinutes {
+        days: Vec<KeptDay>,
+        replace: bool,
+        reply: mpsc::Sender<rusqlite::Result<usize>>,
+    },
 }
+
+/// How long a caller on the background executor waits for an answer about the kept days: behind
+/// a deep chart's write burst the queue can hold 64 batches.
+const KEPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Releases a `merge_batch_blocking` / `merge_batch_confirmed` caller when the worker's arm ends,
 /// however it ends, with which items were stored — none, unless the arm got as far as recording
@@ -348,6 +363,48 @@ impl KlineCache {
             .ok()?;
         log::info!("kline cache открыт: {}", path.display());
         Some(Self { tx, pruned })
+    }
+
+    /// What the cache holds of kind 1, for building the list of kept days ([`kept`]).
+    ///
+    /// Blocking; call from a background thread. Queuing waits for room in the bounded queue, the
+    /// answer up to [`KEPT_TIMEOUT`] more.
+    ///
+    /// Returns:
+    ///     `None` when the worker did not answer in time.
+    pub fn minute_inventory(&self) -> Option<rusqlite::Result<MinuteInventory>> {
+        let (reply, rx) = mpsc::channel();
+        self.tx.send(Op::MinuteInventory { reply }).ok()?;
+        rx.recv_timeout(KEPT_TIMEOUT).ok()
+    }
+
+    /// Write the list of one-minute days the startup prune spares ([`kept`]).
+    ///
+    /// Blocking; call from a background thread. Queuing waits for room in the bounded queue, the
+    /// answer up to [`KEPT_TIMEOUT`] more.
+    ///
+    /// Args:
+    ///     days: Days a closed trade's window lies in, on the markets the cache holds.
+    ///     replace: `true` when `days` is a complete claim and the days it leaves out may go;
+    ///         `false` adds `days` to the list.
+    ///
+    /// Returns:
+    ///     How many distinct days the list now holds; `None` when the worker did not answer in
+    ///     time.
+    pub fn keep_minute_days(
+        &self,
+        days: Vec<KeptDay>,
+        replace: bool,
+    ) -> Option<rusqlite::Result<usize>> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .send(Op::KeepMinutes {
+                days,
+                replace,
+                reply,
+            })
+            .ok()?;
+        rx.recv_timeout(KEPT_TIMEOUT).ok()
     }
 
     /// A handle whose queue is handed back instead of served: nothing it is asked ever answers.
@@ -539,6 +596,7 @@ fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             PRIMARY KEY(exchange, market, kind, day)
         );",
     )?;
+    conn.execute_batch(kept::CREATE_TABLE)?;
     // Marks the schema generation for a future migration to read; nothing here gates on it.
     conn.pragma_update(None, "user_version", 2)?;
     Ok(())
@@ -557,7 +615,8 @@ fn prune_expired(conn: &rusqlite::Connection) {
     // single authority for the three distinct numbers it can produce across those seven kinds —
     // bound as parameters here, never hard-coded into the SQL. Only the listed kinds are pruned —
     // the seven timeframes and the core's ring (`?4`, [`RING_5M_KIND`], kind 5's cutoff); an
-    // unlisted kind's chunk is untouched by either statement.
+    // unlisted kind's chunk is untouched by either statement. A kind-1 chunk on a day the
+    // `kept_minutes` list names is spared ([`kept`]): a closed trade's window lies in it.
     let today = now_unix_ms() / DAY_MS;
     let cutoffs = rusqlite::params![
         today - retention_days(1),
@@ -565,16 +624,18 @@ fn prune_expired(conn: &rusqlite::Connection) {
         today - retention_days(1440),
         RING_5M_KIND,
     ];
-    let _ = conn.execute(
-        "DELETE FROM chunks WHERE kind IN (0,1,5,30,60,240,1440,?4)
-         AND day < CASE WHEN kind <= 1 THEN ?1 WHEN kind <= 5 OR kind = ?4 THEN ?2 ELSE ?3 END",
-        cutoffs,
-    );
-    let _ = conn.execute(
-        "DELETE FROM chunks_v2 WHERE kind IN (0,1,5,30,60,240,1440,?4)
-         AND day < CASE WHEN kind <= 1 THEN ?1 WHEN kind <= 5 OR kind = ?4 THEN ?2 ELSE ?3 END",
-        cutoffs,
-    );
+    for table in ["chunks", "chunks_v2"] {
+        let _ = conn.execute(
+            &format!(
+                "DELETE FROM {table} WHERE kind IN (0,1,5,30,60,240,1440,?4)
+                 AND day < CASE WHEN kind <= 1 THEN ?1 WHEN kind <= 5 OR kind = ?4 THEN ?2 ELSE ?3 END
+                 AND NOT (kind = 1 AND EXISTS (SELECT 1 FROM kept_minutes k
+                     WHERE k.exchange = {table}.exchange AND k.market = {table}.market
+                     AND k.day = {table}.day))"
+            ),
+            cutoffs,
+        );
+    }
 }
 
 /// Level for the per-key merge trace.
@@ -800,6 +861,18 @@ fn run(conn: rusqlite::Connection, rx: mpsc::Receiver<Op>, pruned: Arc<(Mutex<bo
                 }
                 let rows = read_or_empty(&conn, &exchange, &market, kind_min, from_ms, to_ms);
                 let _ = reply.send(rows);
+            }
+            Op::MinuteInventory { reply } => {
+                let _ = reply.send(kept::minute_inventory(&conn));
+            }
+            // Not gated on `writable`: the list holds no rows, and a failed unit repair says
+            // nothing about which days a trade lies in.
+            Op::KeepMinutes {
+                days,
+                replace,
+                reply,
+            } => {
+                let _ = reply.send(kept::replace_kept(&conn, &days, replace));
             }
             Op::ReadPrefix { req, reply } => {
                 let read = |kind: u32| {
@@ -1232,7 +1305,10 @@ fn now_unix_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+mod kept;
 mod repair;
+
+pub use kept::{KeptDay, MinuteInventory};
 
 #[cfg(test)]
 mod tests;
