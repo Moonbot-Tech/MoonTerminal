@@ -1,7 +1,9 @@
 //! The core's saved trade chart (MoonBot 7.73 N12) as the window's last source of prints.
 //!
 //! A window asks for it at most once, and only when its replay left the trade itself without
-//! prints ([`saved_chart::classify`]) — never on every open. The saved trades are filed into the
+//! prints ([`saved_chart::classify`]) — never on every open. A core that cannot be asked yet —
+//! not connected, its build not reported — is asked once it can, from the backend observer; an
+//! older build or a Compact core is not asked at all. The saved trades are filed into the
 //! replay's tick store by `moon-core`, and the window then fetches again through its ordinary
 //! request, so one path draws the prints whichever source brought them; a reopen finds them held
 //! and asks nothing. The saved Last and Mark lines are laid where the price file's lines would
@@ -25,9 +27,11 @@ use super::{Host, TradeWindowView};
 pub(super) enum SavedChartState {
     /// Not asked yet.
     Idle,
-    /// Not asked, and not asked again from this window: the core cannot answer it — not
-    /// connected, older than N12, Compact — or the trade has no `ReportUID`. The reason is in the
-    /// log; the window shows nothing, since nothing was attempted.
+    /// Not asked, and not asked again from this window: the core's build predates N12 or it runs
+    /// Compact, or the trade has no `ReportUID`. The reason is in the log; the window shows
+    /// nothing, since nothing was attempted. A reason that passes on its own — the core not
+    /// connected, its build not reported yet — leaves the window [`Self::Idle`] instead, so its
+    /// next replay answer asks again.
     NotAsked,
     /// Asked; no answer yet.
     Asking,
@@ -58,6 +62,34 @@ impl TradeWindowView {
     ///     cx: View context.
     pub(super) fn fetch_settled(&mut self, sequence: u64, cx: &mut Context<Self>) {
         if sequence == self.sequence && self.chart_gap != ChartGap::None {
+            // The request's last answer is final: a gap that waited for the end is due now, also
+            // for the backend observer should the core not be askable yet.
+            self.chart_gap = ChartGap::Now;
+            self.ask_saved_chart(cx);
+        }
+    }
+
+    /// Ask again once the core can be asked: called from the backend observer. Cheap while there
+    /// is nothing to do — the window not idle, no gap due, or the core still not ready or its
+    /// build still unknown — so a notification costs a few compares and logs nothing.
+    ///
+    /// Args:
+    ///     cx: View context.
+    pub(super) fn retry_saved_chart(&mut self, cx: &mut Context<Self>) {
+        if self.saved_chart != SavedChartState::Idle || self.chart_gap != ChartGap::Now {
+            return;
+        }
+        let askable = self
+            .backend
+            .read(cx)
+            .session
+            .store()
+            .core(self.core)
+            .is_some_and(|core| {
+                matches!(core.status, moon_core::feed::ConnStatus::Ready)
+                    && core.server_version.is_some()
+            });
+        if askable {
             self.ask_saved_chart(cx);
         }
     }
@@ -80,8 +112,8 @@ impl TradeWindowView {
         let (reply, rx) = mpsc::channel();
         let asked = {
             let backend = self.backend.read(cx);
+            // No address is a core not connected: a passing reason, so the window stays idle.
             let Ok(address) = backend.session.market_source().replay_address(self.core) else {
-                self.saved_chart = SavedChartState::NotAsked;
                 return;
             };
             backend.session.request_saved_chart(SavedChartRequest {
@@ -95,9 +127,14 @@ impl TradeWindowView {
                 reply,
             })
         };
-        if asked.is_err() {
-            self.saved_chart = SavedChartState::NotAsked;
-            return;
+        match asked {
+            Ok(()) => {}
+            // Asked again on the window's next replay answer — a Retry, a reopen of the ticks.
+            Err(skip) if skip.passes() => return,
+            Err(_) => {
+                self.saved_chart = SavedChartState::NotAsked;
+                return;
+            }
         }
         self.saved_chart = SavedChartState::Asking;
         cx.notify();
@@ -143,17 +180,6 @@ impl TradeWindowView {
             self.saved_chart = SavedChartState::Idle;
         }
         self.fetch(cx);
-    }
-
-    /// The saved lines this trade's chart brought earlier in this run, for a window whose prints
-    /// are already held and which therefore asks nothing.
-    pub(super) fn recall_saved_prices(&mut self) {
-        if self.saved_prices.is_some() {
-            return;
-        }
-        if let Some(uid) = self.record.report_uid {
-            self.saved_prices = saved_chart::remembered_prices(self.core, uid).map(Rc::new);
-        }
     }
 
     /// The one line the window adds about the saved chart, or `None` when there is nothing to

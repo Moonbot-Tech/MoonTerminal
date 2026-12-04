@@ -16,7 +16,8 @@
 //! The saved trades are not drawn from here. They are filed into the tile store and
 //! `trades.sqlite` as [`super::TileSource::Core`] tape over exactly the stretch they span
 //! ([`super::worker::file_saved_prints`]), and the window re-reads through its ordinary request —
-//! so the next open is served locally and never asks the core again. The saved Last and Mark
+//! so the next open is served locally and does not ask the core while those prints are held
+//! (a Storage trim that drops them makes the next open ask again). The saved Last and Mark
 //! lines go back to the window as [`StoredPriceLines`], the shape the price file's lines already
 //! take, and are drawn through the same overlay. The core's third price series, the average last
 //! price, has no line on the chart and is not carried.
@@ -28,9 +29,8 @@
 //! polls every [`POLL`] while something is — never the UI thread and never the feed loop. Asks for
 //! the same core, `ReportUID` and sections share one ticket.
 
-use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use moonproto::state::TradeHistoryRow;
@@ -48,9 +48,6 @@ mod tests;
 /// How often the thread looks at its pending tickets. A saved chart is seconds of transfer, so a
 /// tenth of a second of latency is invisible, and the thread sleeps between looks.
 const POLL: Duration = Duration::from_millis(100);
-
-/// How many answered charts are remembered for a reopen in the same run.
-const MEMO_LEN: usize = 32;
 
 /// When a replay answer calls for the saved chart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +113,9 @@ pub fn classify(outcome: &TradeReplayOutcome) -> ChartGap {
 pub enum SavedChartSkip {
     /// The core is not connected.
     NotConnected,
+    /// The core has not reported its build yet — it does so after it is ready, so a window
+    /// opened right after a reconnect sees this for a moment.
+    VersionUnknown,
     /// The core's build predates 7.73 N12 and would stay silent on the request.
     OldBuild,
     /// The core runs Compact (extreme RAM savings), which saves no trade chart.
@@ -125,10 +125,21 @@ pub enum SavedChartSkip {
 }
 
 impl SavedChartSkip {
+    /// Whether the reason may pass on its own — a reconnect, a build not reported yet — so the
+    /// window asks again on its next replay answer, rather than a fact about this core's build or
+    /// mode that only a reopen after an upgrade can change.
+    pub fn passes(self) -> bool {
+        matches!(
+            self,
+            Self::NotConnected | Self::VersionUnknown | Self::NoClient
+        )
+    }
+
     /// The log's word for the reason.
     fn as_str(self) -> &'static str {
         match self {
             Self::NotConnected => "core not connected",
+            Self::VersionUnknown => "core build not reported yet",
             Self::OldBuild => "core build predates 7.73 N12",
             Self::Compact => "core runs Compact",
             Self::NoClient => "no client for the core",
@@ -150,6 +161,9 @@ pub fn askable(
     suffix: Option<&str>,
     compact: bool,
 ) -> Result<(), SavedChartSkip> {
+    if version.is_none() {
+        return Err(SavedChartSkip::VersionUnknown);
+    }
     if !crate::feed::report_chart_supported(version, suffix) {
         return Err(SavedChartSkip::OldBuild);
     }
@@ -413,51 +427,6 @@ struct Pending {
     waiters: Vec<Sender<SavedChartAnswer>>,
 }
 
-/// Answered charts, newest last, so a reopen in the same run is answered without the core.
-/// Failures are never kept: a file the core cannot reach now may be there on the next ask.
-fn memo() -> &'static Mutex<VecDeque<(AskKey, SavedChart)>> {
-    static MEMO: OnceLock<Mutex<VecDeque<(AskKey, SavedChart)>>> = OnceLock::new();
-    MEMO.get_or_init(|| Mutex::new(VecDeque::new()))
-}
-
-/// Keep one answer, evicting the oldest past [`MEMO_LEN`].
-fn remember(memo: &Mutex<VecDeque<(AskKey, SavedChart)>>, key: AskKey, chart: SavedChart) {
-    let mut memo = memo
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    memo.retain(|(k, _)| *k != key);
-    memo.push_back((key, chart));
-    while memo.len() > MEMO_LEN {
-        memo.pop_front();
-    }
-}
-
-/// A remembered answer that satisfies an ask: the same trade, and the lines too when the ask
-/// wants them.
-fn recall(memo: &Mutex<VecDeque<(AskKey, SavedChart)>>, key: AskKey) -> Option<SavedChart> {
-    let (core, uid, with_prices) = key;
-    let memo = memo
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    memo.iter()
-        .rev()
-        .find(|((c, u, p), _)| *c == core && *u == uid && (*p || !with_prices))
-        .map(|(_, chart)| chart.clone())
-}
-
-/// The saved lines a chart of this trade already brought in this run, for a window reopened on a
-/// trade whose prints are now held locally and which therefore asks nothing.
-///
-/// Args:
-///     core: The trade's core.
-///     report_uid: The trade's `ReportUID`.
-///
-/// Returns:
-///     The lines, or `None` when no answer with lines is remembered.
-pub fn remembered_prices(core: CoreId, report_uid: i64) -> Option<StoredPriceLines> {
-    recall(memo(), (core, report_uid, true)).and_then(|chart| chart.prices)
-}
-
 /// The thread's inbox, starting the thread on first use.
 fn inbox() -> Option<&'static Sender<Job>> {
     static INBOX: OnceLock<Option<Sender<Job>>> = OnceLock::new();
@@ -504,19 +473,15 @@ fn run(inbox: &Receiver<Job>) {
     }
 }
 
-/// Answer an ask from memory, join it to a ticket in flight, or send it.
+/// Join an ask to a ticket in flight, or send it.
+///
+/// Nothing answered is kept: the prints an answer filed are what makes a reopen local — its
+/// replay then holds the trade and asks nothing — and a reopen that still lacks them, after a
+/// Storage trim or on a core whose report database was replaced and reissued the same
+/// `ReportUID` for another trade, must ask the core again rather than be told a stale answer.
 fn admit(pending: &mut Vec<Pending>, job: Job) {
     let request = job.request;
     let key: AskKey = (request.core, request.report_uid, request.with_prices);
-    if let Some(chart) = recall(memo(), key) {
-        log::info!(
-            "report-chart core={} uid={} answered from memory",
-            crate::feed::core_label(request.core),
-            request.report_uid
-        );
-        let _ = request.reply.send(Ok(chart));
-        return;
-    }
     if let Some(open) = pending.iter_mut().find(|open| open.key == key) {
         open.waiters.push(request.reply);
         return;
@@ -572,9 +537,6 @@ fn poll(pending: &mut Vec<Pending>) {
             Ok(_) => log::info!("{line}"),
             Err(_) => log::warn!("{line}"),
         }
-        if let Ok(chart) = &answer {
-            remember(memo(), open.key, chart.clone());
-        }
         for waiter in open.waiters.drain(..) {
             let _ = waiter.send(answer.clone());
         }
@@ -617,7 +579,14 @@ impl SessionManager {
         let client = match verdict {
             Ok(client) => client,
             Err(skip) => {
-                log::info!(
+                // A passing reason is asked about again as the core comes back, so it would repeat
+                // per replay answer; only a final one earns the info line a live check reads.
+                let level = match skip.passes() {
+                    true => log::Level::Debug,
+                    false => log::Level::Info,
+                };
+                log::log!(
+                    level,
                     "report-chart core={} uid={report_uid}: not asked ({})",
                     crate::feed::core_label(core),
                     skip.as_str()

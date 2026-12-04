@@ -161,7 +161,15 @@ fn only_a_full_n12_core_is_asked() {
         askable(Some(773), Some("N11"), false),
         Err(SavedChartSkip::OldBuild)
     );
-    assert_eq!(askable(None, None, false), Err(SavedChartSkip::OldBuild));
+    // A build not reported yet is a moment after a reconnect, not an old core: it passes, and the
+    // window asks once the build arrives; an old build and Compact stay put.
+    assert_eq!(
+        askable(None, None, false),
+        Err(SavedChartSkip::VersionUnknown)
+    );
+    assert!(SavedChartSkip::VersionUnknown.passes());
+    assert!(!SavedChartSkip::OldBuild.passes());
+    assert!(!SavedChartSkip::Compact.passes());
     assert_eq!(
         askable(Some(773), Some("N12"), true),
         Err(SavedChartSkip::Compact)
@@ -252,23 +260,6 @@ fn an_answer_files_its_prints_once_and_tells_empty_from_omitted() {
     );
     let omitted = answer_of(chart(None), |_, _| panic!("nothing to file"));
     assert_eq!(omitted.trades, None);
-}
-
-/// A remembered answer serves a later ask of the same trade, one with lines serves an ask without
-/// them, and one without lines never stands in for an ask that wants them.
-#[test]
-fn the_memory_answers_only_what_it_holds() {
-    let memo = Mutex::new(VecDeque::new());
-    remember(&memo, (1, 5, false), SavedChart::default());
-    assert!(recall(&memo, (1, 5, false)).is_some());
-    assert!(recall(&memo, (1, 5, true)).is_none());
-    assert!(recall(&memo, (2, 5, false)).is_none());
-    remember(&memo, (1, 6, true), SavedChart::default());
-    assert!(recall(&memo, (1, 6, false)).is_some());
-    for uid in 0..MEMO_LEN as i64 + 1 {
-        remember(&memo, (9, uid, false), SavedChart::default());
-    }
-    assert!(recall(&memo, (1, 5, false)).is_none(), "oldest evicted");
 }
 
 /// FileUnavailable keeps its own name: the window says it may be there later, and the core's own

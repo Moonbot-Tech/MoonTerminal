@@ -1036,7 +1036,6 @@ impl TradeWindowView {
         self.state = TradeWindowState::Loading;
         self.framed_this_sequence = false;
         self.chart_gap = moon_core::market::trade_replay::saved_chart::ChartGap::None;
-        self.recall_saved_prices();
         self.request_stored_prices(address.exchange_key.clone(), &window, sequence, cx);
         cx.notify();
 

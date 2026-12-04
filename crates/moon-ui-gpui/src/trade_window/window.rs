@@ -465,6 +465,7 @@ fn new_view(
     // when one changed (captions reach the panel on their own, since it holds no override).
     vcx.observe(owner, |this: &mut TradeWindowView, _backend, cx| {
         this.retry_strategy_name(cx);
+        this.retry_saved_chart(cx);
         this.follow_candle_default(cx);
         this.follow_graphics(cx);
     })

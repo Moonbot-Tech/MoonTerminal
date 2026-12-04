@@ -816,7 +816,9 @@ that closed while the terminal was down on a venue whose public trades do not re
 - **Gate** (`market/trade_replay/saved_chart.rs`, `feed::report_chart_supported`): only a
   connected core of 7.73 N12 or later that is not Compact is asked; an older core would stay
   silent until moonproto's timeout, and a Compact core saves no chart. Each skip logs
-  `report-chart core=… uid=…: not asked (…)`. Only a trade window asks, once per window — the
+  `report-chart core=… uid=…: not asked (…)`. An old build or Compact is final for the window;
+  a core not connected or one whose build has not arrived yet (it is reported after Ready) is
+  asked as soon as it can be, from the window's backend observer, and its skip logs at debug. Only a trade window asks, once per window — the
   tuner's pane does not, or walking a deal table would ask for every row.
 - **Sections**: trades, plus Last and Mark when the price file holds no lines over the window. Order
   lines come from `request_traces`, mini candles have no renderer, and the average last price
@@ -830,13 +832,13 @@ that closed while the terminal was down on a venue whose public trades do not re
   `Core` tape over exactly their first-to-last stretch (`worker::file_saved_prints`), the
   market's remembered replay answers are dropped, and the window fetches again through its
   ordinary request — so a reopen finds the prints held and asks nothing. The Last and Mark lines
-  are laid as `StoredPriceLines` where the price file holds nothing, and kept in memory for a
-  reopen in the same run; they are not written to `market_prices.sqlite`, whose bid/ask feed the
-  tuner.
+  are laid as `StoredPriceLines` where the price file holds nothing and live only in that
+  window: they are not written to `market_prices.sqlite`, whose bid/ask feed the tuner.
 - **Failures** each leave one line under the window's chart (`trade_window.saved_chart.*`) and a
   log line. None is remembered and none is retried on its own; reopening the window asks again,
-  as does the Retry an empty or failed replay offers (a drawn chart offers none). A successful
-  answer, empty included, is remembered for the run.
+  as does the Retry an empty or failed replay offers (a drawn chart offers none). No answer is
+  kept either: a reopen whose replay still lacks the prints — after a Storage trim, or on a core
+  whose replaced report database reissued the `ReportUID` — asks the core again.
 
 ### Market-list prices around trades (`market_prices.sqlite`)
 
