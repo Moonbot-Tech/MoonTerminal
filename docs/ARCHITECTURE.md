@@ -557,8 +557,15 @@ quote currency; a mixed scope is unified in USDT only when every eligible row ha
 native notional and a rate from the Report snapshot's active historical/current valuation mode.
 The volume aggregate owns completeness separately from profit coverage because open and Funding
 rows still belong to Report count/profit. Inverse contracts whose prices and money use different
-quotes, explicit liquidations with non-economic prices, unknown quote identities, and missing or
-invalid quantity/price inputs fail closed, and they do so PER ROW: such a row is excluded from the
+quotes, liquidations of a COIN-M contract shape (`*_RP`, `*_MMDD` — their quantity counts
+contracts, so quantity × price is no notional), unknown quote identities, and missing or invalid
+quantity/price inputs fail closed. A liquidation on a linear market is an ordinary trade here: the
+core books its position size and one price for both legs, so it rebuilds like any closed row —
+excluding it once blanked the volume of every period that held a single liquidation. The same
+proof gates the per-trade entry volume (the Mini App rate and the Telegram notification's
+minimum-volume floor), so a linear liquidation is judged there by its position size too, where it
+used to fail every set floor. The
+fail-closed rows are handled PER ROW: such a row is excluded from the
 summed money while still being counted, so every published native subtotal is dimensionally sound
 and each bucket carries its own reconstructed count beside its eligible count. Completeness is
 therefore a property the FOOTER states, not one the query withholds an amount for. Deciding it
