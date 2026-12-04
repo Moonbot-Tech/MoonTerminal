@@ -91,6 +91,7 @@ struct LabelKey {
     staged: usize,
     /// Start/Stop target count, which both action labels spell out as "(N)".
     targets: usize,
+    stop_cores: usize,
 }
 
 /// Retained results of the left pane's expensive derivations, each with the key it was built from.
@@ -142,7 +143,12 @@ impl StrategiesView {
         LeftPaneFrame {
             kinds: self.pane_kinds(sig.store, cores, cx),
             exchanges: self.pane_exchanges(sig.store, cores, cx),
-            footer_widths: self.pane_footer_label_width(staged, plan.target_count(), cx),
+            footer_widths: self.pane_footer_label_width(
+                staged,
+                plan.target_count(),
+                plan.core_count(),
+                cx,
+            ),
             plan,
             staged,
             moves: self.pane_moves(sig, cx),
@@ -288,7 +294,13 @@ impl StrategiesView {
 
     /// Summed width of the footer's labels, remeasured only on a language, typography or staging
     /// change.
-    fn pane_footer_label_width(&mut self, staged: usize, targets: usize, cx: &App) -> FooterWidths {
+    fn pane_footer_label_width(
+        &mut self,
+        staged: usize,
+        targets: usize,
+        stop_cores: usize,
+        cx: &App,
+    ) -> FooterWidths {
         let locale = rust_i18n::locale();
         let locale: &str = &locale;
         let font_size = design::CONTROL_TIER.control_metrics().font_size;
@@ -303,18 +315,20 @@ impl StrategiesView {
         if let Some((cached, width)) = &self.pane_cache.labels
             && cached.staged == staged
             && cached.targets == targets
+            && cached.stop_cores == stop_cores
             && cached.metrics == metrics
             && cached.locale.as_ref() == locale
         {
             return *width;
         }
         crate::diag::bump(&crate::diag::STRAT_PANE_BUILD);
-        let width = footer_label_width(cx, staged, targets);
+        let width = footer_label_width(cx, staged, targets, stop_cores);
         let key = LabelKey {
             locale: SharedString::from(locale.to_string()),
             metrics,
             staged,
             targets,
+            stop_cores,
         };
         self.pane_cache.labels = Some((key, width));
         width
@@ -394,17 +408,21 @@ fn exchanges_present(
 ///
 /// Returns:
 ///     `(start, stop)` captions.
-pub(in crate::strategies) fn start_stop_labels(targets: usize) -> (String, String) {
-    match targets {
-        0 => (
-            t!("strat.start_checked").to_string(),
-            t!("strat.stop_checked").to_string(),
-        ),
-        n => (
-            t!("strat.start_checked_n", n = n).to_string(),
-            t!("strat.stop_checked_n", n = n).to_string(),
-        ),
-    }
+pub(in crate::strategies) fn start_stop_labels(
+    targets: usize,
+    stop_cores: usize,
+) -> (String, String) {
+    let start = if targets == 0 {
+        t!("strat.start_checked")
+    } else {
+        t!("strat.start_checked_n", n = targets)
+    };
+    let stop = if stop_cores == 0 {
+        t!("strat.stop_checked")
+    } else {
+        t!("strat.stop_checked_n", n = stop_cores)
+    };
+    (start.to_string(), stop.to_string())
 }
 
 /// The footer's width that never collapses: icons, padding, gaps and the divider.
@@ -533,6 +551,7 @@ pub(in crate::strategies) fn footer_label_width(
     cx: &App,
     staged: usize,
     targets: usize,
+    stop_cores: usize,
 ) -> FooterWidths {
     let measure = |label: &str| {
         design::ui_text_width_zoomed(
@@ -543,9 +562,9 @@ pub(in crate::strategies) fn footer_label_width(
             false,
         )
     };
-    let (start, stop) = start_stop_labels(targets);
+    let (start, stop) = start_stop_labels(targets, stop_cores);
     let verbs = measure(&start) + measure(&stop);
-    let counts = 2.0 * measure(&targets.to_string());
+    let counts = measure(&targets.to_string()) + measure(&stop_cores.to_string());
     let mut width: f32 = [
         t!("strat.action_copy").to_string(),
         t!("strat.action_paste").to_string(),

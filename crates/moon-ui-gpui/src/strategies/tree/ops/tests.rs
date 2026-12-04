@@ -74,6 +74,7 @@ fn row(id: u64, name: &str, path: &str, checked: bool) -> StrategyRow {
         kind: "Long".to_string(),
         kind_ordinal: 1,
         folder_path: path.to_string(),
+        active: Some(checked),
         checked,
         is_short: false,
         fields: vec![
@@ -349,6 +350,7 @@ fn chart_wall_text_roundtrips_unchanged_but_cannot_be_pasted() {
         kind: "Unknown".to_string(),
         kind_ordinal: 19,
         folder_path: String::new(),
+        active: Some(false),
         checked: false,
         is_short: false,
         fields: Vec::new(),

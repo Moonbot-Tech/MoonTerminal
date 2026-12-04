@@ -202,14 +202,14 @@ strat.version_added: "нове поле"
 strat.versions_live: "Живі параметри"
 strat.version_view_nodiff: "Версія від %{date}: змін проти попередньої немає (точка відліку) — показано всі поля, лише читання. Версію можна відновити в поточну."
 strat.deleted_folder: "Видалені"
-strat.tree_counts_tip: "Позначених стратегій від загальної кількості в цій гілці (з урахуванням фільтрів типу й сторони)"
+strat.tree_counts_tip: "Ядро ще не повідомило, які стратегії працюють."
 # Shown when the core has CONFIRMED its global strategy engine is running, so everything ticked
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
-strat.tree_counts_tip_running: "Позначених стратегій від загальної кількості в цій гілці (з урахуванням фільтрів типу й сторони). Рушій стратегій на ядрі запущено, тож позначені працюють."
+strat.tree_counts_tip_running: "Стратегії, що працюють на ядрі, з урахуванням фільтрів за типом і напрямком."
 # Shown instead of the tooltip above while the core reported its global strategy engine
 # STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
-strat.tree_counts_tip_stopped: "Рушій стратегій на ядрі ЗУПИНЕНО — нічого не працює. Позначено й чекає: %{n}. Запустіть його кнопкою в рядку ядра."
+strat.tree_counts_tip_stopped: "Усі стратегії цього ядра зупинено."
 strat.tree_engine_stopped_tag: "стоп"
 strat.tree_open_orders_tip: "Відкриті ордери ядра"
 strat.tree_deleted_count_tip: "Скільки видалених на сервері, але збережених локально стратегій показує ця папка"
@@ -954,8 +954,8 @@ strat.tree_section_stopped_tip: "Ядра, які повідомили, що ї�
 strat.tree_core_empty_tip: "На цьому ядрі немає стратегій"
 strat.start_checked_n: "Запустити (%{n})"
 strat.stop_checked_n: "Зупинити (%{n})"
-strat.start_checked_tip_n: "Запустити %{n} стратегій на %{k} ядрах (включно з прихованими фільтром стратегіями на цих ядрах)"
-strat.stop_checked_tip_n: "Зупинити %{n} стратегій на %{k} ядрах (включно з прихованими фільтром стратегіями на цих ядрах)"
+strat.start_checked_tip_n: "Застосувати вибір для %{n} стратегій з урахуванням змін позначок."
+strat.stop_checked_tip_n: "Зупинити всі стратегії на вибраних ядрах (%{k})."
 strat.start_stop_none_tip: "Позначте стратегії в дереві"
 strat.overview_title: "Зведення групи"
 strat.overview_cores_label: "Ядра"

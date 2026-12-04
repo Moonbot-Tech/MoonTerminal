@@ -29,6 +29,7 @@ fn row(id: u64, checked: bool) -> StrategyRow {
         kind: "Test".to_string(),
         kind_ordinal: 0,
         folder_path: String::new(),
+        active: Some(checked),
         checked,
         is_short: false,
         fields: Vec::new(),
@@ -119,6 +120,7 @@ fn full_model() -> OverviewModel {
         cores_running: 123,
         cores_stopped: 45,
         enabled: 12_345,
+        activity_unknown: false,
         total: 67_890,
         open_orders: 9_999,
         stopped: (0..STOPPED_LISTED as u64 + 3)

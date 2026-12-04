@@ -1852,6 +1852,7 @@ fn custom_strategy() -> moon_core::feed::StrategyRow {
         kind: "test".into(),
         kind_ordinal: 0,
         folder_path: String::new(),
+        active: Some(true),
         checked: true,
         is_short: false,
         fields: vec![

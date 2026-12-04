@@ -13,6 +13,7 @@ fn row(id: u64, folder_path: &str, checked: bool) -> StrategyRow {
         kind: "Test".to_string(),
         kind_ordinal: 0,
         folder_path: folder_path.to_string(),
+        active: Some(checked),
         checked,
         is_short: false,
         fields: Vec::new(),

@@ -27,7 +27,7 @@ mod tests;
 /// Build a tree-row checkbox in the tree's shared style.
 ///
 /// Bulk controls retain their green summary tone. Strategy rows override it with
-/// [`strategy_state_style`] so a staged wish cannot look confirmed by the core.
+/// [`strategy_checkbox_tone`] so a staged wish cannot look confirmed by the core.
 ///
 /// Args:
 ///     id: Element id, derived by the caller from the row's own stable node id.
@@ -43,30 +43,15 @@ pub(super) fn row_checkbox(id: SharedString, checked: bool) -> MoonCheckbox {
         .size(design::CONTROL_TIER)
 }
 
-/// Choose checkbox tone and whether the core-state dot is green, without changing staging.
-///
-/// Args:
-///     server_checked: Strategy flag acknowledged by the core.
-///     staged: Wanted checkbox state, which never changes the dot's confirmed state.
-///     engine_running: Whether the current connection confirmed a running engine.
-///
-/// Returns:
-///     Checkbox tone and dot activity. An unchecked box keeps its default appearance;
-///     a checked but inactive box uses Muted's solid neutral fill and contrasting mark.
-pub(super) fn strategy_state_style(
-    server_checked: bool,
-    staged: Option<bool>,
-    engine_running: bool,
-) -> (MoonTone, bool) {
-    let active = server_checked && engine_running;
-    let tone = if !staged.unwrap_or(server_checked) {
+/// Style the displayed checkbox; the separate dot always follows the core's runtime state.
+pub(super) fn strategy_checkbox_tone(checked: bool, active: bool) -> MoonTone {
+    if !checked {
         MoonTone::Default
     } else if active {
         MoonTone::Positive
     } else {
         MoonTone::Muted
-    };
-    (tone, active)
+    }
 }
 
 /// Decide what one checkbox click leaves in [`StrategiesView::staged`] for a single strategy.

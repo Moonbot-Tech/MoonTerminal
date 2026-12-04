@@ -40,6 +40,7 @@ pub(super) struct OverviewModel {
     pub(super) cores_stopped: usize,
     /// Strategies the cores hold ticked.
     pub(super) enabled: usize,
+    pub(super) activity_unknown: bool,
     /// Every strategy the cores hold.
     pub(super) total: usize,
     /// Open orders across the cores.
@@ -102,7 +103,12 @@ pub(super) fn overview_model<'a>(
             None => {}
         }
         model.total += cd.strategies.len();
-        model.enabled += cd.strategies.iter().filter(|row| row.checked).count();
+        model.enabled += cd
+            .strategies
+            .iter()
+            .filter(|row| row.active == Some(true))
+            .count();
+        model.activity_unknown |= cd.strategies.iter().any(|row| row.active.is_none());
         model.open_orders += cd.orders.iter().filter(|order| !order.job_is_done).count();
     }
     model
@@ -246,7 +252,11 @@ pub(super) fn overview_panel(
         .child(tile(
             2,
             t!("strat.overview_enabled_label").to_string(),
-            model.enabled.to_string(),
+            if model.activity_unknown {
+                "—".to_string()
+            } else {
+                model.enabled.to_string()
+            },
             t!("strat.overview_of", n = model.total).to_string(),
             false,
             cx,

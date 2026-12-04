@@ -20,6 +20,7 @@ fn bulk_cores() -> (Vec<(u64, String)>, HashMap<u64, CoreData>) {
         kind: "Test".into(),
         kind_ordinal: 0,
         folder_path: String::new(),
+        active: Some(checked),
         checked,
         is_short: false,
         fields: Vec::new(),
@@ -32,6 +33,42 @@ fn bulk_cores() -> (Vec<(u64, String)>, HashMap<u64, CoreData>) {
     core_b.strategies = vec![make_row(4, true)];
     data.insert(8, core_b);
     (vec![(7, "CORE_A".into()), (8, "CORE_B".into())], data)
+}
+
+#[test]
+fn running_unchecked_strategy_survives_catalog_refresh_and_can_be_stopped() {
+    let (cores, mut data) = bulk_cores();
+    let core = data.get_mut(&7).unwrap();
+    let mut rows = core.strategies.clone();
+    for row in &mut rows {
+        row.checked = false;
+    }
+    core.apply(FeedMsg::Status(moon_core::feed::ConnStatus::Ready));
+    core.apply(FeedMsg::StrategiesRunning(true, Some(vec![1, 2].into())));
+    core.apply(FeedMsg::Strategies(rows.clone()));
+    assert!(core.strategies[0].blocks_deletion());
+    let rev = core.strategies_running_rev;
+    core.apply(FeedMsg::StrategiesRunning(true, Some(vec![2].into())));
+    assert_ne!(core.strategies_running_rev, rev);
+    assert_eq!(core.strategies[0].active, Some(false));
+    assert_eq!(core.strategies[1].active, Some(true));
+    let filter = StrategyFilter {
+        active_only: true,
+        ..Default::default()
+    };
+    assert!(filter.matches(&core.strategies[1]));
+    assert!(!filter.matches(&core.strategies[0]));
+    let (targets, actions) =
+        start_stop_payload(&cores[..1], |id| data.get(&id), &HashMap::new(), None);
+    assert!(targets.is_empty());
+    assert_eq!(actions, [(7, vec![])]);
+    let core = data.get_mut(&7).unwrap();
+    core.apply(FeedMsg::Status(moon_core::feed::ConnStatus::Disconnected));
+    assert_eq!(core.strategies[1].active, None);
+    core.apply(FeedMsg::StrategiesRunning(true, None));
+    assert_eq!(core.strategies[1].active, None);
+    core.apply(FeedMsg::StrategiesRunning(false, None));
+    assert_eq!(core.strategies[1].active, Some(false));
 }
 
 /// Ignoring the visible core set would count and dispatch CORE_B under a filter showing CORE_A.
@@ -316,6 +353,7 @@ fn draft_row(id: u64, folder: &str) -> StrategyRow {
         kind: "Test".into(),
         kind_ordinal: 0,
         folder_path: folder.into(),
+        active: Some(false),
         checked: false,
         is_short: false,
         fields: Vec::new(),
@@ -484,6 +522,7 @@ fn start_stop_targets_count_ticked_rows_and_staged_changes_only() {
         kind: "Test".to_string(),
         kind_ordinal: 0,
         folder_path: String::new(),
+        active: Some(checked),
         checked,
         is_short: false,
         fields: Vec::new(),

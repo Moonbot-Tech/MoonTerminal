@@ -633,6 +633,7 @@ impl StrategiesView {
                             kind: h.kind,
                             kind_ordinal: h.kind_ordinal,
                             folder_path: h.folder_path,
+                            active: None,
                             checked: false,
                             is_short: h.is_short,
                             fields: Vec::new(),

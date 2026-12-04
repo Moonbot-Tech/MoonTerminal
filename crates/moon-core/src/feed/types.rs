@@ -310,7 +310,7 @@ pub enum FeedMsg {
     /// Deliberately NOT a field of [`RuntimeState`]: the core reports the two over different
     /// commands (`TRuntimeStateCommand` and `TStratRuntimeState`) and at different moments, so
     /// merging them would force one arrival to invent a value for the other half.
-    StrategiesRunning(bool),
+    StrategiesRunning(bool, Option<std::sync::Arc<[u64]>>),
     /// Core account hedge mode for dual-side positions, sent on `HedgeModeUpdated`.
     HedgeMode(bool),
     /// Exchange API-key expiration for this core, sent on a successful

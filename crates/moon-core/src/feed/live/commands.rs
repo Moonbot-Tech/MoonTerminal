@@ -479,8 +479,7 @@ pub(super) fn drain_commands(
             }
             Ok(CoreCmd::SetMarket { .. }) => {}
             Ok(CoreCmd::StrategiesAction { checks, start_stop }) => {
-                // 1. Synchronize checkboxes: update local `checked` on changed entries and send
-                //    the delta (CheckedSync) to the server.
+                // Start/Stop carries the pending checkbox edits in the same command.
                 for (id, checked) in &checks {
                     if let Err(error) = client.strategies().set_checked(*id, *checked) {
                         log::warn!(
@@ -489,7 +488,7 @@ pub(super) fn drain_commands(
                         );
                     }
                 }
-                if !checks.is_empty() {
+                if start_stop.is_none() && !checks.is_empty() {
                     if let Err(error) = client.strategies().send_checked_delta() {
                         log::warn!(
                             "core {} send checked delta failed: {error}",
@@ -497,7 +496,7 @@ pub(super) fn drain_commands(
                         );
                     }
                 }
-                // 2. Start or stop checked strategies (a separate engine command).
+                // With no engine action the checkbox sync above is sufficient.
                 match start_stop {
                     Some(true) => {
                         if let Err(error) = client.strategies().start() {

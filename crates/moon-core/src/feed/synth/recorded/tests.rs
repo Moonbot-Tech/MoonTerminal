@@ -9,6 +9,7 @@ fn row(kind_ordinal: u8, kind: &str, fields: &[(&str, &str)]) -> StrategyRow {
         kind: kind.to_string(),
         kind_ordinal,
         folder_path: String::new(),
+        active: Some(false),
         checked: false,
         is_short: false,
         fields: fields

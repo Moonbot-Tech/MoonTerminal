@@ -35,7 +35,7 @@ impl RowCounts {
     /// counts zero running, as Moonbot's own Strategies window does.
     ///
     /// Args:
-    ///     active: Checked strategies under this heading, after the kind and side filters.
+    ///     active: Confirmed running strategies under this heading after the kind and side filters, or unknown.
     ///     total: All strategies under it, after the same filters.
     ///     open_orders: Open orders of the whole core, or `None` for a folder, which carries no
     ///         order count of its own and leaves the orders slot blank rather than drawing a dash.
@@ -45,21 +45,17 @@ impl RowCounts {
     /// Returns:
     ///     The two slot strings plus the tooltip that names whichever of them is populated.
     pub(super) fn subtree(
-        active: usize,
+        active: Option<usize>,
         total: usize,
         open_orders: Option<usize>,
         engine: Option<bool>,
     ) -> Self {
-        let counts_tip = match engine {
-            Some(false) => rust_i18n::t!("strat.tree_counts_tip_stopped", n = active).to_string(),
-            Some(true) => rust_i18n::t!("strat.tree_counts_tip_running").to_string(),
-            None => rust_i18n::t!("strat.tree_counts_tip").to_string(),
+        let counts_tip = match (active, engine) {
+            (_, Some(false)) => rust_i18n::t!("strat.tree_counts_tip_stopped").to_string(),
+            (Some(_), _) => rust_i18n::t!("strat.tree_counts_tip_running").to_string(),
+            _ => rust_i18n::t!("strat.tree_counts_tip").to_string(),
         };
-        let on = if matches!(engine, Some(false)) {
-            0
-        } else {
-            active
-        };
+        let on = active.map_or_else(|| "—".to_string(), |count| count.to_string());
         let orders = open_orders.unwrap_or(0);
         Self {
             primary: rust_i18n::t!("strat.tree_counts_words", on = on, total = total).to_string(),
@@ -155,9 +151,7 @@ pub(super) fn counts_slot(
 
 /// The status pill a core row opens with, decided from the engine state the tree already reads.
 ///
-/// The same `Option<bool>` that [`super::super::checks::strategy_state_style`] is handed as
-/// `engine_running`, filtered to the CURRENT connection's confirmation by `build_core_root` — so the
-/// pill and the strategy checkboxes cannot disagree about whether a core runs.
+/// Row activity is reported separately and can change while this pill stays green.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EnginePill {
     /// The core confirmed its strategy engine runs: green "running".

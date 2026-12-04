@@ -60,6 +60,7 @@ fn row(id: u64, folder_path: &str, kind_ordinal: u8, is_short: bool, checked: bo
         kind: "Test".to_string(),
         kind_ordinal,
         folder_path: folder_path.to_string(),
+        active: Some(checked),
         checked,
         is_short,
         fields: Vec::new(),
@@ -808,6 +809,7 @@ fn named_row(id: u64, name: &str, folder_path: &str) -> StrategyRow {
         kind: "Test".to_string(),
         kind_ordinal: 0,
         folder_path: folder_path.to_string(),
+        active: Some(true),
         checked: true,
         is_short: false,
         fields: Vec::new(),
@@ -1027,6 +1029,7 @@ fn heavy_selection() -> (CoreStore, Vec<(CoreId, u64)>) {
                 kind: "MoonShot".into(),
                 kind_ordinal: (id % 3) as u8,
                 folder_path: format!("Folder{id}"),
+                active: None,
                 checked: id % 2 == 0,
                 is_short: false,
                 fields: (0..16)

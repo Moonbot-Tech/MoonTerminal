@@ -202,14 +202,14 @@ strat.version_added: "trường mới"
 strat.versions_live: "Tham số hiện hành"
 strat.version_view_nodiff: "Phiên bản %{date}: không đổi so với bản trước (mốc) — hiện mọi trường, chỉ đọc. Có thể khôi phục phiên bản vào bản hiện tại."
 strat.deleted_folder: "Đã xóa"
-strat.tree_counts_tip: "Chiến lược đã tick trên tổng của nhánh này (đã áp bộ lọc loại và chiều)"
+strat.tree_counts_tip: "Lõi chưa báo chiến lược nào đang chạy."
 # Shown when the core has CONFIRMED its global strategy engine is running, so everything ticked
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
-strat.tree_counts_tip_running: "Chiến lược đã tick trên tổng của nhánh này (đã áp bộ lọc loại và chiều). Máy chiến lược của core đang chạy, nên những cái đã tick đang hoạt động."
+strat.tree_counts_tip_running: "Các chiến lược đang chạy trên lõi theo bộ lọc loại và hướng."
 # Shown instead of the tooltip above while the core reported its global strategy engine
 # STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
-strat.tree_counts_tip_stopped: "Máy chiến lược của core đang DỪNG — không gì chạy. Đã tick và đang chờ: %{n}. Chạy bằng nút trên dòng core."
+strat.tree_counts_tip_stopped: "Tất cả chiến lược trên lõi này đã dừng."
 strat.tree_engine_stopped_tag: "đã dừng"
 strat.tree_open_orders_tip: "Lệnh đang mở của lõi"
 strat.tree_deleted_count_tip: "Thư mục này đang hiện bao nhiêu chiến lược đã xóa trên máy chủ nhưng còn giữ ở máy"
@@ -954,8 +954,8 @@ strat.tree_section_stopped_tip: "Các lõi báo bộ máy chiến lược đã d
 strat.tree_core_empty_tip: "Lõi này không có chiến lược nào"
 strat.start_checked_n: "Chạy (%{n})"
 strat.stop_checked_n: "Dừng (%{n})"
-strat.start_checked_tip_n: "Chạy %{n} chiến lược trên %{k} lõi (bao gồm các chiến lược bị bộ lọc ẩn trên các lõi này)"
-strat.stop_checked_tip_n: "Dừng %{n} chiến lược trên %{k} lõi (bao gồm các chiến lược bị bộ lọc ẩn trên các lõi này)"
+strat.start_checked_tip_n: "Áp dụng lựa chọn cho %{n} chiến lược, bao gồm các thay đổi đang chờ."
+strat.stop_checked_tip_n: "Dừng tất cả chiến lược trên %{k} lõi đã chọn."
 strat.start_stop_none_tip: "Đánh dấu chiến lược trong cây"
 strat.overview_title: "Tổng quan nhóm"
 strat.overview_cores_label: "Lõi"

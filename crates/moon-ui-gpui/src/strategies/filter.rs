@@ -76,7 +76,7 @@ pub struct StrategyFilter {
     /// live venue map, so a selection that outlives one core's connection must borrow nothing.
     /// Evaluated by `tree::moon::build`, never by [`PreparedFilter`].
     pub exchange: Option<ExchangeSection>,
-    /// Whether unchecked live strategies are hidden from the tree.
+    /// Show only strategies confirmed running on the core.
     pub active_only: bool,
     /// Quick filter picked from the overview, or `None`.
     pub quick: Option<QuickFilter>,
@@ -163,7 +163,7 @@ impl StrategyFilter {
 pub struct PreparedFilter {
     kind: Option<u8>,
     dir: Option<bool>,
-    /// Whether unchecked live strategies are excluded from row visibility.
+    /// Require confirmed execution when matching a row.
     active_only: bool,
     /// Parsed search query, or `None` when it selects everything.
     query: Option<StrategyQuery>,
@@ -314,7 +314,7 @@ impl PreparedFilter {
     pub fn matches(&self, row: &StrategyRow) -> bool {
         self.counts(row)
             && (self.name_matches(&row.name) || self.folder_path_matches(&row.folder_path))
-            && (!self.active_only || row.checked)
+            && (!self.active_only || row.active == Some(true))
             && self.quick_matches(row)
     }
 }

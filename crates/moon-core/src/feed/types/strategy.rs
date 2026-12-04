@@ -114,9 +114,18 @@ pub struct StrategyRow {
     pub folder_path: String,
     /// Whether the strategy checkbox is checked; this selection does not prove it is running.
     pub checked: bool,
+    /// Last execution state confirmed by this connection, independent of the checkbox.
+    pub active: Option<bool>,
     pub is_short: bool,
     /// Strategy field values as name-to-formatted-string pairs that populate editable controls.
     pub fields: Vec<(String, String)>,
+}
+
+impl StrategyRow {
+    /// A selected or still-running strategy cannot be removed from the tree.
+    pub fn blocks_deletion(&self) -> bool {
+        self.checked || self.active == Some(true)
+    }
 }
 
 /// Phase of a strategy edit that has not yet reached a terminal outcome.

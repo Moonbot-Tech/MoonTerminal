@@ -202,14 +202,14 @@ strat.version_added: "新字段"
 strat.versions_live: "实时参数"
 strat.version_view_nodiff: "%{date} 的版本：与上一版本相比没有变化（基准）——显示全部字段，只读。可将该版本恢复到当前版本。"
 strat.deleted_folder: "已删除"
-strat.tree_counts_tip: "此分支中已勾选的策略数 / 总数（已应用类型和方向过滤器）"
+strat.tree_counts_tip: "核心尚未报告正在运行的策略。"
 # Shown when the core has CONFIRMED its global strategy engine is running, so everything ticked
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
-strat.tree_counts_tip_running: "此分支中已勾选的策略数 / 总数（已应用类型和方向过滤器）。内核的策略引擎正在运行，因此已勾选的策略在工作。"
+strat.tree_counts_tip_running: "按类型和方向筛选后，此核心上正在运行的策略。"
 # Shown instead of the tooltip above while the core reported its global strategy engine
 # STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
-strat.tree_counts_tip_stopped: "内核的策略引擎已停止——没有任何策略在运行。已勾选并等待启动：%{n}。可用内核行上的按钮启动。"
+strat.tree_counts_tip_stopped: "此核心的所有策略均已停止。"
 strat.tree_engine_stopped_tag: "已停止"
 strat.tree_open_orders_tip: "内核的挂单"
 strat.tree_deleted_count_tip: "此文件夹中显示的、已在服务器上删除但本地保留的策略数量"
@@ -954,8 +954,8 @@ strat.tree_section_stopped_tip: "已报告其策略引擎停止的内核"
 strat.tree_core_empty_tip: "此内核上没有策略"
 strat.start_checked_n: "启动（%{n}）"
 strat.stop_checked_n: "停止（%{n}）"
-strat.start_checked_tip_n: "在 %{k} 个内核上启动 %{n} 个策略（包括这些内核上被过滤器隐藏的策略）"
-strat.stop_checked_tip_n: "在 %{k} 个内核上停止 %{n} 个策略（包括这些内核上被过滤器隐藏的策略）"
+strat.start_checked_tip_n: "应用 %{n} 个策略的选择，包括待应用的勾选更改。"
+strat.stop_checked_tip_n: "停止选定的 %{k} 个核心上的所有策略。"
 strat.start_stop_none_tip: "请在树中勾选策略"
 strat.overview_title: "分组概览"
 strat.overview_cores_label: "内核"

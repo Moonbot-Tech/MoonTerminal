@@ -646,6 +646,7 @@ fn strategies_folder_map_matches_frozen_linear_grouping() {
             kind: String::new(),
             kind_ordinal: 0,
             folder_path: folder_path.into(),
+            active: Some(true),
             checked: true,
             is_short: false,
             fields: Vec::new(),
