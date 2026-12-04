@@ -322,6 +322,42 @@ pub(super) fn held_tape_stage(
     }
 }
 
+/// Answer a window the venue gave no bars for — an empty reply, or a range past its kline
+/// retention — with the bars the kline cache still holds short of the window.
+///
+/// Those bars are the only ones left: Hyperliquid serves only its last 5 000 one-minute bars
+/// (about three and a half days) while the kline cache keeps one-minute bars for 30 days, so a
+/// window the live recorder saw only in part has its part on disk and nowhere else. Dropped, the
+/// window drew the held tape alone, or "no data" with none.
+///
+/// Args:
+///     request: The request being served.
+///     venue: Venue the bars were asked of.
+///     key: The ring key of this window.
+///     cached: The bars the kline cache held short of the window.
+///     outcome: The venue's own bar-less answer.
+///
+/// Returns:
+///     The cached bars with the window's usual tick stage when there are any; otherwise
+///     `outcome` with the held-tape stage ([`held_tape_stage`]).
+pub(super) fn answer_without_bars(
+    request: &TradeReplayRequest,
+    venue: Option<crate::venue::Venue>,
+    key: &OutcomeKey,
+    cached: Vec<ChartCandle>,
+    outcome: TradeReplayOutcome,
+) -> Served {
+    if cached.is_empty() {
+        return held_tape_stage(request.intent, key, outcome);
+    }
+    let mut series = compose(request, venue, cached);
+    let tick_stage = stage_and_stamp(venue, key, &mut series);
+    Served {
+        outcome: TradeReplayOutcome::Ready(series),
+        tick_stage: Some(tick_stage),
+    }
+}
+
 /// Answer one request: memory cache, then SQLite cache, then the network.
 ///
 /// The order is fixed and each step earns its place. The memory cache answers a reopen with no
@@ -405,8 +441,10 @@ pub(super) fn serve(
     }
 
     // The SQLite cache is read first and unconditionally: it costs no request and is not gated.
-    if let Some(rows) = read_cached_bars(request.address.cache.as_ref(), request) {
-        let mut series = compose(request, Some(venue), rows);
+    // What it holds short of the window is kept for a venue that no longer serves the window.
+    let cached = read_cached_rows(request.address.cache.as_ref(), request).unwrap_or_default();
+    if cached_rows_cover(&cached, request) {
+        let mut series = compose(request, Some(venue), cached);
         let tick_stage = stage_and_stamp(Some(venue), &key, &mut series);
         // Never settled here: a stage is always queued (`tick_stage_for`), its `Pending` must be
         // re-decided — or answered — on the next open, and the stage's own answer is what is
@@ -456,7 +494,8 @@ pub(super) fn serve(
         &request.cancel,
     );
     // Only a finished or cancelled walk's rows are served; every other ending answers as a
-    // failure and the trade window discards what it fetched, as it always has.
+    // failure and the trade window discards what it fetched, as it always has — save a range past
+    // the venue's retention, answered from what the terminal holds (`answer_without_bars`).
     let (mut rows, mut complete, cancelled) = match walk.end {
         WalkEnd::Done => (walk.rows, true, false),
         WalkEnd::Cancelled => (walk.rows, false, true),
@@ -470,13 +509,10 @@ pub(super) fn serve(
         }
         WalkEnd::RateLimited => return rate_limited(gate, route.host()),
         WalkEnd::OutOfRetention => {
-            return held_tape_stage(
-                request.intent,
-                &key,
-                TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
-                    diagnostic: "candle range out of retention".into(),
-                }),
-            );
+            let outcome = TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
+                diagnostic: "candle range out of retention".into(),
+            });
+            return answer_without_bars(request, Some(venue), &key, cached, outcome);
         }
         WalkEnd::UnknownSymbol => {
             return Served {
@@ -525,8 +561,9 @@ pub(super) fn serve(
     );
     if rows.is_empty() {
         // Only a COMPLETE run may be remembered, empty or not: a cancelled one proves nothing
-        // about the window it never finished reading.
-        if complete {
+        // about the window it never finished reading. Nor one the cache answers in part: the
+        // remembered empty would hide those bars on every reopen.
+        if complete && cached.is_empty() {
             remember_store(cache, request.intent, key.clone(), Remembered::Empty);
         }
         let outcome = TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow);
@@ -536,7 +573,7 @@ pub(super) fn serve(
                 outcome,
                 tick_stage: None,
             },
-            false => held_tape_stage(request.intent, &key, outcome),
+            false => answer_without_bars(request, Some(venue), &key, cached, outcome),
         };
     }
     let mut series = compose(request, Some(venue), rows);
@@ -583,11 +620,12 @@ pub(super) fn serve(
 /// to match: a tick series already in hand becomes the stage's baseline and reads `Streaming`;
 /// a candle series keeps the `Pending` [`compose`] gave it.
 ///
-/// One helper for the three sites in [`serve`] that each produce a fresh candle answer: the
-/// ring-hit-but-not-settled branch, the SQLite-cache-hit branch, and the completed-network-fetch
-/// branch — the last of these calls it only on its NON-CANCELLED path; the cancelled sub-branch
-/// skips it entirely and stamps [`TickStatus::Failed`] directly, since a window that is already
-/// gone has no stage to queue.
+/// One helper for every site in [`serve`] that produces a fresh candle answer: the
+/// ring-hit-but-not-settled branch, the unlisted-venue branch, the SQLite-cache-hit branch, the
+/// cached bars short of a window the venue gave none for ([`answer_without_bars`]), and the
+/// completed-network-fetch branch — the last of these calls it only on its NON-CANCELLED path;
+/// the cancelled sub-branch skips it entirely and stamps [`TickStatus::Failed`] directly, since a
+/// window that is already gone has no stage to queue.
 ///
 /// Args:
 ///     venue: Venue the candles came from.

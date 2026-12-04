@@ -1707,3 +1707,91 @@ fn unlisted_close_submits_capture() {
         crate::fixture::unlisted::EXCHANGE_KEY
     );
 }
+
+/// A Hyperliquid perpetual trade request over [`tile_request`]'s window, and the ring key `serve`
+/// files its answers under.
+fn hyperliquid_request(reply: Sender<TradeReplayOutcome>) -> (TradeReplayRequest, OutcomeKey) {
+    let mut request = tile_request(reply);
+    let venue = crate::venue::Venue {
+        brand: crate::venue::Brand::Hyperliquid,
+        kind: crate::venue::MarketKind::Futures,
+    };
+    request.address.venue = Some(venue);
+    request.market = "SYN".into();
+    let key = OutcomeKey {
+        venue: Some(venue),
+        exchange: request.address.exchange_key.clone(),
+        host: kline_route(venue).expect("Hyperliquid klines").host(),
+        market: request.market.clone(),
+        from_ms: request.window.from_ms,
+        to_ms: request.window.to_ms,
+        margin_ms: request.window.margin_ms,
+        long_position_ms: request.window.long_position_ms,
+    };
+    (request, key)
+}
+
+/// Bars the kline cache holds short of the window are the only bars left once the venue stops
+/// serving it: they are drawn, with the window's usual tick stage, instead of the bar-less
+/// answer — and with none cached the held-tape stage of #1565 still follows that answer.
+#[test]
+fn bars_cached_short_of_the_window_outlive_the_venue() {
+    let (reply, _rx) = mpsc::channel();
+    let (request, key) = hyperliquid_request(reply);
+    let bar = ChartCandle {
+        t_open_ms: 1_800_000.0,
+        open: 10.0,
+        high: 11.0,
+        low: 9.0,
+        close: 10.5,
+        volume: 1.0,
+        quote_volume: 10.0,
+    };
+    assert!(
+        !cached_rows_cover(&[bar], &request),
+        "one bar is short of the window"
+    );
+    let served = answer_without_bars(
+        &request,
+        request.address.venue,
+        &key,
+        vec![bar],
+        TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow),
+    );
+    let TradeReplayOutcome::Ready(series) = served.outcome else {
+        panic!("cached bars dropped for an empty venue answer")
+    };
+    assert_eq!(series.candles.len(), 1);
+    let stage = served.tick_stage.expect("usual tick stage");
+    assert!(
+        stage.fallback.is_none(),
+        "a stage with bars is not a held-tape stage"
+    );
+    assert_eq!(
+        stage.candles.len(),
+        1,
+        "the bars ride the stage as its bar layer"
+    );
+
+    let served = answer_without_bars(
+        &request,
+        request.address.venue,
+        &key,
+        Vec::new(),
+        TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
+            diagnostic: "candle range out of retention".into(),
+        }),
+    );
+    assert!(matches!(
+        served.outcome,
+        TradeReplayOutcome::Failed(TradeReplayFailure::Transient { .. })
+    ));
+    let stage = served.tick_stage.expect("held-tape stage");
+    assert!(stage.route.is_none() && stage.archive.is_none());
+    assert!(matches!(
+        stage.fallback,
+        Some(TradeReplayOutcome::Failed(
+            TradeReplayFailure::Transient { .. }
+        ))
+    ));
+}
