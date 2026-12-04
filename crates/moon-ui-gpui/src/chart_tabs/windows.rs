@@ -38,25 +38,14 @@ const FIRST_DETACH_GEOM: chart_persist::WinGeom = chart_persist::WinGeom {
     display_uuid: None,
 };
 
-/// Return the first-render DPI correction only for restored, normally sized chart windows.
+/// Where one detached chart window should be created.
 ///
-/// Resizing a maximized or fullscreen window to its restore rectangle would undo native placement.
-fn restored_chart_size(restored: bool, geom: chart_persist::WinGeom) -> Option<Size<Pixels>> {
-    (restored && !geom.maximized && !geom.fullscreen)
-        .then(|| size(px(geom.w as f32), px(geom.h as f32)))
-}
-
-/// Where and how one detached chart window should be created.
-///
-/// Grouped rather than passed as loose arguments because two of the three answer one question
-/// between them — which monitor this window belongs on — and each is a different partial answer.
+/// Grouped rather than passed as loose arguments because both answer one question between them —
+/// which monitor this window belongs on — and each is a different partial answer.
 pub(super) struct ChartWindowPlacement {
     /// Remembered position and size from `charts.json`, or `None` for a tab detached for the first
-    /// time. Only a remembered origin may pick a display; see [`FIRST_DETACH_GEOM`].
+    /// time. Only a remembered rectangle may pick a display; see [`FIRST_DETACH_GEOM`].
     pub geom: Option<chart_persist::WinGeom>,
-    /// Whether this window is being restored at startup rather than detached by a gesture.
-    /// Restoration must not raise its windows: it opens all of them and would steal focus per window.
-    pub restored: bool,
     /// Display of the group window, captured by the caller. Inside that window's own update it is
     /// the ONLY resolvable answer, because its slot in `cx.windows` is taken.
     pub owner_display: Option<DisplayId>,
@@ -128,7 +117,6 @@ impl ChartTabs {
             bucket.clone(),
             ChartWindowPlacement {
                 geom,
-                restored: false,
                 owner_display,
             },
             cx,
@@ -192,7 +180,6 @@ impl ChartTabs {
     ) -> Option<(chart_persist::WinGeom, WindowHandle<Root>)> {
         let ChartWindowPlacement {
             geom,
-            restored,
             owner_display,
         } = placement;
         let remembered = geom.is_some();
@@ -214,7 +201,10 @@ impl ChartTabs {
             .map(Into::into);
         let display_id = crate::window::windowing::saved_or_owner_display_id(
             geom.display_uuid,
-            remembered.then_some(origin),
+            remembered.then_some(Bounds {
+                origin,
+                size: size(px(geom.w as f32), px(geom.h as f32)),
+            }),
             owner,
             owner_display,
             cx,
@@ -287,26 +277,13 @@ impl ChartTabs {
         ));
         let backend = self.backend.clone();
         let group = self.group.clone();
-        // Correct DPI shrinkage only for a normal window; resizing a maximized/fullscreen window
-        // would overwrite its native placement with the smaller restore rectangle.
-        let restore_size = restored_chart_size(restored, geom);
         let host_bucket = bucket.clone();
         let open_span =
             crate::diag::stall::span(crate::diag::stall::StallKind::Open, "chart:detach");
         let opened = cx.open_window(opts, move |window, cx| {
             crate::window::windowing::configure_chart_clear_color(window, cx);
             let host = cx.new(|cx| {
-                DetachedChartHost::new(
-                    panel,
-                    backend,
-                    group,
-                    n,
-                    host_bucket,
-                    restored,
-                    restore_size,
-                    window,
-                    cx,
-                )
+                DetachedChartHost::new(panel, backend, group, n, host_bucket, window, cx)
             });
             cx.new(|cx| {
                 crate::window::windowing::frame(
@@ -632,7 +609,6 @@ impl ChartTabs {
                             ChartWindowPlacement {
                                 // Restored geometry is remembered by definition: it came from `charts.json`.
                                 geom: Some(geom),
-                                restored: true,
                                 owner_display,
                             },
                             cx,
@@ -649,6 +625,3 @@ impl ChartTabs {
         });
     }
 }
-
-#[cfg(test)]
-mod tests;

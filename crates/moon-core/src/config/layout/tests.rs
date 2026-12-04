@@ -183,6 +183,41 @@ fn restored_window_overlap_threshold_and_chosen_monitor_are_respected() {
     assert_eq!((actual.x, actual.y, actual.w, actual.h), (0, 100, 600, 400));
 }
 
+/// A saved window belongs to the monitor it covers most, not to the one holding its top-left corner.
+///
+/// The layout is a real one: a 125% primary (logical 2752x1152) under three 100% monitors. A chart
+/// window saved four pixels above the top of the middle-right monitor has its corner on no display
+/// at all; choosing by that corner reopened it on the primary. Reverting to a corner test, or
+/// picking the first display touched rather than the most covered, fails here.
+#[test]
+fn saved_window_is_assigned_to_the_display_it_covers_most() {
+    let displays = [
+        (0, 0, 2752, 1152),
+        (2410, -806, 1280, 800),
+        (1130, -800, 1280, 800),
+        (-150, -811, 1280, 800),
+    ];
+    // Corner above every display, body on the second.
+    assert_eq!(
+        most_covered_display((2835, -810, 429, 801), &displays),
+        Some(1)
+    );
+    // Straddling the primary and the third monitor: the larger share wins, whichever comes first.
+    assert_eq!(
+        most_covered_display((1500, -700, 400, 800), &displays),
+        Some(2)
+    );
+    assert_eq!(
+        most_covered_display((1500, -100, 400, 800), &displays),
+        Some(0)
+    );
+    // Off every display: no answer, so the caller falls back to the owner window.
+    assert_eq!(
+        most_covered_display((9000, 9000, 400, 300), &displays),
+        None
+    );
+}
+
 /// `config/layout/first_run.rs:first_run_workspace_mode` must not collapse to
 /// `stored.or(Some(WorkspaceMode::AutoTrading))`; otherwise an established profile with no
 /// workspace entry is silently moved from Classic to Auto on its next launch.

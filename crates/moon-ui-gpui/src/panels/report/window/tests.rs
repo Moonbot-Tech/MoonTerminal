@@ -137,7 +137,7 @@ fn report_clamps_saved_geometry_after_display_changes() {
 }
 
 /// Accepting a hand-edited 1x1 saved rectangle must fail this assertion and would make the Report
-/// unusable even though its origin still belongs to an attached display.
+/// unusable even though the rectangle still lies on an attached display.
 ///
 /// Returns:
 ///     Nothing; unusable persisted dimensions restore the safe initial geometry.
