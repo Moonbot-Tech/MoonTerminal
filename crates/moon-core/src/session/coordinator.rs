@@ -267,10 +267,26 @@ impl SessionManager {
     /// its first available core when none are Ready (`election::elect`). A group whose elected
     /// provider is a Ready Compact core and that has two or more of them is split between them
     /// instead (`compact_split`): each becomes its own catalog provider and every market goes to
-    /// one owner, re-assigned on every pass — a core that stops being Ready hands its markets over
-    /// at once. In `PerCore`, every core is its own provider.
+    /// one owner, re-assigned on every pass. A provider — elected or split owner — that stops
+    /// being Ready keeps its role for `election::FAILOVER_GRACE` before failover or hand-over
+    /// runs; the pass after the grace, at most a fallback tick later, moves it. In `PerCore`, every
+    /// core is its own provider.
     /// Returns whether effective catalog or quote-group routing changed.
     fn reconcile_providers(&mut self) -> bool {
+        let now = Instant::now();
+        let serving: HashSet<CoreId> = self
+            .providers
+            .values()
+            .copied()
+            .chain(
+                self.sessions
+                    .iter()
+                    .map(|s| s.id)
+                    .filter(|core| self.compact_split.is_provider(*core)),
+            )
+            .collect();
+        let sessions: HashSet<CoreId> = self.sessions.iter().map(|s| s.id).collect();
+        self.ready_lapses.retain(|core| sessions.contains(&core));
         // Preserve session order so readiness ties never depend on HashMap iteration.
         let infos: Vec<election::ElectionCore<'_>> = self
             .sessions
@@ -280,7 +296,12 @@ impl SessionManager {
                     election::provider_identity(venue.id, self.core_market.get(&s.id))
                 });
                 let data = self.store.core(s.id);
-                let ready = data.is_some_and(|d| matches!(d.status, ConnStatus::Ready));
+                let ready = self.ready_lapses.election_ready(
+                    s.id,
+                    data.is_some_and(|d| matches!(d.status, ConnStatus::Ready)),
+                    serving.contains(&s.id),
+                    now,
+                );
                 election::ElectionCore {
                     id: s.id,
                     exchange: key,
@@ -306,6 +327,16 @@ impl SessionManager {
             }
             MarketDataMode::Dedup => {
                 let (elected, mut mapping) = election::elect(&infos, &self.providers);
+                // A switch costs the group's tape, so it is worth one line in the app log.
+                for (key, new) in &elected {
+                    if let Some(old) = self.providers.get(key).filter(|old| *old != new) {
+                        log::info!(
+                            "market provider of {:?}/{} moved: core {old} -> core {new}",
+                            key.exchange,
+                            key.currency.as_deref().unwrap_or("?"),
+                        );
+                    }
+                }
                 // A group served only by Compact cores is split between them (`compact_split`).
                 let split =
                     self.compact_split

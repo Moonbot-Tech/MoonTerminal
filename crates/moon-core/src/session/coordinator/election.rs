@@ -1,6 +1,7 @@
 //! Pure provider election by exchange identity and normalized account currency.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use crate::feed::ExchangeId;
 use crate::session::CoreId;
@@ -78,11 +79,91 @@ fn rank(core: &ElectionCore<'_>) -> u8 {
 /// [`rank`] of a core that is not Ready, whatever its mode.
 const NOT_READY: u8 = 2;
 
+/// How long a provider that stopped being Ready keeps its role before its group fails over.
+///
+/// A provider switch costs the outgoing tape: only the provider subscribes to its group's trades,
+/// so the core that takes over starts with empty rings, and every open chart of the group re-reads
+/// from them — a link blip of a second or two wiped the history off every chart. Inside this
+/// window the group waits for its provider to come back; past it, failover runs as before.
+/// Three seconds is the developer's choice (2026-12-04).
+pub(crate) const FAILOVER_GRACE: Duration = Duration::from_secs(3);
+
+/// Each core's readiness as the election sees it: [`FAILOVER_GRACE`] applied to the store's status.
+///
+/// Kept between passes, because the grace runs from the first pass that saw a Ready core lapse.
+#[derive(Debug, Default)]
+pub(crate) struct ReadyLapses {
+    /// Every core seen Ready at least once, with the pass that first saw it lapse since, if any.
+    /// A core never seen Ready is absent: it has no tape to protect, and a starting core must not
+    /// hold a group it never served.
+    lapsed: HashMap<CoreId, Option<Instant>>,
+}
+
+impl ReadyLapses {
+    /// Whether the election treats `core` as Ready on this pass.
+    ///
+    /// Only a lapse inside one connection reaches the grace: a feed respawn clears the core's
+    /// venue and provider seat (`SessionManager::clear_core_coordination`), so the core leaves
+    /// every group at once — its new client's rings are empty, there is no tape left to keep.
+    ///
+    /// Args:
+    ///     core: The core being classified.
+    ///     ready: Whether its status is Ready now.
+    ///     serving: Whether it currently provides for a group — elected, or a split Compact owner.
+    ///         Only a serving core is held: a lapsed core that serves nothing must never win an
+    ///         election it would then fail to serve.
+    ///     now: This pass's time.
+    ///
+    /// Returns:
+    ///     `ready`, or `true` for a serving core whose Ready lapsed less than
+    ///     [`FAILOVER_GRACE`] ago.
+    pub(crate) fn election_ready(
+        &mut self,
+        core: CoreId,
+        ready: bool,
+        serving: bool,
+        now: Instant,
+    ) -> bool {
+        if ready {
+            self.lapsed.insert(core, None);
+            return true;
+        }
+        let Some(since) = self.lapsed.get_mut(&core) else {
+            return false;
+        };
+        let first_lapse = since.is_none();
+        let since = *since.get_or_insert(now);
+        let held = serving && now.saturating_duration_since(since) < FAILOVER_GRACE;
+        if held && first_lapse {
+            log::info!(
+                "market provider core {core} is not Ready; holding its role for {} s",
+                FAILOVER_GRACE.as_secs()
+            );
+        }
+        held
+    }
+
+    /// Forget cores that left the session, so a re-added id starts as never Ready.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(CoreId) -> bool) {
+        self.lapsed.retain(|core, _| keep(*core));
+    }
+
+    /// Move every lapse back by `by`, as if that much time had passed — tests only, so a test of
+    /// the whole session can step past [`FAILOVER_GRACE`] without sleeping.
+    #[cfg(test)]
+    pub(crate) fn backdate(&mut self, by: Duration) {
+        for since in self.lapsed.values_mut().flatten() {
+            *since = since.checked_sub(by).unwrap_or(*since);
+        }
+    }
+}
+
 /// Elect one provider per currency group and map each identified core to its provider.
 /// Unknown currencies join USDT when present, otherwise the first known currency alphabetically.
 /// The best [`rank`] wins first, so a Ready non-Compact core takes the group from a Compact provider
 /// as soon as it is Ready, and gives it back when it leaves — the price of that rule is two
-/// provider switches per outage of the full core. Within that rank the exact key's provider wins
+/// provider switches per outage of the full core longer than [`FAILOVER_GRACE`]; readiness comes
+/// through [`ReadyLapses`], so a shorter one moves nothing. Within that rank the exact key's provider wins
 /// before providers moving from another key; remaining ties follow the supplied core order,
 /// preserving a healthy tape when a currency first arrives. A group without a Compact core elects
 /// exactly as before ranks existed.
