@@ -639,6 +639,24 @@ fn bybit_category_splits_usdt_from_bare_usd() {
     );
 }
 
+/// Bybit's USDC-settled dated futures are `linear`, though their name carries no quote.
+///
+/// Bybit spells them `<BASE>-<DDMONYY>` (`ETH-27DEC24`, which ccxt maps to
+/// `ETH/USDC:USDC-241227`), and its V5 `category` puts USDC perpetuals and USDC futures alike on
+/// `linear`. Its coin-margined dated futures are spelled without a dash (`BTCUSDH26`) and stay
+/// `inverse`, as does the coin-margined perpetual `BTCUSD`.
+#[test]
+fn bybit_category_puts_usdc_dated_futures_on_linear() {
+    let futures = Venue {
+        brand: Brand::Bybit,
+        kind: MarketKind::Futures,
+    };
+    assert_eq!(bybit_category(futures, "BTC-26DEC25"), Some("linear"));
+    assert_eq!(bybit_category(futures, "eth-27dec24"), Some("linear"));
+    assert_eq!(bybit_category(futures, "BTCUSDH26"), Some("inverse"));
+    assert_eq!(bybit_category(futures, "BTCUSD"), Some("inverse"));
+}
+
 /// The kline cap and the trade cap on one venue are not the same number.
 ///
 /// BitGet history-candles refuses 201 and the retired docs quoted 1000 for a different
