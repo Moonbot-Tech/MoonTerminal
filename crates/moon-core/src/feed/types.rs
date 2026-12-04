@@ -156,6 +156,13 @@ pub enum FeedMsg {
     /// the same client reads differently; only for a core that has one: silence means a venue
     /// with no book of its own, exactly like an absent `CoreBase`.
     CoreMarket(crate::venue::market::CoreMarket),
+    /// The spot quote currencies the core offers to switch to (MoonBot 7.73 N11 BaseCheck,
+    /// `ServerInfo::spot_currencies`), the current one included, as their wire names.
+    ///
+    /// Sent from the same handshake as `CoreBase` when the list differs from the one this client
+    /// last published; never sent by an older core, whose BaseCheck carries no list. An empty list
+    /// means a core that offers no switch, a futures core for one.
+    SpotCurrencies(Vec<String>),
     /// MoonBot build number the core reported in its `BaseCheck` payload, sent at most once per
     /// connection independently of `Identity` and `CoreBase`.
     ///

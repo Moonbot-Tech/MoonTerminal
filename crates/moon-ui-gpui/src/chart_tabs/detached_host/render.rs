@@ -37,11 +37,6 @@ impl Render for DetachedChartHost {
         crate::diag::bump(&crate::diag::CHART_HOST_RENDER);
         let _render_us = crate::diag::scope(&crate::diag::CHART_HOST_RENDER_US);
         crate::hotkeys::restore_root_focus(&self.focus, window, cx);
-        // Correct a restored window's size once it is on the target display with the correct scale:
-        // force the saved logical size to override `WM_DPICHANGED` shrinkage.
-        if let Some(sz) = self.restore_size.take() {
-            window.resize(sz);
-        }
         // Shift+middle-click on THIS window's chart applies X scale to its panel and persists the spec.
         {
             let (rev, req) = {

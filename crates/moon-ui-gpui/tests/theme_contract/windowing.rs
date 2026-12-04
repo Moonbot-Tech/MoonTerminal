@@ -715,8 +715,8 @@ fn detach_routes_capture_the_owner_display_and_raise_what_they_open() {
     );
     let open_chart = braced_body(&chart_windows, "fn open_chart_window(");
     assert!(
-        open_chart.contains("remembered.then_some(origin)"),
-        "only a remembered origin may pick a display: the first-detach cascade point lies inside          the primary display and would answer for every monitor"
+        open_chart.contains("remembered.then_some(Bounds {"),
+        "only a remembered rectangle may pick a display: the first-detach cascade point lies inside          the primary display and would answer for every monitor"
     );
     let chart_detach = braced_body(&chart_windows, "pub(super) fn detach(");
     assert!(
@@ -1401,7 +1401,6 @@ fn detached_chart_state_uses_the_existing_geometry_and_flush_paths() {
 
     let windows = code_only(&fs::read_to_string(root.join("chart_tabs/windows.rs")).unwrap());
     assert!(windows.contains("window_bounds_for(geom.maximized, geom.fullscreen, bounds)"));
-    assert!(windows.contains("restored && !geom.maximized && !geom.fullscreen"));
 
     let startup = fs::read_to_string(root.join("startup/boot.rs")).unwrap();
     let quit = code_only(braced_body(&startup, "cx.on_app_quit(move |cx|"));

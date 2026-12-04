@@ -88,6 +88,8 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::RestartProcess
         // Restarts the core into another mode: as late and unseen as a restart.
         | CoreCmd::SetExtremeMemoryMode(_)
+        // Reloads the core's whole market list: as late and unseen as a mode switch.
+        | CoreCmd::SetSpotCurrency(_)
         | CoreCmd::UpdateVersion { .. }
         | CoreCmd::SetAutoDetect(_)
         | CoreCmd::CancelAllOrders

@@ -674,6 +674,14 @@ fn provider_catalog_wake_covers_initial_mapping_failover_and_removal() {
     tx.send(FeedMsg::Status(ConnStatus::Disconnected)).unwrap();
     session.drain();
     assert!(
+        !session.set_open(&[], &[]),
+        "a provider that just lapsed keeps its group through the failover grace"
+    );
+    assert_eq!(session.core_provider.get(&2), Some(&1));
+    session
+        .ready_lapses
+        .backdate(crate::session::coordinator::election::FAILOVER_GRACE);
+    assert!(
         session.set_open(&[], &[]),
         "failover must invalidate the old provider's catalog"
     );

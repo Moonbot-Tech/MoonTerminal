@@ -88,7 +88,10 @@ pub(crate) fn open_trade_window(backend: &Entity<Backend>, seed: TradeSeed, cx: 
     // which is what makes a restore survive the monitors being rearranged.
     let display_id = crate::window::windowing::saved_or_owner_display_id(
         saved.and_then(|geom| geom.display_uuid),
-        saved.map(|geom| point(px(geom.x as f32), px(geom.y as f32))),
+        saved.map(|geom| Bounds {
+            origin: point(px(geom.x as f32), px(geom.y as f32)),
+            size: size(px(geom.w as f32), px(geom.h as f32)),
+        }),
         None,
         None,
         cx,

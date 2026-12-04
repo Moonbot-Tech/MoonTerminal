@@ -1,4 +1,6 @@
-use super::{SECTION_TITLE, laid_out, put_manual_on_buttons, schema_of, written_kinds};
+use super::{
+    SECTION_TITLE, confirmed_running_ids, laid_out, put_manual_on_buttons, schema_of, written_kinds,
+};
 use crate::feed::{SchemaFieldUi, StrategyRow};
 
 /// A strategy row with the given kind and fields; the rest does not reach the schema.
@@ -193,4 +195,24 @@ fn a_core_without_manual_strategies_keeps_its_buttons_off() {
     let before = config.manual.clone();
     put_manual_on_buttons(&mut config, &[row(18, "Spread", &[])]);
     assert_eq!(config.manual, before);
+}
+
+/// Catches the synthetic core confirming nothing — every recorded strategy then reads unconfirmed
+/// and the tree counts "— of N on" in every capture shot — and an unsorted or unchecked id in the
+/// set: the session binary-searches it, so an unsorted set silently misses running rows.
+#[test]
+fn a_running_core_confirms_its_checked_strategies_in_order() {
+    let with = |id: u64, checked: bool| StrategyRow {
+        id,
+        checked,
+        ..row(1, "Spread", &[])
+    };
+    let rows = [
+        with(30, true),
+        with(5, false),
+        with(12, true),
+        with(30, true),
+        with(7, true),
+    ];
+    assert_eq!(&*confirmed_running_ids(&rows), &[7, 12, 30]);
 }

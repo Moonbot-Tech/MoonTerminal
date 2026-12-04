@@ -149,16 +149,64 @@ impl GeomRect {
         if displays.is_empty() {
             return true;
         }
-        let (left, top) = (i64::from(self.x), i64::from(self.y));
-        let (right, bottom) = (left + i64::from(self.w), top + i64::from(self.h));
-        displays.iter().any(|&(dx, dy, dw, dh)| {
-            let (dleft, dtop) = (i64::from(dx), i64::from(dy));
-            let (dright, dbottom) = (dleft + i64::from(dw), dtop + i64::from(dh));
-            let overlap_w = right.min(dright) - left.max(dleft);
-            let overlap_h = bottom.min(dbottom) - top.max(dtop);
-            overlap_w > 0 && overlap_h > 0 && (overlap_w as u64) * (overlap_h as u64) >= min_visible
-        })
+        let rect = (self.x, self.y, self.w, self.h);
+        displays
+            .iter()
+            .any(|&display| overlap_area(rect, display) >= min_visible.max(1))
     }
+}
+
+/// The attached display a window rectangle covers the most, as an index into `displays`.
+///
+/// This is how a saved window is assigned to a monitor, and it is an AREA test on purpose — the
+/// same rule Windows applies itself (`MonitorFromRect`). Asking which display contains the
+/// rectangle's top-left corner instead misfiles every window whose corner sits a few pixels past
+/// its monitor's edge: a window dragged against the top of the topmost screen, or one whose frame
+/// hangs over a bezel, belongs to no display by that corner and was reopened on the fallback —
+/// the primary — although all of it was on another monitor.
+///
+/// Pure and free of any window-system type, like [`GeomRect::is_reachable_on`]; both rectangles are
+/// `(x, y, w, h)` in the space the window was saved in. A tie keeps the earlier display.
+///
+/// # Arguments
+///
+/// * `rect` - Saved window rectangle.
+/// * `displays` - Attached display rectangles.
+///
+/// # Returns
+///
+/// The index of the most-covered display, or `None` when the rectangle touches none of them.
+#[must_use]
+pub fn most_covered_display(
+    rect: (i32, i32, u32, u32),
+    displays: &[(i32, i32, u32, u32)],
+) -> Option<usize> {
+    displays
+        .iter()
+        .enumerate()
+        .map(|(index, &display)| (index, overlap_area(rect, display)))
+        .filter(|&(_, area)| area > 0)
+        .fold(
+            None,
+            |best: Option<(usize, u64)>, (index, area)| match best {
+                Some((_, best_area)) if best_area >= area => best,
+                _ => Some((index, area)),
+            },
+        )
+        .map(|(index, _)| index)
+}
+
+/// Area shared by two `(x, y, w, h)` rectangles, zero when they do not overlap.
+///
+/// The one copy of the intersection arithmetic behind both [`GeomRect::is_reachable_on`] and
+/// [`most_covered_display`], computed in `i64` so a far-off saved coordinate cannot overflow.
+fn overlap_area(a: (i32, i32, u32, u32), b: (i32, i32, u32, u32)) -> u64 {
+    let span = |start: i32, len: u32, other_start: i32, other_len: u32| {
+        let (start, other_start) = (i64::from(start), i64::from(other_start));
+        let end = (start + i64::from(len)).min(other_start + i64::from(other_len));
+        (end - start.max(other_start)).max(0) as u64
+    };
+    span(a.0, a.2, b.0, b.2) * span(a.1, a.3, b.1, b.3)
 }
 
 /// Legacy egui detached-tab compatibility record; live detached state uses `detached.json`.

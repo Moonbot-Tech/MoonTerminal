@@ -1475,7 +1475,7 @@ impl CoreStatusView {
 /// Returns:
 ///     The built dialog.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn problem_confirm_dialog(
+pub(crate) fn problem_confirm_dialog(
     dialog: moon_ui::MoonDialog,
     title: String,
     question: String,

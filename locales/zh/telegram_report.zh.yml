@@ -92,6 +92,7 @@ telegram.report_prev: "上一页"
 telegram.report_next: "下一页"
 
 telegram.report_unvalued: "无估值"
+telegram.report_volume_partial: "%{amount}（不含 %{n} 笔）"
 telegram.report_quote_unknown: "计价币未知"
 
 telegram.report_empty: "此时间段内没有已平仓的交易"

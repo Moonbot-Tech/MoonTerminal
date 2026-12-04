@@ -434,3 +434,132 @@ fn spot_crypto_and_predict_books_elect_separate_providers() {
         "the Crypto book keeps the identity every existing group is keyed by"
     );
 }
+
+/// Readiness through the grace, as `reconcile_providers` reads it.
+fn ready(lapses: &mut ReadyLapses, core: CoreId, ready: bool, serving: bool, now: Instant) -> bool {
+    lapses.election_ready(core, ready, serving, now)
+}
+
+/// One election pass over A (the group's provider) and B (Ready), with A's status and the time
+/// both fed through the grace, as `reconcile_providers` does.
+fn pass_with_grace(
+    lapses: &mut ReadyLapses,
+    current: &HashMap<ProviderKey, CoreId>,
+    a_ready: bool,
+    now: Instant,
+) -> CoreId {
+    let serving = |core: CoreId| current.values().any(|provider| *provider == core);
+    let cores = [
+        core(
+            CORE_A,
+            Some("USDT"),
+            ready(lapses, CORE_A, a_ready, serving(CORE_A), now),
+        ),
+        core(
+            CORE_B,
+            Some("USDT"),
+            ready(lapses, CORE_B, true, serving(CORE_B), now),
+        ),
+    ];
+    let (providers, _) = elect(&cores, current);
+    *providers.values().next().expect("one group")
+}
+
+/// A provider whose link drops for less than the grace keeps its group: the core that would take
+/// over starts with empty rings, so a blip must not wipe every open chart of the group.
+#[test]
+fn a_provider_that_lapses_keeps_its_group_until_the_grace_runs_out() {
+    let mut lapses = ReadyLapses::default();
+    let t0 = Instant::now();
+    let mut current = HashMap::new();
+    current.insert(
+        ProviderKey {
+            exchange: EXCHANGE,
+            currency: Some("USDT".into()),
+        },
+        CORE_A,
+    );
+    assert_eq!(pass_with_grace(&mut lapses, &current, true, t0), CORE_A);
+    let lapse = t0 + Duration::from_secs(1);
+    assert_eq!(pass_with_grace(&mut lapses, &current, false, lapse), CORE_A);
+    assert_eq!(
+        pass_with_grace(
+            &mut lapses,
+            &current,
+            false,
+            lapse + FAILOVER_GRACE - Duration::from_millis(1),
+        ),
+        CORE_A,
+        "the grace runs from the first pass that saw the lapse, not from each pass"
+    );
+    assert_eq!(
+        pass_with_grace(&mut lapses, &current, false, lapse + FAILOVER_GRACE),
+        CORE_B,
+        "past the grace the group fails over as before"
+    );
+}
+
+/// A provider back within the grace starts its next lapse with a full grace again.
+#[test]
+fn a_provider_back_in_time_gets_a_fresh_grace_on_its_next_lapse() {
+    let mut lapses = ReadyLapses::default();
+    let t0 = Instant::now();
+    assert!(ready(&mut lapses, CORE_A, true, true, t0));
+    assert!(ready(
+        &mut lapses,
+        CORE_A,
+        false,
+        true,
+        t0 + Duration::from_secs(1)
+    ));
+    assert!(ready(
+        &mut lapses,
+        CORE_A,
+        true,
+        true,
+        t0 + Duration::from_secs(2)
+    ));
+    let second = t0 + Duration::from_secs(10);
+    assert!(ready(&mut lapses, CORE_A, false, true, second));
+    assert!(ready(
+        &mut lapses,
+        CORE_A,
+        false,
+        true,
+        second + FAILOVER_GRACE - Duration::from_millis(1)
+    ));
+}
+
+/// The grace protects a tape that exists: a core never seen Ready (a starting one) and a lapsed
+/// core that serves no group are not Ready to the election, so neither wins a group it cannot
+/// serve.
+#[test]
+fn only_a_serving_core_once_ready_is_held() {
+    let mut lapses = ReadyLapses::default();
+    let t0 = Instant::now();
+    assert!(!ready(&mut lapses, CORE_A, false, true, t0));
+    assert!(ready(&mut lapses, CORE_B, true, false, t0));
+    assert!(!ready(
+        &mut lapses,
+        CORE_B,
+        false,
+        false,
+        t0 + Duration::from_millis(1)
+    ));
+}
+
+/// A core removed from the session and added back under its id starts as never Ready.
+#[test]
+fn a_removed_core_forgets_its_readiness() {
+    let mut lapses = ReadyLapses::default();
+    let t0 = Instant::now();
+    assert!(ready(&mut lapses, CORE_A, true, true, t0));
+    lapses.retain(|core| core != CORE_A);
+    assert!(!ready(
+        &mut lapses,
+        CORE_A,
+        false,
+        true,
+        t0 + Duration::from_millis(1)
+    ));
+}

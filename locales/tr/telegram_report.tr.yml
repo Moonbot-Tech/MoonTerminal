@@ -92,6 +92,7 @@ telegram.report_prev: "Önceki"
 telegram.report_next: "Sonraki"
 
 telegram.report_unvalued: "Değer yok"
+telegram.report_volume_partial: "%{amount} (%{n} işlem hariç)"
 telegram.report_quote_unknown: "bilinmeyen para birimi"
 
 telegram.report_empty: "Bu dönemde kapanmış işlem yok"

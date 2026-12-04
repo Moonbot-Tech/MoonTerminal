@@ -30,12 +30,18 @@ header.trade_real: "Реал"
 header.trade_emu_tip: "Режим эмулятора. Меняется в настройках ядра (шестерёнка)."
 header.trade_real_tip: "Реальный режим. Меняется в настройках ядра (шестерёнка)."
 # Market badge beside the core selector (#855): the book a Hyperliquid core trades and the token
-# it settles in, or a core's quote currency; read-only.
+# it settles in, or a core's quote currency; a picker on a spot core offering several currencies.
 # crypto / Crypto / Predict are MoonBot's own book names and stay Latin in every language.
 header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
 header.market.tip: "Рынок и валюта, на которых торгует ядро. Меняются в окне MoonBot; для другого рынка лучше отдельное ядро — история сделок не смешается."
+# Spot-currency picker on the market badge (MoonBot 7.73 N11): tooltip, confirmation, refusal.
+header.market.switch_tip: "Валюта спота ядра. Нажмите, чтобы сменить."
+header.market.switch_title: "Сменить валюту на %{to}?"
+header.market.switch_question: "Ядро «%{core}» перейдёт с %{from} на %{to}."
+header.market.switch_note: "Ядро перезагрузит список рынков и набор стратегий (у MoonBot он свой для каждой валюты), а графики этого ядра закроются."
+header.market.switch_not_sent: "Смена валюты не отправлена: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Двойной клик — открыть Активы"
 # Price ticker in the header, on the right beside the clock.
@@ -1016,3 +1022,4 @@ shell.compact_restart.body: "Этих монет больше нет в белы
 shell.compact_restart.action: "Перезапустить…"
 shell.engine_action.extreme_memory_needs_linux: "это ядро не переключает режим удалённо — только Linux-ядро, запущенное как служба. На Windows включите «Экстремальная экономия ОЗУ» в системных настройках MoonBot и перезапустите ядро."
 shell.engine_action.extreme_memory_no_answer: "Ядро не ответило: возможно, оно уже перезапускается. После переподключения новый режим покажет значок Compact."
+shell.engine_action.spot_currency_no_answer: "Ядро не ответило: принятая смена валюты закрывает все подключения. После переподключения новую валюту покажет метка рынка в шапке."

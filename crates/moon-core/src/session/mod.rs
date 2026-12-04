@@ -192,12 +192,22 @@ pub struct SessionManager {
     /// Absent for every other venue and until the core's handshake names one; cleared with the
     /// venue, so a respawned client starts from its own handshake.
     core_market: HashMap<CoreId, crate::venue::market::CoreMarket>,
+    /// Core-to-offered-spot-currencies mapping from `SpotCurrencies` (MoonBot 7.73 N11): what the
+    /// header's market badge lists. Absent for an older core; cleared with the venue, so a
+    /// respawned client starts from its own handshake.
+    core_spot_currencies: HashMap<CoreId, Vec<String>>,
+    /// Cores that reported a market change (`IdentityStaleCause::MarketChanged`) since the UI last
+    /// drained them; see [`SessionManager::take_market_switches`].
+    market_switches: Vec<CoreId>,
     /// Core-to-market-provider mapping: one provider per exchange and account currency, the core
     /// itself for each Ready Compact core with a listed catalog in a split group
     /// (`coordinator::compact_split`), or the core itself in per-core mode.
     core_provider: HashMap<CoreId, CoreId>,
     /// Selected provider per exchange and account currency for shared-mode retention and failover.
     providers: HashMap<coordinator::election::ProviderKey, CoreId>,
+    /// When each provider lapsed from Ready, so failover waits out its grace; see
+    /// `coordinator::election::FAILOVER_GRACE`.
+    ready_lapses: coordinator::election::ReadyLapses,
     /// Provider-to-served-markets mapping: the union of open charts and lingering markets.
     wanted: HashMap<CoreId, HashSet<String>>,
     /// Deadline for releasing each `(provider, market)` after its last chart closes.

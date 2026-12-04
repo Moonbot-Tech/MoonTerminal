@@ -275,6 +275,8 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         switch_charts_rev: 0,
         close_all_charts_rev: 0,
         center_chart_rev: 0,
+        market_switch_log: Vec::new(),
+        market_switch_seq: 0,
         close_active_chart_group: None,
         close_active_chart_rev: 0,
         last_chart_close: None,
@@ -677,6 +679,11 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                         b.adopt_traces(cx);
                     }
                     if drain.ui_state {
+                        // A market switch arrives as an identity-stale message, which is UI state.
+                        let switched = b.session.take_market_switches();
+                        if !switched.is_empty() {
+                            b.note_market_switches(switched);
+                        }
                         b.mark_backend_dirty(cx);
                     }
                 });

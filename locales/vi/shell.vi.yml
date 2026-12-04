@@ -30,12 +30,18 @@ header.trade_real: "Thật"
 header.trade_emu_tip: "Chế độ giả lập. Đổi trong cài đặt core (bánh răng)."
 header.trade_real_tip: "Chế độ thật. Đổi trong cài đặt core (bánh răng)."
 # Market badge beside the core selector (#855): the book a Hyperliquid core trades and the token
-# it settles in, or a core's quote currency; read-only.
+# it settles in, or a core's quote currency; a picker on a spot core offering several currencies.
 # crypto / Crypto / Predict are MoonBot's own book names and stay Latin in every language.
 header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
 header.market.tip: "Thị trường và đồng tiền mà lõi giao dịch. Được thay đổi trong cửa sổ MoonBot; với thị trường khác, một lõi riêng giữ lịch sử giao dịch tách biệt."
+# Spot-currency picker on the market badge (MoonBot 7.73 N11): tooltip, confirmation, refusal.
+header.market.switch_tip: "Đồng tiền spot của lõi. Nhấp để đổi."
+header.market.switch_title: "Đổi đồng tiền sang %{to}?"
+header.market.switch_question: "Lõi \"%{core}\" sẽ chuyển từ %{from} sang %{to}."
+header.market.switch_note: "Lõi tải lại danh sách thị trường và bộ chiến lược (MoonBot giữ một bộ cho mỗi đồng tiền), và các biểu đồ của lõi này sẽ đóng."
+header.market.switch_not_sent: "Chưa gửi lệnh đổi đồng tiền: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Nhấp đúp mở Tài sản"
 # Price ticker in the header, on the right beside the clock.
@@ -1016,3 +1022,4 @@ shell.compact_restart.body: "Các coin này không còn trong danh sách trắng
 shell.compact_restart.action: "Khởi động lại…"
 shell.engine_action.extreme_memory_needs_linux: "lõi này không chuyển chế độ từ xa; chỉ lõi Linux chạy dưới dạng dịch vụ mới làm được. Trên Windows, hãy bật tiết kiệm RAM tối đa trong cài đặt hệ thống của MoonBot rồi khởi động lại lõi."
 shell.engine_action.extreme_memory_no_answer: "Lõi không phản hồi: có thể nó đang khởi động lại. Sau khi kết nối lại, nhãn Compact sẽ cho thấy chế độ mới."
+shell.engine_action.spot_currency_no_answer: "Lõi không phản hồi: lệnh đổi đồng tiền được chấp nhận sẽ đóng mọi kết nối. Sau khi kết nối lại, nhãn thị trường trên thanh đầu sẽ cho thấy đồng tiền mới."

@@ -44,6 +44,16 @@ pub(super) fn dropped(cmd: &CoreCmd, reason: &str) -> Option<FeedMsg> {
             ),
         ]));
     }
+    if let CoreCmd::SetSpotCurrency(currency) = cmd {
+        return Some(FeedMsg::EngineActions(vec![
+            crate::feed::EngineActionResult::not_sent(
+                crate::feed::EngineActionKind::SpotCurrency {
+                    currency: currency.clone(),
+                },
+                format!("dropped: {reason}"),
+            ),
+        ]));
+    }
     let action = match cmd {
         CoreCmd::Watchdog(cmd) => cmd.tracked_action(),
         CoreCmd::Telegram(cmd) => cmd.tracked_action(),
