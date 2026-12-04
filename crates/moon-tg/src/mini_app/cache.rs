@@ -139,6 +139,9 @@ pub(crate) struct StrategyCoreInputs {
     pub(super) orders_revision: u64,
     pub(super) strategies_revision: u64,
     pub(super) acknowledgement_revision: u64,
+    /// `strategies_running_rev`: a strategy starting or stopping on the core moves neither of
+    /// the two revisions above, and without it the rows' `active` would be served stale.
+    pub(super) activity_revision: u64,
 }
 
 /// One pending toggle and whether its display has crossed the confirmation deadline.

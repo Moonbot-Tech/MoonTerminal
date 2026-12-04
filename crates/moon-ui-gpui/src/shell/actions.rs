@@ -167,6 +167,14 @@ impl Shell {
                                 rust_i18n::t!("shell.engine_action.extreme_memory_needs_linux")
                                     .to_string()
                             }
+                            // The feed's last guard saw the strategy running or checked after
+                            // the dialog let it through; the English guard text is for the log,
+                            // the reader needs what to do.
+                            moon_core::feed::EngineActionKind::DeleteStrategy {
+                                stop_first: true,
+                                ..
+                            } => rust_i18n::t!("shell.engine_action.delete_strategy_stop_first")
+                                .to_string(),
                             _ => engine_error_text(&r.error_msg, r.error_code),
                         };
                         moon_ui::MoonNotification::error(format!("{action}: {err}"))
@@ -820,6 +828,9 @@ fn engine_action_label(
         }
         K::CoreRestart => t!("shell.engine_action.core_restart").to_string(),
         K::CoreRestarted => t!("shell.engine_action.core_restarted").to_string(),
+        K::DeleteStrategy { name, .. } => {
+            t!("shell.engine_action.delete_strategy", name = name).to_string()
+        }
     }
 }
 

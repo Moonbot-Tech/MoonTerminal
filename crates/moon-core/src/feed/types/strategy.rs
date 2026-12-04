@@ -68,6 +68,18 @@ pub enum EngineActionKind {
     CoreRestart,
     /// The core came back after the process restart this terminal asked for.
     CoreRestarted,
+    /// A single-strategy deletion this terminal asked for never left for the core. Only failures
+    /// use it: moonproto's delete is fire-and-forget, and a sent one shows as the row leaving.
+    DeleteStrategy {
+        /// The strategy's display name, or `strat <id>` when the core sent none.
+        name: String,
+        /// The feed's last guard refused it: the core had not confirmed the strategy stopped and
+        /// unchecked (MoonBot 7.73 N12 deletes only a stopped strategy). The dialog checks the
+        /// same thing, so this is a race with a start or a check on the core, and the user's
+        /// remedy is to stop and uncheck it. `false` means the request could not be sent at
+        /// all, or the core no longer lists the strategy, and `error_msg` carries why.
+        stop_first: bool,
+    },
 }
 
 /// Result of an asynchronous Engine action on the core.

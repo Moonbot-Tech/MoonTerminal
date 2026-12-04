@@ -661,6 +661,7 @@ fn strategies_folder_map_matches_frozen_linear_grouping() {
             id: row.id,
             name: row.name.clone(),
             checked: row.checked,
+            active: Some(true),
             wanted: None,
             pending: None,
             coins: Vec::new(),
@@ -723,6 +724,61 @@ fn strategies_cache_inputs_cross_the_pending_deadline() {
     assert_ne!(
         base,
         super::reads::strategies_inputs(&store, &listed, &wanted, at(45))
+    );
+}
+
+/// The Mini App shows what the core RUNS, not the checkbox, and a start or stop on the core
+/// reaches a cached answer.
+///
+/// Mutation: build `active` from `checked`, or drop `activity_revision` from the cache key — a
+/// N12 core starting a strategy moves neither the list nor the acknowledgement revision, so the
+/// cached rows would keep their old marker. Oracle: the ids the core reports, written by hand.
+#[test]
+fn strategies_carry_core_activity_and_its_revision() {
+    let mut store = moon_core::session::CoreStore::default();
+    store.ensure(1);
+    store.core_mut(1).unwrap().strategies = [(1, true), (2, true), (3, false)]
+        .into_iter()
+        .map(|(id, checked)| moon_core::feed::StrategyRow {
+            id,
+            name: format!("UNIT_{id:02}"),
+            kind: String::new(),
+            kind_ordinal: 0,
+            folder_path: String::new(),
+            last_edit_ms: 0,
+            active: None,
+            checked,
+            is_short: false,
+            fields: Vec::new(),
+        })
+        .collect();
+    let listed = vec![(1, "CORE_A".into(), "EX-XX".into())];
+    let now = Instant::now();
+    let wanted = HashMap::new();
+    let active_of = |store: &moon_core::session::CoreStore| {
+        super::reads::build_strategies(store, &listed, &wanted, true, now).cores[0].folders[0]
+            .strategies
+            .iter()
+            .map(|strategy| strategy.active)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(active_of(&store), vec![None, None, None]);
+    let before = super::reads::strategies_inputs(&store, &listed, &wanted, now);
+    // Checked 1 and 2, but the core runs only 2.
+    store
+        .core_mut(1)
+        .unwrap()
+        .apply(moon_core::feed::FeedMsg::StrategiesRunning(
+            true,
+            Some(std::sync::Arc::from([2_u64])),
+        ));
+    assert_ne!(
+        before,
+        super::reads::strategies_inputs(&store, &listed, &wanted, now)
+    );
+    assert_eq!(
+        active_of(&store),
+        vec![Some(false), Some(true), Some(false)]
     );
 }
 

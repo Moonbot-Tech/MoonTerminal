@@ -3,7 +3,26 @@
 use moon_core::session::CoreRunState;
 use moon_core::telegram::menu_action::{ControlAction, ControlSwitch, ControlTarget, MenuAction};
 
-use super::{confirm, state_marks, valid_coin};
+use super::{confirm, state_marks, strategies_summary, valid_coin};
+
+/// The checkbox count is never shown as "running": a N12 core's running count rides beside it,
+/// and a core that reported none gets the checkbox count alone.
+///
+/// Mutation: count `checked` as running, or print the running line for an unreported core with
+/// a zero — both tell the owner that strategies run when nothing says so. Oracle: the English
+/// strings written out by hand.
+#[test]
+fn strategy_count_keeps_selected_apart_from_running() {
+    let _locale = crate::test_locale::force("en");
+    assert_eq!(
+        strategies_summary(5, Some(2), 12),
+        "Checked: 5 of 12, running on the core: 2. Tap a strategy to check or uncheck it."
+    );
+    assert_eq!(
+        strategies_summary(5, None, 12),
+        "Checked: 5 of 12. Tap a strategy to check or uncheck it."
+    );
+}
 
 fn action_of(button: &moon_core::telegram::api::InlineKeyboardButton) -> Option<MenuAction> {
     button

@@ -296,6 +296,7 @@ pub(super) fn strategies_inputs(
                 orders_revision: data.map_or(0, |data| data.orders_table_rev),
                 strategies_revision: data.map_or(0, |data| data.strategies_rev),
                 acknowledgement_revision: data.map_or(0, |data| data.strategies_ack_rev),
+                activity_revision: data.map_or(0, |data| data.strategies_running_rev),
             }
         })
         .collect();
@@ -342,6 +343,7 @@ pub(super) fn build_strategies(
                     id: row.id,
                     name: row.name.clone(),
                     checked: row.checked,
+                    active: row.active,
                     wanted: pending.and(entry.map(|(wanted, ..)| *wanted)),
                     pending,
                     coins: coins.get(&row.id).cloned().unwrap_or_default(),

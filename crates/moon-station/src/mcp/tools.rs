@@ -760,14 +760,14 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "strategy_list",
-            "List live strategies, kind, folder, checked state and pending edits. Checked does not mean the global strategy engine is running.",
+            "List live strategies, kind, folder, checked state, active state and pending edits. checked is the checkbox: selected to run, not running. active is whether the core actually runs this strategy (MoonBot 7.73 N12 reports it per strategy); false also when the core's strategy engine is stopped; null means the core has not reported it, never that it is stopped. A strategy can be deleted only when checked is false and active is false.",
             json!({"core":core,"offset":offset}),
             &["core"],
             true,
         ),
         tool(
             "strategy_read",
-            "Read exact values of one core strategy, preserving numeric precision. Pending local edits are labelled separately. Consult schema and MoonDoc before changing fields. Name fields to read only those: a whole strategy is about 9 KB, much of it coin lists. A field the core does not send is listed in absent_fields: it equals its schema default or does not belong to this strategy's kind.",
+            "Read exact values of one core strategy, preserving numeric precision. active tells whether the core actually runs it, as in strategy_list (null: not reported; checked alone is not running). Pending local edits are labelled separately. Consult schema and MoonDoc before changing fields. Name fields to read only those: a whole strategy is about 9 KB, much of it coin lists. A field the core does not send is listed in absent_fields: it equals its schema default or does not belong to this strategy's kind.",
             json!({"core":core,"strategy_id":core,"fields":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"minItems":1,"maxItems":64}}),
             &["core", "strategy_id"],
             true,

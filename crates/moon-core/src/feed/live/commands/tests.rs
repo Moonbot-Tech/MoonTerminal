@@ -259,6 +259,65 @@ fn every_full_list_sync_updates_the_placement_shadow() {
     );
 }
 
+/// A delete that did not leave reaches the toast queue as the failure it is, with the guard's
+/// refusal told apart from a failed send.
+///
+/// Mutation: build the kind with `stop_first: true` regardless, or report a success — the toast
+/// then tells a user whose send failed to stop a strategy, or says nothing at all. Oracle: the
+/// literal values handed in.
+#[test]
+fn a_delete_not_sent_reports_one_failed_engine_action() {
+    let (data, rx) = std::sync::mpsc::channel();
+    let tx = crate::feed::FeedTx::new(data, None);
+    super::DeleteNotSent {
+        name: "UNIT_07".into(),
+        stop_first: true,
+        error: "guard text".into(),
+    }
+    .report(&tx);
+    let Ok(crate::feed::FeedMsg::EngineActions(results)) = rx.try_recv() else {
+        panic!("the failure must be queued as Engine-action results");
+    };
+    assert_eq!(
+        results,
+        vec![crate::feed::EngineActionResult {
+            kind: crate::feed::EngineActionKind::DeleteStrategy {
+                name: "UNIT_07".into(),
+                stop_first: true,
+            },
+            success: false,
+            error_code: 0,
+            error_msg: "guard text".into(),
+        }]
+    );
+    assert!(rx.try_recv().is_err(), "exactly one message per failure");
+}
+
+/// Both single-strategy delete arms hand their failure to the toast, not only to the log.
+///
+/// Mutation: drop `error.report(tx)` from either arm — the refused delete is a log line again and
+/// the strategy silently stays in the tree.
+#[test]
+fn both_delete_arms_report_a_delete_not_sent() {
+    for (start, end) in [
+        (
+            "Ok(CoreCmd::DeleteStrategy { id })",
+            "Ok(CoreCmd::DeleteStrategyIfUnchanged",
+        ),
+        (
+            "Ok(CoreCmd::DeleteStrategyIfUnchanged",
+            "Ok(CoreCmd::DeleteFolder",
+        ),
+    ] {
+        let arm = command_arm(SRC, start, end);
+        assert_eq!(
+            arm.matches("error.report(tx)").count(),
+            1,
+            "{start} must report its failed delete once"
+        );
+    }
+}
+
 /// `feed/live/commands.rs:DeleteStrategyIfUnchanged`: bypassing its exact snapshot comparison would
 /// delete a moved target and make Analytics clean the folder captured before that move.
 #[test]
