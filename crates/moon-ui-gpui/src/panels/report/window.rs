@@ -83,17 +83,17 @@ fn initial_report_bounds(visible: Option<Bounds<Pixels>>) -> Bounds<Pixels> {
 /// Args:
 ///     saved: Last persisted standalone Report rectangle.
 ///     visible: Selected fallback display bounds.
-///     saved_origin_is_visible: Whether an attached display contains the saved origin.
+///     saved_rect_is_visible: Whether the saved rectangle covers any attached display.
 ///
 /// Returns:
 ///     Reachable saved bounds clamped to the current display, or safe initial bounds.
 fn restored_report_bounds(
     saved: Option<moon_core::config::GeomRect>,
     visible: Option<Bounds<Pixels>>,
-    saved_origin_is_visible: bool,
+    saved_rect_is_visible: bool,
 ) -> Bounds<Pixels> {
     let fallback = initial_report_bounds(visible);
-    let Some(saved) = saved.filter(|_| saved_origin_is_visible) else {
+    let Some(saved) = saved.filter(|_| saved_rect_is_visible) else {
         return fallback;
     };
     let minimum_width = REPORT_WINDOW_MIN_W.min(f32::from(fallback.size.width));
@@ -357,20 +357,20 @@ pub fn open_scoped(
 
     let group = report_group_for_core(&backend, scope.core_uid(), cx);
     let saved = backend.read(cx).layout.report_window;
-    let saved_origin = saved.map(|geometry| point(px(geometry.x as f32), px(geometry.y as f32)));
-    // Report is the only tool window that judges its saved origin, and it does so to CLAMP the
-    // rectangle into the visible area below, not to rescue an unreachable one — the platform
-    // already handles that (`moon-gpui-windows`'s `retrieve_window_placement` substitutes
-    // `display.default_bounds()` for bounds whose centre is on no monitor). A sibling window that
-    // copies this check for the rescue alone is duplicating work the OS layer does better.
-    let saved_origin_is_visible = saved_origin.is_some_and(|origin| {
-        cx.displays()
-            .into_iter()
-            .any(|display| display.bounds().contains(&origin))
+    let saved_rect = saved.map(|geometry| Bounds {
+        origin: point(px(geometry.x as f32), px(geometry.y as f32)),
+        size: size(px(geometry.w as f32), px(geometry.h as f32)),
     });
+    // Report judges its saved rectangle here, before `restored_report_bounds` CLAMPS it into the
+    // visible area below: a rectangle on no display is replaced by the initial geometry rather
+    // than clamped onto an edge. Judged by the area covered, like the display choice below: a
+    // corner a few pixels past a monitor's edge is still a window on that monitor, not a reason
+    // to forget where the user put it.
+    let saved_rect_is_visible = saved_rect
+        .is_some_and(|rect| crate::window::windowing::most_covered_display_id(rect, cx).is_some());
     let display_id = crate::window::windowing::saved_or_owner_display_id(
         saved.and_then(|geometry| geometry.display_uuid),
-        saved_origin,
+        saved_rect,
         owner,
         owner_display,
         cx,
@@ -379,7 +379,7 @@ pub fn open_scoped(
         .and_then(|display_id| cx.find_display(display_id))
         .or_else(|| cx.primary_display());
     let visible = display.as_ref().map(|display| display.visible_bounds());
-    let mut bounds = restored_report_bounds(saved, visible, saved_origin_is_visible);
+    let mut bounds = restored_report_bounds(saved, visible, saved_rect_is_visible);
     if !singleton {
         let live = cx.windows();
         let windows = cx.default_global::<MultiCoinWindows>();

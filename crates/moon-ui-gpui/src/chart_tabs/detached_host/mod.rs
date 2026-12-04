@@ -6,7 +6,6 @@
 
 use gpui::*;
 use moon_ui::{MoonInputEvent, MoonInputState};
-use std::time::Duration;
 
 use super::add_stack::detect_cap::resolved_max_charts_evict;
 use super::apply_all::{self, ApplyAll, ApplyAllRequest};
@@ -46,19 +45,6 @@ pub(crate) struct DetachedChartHost {
     /// Registry identity rather than a queue clear, because effect ordering cannot be relied on —
     /// GPUI dedups `Effect::Notify`, so an unrelated earlier notify can run the observers first.
     window_id: WindowId,
-    /// Whether `observe_window_bounds` may persist geometry.
-    ///
-    /// A restored window starts false because GPUI auto-placement on a non-primary DPI can report a
-    /// scale-shifted value that MUST NOT overwrite the saved geometry or the position drifts each
-    /// launch. It arms after about 1.5 seconds so only real user moves are written. A newly detached
-    /// window starts true.
-    persist_armed: bool,
-    /// Saved logical size used to correct the FIRST render of a restored window.
-    ///
-    /// GPUI creates the window on the primary display, and `WM_DPICHANGED` rescales its SIZE while
-    /// moving to a display with another DPI even though position is already correct. Force the saved
-    /// logical size once. Newly detached, maximized, and fullscreen windows use `None`.
-    restore_size: Option<Size<Pixels>>,
     /// The ONE overlay this window is showing: ⚙ layout, candles, graphics, labels, or the
     /// market-match list.
     ///
@@ -128,8 +114,6 @@ impl DetachedChartHost {
     ///     group: Persisted chart group name.
     ///     num: Persisted tab number within the group.
     ///     bucket: Core bucket represented by the detached tab.
-    ///     restored: Whether this window is being restored from persisted state.
-    ///     restore_size: Saved logical size to enforce on the first render, when needed.
     ///     window: Newly opened independent window.
     ///     cx: Host context used for subscriptions and background work.
     ///
@@ -141,8 +125,6 @@ impl DetachedChartHost {
         group: String,
         num: u32,
         bucket: ChartBucket,
-        restored: bool,
-        restore_size: Option<Size<Pixels>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -163,27 +145,6 @@ impl DetachedChartHost {
             this.persist_custom_coins_if_any(cx);
         })
         .detach();
-        // A restored window does not write initial bounds immediately: on a non-primary DPI,
-        // GPUI/Win32 can report a temporary scale-shifted position or size. Saving it would drift the
-        // window each launch. Re-enable normal user move/resize persistence after a short settling
-        // period. A newly detached window persists geometry immediately.
-        if restored {
-            cx.spawn(async move |this, cx| {
-                let executor = cx.update(|cx| cx.background_executor().clone());
-                executor.timer(Duration::from_millis(1500)).await;
-                let _ = cx.update(|cx| {
-                    this.update(cx, |this, _cx| {
-                        this.persist_armed = true;
-                        moon_core::detect_diag::line(&format!(
-                            "[geom] n={} bucket={:?} persist armed after restore settle",
-                            this.num, this.bucket
-                        ));
-                    })
-                    .is_ok()
-                });
-            })
-            .detach();
-        }
         // Closing requests repinning into the strip, drained by `ChartTabs`. During app shutdown the
         // request is not handled, leaving the spec detached so the window restores next launch.
         let (g, n, c) = (group.clone(), num, bucket.clone());
@@ -429,9 +390,7 @@ impl DetachedChartHost {
             num,
             bucket,
             window_id,
-            persist_armed: !restored,
             apply_press: super::apply_row::ApplyPress::default(),
-            restore_size,
             popup: super::popup_slot::PopupSlot::default(),
             last_x_sync_rev: initial_x_sync_rev,
             layout_fit_input,
@@ -795,11 +754,6 @@ impl DetachedChartHost {
 
     /// Save restore bounds and native state through the existing debounced chart-spec writer.
     fn persist_geometry(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // A restored window defers saving until `persist_armed`, preventing initial GPUI/Win32
-        // auto-placement from replacing the saved position with DPI-shifted values.
-        if !self.persist_armed {
-            return;
-        }
         let saved = crate::window::windowing::window_geom_rect(window, cx);
         let mut geom = chart_persist::WinGeom {
             x: saved.x,

@@ -921,7 +921,7 @@ fn strategy_rows_open_scoped_reports_and_live_strategy_editor() {
         open_report.contains("layout.report_window")
             && open_report.contains("saved_or_owner_display_id(")
             && open_report.contains("restored_report_bounds(")
-            && open_report.contains("saved_origin_is_visible"),
+            && open_report.contains("saved_rect_is_visible"),
         "Report geometry must restore the saved rectangle and retain the display-safe fallback"
     );
     assert!(

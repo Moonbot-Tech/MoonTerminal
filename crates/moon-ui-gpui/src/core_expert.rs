@@ -552,7 +552,7 @@ fn open_bound(
     // display id GPUI creates the window on the primary display and may discard off-screen bounds.
     let display_id = crate::window::windowing::saved_or_owner_display_id(
         saved.and_then(|g| g.display_uuid),
-        saved.map(|g| point(px(g.x as f32), px(g.y as f32))),
+        saved.is_some().then_some(bounds),
         owner,
         owner_display,
         cx,

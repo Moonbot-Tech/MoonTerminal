@@ -669,7 +669,7 @@ pub fn spawn(
     let saved_origin = (!spec.cascade_origin).then_some(bounds.origin);
     let display_id = crate::window::windowing::saved_or_owner_display_id(
         spec.display_uuid,
-        saved_origin,
+        saved_origin.map(|_| bounds),
         owner,
         owner_display,
         app,
