@@ -1021,22 +1021,6 @@ pub fn cloudflared_staging_dir() -> PathBuf {
     cloudflared_cache_dir().join("staging")
 }
 
-/// In-progress `cloudflared` download path (`.part`) inside the staging directory.
-///
-/// Returns:
-///     Exact partial-download path under [`cloudflared_staging_dir`].
-pub fn cloudflared_part_path() -> PathBuf {
-    cloudflared_staging_dir().join("cloudflared.part")
-}
-
-/// Cache directory for Mini App web assets that are not embedded in the binary.
-///
-/// Returns:
-///     Canonical web-asset directory, which may not yet exist.
-pub fn telegram_web_asset_dir() -> PathBuf {
-    telegram_dir().join("web")
-}
-
 /// Per-chat Telegram notification settings, announce ledger, and outbox.
 ///
 /// Returns:
