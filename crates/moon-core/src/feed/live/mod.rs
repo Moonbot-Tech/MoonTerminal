@@ -884,6 +884,9 @@ pub(super) fn run(
                     // The retained version and account belong to the departed process until
                     // MoonProto confirms the new pair.
                     restart_identity.server_restarted(Instant::now());
+                    if restart_identity.take_restart_confirmed() {
+                        let _ = tx.send(FeedMsg::RestartConfirmed);
+                    }
                     // This run used to end here: the session replaced the client on every
                     // restart. It keeps the client now, so the per-process facts a fresh run
                     // would have started without are dropped here instead. The Ping-borne
@@ -1149,6 +1152,7 @@ pub(super) fn run(
         event_queue.drain_events_into(&mut events);
         // Read before the station filter, which keeps no identity event: a restart's build is
         // withheld on every host until MoonProto confirms the new process's version and account.
+        let mut restart_confirmed_in_batch = false;
         if events.iter().any(|ev| matches!(ev, Event::IdentityUpdated)) {
             let current = client
                 .snapshot()
@@ -1157,6 +1161,7 @@ pub(super) fn run(
                 version_sent = false;
                 publish_build_now = true;
             }
+            restart_confirmed_in_batch = restart_identity.take_restart_confirmed();
         }
         // Read before the station filter, which has no reason to keep market-list events: a hot
         // exchange switch shows only as a refresh that adds most of a new venue's universe.
@@ -1672,6 +1677,12 @@ pub(super) fn run(
                 // reading the retained `kernel_health()` snapshot, not here.
                 _ => {}
             }
+        }
+        // After this batch's archive answers went out above, so the session settles them before
+        // it reopens what the departed process answered. Answers that come later (MoonProto's own
+        // re-send of a request still open) belong to requests the gate leaves untouched.
+        if restart_confirmed_in_batch && tx.send(FeedMsg::RestartConfirmed).is_err() {
+            break;
         }
         if !engine_actions.is_empty() && tx.send(FeedMsg::EngineActions(engine_actions)).is_err() {
             break;

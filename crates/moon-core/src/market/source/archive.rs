@@ -20,8 +20,14 @@
 //! simply never answers (`runtime_loop/pending.rs`). A terminal-side resend therefore does not
 //! replace a lost request; it adds a second endlessly-retrying multi-megabyte transfer beside the
 //! first. Retry belongs to MoonProto, so this module sends at most once per installed client and
-//! then stops. If that request never completes, the market keeps live-only history until the next
-//! reconnect — which installs a new client, bumps [`SharedMoonClient`]'s epoch, and asks again.
+//! core process, then stops. If that request never completes, the market keeps live-only history
+//! until the next reconnect — which installs a new client, bumps [`SharedMoonClient`]'s epoch, and
+//! asks again — or until the core restarts: the feed keeps its client across a same-market
+//! restart, and once MoonProto confirms the new process the session tells this gate
+//! ([`ArchiveGate::new_process`]). Markets the departed process answered are asked of the new one
+//! again — its own archive, then ChartServer — which fills the restart's hole; requests MoonProto
+//! still owns are left to it, because it re-sends an unanswered request to the new process itself
+//! and a second send here would be exactly the duplicate transfer this section forbids.
 //! The one exception is a ChartServer request the core answered "busy" (503): that is an answer,
 //! not silence, so it is asked again a few seconds later, a bounded number of times.
 //!
@@ -41,13 +47,13 @@
 //! would have held — and a venue with no route (Bybit, Hyperliquid) answers Missing. That reader
 //! therefore waits for the core's answer ([`ArchiveGate::request_and_wait`]), bounded by
 //! [`ARCHIVE_WAIT`], and for the ChartServer download the answer sets off. Only the FIRST answer
-//! per market and client is ever waited for: once it is [`Outcome::Answered`] the ring holds the
-//! archive plus the live tail since, and every later row of that market copies at once. The same
-//! holds once one wait ran out ([`Outcome::Overdue`]): a core older than Moonbot 7.73 N5 never
-//! answers MoonProto's archive request at all, and without that mark every later row of such a
-//! market would sit out the whole wait again. The answer reaches the gate through the core's feed
-//! (`FeedMsg::ChartArchiveAnswered`), from any core — not through the chart's dirty flags, which
-//! only an elected provider with an open chart raises.
+//! per market, client and core process is ever waited for: once it is [`Outcome::Answered`] the
+//! ring holds the archive plus the live tail since, and every later row of that market copies at
+//! once. The same holds once one wait ran out ([`Outcome::Overdue`]): a core older than Moonbot
+//! 7.73 N5 never answers MoonProto's archive request at all, and without that mark every later row
+//! of such a market would sit out the whole wait again. The answer reaches the gate through the
+//! core's feed (`FeedMsg::ChartArchiveAnswered`), from any core — not through the chart's dirty
+//! flags, which only an elected provider with an open chart raises.
 //!
 //! [`SharedMoonClient`]: crate::feed::SharedMoonClient
 
@@ -73,7 +79,7 @@ pub(super) use server::{ManualRefusal, wanted as server_chart_wanted};
 /// has stopped. The first resolves within seconds of connecting, so the wait is short.
 const ARCHIVE_SEND_RETRY: Duration = Duration::from_secs(3);
 
-/// Refusals per market and client epoch before giving up until the next reconnect.
+/// Refusals per market and client epoch before giving up until the next reconnect or restart.
 ///
 /// A refusal costs nothing on the wire, but once the runtime is gone every refusal repeats, one
 /// per open chart every [`ARCHIVE_SEND_RETRY`]. About a minute of trying is enough.
@@ -113,6 +119,9 @@ enum Outcome {
     /// The client refused to send it. Bounded and spaced; a refusal cannot exist without the time
     /// it happened, which is why this carries both.
     Refused { count: u32, at: Instant },
+    /// Answered or refused by a core process that has since restarted on the same market, under
+    /// the client the feed kept ([`ArchiveGate::new_process`]): asked again, of the new process.
+    Restarted,
 }
 
 /// One market's archive-request state for one installed client.
@@ -178,7 +187,8 @@ struct GateState {
     /// When the last archive request of ANY market went out.
     last_send: Option<Instant>,
     /// Providers that refused ChartServer for every market, with the client epoch they refused
-    /// under: a reconnect may meet an updated core.
+    /// under: a reconnect may meet an updated core, and a confirmed restart clears the entry for
+    /// the same reason — the new process may run another build or licence.
     server_off: HashMap<CoreId, u64>,
     /// Manual ChartServer loads waiting for their answer, by provider and MoonProto ticket.
     manual: HashMap<(CoreId, u64), ManualAsk>,
@@ -239,6 +249,8 @@ enum Decision {
     SendFirst,
     /// State exists but belongs to a superseded client.
     SendNewClient,
+    /// The core process that answered restarted under the same client.
+    SendNewProcess,
     /// A refusal whose retry window has elapsed.
     SendRetryRefusal,
     /// Already accepted by this client; MoonProto owns it.
@@ -253,7 +265,7 @@ impl Decision {
     fn sends(self) -> bool {
         matches!(
             self,
-            Self::SendFirst | Self::SendNewClient | Self::SendRetryRefusal
+            Self::SendFirst | Self::SendNewClient | Self::SendNewProcess | Self::SendRetryRefusal
         )
     }
 }
@@ -276,6 +288,7 @@ fn decide(state: Option<&ArchiveRequest>, epoch: u64, now: Instant) -> Decision 
             Decision::SkipRefusalWindow
         }
         Outcome::Refused { .. } => Decision::SendRetryRefusal,
+        Outcome::Restarted => Decision::SendNewProcess,
     }
 }
 
@@ -321,12 +334,13 @@ impl ArchiveGate {
             Some((Outcome::Refused { at, .. }, _)) => {
                 Some((at + ARCHIVE_SEND_RETRY).max(spacing).max(now))
             }
-            None => Some(spacing.max(now)),
+            Some((Outcome::Restarted, _)) | None => Some(spacing.max(now)),
         }
     }
 
-    /// Ask `client` for `market`'s accumulated chart archive, at most once per installed client,
-    /// and — once that answered — for the ChartServer archive of the same market.
+    /// Ask `client` for `market`'s accumulated chart archive, at most once per installed client
+    /// and core process, and — once that answered — for the ChartServer archive of the same
+    /// market.
     ///
     /// Called from the chart history read, so the settled case — "already asked" — must stay cheap:
     /// one lock and one borrowed-key lookup, no allocation. Failures are diagnostics, not something
@@ -399,10 +413,23 @@ impl ArchiveGate {
             let carried = match markets.get(market) {
                 Some(previous) if previous.epoch == epoch => match previous.outcome {
                     Outcome::Refused { count, .. } => count,
-                    Outcome::Accepted | Outcome::Answered | Outcome::Overdue => 0,
+                    Outcome::Accepted
+                    | Outcome::Answered
+                    | Outcome::Overdue
+                    | Outcome::Restarted => 0,
                 },
                 _ => 0,
             };
+            // A ChartServer download still in flight across a restart is MoonProto's to finish:
+            // its answer is matched by ticket, so it must not be dropped for the re-ask, or it
+            // would land on the new core-archive request as though the core had answered.
+            let in_flight = markets
+                .get(market)
+                .filter(|previous| previous.epoch == epoch)
+                .map(|previous| previous.server)
+                .filter(|server| {
+                    matches!(server, Server::Sending { .. } | Server::Accepted { .. })
+                });
             let outcome = match &result {
                 Ok(_) => Outcome::Accepted,
                 Err(_) => Outcome::Refused {
@@ -410,7 +437,11 @@ impl ArchiveGate {
                     at: now,
                 },
             };
-            markets.insert(market.to_string(), ArchiveRequest::new(epoch, outcome));
+            let mut request = ArchiveRequest::new(epoch, outcome);
+            if let Some(server) = in_flight {
+                request.server = server;
+            }
+            markets.insert(market.to_string(), request);
             carried + 1
         };
         self.changed.notify_all();
@@ -432,6 +463,10 @@ impl ArchiveGate {
     /// Reached only for a candidate found under the lock. The core's switch is read from the
     /// client's snapshot outside the lock, then the send is claimed again under it — another
     /// reader may have claimed it meanwhile — and posted with the lock released.
+    ///
+    /// A market found switched off is marked [`Server::SwitchedOff`] and reopened by
+    /// [`Self::switch_turned_on`] when the core's config arrives with the switch on: the coin menu
+    /// hides the manual row while the switch is on, so nothing else would load it.
     fn request_server(&self, provider: CoreId, market: &str, client: &MoonClient, epoch: u64) {
         if !server::wanted(client) {
             let mut state = self.state.lock().expect("archive gate poisoned");
@@ -439,7 +474,7 @@ impl ArchiveGate {
                 .current_mut(provider, market, epoch)
                 .filter(|request| request.server == Server::Unasked)
             {
-                request.server = Server::Skipped;
+                request.server = Server::SwitchedOff;
                 drop(state);
                 self.changed.notify_all();
                 market_diag(format!(
@@ -707,6 +742,24 @@ impl ArchiveGate {
             let gone = found.is_none() && seen;
             seen |= found.is_some();
             match found {
+                // The core restarted under this client while the reader waited: the client is the
+                // same live one, so ask the new process, then wait for its answer as for any.
+                Some((Outcome::Restarted, _)) if now < deadline => {
+                    drop(state);
+                    send();
+                    let state = self.state.lock().expect("archive gate poisoned");
+                    if state
+                        .current(provider, market, epoch)
+                        .is_some_and(|request| request.outcome == Outcome::Restarted)
+                    {
+                        // Held back by spacing: wait a slice rather than spin on the send.
+                        drop(
+                            self.changed
+                                .wait_timeout(state, WAIT_SLICE.min(deadline - now))
+                                .expect("archive gate poisoned"),
+                        );
+                    }
+                }
                 Some((Outcome::Answered, server)) => {
                     if server == Server::Unasked && !offered_server {
                         offered_server = true;
@@ -763,6 +816,74 @@ impl ArchiveGate {
                     );
                 }
             }
+        }
+    }
+
+    /// `provider`'s core process restarted on the same market and MoonProto confirmed the new
+    /// process on the client the feed kept.
+    ///
+    /// A respawn used to forget the provider; the kept client keeps its epoch, so the restart is
+    /// told here instead, sorting each market by who owns its request now:
+    ///
+    /// - answered or refused by the departed process: [`Outcome::Restarted`], asked of the new
+    ///   process on the next read — its archive covers the time the restart cost the live tail;
+    /// - accepted and not answered: left as is. MoonProto keeps that request and re-sends the whole
+    ///   archive to the new process after fifteen idle seconds (`runtime_loop/pending.rs`), and its
+    ///   answer settles the entry as before; a second send would be a second transfer;
+    /// - a ChartServer download in flight, and manual loads: left to MoonProto the same way, still
+    ///   matched by ticket. Any other ChartServer half returns to unasked, so it follows the new
+    ///   core archive in the usual order.
+    ///
+    /// The core-wide ChartServer refusal goes too: the new process may run another build or
+    /// licence.
+    pub(super) fn new_process(&self, provider: CoreId) {
+        let reopened = {
+            let mut state = self.state.lock().expect("archive gate poisoned");
+            state.server_off.remove(&provider);
+            let mut reopened = 0usize;
+            if let Some(markets) = state.markets.get_mut(&provider) {
+                for request in markets.values_mut() {
+                    if matches!(request.outcome, Outcome::Answered | Outcome::Refused { .. }) {
+                        request.outcome = Outcome::Restarted;
+                        reopened += 1;
+                    }
+                    if !matches!(
+                        request.server,
+                        Server::Sending { .. } | Server::Accepted { .. }
+                    ) {
+                        request.server = Server::Unasked;
+                    }
+                }
+            }
+            reopened
+        };
+        self.changed.notify_all();
+        market_diag(format!(
+            "chart archive provider={provider} restarted: {reopened} market(s) to ask again"
+        ));
+    }
+
+    /// `provider`'s core arrived with its ChartServer switch on: markets held back by it while it
+    /// was off become due again, and load on their next read.
+    ///
+    /// Driven by the core's config message, which arrives only when its settings change, so the
+    /// chart read path never reads the switch for a market that is already settled.
+    pub(super) fn switch_turned_on(&self, provider: CoreId) {
+        let reopened = {
+            let mut state = self.state.lock().expect("archive gate poisoned");
+            state.markets.get_mut(&provider).map_or(0, |markets| {
+                markets
+                    .values_mut()
+                    .filter(|request| request.server == Server::SwitchedOff)
+                    .map(|request| request.server = Server::Unasked)
+                    .count()
+            })
+        };
+        if reopened > 0 {
+            self.changed.notify_all();
+            market_diag(format!(
+                "chart server archive provider={provider}: switched on, {reopened} market(s) due"
+            ));
         }
     }
 

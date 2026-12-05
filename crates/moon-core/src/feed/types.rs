@@ -312,6 +312,14 @@ pub enum FeedMsg {
     /// signals that make it stale. The session answers with the same respawn the Settings Reconnect button issues, debounced
     /// per core; see `session::identity_respawn`.
     IdentityStale(IdentityStaleCause),
+    /// The core process restarted on the same market and MoonProto confirmed the new process's
+    /// version and account on the client this feed kept (`publish_gate::RestartIdentity`).
+    ///
+    /// The client and its retained rings stay, but whatever was asked of the departed process once
+    /// per client belongs to it: the session hands this to the chart archive gate, which asks the
+    /// new process again — its own archive, then ChartServer — as it would a fresh client. A
+    /// market change or an unconfirmed restart takes the respawn instead and never sends this.
+    RestartConfirmed,
     /// Whether the core's global strategy engine is running, sent on
     /// `Event::Strat(StratEvent::RuntimeState)`.
     ///

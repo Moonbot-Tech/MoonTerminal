@@ -252,3 +252,39 @@ fn a_table_event_owes_the_table_on_both_hosts() {
         }
     );
 }
+
+/// A confirmed restart is a new core session the archive gate must hear about once, whichever
+/// queue was drained first; a first connection's confirmation and an unconfirmed restart are not.
+/// Breaks when the signal is lost in one drain order (open charts keep the restart's hole) or
+/// repeated (the gate forgets every few confirmations and re-sends whole archives).
+#[test]
+fn a_confirmed_restart_is_reported_once_in_either_drain_order() {
+    let t0 = Instant::now();
+    let mut gate = RestartIdentity::default();
+    gate.identity_updated(true);
+    assert!(
+        !gate.take_restart_confirmed(),
+        "a first connection is no restart"
+    );
+    gate.lifecycle_drained();
+
+    gate.server_restarted(t0);
+    gate.lifecycle_drained();
+    assert!(!gate.take_restart_confirmed(), "not confirmed yet");
+    gate.identity_updated(false);
+    assert!(!gate.take_restart_confirmed(), "the invalidation is not it");
+    gate.identity_updated(true);
+    assert!(gate.take_restart_confirmed());
+    assert!(!gate.take_restart_confirmed(), "once per restart");
+    gate.identity_updated(true);
+    assert!(
+        !gate.take_restart_confirmed(),
+        "a later confirmation is not a restart"
+    );
+
+    // Confirmation drained before its restart.
+    gate.lifecycle_drained();
+    gate.identity_updated(true);
+    gate.server_restarted(t0);
+    assert!(gate.take_restart_confirmed());
+}

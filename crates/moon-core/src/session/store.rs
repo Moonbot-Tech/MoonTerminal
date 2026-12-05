@@ -873,6 +873,12 @@ impl CoreData {
         self.engine_actions.drain(..).collect()
     }
 
+    /// Whether Engine action results are waiting for the shell's drain, so a drain that queued
+    /// the first of them can wake the UI for it.
+    pub fn has_engine_actions(&self) -> bool {
+        !self.engine_actions.is_empty()
+    }
+
     /// Drain the unshown offer to restart this Compact core, for the active window's shell.
     ///
     /// Two whitelist edits before a window shows the first make one offer naming the coins of
@@ -2138,6 +2144,7 @@ impl CoreData {
             // manager's cross-core coordination.
             FeedMsg::Identity { .. }
             | FeedMsg::IdentityStale(_)
+            | FeedMsg::RestartConfirmed
             | FeedMsg::CoreBase { .. }
             | FeedMsg::CoreMarket(_)
             | FeedMsg::SpotCurrencies(_)

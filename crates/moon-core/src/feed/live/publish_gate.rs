@@ -168,6 +168,8 @@ pub(super) struct RestartIdentity {
     confirmed_since_lifecycle: bool,
     /// The armed restart already ran past [`RESTART_CONFIRM_BOUND`] and was reported.
     overdue_reported: bool,
+    /// A restart was confirmed and not yet taken by [`Self::take_restart_confirmed`].
+    restart_confirmed: bool,
 }
 
 impl RestartIdentity {
@@ -179,6 +181,8 @@ impl RestartIdentity {
     pub(super) fn server_restarted(&mut self, now: Instant) {
         self.pending_since = (!self.confirmed_since_lifecycle).then_some(now);
         self.overdue_reported = false;
+        // Its confirmation was drained first: this restart is confirmed already.
+        self.restart_confirmed |= self.confirmed_since_lifecycle;
     }
 
     /// Note the end of one lifecycle drain: a confirmation drained after it can only answer a
@@ -199,9 +203,20 @@ impl RestartIdentity {
     pub(super) fn identity_updated(&mut self, current: bool) -> bool {
         if current {
             self.confirmed_since_lifecycle = true;
-            self.pending_since = None;
+            self.restart_confirmed |= self.pending_since.take().is_some();
         }
         current
+    }
+
+    /// Whether a restart has been confirmed since the last call: the kept client now talks to a
+    /// new core process on the same market, which is a new session for whatever this terminal
+    /// asked of the previous process once per client. A first connection's confirmation is not
+    /// one, and neither is a restart that is never confirmed (the respawn handles that).
+    ///
+    /// Returns:
+    ///     `true` once per confirmed restart, in either drain order.
+    pub(super) fn take_restart_confirmed(&mut self) -> bool {
+        std::mem::take(&mut self.restart_confirmed)
     }
 
     /// Whether the build is withheld.

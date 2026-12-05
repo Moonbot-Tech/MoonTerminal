@@ -23,9 +23,13 @@
 //! chart manually through the menu", and the manual load is the coin menu's row. A core whose
 //! settings have not arrived yet counts as switched on — Moonbot's default.
 //!
+//! A market the switch held back is reopened when the core's config arrives with the switch on,
+//! so turning it on while the chart is open loads the market on its next read.
+//!
 //! A core that refuses for every market — 400 from a core older than N6, which does not know the
 //! method, 403 from one whose license has no ChartServer downloads — is asked no further under the
-//! same connection. A busy core (503: four downloads at once) is asked again a few seconds later.
+//! same connection and core process: a reconnect or a confirmed restart asks again. A busy core
+//! (503: four downloads at once) is asked again a few seconds later.
 
 use std::time::{Duration, Instant};
 
@@ -69,7 +73,12 @@ pub(super) enum Server {
     Busy { tries: u8, at: Instant },
     /// Answered — merged, or refused for good.
     Answered,
-    /// Not asked under this client: switched off on the core, refused locally, or busy too often.
+    /// Not asked because the core's switch was off when the market was due. Not due either: the
+    /// core's config turning the switch on returns it to [`Self::Unasked`]
+    /// (`ArchiveGate::switch_turned_on`).
+    SwitchedOff,
+    /// Not asked under this client: refused locally (the client would not send it), or busy too
+    /// often. Final until a reconnect or a confirmed restart.
     Skipped,
 }
 
