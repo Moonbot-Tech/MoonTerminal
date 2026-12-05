@@ -41,7 +41,7 @@ pub use core_telegram::{
 pub use core_test_build::{CoreTestBuild, CoreTestBuildStatus, CoreTestBuildVersion};
 pub use core_update_progress::{
     CoreUpdateProgress, CoreUpdateStage, addressed_update_supported, core_extreme_memory_supported,
-    core_restart_supported, report_chart_supported,
+    core_restart_supported, dex_switch_supported, report_chart_supported,
 };
 pub use core_watchdog::{
     CoreServiceResult, CoreWatchdogEntry, CoreWatchdogState, ServiceAction, ServiceDomain,
@@ -156,12 +156,13 @@ pub enum FeedMsg {
     /// the same client reads differently; only for a core that has one: silence means a venue
     /// with no book of its own, exactly like an absent `CoreBase`.
     CoreMarket(crate::venue::market::CoreMarket),
-    /// The spot quote currencies the core offers to switch to (MoonBot 7.73 N11 BaseCheck,
-    /// `ServerInfo::spot_currencies`), the current one included, as their wire names.
+    /// The quote currencies the core offers to switch to (MoonBot 7.73 N11 BaseCheck,
+    /// `ServerInfo::spot_currencies`), the current one included, as their wire names: a spot core's,
+    /// or a Binance futures core's USDT and USDC.
     ///
     /// Sent from the same handshake as `CoreBase` when the list differs from the one this client
     /// last published; never sent by an older core, whose BaseCheck carries no list. An empty list
-    /// means a core that offers no switch, a futures core for one.
+    /// means a core that offers no switch.
     SpotCurrencies(Vec<String>),
     /// MoonBot build number the core reported in its `BaseCheck` payload, sent at most once per
     /// connection independently of `Identity` and `CoreBase`.
@@ -517,6 +518,21 @@ pub enum FeedMsg {
     /// two different clocks (see `session::core_update`'s counter-not-timestamp design), so this
     /// message exists purely as a tick for a monotonic counter on `CoreData`.
     CoreUpdateRejected,
+    /// The deployers a Hyperliquid futures core can be switched to, from its AuthCheck answer
+    /// (`venue::market::switchable_deployers`).
+    ///
+    /// Sent when a client's answer first yields a list, empty included, and again whenever a later
+    /// answer on the same client reads differently. Every non-Hyperliquid core sends an empty one.
+    KnownDexes(Vec<crate::venue::market::Deployer>),
+    /// This terminal's deployer switch (`CoreCmd::SwitchDex`) left for the core, by the wire name
+    /// it asked for. Opens the store's wait for the core's refusal or its session reset.
+    DexSwitchSent(String),
+    /// The core refused a deployer switch: a log line of the form MoonBot 7.73 N13 writes
+    /// (`SwitchDex rejected …`), with the core's reason. Published from the same unconditional log
+    /// ingestion as [`Self::CoreUpdateRejected`] — the log is the only reply this command has — so a
+    /// core whose Log panel is turned off still surfaces it. It names no client: another
+    /// terminal's refused switch reads the same, and the store only acts on it while it waits.
+    DexSwitchRejected(String),
     /// Whether this core ignores the request to stop its log (`FeedFlags::log_delivery` off).
     ///
     /// The request is local intent with no acknowledgement (MoonProto), and a core older than it

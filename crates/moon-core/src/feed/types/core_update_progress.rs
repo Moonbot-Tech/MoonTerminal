@@ -45,6 +45,9 @@ const RESTART_SERIES_FIRST: u32 = 10;
 const EXTREME_MEMORY_SERIES_FIRST: u32 = 7;
 /// First 7.73 test build that serves a closed trade's saved chart by `ReportUID`: N12.
 const REPORT_CHART_SERIES_FIRST: u32 = 12;
+/// First 7.73 test build that refuses a Hyperliquid deployer switch while it still holds orders
+/// or a position on the current deployer: N13 (MoonBot core commit c96a094, after N12).
+const DEX_SWITCH_SERIES_FIRST: u32 = 13;
 
 /// Whether this core build acts on an addressed update.
 ///
@@ -119,6 +122,24 @@ pub fn core_extreme_memory_supported(version: Option<u32>, suffix: Option<&str>)
 ///     `true` for 7.73 N12 and later, and for any version after 7.73.
 pub fn report_chart_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
     series_build_at_least(version, suffix, REPORT_CHART_SERIES_FIRST)
+}
+
+/// Whether this core build may be offered a Hyperliquid deployer switch (moonproto
+/// `settings().switch_dex()`, MoonBot 7.73 N13).
+///
+/// Every MoonBot that speaks MoonProto takes the command, but only N13 and later refuse it while
+/// orders or a position remain on the current deployer. An older core switches regardless and
+/// leaves that position on a deployer no strategy watches any more, so the terminal offers the
+/// switch only where the build proves the core guards it.
+///
+/// Args:
+///     version: `ServerInfo::server_version`, `773` for 7.73.
+///     suffix: `ServerInfo::version_suffix`, `Some("N13")` for a test build.
+///
+/// Returns:
+///     `true` for 7.73 N13 and later, and for any version after 7.73.
+pub fn dex_switch_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
+    series_build_at_least(version, suffix, DEX_SWITCH_SERIES_FIRST)
 }
 
 /// Whether the reported build is 7.73 test build `first` or newer, or any version after 7.73.

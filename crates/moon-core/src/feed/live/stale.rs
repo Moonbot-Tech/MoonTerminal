@@ -90,6 +90,8 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::SetExtremeMemoryMode(_)
         // Reloads the core's whole market list: as late and unseen as a mode switch.
         | CoreCmd::SetSpotCurrency(_)
+        // Moves the core to another book: a late one lands on positions the operator never saw.
+        | CoreCmd::SwitchDex(_)
         | CoreCmd::UpdateVersion { .. }
         | CoreCmd::SetAutoDetect(_)
         | CoreCmd::CancelAllOrders

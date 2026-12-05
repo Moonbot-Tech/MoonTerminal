@@ -70,6 +70,9 @@ fn classification_separates_actions_from_state() {
     // A Compact switch restarts the core: delivered after an outage it would restart a core
     // nobody chose to restart then.
     assert!(is_live_action(&CoreCmd::SetExtremeMemoryMode(true)));
+    // A deployer switch delivered after an outage would move a core whose orders the operator
+    // last saw before it.
+    assert!(is_live_action(&CoreCmd::SwitchDex("xyz".into())));
 }
 
 /// A forced cancellation pressed during an outage must not fire whenever the core comes back.

@@ -36,12 +36,20 @@ header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
 header.market.tip: "该内核交易的市场与币种。在 MoonBot 窗口中更改；如需其他市场，单独的内核可使交易历史互不混淆。"
-# Spot-currency picker on the market badge (MoonBot 7.73 N11): tooltip, confirmation, refusal.
-header.market.switch_tip: "内核的现货计价币种。点击可更改。"
+# Currency picker on the market badge (MoonBot 7.73 N11: a spot core, or Binance futures USDT/USDC):
+# tooltip, confirmation, refusal.
+header.market.switch_tip: "内核的计价币种。点击可更改。"
 header.market.switch_title: "将币种切换为 %{to}？"
 header.market.switch_question: "内核“%{core}”将从 %{from} 切换到 %{to}。"
 header.market.switch_note: "内核会重新加载市场列表和策略集（MoonBot 为每个币种保存一套），该内核的图表将关闭。"
 header.market.switch_not_sent: "币种切换未发送：%{error}"
+# Hyperliquid deployer picker on the market badge (MoonBot 7.73 N13): tooltip, confirmation, refusal.
+header.market.dex_switch_tip: "该内核交易所在的 Hyperliquid 部署者。点击可更改。"
+header.market.dex_switch_title: "切换到部署者 %{to}？"
+header.market.dex_switch_question: "内核“%{core}”将从 %{from} 切换到 %{to}。"
+header.market.dex_switch_note: "若当前部署者上仍有挂单或持仓，内核会拒绝。否则它会让所有终端重新连接到新的部署者，该内核的图表将关闭。"
+header.market.dex_switch_report_warning: "MoonBot 的报告不记录部署者：以同一币种结算的部署者共用一份交易历史。"
+header.market.dex_switch_not_sent: "部署者切换未发送：%{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "双击打开“资产”"
 # Price ticker in the header, on the right beside the clock.
@@ -613,7 +621,8 @@ shell.engine_action.moon_streamer_settings: "Moon Streamer 设置"
 shell.engine_action.extreme_memory_on: "极限节省内存：开"
 shell.engine_action.extreme_memory_off: "极限节省内存：关"
 shell.engine_action.expand_compact: "按白名单补充 Compact 市场"
-shell.engine_action.spot_currency: "将现货计价货币切换为 %{currency}"
+shell.engine_action.spot_currency: "将计价货币切换为 %{currency}"
+shell.engine_action.dex_switch: "将部署者切换为 %{deployer}"
 shell.engine_action.expand_compact_added: "已按白名单补充 Compact 市场：+%{n}"
 
 # --- Result toasts for a coin-menu strategy-blacklist edit (the menu has no window of its own) ---
@@ -1025,3 +1034,4 @@ shell.compact_restart.action: "重启…"
 shell.engine_action.extreme_memory_needs_linux: "此内核不能远程切换模式，只有以服务方式运行的 Linux 内核可以。在 Windows 上，请在 MoonBot 的系统设置中开启极限节省内存并重启内核。"
 shell.engine_action.extreme_memory_no_answer: "内核没有响应：可能已在重启。重新连接后，Compact 标记会显示新模式。"
 shell.engine_action.spot_currency_no_answer: "内核没有响应：被接受的币种切换会关闭所有连接。重新连接后，标题栏的市场标记会显示新币种。"
+shell.engine_action.dex_switch_no_answer: "内核既没有切换部署者，也没有发来终端能读取的拒绝。MoonBot 只把原因写入自己的日志：在“连接”中为该内核打开“接收内核的日志”，即可在此看到。"

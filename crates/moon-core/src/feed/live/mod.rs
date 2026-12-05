@@ -43,6 +43,7 @@ pub(crate) use commands::revision_stamp;
 mod convert;
 mod deadline;
 mod default_settings;
+mod dex_switch;
 mod dirty;
 mod identity_refresh;
 mod linux_update;
@@ -346,6 +347,7 @@ pub(super) fn run(
     // The spot currencies last published (MoonBot 7.73 N11). Read with the book, from the same
     // replaced answer, and compared for the same reason.
     let mut last_spot_sent: Option<Vec<String>> = None;
+    let mut deployers = dex_switch::DeployerPublisher::default();
     // Tracked separately from `identity_sent`: the two facts come from one payload but are gated
     // on different fields, so one can be publishable while the other is not.
     let mut version_sent = false;
@@ -735,6 +737,7 @@ pub(super) fn run(
                         last_spot_sent = spot;
                     }
                 }
+                deployers.publish(&snap, tx);
             }
         }
 
@@ -2343,6 +2346,7 @@ pub(super) fn run(
                     );
                     let _ = tx.send(FeedMsg::CoreUpdateRejected);
                 }
+                dex_switch::forward_rejection(&l.msg, tx);
             }
         }
         // Alert fires (`DETECT_KIND_ALERT`) arrive as Event::Detect. Also enter this path when

@@ -1993,7 +1993,7 @@ impl SessionManager {
         self.core_market.get(&core)
     }
 
-    /// The spot quote currencies a core offers to switch to, current one included (MoonBot 7.73
+    /// The quote currencies a core offers to switch to, current one included (MoonBot 7.73
     /// N11), as its last handshake stated them.
     ///
     /// Returns:
@@ -2006,7 +2006,8 @@ impl SessionManager {
             .unwrap_or(&[])
     }
 
-    /// Switch a spot core to another quote currency (MoonBot 7.73 N11 `SetSpotCurrency`).
+    /// Switch a core to another quote currency (MoonBot 7.73 N11 `SetSpotCurrency`): a spot core,
+    /// or a Binance futures core that offers USDT and USDC.
     ///
     /// The core reloads its market list and every connected client re-initialises
     /// (`LifecycleEvent::MarketChanged`); its answer, a refusal included, reaches the user as the
@@ -2041,7 +2042,60 @@ impl SessionManager {
         self.send_core_cmd(
             core,
             CoreCmd::SetSpotCurrency(currency.to_string()),
-            "set spot currency",
+            "set quote currency",
+        )
+    }
+
+    /// The deployers the header offers to switch this Hyperliquid futures core to, or `None` when
+    /// it offers none ([`crate::venue::market::deployer_choices`]: a connected futures core of
+    /// MoonBot 7.73 N13 or later listing two or more).
+    pub fn core_deployer_choices(&self, core: CoreId) -> Option<&[crate::venue::market::Deployer]> {
+        let data = self.store.core(core)?;
+        crate::venue::market::deployer_choices(
+            self.core_market(core),
+            &data.deployers,
+            matches!(data.status, crate::feed::ConnStatus::Ready),
+            data.server_version,
+            data.server_version_suffix.as_deref(),
+        )
+    }
+
+    /// Move a Hyperliquid futures core to another deployer (moonproto `switch_dex`).
+    ///
+    /// MoonBot 7.73 N13 and later refuse while orders or a position remain on the current
+    /// deployer, writing the reason to their log, which reaches the user as an Engine action
+    /// toast; an accepted switch closes every client's session and the core comes back on the new
+    /// deployer (`LifecycleEvent::MarketChanged`). Refused here unless the header would offer the
+    /// pick: the core connected, its build guarding the switch, the deployer listed and not the one
+    /// it trades on already.
+    ///
+    /// Args:
+    ///     core: Core to switch.
+    ///     deployer: Wire name of the deployer, one of [`Self::core_deployer_choices`]; empty for
+    ///         the main book.
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued; `Err` naming why it was not.
+    pub fn switch_core_deployer(&self, core: CoreId, deployer: &str) -> Result<()> {
+        let Some(choices) = self.core_deployer_choices(core) else {
+            return Err(anyhow!("the core offers no deployer switch now"));
+        };
+        if !choices
+            .iter()
+            .any(|d| d.name.eq_ignore_ascii_case(deployer))
+        {
+            return Err(anyhow!("the core does not list deployer {deployer:?}"));
+        }
+        if self
+            .core_market(core)
+            .is_some_and(|market| market.trades_on_deployer(deployer))
+        {
+            return Err(anyhow!("the core already trades on deployer {deployer:?}"));
+        }
+        self.send_core_cmd(
+            core,
+            CoreCmd::SwitchDex(deployer.to_string()),
+            "switch deployer",
         )
     }
 
