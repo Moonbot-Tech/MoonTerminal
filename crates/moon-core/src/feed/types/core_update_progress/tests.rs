@@ -61,3 +61,18 @@ fn only_7_73_n12_and_later_versions_serve_the_saved_trade_chart() {
     assert!(!report_chart_supported(Some(772), Some("N12")));
     assert!(!report_chart_supported(None, Some("N12")));
 }
+
+/// The deployer switch is offered from N13, the first build that refuses it over open orders or
+/// a position: N12 takes the command unguarded and must not get the picker.
+#[test]
+fn only_7_73_n13_and_later_versions_are_offered_a_deployer_switch() {
+    assert!(dex_switch_supported(Some(773), Some("N13")));
+    assert!(dex_switch_supported(Some(773), Some("n14")));
+    assert!(dex_switch_supported(Some(774), None));
+
+    assert!(!dex_switch_supported(Some(773), Some("N12")));
+    assert!(!dex_switch_supported(Some(773), Some("")));
+    assert!(!dex_switch_supported(Some(773), None));
+    assert!(!dex_switch_supported(Some(772), Some("N13")));
+    assert!(!dex_switch_supported(None, Some("N13")));
+}

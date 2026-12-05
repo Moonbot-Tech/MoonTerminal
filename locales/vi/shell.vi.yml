@@ -36,12 +36,20 @@ header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
 header.market.tip: "Thị trường và đồng tiền mà lõi giao dịch. Được thay đổi trong cửa sổ MoonBot; với thị trường khác, một lõi riêng giữ lịch sử giao dịch tách biệt."
-# Spot-currency picker on the market badge (MoonBot 7.73 N11): tooltip, confirmation, refusal.
-header.market.switch_tip: "Đồng tiền spot của lõi. Nhấp để đổi."
+# Currency picker on the market badge (MoonBot 7.73 N11: a spot core, or Binance futures USDT/USDC):
+# tooltip, confirmation, refusal.
+header.market.switch_tip: "Đồng tiền của lõi. Nhấp để đổi."
 header.market.switch_title: "Đổi đồng tiền sang %{to}?"
 header.market.switch_question: "Lõi \"%{core}\" sẽ chuyển từ %{from} sang %{to}."
 header.market.switch_note: "Lõi tải lại danh sách thị trường và bộ chiến lược (MoonBot giữ một bộ cho mỗi đồng tiền), và các biểu đồ của lõi này sẽ đóng."
 header.market.switch_not_sent: "Chưa gửi lệnh đổi đồng tiền: %{error}"
+# Hyperliquid deployer picker on the market badge (MoonBot 7.73 N13): tooltip, confirmation, refusal.
+header.market.dex_switch_tip: "Deployer Hyperliquid mà lõi đang giao dịch. Nhấp để đổi."
+header.market.dex_switch_title: "Chuyển sang deployer %{to}?"
+header.market.dex_switch_question: "Lõi \"%{core}\" sẽ chuyển từ %{from} sang %{to}."
+header.market.dex_switch_note: "Lõi sẽ từ chối khi còn lệnh hoặc vị thế trên deployer hiện tại. Nếu không, lõi kết nối lại mọi terminal trên deployer mới và các biểu đồ của lõi này sẽ đóng."
+header.market.dex_switch_report_warning: "Báo cáo của MoonBot không lưu deployer: các deployer thanh toán cùng một đồng tiền dùng chung một lịch sử giao dịch."
+header.market.dex_switch_not_sent: "Chưa gửi lệnh đổi deployer: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Nhấp đúp mở Tài sản"
 # Price ticker in the header, on the right beside the clock.
@@ -613,7 +621,8 @@ shell.engine_action.moon_streamer_settings: "Cài đặt Moon Streamer"
 shell.engine_action.extreme_memory_on: "Tiết kiệm RAM tối đa: bật"
 shell.engine_action.extreme_memory_off: "Tiết kiệm RAM tối đa: tắt"
 shell.engine_action.expand_compact: "Bổ sung thị trường Compact theo danh sách trắng"
-shell.engine_action.spot_currency: "Đổi tiền tệ spot sang %{currency}"
+shell.engine_action.spot_currency: "Đổi tiền tệ sang %{currency}"
+shell.engine_action.dex_switch: "Đổi deployer sang %{deployer}"
 shell.engine_action.expand_compact_added: "Đã bổ sung thị trường Compact theo danh sách trắng: +%{n}"
 
 # --- Result toasts for a coin-menu strategy-blacklist edit (the menu has no window of its own) ---
@@ -1025,3 +1034,4 @@ shell.compact_restart.action: "Khởi động lại…"
 shell.engine_action.extreme_memory_needs_linux: "lõi này không chuyển chế độ từ xa; chỉ lõi Linux chạy dưới dạng dịch vụ mới làm được. Trên Windows, hãy bật tiết kiệm RAM tối đa trong cài đặt hệ thống của MoonBot rồi khởi động lại lõi."
 shell.engine_action.extreme_memory_no_answer: "Lõi không phản hồi: có thể nó đang khởi động lại. Sau khi kết nối lại, nhãn Compact sẽ cho thấy chế độ mới."
 shell.engine_action.spot_currency_no_answer: "Lõi không phản hồi: lệnh đổi đồng tiền được chấp nhận sẽ đóng mọi kết nối. Sau khi kết nối lại, nhãn thị trường trên thanh đầu sẽ cho thấy đồng tiền mới."
+shell.engine_action.dex_switch_no_answer: "Lõi không đổi deployer và cũng không gửi lời từ chối mà terminal đọc được. MoonBot chỉ ghi lý do vào nhật ký của nó: hãy bật \"Nhận nhật ký từ core\" cho lõi này trong Kết nối để xem tại đây."

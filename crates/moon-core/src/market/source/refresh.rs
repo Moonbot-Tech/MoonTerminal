@@ -772,6 +772,35 @@ impl MarketDataSource {
         archive.answered(core, market, epoch, ticket, answer);
     }
 
+    /// `core`'s process restarted on the same market and MoonProto confirmed the new process on
+    /// the client the feed kept (`FeedMsg::RestartConfirmed`).
+    ///
+    /// The chart archive gate keys "asked once" on the client's install epoch, which a kept
+    /// client does not move; the restart is a new session all the same. Open charts then ask the
+    /// new process for its own archive and, once it answered, for ChartServer, and a ChartServer
+    /// refusal the departed process gave (an older build, another licence) no longer holds — see
+    /// `ArchiveGate::new_process` for the requests MoonProto keeps re-sending itself. The coarse
+    /// candle backfill's attempts are forgotten as a respawn forgot them ([`Self::set_client`]),
+    /// so the restart's hole may be backfilled too. MoonProto's splice is untouched: the rows the
+    /// kept rings hold stay, an archive's span replaces the overlap.
+    pub fn archive_restart_confirmed(&self, core: CoreId) {
+        let inner = self.inner.read().expect("market source poisoned");
+        inner.archive.new_process(core);
+        inner.native_backfill.forget_provider(core);
+    }
+
+    /// `core`'s config arrived with its ChartServer switch on (`FeedMsg::CoreConfig`): markets the
+    /// archive gate held back while it was off load on their next read.
+    pub fn archive_switch_on(&self, core: CoreId) {
+        let archive = self
+            .inner
+            .read()
+            .expect("market source poisoned")
+            .archive
+            .clone();
+        archive.switch_turned_on(core);
+    }
+
     /// Pull this market's book from its routed tape, refusing an ownership change mid-read.
     pub fn refresh_market(&self, core: CoreId, market: &str) -> bool {
         let (provider, client, store, elapsed_ms, orderbook_kind) = {

@@ -756,3 +756,33 @@ fn telemetry_drain_retains_every_sample_without_waking_unrelated_views() {
         "connection changes still wake their consumers"
     );
 }
+
+/// The deployer switch's no-answer toast is queued on a Ping, the only message a quiet core sends:
+/// that drain must wake the UI, whose active shell drains the toasts. Breaks when the Ping arm
+/// wakes only on a Compact edge again, and the toast waits for an unrelated change.
+#[test]
+fn a_toast_queued_on_a_ping_wakes_the_ui() {
+    let (mut session, tx) = super::trade_sound_tests::fixture();
+    {
+        let core = session.store.core_mut(1).unwrap();
+        core.dex_switch = Some(crate::session::store::DexSwitchWait {
+            to: "xyz".to_string(),
+            conn_epoch: core.conn_epoch,
+            sent_ms: 0,
+        });
+    }
+    tx.send(FeedMsg::SysStatus(crate::feed::CoreSysStatus::default()))
+        .unwrap();
+    assert!(
+        session.drain().ui_state,
+        "the queued toast must reach the shell"
+    );
+    assert!(session.store.core(1).unwrap().has_engine_actions());
+
+    tx.send(FeedMsg::SysStatus(crate::feed::CoreSysStatus::default()))
+        .unwrap();
+    assert!(
+        !session.drain().ui_state,
+        "an undrained toast does not wake the UI on every Ping"
+    );
+}

@@ -43,6 +43,7 @@ pub(crate) use commands::revision_stamp;
 mod convert;
 mod deadline;
 mod default_settings;
+mod dex_switch;
 mod dirty;
 mod identity_refresh;
 mod linux_update;
@@ -145,40 +146,6 @@ pub(crate) fn coalesced_order_rows(
         rows,
         captured_turns,
         round_trip_fee_pct: None,
-    }
-}
-
-/// `ServerInfo` allocation observed at `ServerRestart`, pinned until version publication.
-///
-/// `_snap` is the `Arc<MoonStateSnapshot>` from `client.snapshot()`. That snapshot owns a clone of
-/// the inner `Arc<ServerInfo>`, so `addr` stays allocated and cannot be handed to the replacement
-/// process's BaseCheck while this value is held. Dropping it releases the pin.
-struct PinnedRestartInfo {
-    _snap: Arc<MoonStateSnapshot>,
-    addr: usize,
-}
-
-impl PinnedRestartInfo {
-    /// Pin `snap` and record the address of its `ServerInfo`.
-    ///
-    /// Args:
-    ///     snap: Snapshot returned by `client.snapshot()` at `ServerRestart`.
-    ///
-    /// Returns:
-    ///     The pin. [`Self::addr`] is compared and never dereferenced.
-    fn pin(snap: Arc<MoonStateSnapshot>) -> Self {
-        Self {
-            addr: snap.server_info() as *const _ as usize,
-            _snap: snap,
-        }
-    }
-
-    /// Address of the pinned `ServerInfo`.
-    ///
-    /// Returns:
-    ///     The allocation address captured in [`Self::pin`]. Compared, never dereferenced.
-    fn addr(&self) -> usize {
-        self.addr
     }
 }
 
@@ -380,13 +347,13 @@ pub(super) fn run(
     // The spot currencies last published (MoonBot 7.73 N11). Read with the book, from the same
     // replaced answer, and compared for the same reason.
     let mut last_spot_sent: Option<Vec<String>> = None;
+    let mut deployers = dex_switch::DeployerPublisher::default();
     // Tracked separately from `identity_sent`: the two facts come from one payload but are gated
     // on different fields, so one can be publishable while the other is not.
     let mut version_sent = false;
-    // Snapshot captured at the last `ServerRestart`, held so its `ServerInfo` address cannot
-    // be reused until publication. `None` after publication, so a same-process
-    // reconnect still republishes MoonProto's retained snapshot.
-    let mut version_restart_info: Option<PinnedRestartInfo> = None;
+    // Withholds the build from a `ServerRestart` until MoonProto confirms the new process's
+    // identity with `Event::IdentityUpdated`; see `publish_gate::RestartIdentity`.
+    let mut restart_identity = publish_gate::RestartIdentity::default();
     // Which run-state halves the MoonBot instance CURRENTLY on the other end has reported.
     //
     // Not "has the terminal ever seen them": MoonProto keeps its retained state across a server
@@ -466,8 +433,8 @@ pub(super) fn run(
     // Last HyperLiquid quota written to `channels.hl_limit`, so the channel reports the value the
     // snapshot HOLDS and not only the moments it changes. `None` means nothing written yet.
     let mut hl_last_logged: Option<Option<u64>> = None;
-    // Whether this core has ever sent an observer snapshot to this run. A reconnect asks for a
-    // fresh one only then: a core too old for the service API would never answer, and a core
+    // Whether this core process has sent an observer snapshot to this run; reset when moonproto
+    // drops the observers on `SessionReset`. A reconnect asks for a fresh one only then: a core too old for the service API would never answer, and a core
     // whose observer block nobody opened has no surface waiting for one — the expert window asks
     // for itself when it opens the block.
     let mut watchdog_seen = false;
@@ -675,6 +642,21 @@ pub(super) fn run(
         // `exchange_code` establishes; a build number is a fact about the core process itself, and
         // a core that reports no exchange code — which lands it in the unidentified group, the
         // rows an operator inspects most — would otherwise never report its build either.
+        // Raised when a confirmed identity releases the build later in this pass, so the loop runs
+        // the next publication pass at once instead of sleeping to its next deadline.
+        let mut publish_build_now = false;
+        // A restart MoonProto has not confirmed within the bound leaves the kept client without
+        // its build and its domain; only a fresh client recovers that, so ask for one.
+        if restart_identity.take_overdue(Instant::now()) {
+            log::warn!(
+                "core {} identity not confirmed {}s after a restart, respawn requested",
+                crate::feed::core_label(server.id),
+                publish_gate::RESTART_CONFIRM_BOUND.as_secs()
+            );
+            let _ = tx.send(FeedMsg::IdentityStale(
+                crate::feed::IdentityStaleCause::RestartUnconfirmed,
+            ));
+        }
         if let Some(snap) = client.snapshot() {
             // Address of the Arc's `ServerInfo`. `set_session_identity`
             // allocates a new Arc when the new process's BaseCheck lands, even if the bytes
@@ -688,31 +670,23 @@ pub(super) fn run(
             // republish the build on the very next pass and repopulate a store that had just
             // cleared it, leaving a core displaying a build while it is visibly not connected.
             //
-            // A `ServerRestart` withholds only the letter from the pinned snapshot: event
-            // draining and snapshot refresh are unordered, so the pin can already be fresh.
-            // Always publish the number so Waiting can advance. The respawned client's new
-            // run has no pin and publishes the fresh letter; judging requires that new epoch.
+            // After a `ServerRestart` the retained snapshot describes the process that went away
+            // until MoonProto confirms the new one's version and account together; the build waits
+            // for that, number and letter alike, and goes out on the pass right after the
+            // confirmation, which `publish_build_now` wakes.
             //
             // `version_sent` limits only CoreVersion publication, including an absent build.
             // The snapshot is still examined every pass for account-currency changes.
-            let predates_restart = publish_gate::server_info_predates_restart(
-                info_addr,
-                version_restart_info.as_ref().map(PinnedRestartInfo::addr),
-            );
-            if is_ready && !version_sent {
+            if is_ready && !version_sent && !restart_identity.withholds() {
                 if let Some(version) = info.server_version {
-                    // Outside the restart pin, preserve the snapshot's letter distinction:
-                    // `Some("")` is a release and `None` means no letter was reported.
+                    // Preserve the snapshot's letter distinction: `Some("")` is a release and
+                    // `None` means no letter was reported.
                     let _ = tx.send(FeedMsg::CoreVersion {
                         version,
-                        suffix: publish_gate::letter_to_publish(
-                            info.version_suffix.clone(),
-                            predates_restart,
-                        ),
+                        suffix: info.version_suffix.clone(),
                     });
                 }
                 version_sent = true;
-                version_restart_info = None;
             }
             if !identity_sent {
                 if let Some(code) = info.exchange_code {
@@ -763,6 +737,7 @@ pub(super) fn run(
                         last_spot_sent = spot;
                     }
                 }
+                deployers.publish(&snap, tx);
             }
         }
 
@@ -809,8 +784,8 @@ pub(super) fn run(
                     crate::feed::core_label(server.id)
                 );
             }
-            // The restarted process may run on another exchange, and this run publishes the venue
-            // only once: only a respawn can publish the venue it has now.
+            // A market switch, including a restarted process that came back on another market,
+            // replaced the venue this run published once: only a respawn can publish the new one.
             if let Some(cause) = identity_refresh::stale_on_lifecycle(&ev) {
                 let _ = tx.send(FeedMsg::IdentityStale(cause));
             }
@@ -895,31 +870,36 @@ pub(super) fn run(
                     // Same rule, higher stakes: this queue also holds manual ORDERS, priced off a
                     // chart the departed process was feeding.
                     client_settings_sequence.forget_queue(server.id);
-                    // moonproto drops its retained Telegram snapshot on a peer-token / ServerToken
-                    // change with no event; a restart is the same hole. Nothing left to show muted.
-                    let _ = tx.send(FeedMsg::Telegram(None));
-                    // Same hole for the observers (moonproto clears that snapshot on a new peer
-                    // token), and their row ids die with the process that issued them.
-                    let _ = tx.send(FeedMsg::Watchdog(None));
-                    watchdog_seen = false;
-                    // And for the VPS Ubuntu state, which moonproto clears in the same place. The
-                    // replacement process answers its own GetState, which refills it.
-                    let _ = tx.send(FeedMsg::LinuxUpdate(None));
-                    // An addressed update's stage belongs to the process that went away; the
-                    // replacement starts without one.
+                    // Telegram, the observers, the VPS Ubuntu state, the test build and the
+                    // diagnostics are cleared by MoonProto itself, which announces it with
+                    // `SettingsEvent::SessionReset`; the settings block re-reads them on it.
+                    // An addressed update's stage is this terminal's, not MoonProto's: it belongs
+                    // to the process that went away, and the replacement starts without one.
                     let _ = tx.send(FeedMsg::CoreUpdateProgress(None));
-                    // The discovered test build too: moonproto clears it on the same token change
-                    // without an event, and the replacement reports its own.
-                    let _ = tx.send(FeedMsg::CoreTestBuild(None));
                     // The wallet lists were answered by the process that went away, and MoonProto
                     // keeps them. Republish them as never answered: the replacement may run
                     // another account, and only its own answer may date them again.
                     wallet_arrivals.forget();
                     last_transfer_rev = u64::MAX;
-                    // Keep this snapshot alive. BaseCheck frees the old `Arc<ServerInfo>`, and the
-                    // replacement can be allocated at the same address; holding the snapshot pins
-                    // that allocation until its letter-publication decision is made.
-                    version_restart_info = client.snapshot().map(PinnedRestartInfo::pin);
+                    // The retained version and account belong to the departed process until
+                    // MoonProto confirms the new pair.
+                    restart_identity.server_restarted(Instant::now());
+                    if restart_identity.take_restart_confirmed() {
+                        let _ = tx.send(FeedMsg::RestartConfirmed);
+                    }
+                    // This run used to end here: the session replaced the client on every
+                    // restart. It keeps the client now, so the per-process facts a fresh run
+                    // would have started without are dropped here instead. The Ping-borne
+                    // Compact mode is re-read from the new process's first Ping, the whitelist
+                    // baseline is what the new process loaded at its start, its first market
+                    // list is not a turnover, and its API key is asked about at its Ready.
+                    // Reset together, as a fresh run starts them: the mode stays unpublished
+                    // through the Ping-less gap instead of reaching the recorders as unknown.
+                    compact_flag = compact_expand::CompactFlag::default();
+                    compact_published = None;
+                    whitelist_watch = compact_expand::WhitelistWatch::default();
+                    turnover_armed = false;
+                    account_reconciliation = AccountReconciliation::new(Instant::now());
                     ConnStatus::Stage("server restart…".into())
                 }
                 LifecycleEvent::MarketChanged { previous, current } => {
@@ -1159,6 +1139,7 @@ pub(super) fn run(
                 }
             }
         }
+        restart_identity.lifecycle_drained();
         // Propagate a terminal startup failure as Err so the app-level loop recreates the client;
         // moonproto cannot revive this runtime itself.
         if let Some(e) = connect_failed {
@@ -1169,6 +1150,19 @@ pub(super) fn run(
         // only after an actual event instead of polling continuously every 8 ms.
         events.clear();
         event_queue.drain_events_into(&mut events);
+        // Read before the station filter, which keeps no identity event: a restart's build is
+        // withheld on every host until MoonProto confirms the new process's version and account.
+        let mut restart_confirmed_in_batch = false;
+        if events.iter().any(|ev| matches!(ev, Event::IdentityUpdated)) {
+            let current = client
+                .snapshot()
+                .is_some_and(|snap| snap.identity_is_current());
+            if restart_identity.identity_updated(current) {
+                version_sent = false;
+                publish_build_now = true;
+            }
+            restart_confirmed_in_batch = restart_identity.take_restart_confirmed();
+        }
         // Read before the station filter, which has no reason to keep market-list events: a hot
         // exchange switch shows only as a refresh that adds most of a new venue's universe.
         let mut list_applied = false;
@@ -1684,6 +1678,12 @@ pub(super) fn run(
                 _ => {}
             }
         }
+        // After this batch's archive answers went out above, so the session settles them before
+        // it reopens what the departed process answered. Answers that come later (MoonProto's own
+        // re-send of a request still open) belong to requests the gate leaves untouched.
+        if restart_confirmed_in_batch && tx.send(FeedMsg::RestartConfirmed).is_err() {
+            break;
+        }
         if !engine_actions.is_empty() && tx.send(FeedMsg::EngineActions(engine_actions)).is_err() {
             break;
         }
@@ -1921,17 +1921,26 @@ pub(super) fn run(
         // core too old for the extension simply never sends one. That is the whole compatibility
         // story — see `CoreProblems::supported`.
         //
-        // An operator-requested re-read is a SECOND reason to read the same retained state, so it
-        // joins the event gate rather than branching beside it. There is no event to wait for: the
-        // wire cannot be asked for a list, and moonproto empties this state without one when a
-        // ServerToken changes — see `CoreCmd::RefreshProblems`. Either reason reads the same
-        // snapshot through the same projection, so one gate is all the difference between them.
+        // `SessionReset` is the third: moonproto empties this state when a new session or a new
+        // core process begins, and the re-read replaces the previous instance's findings with the
+        // honest "this core has not told this connection anything" until the core pushes its own.
+        //
+        // An operator-requested re-read is one more reason to read the same retained state, so it
+        // joins the event gate rather than branching beside it — see `CoreCmd::RefreshProblems`.
+        // Every reason reads the same snapshot through the same projection, so one gate is all
+        // the difference between them.
+        // moonproto dropped this session's problems, Telegram, observers and update states.
+        let session_reset = events
+            .iter()
+            .any(|ev| matches!(ev, Event::Settings(SettingsEvent::SessionReset)));
         let want_problems = problems_relist
             || events.iter().any(|ev| {
                 matches!(
                     ev,
                     &Event::Settings(
-                        SettingsEvent::ProblemsUpdated | SettingsEvent::ProblemConfirmed { .. }
+                        SettingsEvent::ProblemsUpdated
+                            | SettingsEvent::ProblemConfirmed { .. }
+                            | SettingsEvent::SessionReset
                     )
                 )
             });
@@ -1953,17 +1962,20 @@ pub(super) fn run(
         //
         // A Telegram service acknowledgement counts too: moonproto folds the state it carries into
         // the retained snapshot WITHOUT emitting `TelegramUpdated` for it, so reading on that event
-        // alone would leave the outgoing-bot answer (#1174) off screen until the next push.
+        // alone would leave the outgoing-bot answer (#1174) off screen until the next push. So
+        // does `SessionReset`, on which moonproto has dropped the previous session's snapshot.
         let telegram = settings_event_snapshot(
             &events,
             &client,
             |ev| {
-                matches!(ev, &Event::Settings(SettingsEvent::TelegramUpdated))
-                    || matches!(
-                        ev,
-                        Event::Settings(SettingsEvent::ServiceSettingsApplied(result))
-                            if matches!(result.state, ServiceSettingsState::Telegram(_))
-                    )
+                matches!(
+                    ev,
+                    &Event::Settings(SettingsEvent::TelegramUpdated | SettingsEvent::SessionReset)
+                ) || matches!(
+                    ev,
+                    Event::Settings(SettingsEvent::ServiceSettingsApplied(result))
+                        if matches!(result.state, ServiceSettingsState::Telegram(_))
+                )
             },
             |state| {
                 Some(
@@ -1979,22 +1991,38 @@ pub(super) fn run(
             if tx.send(FeedMsg::Telegram(telegram)).is_err() {
                 break;
             }
+            // A reset is not an answer: the store reads any snapshot as one, so a reset with no
+            // Telegram reply beside it ends stale until the core's push or a refresh answers.
+            let answered = events.iter().any(|ev| {
+                matches!(ev, &Event::Settings(SettingsEvent::TelegramUpdated))
+                    || matches!(
+                        ev,
+                        Event::Settings(SettingsEvent::ServiceSettingsApplied(result))
+                            if matches!(result.state, ServiceSettingsState::Telegram(_))
+                    )
+            });
+            if session_reset && !answered && tx.send(FeedMsg::TelegramStale).is_err() {
+                break;
+            }
         }
         // The core's observers. Read from the RETAINED snapshot — moonproto keeps the newest
         // revision, so a delayed reply cannot roll it back — on a push AND on an observer
         // acknowledgement, which carries the resulting state without a `WatchDogsUpdated` of its
-        // own (a refresh is answered that way alone). Wrapped in `Some` because `None` is a real
-        // answer: an older core holds none.
+        // own (a refresh is answered that way alone), and on `SessionReset`, which drops the
+        // previous session's observers and their row ids. Wrapped in `Some` because `None` is a
+        // real answer: an older core holds none.
         let watchdog = settings_event_snapshot(
             &events,
             &client,
             |ev| {
-                matches!(ev, &Event::Settings(SettingsEvent::WatchDogsUpdated))
-                    || matches!(
-                        ev,
-                        Event::Settings(SettingsEvent::ServiceSettingsApplied(result))
-                            if matches!(result.state, ServiceSettingsState::Watchdog(_))
-                    )
+                matches!(
+                    ev,
+                    &Event::Settings(SettingsEvent::WatchDogsUpdated | SettingsEvent::SessionReset)
+                ) || matches!(
+                    ev,
+                    Event::Settings(SettingsEvent::ServiceSettingsApplied(result))
+                        if matches!(result.state, ServiceSettingsState::Watchdog(_))
+                )
             },
             |state| {
                 Some(
@@ -2007,6 +2035,10 @@ pub(super) fn run(
             },
         );
         if let Some(watchdog) = watchdog {
+            // The reset dropped the previous session's observers; this read is the new start.
+            if session_reset {
+                watchdog_seen = false;
+            }
             watchdog_seen |= watchdog.is_some();
             if tx.send(FeedMsg::Watchdog(watchdog)).is_err() {
                 break;
@@ -2017,10 +2049,18 @@ pub(super) fn run(
         // event arrives before `Ready` too, which is what lets a rebooting host show its recovery
         // while the core is still logging in. Answers to this terminal's requests follow the
         // state, so a refusal finds the state it was refused against already in the store.
+        // `SessionReset` drops it; the new session's own state refills it.
         let linux = settings_event_snapshot(
             &events,
             &client,
-            |ev| matches!(ev, Event::Settings(SettingsEvent::LinuxUpdate { .. })),
+            |ev| {
+                matches!(
+                    ev,
+                    Event::Settings(
+                        SettingsEvent::LinuxUpdate { .. } | SettingsEvent::SessionReset
+                    )
+                )
+            },
             |state| {
                 Some(
                     state
@@ -2039,11 +2079,18 @@ pub(super) fn run(
         // The latest test build (MoonBot 7.73 N8+). Read from the RETAINED state, where moonproto
         // keeps the newest revision, so a delayed duplicate cannot roll it back. It arrives before
         // `Ready`; a reconnect to the same process re-announces nothing, which is why the store
-        // keeps it across a lost link. Reading it starts no check and installs nothing.
+        // keeps it across a lost link. A new session or process is different: moonproto drops the
+        // state and says so with `SessionReset`, and the re-read clears the store with it.
+        // Reading it starts no check and installs nothing.
         let test_build = settings_event_snapshot(
             &events,
             &client,
-            |ev| matches!(ev, Event::Settings(SettingsEvent::TestUpdateChanged)),
+            |ev| {
+                matches!(
+                    ev,
+                    Event::Settings(SettingsEvent::TestUpdateChanged | SettingsEvent::SessionReset)
+                )
+            },
             |state| {
                 Some(
                     state
@@ -2310,6 +2357,7 @@ pub(super) fn run(
                     );
                     let _ = tx.send(FeedMsg::CoreUpdateRejected);
                 }
+                dex_switch::forward_rejection(&l.msg, tx);
             }
         }
         // Alert fires (`DETECT_KIND_ALERT`) arrive as Event::Detect. Also enter this path when
@@ -3315,6 +3363,8 @@ pub(super) fn run(
             trace_wait,
             chart_text.repair_wait(wait_now),
             Some(ping_clock.wait(wait_now)),
+            publish_build_now.then_some(Duration::ZERO),
+            restart_identity.wait(wait_now),
         ]
         .into_iter()
         .flatten()

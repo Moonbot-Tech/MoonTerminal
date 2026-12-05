@@ -54,13 +54,21 @@ pub enum EngineActionKind {
         /// Markets the core added; `None` when the action failed.
         added: Option<u32>,
     },
-    /// A spot quote-currency switch (moonproto `settings().set_spot_currency()`, MoonBot 7.73
-    /// N11). The terminal does not send this yet; another client of the same core can, and its
-    /// result reaches here. An accepted switch closes the core's sessions and arrives as a
+    /// A quote-currency switch (moonproto `settings().set_spot_currency()`, MoonBot 7.73 N11) of a
+    /// spot core or of a Binance futures core, sent from the header's market badge or by another
+    /// client of the same core. An accepted switch closes the core's sessions and arrives as a
     /// market change on the connection, so a success here may never be seen at all.
     SpotCurrency {
         /// The quote currency asked for, as the core names it (`USDC`).
         currency: String,
+    },
+    /// This terminal's Hyperliquid deployer switch (moonproto `settings().switch_dex()`) failed:
+    /// it could not leave, the core refused it in its log, or nothing came back in time. Only
+    /// failures use it: an accepted switch closes the core's sessions, and the header's market
+    /// badge shows the new deployer after the reconnect.
+    DexSwitch {
+        /// The deployer's wire name; empty for the main book.
+        deployer: String,
     },
     /// This terminal's process restart request (moonproto `settings().request_core_restart()`,
     /// MoonBot 7.73 N10+) could not leave or was refused. Only failures use it: an acceptance is

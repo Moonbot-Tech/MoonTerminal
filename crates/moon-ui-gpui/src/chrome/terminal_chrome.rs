@@ -51,7 +51,7 @@ fn gear_trigger() -> MoonButton {
 ///     shell: Shell owning controlled header popovers and window actions.
 ///     ticker_sel: Optional core and market selected for the ticker readout.
 ///     core_selector_open: Whether the active-core selector is open.
-///     market_open: Whether the market badge's spot-currency picker is open.
+///     market_open: Whether the market badge's picker (currency or deployer) is open.
 ///     core_settings_open: Whether the core-settings popover is open.
 ///     core_settings_content: Lazily built content for the open core-settings popover.
 ///     quiet_settings_open: Whether the quiet-mode ("sleep") settings popover is open.
@@ -236,9 +236,9 @@ pub fn header(
                     cx,
                 ))
                 // The core's book and settlement token, as MoonBot's button beside the exchange
-                // name names them (#855); a picker on a spot core that offers several currencies
-                // (MoonBot 7.73 N11). It reads the same `scoped_core` as the balance, so Overview
-                // draws none.
+                // name names them (#855); a picker on a core that offers several quote currencies
+                // (MoonBot 7.73 N11) or a Hyperliquid futures core listing several deployers
+                // (N13). It reads the same `scoped_core` as the balance, so Overview draws none.
                 .children(crate::chrome::market_badge::market_badge(
                     scoped,
                     &backend,

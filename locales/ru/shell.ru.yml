@@ -36,12 +36,20 @@ header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
 header.market.tip: "Рынок и валюта, на которых торгует ядро. Меняются в окне MoonBot; для другого рынка лучше отдельное ядро — история сделок не смешается."
-# Spot-currency picker on the market badge (MoonBot 7.73 N11): tooltip, confirmation, refusal.
-header.market.switch_tip: "Валюта спота ядра. Нажмите, чтобы сменить."
+# Currency picker on the market badge (MoonBot 7.73 N11: a spot core, or Binance futures USDT/USDC):
+# tooltip, confirmation, refusal.
+header.market.switch_tip: "Валюта ядра. Нажмите, чтобы сменить."
 header.market.switch_title: "Сменить валюту на %{to}?"
 header.market.switch_question: "Ядро «%{core}» перейдёт с %{from} на %{to}."
 header.market.switch_note: "Ядро перезагрузит список рынков и набор стратегий (у MoonBot он свой для каждой валюты), а графики этого ядра закроются."
 header.market.switch_not_sent: "Смена валюты не отправлена: %{error}"
+# Hyperliquid deployer picker on the market badge (MoonBot 7.73 N13): tooltip, confirmation, refusal.
+header.market.dex_switch_tip: "Деплоер Hyperliquid, на котором торгует ядро. Нажмите, чтобы сменить."
+header.market.dex_switch_title: "Перейти на деплоер %{to}?"
+header.market.dex_switch_question: "Ядро «%{core}» перейдёт с %{from} на %{to}."
+header.market.dex_switch_note: "Если на текущем деплоере остались заявки или позиция, ядро откажет. Иначе оно переподключит все терминалы уже на новом деплоере, а графики этого ядра закроются."
+header.market.dex_switch_report_warning: "В отчёте MoonBot деплоер не сохраняется: у деплоеров с одной валютой расчёта общая история сделок."
+header.market.dex_switch_not_sent: "Смена деплоера не отправлена: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Двойной клик — открыть Активы"
 # Price ticker in the header, on the right beside the clock.
@@ -613,7 +621,8 @@ shell.engine_action.moon_streamer_settings: "Настройки Moon Streamer"
 shell.engine_action.extreme_memory_on: "Экстремальная экономия RAM: вкл"
 shell.engine_action.extreme_memory_off: "Экстремальная экономия RAM: выкл"
 shell.engine_action.expand_compact: "Дополнение рынков Compact по белым спискам"
-shell.engine_action.spot_currency: "Смена валюты спота на %{currency}"
+shell.engine_action.spot_currency: "Смена валюты на %{currency}"
+shell.engine_action.dex_switch: "Переход на деплоер %{deployer}"
 shell.engine_action.expand_compact_added: "Рынки Compact дополнены по белым спискам: +%{n}"
 
 # --- Result toasts for a coin-menu strategy-blacklist edit (the menu has no window of its own) ---
@@ -1025,3 +1034,4 @@ shell.compact_restart.action: "Перезапустить…"
 shell.engine_action.extreme_memory_needs_linux: "это ядро не переключает режим удалённо — только Linux-ядро, запущенное как служба. На Windows включите «Экстремальная экономия ОЗУ» в системных настройках MoonBot и перезапустите ядро."
 shell.engine_action.extreme_memory_no_answer: "Ядро не ответило: возможно, оно уже перезапускается. После переподключения новый режим покажет значок Compact."
 shell.engine_action.spot_currency_no_answer: "Ядро не ответило: принятая смена валюты закрывает все подключения. После переподключения новую валюту покажет метка рынка в шапке."
+shell.engine_action.dex_switch_no_answer: "Ядро не сменило деплоер и не прислало отказ, который терминал смог бы прочесть. Причину MoonBot пишет только в свой лог: включите «Получать лог от ядра» для этого ядра в «Подключениях», чтобы видеть её здесь."

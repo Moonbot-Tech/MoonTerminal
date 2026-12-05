@@ -36,12 +36,20 @@ header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
 header.market.tip: "O mercado e a moeda com que o núcleo opera. Alteram-se numa janela do MoonBot; para outro mercado, um núcleo separado mantém o histórico de operações à parte."
-# Spot-currency picker on the market badge (MoonBot 7.73 N11): tooltip, confirmation, refusal.
-header.market.switch_tip: "Moeda spot do núcleo. Clique para alterá-la."
+# Currency picker on the market badge (MoonBot 7.73 N11: a spot core, or Binance futures USDT/USDC):
+# tooltip, confirmation, refusal.
+header.market.switch_tip: "Moeda do núcleo. Clique para alterá-la."
 header.market.switch_title: "Mudar a moeda para %{to}?"
 header.market.switch_question: "O núcleo \"%{core}\" passará de %{from} para %{to}."
 header.market.switch_note: "O núcleo recarrega sua lista de mercados e seu conjunto de estratégias (o MoonBot mantém um por moeda), e os gráficos deste núcleo são fechados."
 header.market.switch_not_sent: "Mudança de moeda não enviada: %{error}"
+# Hyperliquid deployer picker on the market badge (MoonBot 7.73 N13): tooltip, confirmation, refusal.
+header.market.dex_switch_tip: "O deployer da Hyperliquid em que o núcleo opera. Clique para alterá-lo."
+header.market.dex_switch_title: "Mudar para o deployer %{to}?"
+header.market.dex_switch_question: "O núcleo \"%{core}\" passará de %{from} para %{to}."
+header.market.dex_switch_note: "O núcleo recusa enquanto restarem ordens ou uma posição no deployer atual. Caso contrário, reconecta todos os terminais no novo deployer, e os gráficos deste núcleo são fechados."
+header.market.dex_switch_report_warning: "O relatório do MoonBot não guarda o deployer: deployers que liquidam na mesma moeda compartilham um único histórico de operações."
+header.market.dex_switch_not_sent: "Mudança de deployer não enviada: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Clique duplo abre Ativos"
 # Price ticker in the header, on the right beside the clock.
@@ -613,7 +621,8 @@ shell.engine_action.moon_streamer_settings: "Configurações do Moon Streamer"
 shell.engine_action.extreme_memory_on: "Economia extrema de RAM: ligada"
 shell.engine_action.extreme_memory_off: "Economia extrema de RAM: desligada"
 shell.engine_action.expand_compact: "Ampliação de mercados Compact pelas listas brancas"
-shell.engine_action.spot_currency: "Troca da moeda spot para %{currency}"
+shell.engine_action.spot_currency: "Troca da moeda para %{currency}"
+shell.engine_action.dex_switch: "Troca para o deployer %{deployer}"
 shell.engine_action.expand_compact_added: "Mercados Compact adicionados pelas listas brancas: +%{n}"
 
 # --- Result toasts for a coin-menu strategy-blacklist edit (the menu has no window of its own) ---
@@ -1025,3 +1034,4 @@ shell.compact_restart.action: "Reiniciar…"
 shell.engine_action.extreme_memory_needs_linux: "este núcleo não troca o modo remotamente; só um núcleo Linux executado como serviço faz isso. No Windows, ative a economia extrema de RAM nas configurações de sistema do MoonBot e reinicie o núcleo."
 shell.engine_action.extreme_memory_no_answer: "O núcleo não respondeu: talvez já esteja reiniciando. Depois de reconectar, o selo Compact mostrará o novo modo."
 shell.engine_action.spot_currency_no_answer: "O núcleo não respondeu: uma mudança de moeda aceita fecha todas as conexões. Depois de reconectar, o selo de mercado no cabeçalho mostrará a nova moeda."
+shell.engine_action.dex_switch_no_answer: "O núcleo não mudou de deployer nem enviou uma recusa que o terminal pudesse ler. O MoonBot escreve o motivo apenas no seu log: ative \"Receber o log do núcleo\" para este núcleo em Conexões para vê-lo aqui."

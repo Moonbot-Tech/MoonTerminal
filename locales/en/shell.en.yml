@@ -36,12 +36,20 @@ header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
 header.market.tip: "The market and currency this core trades. They are changed in a MoonBot window; for another market a separate core keeps the trade history apart."
-# Spot-currency picker on the market badge (MoonBot 7.73 N11): tooltip, confirmation, refusal.
-header.market.switch_tip: "The core's spot currency. Click to change it."
+# Currency picker on the market badge (MoonBot 7.73 N11: a spot core, or Binance futures USDT/USDC):
+# tooltip, confirmation, refusal.
+header.market.switch_tip: "The core's quote currency. Click to change it."
 header.market.switch_title: "Switch the currency to %{to}?"
 header.market.switch_question: "Core \"%{core}\" will move from %{from} to %{to}."
 header.market.switch_note: "The core reloads its market list and its strategy set (MoonBot keeps one per currency), and this core's charts close."
 header.market.switch_not_sent: "Currency switch not sent: %{error}"
+# Hyperliquid deployer picker on the market badge (MoonBot 7.73 N13): tooltip, confirmation, refusal.
+header.market.dex_switch_tip: "The Hyperliquid deployer this core trades on. Click to change it."
+header.market.dex_switch_title: "Switch to deployer %{to}?"
+header.market.dex_switch_question: "Core \"%{core}\" will move from %{from} to %{to}."
+header.market.dex_switch_note: "The core refuses while orders or a position remain on the current deployer. Otherwise it reconnects every terminal on the new deployer, and this core's charts close."
+header.market.dex_switch_report_warning: "MoonBot's report does not record the deployer: deployers that settle in the same currency share one trade history."
+header.market.dex_switch_not_sent: "Deployer switch not sent: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Double-click opens Assets"
 # Price ticker in the header, on the right beside the clock.
@@ -613,7 +621,8 @@ shell.engine_action.moon_streamer_settings: "Moon Streamer settings"
 shell.engine_action.extreme_memory_on: "Extreme RAM savings: on"
 shell.engine_action.extreme_memory_off: "Extreme RAM savings: off"
 shell.engine_action.expand_compact: "Compact markets from whitelists"
-shell.engine_action.spot_currency: "Switch spot currency to %{currency}"
+shell.engine_action.spot_currency: "Switch currency to %{currency}"
+shell.engine_action.dex_switch: "Switch deployer to %{deployer}"
 shell.engine_action.expand_compact_added: "Compact markets added from whitelists: +%{n}"
 
 # --- Result toasts for a coin-menu strategy-blacklist edit (the menu has no window of its own) ---
@@ -1025,3 +1034,4 @@ shell.compact_restart.action: "Restart…"
 shell.engine_action.extreme_memory_needs_linux: "this core does not switch the mode remotely — only a Linux core running as a service does. On Windows, turn on extreme RAM savings in MoonBot's system settings and restart the core."
 shell.engine_action.extreme_memory_no_answer: "The core did not answer: it may already be restarting. After it reconnects, the Compact badge shows the new mode."
 shell.engine_action.spot_currency_no_answer: "The core did not answer: an accepted currency switch closes every connection. After it reconnects, the market badge in the header shows the new currency."
+shell.engine_action.dex_switch_no_answer: "The core neither switched the deployer nor sent a refusal the terminal could read. MoonBot writes the reason only to its log: turn on \"Receive the core's log\" for this core in Connections to see it here."

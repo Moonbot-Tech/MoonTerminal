@@ -206,7 +206,8 @@ pub(crate) struct Shell {
     /// Whether the workspace-mode picker in the header is open; Shell owns it like the core
     /// selector's so picking a mode can close the menu.
     header_workspace_mode_open: bool,
-    /// Whether the header's spot-currency picker (`chrome::market_badge`) is open.
+    /// Whether the header market badge's picker, currency or deployer (`chrome::market_badge`),
+    /// is open.
     header_market_open: bool,
     /// Whether the controlled `MoonPopover` on the core-settings button is open.
     /// The popover handles outside-click dismissal, while opening seeds its editor fields.

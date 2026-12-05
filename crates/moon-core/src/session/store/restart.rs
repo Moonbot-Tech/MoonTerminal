@@ -3,7 +3,7 @@
 //! moonproto `settings().request_core_restart()` (MoonBot 7.73 N10+) answers with a receipt the
 //! core can fail to deliver — it is leaving — so the receipt only ever ENDS a wait early, on a
 //! refusal. Completion is read from the connection itself, the way the core-update queue verifies
-//! an install (`session::core_update`, phase `Verifying`): the link dropped after the request
+//! an install (`session::core_update`, phase `Waiting`): the link dropped after the request
 //! left, and the core is operational again with its startup finished.
 //!
 //! The replacement-process signal (`FeedMsg::RunStateForgotten`) is deliberately NOT required:

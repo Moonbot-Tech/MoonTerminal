@@ -728,22 +728,6 @@ impl SessionManager {
                             .set_orderbook_kind(sess.id, orderbook_kind_for_exchange(id));
                         stats.ui_state = true;
                     }
-                    FeedMsg::IdentityStale(cause)
-                        if self
-                            .core_update_phase(sess.id)
-                            .and_then(Self::active_from)
-                            .is_some() =>
-                    {
-                        // A live update attempt restarts the core on purpose and its `Verifying`
-                        // phase respawns the client itself; a second respawn would only double
-                        // the teardown and the provider handoff.
-                        Self::note_market_switch(&mut self.market_switches, sess.id, cause);
-                        stats.ui_state = true;
-                        log::info!(
-                            "core {} identity stale ({cause:?}) during an update, left to it",
-                            crate::feed::core_label(sess.id)
-                        );
-                    }
                     FeedMsg::IdentityStale(cause) => {
                         // The venue stays until the respawn clears it: dropping it now would
                         // strip the core's provider role for the whole debounce window, while the
@@ -784,6 +768,12 @@ impl SessionManager {
                     } => {
                         self.market_source
                             .archive_answered(sess.id, &market, epoch, ticket, &answer);
+                    }
+                    FeedMsg::RestartConfirmed => {
+                        // The client was kept across the core's restart: the chart archive gate
+                        // asks the new process again what the departed one answered, as a respawn
+                        // made it do.
+                        self.market_source.archive_restart_confirmed(sess.id);
                     }
                     FeedMsg::MarketCatalogChanged => stats.market_catalog = true,
                     FeedMsg::MarketDataChanged(markets) => {
@@ -900,10 +890,18 @@ impl SessionManager {
                         // A health ping is not a change to orders, charts, or account controls —
                         // except the core's Compact mode, which the core lists badge and which
                         // changes only with a restart of the core, so it wakes the UI on its edge.
+                        //
+                        // The Ping also settles this terminal's own waits, and the deployer
+                        // switch's no-answer toast is queued on it: the queue going from empty to
+                        // non-empty is what the active window's shell must wake for, to drain it
+                        // (`take_engine_action_toasts`) — a quiet core sends nothing else that
+                        // would.
                         if let Some(core) = self.store.core_mut(sess.id) {
                             let before = core.sys.extreme_memory_mode;
+                            let had_toasts = core.has_engine_actions();
                             core.apply(telemetry);
-                            stats.ui_state |= core.sys.extreme_memory_mode != before;
+                            stats.ui_state |= core.sys.extreme_memory_mode != before
+                                || (!had_toasts && core.has_engine_actions());
                         }
                     }
                     other => {
@@ -913,6 +911,13 @@ impl SessionManager {
                             _ => None,
                         };
                         let temp_ban_echo = matches!(&other, FeedMsg::TempBlacklist(_));
+                        // The core's ChartServer switch lives in this config; on, it reopens the
+                        // chart markets the archive gate held back while it was off.
+                        if let FeedMsg::CoreConfig { config, .. } = &other {
+                            if config.interface.auto_request_charts {
+                                self.market_source.archive_switch_on(sess.id);
+                            }
+                        }
                         if let Some(core) = self.store.core_mut(sess.id) {
                             core.apply(other);
                             stats.ui_state = true;
@@ -1601,9 +1606,7 @@ impl SessionManager {
     ///
     /// Returns:
     ///     Whether the respawn was actually issued. `false` means the core is absent from the
-    ///     current configuration, or its server or group is inactive -- a `Verifying` update
-    ///     attempt watches this to learn a refusal on the same tick rather than waiting out its
-    ///     whole bound; see [`crate::session::SessionManager::note_update_respawn_refused`].
+    ///     current configuration, or its server or group is inactive.
     pub fn reconnect(
         &mut self,
         id: CoreId,

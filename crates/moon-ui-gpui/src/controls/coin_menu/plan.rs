@@ -40,6 +40,10 @@ pub(super) struct MenuFacts<Row, Log> {
     /// `CoreFeatures::force_cancel_gate` from its status and the core's build. Read only when
     /// [`Self::order`] is set.
     pub(super) force_cancel: ForceCancelGate,
+    /// Whether the core serving the clicked chart loads its history from ChartServer on its own
+    /// (its switch «Подгрузка графиков с сервера», on while unknown). The manual
+    /// [`Slot::ServerHistory`] row is offered only when it does not. Read only on a chart.
+    pub(super) server_auto: bool,
 }
 
 /// One menu row or a set of adjacent rows realized from the same snapshot.
@@ -69,7 +73,7 @@ pub(super) enum Slot<Row, Log> {
     /// Reset the clicked market's session on its core, offered wherever the click names a market.
     ResetSession,
     /// Load the chart's deeper history from Moonbot's ChartServer through the core — on the chart
-    /// only, where that history is drawn.
+    /// only, where that history is drawn, and only while the core's auto-load switch is off.
     ServerHistory,
     Sep,
 }
@@ -165,12 +169,15 @@ pub(super) fn plan<Row: Copy, Log: Copy>(facts: &MenuFacts<Row, Log>) -> Vec<Slo
         core_writes.push(ResetSession);
     }
     // The chart's own history, last of all for the same atlas reason: it arrived after every row
-    // above. Only a chart draws what it loads, so only a chart surface offers it.
-    let chart = if facts.surface == CoinMenuOrigin::ChartLine && facts.has_market {
-        vec![ServerHistory]
-    } else {
-        Vec::new()
-    };
+    // above. Only a chart draws what it loads, so only a chart surface offers it, and only while
+    // the core's switch leaves the load to the user: with the switch on the archive gate already
+    // asks ChartServer after the core's own archive, and the row would repeat it.
+    let chart =
+        if facts.surface == CoinMenuOrigin::ChartLine && facts.has_market && !facts.server_auto {
+            vec![ServerHistory]
+        } else {
+            Vec::new()
+        };
     let mut slots = Vec::new();
     for group in [own, screener, coin, strategy, core_writes, chart] {
         if !group.is_empty() {

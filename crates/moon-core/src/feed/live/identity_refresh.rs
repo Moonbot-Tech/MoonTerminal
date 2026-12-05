@@ -1,14 +1,15 @@
 //! When the exchange identity a live client published has gone stale (#734).
 //!
 //! The feed publishes a core's venue once per client, so on a change it can only tell the session
-//! that the one it published may be wrong. Three signals reach the feed:
+//! that the one it published may be wrong. Two signals reach the feed:
 //!
-//! - `LifecycleEvent::ServerRestart`: a different MoonBot process answers the connection, and it
-//!   may run on a different exchange.
-//! - `LifecycleEvent::MarketChanged`: a MoonBot 7.73 N11 core switched its exchange, quote
-//!   currency, DEX or prediction book and closed every session; MoonProto re-identified it and
-//!   says so outright. MoonProto also drops every subscription on that switch, so the respawn is
-//!   what re-subscribes the charts.
+//! - `LifecycleEvent::MarketChanged`: the core's exchange, quote currency, DEX or prediction book
+//!   is no longer the one this client initialised on, and MoonProto says so outright. Either a
+//!   MoonBot 7.73 N11 core switched it and closed every session, or the core process restarted on
+//!   another market: after a restart MoonProto re-reads `BaseCheck` on the existing client and
+//!   reports `MarketChanged` when the market differs (moonproto `docs/lifecycle.md`, "Fresh version
+//!   and account after restart"). MoonProto also drops every subscription on that switch, so the
+//!   respawn is what re-subscribes the charts.
 //! - a hot exchange switch on an older core, where MoonBot changes venue without closing the
 //!   session and MoonProto never re-reads `ServerInfo`. The feed never
 //!   sees the switch itself. What it sees is the market-list refresh that follows: MoonProto
@@ -21,8 +22,13 @@
 //! strategies' whitelisted markets and grows its catalogue in large steps by design: a whitelist
 //! expansion (`compact_expand`) can add hundreds of markets to a list of a few dozen, which the
 //! turnover rule reads as a new venue and answers with a full respawn of the client. MoonProto
-//! documents the same: catalogue growth is not evidence of an exchange change there. A server
-//! restart still counts on every core.
+//! documents the same: catalogue growth is not evidence of an exchange change there.
+//!
+//! A restart on the SAME market is not a signal: the venue this run published is unchanged, and
+//! MoonProto refreshes the core's version and account in place (`publish_gate::RestartIdentity`).
+//! Replacing the client there would only discard its retained trade history — unless MoonProto
+//! never confirms that refresh, which `publish_gate::RESTART_CONFIRM_BOUND` turns into a third
+//! signal, `IdentityStaleCause::RestartUnconfirmed`, raised by the feed loop itself.
 
 use moonproto::LifecycleEvent;
 use moonproto::state::MarketsEvent;
@@ -47,10 +53,10 @@ const TURNOVER_SHARE_DIVISOR: usize = 4;
 ///     ev: The lifecycle event being drained.
 ///
 /// Returns:
-///     The cause for a server restart or a reported market change, `None` for every other event.
+///     The cause for a reported market change, `None` for every other event, a server restart
+///     included.
 pub(super) fn stale_on_lifecycle(ev: &LifecycleEvent) -> Option<IdentityStaleCause> {
     match ev {
-        LifecycleEvent::ServerRestart => Some(IdentityStaleCause::ServerRestart),
         LifecycleEvent::MarketChanged { .. } => Some(IdentityStaleCause::MarketChanged),
         _ => None,
     }

@@ -1437,12 +1437,12 @@ pub(super) fn drain_commands(
                 };
                 match sent {
                     Ok(()) => log::info!(
-                        "core {} set spot currency -> {name}",
+                        "core {} set quote currency -> {name}",
                         crate::feed::core_label(server.id)
                     ),
                     Err(error) => {
                         log::warn!(
-                            "core {} set spot currency -> {name} failed: {error}",
+                            "core {} set quote currency -> {name} failed: {error}",
                             crate::feed::core_label(server.id)
                         );
                         // The confirmation has closed already: without this the pick would look
@@ -1450,6 +1450,52 @@ pub(super) fn drain_commands(
                         let _ = tx.send(FeedMsg::EngineActions(vec![
                             crate::feed::EngineActionResult::not_sent(
                                 crate::feed::EngineActionKind::SpotCurrency { currency: name },
+                                error,
+                            ),
+                        ]));
+                    }
+                }
+            }
+            Ok(CoreCmd::SwitchDex(name)) => {
+                // Resolved here, against the answer this client holds now, like the currency
+                // switch: the list the header showed may predate a handshake that replaced it, and
+                // the core ignores a name it does not list without a word.
+                let listed = client.snapshot().is_some_and(|snap| {
+                    matches!(
+                        crate::venue::market::CoreMarket::from_handshake(snap.server_info()),
+                        Some(crate::venue::market::CoreMarket::Deployer(_))
+                    ) && snap.auth_info().is_some_and(|auth| {
+                        auth.known_dexes
+                            .iter()
+                            .any(|dex| dex.name.eq_ignore_ascii_case(&name))
+                    })
+                });
+                let sent = if listed {
+                    client
+                        .settings()
+                        .switch_dex(name.clone())
+                        .map_err(|error| error.to_string())
+                } else {
+                    Err(format!("the core does not list deployer {name:?}"))
+                };
+                match sent {
+                    Ok(()) => {
+                        log::info!(
+                            "core {} switch deployer -> {name:?}",
+                            crate::feed::core_label(server.id)
+                        );
+                        let _ = tx.send(FeedMsg::DexSwitchSent(name));
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "core {} switch deployer -> {name:?} failed: {error}",
+                            crate::feed::core_label(server.id)
+                        );
+                        // The confirmation has closed already: without this the pick would look
+                        // accepted while nothing left.
+                        let _ = tx.send(FeedMsg::EngineActions(vec![
+                            crate::feed::EngineActionResult::not_sent(
+                                crate::feed::EngineActionKind::DexSwitch { deployer: name },
                                 error,
                             ),
                         ]));

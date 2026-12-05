@@ -37,8 +37,9 @@ impl Shell {
         cx.notify();
     }
 
-    /// Close the spot-currency picker once the badge stops being one — the core disconnected, its
-    /// list shrank, or the header's core changed while the menu was open — so it does not reopen
+    /// Close the market badge's picker (currency or deployer) once the badge stops being one — the
+    /// core disconnected, its list shrank, or the header's core changed while the menu was open —
+    /// so it does not reopen
     /// by itself when a picker is drawn again. Called from render, before the header is built.
     ///
     /// Args:
@@ -58,7 +59,7 @@ impl Shell {
         }
     }
 
-    /// Open or close the header's spot-currency picker beside the core selector.
+    /// Open or close the market badge's picker (currency or deployer) beside the core selector.
     ///
     /// Args:
     ///     open: Whether the picker menu should be visible.

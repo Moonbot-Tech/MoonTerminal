@@ -692,3 +692,103 @@ fn a_market_behind_the_in_flight_cap_is_re_offered_later() {
     let at = gate.retry_at(1, "D", 1, now).expect("re-offered");
     assert!(at > now && at <= now + server::SERVER_BUSY_RETRY);
 }
+
+/// A confirmed same-market restart keeps the client, so the gate is told it serves a new process:
+/// what the departed process answered or refused is asked again, a ChartServer refusal no longer
+/// holds, and what MoonProto still owns — an unanswered core request it re-sends itself, a
+/// ChartServer download in flight, a manual load — is left alone. Breaks when the restart is not
+/// reopened (the restart's hole stays), when an open request is re-asked (a duplicate transfer
+/// beside MoonProto's own re-send), or when an in-flight download loses its ticket.
+#[test]
+fn a_new_process_reopens_what_the_departed_one_settled_and_keeps_what_is_open() {
+    let gate = ArchiveGate::default();
+    let now = Instant::now();
+    claim(&gate, 1, "ANSWERED", downloading(1, 9));
+    gate.answered(1, "ANSWERED", 1, 9, &refused_with(403));
+    claim(&gate, 1, "OPEN", accepted(1));
+    claim(&gate, 1, "DOWNLOADING", downloading(1, 11));
+    claim(&gate, 1, "REFUSED", refused(1, ARCHIVE_MAX_REFUSALS, now));
+    claim(&gate, 2, "OTHER", ArchiveRequest::new(1, Outcome::Answered));
+    gate.state.lock().unwrap().manual.insert(
+        (1, 30),
+        ManualAsk {
+            core: 1,
+            market: "ANSWERED".to_string(),
+        },
+    );
+    assert!(!gate.state.lock().unwrap().server_open(1, 1));
+
+    gate.new_process(1);
+
+    let state = gate.state.lock().unwrap();
+    assert!(
+        state.server_open(1, 1),
+        "the new process may answer ChartServer"
+    );
+    for market in ["ANSWERED", "REFUSED"] {
+        assert_eq!(
+            decide(state.current(1, market, 1), 1, now),
+            Decision::SendNewProcess,
+            "{market} is asked of the new process"
+        );
+    }
+    assert_eq!(state.markets[&1]["ANSWERED"].server, Server::Unasked);
+    assert_eq!(
+        decide(state.current(1, "OPEN", 1), 1, now),
+        Decision::SkipAccepted,
+        "MoonProto re-sends an open request itself"
+    );
+    assert!(matches!(
+        state.markets[&1]["DOWNLOADING"].server,
+        Server::Accepted { ticket: 11, .. }
+    ));
+    assert!(
+        state.manual.contains_key(&(1, 30)),
+        "a manual load keeps its toast"
+    );
+    assert_eq!(
+        state.markets[&2]["OTHER"].outcome,
+        Outcome::Answered,
+        "another provider is untouched"
+    );
+    drop(state);
+    assert_eq!(
+        gate.retry_at(1, "ANSWERED", 1, now),
+        Some(now),
+        "a reader that schedules itself comes back for it"
+    );
+}
+
+/// A market held back because the core's switch was off is not re-read on every chart read; the
+/// core's config turning the switch on reopens it, and only it. Breaks when the switch-off state
+/// latches for the whole connection again (the market never loads once the user turns the switch
+/// on, the manual row being hidden then), or when a send refusal is reopened with it.
+#[test]
+fn a_market_held_back_by_the_switch_is_reopened_when_it_turns_on() {
+    let now = Instant::now();
+    let gate = ArchiveGate::default();
+    let held = ArchiveRequest {
+        server: Server::SwitchedOff,
+        ..ArchiveRequest::new(1, Outcome::Answered)
+    };
+    assert!(
+        !held.server_due(now),
+        "nothing re-reads the switch per frame"
+    );
+    claim(&gate, 1, "HELD", held);
+    claim(
+        &gate,
+        1,
+        "REFUSED",
+        ArchiveRequest {
+            server: Server::Skipped,
+            ..ArchiveRequest::new(1, Outcome::Answered)
+        },
+    );
+
+    gate.switch_turned_on(1);
+
+    assert_eq!(server_of(&gate, 1, "HELD"), Server::Unasked);
+    assert_eq!(server_of(&gate, 1, "REFUSED"), Server::Skipped);
+    assert_eq!(gate.retry_at(1, "HELD", 1, now), Some(now));
+}

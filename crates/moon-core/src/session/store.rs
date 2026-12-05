@@ -26,6 +26,8 @@ use crate::util::{now_unix_ms, now_unix_ms_i64};
 
 /// Core collection and cross-core activity summaries.
 mod core_store;
+/// A Hyperliquid deployer switch this terminal sent, until the core answers.
+mod dex_switch;
 /// Snapshot trust accessors for retained core state.
 mod freshness;
 /// Per-core strategy and quote indexes derived from each order batch.
@@ -38,6 +40,7 @@ mod restart;
 mod rows;
 
 pub use core_store::*;
+pub use dex_switch::DexSwitchWait;
 pub use order_index::*;
 pub use restart::CoreRestart;
 pub use rows::*;
@@ -279,6 +282,12 @@ pub struct CoreData {
     /// any more — the pending, unshown offer to restart it. Drained by
     /// [`CoreData::take_restart_offer`].
     restart_offer: Option<Vec<String>>,
+    /// The deployers this Hyperliquid futures core can be switched to, from its AuthCheck answer
+    /// (`FeedMsg::KnownDexes`); empty on every other venue and before the answer. Replaced by
+    /// each feed's first publication, so a respawned client restates it.
+    pub deployers: Vec<crate::venue::market::Deployer>,
+    /// The deployer switch this terminal sent and has not seen answered yet ([`DexSwitchWait`]).
+    pub dex_switch: Option<DexSwitchWait>,
     /// Authoritative core chart alerts keyed by `(market, obj_uid)`, with opaque
     /// `TChartObject.Save()` blobs. The server owns the set; after reconnect, the feed requests a
     /// snapshot delivered through the same `Upserted` updates that overwrite entries by key. The
@@ -738,6 +747,8 @@ impl CoreData {
             log_delivery_ignored: false,
             engine_actions: VecDeque::new(),
             restart: None,
+            deployers: Vec::new(),
+            dex_switch: None,
             restart_offer: None,
             chart_alerts: HashMap::new(),
             chart_text: HashMap::new(),
@@ -862,6 +873,12 @@ impl CoreData {
         self.engine_actions.drain(..).collect()
     }
 
+    /// Whether Engine action results are waiting for the shell's drain, so a drain that queued
+    /// the first of them can wake the UI for it.
+    pub fn has_engine_actions(&self) -> bool {
+        !self.engine_actions.is_empty()
+    }
+
     /// Drain the unshown offer to restart this Compact core, for the active window's shell.
     ///
     /// Two whitelist edits before a window shows the first make one offer naming the coins of
@@ -870,8 +887,9 @@ impl CoreData {
         self.restart_offer.take()
     }
 
-    /// Queue a toast about this core's process restart.
-    fn push_restart_toast(&mut self, kind: EngineActionKind, error: String) {
+    /// Queue a toast about an action this terminal follows itself, the process restart or a
+    /// deployer switch: a failure when `error` carries text, a success otherwise.
+    fn push_tracked_toast(&mut self, kind: EngineActionKind, error: String) {
         self.engine_actions.push_back(EngineActionResult {
             kind,
             success: error.is_empty(),
@@ -895,7 +913,7 @@ impl CoreData {
         };
         if restart.finished(self.conn_epoch, &self.status, self.startup.state) {
             self.restart = None;
-            self.push_restart_toast(EngineActionKind::CoreRestarted, String::new());
+            self.push_tracked_toast(EngineActionKind::CoreRestarted, String::new());
         } else if restart.expired(now_unix_ms_i64()) {
             // No toast: nothing is known about why, and the row already shows the connection.
             log::warn!(
@@ -904,6 +922,33 @@ impl CoreData {
                 restart::RESTART_WAIT_MS / 60_000
             );
             self.restart = None;
+        }
+    }
+
+    /// End the deployer switch wait once the link dropped after the send — the core switched and
+    /// closed every session, or the connection fell; the badge tells which after the reconnect —
+    /// or with a toast once it ran past [`dex_switch::DEX_SWITCH_WAIT_MS`] with no answer at all.
+    ///
+    /// Called on the same inputs as [`Self::settle_restart`]: every status change, which moves
+    /// the connection epoch, and the about-once-a-second Ping, which lets the wait expire.
+    fn settle_dex_switch(&mut self) {
+        let Some(wait) = &self.dex_switch else {
+            return;
+        };
+        if wait.link_dropped(self.conn_epoch) {
+            self.dex_switch = None;
+        } else if wait.expired(now_unix_ms_i64()) {
+            let to = wait.to.clone();
+            self.dex_switch = None;
+            log::warn!(
+                "deployer switch to {to:?} neither refused nor followed by a session reset within {} s",
+                dex_switch::DEX_SWITCH_WAIT_MS / 1000
+            );
+            // "timed out" is what the toast drain reads as no answer rather than a refusal.
+            self.push_tracked_toast(
+                EngineActionKind::DexSwitch { deployer: to },
+                "timed out".to_string(),
+            );
         }
     }
 
@@ -1682,6 +1727,22 @@ impl CoreData {
                 if self.profit_state.take().is_some() {
                     self.profit_state_rev = self.profit_state_rev.wrapping_add(1);
                 }
+                // The client is kept across a restart now, so `begin_connection_attempt` no longer
+                // runs for one: the facts it drops for a replaced MoonBot that are this process's
+                // own, and that no moonproto reset covers, go here. The API key and the exchange
+                // quota may belong to another account after the restart; the feed asks about the
+                // key again at Ready and the core republishes the quota. The order-line snapshots
+                // link to the departed session's order uids; charts ask again per connection.
+                if self.api_expiry.take().is_some() {
+                    self.api_expiry_rev = self.api_expiry_rev.wrapping_add(1);
+                }
+                if self.api_quota.take().is_some() {
+                    self.api_quota_rev = self.api_quota_rev.wrapping_add(1);
+                }
+                if !self.order_line_snapshots.is_empty() {
+                    self.order_line_snapshots.clear();
+                    self.order_line_snapshots_rev = self.order_line_snapshots_rev.wrapping_add(1);
+                }
             }
             FeedMsg::StrategiesRunning(running, ids) => {
                 let changed = self.strategies_running != Some(running)
@@ -2036,7 +2097,7 @@ impl CoreData {
             FeedMsg::CoreRestartSent(Err(error)) => {
                 // Never left this terminal: nothing to wait for, and the press must not look
                 // accepted. A wait opened by an earlier press stays open.
-                self.push_restart_toast(EngineActionKind::CoreRestart, error);
+                self.push_tracked_toast(EngineActionKind::CoreRestart, error);
             }
             FeedMsg::CoreRestartReply { request_uid, error } => {
                 if self
@@ -2044,7 +2105,29 @@ impl CoreData {
                     .is_some_and(|restart| restart.refused_by(request_uid, &error))
                 {
                     self.restart = None;
-                    self.push_restart_toast(EngineActionKind::CoreRestart, error);
+                    self.push_tracked_toast(EngineActionKind::CoreRestart, error);
+                }
+            }
+            FeedMsg::KnownDexes(deployers) => self.deployers = deployers,
+            FeedMsg::DexSwitchSent(to) => {
+                // Opened at the epoch the switch left on, so only a drop AFTER it counts. A second
+                // pick replaces the first wait: the core answers the latest request.
+                self.dex_switch = Some(DexSwitchWait {
+                    to,
+                    conn_epoch: self.conn_epoch,
+                    sent_ms: now_unix_ms_i64(),
+                });
+            }
+            FeedMsg::DexSwitchRejected(reason) => {
+                // Only while this terminal waits: outside a wait another terminal's refused switch
+                // is no news to this one. The line names no client, so one refused during this
+                // terminal's wait is taken as its answer; the core refuses the same open orders or
+                // position for both, so the reason still holds for this core.
+                if let Some(wait) = self.dex_switch.take() {
+                    self.push_tracked_toast(
+                        EngineActionKind::DexSwitch { deployer: wait.to },
+                        reason,
+                    );
                 }
             }
             FeedMsg::CompactRestartOffer(coins) => {
@@ -2061,6 +2144,7 @@ impl CoreData {
             // manager's cross-core coordination.
             FeedMsg::Identity { .. }
             | FeedMsg::IdentityStale(_)
+            | FeedMsg::RestartConfirmed
             | FeedMsg::CoreBase { .. }
             | FeedMsg::CoreMarket(_)
             | FeedMsg::SpotCurrencies(_)
@@ -2075,6 +2159,7 @@ impl CoreData {
         }
         if settles_restart {
             self.settle_restart();
+            self.settle_dex_switch();
         }
     }
 

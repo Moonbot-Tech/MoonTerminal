@@ -917,12 +917,22 @@ pub enum CoreCmd {
     /// Any other core refuses. Either answer arrives as an Engine action result, which the
     /// terminal toasts; the ticket itself is not kept.
     SetExtremeMemoryMode(bool),
-    /// Switch a spot core to another quote currency through moonproto
-    /// `settings().set_spot_currency()` (MoonBot 7.73 N11), by the currency's wire name. The
-    /// feed resolves the name against the client's current BaseCheck list and refuses one the core
-    /// no longer offers. The core's answer arrives as an Engine action result, which the terminal
-    /// toasts; on success every connected client re-initialises (`LifecycleEvent::MarketChanged`).
+    /// Switch a core to another quote currency through moonproto `settings().set_spot_currency()`
+    /// (MoonBot 7.73 N11), by the currency's wire name: a spot core, or a Binance futures core
+    /// offering USDT and USDC. The feed resolves the name against the client's current BaseCheck
+    /// list and refuses one the core no longer offers. The core's answer arrives as an Engine
+    /// action result, which the terminal toasts; on success every connected client re-initialises
+    /// (`LifecycleEvent::MarketChanged`).
     SetSpotCurrency(String),
+    /// Move a Hyperliquid futures core to another deployer through moonproto
+    /// `settings().switch_dex(name)`, by the deployer's wire name (empty for the main book).
+    ///
+    /// Fire-and-forget: the core sends no receipt. MoonBot 7.73 N13 and later refuse while orders
+    /// or a position remain on the current deployer and say so only in their log, which the feed
+    /// turns into [`FeedMsg::DexSwitchRejected`]; an accepted switch closes every client's
+    /// session (`LifecycleEvent::MarketChanged`). The feed reports a send as
+    /// [`FeedMsg::DexSwitchSent`] so the store can wait for one of the two.
+    SwitchDex(String),
     /// Turn the core's AutoDetect on or off through moonproto
     /// `settings().set_auto_detect_active()` — Moonbot's passive mode, the inverse of this flag.
     ///
@@ -1035,22 +1045,17 @@ pub enum CoreCmd {
     /// periodic diagnostic-list refresh", and the only client command that produces a fresh list is
     /// the destructive [`CoreCmd::ClearProblems`].
     ///
-    /// It is nonetheless a real repair rather than a decorative button, and for one specific reason.
-    /// moonproto mutates its retained problems through exactly three paths, and only two of them
-    /// raise an event this feed can follow. The third is the hard-session reset: on a ServerToken or
-    /// peer-app-token CHANGE — a hard reconnect, or the MoonBot process restarting behind the same
-    /// endpoint — `events/active.rs` assigns `settings.problems = Default::default()` and publishes
-    /// NOTHING. Our own store is not rebuilt then either, because the terminal never respawned the
-    /// feed thread, so it keeps serving the findings of a core instance that no longer exists, with
-    /// `supported` still true. The restarted core normally pushes a list of its own and repairs
-    /// that within seconds; a core too old for the extension never does, and the stale rows then
-    /// stand forever.
+    /// moonproto mutates its retained problems through three paths, and since moonproto
+    /// `5a50fe07` all three raise an event this feed follows: `ProblemsUpdated`,
+    /// `ProblemConfirmed`, and `SessionReset` on a ServerToken or peer-app-token CHANGE — a hard
+    /// reconnect, or the MoonBot process restarting behind the same endpoint — where the state is
+    /// emptied. The feed re-reads the retained state on each, so the store no longer keeps a
+    /// departed instance's findings and this command is not needed to repair them.
     ///
-    /// So this re-reads what moonproto holds NOW and publishes it. Usually that equals what the
-    /// store already has and the store drops it. After a silent reset it does not, and the honest
-    /// answer — "this core has not told this connection anything" — replaces the previous
-    /// instance's findings. That replacement is the point, not a hazard: it is the same rule
-    /// `CoreData::begin_connection_attempt` applies when the terminal itself reconnects a core.
+    /// What it still does is re-read what moonproto holds NOW and publish it. Usually that equals
+    /// what the store already has and the store drops it. The replacement rule is the one
+    /// `CoreData::begin_connection_attempt` applies when the terminal itself reconnects a core:
+    /// "this core has not told this connection anything" is an honest answer, not a hazard.
     RefreshProblems,
     /// One intent for the core's built-in Telegram reader. See [`TelegramCmd`].
     ///

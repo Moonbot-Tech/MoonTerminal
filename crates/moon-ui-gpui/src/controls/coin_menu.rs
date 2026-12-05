@@ -16,8 +16,8 @@
 //! by exact text, so an action over several cores sends each one its own spelling: see [`names`].
 //!
 //! The menu's last core row resets the clicked market's session on its own core: see
-//! [`session_reset`]. On a chart a final row loads the chart's deeper history from ChartServer:
-//! see [`server_history`].
+//! [`session_reset`]. On a chart whose core has its auto-load switch off, a final row loads
+//! the chart's deeper history from ChartServer: see [`server_history`].
 
 use std::rc::Rc;
 
@@ -177,6 +177,12 @@ fn build_items(ctx: CoinMenuCtx, backend: &Entity<Backend>, cx: &App) -> Vec<Moo
         screener_copy: !ctx.screener_copy.is_empty(),
         blacklist: !ctx.coin.is_empty(),
         force_cancel: force_cancel::gate(b, ctx.core, ctx.order_uid),
+        // Only a chart's menu can show the row, so only a chart pays for reading the switch.
+        server_auto: ctx.origin != CoinMenuOrigin::ChartLine
+            || ctx.market.is_empty()
+            || b.session
+                .market_source()
+                .server_chart_is_automatic(ctx.core, &ctx.market),
     };
 
     let mut items = Vec::new();

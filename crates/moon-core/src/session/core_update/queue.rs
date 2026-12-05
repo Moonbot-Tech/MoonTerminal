@@ -47,11 +47,6 @@ pub(crate) struct CoreUpdateQueue {
     pub(super) phases: HashMap<CoreId, CoreUpdatePhase>,
     pub(super) attempts: HashMap<CoreId, AttemptMeta>,
     pub(super) history: VecDeque<CoreUpdateRecord>,
-    /// Cores whose `Verifying` phase requested a respawn, pending pickup by the coordinator's
-    /// existing `reconnect_request` drain (`boot.rs`). This queue owns no `AppConfig`, which is
-    /// precisely why the request must leave as data rather than as a direct call; see
-    /// [`SessionManager::take_update_respawn_requests`].
-    pub(super) respawn_requests: Vec<CoreId>,
     pub(super) rev: u64,
     pub(super) history_rev: u64,
     /// Highest `now_ms` this queue has ever ticked at, used to keep the clock this queue reads
@@ -103,15 +98,6 @@ pub(super) enum Transition {
         sent_at_ms: i64,
         rejects0: u64,
         addressed: AddressedUpdate,
-    },
-    ToVerifying {
-        target: UpdateTarget,
-        from: Option<u32>,
-        from_suffix: Option<String>,
-        epoch1: u64,
-        sent_at_ms: i64,
-        left_at_ms: i64,
-        verify_at_ms: i64,
     },
     Done {
         lane_addr: IpAddr,

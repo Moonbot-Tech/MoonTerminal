@@ -53,6 +53,7 @@ fn report_rows() -> Vec<Option<Row>> {
         screener_copy: false,
         blacklist: true,
         force_cancel: moon_core::feed::ForceCancelGate::NotEligible,
+        server_auto: false,
     })
     .into_iter()
     .map(|slot| {

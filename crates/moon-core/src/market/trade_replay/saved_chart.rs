@@ -113,9 +113,10 @@ pub fn classify(outcome: &TradeReplayOutcome) -> ChartGap {
 pub enum SavedChartSkip {
     /// The core is not connected.
     NotConnected,
-    /// The core's build is not known yet: no number — it is reported after Ready, so a window
-    /// opened right after a reconnect sees this for a moment — or a 7.73 number whose letter,
-    /// which decides, has not arrived (after a `ServerRestart` the number is published first).
+    /// The core's build is not known yet: no number — it is reported after Ready, and after a
+    /// core restart only once MoonProto confirms the new process's identity, so a window opened
+    /// right after a reconnect sees this for a moment — or a 7.73 number with no letter, which
+    /// decides.
     VersionUnknown,
     /// The core's build predates 7.73 N12 and would stay silent on the request.
     OldBuild,
@@ -150,10 +151,11 @@ impl SavedChartSkip {
 
 /// Whether a core with this build and mode is asked for a saved chart.
 ///
-/// An unknown build passes rather than refusing: the number arrives after Ready, and after a
-/// `ServerRestart` the number is published with no letter until the fresh one arrives
-/// (`feed/live/publish_gate.rs`, `letter_to_publish`). A missing letter matters only where the
-/// letter decides — the 7.73 series; an explicit empty letter is the 7.73 release and is final.
+/// An unknown build is a passing reason (`VersionUnknown`, asked again later) rather than a final
+/// refusal: the number arrives after Ready, and after a core restart number and letter arrive
+/// together once MoonProto confirms the new process's identity (`feed/live/publish_gate.rs`,
+/// `RestartIdentity`). A missing letter matters only where the letter decides — the 7.73 series;
+/// an explicit empty letter is the 7.73 release and is final.
 ///
 /// Args:
 ///     version: `ServerInfo::server_version`.

@@ -62,3 +62,73 @@ fn offered_spot_currencies_keep_only_nameable_ones() {
         Some(vec!["USDT".to_string(), "USDC".to_string()])
     );
 }
+
+/// The closed deployers MoonBot hides, names the command would cut, NUL garbage and a case
+/// duplicate never reach the menu; the main book's empty name does.
+#[test]
+fn switchable_deployers_drop_what_the_core_could_not_trade_or_find() {
+    let known = [
+        ("", 0),
+        ("xyz", 0),
+        ("Hyna", 0),
+        ("\0\0\0\0", 0),
+        ("a_name_of_16_byt", 0),
+        ("XYZ", 360),
+        ("km2", 360),
+    ];
+    let names: Vec<_> = switchable_deployers(known)
+        .into_iter()
+        .map(|d| (d.name, d.token))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            (String::new(), "USDC"),
+            ("xyz".to_string(), "USDC"),
+            ("km2".to_string(), "USDH"),
+        ]
+    );
+}
+
+fn two_deployers() -> Vec<Deployer> {
+    switchable_deployers([("", 0), ("xyz", 0)])
+}
+
+/// The picker needs a connected futures core of N13 or later with a real choice.
+#[test]
+fn deployer_choices_need_a_guarded_connected_futures_core_with_a_choice() {
+    let futures = CoreMarket::Deployer(String::new());
+    let list = two_deployers();
+    let n13 = (Some(773), Some("N13"));
+    assert_eq!(
+        deployer_choices(Some(&futures), &list, true, n13.0, n13.1),
+        Some(&list[..])
+    );
+    // N12 takes the command but switches with orders still open: no picker.
+    assert_eq!(
+        deployer_choices(Some(&futures), &list, true, Some(773), Some("N12")),
+        None
+    );
+    assert_eq!(
+        deployer_choices(Some(&futures), &list, false, n13.0, n13.1),
+        None
+    );
+    assert_eq!(
+        deployer_choices(Some(&futures), &list[..1], true, n13.0, n13.1),
+        None
+    );
+    let spot = CoreMarket::Spot(SpotBook::Crypto);
+    assert_eq!(
+        deployer_choices(Some(&spot), &list, true, n13.0, n13.1),
+        None
+    );
+    assert_eq!(deployer_choices(None, &list, true, n13.0, n13.1), None);
+}
+
+#[test]
+fn the_current_deployer_is_matched_without_case() {
+    assert!(CoreMarket::Deployer("xyz".to_string()).trades_on_deployer("XYZ"));
+    assert!(CoreMarket::Deployer(String::new()).trades_on_deployer(""));
+    assert!(!CoreMarket::Deployer(String::new()).trades_on_deployer("xyz"));
+    assert!(!CoreMarket::Spot(SpotBook::Crypto).trades_on_deployer(""));
+}

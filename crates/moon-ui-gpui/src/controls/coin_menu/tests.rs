@@ -259,6 +259,7 @@ fn market_facts() -> MenuFacts<(), Result<(), &'static str>> {
         screener_copy: false,
         blacklist: true,
         force_cancel: ForceCancelGate::NotEligible,
+        server_auto: false,
     }
 }
 
@@ -468,6 +469,37 @@ fn plan_server_history_is_the_charts_last_row() {
     );
 }
 
+/// The row is offered only while the core's own «Подгрузка графиков с сервера» switch is off: with
+/// it on (or unknown, which counts as on) the archive gate already asks ChartServer.
+///
+/// Mutation: ignore the switch in `plan`, or invert it.
+#[test]
+fn plan_server_history_only_while_the_core_switch_is_off() {
+    let chart = MenuFacts {
+        surface: CoinMenuOrigin::ChartLine,
+        ..market_facts()
+    };
+    assert!(plan(&chart).contains(&ServerHistory));
+    let auto = MenuFacts {
+        server_auto: true,
+        ..chart
+    };
+    let slots = plan(&auto);
+    assert!(!slots.contains(&ServerHistory));
+    // The row's separator goes with it: the menu must not end on a dangling rule.
+    assert_eq!(slots.last(), Some(&ResetSession));
+}
+
+/// The menu must read the switch through the market source, which reads it with the archive
+/// gate's own function — one source of truth, not a second reading of the settings.
+#[test]
+fn menu_reads_the_switch_through_the_gates_reading() {
+    let menu = include_str!("../coin_menu.rs");
+    assert!(menu.contains(".server_chart_is_automatic(ctx.core, &ctx.market)"));
+    let source = include_str!("../../../../moon-core/src/market/source/server_chart.rs");
+    assert!(source.contains("server_chart_wanted(&client)"));
+}
+
 /// The row must load through the market source the chart reads, for the clicked market — not
 /// send a core command or touch any list.
 #[test]
@@ -548,7 +580,7 @@ fn plan_never_leading_trailing_or_double_separator() {
             Some(Order::Buy(23)),
             Some(Order::Table(23)),
         ] {
-            for (mask, force_cancel) in (0..64u8).flat_map(|mask| {
+            for (mask, force_cancel) in (0..128u8).flat_map(|mask| {
                 [
                     ForceCancelGate::NotEligible,
                     ForceCancelGate::NeedsNewerCore,
@@ -572,6 +604,7 @@ fn plan_never_leading_trailing_or_double_separator() {
                     screener_copy: has(16),
                     blacklist: has(32),
                     force_cancel,
+                    server_auto: has(64),
                 });
                 assert_ne!(slots.first(), Some(&Sep));
                 assert_ne!(slots.last(), Some(&Sep));

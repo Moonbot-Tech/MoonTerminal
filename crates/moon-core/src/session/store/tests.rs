@@ -1017,6 +1017,33 @@ fn a_server_restart_forgets_the_previous_instances_run_state() {
     assert_eq!(core.strategies_running_rev, trading_rev);
 }
 
+/// A restart the client survives no longer runs `begin_connection_attempt`, so the account facts
+/// that belong to the departed process are dropped on `RunStateForgotten` instead.
+///
+/// Mutation: drop the API-key or quota reset in that arm. A core restarted onto another API key
+/// would keep warning about the old key's days, and the quota of the previous account would stand.
+#[test]
+fn a_server_restart_forgets_the_departed_processes_key_and_quota() {
+    let mut core = CoreData::new();
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    core.apply(FeedMsg::ApiExpiry(ApiKeyExpiry {
+        unlimited: false,
+        known: true,
+        days_left: Some(3),
+        at_unix: Some(1_800_000_000),
+        checked_ms: 1_000,
+    }));
+    core.apply(FeedMsg::ApiQuota(Some(1_065_447)));
+    let (expiry_rev, quota_rev) = (core.api_expiry_rev, core.api_quota_rev);
+
+    core.apply(FeedMsg::RunStateForgotten);
+
+    assert_eq!(core.api_expiry, None);
+    assert_eq!(core.api_quota, None);
+    assert_ne!(core.api_expiry_rev, expiry_rev);
+    assert_ne!(core.api_quota_rev, quota_rev);
+}
+
 /// The build's features are kept while the core is up and forgotten whenever it may not be the
 /// same process any more.
 ///

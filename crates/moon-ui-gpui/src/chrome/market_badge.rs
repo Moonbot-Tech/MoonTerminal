@@ -4,13 +4,21 @@
 //! A Hyperliquid futures core reads `crypto · USDC` or `xyz · USDC`, a spot core `Crypto · USDC` or
 //! `Predict · USDC`, every other venue its quote currency alone (`USDT`, `USDC`, `BTC`).
 //!
-//! A spot core that offers several quote currencies (MoonBot 7.73 N11, `ServerInfo::spot_currencies`)
-//! gets a picker instead of a plain badge: a pick asks for confirmation and sends
-//! `settings().set_spot_currency()`. The core then reloads its market list, every client
-//! re-initialises, and the terminal closes that core's charts (`backend::market_switch`). A
-//! Hyperliquid book stays read-only: switching a live core's book mixes its trades in one report
-//! history and leaves positions on the old book unwatched, so a core meant for another book is a
-//! separate core.
+//! The badge becomes a picker in two cases, each pick asking for confirmation first:
+//!
+//! - a core that offers several quote currencies (MoonBot 7.73 N11, `ServerInfo::spot_currencies`)
+//!   — a spot core, or a Binance futures core offering USDT and USDC — sends
+//!   `settings().set_spot_currency()`;
+//! - a Hyperliquid futures core of MoonBot 7.73 N13 or later listing several deployers sends
+//!   `settings().switch_dex()`. From that build the core refuses while orders or a position remain
+//!   on the current deployer, which is what kept the switch out of the terminal before; the
+//!   refusal arrives as a log line the feed turns into a toast. The confirmation warns that
+//!   MoonBot's report does not keep the deployer, so deployers settling in one currency share a
+//!   trade history.
+//!
+//! An accepted switch of either kind closes every client's session; the core re-initialises on the
+//! new market, the terminal closes that core's charts (`backend::market_switch`), and the badge
+//! reads the new book and currency from the fresh BaseCheck.
 
 use std::rc::Rc;
 
@@ -23,8 +31,8 @@ use moon_ui::{
 use rust_i18n::t;
 
 use moon_core::feed::ConnStatus;
-use moon_core::session::CoreId;
-use moon_core::venue::market::{CoreMarket, SpotBook};
+use moon_core::session::{CoreId, SessionManager};
+use moon_core::venue::market::{CoreMarket, Deployer, SpotBook};
 
 use crate::shell::Shell;
 use crate::{Backend, design};
@@ -64,7 +72,7 @@ fn badge_text(book: Option<String>, base: Option<&str>) -> Option<String> {
 /// session refuses it), so neither gets a picker that cannot act.
 ///
 /// Args:
-///     offered: The core's offered spot currencies, current one included.
+///     offered: The core's offered quote currencies, current one included.
 ///     connected: Whether the core is Ready now.
 ///
 /// Returns:
@@ -73,7 +81,49 @@ fn switch_choices(offered: &[String], connected: bool) -> Option<&[String]> {
     (connected && offered.len() >= 2).then_some(offered)
 }
 
-/// Whether the badge for `core` is a currency picker now, the predicate [`market_badge`] draws by.
+/// The label of one deployer in the picker: its book caption and the token it settles in, the
+/// same `book · base` form the badge itself reads, so deployers that would share a report history
+/// are visible as such.
+fn deployer_label(deployer: &Deployer) -> String {
+    format!(
+        "{} · {}",
+        book_label(&CoreMarket::Deployer(deployer.name.clone())),
+        deployer.token
+    )
+}
+
+/// What the badge's picker switches.
+enum Picker<'a> {
+    /// The core's quote currency, among the ones it offers.
+    Currency(&'a [String]),
+    /// A Hyperliquid futures core's deployer, among the ones it lists.
+    Deployer(&'a [Deployer]),
+}
+
+/// The picker the badge for `core` draws, or `None` for a plain badge.
+///
+/// A deployer picker wins over a currency list: a Hyperliquid futures core's currency follows its
+/// deployer, so it has no currency list of its own to offer.
+fn picker(core: CoreId, session: &SessionManager) -> Option<Picker<'_>> {
+    if let Some(deployers) = session.core_deployer_choices(core) {
+        return Some(Picker::Deployer(deployers));
+    }
+    let connected = session
+        .store()
+        .core(core)
+        .is_some_and(|data| matches!(data.status, ConnStatus::Ready));
+    // The currency picker shows the account currency; without one there is nothing to draw it
+    // with.
+    let has_base = session
+        .core_base(core)
+        .is_some_and(|b| !b.trim().is_empty());
+    has_base
+        .then(|| switch_choices(session.core_spot_currencies(core), connected))
+        .flatten()
+        .map(Picker::Currency)
+}
+
+/// Whether the badge for `core` is a picker now, the predicate [`market_badge`] draws by.
 ///
 /// Shared with `Shell::reconcile_header_market_picker`, which closes a picker that stopped being
 /// drawn; left open, it would pop up by itself the next time the badge becomes a picker.
@@ -83,19 +133,7 @@ fn switch_choices(offered: &[String], connected: bool) -> Option<&[String]> {
 ///     backend: Shared terminal state.
 ///     cx: Application context.
 pub(crate) fn picker_available(core: Option<CoreId>, backend: &Entity<Backend>, cx: &App) -> bool {
-    let Some(core) = core else {
-        return false;
-    };
-    let session = &backend.read(cx).session;
-    let connected = session
-        .store()
-        .core(core)
-        .is_some_and(|data| matches!(data.status, ConnStatus::Ready));
-    // The picker shows the account currency; without one there is nothing to draw it with.
-    session
-        .core_base(core)
-        .is_some_and(|b| !b.trim().is_empty())
-        && switch_choices(session.core_spot_currencies(core), connected).is_some()
+    core.is_some_and(|core| picker(core, &backend.read(cx).session).is_some())
 }
 
 /// Build the header's market badge for the group's active trade core.
@@ -104,7 +142,7 @@ pub(crate) fn picker_available(core: Option<CoreId>, backend: &Entity<Backend>, 
 ///     core: The active trade core, `None` in the Auto Overview, which names no single core.
 ///     backend: Shared terminal state.
 ///     shell: Shell that owns the picker's open state.
-///     open: Whether the currency picker is open.
+///     open: Whether the badge's picker, currency or deployer, is open.
 ///     p: Active palette for the picker's label.
 ///     cx: Application context.
 ///
@@ -122,7 +160,7 @@ pub(crate) fn market_badge(
     let session = &backend.read(cx).session;
     let base = session.core_base(core);
     let text = badge_text(session.core_market(core).map(book_label), base)?;
-    if !picker_available(Some(core), backend, cx) {
+    let Some(picker) = picker(core, session) else {
         return Some(
             div()
                 .id("header-market")
@@ -135,44 +173,35 @@ pub(crate) fn market_badge(
         );
     };
 
-    let choices = session.core_spot_currencies(core);
+    let tip = match picker {
+        Picker::Currency(_) => t!("header.market.switch_tip"),
+        Picker::Deployer(_) => t!("header.market.dex_switch_tip"),
+    }
+    .to_string();
     // Built only while open: the header renders continuously and the rows are never seen shut.
-    let items: Vec<MoonMenuItem> = if open {
+    let items: Vec<MoonMenuItem> = if !open {
+        Vec::new()
+    } else {
         let core_name = session
             .sessions()
             .iter()
             .find(|s| s.id == core)
             .map(|s| crate::display_text::flatten_lines(&s.name))
             .unwrap_or_default();
-        choices
-            .iter()
-            .map(|currency| {
-                let current = base == Some(currency.as_str());
-                let backend = backend.clone();
-                let shell = shell.clone();
-                let currency = currency.clone();
-                let from = base.unwrap_or_default().to_string();
-                let core_name = core_name.clone();
-                MoonMenuItem::with_key(format!("header-market-{currency}"), currency.clone())
-                    .checked(current)
-                    .on_click(move |_, window, app| {
-                        shell.update(app, |shell, cx| shell.set_header_market_open(false, cx));
-                        if !current {
-                            confirm_switch(
-                                backend.clone(),
-                                core,
-                                core_name.clone(),
-                                from.clone(),
-                                currency.clone(),
-                                window,
-                                app,
-                            );
-                        }
-                    })
-            })
-            .collect()
-    } else {
-        Vec::new()
+        match picker {
+            Picker::Currency(choices) => {
+                currency_items(choices, base, core, &core_name, backend, &shell)
+            }
+            Picker::Deployer(deployers) => deployer_items(
+                deployers,
+                session.core_market(core),
+                &text,
+                core,
+                &core_name,
+                backend,
+                &shell,
+            ),
+        }
     };
 
     // Same pill and geometry rules as the core selector beside it: `bounds` takes final pixels,
@@ -205,9 +234,7 @@ pub(crate) fn market_badge(
         div()
             .id("header-market")
             .flex_none()
-            .tooltip(crate::panels::common::text_tooltip(
-                t!("header.market.switch_tip").to_string(),
-            ))
+            .tooltip(crate::panels::common::text_tooltip(tip))
             .child(
                 MoonPopover::new("header-market-picker")
                     .placement(MoonPopoverPlacement::BottomStart)
@@ -230,11 +257,191 @@ pub(crate) fn market_badge(
     )
 }
 
-/// Ask before switching a core's spot currency, then send it.
+/// The currency picker's rows: every offered currency, the current one checked, a pick of another
+/// asking for confirmation.
 ///
-/// The question says what follows, because none of it is undone by switching back: the core
-/// reloads its market list and its strategy set (MoonBot keeps one per quote currency), and the
-/// terminal closes that core's charts.
+/// Args:
+///     choices: The currencies the core offers, current one included.
+///     base: The currency the core trades now.
+///     core: Core the picker belongs to.
+///     core_name: The core's display name, for the question.
+///     backend: Shared terminal state.
+///     shell: Shell that owns the picker's open state.
+fn currency_items(
+    choices: &[String],
+    base: Option<&str>,
+    core: CoreId,
+    core_name: &str,
+    backend: &Entity<Backend>,
+    shell: &Entity<Shell>,
+) -> Vec<MoonMenuItem> {
+    choices
+        .iter()
+        .map(|currency| {
+            let current = base == Some(currency.as_str());
+            let backend = backend.clone();
+            let shell = shell.clone();
+            let currency = currency.clone();
+            let from = base.unwrap_or_default().to_string();
+            let core_name = core_name.to_string();
+            MoonMenuItem::with_key(format!("header-market-{currency}"), currency.clone())
+                .checked(current)
+                .on_click(move |_, window, app| {
+                    shell.update(app, |shell, cx| shell.set_header_market_open(false, cx));
+                    if !current {
+                        confirm_switch(
+                            backend.clone(),
+                            core,
+                            core_name.clone(),
+                            from.clone(),
+                            currency.clone(),
+                            window,
+                            app,
+                        );
+                    }
+                })
+        })
+        .collect()
+}
+
+/// The deployer picker's rows: every listed deployer with the token it settles in, the current one
+/// checked, a pick of another asking for confirmation.
+///
+/// Args:
+///     deployers: The deployers the core lists.
+///     market: The core's book, which names the deployer it trades on.
+///     from: The badge's own text, the core's book and currency now, for the question.
+///     core: Core the picker belongs to.
+///     core_name: The core's display name, for the question.
+///     backend: Shared terminal state.
+///     shell: Shell that owns the picker's open state.
+fn deployer_items(
+    deployers: &[Deployer],
+    market: Option<&CoreMarket>,
+    from: &str,
+    core: CoreId,
+    core_name: &str,
+    backend: &Entity<Backend>,
+    shell: &Entity<Shell>,
+) -> Vec<MoonMenuItem> {
+    deployers
+        .iter()
+        .map(|deployer| {
+            let current = market.is_some_and(|m| m.trades_on_deployer(&deployer.name));
+            let label = deployer_label(deployer);
+            let backend = backend.clone();
+            let shell = shell.clone();
+            let request = DexSwitchRequest {
+                core,
+                core_name: core_name.to_string(),
+                from: from.to_string(),
+                to_label: label.clone(),
+                to_name: deployer.name.clone(),
+            };
+            MoonMenuItem::with_key(format!("header-market-dex-{}", deployer.name), label)
+                .checked(current)
+                .on_click(move |_, window, app| {
+                    shell.update(app, |shell, cx| shell.set_header_market_open(false, cx));
+                    if !current {
+                        confirm_dex_switch(backend.clone(), request.clone(), window, app);
+                    }
+                })
+        })
+        .collect()
+}
+
+/// One deployer switch the user picked, for its confirmation.
+#[derive(Clone)]
+struct DexSwitchRequest {
+    /// Core to switch.
+    core: CoreId,
+    /// The core's display name, shown in the question.
+    core_name: String,
+    /// The core's book and currency now, as the badge reads them.
+    from: String,
+    /// The picked deployer's row label, book and settlement token.
+    to_label: String,
+    /// The picked deployer's wire name, sent as is; empty for the main book.
+    to_name: String,
+}
+
+/// Ask before moving a Hyperliquid futures core to another deployer, then send it.
+///
+/// The question says what the core does with it — refuses while orders or a position remain on
+/// the current deployer, otherwise reconnects every terminal on the new one and this core's charts
+/// close — and warns that MoonBot's report does not record the deployer, so deployers settling in
+/// one currency share their trade history. The core's refusal arrives later as a toast.
+///
+/// Args:
+///     backend: Shared terminal state; the switch goes through its session.
+///     request: The pick.
+///     window: Window that hosts the dialog.
+///     app: Application context.
+fn confirm_dex_switch(
+    backend: Entity<Backend>,
+    request: DexSwitchRequest,
+    window: &mut Window,
+    app: &mut App,
+) {
+    let body = format!(
+        "{} {}\n\n{}",
+        t!(
+            "header.market.dex_switch_question",
+            core = request.core_name.as_str(),
+            from = request.from.as_str(),
+            to = request.to_label.as_str()
+        ),
+        t!("header.market.dex_switch_note"),
+        t!("header.market.dex_switch_report_warning"),
+    );
+    window.open_unique_moon_dialog("dex-switch-confirm", app, move |dialog, _window, cx| {
+        let backend = backend.clone();
+        let request = request.clone();
+        crate::panels::problem_confirm_dialog(
+            dialog,
+            t!(
+                "header.market.dex_switch_title",
+                to = request.to_label.as_str()
+            )
+            .to_string(),
+            body.clone(),
+            Rc::from([]),
+            "dex-switch",
+            // It moves the core's whole market and shares its report history with the new book.
+            MoonButtonVariant::Danger,
+            cx,
+            move |window, app| {
+                let sent = backend
+                    .read(app)
+                    .session
+                    .switch_core_deployer(request.core, &request.to_name);
+                if let Err(error) = sent {
+                    log::warn!(
+                        "deployer switch of core {} to {:?} not sent: {error:#}",
+                        request.core,
+                        request.to_name
+                    );
+                    window.push_notification(
+                        MoonNotification::warning(
+                            t!(
+                                "header.market.dex_switch_not_sent",
+                                error = error.to_string()
+                            )
+                            .to_string(),
+                        ),
+                        app,
+                    );
+                }
+            },
+        )
+    });
+}
+
+/// Ask before switching a core's quote currency, then send it.
+///
+/// Used for a spot core and for a Binance futures core alike. The question says what follows,
+/// because none of it is undone by switching back: the core reloads its market list and its
+/// strategy set (MoonBot keeps one per quote currency), and the terminal closes that core's charts.
 ///
 /// Args:
 ///     backend: Shared terminal state; the switch goes through its session.
@@ -260,7 +467,7 @@ fn confirm_switch(
         to = to.as_str()
     )
     .to_string();
-    window.open_unique_moon_dialog("spot-currency-confirm", app, move |dialog, _window, cx| {
+    window.open_unique_moon_dialog("currency-confirm", app, move |dialog, _window, cx| {
         let backend = backend.clone();
         let to = to.clone();
         crate::panels::problem_confirm_dialog(
@@ -268,14 +475,14 @@ fn confirm_switch(
             t!("header.market.switch_title", to = to.as_str()).to_string(),
             format!("{question} {}", t!("header.market.switch_note")),
             Rc::from([]),
-            "spot-currency",
+            "currency-switch",
             // Not destructive, but it reloads the core's markets and closes its charts.
             MoonButtonVariant::Danger,
             cx,
             move |window, app| {
                 let sent = backend.read(app).session.set_core_spot_currency(core, &to);
                 if let Err(error) = sent {
-                    log::warn!("spot currency switch of core {core} to {to} not sent: {error:#}");
+                    log::warn!("currency switch of core {core} to {to} not sent: {error:#}");
                     window.push_notification(
                         MoonNotification::warning(
                             t!("header.market.switch_not_sent", error = error.to_string())

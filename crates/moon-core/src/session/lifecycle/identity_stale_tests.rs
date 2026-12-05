@@ -1,4 +1,5 @@
-//! A core that restarts or switches exchange gets its new venue through a respawn (#734).
+//! A core that switches market, by itself or by restarting on another one, gets its new venue
+//! through a respawn (#734).
 //!
 //! Driven through the production drain with synthetic feed messages; the respawn itself is
 //! represented by `clear_core_coordination`, the part of `respawn_session` that drops what the
@@ -25,13 +26,13 @@ fn venue_code(session: &super::SessionManager) -> Option<u8> {
 }
 
 #[test]
-fn server_restart_respawns_and_publishes_the_new_venue() {
+fn a_market_change_respawns_and_publishes_the_new_venue() {
     let (mut session, tx) = fixture();
     identify(&tx, 1);
     session.drain();
     assert_eq!(venue_code(&session), Some(1));
 
-    tx.send(FeedMsg::IdentityStale(IdentityStaleCause::ServerRestart))
+    tx.send(FeedMsg::IdentityStale(IdentityStaleCause::MarketChanged))
         .unwrap();
     session.drain();
     let now = Instant::now();
@@ -66,19 +67,39 @@ fn hot_switch_turnover_requests_a_respawn() {
     );
 }
 
-/// A flapping core respawns at most once per gap, and the restart inside the gap is deferred,
+/// A restart MoonProto never confirmed is the one restart still answered with a fresh client; it
+/// keeps the core's markets, so it is no market switch. Breaks when the session ignores the cause
+/// (the core stays without build and subscriptions) or counts it as a switch (charts drop their
+/// selection).
+#[test]
+fn an_unconfirmed_restart_respawns_without_a_market_switch() {
+    let (mut session, tx) = fixture();
+    identify(&tx, 1);
+    tx.send(FeedMsg::IdentityStale(
+        IdentityStaleCause::RestartUnconfirmed,
+    ))
+    .unwrap();
+    session.drain();
+    assert_eq!(
+        session.take_identity_respawn_requests(Instant::now()),
+        vec![1]
+    );
+    assert!(session.take_market_switches().is_empty());
+}
+
+/// A flapping core respawns at most once per gap, and the switch inside the gap is deferred,
 /// not lost.
 #[test]
 fn a_flapping_core_is_debounced_but_not_dropped() {
     let (mut session, tx) = fixture();
     let t0 = Instant::now();
-    tx.send(FeedMsg::IdentityStale(IdentityStaleCause::ServerRestart))
+    tx.send(FeedMsg::IdentityStale(IdentityStaleCause::MarketChanged))
         .unwrap();
     session.drain();
     assert_eq!(session.take_identity_respawn_requests(t0), vec![1]);
 
     for _ in 0..5 {
-        tx.send(FeedMsg::IdentityStale(IdentityStaleCause::ServerRestart))
+        tx.send(FeedMsg::IdentityStale(IdentityStaleCause::MarketChanged))
             .unwrap();
     }
     session.drain();
@@ -87,7 +108,7 @@ fn a_flapping_core_is_debounced_but_not_dropped() {
     assert_eq!(
         session.take_identity_respawn_requests(t0 + MIN_RESPAWN_GAP),
         vec![1],
-        "five restarts inside the gap collapse into one deferred respawn"
+        "five switches inside the gap collapse into one deferred respawn"
     );
     assert!(
         session
@@ -100,7 +121,7 @@ fn a_flapping_core_is_debounced_but_not_dropped() {
 #[test]
 fn a_dropped_core_forgets_its_pending_request() {
     let (mut session, tx) = fixture();
-    tx.send(FeedMsg::IdentityStale(IdentityStaleCause::ServerRestart))
+    tx.send(FeedMsg::IdentityStale(IdentityStaleCause::MarketChanged))
         .unwrap();
     session.drain();
     session.drop_core(1);
