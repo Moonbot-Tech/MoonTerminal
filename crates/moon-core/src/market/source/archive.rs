@@ -62,9 +62,9 @@ use moonproto::MoonClient;
 use super::market_diag;
 use crate::feed::ChartArchiveAnswer;
 use crate::session::CoreId;
-pub(super) use server::ManualRefusal;
 pub use server::ServerChartResult;
 use server::{ManualAsk, SERVER_IN_FLIGHT, Server};
+pub(super) use server::{ManualRefusal, wanted as server_chart_wanted};
 
 /// Wait before retrying a request the client REFUSED to send.
 ///

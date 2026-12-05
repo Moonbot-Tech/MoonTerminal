@@ -117,7 +117,11 @@ impl Server {
 
 /// Whether `client`'s core lets charts load from ChartServer on their own — its
 /// `visual.auto_request_charts`, on while the settings have not arrived.
-pub(super) fn wanted(client: &MoonClient) -> bool {
+///
+/// The one reading of the switch: the gate asks it before every automatic send, and the coin
+/// menu's manual row (`MarketDataSource::server_chart_is_automatic`) asks it to stay out of the
+/// way while the gate already loads the chart.
+pub(in crate::market::source) fn wanted(client: &MoonClient) -> bool {
     let snapshot = client.snapshot_versioned();
     snapshot
         .as_ref()

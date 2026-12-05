@@ -3,8 +3,12 @@
 //! It loads the chart's market from Moonbot's ChartServer through the core (7.73 N6): a VPS core
 //! keeps minutes of a busy coin, ChartServer holds one to three hours of its trades and about ten
 //! hours of its 5-second candles. A chart asks for it on its own when the core's switch «Подгрузка
-//! графиков с сервера» is on; this row does it on the user's word whatever the switch says — the
-//! switch's own hint in Moonbot promises a manual load from the menu.
+//! графиков с сервера» (`visual.auto_request_charts`) is on, so the row is offered ONLY while the
+//! switch is off — with it on the row would repeat what the archive gate already sends. The
+//! switch's own hint in Moonbot promises the manual load from the menu for exactly that unchecked
+//! case. A core whose settings have not arrived counts as switched on, Moonbot's default and the
+//! gate's own rule, so the row stays hidden until they do. The decision is made when the menu is
+//! built (`plan` drops the slot); this module only builds the row once it is shown.
 //!
 //! The click only sends. The core's answer, merged or refused, comes back a second later and is
 //! reported by its own toast (`shell::actions::drain_server_chart_toasts`): a refusal names its
