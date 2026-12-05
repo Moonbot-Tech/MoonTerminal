@@ -36,6 +36,7 @@ fn bench_goal_b_assets_revision() {
                     core_name: name.clone(),
                     value: row.value_usdt,
                     display_value: row.value_usdt,
+                    free: None,
                     market_exists: true,
                     row,
                 })
@@ -73,18 +74,63 @@ fn row(ix: usize) -> AssetRow {
     }
 }
 
-/// Frozen clone-first visibility oracle copied from the pre-extraction collector.
+/// Visibility oracle written from the rule itself, branch by branch, on a cloned row.
+///
+/// A futures core lists positions only, at every threshold. A position is one with a nonzero
+/// size; it clears the threshold at a non-positive threshold, when its size is unpriced
+/// (non-finite), or when its notional reaches the lot (one USD when unknown). A spot core also
+/// lists non-quote holdings at the threshold, and everything at a non-positive one.
 fn reference_visible(row: &AssetRow, futures: bool, threshold: f64) -> bool {
     let row = row.clone();
-    let value = row.value_usdt;
     let min_lot = if row.min_lot_usd > 0.0 {
         row.min_lot_usd
     } else {
         1.0
     };
-    let is_position = row.pos_size != 0.0 && row.pos_size.abs() * row.price >= min_lot;
-    let spot_coin_visible = !futures && !row.is_quote_asset && value >= threshold;
-    threshold <= 0.0 || is_position || spot_coin_visible
+    let position = if row.pos_size == 0.0 {
+        false
+    } else if threshold <= 0.0 || !row.pos_size.is_finite() {
+        true
+    } else {
+        // Within one rounding of the lot.
+        row.pos_size.abs() * row.price >= min_lot - min_lot * 1e-9
+    };
+    if futures {
+        position
+    } else {
+        threshold <= 0.0 || position || (!row.is_quote_asset && row.value_usdt >= threshold)
+    }
+}
+
+/// Breakage: a coin-margined wallet listed in the table. The exchange repeats one coin wallet on
+/// every contract of the coin, so a zero threshold put that wallet in the table once per contract
+/// (`SOLUSD_PERP`, `SOLUSD_261225`, `SOLUSD_270326`); the wallets section is where it belongs.
+#[test]
+fn a_futures_core_lists_positions_only_even_at_a_zero_threshold() {
+    let mut wallet = row(0);
+    wallet.pos_size = 0.0;
+    wallet.value_usdt = 420.0;
+    let mut position = row(1);
+    position.pos_size = 0.002;
+    position.price = 44_000.0;
+    position.min_lot_usd = 100.0;
+    for threshold in [0.0, 1.0] {
+        assert!(
+            !market_row_visible(&wallet, true, threshold),
+            "threshold {threshold}"
+        );
+    }
+    // Below its lot it is still listed at a zero threshold, never above one.
+    assert!(market_row_visible(&position, true, 0.0));
+    assert!(!market_row_visible(&position, true, 1.0));
+    // One 10$ contract at 4.63 comes back from coins as 9.999999999999998$: still its own lot.
+    position.price = 4.63;
+    position.pos_size = 10.0 / 4.63;
+    position.min_lot_usd = 10.0;
+    assert!(market_row_visible(&position, true, 1.0));
+    // An inverse position the feed could not price stays listed.
+    position.pos_size = f64::NAN;
+    assert!(market_row_visible(&position, true, 1.0));
 }
 
 /// Changing inclusive lot/dust bounds or NaN handling would hide or add holdings and positions.

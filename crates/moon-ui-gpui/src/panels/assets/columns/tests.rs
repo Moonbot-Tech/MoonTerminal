@@ -31,6 +31,7 @@ fn entry(coin: &str, pnl: f64, live: bool) -> AssetEntry {
         },
         value: 0.0,
         display_value: 0.0,
+        free: None,
         market_exists: true,
     }
 }
@@ -165,4 +166,32 @@ fn unusable_asset_sort_keeps_the_historical_default() {
             "{column} must not become an invisible active sort"
         );
     }
+}
+
+/// Breakage: the Free column never reaching a user who once arranged the Assets fields — a saved
+/// set is an explicit list, so a column added later stays hidden there unless the migration adds
+/// it — or landing past the action buttons for one who once dragged a column. The other table and
+/// an empty set (never a user choice) must stay as they were.
+#[test]
+fn migration_adds_the_free_column_to_saved_assets_sets_only() {
+    let keys = |list: &[&str]| list.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+    let mut visible = std::collections::HashMap::new();
+    visible.insert("assets-table:dock".to_string(), keys(&["coin", "qty"]));
+    visible.insert("assets-table:win".to_string(), Vec::new());
+    visible.insert("orders-table:dock".to_string(), keys(&["coin"]));
+    let mut order = std::collections::HashMap::new();
+    order.insert(
+        "assets-table:dock".to_string(),
+        keys(&["actions", "coin", "qty", "value"]),
+    );
+    order.insert("orders-table:dock".to_string(), keys(&["coin", "qty"]));
+    crate::panels::assets::columns::migrate_saved_sets(&mut visible, &mut order, "assets-table:");
+    assert_eq!(visible["assets-table:dock"], ["coin", "qty", "free"]);
+    assert!(visible["assets-table:win"].is_empty());
+    assert_eq!(visible["orders-table:dock"], ["coin"]);
+    assert_eq!(
+        order["assets-table:dock"],
+        ["actions", "coin", "qty", "free", "value"]
+    );
+    assert_eq!(order["orders-table:dock"], ["coin", "qty"]);
 }

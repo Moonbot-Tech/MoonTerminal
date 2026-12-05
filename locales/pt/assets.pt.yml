@@ -12,7 +12,7 @@ assets.dust.failed: "A conversão não foi enviada: o núcleo está inacessível
 
 assets.window_title: "MoonTerminal — Ativos"
 # Hint for the top-bar dust-threshold slider; 0 shows everything.
-assets.min_value_hint: "Ocultar ativos abaixo de N $ (0 — mostrar tudo; a roda do mouse muda)"
+assets.min_value_hint: "Ocultar ativos abaixo de N $ (0 — mostrar tudo; em futuros só posições; a roda do mouse muda)"
 assets.cores_free_total: "Núcleos · livres/total"
 assets.no_cores: "sem núcleos"
 assets.empty: "sem ativos"
@@ -67,6 +67,7 @@ assets.cores_n: "Núcleos: %{n}"
 assets.col.core: "Núcleo"
 assets.col.coin: "Ativo"
 assets.col.qty: "Qtd"
+assets.col.free: "Livre"
 assets.col.value: "Valor $"
 # Unrealized PnL of the row's position, computed by the feed from the mark price and the entry
 # price of each leg. "PnL" is a trading term kept untranslated across the terminal.
@@ -79,6 +80,7 @@ assets.columns: "Campos"
 
 # Tooltip labels for unavailable table values; the dash glyph itself remains in Rust.
 assets.pnl.spot_unavailable: "Saldos Spot não têm PnL não realizado"
+assets.orders.open_tip: "Ordens abertas: %{n}"
 assets.actions.unavailable_qty: "Sem quantidade de %{coin} para vender"
 assets.actions.unavailable_market_identity: "Sem identidade de mercado para %{coin}"
 assets.actions.unavailable_market_catalog: "O mercado %{market} não está no catálogo do núcleo"

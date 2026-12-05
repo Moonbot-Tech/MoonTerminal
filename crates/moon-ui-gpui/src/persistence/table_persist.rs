@@ -94,6 +94,30 @@ pub fn reset(state: &Entity<MoonDataTableState>, cx: &mut App) {
     });
 }
 
+/// Append columns added after field sets were saved to every saved set of one table.
+///
+/// A saved visible set is an EXPLICIT list, so a column added later is simply absent from it and
+/// would stay hidden for everyone who ever arranged their fields, while a new display feature
+/// ships ON. An empty set is not a user choice — the panels never write one — so it is left alone.
+/// Each table runs this once, behind its own completion marker in the window layout.
+///
+/// Args:
+///     sets: Every table's saved visible-column set, keyed by context id.
+///     prefix: Context-id prefix selecting the one table to migrate (`"<base>:"`).
+///     added: Keys of the columns to append when absent.
+pub fn append_added_columns(sets: &mut HashMap<String, Vec<String>>, prefix: &str, added: &[&str]) {
+    for (id, keys) in sets.iter_mut() {
+        if !id.starts_with(prefix) || keys.is_empty() {
+            continue;
+        }
+        for column in added {
+            if !keys.iter().any(|key| key == column) {
+                keys.push((*column).to_string());
+            }
+        }
+    }
+}
+
 /// Returns the stored SET of visible-column keys for `id` in canonical order.
 ///
 /// Panels use it while being created or detached. `None` means there is no stored entry, so the

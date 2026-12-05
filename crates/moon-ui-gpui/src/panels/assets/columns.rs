@@ -20,12 +20,94 @@ fn restore_sort(
     })
 }
 
+/// Version of the Assets column migration: 1 adds [`AssetCol::Free`] to every saved field set.
+const COLUMNS_MIGRATION: u32 = 1;
+
+/// Columns added after field sets were first saved, appended once to every saved set.
+const COLUMNS_ADDED: [AssetCol; 1] = [AssetCol::Free];
+
+/// Bring every saved field set and column order of the Assets table up to the current columns.
+///
+/// Each added column joins every saved visible set
+/// ([`crate::persistence::table_persist::append_added_columns`]), and is placed in every saved
+/// column ORDER right after its canonical left neighbour. Left out of the order, it would be
+/// appended last — past the action buttons — for everyone who ever dragged a column. An order
+/// that lacks the neighbour too is left alone, and the new column lands last there.
+///
+/// Args:
+///     visible: Every table's saved visible-column set, keyed by context id.
+///     order: Every table's saved column order, keyed by context id.
+///     prefix: Context-id prefix selecting the Assets table.
+pub(super) fn migrate_saved_sets(
+    visible: &mut std::collections::HashMap<String, Vec<String>>,
+    order: &mut std::collections::HashMap<String, Vec<String>>,
+    prefix: &str,
+) {
+    let added: Vec<&str> = COLUMNS_ADDED.iter().map(|column| column.key()).collect();
+    crate::persistence::table_persist::append_added_columns(visible, prefix, &added);
+    for (id, keys) in order.iter_mut() {
+        if !id.starts_with(prefix) {
+            continue;
+        }
+        for column in COLUMNS_ADDED {
+            if keys.iter().any(|key| key == column.key()) {
+                continue;
+            }
+            let Some(left) = AssetCol::ALL
+                .iter()
+                .position(|c| *c == column)
+                .and_then(|at| at.checked_sub(1))
+                .map(|at| AssetCol::ALL[at].key())
+            else {
+                continue;
+            };
+            if let Some(at) = keys.iter().position(|key| key == left) {
+                keys.insert(at + 1, column.key().to_string());
+            }
+        }
+    }
+}
+
+/// Run [`migrate_saved_sets`] over every context of the Assets table, exactly once.
+///
+/// The completion marker lives in the window layout beside the sets it guards
+/// (`WindowLayout::assets_columns_migration`), and the layout is marked dirty unconditionally:
+/// the marker must reach disk even when no set needed rewriting, or a later hide of the new
+/// column would be undone on the next start.
+///
+/// Args:
+///     backend: Shared application backend owning the window layout.
+///     ctx_id: Any context id of the Assets table; every context of it is covered.
+///     cx: Application context used to update the layout.
+pub(super) fn migrate_ctx_columns(backend: &Entity<Backend>, ctx_id: &str, cx: &mut App) {
+    let Some(base) = crate::persistence::table_persist::base_of(ctx_id) else {
+        return;
+    };
+    let prefix = format!("{base}:");
+    backend.update(cx, |backend, _| {
+        if backend.layout.assets_columns_migration.unwrap_or(0) >= COLUMNS_MIGRATION {
+            return;
+        }
+        let layout = &mut backend.layout;
+        migrate_saved_sets(
+            &mut layout.table_visible_columns,
+            &mut layout.table_column_order,
+            &prefix,
+        );
+        backend.layout.assets_columns_migration = Some(COLUMNS_MIGRATION);
+        backend.layout_dirty = true;
+    });
+}
+
 /// One selectable column of the asset table, in canonical (left-to-right) order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum AssetCol {
     Core,
     Coin,
     Qty,
+    /// Free amount of a balance — the part no open order holds ([`AssetEntry::free`]). Beside
+    /// Qty's full held amount it shows how much open orders lock; a position has none.
+    Free,
     Value,
     /// Unrealized PnL of the row's position, in the market's USD-stable quote currency.
     Pnl,
@@ -36,10 +118,11 @@ pub(super) enum AssetCol {
 
 impl AssetCol {
     /// Canonical column order, also the order the selector menu lists.
-    pub(super) const ALL: [AssetCol; 6] = [
+    pub(super) const ALL: [AssetCol; 7] = [
         AssetCol::Core,
         AssetCol::Coin,
         AssetCol::Qty,
+        AssetCol::Free,
         AssetCol::Value,
         AssetCol::Pnl,
         AssetCol::Actions,
@@ -51,6 +134,7 @@ impl AssetCol {
             AssetCol::Core => "core",
             AssetCol::Coin => "coin",
             AssetCol::Qty => "qty",
+            AssetCol::Free => "free",
             AssetCol::Value => "value",
             AssetCol::Pnl => "pnl",
             AssetCol::Actions => "actions",
@@ -69,6 +153,7 @@ impl AssetCol {
             AssetCol::Core => t!("assets.col.core").to_string(),
             AssetCol::Coin => t!("assets.col.coin").to_string(),
             AssetCol::Qty => t!("assets.col.qty").to_string(),
+            AssetCol::Free => t!("assets.col.free").to_string(),
             AssetCol::Value => t!("assets.col.value").to_string(),
             AssetCol::Pnl => t!("assets.col.pnl").to_string(),
             AssetCol::Actions => t!("assets.col.actions").to_string(),
@@ -81,6 +166,7 @@ impl AssetCol {
             AssetCol::Core => 90.0,
             AssetCol::Coin => 80.0,
             AssetCol::Qty => 130.0,
+            AssetCol::Free => 110.0,
             AssetCol::Value => 110.0,
             AssetCol::Pnl => 100.0,
             AssetCol::Actions => 170.0,
@@ -89,7 +175,10 @@ impl AssetCol {
 
     /// Whether the column renders right-aligned numbers.
     fn numeric(self) -> bool {
-        matches!(self, AssetCol::Qty | AssetCol::Value | AssetCol::Pnl)
+        matches!(
+            self,
+            AssetCol::Qty | AssetCol::Free | AssetCol::Value | AssetCol::Pnl
+        )
     }
 
     /// Build the MoonUI column.
@@ -112,18 +201,24 @@ impl AssetCol {
 
     /// Whether this column's cell shows a dash for the row instead of a number to order by.
     ///
-    /// PnL only, deliberately. A spot balance has no unrealized PnL, so its dash means "not
-    /// applicable" and belongs below comparable positions under either arrow. Value also prints a
-    /// dash for a broken price, while Qty prints its non-finite number outright; those columns keep
-    /// their previous direction-dependent `cmp_f64` ordering instead of inheriting PnL's domain rule.
+    /// PnL and Free only, deliberately. A spot balance has no unrealized PnL and a position has no
+    /// free amount, so those dashes mean "not applicable" and belong below comparable rows under
+    /// either arrow. Value also prints a dash for a broken price, while Qty prints its non-finite
+    /// number outright; those columns keep their previous direction-dependent `cmp_f64` ordering
+    /// instead of inheriting this domain rule.
     ///
     /// Args:
     ///     e: Asset row whose cell is being classified.
     ///
     /// Returns:
-    ///     `true` only when this is the PnL column and the row has no displayable live PnL.
+    ///     `true` when this is the PnL column and the row has no displayable live PnL, or the Free
+    ///     column and the row has no free amount.
     fn missing_value(self, e: &AssetEntry) -> bool {
-        matches!(self, AssetCol::Pnl) && pnl_display(e).is_none()
+        match self {
+            AssetCol::Pnl => pnl_display(e).is_none(),
+            AssetCol::Free => e.free.is_none(),
+            _ => false,
+        }
     }
 
     /// Compare two rows by this column's displayed value, before applying sort direction.
@@ -152,6 +247,12 @@ impl AssetCol {
             // sort every mixed-case token after the uppercase tickers.
             AssetCol::Coin => cmp_coin(a, b),
             AssetCol::Qty => cmp_f64(row_qty(a), row_qty(b)),
+            AssetCol::Free => match (a.free, b.free) {
+                (Some(x), Some(y)) => cmp_f64(x, y),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            },
             AssetCol::Value => cmp_f64(a.display_value, b.display_value),
             AssetCol::Pnl => match (pnl_display(a), pnl_display(b)) {
                 (Some(x), Some(y)) => cmp_f64(x, y),

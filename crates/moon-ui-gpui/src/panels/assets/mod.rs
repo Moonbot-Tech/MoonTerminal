@@ -103,7 +103,8 @@ pub struct AssetsView {
     /// Core selected for the lower wallet containers.
     pub(super) selected_core: Option<CoreId>,
     /// Hide asset rows worth less than this USDT threshold while retaining open positions whose
-    /// notional reaches the market's minimum lot. A non-positive threshold shows every row.
+    /// notional reaches the market's minimum lot. A non-positive threshold shows every row of a
+    /// spot core; a futures core lists its positions only, at every threshold.
     pub(super) min_value_usd: f64,
     /// Top-bar threshold slider state, ranging from 0 through 100 USD in steps of 1, defaulting to 1.
     min_value_slider: Entity<MoonSliderState>,
@@ -136,10 +137,10 @@ pub struct AssetsView {
     /// balance on any other coin of its account never reaches this table.
     cached_compact_cores: Vec<String>,
     cached_entries: Rc<Vec<AssetEntry>>,
-    /// `(core, uppercase coin)` pairs with an active `SellSet` or `SellAlmostDone` order. Their rows
-    /// are marked as currently for sale. Full rebuilds and order-only refreshes replace these
-    /// markers; `sale_sig` tracks each cached core's `orders_table_rev`.
-    pub(super) sell_marked: Rc<std::collections::HashSet<(CoreId, String)>>,
+    /// Open-order marks of the cached rows: the coins currently for sale and the open-order counts
+    /// behind the row badge. Full rebuilds and order-only refreshes replace them; `sale_sig` tracks
+    /// each cached core's `orders_table_rev`.
+    order_marks: Rc<collect::OrderMarks>,
     /// Per-core balance figures and their trust classifications for the current scope.
     cached_aggs: Rc<Vec<CoreAgg>>,
     /// Content-measured BASE width of the wallets roster column ([`roster_width::auto_base`]),
@@ -267,7 +268,7 @@ impl AssetsView {
                     this.rebuild_cache(b);
                 }
                 cache::AssetsRefresh::SaleOnly => {
-                    this.sell_marked = Rc::new(this.collect_sell_marked(b));
+                    this.order_marks = Rc::new(this.collect_order_marks(b));
                 }
                 cache::AssetsRefresh::None => {}
             }
@@ -311,6 +312,10 @@ impl AssetsView {
         // Standalone and detached views with wallet containers use the `:win` width context; dock
         // tabs use `:dock`, retaining separate widths for each mode.
         let widths_id = crate::persistence::table_persist::ctx_id("assets-table", show_wallets);
+        // The one-shot column migration runs before anything reads the saved sets: the column
+        // order is seeded into the table state just below, and a migration after it would leave
+        // the new column past the action buttons for this whole session.
+        columns::migrate_ctx_columns(&backend, &widths_id, cx);
         let saved_widths = crate::persistence::table_persist::saved(backend.read(cx), &widths_id);
         let asset_keys: Vec<&str> = columns::AssetCol::ALL
             .iter()
@@ -434,7 +439,7 @@ impl AssetsView {
             cached_cores: Vec::new(),
             cached_compact_cores: Vec::new(),
             cached_entries: Rc::new(Vec::new()),
-            sell_marked: Rc::new(std::collections::HashSet::new()),
+            order_marks: Rc::new(collect::OrderMarks::default()),
             cached_aggs: Rc::new(Vec::new()),
             cached_roster_auto_w: None,
             cached_all_futures: false,
@@ -471,7 +476,7 @@ impl AssetsView {
             .map(|(id, _)| id)
             .collect();
         // Restore the persisted field set before the first cache build so the initial frame already
-        // renders the user's columns.
+        // renders the user's columns (already migrated above).
         this.apply_ctx_columns(cx);
         this.apply_ctx_sort(cx);
         for core in &query_cores {

@@ -1235,7 +1235,7 @@ fn assets_columns(visible: &[AssetCol]) -> Vec<MoonDataTableColumn> {
 pub(super) fn assets_table(
     id: &'static str,
     rows: Rc<Vec<AssetEntry>>,
-    sell_marked: Rc<std::collections::HashSet<(CoreId, String)>>,
+    order_marks: Rc<super::collect::OrderMarks>,
     visible: Rc<Vec<AssetCol>>,
     state: &Entity<MoonDataTableState>,
     empty_msg: String,
@@ -1260,8 +1260,9 @@ pub(super) fn assets_table(
             // Hyperliquid orders and catalog markets use indexed names such as `@151`, while
             // transfer-wallet rows expose canonical token names. Coin matching bridges the two
             // representations when marking a row as being sold.
-            let on_sale = sell_marked.contains(&(e.core, e.row.coin.to_ascii_uppercase()));
-            assets_row(e, &row_cols, &view, p, on_sale, app)
+            let on_sale = order_marks.selling(e);
+            let open_orders = order_marks.open_orders(e);
+            assets_row(e, &row_cols, &view, p, on_sale, open_orders, app)
         })
         .columns(assets_columns(&visible))
         .state(state)
@@ -1284,6 +1285,7 @@ fn assets_row(
     view: &Entity<AssetsView>,
     p: MoonPalette,
     on_sale: bool,
+    open_orders: usize,
     cx: &App,
 ) -> MoonDataRow {
     let is_position = e.row.pos_size != 0.0;
@@ -1295,15 +1297,25 @@ fn assets_row(
             AssetCol::Core => MoonDataCell::element(core_cell(e, view, p)),
             // Clicking the ticker opens its market on Main using the row's core, as in Orders and
             // Report.
-            AssetCol::Coin => MoonDataCell::element(coin_cell(e, view, p, on_sale, cx)),
+            AssetCol::Coin => {
+                MoonDataCell::element(coin_cell(e, view, p, on_sale, open_orders, cx))
+            }
             // For spot, show the full held balance: free plus the amount locked in open sell orders.
             // Like Moonbot, this keeps a holding with TP orders visible instead of showing its
             // near-zero free amount. For futures, show the remaining position and its notional at
             // market price in the USD-stable quote currency. `fmt::qty` uses magnitude-bounded
             // precision from tenths through thousandths rather than adaptive formatting.
-            AssetCol::Qty => {
-                MoonDataCell::text(moon_core::util::fmt::qty(super::columns::row_qty(e)))
-            }
+            // An inverse position the feed could not price carries a `NaN` size: a dash, like its
+            // value, rather than the literal "NaN".
+            AssetCol::Qty => match super::columns::row_qty(e) {
+                qty if qty.is_finite() => MoonDataCell::text(moon_core::util::fmt::qty(qty)),
+                _ => MoonDataCell::text("–").tone(MoonTone::Muted),
+            },
+            // The amount no open order holds; a position has no free amount of its own.
+            AssetCol::Free => match e.free {
+                Some(free) => MoonDataCell::text(moon_core::util::fmt::qty(free)),
+                None => MoonDataCell::text("–").tone(MoonTone::Muted),
+            },
             // The value column and the footer's Σ read the SAME field — see
             // `AssetEntry::display_value`. A dash, never `inf,0$`: a broken price must not read as
             // an astronomically valuable row, and the same non-finite check keeps that row out of Σ
@@ -1395,12 +1407,15 @@ fn core_cell(
 /// Render the base-coin ticker cell, opening its chart on Main with the row's core when clicked.
 ///
 /// This follows the Orders ticker behavior. `on_sale` adds a blue Info-tone `SELL` badge when the
-/// coin has an active sell order.
+/// coin has an active sell order; `open_orders` adds a muted count of the open orders behind the
+/// row ([`super::collect::OrderMarks::open_orders`]), so a balance whose free amount sits below its
+/// total says why, and a quiet row says there is nothing working on it.
 fn coin_cell(
     e: &AssetEntry,
     view: &Entity<AssetsView>,
     p: MoonPalette,
     on_sale: bool,
+    open_orders: usize,
     cx: &App,
 ) -> impl IntoElement + 'static {
     let coin = e.row.coin.clone();
@@ -1441,6 +1456,27 @@ fn coin_cell(
                     .mono(true)
                     .uppercase(false)
                     .render(),
+            )
+        })
+        .when(open_orders > 0, |el| {
+            el.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "asset-orders-{core}-{}",
+                        e.row.market
+                    )))
+                    .child(
+                        MoonText::new(open_orders.to_string())
+                            .color(MoonTone::Muted.color(p))
+                            .rendered_metrics(design::text_metrics(cx, -2.0, 14.0))
+                            .weight(600.0)
+                            .mono(true)
+                            .uppercase(false)
+                            .render(),
+                    )
+                    .tooltip(crate::panels::common::text_tooltip(
+                        t!("assets.orders.open_tip", n = open_orders).to_string(),
+                    )),
             )
         })
         .on_click(move |_, _window, app| {

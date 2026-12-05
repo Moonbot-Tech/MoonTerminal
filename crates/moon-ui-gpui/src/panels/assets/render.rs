@@ -143,12 +143,12 @@ impl Render for AssetsView {
         let tree_section =
             show_wallets.then(|| self.bottom(&aggs, &wallets, cx).into_any_element());
         // Built only when it will actually be shown — a non-empty table is the common case, and
-        // the message is pure dead work there. Use the position-specific copy only for a fully
-        // loaded futures-only scope while the dust threshold is active; every other state keeps
-        // the generic Assets copy.
+        // the message is pure dead work there. A fully loaded futures-only scope lists positions
+        // only, at every threshold, so its empty table means "no open positions"; every other
+        // state keeps the generic Assets copy.
         let empty_msg = if count > 0 {
             String::new()
-        } else if self.cached_all_futures && self.min_value_usd > 0.0 {
+        } else if self.cached_all_futures {
             t!("assets.empty_no_positions").to_string()
         } else {
             t!("assets.empty").to_string()
@@ -164,7 +164,7 @@ impl Render for AssetsView {
         let table = table::assets_table(
             "assets-table",
             entries,
-            self.sell_marked.clone(),
+            self.order_marks.clone(),
             Rc::new(self.visible_cols()),
             &self.table_state,
             empty_msg,

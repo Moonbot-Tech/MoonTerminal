@@ -503,6 +503,11 @@ diag_counters!(
     // Assets-window renders; a positive rate means the window is open and redrawing.
     ASSETS_RENDER => "assets_render",
     ASSETS_RENDER_US => "assets_render_us",
+    // Full rebuilds of the Assets caches (every scoped core's rows, the sort, the footer, the
+    // wallets and the idle marks) and their cost. A rate near the 4 Hz gate cap on a quiet account
+    // means one core's balance publish rebuilds every core's rows.
+    ASSETS_REBUILD => "assets_rebuild",
+    ASSETS_REBUILD_US => "assets_rebuild_us",
     // The remaining home-strip dock panels — Report, Alerts, CoreStatus — plus Detects, which is
     // docked-only. Each had no counter at all until 2026-08, which meant a bottom strip carrying
     // them had a blind spot exactly where a resize drag does its work: the panel beside the
