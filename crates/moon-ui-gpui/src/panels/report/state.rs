@@ -127,18 +127,11 @@ pub(super) fn migrate_visible_sets(
     sets: &mut std::collections::HashMap<String, Vec<String>>,
     prefix: &str,
 ) {
-    for (id, keys) in sets.iter_mut() {
-        // An empty stored set is not a user choice — `save_ctx_columns` refuses to write one — so
-        // leave it alone rather than turning it into a one-column table.
-        if !id.starts_with(prefix) || keys.is_empty() {
-            continue;
-        }
-        for column in db::COLUMNS_ADDED_SINCE_V2 {
-            if !keys.iter().any(|key| key == column) {
-                keys.push((*column).to_string());
-            }
-        }
-    }
+    crate::persistence::table_persist::append_added_columns(
+        sets,
+        prefix,
+        db::COLUMNS_ADDED_SINCE_V2,
+    );
 }
 
 /// Restore those columns into every saved per-context visible set of one table, exactly once.

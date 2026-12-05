@@ -22,6 +22,7 @@ fn bench_s_assets_collect_3k() {
                     core_name: session.name.clone(),
                     value: row.value_usdt,
                     display_value: row.value_usdt,
+                    free: None,
                     market_exists: true,
                     row,
                 })

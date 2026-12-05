@@ -2,17 +2,42 @@
 
 use super::*;
 
-/// Applies the existing dust and minimum-position-lot rules without changing IEEE comparisons.
-/// Positive thresholds retain non-quote spot holdings at the threshold and positions reaching
-/// their minimum lot (one USD when unknown); a non-positive threshold bypasses filtering.
+/// Relative slack for a position meeting its minimum lot; see [`market_row_visible`].
+const LOT_ROUNDING: f64 = 1e-9;
+
+/// Applies the dust and minimum-position-lot rules without changing IEEE comparisons.
+///
+/// A futures core lists ONLY its open positions, whatever the threshold — the Moonbot rule. Its
+/// coin balances are margin, not purchased assets, and the exchange repeats one coin-margined
+/// wallet on every contract of that coin (`BTCUSD_PERP`, `BTCUSD_261225`, …), so listing them put
+/// the same wallet in the table once per contract. The wallets section shows each once, with its
+/// free and total amounts — in the window forms and Auto dock tabs; a Classic dock tab has no
+/// wallets section, and its footer carries the account balance.
+///
+/// A positive threshold retains positions reaching their minimum lot (one USD when unknown) and
+/// non-quote spot holdings at the threshold; a non-positive one drops the lot floor for positions
+/// and shows every spot row.
 pub(super) fn market_row_visible(row: &AssetRow, futures_account: bool, thr: f64) -> bool {
     let min_lot = if row.min_lot_usd > 0.0 {
         row.min_lot_usd
     } else {
         1.0
     };
-    let is_position = row.pos_size != 0.0 && row.pos_size.abs() * row.price >= min_lot;
-    let spot_coin_visible = !futures_account && !row.is_quote_asset && row.value_usdt >= thr;
+    let has_position = row.pos_size != 0.0;
+    // An inverse position the feed could not price arrives as `NaN` coins. It is still a position,
+    // so it stays listed — with a dashed value — rather than vanishing below a lot it cannot meet.
+    // The lot is met within one rounding: an inverse size arrives as `contracts × contract / price`,
+    // and multiplying it back by the price can land one ulp under the lot (10$ at 4.63 gives
+    // 9.999999999999998), which would drop a minimum-size position and flicker it as the price
+    // ticks.
+    let is_position = has_position
+        && (thr <= 0.0
+            || !row.pos_size.is_finite()
+            || row.pos_size.abs() * row.price >= min_lot * (1.0 - LOT_ROUNDING));
+    if futures_account {
+        return is_position;
+    }
+    let spot_coin_visible = !row.is_quote_asset && row.value_usdt >= thr;
     thr <= 0.0 || is_position || spot_coin_visible
 }
 
@@ -71,6 +96,12 @@ pub(super) struct AssetEntry {
     /// Computed once during collection so the value cell and the footer's Σ use the same number;
     /// summing [`Self::value`] would understate futures rows whose coin balance is near zero.
     pub(super) display_value: f64,
+    /// Free amount of the coin, the part no open order holds: `asset_balance` on a spot market
+    /// row, the wallet's available amount on a wallet row. `None` on a position, whose size is not
+    /// a balance — its margin is shown in the wallets section.
+    ///
+    /// Beside the Qty column's FULL held amount, the gap between the two is what open orders lock.
+    pub(super) free: Option<f64>,
     /// Whether `row.market` exists in the core's market catalog, gating the Market Sell button.
     /// A synthetic wallet row's `<coin><quote>` fallback may not exist, for example `USDTUSDC`.
     pub(super) market_exists: bool,
@@ -111,7 +142,7 @@ pub(super) fn money(v: f64) -> String {
 ///
 /// This deliberately does not map a canonical coin to an indexed Hyperliquid spot market such as
 /// `KHYPE` to `@151`: Moonbot cannot market-sell those wallet holdings, so hiding the button is
-/// correct. The for-sale badge is unaffected because [`AssetsView::collect_sell_marked`] matches
+/// correct. The for-sale badge is unaffected because [`AssetsView::collect_order_marks`] matches
 /// by coin.
 fn resolve_market(
     markets: &std::collections::HashSet<String>,
@@ -187,35 +218,70 @@ pub(super) fn sort_by_value(out: &mut [AssetEntry]) {
     });
 }
 
+/// What the cached rows show about the scoped cores' open orders, rebuilt from one pass over them.
+#[derive(Default)]
+pub(super) struct OrderMarks {
+    /// `(core, uppercase coin)` pairs with an active `SellSet` or `SellAlmostDone` order; their
+    /// rows are highlighted and carry the `SELL` badge.
+    selling: std::collections::HashSet<(CoreId, String)>,
+    /// Open orders per `(core, uppercase coin)`, for balance rows: a spot coin's orders can sit on
+    /// any market of that coin, and every one of them may lock part of the balance.
+    by_coin: std::collections::HashMap<(CoreId, String), usize>,
+    /// Open orders per `(core, market)`, for position rows: a position belongs to one contract,
+    /// and the orders on its coin's other contracts are not its own.
+    by_market: std::collections::HashMap<(CoreId, String), usize>,
+}
+
+impl OrderMarks {
+    /// Whether the row's coin has an active sell order on its core.
+    pub(super) fn selling(&self, e: &AssetEntry) -> bool {
+        self.selling
+            .contains(&(e.core, e.row.coin.to_ascii_uppercase()))
+    }
+
+    /// Number of open orders the row's badge counts: on its market for a position, on its coin
+    /// for a balance.
+    pub(super) fn open_orders(&self, e: &AssetEntry) -> usize {
+        let counts = if e.row.pos_size != 0.0 {
+            self.by_market.get(&(e.core, e.row.market.clone()))
+        } else {
+            self.by_coin.get(&(e.core, e.row.coin.to_ascii_uppercase()))
+        };
+        counts.copied().unwrap_or(0)
+    }
+}
+
 impl AssetsView {
-    /// Collects `(core, uppercase coin)` pairs with a nonterminal `SellSet` or
-    /// `SellAlmostDone` order, marking the corresponding table rows as currently for sale.
-    /// Hyperliquid orders and catalog markets may use an indexed name such as `@151`, while transfer
-    /// wallet rows expose the canonical token name. Matching by the coin extracted from
-    /// `market_display` bridges those representations.
-    pub(super) fn collect_sell_marked(
-        &self,
-        b: &Backend,
-    ) -> std::collections::HashSet<(CoreId, String)> {
+    /// Collects the open-order marks of every cached core: which coins are being sold, and how
+    /// many orders are open per coin and per market.
+    ///
+    /// Hyperliquid orders and catalog markets may use an indexed name such as `@151`, while
+    /// transfer wallet rows expose the canonical token name. Matching by the coin the feed resolved
+    /// bridges those representations.
+    pub(super) fn collect_order_marks(&self, b: &Backend) -> OrderMarks {
         let store = b.session.store();
-        let mut out = std::collections::HashSet::new();
+        let mut out = OrderMarks::default();
         for (id, _) in &self.cached_cores {
             let Some(cd) = store.core(*id) else { continue };
-            for o in &cd.orders {
-                if !o.job_is_done && matches!(o.status.as_str(), "SellSet" | "SellAlmostDone") {
-                    // The feed already resolved this order's coin with the core's exchange rules,
-                    // indexed Hyperliquid names included. Re-deriving it here is how the badge and
-                    // the Orders table came to disagree about the same order.
-                    out.insert((*id, o.coin.to_ascii_uppercase()));
+            for o in cd.orders.iter().filter(|o| !o.job_is_done) {
+                // The feed already resolved this order's coin with the core's exchange rules,
+                // indexed Hyperliquid names included. Re-deriving it here is how the badge and
+                // the Orders table came to disagree about the same order.
+                let coin = (*id, o.coin.to_ascii_uppercase());
+                if matches!(o.status.as_str(), "SellSet" | "SellAlmostDone") {
+                    out.selling.insert(coin.clone());
                 }
+                *out.by_coin.entry(coin).or_default() += 1;
+                *out.by_market.entry((*id, o.market.clone())).or_default() += 1;
             }
         }
         out
     }
 
     /// Collects asset rows from every filtered core and sorts them by descending held-balance USDT
-    /// value. A positive `min_value_usd` retains spot holdings at or above the threshold and open
-    /// positions at or above their minimum lot; a non-positive threshold disables filtering.
+    /// value. A futures core contributes open positions only ([`market_row_visible`]). A positive
+    /// `min_value_usd` retains spot holdings at or above the threshold and open positions at or
+    /// above their minimum lot; a non-positive threshold shows every spot row and every position.
     /// Per-market rows are filtered while borrowed so hidden dust needs no owned strings.
     pub(super) fn collect(&self, b: &Backend) -> Vec<AssetEntry> {
         let store = b.session.store();
@@ -274,6 +340,7 @@ impl AssetsView {
                 } else {
                     value
                 };
+                let free = (row.pos_size == 0.0).then_some(row.qty);
                 out.push(AssetEntry {
                     core: id,
                     core_name: name.clone(),
@@ -281,6 +348,7 @@ impl AssetsView {
                     row,
                     value,
                     display_value,
+                    free,
                 });
             }
             // Some exchanges, including Bitget, expose purchased spot holdings only through
@@ -310,11 +378,6 @@ impl AssetsView {
                         continue;
                     }
                     let is_quote = coin_up == quote_up;
-                    // Resolve the exchange-specific market name from the core catalog. If none
-                    // exists, retain a concatenated display fallback but set `market_exists=false`
-                    // so Market Sell remains hidden.
-                    let resolved =
-                        resolve_market(&cd.assets.markets, &w.currency, &quote, exchange);
                     // Use the complete held wallet balance, as Moonbot does: `total` includes the
                     // free amount and quantities locked in orders, while `amount` is only free.
                     // Do not subtract listed sell quantities, or a fully listed spot holding would
@@ -325,6 +388,14 @@ impl AssetsView {
                     if !keep {
                         continue;
                     }
+                    // Resolve the exchange-specific market name from the core catalog — only for a
+                    // row that stays: an exchange lists hundreds of empty coins in the spot wallet,
+                    // and probing every spelling of each was about half of this panel's rebuild
+                    // cost (measured 2026-12-05 on live cores: 12.3 -> 6.5 ms/s). If
+                    // none exists, retain a display fallback but set `market_exists=false` so Market
+                    // Sell remains hidden.
+                    let resolved =
+                        resolve_market(&cd.assets.markets, &w.currency, &quote, exchange);
                     seen_coin.insert(coin_up);
                     let market_exists = resolved.is_some();
                     // No catalog match: keep this exchange's own spelling as a display-only
@@ -343,6 +414,7 @@ impl AssetsView {
                         value: held_value,
                         // Wallet rows carry no position, so the cell shows the held value too.
                         display_value: held_value,
+                        free: Some(w.amount),
                     });
                 }
             }

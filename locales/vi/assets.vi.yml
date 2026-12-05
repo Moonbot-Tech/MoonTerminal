@@ -12,7 +12,7 @@ assets.dust.failed: "Chưa gửi lệnh chuyển đổi: không thể kết nố
 
 assets.window_title: "MoonTerminal — Tài sản"
 # Hint for the top-bar dust-threshold slider; 0 shows everything.
-assets.min_value_hint: "Ẩn tài sản trị giá dưới N $ (0 — hiện tất cả; con lăn chuột đổi)"
+assets.min_value_hint: "Ẩn tài sản trị giá dưới N $ (0 — hiện tất cả; hợp đồng tương lai chỉ hiện vị thế; con lăn chuột đổi)"
 assets.cores_free_total: "Core · khả dụng/tổng"
 assets.no_cores: "không có core"
 assets.empty: "không có tài sản"
@@ -67,6 +67,7 @@ assets.cores_n: "%{n} core"
 assets.col.core: "Core"
 assets.col.coin: "Tài sản"
 assets.col.qty: "Lượng"
+assets.col.free: "Khả dụng"
 assets.col.value: "Giá trị $"
 # Unrealized PnL of the row's position, computed by the feed from the mark price and the entry
 # price of each leg. "PnL" is a trading term kept untranslated across the terminal.
@@ -79,6 +80,7 @@ assets.columns: "Trường"
 
 # Tooltip labels for unavailable table values; the dash glyph itself remains in Rust.
 assets.pnl.spot_unavailable: "Số dư Spot không có PnL chưa chốt"
+assets.orders.open_tip: "Lệnh đang mở: %{n}"
 assets.actions.unavailable_qty: "Không có số lượng %{coin} để bán"
 assets.actions.unavailable_market_identity: "Không có mã định danh thị trường cho %{coin}"
 assets.actions.unavailable_market_catalog: "Thị trường %{market} không có trong danh mục core"

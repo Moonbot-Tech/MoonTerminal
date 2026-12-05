@@ -191,7 +191,9 @@ pub struct OrderSizeRules {
 /// the two answers must never disagree: a cap stated in USD beside an order sized in contracts is
 /// how a $500 order becomes $50 000.
 ///
-/// `feed/live/convert/orders.rs` still carries its own INBOUND version of this test (contracts -> coins).
+/// The assets feed (`feed/assets.rs`) asks here too, inbound, to convert reported positions into
+/// coins. `feed/live/convert/orders.rs` still carries its own INBOUND version of this test
+/// (contracts -> coins).
 /// It is deliberately left alone here: it reads positions the core already reports and is not on
 /// the money path this rule protects. Unifying the two is worth doing, and is not worth doing
 /// inside a fix to order sizing.

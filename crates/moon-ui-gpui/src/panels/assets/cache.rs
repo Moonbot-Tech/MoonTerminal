@@ -209,6 +209,8 @@ impl AssetsView {
         if self.gate.defer_if_inactive() {
             return;
         }
+        crate::diag::bump(&crate::diag::ASSETS_REBUILD);
+        let _rebuild_us = crate::diag::scope(&crate::diag::ASSETS_REBUILD_US);
         let sig = self.assets_sig(b);
         // Cache membership data; the dropdown ranks again at render time.
         let cores: Vec<(CoreId, String)> = self.scope_cores(b).into_iter().collect();
@@ -236,11 +238,12 @@ impl AssetsView {
         // Retained filters were reconciled against `cores`, the full configured/live universe;
         // `cached_cores` is intentionally only the effective query scope.
         self.request_missing_transfers(b);
-        self.sell_marked = Rc::new(self.collect_sell_marked(b));
+        self.order_marks = Rc::new(self.collect_order_marks(b));
         self.sale_sig = Some(sale_sig(b, &self.cached_cores));
         // Apply the header sort here, over the collector's default order: rows are rebuilt on data
-        // changes (about 1 Hz while the panel is open), so it costs one pass per rebuild and
-        // nothing per repaint. With no active sort this is a no-op and `collect`'s
+        // changes — each core publishes about once a second, and the staggered publishes of a
+        // multi-core scope reach the gate's 4 Hz cap (`assets_rebuild` in the render diagnostics) —
+        // so it costs one pass per rebuild and nothing per repaint. With no active sort this is a no-op and `collect`'s
         // descending-value order stands.
         let mut entries = self.collect(b);
         let markets = b.session.market_source();

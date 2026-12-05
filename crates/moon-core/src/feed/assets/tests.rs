@@ -1,4 +1,4 @@
-use super::source_priced;
+use super::{contracts_to_coins, source_priced};
 
 /// Rebuilding on price ticks wastes a catalog allocation; reusing a changed catalog hides markets.
 #[test]
@@ -76,4 +76,28 @@ fn forgotten_arrivals_come_back_only_with_a_new_answer() {
     arrivals.forget();
     assert_eq!(arrivals.observe([1, 2, 0], 3_000), [0, 0, 0]);
     assert_eq!(arrivals.observe([3, 2, 0], 4_000), [4_000, 0, 0]);
+}
+
+/// Breakage: an inverse position published in contracts. `(mark − entry) × size` then reads the
+/// contract count as coins and inflates the PnL by `entry / contract_usd` — about 440× on a
+/// 100$ BTC contract. The oracle is the inverse-contract PnL in USD,
+/// `contracts × contract_usd × (mark / entry − 1)`, computed without the helper.
+#[test]
+fn inverse_contracts_become_coins_that_price_the_inverse_pnl() {
+    let (contracts, contract_usd, entry, mark) = (88.0, 100.0, 44_000.0, 44_440.0);
+    let coins = contracts_to_coins(contracts, Some(contract_usd), entry);
+    let pnl = (mark - entry) * coins;
+    let expected = contracts * contract_usd * (mark / entry - 1.0);
+    assert!((pnl - expected).abs() < 1e-9, "{pnl} vs {expected}");
+    // A short keeps its sign through the conversion.
+    assert!(contracts_to_coins(-contracts, Some(contract_usd), entry) < 0.0);
+}
+
+/// Breakage: a linear market's coin size divided by a price, or an unpriced inverse size passed
+/// through as if its contract count were coins.
+#[test]
+fn linear_sizes_pass_through_and_unpriced_inverse_sizes_are_unpriced() {
+    assert_eq!(contracts_to_coins(2.5, None, 0.0), 2.5);
+    assert!(contracts_to_coins(10.0, Some(10.0), 0.0).is_nan());
+    assert_eq!(contracts_to_coins(0.0, Some(10.0), 0.0), 0.0);
 }

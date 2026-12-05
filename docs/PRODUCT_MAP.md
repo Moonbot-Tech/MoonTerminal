@@ -227,8 +227,9 @@ only; Default view in the column menu restores the shipped columns, sort and Vol
 redacted; for a core on a Linux server the terminal can enter, its whole trading log for a
 chosen day pulled into the file list beside the live copy, which holds only the hours the terminal
 was connected; a file larger than the view walked a screen at a time or straight to a time of day;
-the Report's trade log reads a pulled day too), Assets (wallets by exchange, PnL, spot Market Sell, a Binance spot core's dust
-to BNB), Crowd
+the Report's trade log reads a pulled day too), Assets (wallets by exchange, futures positions with
+their PnL — coin-margined contracts valued in USD —, each coin's free amount and open-order count,
+spot Market Sell, a Binance spot core's dust to BNB), Crowd
 (crowd stats on empty Main, a “loud coin” as a detect), its own
 Telegram bot (reports to chat by exchanges, cores or core groups, navigation, per-core rights,
 Mini App with a live chart of any coin and tick charts of a closed trade or open position), hotkeys

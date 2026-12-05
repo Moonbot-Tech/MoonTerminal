@@ -12,7 +12,7 @@ assets.dust.failed: "Conversion was not sent: the core is unreachable."
 
 assets.window_title: "MoonTerminal — Assets"
 # Hint for the top-bar dust-threshold slider; 0 shows everything.
-assets.min_value_hint: "Hide assets worth less than N $ (0 — show all; mouse wheel changes)"
+assets.min_value_hint: "Hide assets worth less than N $ (0 — show all; futures list positions only; mouse wheel changes)"
 assets.cores_free_total: "Cores · free/total"
 assets.no_cores: "no cores"
 assets.empty: "no assets"
@@ -67,6 +67,7 @@ assets.cores_n: "Cores: %{n}"
 assets.col.core: "Core"
 assets.col.coin: "Asset"
 assets.col.qty: "Qty"
+assets.col.free: "Free"
 assets.col.value: "Value $"
 # Unrealized PnL of the row's position, computed by the feed from the mark price and the entry
 # price of each leg. "PnL" is a trading term kept untranslated across the terminal.
@@ -79,6 +80,7 @@ assets.columns: "Fields"
 
 # Tooltip labels for unavailable table values; the dash glyph itself remains in Rust.
 assets.pnl.spot_unavailable: "Spot balances have no unrealized PnL"
+assets.orders.open_tip: "Open orders: %{n}"
 assets.actions.unavailable_qty: "No sellable %{coin} quantity"
 assets.actions.unavailable_market_identity: "No market identity for %{coin}"
 assets.actions.unavailable_market_catalog: "Market %{market} is absent from the core catalog"

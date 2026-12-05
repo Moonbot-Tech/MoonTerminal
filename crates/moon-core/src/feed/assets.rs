@@ -191,7 +191,7 @@ pub(super) fn build_assets(
         // coin = canonical token (falling back to market_currency); quote = base_currency;
         // expose listed as `Market::listed_type()` would (SPOT when futures_type=EMPTY,
         // otherwise BOTH), because moonproto does not re-export `ListedType` itself.
-        let (coin, quote, listed) = h.with(|m| {
+        let (coin, quote, listed, contract_size, min_qty) = h.with(|m| {
             // Both fields are trimmed: `OrderRow::coin` reads the same pair the same way, and the
             // Assets for-sale badge matches the two by equality.
             let canon = m.market_currency_canonic.trim();
@@ -205,9 +205,24 @@ pub(super) fn build_assets(
             } else {
                 3u8
             };
-            (coin, m.base_currency.clone(), listed)
+            (
+                coin,
+                m.base_currency.clone(),
+                listed,
+                m.contract_size(),
+                m.min_qty(),
+            )
         });
         let rate = quote_to_usdt(markets, &quote);
+        // USD value of one contract on an inverse (coin-margined) market, `None` on a linear one.
+        // Such a market counts its position in CONTRACTS — `BTCUSD_PERP` 100$ each, the other
+        // `*USD` contracts 10$ — so every size below is converted to coins before it meets a coin
+        // price. The test is the one order sizing asks (`market_quantity_unit`); the Orders panel
+        // still carries its own copy of it in `convert/orders.rs`.
+        let contract_usd = match crate::market::market_quantity_unit(&quote, contract_size) {
+            Some(crate::market::MarketQuantityUnit::Contracts(cs)) => Some(cs),
+            _ => None,
+        };
         // ROW value uses the FULL held balance (free plus locked in open sell orders), as Moonbot
         // does: an open position holds the entire quantity in TP orders (free≈0), but it remains
         // our asset and must not be hidden (a row valued at 0 would fall below the dust filter).
@@ -247,9 +262,20 @@ pub(super) fn build_assets(
                 coin_wallet_all_priced = false;
             }
         }
-        // The core's min_lot_size is already in quote currency:
-        // max(step, min_qty)·price and min_notional.
-        let min_lot_usd = price.min_lot_size * rate;
+        // The core's min_lot_size is already in quote currency: max(step, min_qty)·price and
+        // min_notional. On an inverse market that figure multiplies a contract count by a coin
+        // price (~44 000$ on `BTCUSD_PERP`, where one contract is 100$), so the floor there is the
+        // venue's contract minimum times one contract's own value.
+        let min_lot_usd = match contract_usd {
+            Some(cs) => crate::market::min_order_floor(
+                crate::market::MarketQuantityUnit::Contracts(cs),
+                min_qty,
+                0.0,
+                None,
+            )
+            .unwrap_or(0.0),
+            None => price.min_lot_size * rate,
+        };
         let is_quote_asset = coin.eq_ignore_ascii_case(base_currency.trim());
         // LIVE position PnL: (price − entry) × size × direction, converted from quote currency
         // to USDT. The mark price is more accurate for futures PnL; fall back to mid. Hedge legs
@@ -260,6 +286,15 @@ pub(super) fn build_assets(
         } else {
             price.p_last
         };
+        // Position sizes in COINS for the PnL. Each inverse leg converts at its own entry price,
+        // falling back to the mark while the entry is unknown, so `(mark − entry) × coins` below
+        // equals the inverse PnL `contracts × contract × (mark / entry − 1)` in USD.
+        let coins = |size: f64, entry: f64| {
+            contracts_to_coins(size, contract_usd, if entry > 0.0 { entry } else { mark })
+        };
+        let long_size = coins(bp.long_pos_size, bp.long_pos_price);
+        let short_size = coins(bp.short_pos_size, bp.short_pos_price);
+        let net_size = coins(bp.pos_size, bp.pos_price);
         let mut live_pnl = 0.0;
         let mut have_position_pnl = false;
         // A leg that exists but carries no entry price contributes nothing, so the sum covers only
@@ -269,7 +304,7 @@ pub(super) fn build_assets(
         if mark > 0.0 {
             if bp.long_pos_size != 0.0 {
                 if bp.long_pos_price > 0.0 {
-                    live_pnl += (mark - bp.long_pos_price) * bp.long_pos_size.abs();
+                    live_pnl += (mark - bp.long_pos_price) * long_size.abs();
                     have_position_pnl = true;
                 } else {
                     legs_complete = false;
@@ -277,7 +312,7 @@ pub(super) fn build_assets(
             }
             if bp.short_pos_size != 0.0 {
                 if bp.short_pos_price > 0.0 {
-                    live_pnl += (bp.short_pos_price - mark) * bp.short_pos_size.abs();
+                    live_pnl += (bp.short_pos_price - mark) * short_size.abs();
                     have_position_pnl = true;
                 } else {
                     legs_complete = false;
@@ -286,7 +321,7 @@ pub(super) fn build_assets(
             if !have_position_pnl && bp.pos_size != 0.0 && bp.pos_price > 0.0 {
                 let short = bp.pos_size < 0.0 || bp.pos_dir == OrderType::Sell;
                 let dir = if short { -1.0 } else { 1.0 };
-                live_pnl = (mark - bp.pos_price) * bp.pos_size.abs() * dir;
+                live_pnl = (mark - bp.pos_price) * net_size.abs() * dir;
                 have_position_pnl = true;
                 // The net position covers the whole market, legs included, so an unpriced leg above
                 // no longer leaves anything out.
@@ -310,12 +345,25 @@ pub(super) fn build_assets(
         // the net of the legs (short is negative). Otherwise a real futures short with
         // `pos_size=0` fails the UI's `is_position` check and disappears from Assets (a
         // derivative has no coin balance).
+        // The choice compares the raw wire sizes. The PUBLISHED size converts at the last price the
+        // row carries, not at the entry: `pos_size × price` then gives back an inverse position's
+        // notional `contracts × contract` — the figure its minimum lot is stated in — up to one
+        // rounding, which the dust test allows for. Without a last price it converts at the mark,
+        // and the row's `price` of 0 leaves it unpriced, as any market before its first tick.
+        let shown = |size: f64| {
+            let at = if price.p_last > 0.0 {
+                price.p_last
+            } else {
+                mark
+            };
+            contracts_to_coins(size, contract_usd, at)
+        };
         let (pos_size, pos_price) = if bp.pos_size != 0.0 {
-            (bp.pos_size, bp.pos_price)
+            (shown(bp.pos_size), bp.pos_price)
         } else if bp.short_pos_size.abs() > bp.long_pos_size.abs() {
-            (-bp.short_pos_size.abs(), bp.short_pos_price)
+            (-shown(bp.short_pos_size.abs()), bp.short_pos_price)
         } else if bp.long_pos_size != 0.0 {
-            (bp.long_pos_size.abs(), bp.long_pos_price)
+            (shown(bp.long_pos_size.abs()), bp.long_pos_price)
         } else {
             (bp.pos_size, bp.pos_price)
         };
@@ -491,6 +539,30 @@ pub(super) fn build_transfer_assets(
         futures: conv(ExchangeKind::Futures),
         quarterly: conv(ExchangeKind::Quarterly),
         arrived_ms,
+    }
+}
+
+/// Convert a position size into coins.
+///
+/// A linear market already counts coins and passes through. An inverse market counts contracts,
+/// each worth `contract_usd` dollars, so its coin size is `contracts × contract_usd / price` — the
+/// conversion the Orders panel applies to the same core's orders. Without a usable price the size
+/// has no coin equivalent and comes back as `NaN`, which every consumer treats as unpriced rather
+/// than as a contract count misread as coins.
+///
+/// Args:
+///     size: Size as the wire reports it, signed.
+///     contract_usd: One contract's USD value on an inverse market, `None` on a linear one.
+///     price: Price to convert at, the leg's entry where known.
+///
+/// Returns:
+///     The signed size in coins.
+fn contracts_to_coins(size: f64, contract_usd: Option<f64>, price: f64) -> f64 {
+    match contract_usd {
+        None => size,
+        Some(_) if size == 0.0 => 0.0,
+        Some(cs) if price.is_finite() && price > 0.0 => size * cs / price,
+        Some(_) => f64::NAN,
     }
 }
 

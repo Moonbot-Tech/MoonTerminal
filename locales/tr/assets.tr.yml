@@ -12,7 +12,7 @@ assets.dust.failed: "Dönüşüm gönderilmedi: çekirdeğe ulaşılamıyor."
 
 assets.window_title: "MoonTerminal — Varlıklar"
 # Hint for the top-bar dust-threshold slider; 0 shows everything.
-assets.min_value_hint: "N $ altındaki varlıkları gizle (0 — tümünü göster; fare tekerleği değiştirir)"
+assets.min_value_hint: "N $ altındaki varlıkları gizle (0 — tümünü göster; vadelilerde yalnızca pozisyonlar; fare tekerleği değiştirir)"
 assets.cores_free_total: "Çekirdek · serbest/toplam"
 assets.no_cores: "çekirdek yok"
 assets.empty: "varlık yok"
@@ -67,6 +67,7 @@ assets.cores_n: "Çekirdek: %{n}"
 assets.col.core: "Çekirdek"
 assets.col.coin: "Varlık"
 assets.col.qty: "Mikt."
+assets.col.free: "Serbest"
 assets.col.value: "Değer $"
 # Unrealized PnL of the row's position, computed by the feed from the mark price and the entry
 # price of each leg. "PnL" is a trading term kept untranslated across the terminal.
@@ -79,6 +80,7 @@ assets.columns: "Alanlar"
 
 # Tooltip labels for unavailable table values; the dash glyph itself remains in Rust.
 assets.pnl.spot_unavailable: "Spot bakiyenin gerçekleşmemiş K/Z değeri yok"
+assets.orders.open_tip: "Açık emirler: %{n}"
 assets.actions.unavailable_qty: "Satılabilir %{coin} miktarı yok"
 assets.actions.unavailable_market_identity: "%{coin} için piyasa kimliği yok"
 assets.actions.unavailable_market_catalog: "%{market} piyasası çekirdek kataloğunda yok"

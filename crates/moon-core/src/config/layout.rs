@@ -927,6 +927,13 @@ pub struct WindowLayout {
     /// means never migrated.
     #[serde(default, deserialize_with = "de_lenient_u32")]
     pub screener_columns_migration: Option<u32>,
+    /// One-shot Assets column migrations already applied to [`Self::table_visible_columns`].
+    ///
+    /// The Assets table's counterpart of [`Self::report_columns_migration`], kept here for the
+    /// same reason: the marker and the sets it guards share one document and one atomic write.
+    /// `None` means never migrated.
+    #[serde(default, deserialize_with = "de_lenient_u32")]
+    pub assets_columns_migration: Option<u32>,
     /// Screener: whether a multi-core scope lists one row per core instead of one row per coin
     /// per exchange.
     ///

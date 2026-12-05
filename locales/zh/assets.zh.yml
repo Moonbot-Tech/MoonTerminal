@@ -12,7 +12,7 @@ assets.dust.failed: "兑换指令未发送：内核不可达。"
 
 assets.window_title: "MoonTerminal — 资产"
 # Hint for the top-bar dust-threshold slider; 0 shows everything.
-assets.min_value_hint: "隐藏价值低于 N $ 的资产（0 表示显示全部；可用滚轮调节）"
+assets.min_value_hint: "隐藏价值低于 N $ 的资产（0 表示显示全部；合约只显示持仓；可用滚轮调节）"
 assets.cores_free_total: "内核 · 可用/总计"
 assets.no_cores: "无内核"
 assets.empty: "无资产"
@@ -67,6 +67,7 @@ assets.cores_n: "内核：%{n}"
 assets.col.core: "内核"
 assets.col.coin: "资产"
 assets.col.qty: "数量"
+assets.col.free: "可用"
 assets.col.value: "价值 $"
 # Unrealized PnL of the row's position, computed by the feed from the mark price and the entry
 # price of each leg. "PnL" is a trading term kept untranslated across the terminal.
@@ -79,6 +80,7 @@ assets.columns: "字段"
 
 # Tooltip labels for unavailable table values; the dash glyph itself remains in Rust.
 assets.pnl.spot_unavailable: "现货余额没有未实现 PnL"
+assets.orders.open_tip: "挂单：%{n}"
 assets.actions.unavailable_qty: "没有可卖出的 %{coin} 数量"
 assets.actions.unavailable_market_identity: "%{coin} 没有市场标识"
 assets.actions.unavailable_market_catalog: "内核的目录中没有市场 %{market}"
