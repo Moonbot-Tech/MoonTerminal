@@ -366,7 +366,7 @@ core_status.problems_refresh: "Обновить"
 # Said out loud because the label promises a round trip the protocol cannot make: a core pushes its
 # list, nothing can ask for one. Saying so here is cheaper than an operator concluding the button is
 # broken when a stale row does not move.
-core_status.problems_refresh_tip: "Перечитывает то, что успели прислать ядра на связи (%{cores}). Щёлкни строку, чтобы перечитать только её ядро. Запросить свежий список нельзя: в протоколе такой команды нет — ядро присылает его само, при подключении и когда его детекторы список меняют. Помогает после рестарта ядра, когда старые строки уже не про него."
+core_status.problems_refresh_tip: "Перечитывает то, что успели прислать ядра на связи (%{cores}). Щёлкни строку, чтобы перечитать только её ядро. Запросить свежий список нельзя: в протоколе такой команды нет — ядро присылает его само, при подключении и когда его детекторы список меняют."
 # The blast radius, stated BEFORE the dialog: an operator who picked no core is acting on the whole
 # scope, and that is the difference between a tidy-up and a fleet-wide loss.
 # The one-core forms, for when a clicked finding has narrowed the action. The scope-wide wording

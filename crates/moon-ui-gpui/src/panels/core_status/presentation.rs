@@ -654,6 +654,9 @@ fn update_failure_locale_key(failure: &UpdateFailure) -> &'static str {
 }
 
 /// Locale key for one unverified attempt, by the reason the build could not be confirmed.
+///
+/// History rows only: no attempt is closed unverified since the update queue stopped respawning
+/// the client to read the build.
 fn unverified_locale_key(reason: UnverifiedReason) -> &'static str {
     match reason {
         UnverifiedReason::RespawnUnavailable => "core_update.phase.unverified.unavailable",
@@ -685,10 +688,6 @@ pub(super) fn update_badge(phase: Option<&CoreUpdatePhase>) -> Option<UpdateBadg
         }),
         CoreUpdatePhase::Waiting { .. } => Some(UpdateBadge {
             glyph: "\u{21bb}", // ↻
-            level: LoadLevel::Notice,
-        }),
-        CoreUpdatePhase::Verifying { .. } => Some(UpdateBadge {
-            glyph: "\u{21bb}", // ↻ -- to the user it is still "coming back"
             level: LoadLevel::Notice,
         }),
         CoreUpdatePhase::Done(CoreUpdateOutcome::Succeeded { .. }) => Some(UpdateBadge {
@@ -733,7 +732,6 @@ pub(super) fn update_tooltip(phase: &CoreUpdatePhase, target: Option<&UpdateTarg
         CoreUpdatePhase::Queued { held: true, .. } => t!("core_update.phase.held").to_string(),
         CoreUpdatePhase::Sent { addressed, .. } => sent_text(addressed.as_ref()),
         CoreUpdatePhase::Waiting { .. } => t!("core_update.phase.waiting").to_string(),
-        CoreUpdatePhase::Verifying { .. } => t!("core_update.phase.verifying").to_string(),
         CoreUpdatePhase::Done(CoreUpdateOutcome::Succeeded { to, to_suffix, .. }) => t!(
             "core_update.phase.updated_to",
             version = version_text(Some(*to), to_suffix.as_deref())

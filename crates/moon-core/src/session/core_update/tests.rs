@@ -246,27 +246,29 @@ fn unchanged_connection_epoch_keeps_a_sent_update_out_of_waiting() {
     );
 }
 
-/// `core_update.rs:advance_in_flight_updates` must require `conn_epoch > epoch1`; changing it
-/// to `>=` accepts the pre-respawn build and leaves the terminal reporting a stale MoonBot version.
+/// A core back from its update settles on the build its kept client reports: no respawn is asked
+/// for, and nothing is judged while the build is still withheld (after a restart the feed sends it
+/// only once MoonProto confirms the new process). Breaks when settling waits for a fresh client
+/// again, or judges a core whose build has not arrived.
 #[test]
-fn verifying_waits_for_a_fresh_connection_before_accepting_a_build() {
+fn waiting_settles_on_the_build_the_kept_client_reports() {
     let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 1, 2));
     let core = 8;
-    let epoch1 = 41;
     let mut manager = manager();
     let mut data = ready_core(ip);
-    data.conn_epoch = epoch1;
+    data.conn_epoch = 12;
+    data.server_version = None;
     insert_core(&mut manager, core, data);
     manager.core_updates.phases.insert(
         core,
-        CoreUpdatePhase::Verifying {
+        CoreUpdatePhase::Waiting {
             target: UpdateTarget::Release,
             from: Some(100),
             from_suffix: None,
-            epoch1,
+            epoch0: 11,
             sent_at_ms: 0,
             left_at_ms: 1,
-            verify_at_ms: 1,
+            addressed: None,
         },
     );
     manager.core_updates.lanes.insert(
@@ -279,44 +281,12 @@ fn verifying_waits_for_a_fresh_connection_before_accepting_a_build() {
     );
 
     manager.advance_in_flight_updates(2);
-
     assert!(
         matches!(
             manager.core_update_phase(core),
-            Some(CoreUpdatePhase::Verifying { epoch1: 41, .. })
+            Some(CoreUpdatePhase::Waiting { .. })
         ),
-        "the pre-respawn snapshot must not complete verification before a fresh client connects"
-    );
-
-    manager
-        .store
-        .core_mut(core)
-        .expect("inserted core must remain in the retained store")
-        .begin_connection_attempt();
-    manager.advance_in_flight_updates(3);
-
-    assert!(
-        matches!(
-            manager.core_update_phase(core),
-            Some(CoreUpdatePhase::Verifying { .. })
-        ),
-        "a respawning core cannot verify while its old snapshot has been cleared"
-    );
-
-    let data = manager
-        .store
-        .core_mut(core)
-        .expect("inserted core must remain in the retained store");
-    data.apply(FeedMsg::Status(ConnStatus::Ready));
-    data.startup.state = crate::feed::CoreStartupState::Ready;
-    manager.advance_in_flight_updates(4);
-
-    assert!(
-        matches!(
-            manager.core_update_phase(core),
-            Some(CoreUpdatePhase::Verifying { .. })
-        ),
-        "a new epoch alone cannot verify the update until the fresh client reports its build"
+        "a Ready core whose build is still withheld must not be judged"
     );
 
     manager
@@ -324,7 +294,7 @@ fn verifying_waits_for_a_fresh_connection_before_accepting_a_build() {
         .core_mut(core)
         .expect("inserted core must remain in the retained store")
         .server_version = Some(101);
-    manager.advance_in_flight_updates(5);
+    manager.advance_in_flight_updates(3);
 
     assert!(
         matches!(
@@ -335,39 +305,54 @@ fn verifying_waits_for_a_fresh_connection_before_accepting_a_build() {
                 to_suffix: None
             }))
         ),
-        "the fresh connection and fresh build must settle verification as the observed update"
+        "the confirmed build settles the attempt on the client that never went away"
+    );
+    assert!(
+        manager
+            .take_identity_respawn_requests(std::time::Instant::now())
+            .is_empty(),
+        "verifying an update must not replace the client"
+    );
+    assert_eq!(
+        manager
+            .core_updates
+            .lanes
+            .get(&ip)
+            .and_then(|lane| lane.active),
+        None,
+        "the settled attempt frees its lane"
     );
 }
 
-/// `core_update.rs:active_from` must keep `Verifying` active; moving it to `None` starts a
-/// sibling update on the same IP while the first MoonBot update is still being verified.
+/// `core_update.rs:active_from` must keep `Waiting` active; moving it to `None` starts a sibling
+/// update on the same IP while the first MoonBot update is still coming back.
 #[test]
-fn verifying_core_blocks_a_ready_sibling_on_its_new_ip() {
+fn waiting_core_blocks_a_ready_sibling_on_its_new_ip() {
     let old_ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 3));
     let shared_ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 4));
-    let verifying_core = 3;
+    let waiting_core = 3;
     let queued_core = 4;
     let mut manager = manager();
 
-    insert_core(&mut manager, verifying_core, ready_core(shared_ip));
+    insert_core(&mut manager, waiting_core, ready_core(shared_ip));
     insert_core(&mut manager, queued_core, ready_core(shared_ip));
     manager.core_updates.phases.insert(
-        verifying_core,
-        CoreUpdatePhase::Verifying {
+        waiting_core,
+        CoreUpdatePhase::Waiting {
             target: UpdateTarget::Release,
             from: Some(100),
             from_suffix: None,
-            epoch1: 12,
+            epoch0: 11,
             sent_at_ms: 0,
             left_at_ms: 1,
-            verify_at_ms: 1,
+            addressed: None,
         },
     );
     manager.core_updates.lanes.insert(
         old_ip,
         Lane {
             order: VecDeque::new(),
-            active: Some(verifying_core),
+            active: Some(waiting_core),
             stalled: false,
         },
     );
@@ -406,33 +391,34 @@ fn verifying_core_blocks_a_ready_sibling_on_its_new_ip() {
             manager.core_update_phase(queued_core),
             Some(CoreUpdatePhase::Queued { lane, .. }) if *lane == shared_ip
         ),
-        "a verifying core that moved onto this IP must defer the sibling instead of starting it"
+        "a waiting core that moved onto this IP must defer the sibling instead of starting it"
     );
 }
 
-/// `core_update.rs:current_lane` must recognize `Verifying` through `active_from`; replacing its
-/// guarded arm with only `Sent | Waiting` wedges the lane and leaves every same-IP sibling queued.
+/// `core_update.rs:current_lane` must recognize `Waiting` through `active_from`, and settling it
+/// must release the lane; otherwise every same-IP sibling stays queued.
 #[test]
-fn settled_verifying_core_releases_its_lane_to_a_ready_sibling() {
+fn settled_waiting_core_releases_its_lane_to_a_ready_sibling() {
     let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5));
-    let verifying_core = 5;
+    let waiting_core = 5;
     let queued_core = 6;
     let mut manager = manager();
 
-    let mut verifying_data = ready_core(ip);
-    verifying_data.conn_epoch = 12;
-    insert_core(&mut manager, verifying_core, verifying_data);
+    let mut waiting_data = ready_core(ip);
+    waiting_data.conn_epoch = 12;
+    waiting_data.server_version = None;
+    insert_core(&mut manager, waiting_core, waiting_data);
     insert_core(&mut manager, queued_core, ready_core(ip));
     manager.core_updates.phases.insert(
-        verifying_core,
-        CoreUpdatePhase::Verifying {
+        waiting_core,
+        CoreUpdatePhase::Waiting {
             target: UpdateTarget::Release,
             from: Some(100),
             from_suffix: None,
-            epoch1: 12,
+            epoch0: 11,
             sent_at_ms: 0,
             left_at_ms: 1,
-            verify_at_ms: 1,
+            addressed: None,
         },
     );
     manager.core_updates.phases.insert(
@@ -458,11 +444,12 @@ fn settled_verifying_core_releases_its_lane_to_a_ready_sibling() {
         ip,
         Lane {
             order: VecDeque::from([queued_core]),
-            active: Some(verifying_core),
+            active: Some(waiting_core),
             stalled: false,
         },
     );
 
+    manager.advance_in_flight_updates(2);
     manager.pop_ready_lanes(2);
 
     assert!(
@@ -470,15 +457,14 @@ fn settled_verifying_core_releases_its_lane_to_a_ready_sibling() {
             manager.core_update_phase(queued_core),
             Some(CoreUpdatePhase::Queued { lane, .. }) if *lane == ip
         ),
-        "the in-flight Verifying core must keep its same-IP sibling queued"
+        "the in-flight Waiting core must keep its same-IP sibling queued"
     );
 
-    let data = manager
+    manager
         .store
-        .core_mut(verifying_core)
-        .expect("inserted core must remain in the retained store");
-    data.conn_epoch = 13;
-    data.server_version = Some(101);
+        .core_mut(waiting_core)
+        .expect("inserted core must remain in the retained store")
+        .server_version = Some(101);
     manager.advance_in_flight_updates(3);
     manager.pop_ready_lanes(3);
 
@@ -489,7 +475,7 @@ fn settled_verifying_core_releases_its_lane_to_a_ready_sibling() {
                 UpdateFailure::NotSent
             )))
         ),
-        "once verification settles, the lane must pop and attempt its ready sibling"
+        "once the update settles, the lane must pop and attempt its ready sibling"
     );
 }
 
@@ -623,7 +609,7 @@ fn reconnect_backoff_counts_as_one_connection_departure() {
     );
 }
 
-/// A test build can carry the release's own number. When the fresh client sends no letter, a
+/// A test build can carry the release's own number. When the core sends no letter, a
 /// Named attempt that restarted onto that number is still installed.
 ///
 /// Breaks when a missing letter is treated as a failed compare: every older core, which sends
@@ -650,7 +636,7 @@ fn a_named_build_on_the_same_number_is_installed() {
 }
 
 /// A same-number Named attempt with no proof the core process restarted (an ordinary network
-/// reconnect to the same process also reaches `Verifying`) stays `Unchanged`.
+/// reconnect to the same process also settles) stays `Unchanged`.
 ///
 /// Breaks when the restart proof is ignored: a reconnect blip reads "installed".
 #[test]
@@ -749,32 +735,31 @@ fn a_named_build_is_installed_only_when_the_restarted_core_reports_its_letter() 
     );
 }
 
-/// `core_update.rs` must not judge a named install from the pre-respawn letter.
+/// A named install is judged from the letter the restarted process reports on the kept client.
 ///
-/// Breaks when `Verifying` accepts `conn_epoch == epoch1`: the terminal would record `R2` from
-/// the process that was just replaced.
+/// Breaks when the build is judged before it arrives, or when the restart proof
+/// (`report_traces_epoch` past `restarts0`) stops reaching `verified_outcome`.
 #[test]
-fn verifying_reads_the_letter_only_from_the_fresh_connection() {
+fn a_named_install_is_judged_from_the_restarted_process_letter() {
     let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 1, 9));
     let core = 19;
-    let epoch1 = 41;
     let mut manager = manager();
     let mut data = ready_core(ip);
-    data.conn_epoch = epoch1;
-    data.server_version = Some(771);
-    data.server_version_suffix = Some("R2".to_string());
+    data.conn_epoch = 42;
+    data.server_version = None;
+    data.server_version_suffix = None;
     data.report_traces_epoch = 1;
     insert_core(&mut manager, core, data);
     manager.core_updates.phases.insert(
         core,
-        CoreUpdatePhase::Verifying {
+        CoreUpdatePhase::Waiting {
             target: UpdateTarget::Named("MoonBot-R3".to_string()),
             from: Some(771),
             from_suffix: Some("R2".to_string()),
-            epoch1,
+            epoch0: 41,
             sent_at_ms: 0,
             left_at_ms: 1,
-            verify_at_ms: 1,
+            addressed: None,
         },
     );
     manager.core_updates.attempts.insert(
@@ -802,19 +787,17 @@ fn verifying_reads_the_letter_only_from_the_fresh_connection() {
     assert!(
         matches!(
             manager.core_update_phase(core),
-            Some(CoreUpdatePhase::Verifying { .. })
+            Some(CoreUpdatePhase::Waiting { .. })
         ),
-        "the pre-respawn R2 must not settle the attempt"
+        "no build yet, so nothing to judge"
     );
 
     let data = manager
         .store
         .core_mut(core)
         .expect("inserted core must remain in the retained store");
-    data.conn_epoch = epoch1 + 1;
     data.server_version = Some(771);
     data.server_version_suffix = Some("R3".to_string());
-    data.report_traces_epoch = 1;
     manager.advance_in_flight_updates(3);
 
     assert!(
@@ -826,7 +809,7 @@ fn verifying_reads_the_letter_only_from_the_fresh_connection() {
                 to_suffix: Some(suffix),
             })) if suffix == "R3"
         ),
-        "the fresh connection's R3 is the install"
+        "the restarted process's R3 is the install"
     );
     assert_eq!(
         manager
@@ -1308,7 +1291,6 @@ fn a_dropped_link_back_on_the_same_downloading_process_returns_to_sent() {
         ),
         "the same process is still downloading, so the update has not happened yet"
     );
-    assert!(manager.core_updates.respawn_requests.is_empty());
 }
 
 /// A request the stale gate dropped together with the link reaches the store only after the core
@@ -1344,5 +1326,4 @@ fn a_request_dropped_with_the_link_closes_as_not_sent_while_waiting() {
             UpdateFailure::NotSent
         )))
     );
-    assert!(manager.core_updates.respawn_requests.is_empty());
 }

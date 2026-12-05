@@ -22,17 +22,6 @@ pub(super) const SEND_TO_DROP_TIMEOUT_MS: i64 = 180_000;
 /// Same measurement as [`SEND_TO_DROP_TIMEOUT_MS`].
 pub(super) const DROP_TO_READY_TIMEOUT_MS: i64 = 900_000;
 
-/// How long a `Verifying` core may take to come back on a FRESH client before this gives up
-/// (`Unverified(RespawnTimedOut)`, which ADVANCES the lane).
-///
-/// Its own constant, measured from `verify_at_ms`, deliberately NOT the remaining slice of
-/// `DROP_TO_READY_TIMEOUT_MS`: that budget is measured from `sent_at_ms`, so a core that took
-/// fourteen minutes to update would enter `Verifying` with sixty seconds left and time out
-/// instantly, converting a successful update into an unverified one for a reason that has
-/// nothing to do with the respawn. What this leg measures is one local TCP connect plus one
-/// MoonProto init, which the fleet does in seconds.
-pub(super) const VERIFY_TO_READY_TIMEOUT_MS: i64 = 120_000;
-
 /// Retained history ring size -- about ten full campaigns on a 200-core fleet.
 pub(super) const HISTORY_CAP: usize = 2_000;
 
@@ -99,7 +88,10 @@ pub enum CoreUpdatePhase {
         addressed: Option<AddressedUpdate>,
     },
     /// The core has been observed leaving `Ready` (`conn_epoch` moved past `epoch0`) and has not
-    /// yet been observed settled again.
+    /// yet been observed settled again. Settling decides the attempt from the build the core
+    /// reports then: the client is kept across the core's restart, and the feed publishes a
+    /// restarted process's build only once MoonProto has confirmed it, so no fresh client is
+    /// needed to read it (`SessionManager::advance_in_flight_updates`).
     Waiting {
         target: UpdateTarget,
         from: Option<u32>,
@@ -111,58 +103,6 @@ pub enum CoreUpdatePhase {
         /// Carried from `Sent`: a link that drops and returns to the SAME process still reports
         /// the request's stage, which is how a mere network drop is told from the update.
         addressed: Option<AddressedUpdate>,
-    },
-    /// The core is back and settled on its OLD MoonProto client, whose retained `ServerInfo`
-    /// snapshot still describes the pre-update process. This phase forces a fresh client (via the
-    /// existing `reconnect_request` drain) and settles only on a build read from it -- see the
-    /// module doc and `advance_in_flight_updates` for why a respawn is the only route at the
-    /// pinned MoonProto revision.
-    ///
-    /// RESPAWN-SAFETY VERDICT: proceed. What a respawn costs, at the instant this phase requests
-    /// one: a new feed thread and MoonProto client (`spawn_feed`), `endpoint`/`sys`/`startup`
-    /// reset and `server_version` cleared (`begin_connection_attempt`), this core's provider
-    /// coordination dropped (`clear_core_coordination`) -- which can hand off or briefly leave an
-    /// exchange without a provider -- while report replication does NOT restart from zero
-    /// (`ReportSink::starts` resumes at `Resume`/`Checkpoint`). For a few seconds the core's row
-    /// shows `Connecting`, the build cell blanks then repopulates, sys metrics blank and refill,
-    /// and a market pane the core was feeding as provider may hand over.
-    ///
-    /// Why this is nonetheless right:
-    /// 1. The same respawn is already the per-core manual reconnect button, so it is already
-    ///    deemed safe to fire at a live, trading core.
-    /// 2. The MARGINAL cost here is near zero: by the time this phase fires the core has just
-    ///    been away for the entire update (24 s and 28 s measured 2026-08-31), so any provider
-    ///    election it held was already re-decided on the first coordination tick after it left
-    ///    `Ready` -- the respawn merely re-disturbs an election that just re-settled seconds ago.
-    /// 3. The MoonBot process genuinely RESTARTED; MoonProto's retained snapshot describes a
-    ///    process that no longer exists, so a full re-init is the correct response, not a trick
-    ///    to read a number.
-    /// 4. It is scoped to one core, once, only after an update this terminal itself commanded --
-    ///    see [`SessionManager::advance_in_flight_updates`]'s apply pass, the single producer.
-    ///
-    /// No alternative exists at the pinned MoonProto revision `02cbe52`: `set_server_info` has
-    /// exactly two production callers, both in the init state machine, and no public handle
-    /// re-runs BaseCheck or re-publishes `ServerInfo` without a full respawn.
-    ///
-    /// RESIDUAL, deliberately out of scope: a core that restarts for any OTHER reason (hand
-    /// restart, crash-and-recover) still shows its pre-restart build, because MoonProto's
-    /// internal reconnect keeps the snapshot. This phase fires only after an update this queue
-    /// itself sent, and must not be described as fixing that broader case.
-    Verifying {
-        target: UpdateTarget,
-        from: Option<u32>,
-        /// Letter paired with `from`, carried from `Waiting`.
-        from_suffix: Option<String>,
-        /// `CoreData::conn_epoch` read at the instant this phase was entered, i.e. at the FIRST
-        /// settle after the update. The respawn request emitted alongside it is what moves this
-        /// counter; the completion predicate proves the fresh client exists by requiring
-        /// `conn_epoch > epoch1`, never `>=`.
-        epoch1: u64,
-        sent_at_ms: i64,
-        left_at_ms: i64,
-        /// When the respawn was requested. This leg's own bound is measured from HERE, never
-        /// from `sent_at_ms` -- see [`VERIFY_TO_READY_TIMEOUT_MS`].
-        verify_at_ms: i64,
     },
     /// The attempt reached a terminal outcome. A core in this phase is eligible to be enqueued
     /// again; [`eligible`] treats `Done` as though nothing were tracked for it.
@@ -209,12 +149,12 @@ impl AddressedUpdate {
 /// How one update attempt ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CoreUpdateOutcome {
-    /// The core came back on a different build than it left on, or a named attempt whose fresh
-    /// client reported the expected letter (see [`verified_outcome`]).
+    /// The core came back on a different build than it left on, or a named attempt whose core
+    /// reported the expected letter (see [`verified_outcome`]).
     Succeeded {
         from: Option<u32>,
         to: u32,
-        /// Letter the fresh client reported with `to`, if it reported one.
+        /// Letter the core reported with `to`, if it reported one.
         ///
         /// `None` on a row written before this field existed, and when the client sent no letter.
         /// `Some("")` is a release letter and stays distinct from `None`.
@@ -230,25 +170,22 @@ pub enum CoreUpdateOutcome {
     /// already-current core, and a fleet-relative "behind" predicate ([`SessionManager::cores_behind`])
     /// cannot avoid selecting those.
     ///
-    /// Also a named attempt whose fresh client reported a letter other than the one requested,
+    /// Also a named attempt whose core reported a letter other than the one requested,
     /// including when the number moved. That letter is `to_suffix`. There is no separate
     /// variant: an unknown outcome in `core_updates.json` would wipe the retained ring.
     Unchanged {
         version: u32,
-        /// Letter the fresh client reported. `None` on a row written before this field existed.
+        /// Letter the core reported. `None` on a row written before this field existed.
         #[serde(default)]
         to_suffix: Option<String>,
     },
     /// The core returned from the update, but the terminal could not establish which build it
-    /// returned on. NOT a failure of the update (the core provably departed and returned, so
-    /// nothing is in flight on that IP) and NOT `Unchanged` (which asserts a build; this asserts
-    /// only that we could not tell). See [`SessionManager::advance_in_flight_updates`]'s
-    /// `Verifying` arm for why this stalls no lane: to reach `Verifying` at all the queue has
-    /// already observed both the core's departure and its settled return, so the update itself is
-    /// finished -- the only thing outstanding is the terminal's own read of the build. Stalling on
-    /// that would punish every sibling on the IP for a terminal-side observability gap, and would
-    /// kill any bulk campaign at the first core whose server or group happens to be inactive in
-    /// config, with a stalled lane the user has to clear by hand.
+    /// returned on. NOT a failure of the update and NOT `Unchanged` (which asserts a build; this
+    /// asserts only that we could not tell).
+    ///
+    /// No longer produced: it closed the former `Verifying` phase, which respawned the client to
+    /// read the build. Settling now reads the build on the kept client. The variant stays so the
+    /// history rows earlier builds wrote still load and render.
     ///
     /// PERSISTENCE NOTE: `CoreUpdateOutcome` round-trips through `core_updates.json`
     /// (`config::CoreUpdateHistory`). An OLD file read by a NEW binary is safe -- serde resolves
@@ -263,14 +200,14 @@ pub enum CoreUpdateOutcome {
     Failed(UpdateFailure),
 }
 
-/// Outcome of an attempt that reached `Verifying` and read `to` from a fresh client.
+/// Outcome of an attempt whose core left and came back settled, reporting `to`.
 ///
-/// Reaching `Verifying` proves only that the connection left and came back settled -- an
-/// ordinary network reconnect to the SAME process does that too. `restarted` is the stronger
+/// Settling proves only that the connection left and came back -- an ordinary network reconnect
+/// to the SAME process does that too. `restarted` is the stronger
 /// proof: a different MoonBot process was observed answering since the command was sent (see
 /// `AttemptMeta::restarts0`).
 ///
-/// A named build may carry the same number as the release it replaces. When the fresh client
+/// A named build may carry the same number as the release it replaces. When the core
 /// reports a letter (`Some`), a Named attempt is installed only when `restarted` and that
 /// letter equals [`UpdateTarget::expected_suffix`] (trimmed, ASCII case-insensitive). Anything
 /// else, including a moved number or `Some("")`, is `Unchanged` carrying `to_suffix`. A missing
@@ -280,8 +217,8 @@ pub enum CoreUpdateOutcome {
 /// Args:
 ///     target: What this attempt asked the core to install.
 ///     from: Build reported before the attempt.
-///     to: Build the fresh client reported.
-///     to_suffix: Letter the fresh client reported with `to`. `None` and `Some("")` stay distinct.
+///     to: Build the core reported on settling.
+///     to_suffix: Letter reported with `to`. `None` and `Some("")` stay distinct.
 ///     restarted: Whether a different MoonBot process answered since the command was sent.
 ///
 /// Returns:
@@ -323,14 +260,17 @@ pub fn verified_outcome(
     }
 }
 
-/// Why a `Verifying` attempt could not establish the core's post-update build.
+/// Why an attempt could not establish the core's post-update build.
+///
+/// Read from history only: both reasons belonged to the former `Verifying` respawn, which no build
+/// since moonproto `5a50fe07` runs. Kept so the rows earlier builds wrote still deserialize.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnverifiedReason {
     /// `SessionManager::reconnect` declined the respawn -- the core is absent from the current
     /// configuration, or its server or group is inactive.
     RespawnUnavailable,
     /// The respawn was issued but no fresh connection epoch, Ready status and build arrived
-    /// within [`VERIFY_TO_READY_TIMEOUT_MS`].
+    /// within its two-minute bound.
     RespawnTimedOut,
 }
 

@@ -1035,22 +1035,17 @@ pub enum CoreCmd {
     /// periodic diagnostic-list refresh", and the only client command that produces a fresh list is
     /// the destructive [`CoreCmd::ClearProblems`].
     ///
-    /// It is nonetheless a real repair rather than a decorative button, and for one specific reason.
-    /// moonproto mutates its retained problems through exactly three paths, and only two of them
-    /// raise an event this feed can follow. The third is the hard-session reset: on a ServerToken or
-    /// peer-app-token CHANGE — a hard reconnect, or the MoonBot process restarting behind the same
-    /// endpoint — `events/active.rs` assigns `settings.problems = Default::default()` and publishes
-    /// NOTHING. Our own store is not rebuilt then either, because the terminal never respawned the
-    /// feed thread, so it keeps serving the findings of a core instance that no longer exists, with
-    /// `supported` still true. The restarted core normally pushes a list of its own and repairs
-    /// that within seconds; a core too old for the extension never does, and the stale rows then
-    /// stand forever.
+    /// moonproto mutates its retained problems through three paths, and since moonproto
+    /// `5a50fe07` all three raise an event this feed follows: `ProblemsUpdated`,
+    /// `ProblemConfirmed`, and `SessionReset` on a ServerToken or peer-app-token CHANGE — a hard
+    /// reconnect, or the MoonBot process restarting behind the same endpoint — where the state is
+    /// emptied. The feed re-reads the retained state on each, so the store no longer keeps a
+    /// departed instance's findings and this command is not needed to repair them.
     ///
-    /// So this re-reads what moonproto holds NOW and publishes it. Usually that equals what the
-    /// store already has and the store drops it. After a silent reset it does not, and the honest
-    /// answer — "this core has not told this connection anything" — replaces the previous
-    /// instance's findings. That replacement is the point, not a hazard: it is the same rule
-    /// `CoreData::begin_connection_attempt` applies when the terminal itself reconnects a core.
+    /// What it still does is re-read what moonproto holds NOW and publish it. Usually that equals
+    /// what the store already has and the store drops it. The replacement rule is the one
+    /// `CoreData::begin_connection_attempt` applies when the terminal itself reconnects a core:
+    /// "this core has not told this connection anything" is an honest answer, not a hazard.
     RefreshProblems,
     /// One intent for the core's built-in Telegram reader. See [`TelegramCmd`].
     ///

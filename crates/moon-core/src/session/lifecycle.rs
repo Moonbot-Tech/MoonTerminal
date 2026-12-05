@@ -728,22 +728,6 @@ impl SessionManager {
                             .set_orderbook_kind(sess.id, orderbook_kind_for_exchange(id));
                         stats.ui_state = true;
                     }
-                    FeedMsg::IdentityStale(cause)
-                        if self
-                            .core_update_phase(sess.id)
-                            .and_then(Self::active_from)
-                            .is_some() =>
-                    {
-                        // A live update attempt restarts the core on purpose and its `Verifying`
-                        // phase respawns the client itself; a second respawn would only double
-                        // the teardown and the provider handoff.
-                        Self::note_market_switch(&mut self.market_switches, sess.id, cause);
-                        stats.ui_state = true;
-                        log::info!(
-                            "core {} identity stale ({cause:?}) during an update, left to it",
-                            crate::feed::core_label(sess.id)
-                        );
-                    }
                     FeedMsg::IdentityStale(cause) => {
                         // The venue stays until the respawn clears it: dropping it now would
                         // strip the core's provider role for the whole debounce window, while the
@@ -1601,9 +1585,7 @@ impl SessionManager {
     ///
     /// Returns:
     ///     Whether the respawn was actually issued. `false` means the core is absent from the
-    ///     current configuration, or its server or group is inactive -- a `Verifying` update
-    ///     attempt watches this to learn a refusal on the same tick rather than waiting out its
-    ///     whole bound; see [`crate::session::SessionManager::note_update_respawn_refused`].
+    ///     current configuration, or its server or group is inactive.
     pub fn reconnect(
         &mut self,
         id: CoreId,

@@ -133,38 +133,83 @@ fn the_owed_table_goes_out_on_the_turn_after_the_take() {
     assert_eq!(sent_at, [0, 2010]);
 }
 
-/// Removing the restart gate would restore the exited letter; collapsing empty suffixes would
-/// lose the distinction between a reported release and an unknown build.
+/// Dropping the gate would publish the departed process's build at the reconnect's Ready; never
+/// releasing it would leave the core without a build for the rest of the connection.
 #[test]
-fn restart_letter_is_unknown_but_fresh_letters_are_preserved() {
-    assert_eq!(letter_to_publish(Some("R3".into()), true), None);
-    assert_eq!(letter_to_publish(Some(String::new()), true), None);
-    assert_eq!(
-        letter_to_publish(Some("R3".into()), false),
-        Some("R3".into())
+fn a_restart_withholds_the_build_until_the_new_identity_is_confirmed() {
+    let t0 = Instant::now();
+    let mut gate = RestartIdentity::default();
+    assert!(!gate.withholds(), "a fresh connection publishes its build");
+    gate.server_restarted(t0);
+    gate.lifecycle_drained();
+    assert!(gate.withholds());
+    assert!(
+        !gate.identity_updated(false),
+        "the invalidation confirms nothing"
     );
-    assert_eq!(
-        letter_to_publish(Some(String::new()), false),
-        Some(String::new())
-    );
-    assert_eq!(letter_to_publish(None, false), None);
+    assert!(gate.withholds());
+    assert!(gate.identity_updated(true), "the confirmation releases it");
+    assert!(!gate.withholds());
 }
 
-/// `publish_gate.rs:server_info_predates_restart` must withhold only the allocation captured at
-/// `ServerRestart`. Treating every snapshot as stale would blank the build after an ordinary
-/// reconnect; treating none as stale would republish the exited process's letter.
-///
-/// Pinning that allocation is the caller's held `Arc<MoonStateSnapshot>` (`PinnedRestartInfo` in
-/// `feed/live/mod.rs`). A unit test cannot force the allocator to reuse a freed address, so the
-/// pin itself is not exercised here.
+/// A confirmation that finds the gate already open must still republish: otherwise an early
+/// release (a confirmation drained before its restart) would leave whatever went out meanwhile.
 #[test]
-fn a_server_restart_withholds_only_the_server_info_it_observed() {
-    assert!(server_info_predates_restart(0x1000, Some(0x1000)));
-    assert!(!server_info_predates_restart(0x2000, Some(0x1000)));
-    assert!(
-        !server_info_predates_restart(0x1000, None),
-        "a same-process reconnect has no restart mark and must republish"
-    );
+fn every_confirmation_republishes_the_build() {
+    let mut gate = RestartIdentity::default();
+    assert!(gate.identity_updated(true));
+    assert!(gate.identity_updated(true));
+}
+
+/// A confirmation drained before its own restart (the restart landed after the lifecycle drain of
+/// the same pass) must not leave the build withheld waiting for a second confirmation.
+#[test]
+fn a_confirmation_drained_before_its_restart_still_counts() {
+    let t0 = Instant::now();
+    let mut gate = RestartIdentity::default();
+    gate.lifecycle_drained();
+    gate.identity_updated(true);
+    gate.server_restarted(t0);
+    gate.lifecycle_drained();
+    assert!(!gate.withholds());
+    // The memory lasts one lifecycle drain: a later restart waits for its own confirmation.
+    gate.server_restarted(t0);
+    assert!(gate.withholds());
+}
+
+/// Only a restart arms the gate: an identity that is never current on a first connection (a
+/// malformed `AuthCheck` payload) must not hide that core's build.
+#[test]
+fn an_identity_never_current_without_a_restart_withholds_nothing() {
+    let mut gate = RestartIdentity::default();
+    assert!(!gate.identity_updated(false));
+    gate.lifecycle_drained();
+    assert!(!gate.withholds());
+    assert_eq!(gate.wait(Instant::now()), None);
+}
+
+/// A restart MoonProto never confirms is reported once at the bound, so the session can replace
+/// the client; reporting it earlier would respawn a core that is merely slow, never reporting it
+/// would leave the core stuck without its build and subscriptions.
+#[test]
+fn an_unconfirmed_restart_is_reported_once_at_the_bound() {
+    let t0 = Instant::now();
+    let mut gate = RestartIdentity::default();
+    gate.server_restarted(t0);
+    gate.lifecycle_drained();
+    let before = t0 + RESTART_CONFIRM_BOUND - Duration::from_millis(1);
+    assert!(!gate.take_overdue(before));
+    assert_eq!(gate.wait(before), Some(Duration::from_millis(1)));
+    let at = t0 + RESTART_CONFIRM_BOUND;
+    assert!(gate.take_overdue(at));
+    assert!(!gate.take_overdue(at), "once per restart");
+    assert_eq!(gate.wait(at), None, "nothing left to wake for");
+    assert!(gate.withholds(), "the build stays withheld until confirmed");
+    // A confirmed restart is never overdue.
+    gate.server_restarted(at);
+    gate.lifecycle_drained();
+    gate.identity_updated(true);
+    assert!(!gate.take_overdue(at + RESTART_CONFIRM_BOUND * 2));
 }
 
 /// Dropping the station gate would send a station the 50 ms line copies again, twice the tables'

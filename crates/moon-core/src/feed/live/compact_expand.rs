@@ -27,7 +27,8 @@ use crate::symbol::split_coin_list;
 
 /// The coins the whitelists of one core's checked strategies name, as the core last confirmed them.
 ///
-/// Lives as long as one MoonProto client: a respawned client starts with a fresh baseline.
+/// Lives as long as one core process on one MoonProto client: a respawned client, and a restart
+/// the client survives, start with a fresh baseline.
 #[derive(Debug, Default)]
 pub(super) struct WhitelistWatch {
     /// Upper-cased coins the core is known to have been asked about; `None` until a baseline.
@@ -185,7 +186,8 @@ pub(super) fn supports_expand(version: Option<u32>, suffix: Option<&str>) -> boo
 ///
 /// moonproto resets `extreme_memory_mode` to `None` when it reconnects and fills it again at the
 /// first Ping; the core did not change modes in that gap — a mode change restarts its service,
-/// which respawns this client — so the last value read stays the answer until a new one arrives.
+/// and the feed starts a fresh flag on that restart — so the last value read stays the answer
+/// until a new one arrives.
 #[derive(Debug, Default)]
 pub(super) struct CompactFlag {
     last: Option<bool>,

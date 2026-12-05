@@ -366,7 +366,7 @@ core_status.problems_refresh: "Atualizar"
 # Said out loud because the label promises a round trip the protocol cannot make: a core pushes its
 # list, nothing can ask for one. Saying so here is cheaper than an operator concluding the button is
 # broken when a stale row does not move.
-core_status.problems_refresh_tip: "Relê o que os núcleos conectados (%{cores}) enviaram até agora. Clique numa linha para reler só aquele núcleo. Uma lista nova não pode ser pedida: o protocolo não tem esse comando — o núcleo envia uma sozinho, na conexão e sempre que os detectores a mudam. Vale pressionar depois de reiniciar um núcleo, quando as linhas velhas já não são sobre ele."
+core_status.problems_refresh_tip: "Relê o que os núcleos conectados (%{cores}) enviaram até agora. Clique numa linha para reler só aquele núcleo. Uma lista nova não pode ser pedida: o protocolo não tem esse comando — o núcleo envia uma sozinho, na conexão e sempre que os detectores a mudam."
 # The blast radius, stated BEFORE the dialog: an operator who picked no core is acting on the whole
 # scope, and that is the difference between a tidy-up and a fleet-wide loss.
 # The one-core forms, for when a clicked finding has narrowed the action. The scope-wide wording

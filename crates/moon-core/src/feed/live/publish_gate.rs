@@ -1,4 +1,4 @@
-//! Account-currency, version-letter and order publication decisions and retained-table throttle.
+//! Account-currency, core-build and order publication decisions and retained-table throttle.
 
 use super::*;
 
@@ -128,39 +128,114 @@ pub(super) fn order_waits(
     }
 }
 
-/// Whether `info_addr` is still the `ServerInfo` allocation observed at `ServerRestart`.
+/// How long a restarted core may go without MoonProto confirming its new identity before the
+/// feed gives up on the kept client and asks for a fresh one.
 ///
-/// The caller holds the `Arc<MoonStateSnapshot>` captured at the restart (`PinnedRestartInfo`).
-/// That snapshot owns a clone of the inner `Arc<ServerInfo>`, so this address stays allocated
-/// and cannot be reused for the replacement process's BaseCheck while the mark is set. MoonProto
-/// can refresh before the restart event is drained, so the pin can also capture the new process.
-/// Withhold only its letter, never its number; the respawned client's run has no pin and supplies
-/// the fresh letter, which update judging reads only in the fresh epoch. A same-process reconnect
-/// passes `None` and is never stale, so it still republishes the retained snapshot.
+/// MoonProto retries a failed or malformed `BaseCheck`/`AuthCheck` refresh forever and keeps the
+/// core's domain unrestored meanwhile (moonproto `docs/lifecycle.md`, "Fresh version and account
+/// after restart"), while its first-time initialisation tolerates a malformed `AuthCheck`. A core
+/// stuck there would otherwise stay without its build and its subscriptions for good; a fresh
+/// client is what recovered it before the refresh existed. Two minutes is ten of the library's
+/// 12-second retries, far past the seconds a healthy restarted core takes to answer both.
+pub(super) const RESTART_CONFIRM_BOUND: Duration = Duration::from_secs(120);
+
+/// Whether the core's build may be published, across a MoonBot process restart.
 ///
-/// Args:
-///     info_addr: Address of the `ServerInfo` inside the current snapshot. Compared, never
-///         dereferenced.
-///     restart_addr: Address captured when `ServerRestart` was observed, or `None` when this
-///         connection has not seen one since the last publication. The allocation behind
-///         this address is pinned by the snapshot the caller still holds.
+/// After a restart MoonProto keeps the existing client, re-reads `BaseCheck` and `AuthCheck` from
+/// the new process, and publishes the pair together; `Event::IdentityUpdated` then reports it with
+/// `identity_is_current()` true (moonproto `docs/lifecycle.md`, "Fresh version and account after
+/// restart"). Until that confirmation the retained `ServerInfo` describes the process that went
+/// away, so its number and letter must not reach the store: an updated core would read as its old
+/// build — and the update queue judges the install by it — and a 7.73 letter decides whether a
+/// saved trade chart is asked for at all.
 ///
-/// Returns:
-///     `true` when the snapshot is the allocation observed at the restart.
-pub(super) fn server_info_predates_restart(info_addr: usize, restart_addr: Option<usize>) -> bool {
-    restart_addr == Some(info_addr)
+/// Every confirmation republishes the build, whatever the gate's state, so a confirmation that
+/// arrives after the gate was released early still replaces what went out.
+///
+/// The restart and the confirmation travel on two queues, lifecycle and domain, which the feed
+/// drains at different points of one pass. A confirmation can therefore be drained before the
+/// `ServerRestart` it answers, when the restart landed just after the lifecycle drain; the gate
+/// remembers a confirmation seen since the last lifecycle drain so that restart does not wait for a
+/// second confirmation that never comes.
+///
+/// Not armed by anything but a restart: a core whose first `AuthCheck` payload was malformed has no
+/// current identity for its whole connection, and its build is still published as before.
+#[derive(Debug, Default)]
+pub(super) struct RestartIdentity {
+    /// When a restart armed the gate, while the new process's identity is unconfirmed.
+    pending_since: Option<Instant>,
+    /// A confirmed identity was drained after the last lifecycle drain.
+    confirmed_since_lifecycle: bool,
+    /// The armed restart already ran past [`RESTART_CONFIRM_BOUND`] and was reported.
+    overdue_reported: bool,
 }
 
-/// Withhold an unconfirmed restart letter while preserving ordinary reported letters.
-///
-/// Args:
-///     suffix: Letter paired with the published number, including an explicit empty release.
-///     predates_restart: Whether the snapshot matches the allocation pinned at restart.
-///
-/// Returns:
-///     Unknown for the pinned allocation; otherwise the reported suffix unchanged.
-pub(super) fn letter_to_publish(suffix: Option<String>, predates_restart: bool) -> Option<String> {
-    if predates_restart { None } else { suffix }
+impl RestartIdentity {
+    /// Note `LifecycleEvent::ServerRestart`: withhold the build until the new identity is confirmed,
+    /// unless that confirmation was already drained.
+    ///
+    /// Args:
+    ///     now: When the restart was drained; [`RESTART_CONFIRM_BOUND`] counts from here.
+    pub(super) fn server_restarted(&mut self, now: Instant) {
+        self.pending_since = (!self.confirmed_since_lifecycle).then_some(now);
+        self.overdue_reported = false;
+    }
+
+    /// Note the end of one lifecycle drain: a confirmation drained after it can only answer a
+    /// restart drained in the next one.
+    pub(super) fn lifecycle_drained(&mut self) {
+        self.confirmed_since_lifecycle = false;
+    }
+
+    /// Note `Event::IdentityUpdated`.
+    ///
+    /// Args:
+    ///     current: `identity_is_current()` of the client's snapshot at the drain. MoonProto
+    ///         publishes the snapshot before the event, so a current one already holds the newest
+    ///         confirmed pair, even when this event was the invalidation that preceded it.
+    ///
+    /// Returns:
+    ///     `true` when the build must be published again: on every confirmation.
+    pub(super) fn identity_updated(&mut self, current: bool) -> bool {
+        if current {
+            self.confirmed_since_lifecycle = true;
+            self.pending_since = None;
+        }
+        current
+    }
+
+    /// Whether the build is withheld.
+    pub(super) fn withholds(&self) -> bool {
+        self.pending_since.is_some()
+    }
+
+    /// Whether the armed restart has just run past [`RESTART_CONFIRM_BOUND`] unconfirmed.
+    ///
+    /// Args:
+    ///     now: Current time.
+    ///
+    /// Returns:
+    ///     `true` once per restart, the first time it is asked past the bound.
+    pub(super) fn take_overdue(&mut self, now: Instant) -> bool {
+        let overdue = !self.overdue_reported
+            && self
+                .pending_since
+                .is_some_and(|since| now.saturating_duration_since(since) >= RESTART_CONFIRM_BOUND);
+        self.overdue_reported |= overdue;
+        overdue
+    }
+
+    /// How long the feed may sleep before [`Self::take_overdue`] must be asked again.
+    ///
+    /// Args:
+    ///     now: Current time.
+    ///
+    /// Returns:
+    ///     The time left to the bound while a restart is unconfirmed and unreported, else `None`.
+    pub(super) fn wait(&self, now: Instant) -> Option<Duration> {
+        let since = self.pending_since.filter(|_| !self.overdue_reported)?;
+        Some(RESTART_CONFIRM_BOUND.saturating_sub(now.saturating_duration_since(since)))
+    }
 }
 
 #[cfg(test)]

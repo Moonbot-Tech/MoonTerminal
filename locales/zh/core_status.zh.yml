@@ -366,7 +366,7 @@ core_status.problems_refresh: "刷新"
 # Said out loud because the label promises a round trip the protocol cannot make: a core pushes its
 # list, nothing can ask for one. Saying so here is cheaper than an operator concluding the button is
 # broken when a stale row does not move.
-core_status.problems_refresh_tip: "重新读取在线内核（%{cores}）目前已发来的内容。点击某一行可只重读该行的内核。无法请求新的列表：协议中没有这样的命令——内核会在连接时以及其检测器更改列表时自行发送。适合在内核重启后使用，那时旧的行已不再反映它的状态。"
+core_status.problems_refresh_tip: "重新读取在线内核（%{cores}）目前已发来的内容。点击某一行可只重读该行的内核。无法请求新的列表：协议中没有这样的命令——内核会在连接时以及其检测器更改列表时自行发送。"
 # The blast radius, stated BEFORE the dialog: an operator who picked no core is acting on the whole
 # scope, and that is the difference between a tidy-up and a fleet-wide loss.
 # The one-core forms, for when a clicked finding has narrowed the action. The scope-wide wording

@@ -21,7 +21,7 @@ use super::presentation::{BuildParts, build_key, build_parts, update_tooltip};
 use super::*;
 use crate::controls::core_update::{self, OfferCounts};
 
-/// Declared width of the outcome column. Five horizontal Xs steps need 5 * 120 and wrap below that.
+/// Declared width of the outcome column. Four horizontal Xs steps need 4 * 120 and wrap below that.
 const OUTCOME_COLUMN_W: f32 = 220.0;
 /// Standard-density table row (`tokens.table_row_h`). The outcome cell has to fit inside it.
 const STANDARD_ROW_H: f32 = 25.0;
@@ -31,7 +31,7 @@ const STEP_MIN_W: f32 = 120.0;
 const STEP_ROW_H: f32 = 16.0;
 /// Vertical gap MoonSteps inserts between wrapped rows.
 const STEP_GAP_Y: f32 = 6.0;
-const STEP_COUNT: f32 = 5.0;
+const STEP_COUNT: f32 = 4.0;
 
 /// Updates column ids in source order. A dragged order is stored under these ids.
 pub(super) const ORDER_KEYS: &[&str] = &[
@@ -57,7 +57,7 @@ fn columns() -> Vec<MoonDataTableColumn> {
 /// Args:
 ///     id: Stable table element identity.
 ///     live_rows: Cores currently tracked in the update queue
-///         (`Queued`/`Sent`/`Waiting`/`Verifying`), already scoped to the panel's effective
+///         (`Queued`/`Sent`/`Waiting`), already scoped to the panel's effective
 ///         core selection. Drawn first.
 ///     history: Closed history records, already scoped, capped and ordered newest first. Drawn
 ///         after every in-flight row.
@@ -157,13 +157,6 @@ fn live_row(
             from_suffix,
             sent_at_ms,
             ..
-        }
-        | CoreUpdatePhase::Verifying {
-            target,
-            from,
-            from_suffix,
-            sent_at_ms,
-            ..
         } => steps_row(
             ix,
             time_text(*sent_at_ms, zone),
@@ -190,16 +183,15 @@ fn phase_index(phase: &CoreUpdatePhase) -> usize {
         CoreUpdatePhase::Queued { .. } => 0,
         CoreUpdatePhase::Sent { .. } => 1,
         CoreUpdatePhase::Waiting { .. } => 2,
-        CoreUpdatePhase::Verifying { .. } => 3,
         CoreUpdatePhase::Done(_) => 5,
     }
 }
 
 /// Whether horizontal Xs steps fit in one table row at this column width.
 ///
-/// Five steps at the MoonSteps floor of 120 wrap inside the 220 outcome column, and the
+/// Four steps at the MoonSteps floor of 120 wrap inside the 220 outcome column, and the
 /// wrapped stack is taller than the 25px standard row. A column wide enough for one row of
-/// steps (600 at zoom 1) fits.
+/// steps (480 at zoom 1) fits.
 ///
 /// Args:
 ///     column_w: Outcome column width, design px.
@@ -217,7 +209,8 @@ pub(super) fn outcome_steps_fit(column_w: f32, row_h: f32) -> bool {
     height <= row_h
 }
 
-/// MoonProgress value for one phase: index / 4, so Verifying is 75 and Done clamps at 100.
+/// MoonProgress value for one phase: a quarter per live step, so Waiting is 50 and Done clamps
+/// at 100.
 ///
 /// Args:
 ///     phase: The attempt's current phase.
@@ -243,7 +236,6 @@ fn phase_steps(ix: usize, phase: &CoreUpdatePhase) -> MoonSteps {
             t!("core_update.phase.queued").to_string(),
             sent,
             t!("core_update.phase.waiting").to_string(),
-            t!("core_update.phase.verifying").to_string(),
             t!("core_update.phase.succeeded").to_string(),
         ])
         .current(phase_index(phase))

@@ -104,12 +104,15 @@ pub struct CoreTimeOffsetStatus {
 /// Why a feed reported its published exchange identity as stale ([`crate::feed::FeedMsg::IdentityStale`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdentityStaleCause {
-    /// A different MoonBot process now answers on the connection (`LifecycleEvent::ServerRestart`).
-    ServerRestart,
     /// The core reported a switch of its exchange, quote currency, DEX or prediction book
-    /// (`LifecycleEvent::MarketChanged`, MoonBot 7.73 N11). MoonProto drops every subscription on
-    /// it, so only a fresh client restores the charts and the published venue.
+    /// (`LifecycleEvent::MarketChanged`): a MoonBot 7.73 N11 switch, or a restarted process that
+    /// came back on another market. MoonProto drops every subscription on it, so only a fresh
+    /// client restores the charts and the published venue.
     MarketChanged,
+    /// The core process restarted and MoonProto did not confirm the new process's version and
+    /// account within `feed::live::publish_gate::RESTART_CONFIRM_BOUND`. The kept client then has
+    /// no build to publish and no restored domain, and only a fresh client recovers both.
+    RestartUnconfirmed,
     /// A market-list refresh added a large share of the core's market universe at once, which a
     /// listing never does and an exchange switch on a live core does.
     MarketTurnover {

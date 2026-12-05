@@ -367,7 +367,7 @@ core_status.problems_refresh: "Yenile"
 # Said out loud because the label promises a round trip the protocol cannot make: a core pushes its
 # list, nothing can ask for one. Saying so here is cheaper than an operator concluding the button is
 # broken when a stale row does not move.
-core_status.problems_refresh_tip: "Şimdiye kadar bağlı çekirdeklerin (%{cores}) gönderdiğini yeniden okur. Yalnızca o çekirdeği okumak için bir satıra tıklayın. Taze liste istenemez: protokolde böyle bir komut yok — çekirdek listeyi kendisi gönderir, bağlanırken ve tespitçileri onu değiştirince. Çekirdek yeniden başladıktan sonra, eski satırlar artık ona ait değilken basmaya değer."
+core_status.problems_refresh_tip: "Şimdiye kadar bağlı çekirdeklerin (%{cores}) gönderdiğini yeniden okur. Yalnızca o çekirdeği okumak için bir satıra tıklayın. Taze liste istenemez: protokolde böyle bir komut yok — çekirdek listeyi kendisi gönderir, bağlanırken ve tespitçileri onu değiştirince."
 # The blast radius, stated BEFORE the dialog: an operator who picked no core is acting on the whole
 # scope, and that is the difference between a tidy-up and a fleet-wide loss.
 # The one-core forms, for when a clicked finding has narrowed the action. The scope-wide wording

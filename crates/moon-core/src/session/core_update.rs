@@ -35,9 +35,7 @@ mod model;
 mod queue;
 
 pub use model::*;
-use model::{
-    DROP_TO_READY_TIMEOUT_MS, HISTORY_CAP, SEND_TO_DROP_TIMEOUT_MS, VERIFY_TO_READY_TIMEOUT_MS,
-};
+use model::{DROP_TO_READY_TIMEOUT_MS, HISTORY_CAP, SEND_TO_DROP_TIMEOUT_MS};
 pub(crate) use queue::CoreUpdateQueue;
 #[cfg(test)]
 use queue::Lane;
@@ -233,9 +231,7 @@ impl SessionManager {
         for phase in self.core_updates.phases.values() {
             match phase {
                 CoreUpdatePhase::Queued { .. } => summary.queued += 1,
-                CoreUpdatePhase::Sent { .. }
-                | CoreUpdatePhase::Waiting { .. }
-                | CoreUpdatePhase::Verifying { .. } => {
+                CoreUpdatePhase::Sent { .. } | CoreUpdatePhase::Waiting { .. } => {
                     summary.updating += 1;
                 }
                 CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(_)) => summary.failed += 1,
@@ -369,54 +365,6 @@ impl SessionManager {
         self.core_updates.history_rev
     }
 
-    /// Drain every core a `Verifying` phase has requested a respawn for, since the last drain.
-    ///
-    /// This queue owns no `AppConfig`, which is precisely why the request must leave as data
-    /// rather than as a call -- see `lifecycle.rs`'s `SessionManager::reconnect`, the only
-    /// production caller that can actually issue one. The coordinator's existing
-    /// `reconnect_request` drain executes what this returns.
-    pub fn take_update_respawn_requests(&mut self) -> Vec<CoreId> {
-        std::mem::take(&mut self.core_updates.respawn_requests)
-    }
-
-    /// Record that a `Verifying` core's requested respawn was declined this tick.
-    ///
-    /// Args:
-    ///     core: Core whose respawn request was refused.
-    ///     now_ms: Injected clock, recorded as the closing attempt's `ended_ms`.
-    ///
-    /// Returns:
-    ///     Whether this core was actually `Verifying`. `false` is a legal, silent no-op: a manual
-    ///     reconnect that gets refused for any OTHER phase (or no tracked phase at all) must not
-    ///     touch the update queue.
-    pub fn note_update_respawn_refused(&mut self, core: CoreId, now_ms: i64) -> bool {
-        let now_ms = self.core_updates.clamped_now(now_ms);
-        let Some(CoreUpdatePhase::Verifying {
-            from, from_suffix, ..
-        }) = self.core_updates.phases.get(&core)
-        else {
-            return false;
-        };
-        let from = *from;
-        let from_suffix = from_suffix.clone();
-        let Some(lane_addr) = self.lane_or_skip(core, "Verifying") else {
-            return false;
-        };
-        self.finish_core(
-            core,
-            lane_addr,
-            from,
-            from_suffix,
-            CoreUpdateOutcome::Unverified(UnverifiedReason::RespawnUnavailable),
-            now_ms,
-        );
-        if let Some(lane) = self.core_updates.lanes.get_mut(&lane_addr) {
-            lane.active = None;
-        }
-        self.core_updates.bump_rev();
-        true
-    }
-
     /// Seed the retained history from persisted storage at boot.
     ///
     /// Called exactly ONCE, before any campaign runs, into a queue whose history is empty by
@@ -547,18 +495,18 @@ impl SessionManager {
     }
 
     /// Whether `phase` carries an attempt genuinely in flight, and if so, the baseline build it
-    /// is moving from. `Sent`, `Waiting` and `Verifying` are the only phases with a live attempt;
-    /// every site that needs "is this core actively being sent to, dropped, or verified" reads it
-    /// from here rather than hand-matching the same three variants. Matches EVERY variant of
+    /// is moving from. `Sent` and `Waiting` are the only phases with a live attempt; every site
+    /// that needs "is this core actively being sent to or away" reads it from here rather than
+    /// hand-matching the same variants. Matches EVERY variant of
     /// `CoreUpdatePhase` explicitly, with no `_` or `..` catch-all at the variant level -- a future
     /// phase must break the build here, once, instead of silently taking the wrong
     /// branch wherever this match was copied.
     pub(super) fn active_from(phase: &CoreUpdatePhase) -> Option<Option<u32>> {
         match phase {
             CoreUpdatePhase::Queued { .. } => None,
-            CoreUpdatePhase::Sent { from, .. }
-            | CoreUpdatePhase::Waiting { from, .. }
-            | CoreUpdatePhase::Verifying { from, .. } => Some(*from),
+            CoreUpdatePhase::Sent { from, .. } | CoreUpdatePhase::Waiting { from, .. } => {
+                Some(*from)
+            }
             CoreUpdatePhase::Done(_) => None,
         }
     }
@@ -575,8 +523,7 @@ impl SessionManager {
         match phase {
             CoreUpdatePhase::Queued { .. } => None,
             CoreUpdatePhase::Sent { from_suffix, .. }
-            | CoreUpdatePhase::Waiting { from_suffix, .. }
-            | CoreUpdatePhase::Verifying { from_suffix, .. } => Some(from_suffix.clone()),
+            | CoreUpdatePhase::Waiting { from_suffix, .. } => Some(from_suffix.clone()),
             CoreUpdatePhase::Done(_) => None,
         }
     }
@@ -911,10 +858,12 @@ impl SessionManager {
                     // and `startup` is observed through `startup_rev`, which advances only on
                     // changed PROGRESS. This is the single place this feature could hang forever.
                     //
-                    // This predicate no longer proves the build: it proves the core is back and
-                    // addressable enough to be respawned. MoonProto's retained `ServerInfo`
-                    // snapshot describes the pre-update process (see the module doc), so the
-                    // actual build is read only after `Verifying` forces a fresh client.
+                    // The build is read here, on the client that never went away: after a core
+                    // process restart the feed withholds it until MoonProto confirms the new
+                    // process's version and account (`feed::live::publish_gate::RestartIdentity`),
+                    // and MoonProto keeps `startup` out of `Ready` while that refresh runs. A
+                    // reconnect to the SAME process publishes that process's build at once, which
+                    // is what it is.
                     let settled = data.status == ConnStatus::Ready
                         && data.startup.state == CoreStartupState::Ready
                         && data.server_version.is_some();
@@ -946,17 +895,30 @@ impl SessionManager {
                                 addressed,
                             },
                         ));
-                    } else if settled {
+                    } else if let (true, Some(to)) = (settled, data.server_version) {
+                        let restarted = self
+                            .core_updates
+                            .attempts
+                            .get(&core)
+                            .is_some_and(|meta| data.report_traces_epoch != meta.restarts0);
+                        let outcome = verified_outcome(
+                            target,
+                            *from,
+                            to,
+                            data.server_version_suffix.as_deref(),
+                            restarted,
+                        );
+                        let Some(lane_addr) = self.lane_or_skip(core, "Waiting") else {
+                            continue;
+                        };
                         transitions.push((
                             core,
-                            Transition::ToVerifying {
-                                target: target.clone(),
+                            Transition::Done {
+                                lane_addr,
                                 from: *from,
                                 from_suffix: from_suffix.clone(),
-                                epoch1: data.conn_epoch,
-                                sent_at_ms: *sent_at_ms,
-                                left_at_ms: now_ms,
-                                verify_at_ms: now_ms,
+                                outcome,
+                                stall: false,
                             },
                         ));
                     } else if now_ms - sent_at_ms >= DROP_TO_READY_TIMEOUT_MS {
@@ -971,66 +933,6 @@ impl SessionManager {
                                 from_suffix: from_suffix.clone(),
                                 outcome: CoreUpdateOutcome::Failed(UpdateFailure::Timeout),
                                 stall: true,
-                            },
-                        ));
-                    }
-                }
-                CoreUpdatePhase::Verifying {
-                    target,
-                    from,
-                    from_suffix,
-                    epoch1,
-                    verify_at_ms,
-                    ..
-                } => {
-                    let Some(data) = self.store.core(core) else {
-                        continue;
-                    };
-                    let verified = data.conn_epoch > *epoch1
-                        && data.status == ConnStatus::Ready
-                        && data.startup.state == CoreStartupState::Ready
-                        && data.server_version.is_some();
-                    if verified {
-                        let v = data.server_version.expect("verified implies Some above");
-                        let restarted = self
-                            .core_updates
-                            .attempts
-                            .get(&core)
-                            .is_some_and(|meta| data.report_traces_epoch != meta.restarts0);
-                        let outcome = verified_outcome(
-                            target,
-                            *from,
-                            v,
-                            data.server_version_suffix.as_deref(),
-                            restarted,
-                        );
-                        let Some(lane_addr) = self.lane_or_skip(core, "Verifying") else {
-                            continue;
-                        };
-                        transitions.push((
-                            core,
-                            Transition::Done {
-                                lane_addr,
-                                from: *from,
-                                from_suffix: from_suffix.clone(),
-                                outcome,
-                                stall: false,
-                            },
-                        ));
-                    } else if now_ms - verify_at_ms >= VERIFY_TO_READY_TIMEOUT_MS {
-                        let Some(lane_addr) = self.lane_or_skip(core, "Verifying") else {
-                            continue;
-                        };
-                        transitions.push((
-                            core,
-                            Transition::Done {
-                                lane_addr,
-                                from: *from,
-                                from_suffix: from_suffix.clone(),
-                                outcome: CoreUpdateOutcome::Unverified(
-                                    UnverifiedReason::RespawnTimedOut,
-                                ),
-                                stall: false,
                             },
                         ));
                     }
@@ -1103,32 +1005,6 @@ impl SessionManager {
                             addressed: Some(addressed),
                         },
                     );
-                }
-                Transition::ToVerifying {
-                    target,
-                    from,
-                    from_suffix,
-                    epoch1,
-                    sent_at_ms,
-                    left_at_ms,
-                    verify_at_ms,
-                } => {
-                    self.core_updates.phases.insert(
-                        core,
-                        CoreUpdatePhase::Verifying {
-                            target,
-                            from,
-                            from_suffix,
-                            epoch1,
-                            sent_at_ms,
-                            left_at_ms,
-                            verify_at_ms,
-                        },
-                    );
-                    // The ONLY place that ever pushes here -- one producer, in the arm that fires
-                    // exactly once per attempt -- is what scopes the respawn to the update path
-                    // alone, structurally rather than by convention.
-                    self.core_updates.respawn_requests.push(core);
                 }
                 Transition::Done {
                     lane_addr,

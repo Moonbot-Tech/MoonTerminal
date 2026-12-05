@@ -14,13 +14,12 @@ fn full(total: usize) -> impl FnOnce() -> RetainedCatalog {
     }
 }
 
+/// A restart on the same market keeps its venue; respawning there would only discard the client's
+/// retained trade history. A restart onto another market arrives as `MarketChanged`.
 #[test]
-fn server_restart_is_stale_and_other_lifecycle_events_are_not() {
-    assert_eq!(
-        stale_on_lifecycle(&LifecycleEvent::ServerRestart),
-        Some(IdentityStaleCause::ServerRestart)
-    );
+fn no_lifecycle_event_but_a_market_change_is_stale() {
     for ev in [
+        LifecycleEvent::ServerRestart,
         LifecycleEvent::Reconnecting,
         LifecycleEvent::Connected { fresh: false },
         LifecycleEvent::Ready,

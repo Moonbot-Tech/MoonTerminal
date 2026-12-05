@@ -167,8 +167,8 @@ fn only_a_full_n12_core_is_asked() {
         askable(None, None, false),
         Err(SavedChartSkip::VersionUnknown)
     );
-    // 7.73 with no letter is a letter still on its way (after a ServerRestart the number comes
-    // first); the empty letter is the 7.73 release, and 7.72 needs no letter to be old.
+    // 7.73 with no letter leaves the deciding letter unknown; the empty letter is the 7.73
+    // release, and 7.72 needs no letter to be old.
     assert_eq!(
         askable(Some(773), None, false),
         Err(SavedChartSkip::VersionUnknown)

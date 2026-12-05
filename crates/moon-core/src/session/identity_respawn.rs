@@ -4,8 +4,7 @@
 //! published (see `feed::live::identity_refresh`). The only way to read the new one is a fresh
 //! MoonProto client, i.e. the same respawn the Settings Reconnect button issues through
 //! [`SessionManager::reconnect`], which also clears the core's venue and provider role. That
-//! call needs the `AppConfig` this manager does not own, so requests leave as data, exactly like
-//! the core-update queue's `Verifying` respawns.
+//! call needs the `AppConfig` this manager does not own, so requests leave as data.
 //!
 //! The gate is what keeps a flapping core from respawn-looping: at most one respawn per core per
 //! [`MIN_RESPAWN_GAP`]. A request inside that window is deferred, never dropped, so the last

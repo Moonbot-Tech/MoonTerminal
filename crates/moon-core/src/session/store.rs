@@ -1682,6 +1682,22 @@ impl CoreData {
                 if self.profit_state.take().is_some() {
                     self.profit_state_rev = self.profit_state_rev.wrapping_add(1);
                 }
+                // The client is kept across a restart now, so `begin_connection_attempt` no longer
+                // runs for one: the facts it drops for a replaced MoonBot that are this process's
+                // own, and that no moonproto reset covers, go here. The API key and the exchange
+                // quota may belong to another account after the restart; the feed asks about the
+                // key again at Ready and the core republishes the quota. The order-line snapshots
+                // link to the departed session's order uids; charts ask again per connection.
+                if self.api_expiry.take().is_some() {
+                    self.api_expiry_rev = self.api_expiry_rev.wrapping_add(1);
+                }
+                if self.api_quota.take().is_some() {
+                    self.api_quota_rev = self.api_quota_rev.wrapping_add(1);
+                }
+                if !self.order_line_snapshots.is_empty() {
+                    self.order_line_snapshots.clear();
+                    self.order_line_snapshots_rev = self.order_line_snapshots_rev.wrapping_add(1);
+                }
             }
             FeedMsg::StrategiesRunning(running, ids) => {
                 let changed = self.strategies_running != Some(running)
