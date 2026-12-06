@@ -1,4 +1,4 @@
-//! The VPS Ubuntu update on a Servers card: the status line, its one button, the journal, the
+//! The VPS Linux update on a Servers card: the status line, its one button, the journal, the
 //! server menu's items and the Problems row.
 //!
 //! The update is HOST-WIDE: every core on the VPS stops new entries and cancels its entry orders
@@ -140,7 +140,9 @@ pub(super) fn caption(state: &LinuxUpdateState) -> String {
 /// The helper's English step text in the reader's language, for the steps the core names.
 ///
 /// The core sends these in English; MoonBot translates the same prefixes for its own Russian
-/// label. An unknown text is shown as it came.
+/// label, in the step, the journal events and the severity error alike. An unknown text is shown
+/// as it came. Since core 7.74 F1 the helper serves Debian and Arch as well and says "Linux" where
+/// it said "Ubuntu"; older cores still send the Ubuntu wording, so both map to one label.
 pub(super) fn detail_text(raw: &str) -> String {
     const PREFIXES: &[(&str, &str)] = &[
         (
@@ -178,6 +180,11 @@ pub(super) fn detail_text(raw: &str) -> String {
             "Installing Ubuntu packages",
             "core_status.linux.detail_installing",
         ),
+        (
+            "Installing Linux packages",
+            "core_status.linux.detail_installing",
+        ),
+        ("Checking severity", "core_status.linux.severity_checking"),
         (
             "Preparation cancelled",
             "core_status.linux.detail_cancelled",
@@ -412,9 +419,12 @@ fn journal_lines(state: &LinuxUpdateState, zone: chrono_tz::Tz) -> Vec<String> {
         };
         lines.push(format!("{percent}{}", state.progress_message));
     }
-    for error in [&state.check_error, &state.severity_error] {
+    for error in [
+        state.check_error.clone(),
+        detail_text(&state.severity_error),
+    ] {
         if !error.is_empty() {
-            lines.push(error.clone());
+            lines.push(error);
         }
     }
     if !state.cores.is_empty() {
@@ -613,10 +623,13 @@ pub(super) fn problem_rows<'a>(
                     .or(state.checked_utc)
                     .map(|secs| secs * 1000);
                 let mut message = caption(&state);
-                for error in [&state.check_error, &state.severity_error] {
+                for error in [
+                    state.check_error.clone(),
+                    detail_text(&state.severity_error),
+                ] {
                     if !error.is_empty() {
                         message.push_str(" — ");
-                        message.push_str(error);
+                        message.push_str(&error);
                     }
                 }
                 (

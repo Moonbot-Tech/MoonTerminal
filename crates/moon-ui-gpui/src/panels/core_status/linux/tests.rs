@@ -94,6 +94,29 @@ fn a_known_step_keeps_its_core_name_and_an_unknown_one_is_shown_verbatim() {
     assert_eq!(detail_text("Something new"), "Something new");
 }
 
+/// The texts the helper sends since core 7.74 F1 reach the reader translated: the new install
+/// step reads like the old Ubuntu one, and "Checking severity" is not shown in English in the
+/// Problems row it raises.
+#[test]
+fn the_helpers_linux_wording_is_translated_in_the_step_and_the_problem_row() {
+    let _locale = crate::test_locale::force("ru");
+    let installing = detail_text("Installing Linux packages");
+    assert_ne!(installing, "Installing Linux packages");
+    assert_eq!(installing, detail_text("Installing Ubuntu packages"));
+    assert_ne!(detail_text("Checking severity"), "Checking severity");
+
+    let mut checking = (*state("vps", 3, "idle")).clone();
+    checking.severity_error = "Checking severity".to_string();
+    let store: HashMap<CoreId, CoreData> = HashMap::from([(1, ready(Arc::new(checking)))]);
+    let rows = problem_rows(&[1], |id| store.get(&id));
+    assert_eq!(rows.len(), 1);
+    assert!(
+        !rows[0].1.message.contains("Checking severity"),
+        "{}",
+        rows[0].1.message
+    );
+}
+
 /// One Problems row per VPS, never one per core on it, and only for a fault.
 #[test]
 fn problems_list_one_row_per_faulty_host() {
