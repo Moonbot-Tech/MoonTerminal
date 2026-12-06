@@ -645,6 +645,7 @@ fn model(face: usize) -> SummaryModel {
         1 => Verdict::Running {
             done: 3,
             total: 11,
+            permille: 272,
             left: Some(std::time::Duration::from_secs(43)),
             points: 107,
             stopping: false,
@@ -656,6 +657,7 @@ fn model(face: usize) -> SummaryModel {
         7 => Verdict::Running {
             done: 3,
             total: 11,
+            permille: 272,
             left: None,
             points: 107,
             stopping: true,

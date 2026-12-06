@@ -131,6 +131,7 @@ fn axis_navigation_retires_only_hidden_ordinary_reads_and_preserves_drafts() {
             std::time::Instant::now(),
             None,
             (10, 2),
+            0.0,
         );
         let search_generations = (tuner.sugg_seq, time.sugg_seq, ticks.sugg_seq);
         let dialog_generation = tuner.dialog_seq;

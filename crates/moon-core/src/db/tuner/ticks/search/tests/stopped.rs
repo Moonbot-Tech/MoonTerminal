@@ -170,6 +170,51 @@ fn finish_before_any_restart_completes_keeps_the_answer() {
     assert!(found.holdout.is_some());
 }
 
+/// A run cut before its first restart finishes still shows the work it did: the progress the
+/// card draws reads the points, since the restart count stands at zero until then (2026-12-06,
+/// an Entry search at 0 of 100 restarts after a minute and 5 276 points). Breakage: dropping
+/// `record_scored` from the restart's scoring, or counting a point only when its restart ends.
+#[test]
+fn a_run_shows_its_points_before_any_restart_completes() {
+    let deals: Vec<_> = (1..=20).map(|uid| prepared(uid * 60, 101.0)).collect();
+    let held = HashMap::new();
+    let defaults = HashMap::new();
+    let locked = TICK_PARAMS
+        .iter()
+        .filter(|f| f.key != "SellPrice" && f.key != "StopLoss")
+        .map(|f| f.key.to_string())
+        .collect();
+    let mut params = params(&held, &defaults, &locked);
+    params.restarts = 1;
+    let handle = SearchHandle::new();
+    handle.finish_on_answer();
+    suggest(&deals, &params, &handle).expect("answer met before the stop");
+    assert_eq!(handle.completed(), 0);
+    assert!(handle.scored() > 0);
+    assert_eq!(handle.finished_scored(), 0, "no restart finished");
+}
+
+/// A finished run's points are all its finished restarts' points — what the card divides by the
+/// restarts to learn what one costs. Breakage: a restart that ends without adding its points.
+#[test]
+fn a_finished_run_counts_every_restarts_points() {
+    let deals: Vec<_> = (1..=20).map(|uid| prepared(uid * 60, 101.0)).collect();
+    let held = HashMap::new();
+    let defaults = HashMap::new();
+    let locked = TICK_PARAMS
+        .iter()
+        .filter(|f| f.key != "SellPrice" && f.key != "StopLoss")
+        .map(|f| f.key.to_string())
+        .collect();
+    let mut params = params(&held, &defaults, &locked);
+    params.restarts = 3;
+    let handle = SearchHandle::new();
+    suggest(&deals, &params, &handle).expect("a result");
+    assert_eq!(handle.completed(), 3);
+    assert!(handle.scored() >= 3, "{}", handle.scored());
+    assert_eq!(handle.finished_scored(), handle.scored());
+}
+
 /// A tracker point is not permission to return an answer after a hard cancel with no finished run.
 #[test]
 fn cancel_before_any_restart_completes_answers_nothing() {

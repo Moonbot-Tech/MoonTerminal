@@ -698,12 +698,11 @@ impl AnalyticsView {
         }
         let handle = SearchHandle::new();
         let started = std::time::Instant::now();
-        let estimate = self
-            .ticks_search_size(only)
-            .and_then(|size| self.ticks_search_time(&size, only));
-        let cost_key = self
-            .ticks_search_size(only)
-            .and_then(|size| self.ticks_cost_key(&size, restarts, pending.len()));
+        let size = self.ticks_search_size(only);
+        let estimate = size.and_then(|size| self.ticks_search_time(&size, only));
+        let cost_key = size.and_then(|size| self.ticks_cost_key(&size, restarts, pending.len()));
+        // What one restart is counted at, for the bar before the first one finishes.
+        let planned = size.map_or(0.0, |size| size.points / restarts.max(1) as f64);
         self.ticks.start_search(
             handle.clone(),
             restarts,
@@ -711,6 +710,7 @@ impl AnalyticsView {
             started,
             estimate,
             (train_n, pending.len().saturating_sub(train_n)),
+            planned,
         );
         self.ticks.sugg_seq = self.ticks.sugg_seq.wrapping_add(1);
         // A typed range the search set aside for the automatic one is said, not swallowed.
@@ -886,10 +886,12 @@ impl AnalyticsView {
         cx.notify();
     }
 
-    /// Repaint the search row while the run it follows goes on, each time its restart count
-    /// moves — nothing else repaints a quiet window, and the count would stand still for the
-    /// whole run. Publishes restart timing for the next button estimate. Ends when the run
-    /// finished or was replaced (`sugg_seq`); closing the window stops its unobserved search.
+    /// Repaint the search row while the run it follows goes on, each time its restart count or
+    /// its bar moves — nothing else repaints a quiet window, and the bar would stand still for
+    /// the whole run. The bar moves in thousandths, so a run repaints about a thousand times
+    /// over its length, not at every poll. Publishes restart timing for the next button
+    /// estimate. Ends when the run finished or was replaced (`sugg_seq`); closing the window
+    /// stops its unobserved search.
     fn poll_ticks_search(
         &self,
         handle: SearchHandle,
@@ -909,8 +911,13 @@ impl AnalyticsView {
                         // The answer sets the row idle without a new generation.
                         running = this.ticks.sugg_seq == seq
                             && matches!(this.ticks.sugg, SuggState::Running { .. });
-                        // A search of both groups moves its entry points long before a restart.
-                        let done = (handle.completed(), handle.points());
+                        // A restart runs for minutes: the bar moves with the points the
+                        // running ones score, and a search of both groups with its entry points.
+                        let done = (
+                            handle.completed(),
+                            handle.points(),
+                            this.ticks.sugg.run_permille(),
+                        );
                         if running && shown != Some(done) {
                             if let SuggState::Running { total, .. } = &this.ticks.sugg {
                                 super::estimate::take_search_cost(

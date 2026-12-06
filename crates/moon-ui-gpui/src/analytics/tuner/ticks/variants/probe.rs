@@ -53,8 +53,8 @@ pub(super) fn fire() -> bool {
         && !FIRED.swap(true, Ordering::Relaxed)
 }
 
-/// Log a run's progress once a second, on a thread of its own, until it finishes or stops —
-/// only when armed.
+/// Log a run's progress once a second — restarts finished and points scored — on a thread of
+/// its own, until it finishes or stops; only when armed.
 pub(super) fn watch(handle: SearchHandle, total: usize, seq: u64) {
     if !armed() {
         return;
@@ -62,15 +62,17 @@ pub(super) fn watch(handle: SearchHandle, total: usize, seq: u64) {
     let _ = std::thread::Builder::new()
         .name("ticks-search-probe".into())
         .spawn(move || {
-            let mut last = usize::MAX;
+            let mut last = (usize::MAX, usize::MAX);
             loop {
                 std::thread::sleep(Duration::from_secs(1));
                 let done = handle.completed();
-                if done != last {
-                    last = done;
+                let scored = handle.scored();
+                if (done, scored) != last {
+                    last = (done, scored);
                     log::info!(
                         target: moon_core::diagnostics::TICKS_AXIS_TARGET,
-                        "[x] ticks search probe: #{seq} {done}/{total} restart(s) done"
+                        "[x] ticks search probe: #{seq} {done}/{total} restart(s) done, {scored} point(s) scored, {} by the finished",
+                        handle.finished_scored()
                     );
                 }
                 if done >= total || handle.is_cancelled() {

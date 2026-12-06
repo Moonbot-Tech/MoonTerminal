@@ -2,38 +2,54 @@ use std::time::Duration;
 
 use super::{count_text, duration_text, pick_all_label, side_by_side, side_by_side_on};
 
-/// Dividing the first completion by one would inflate a twelve-thread run's ETA twelvefold.
+/// Dividing the first wave by one restart would inflate a twelve-thread run's ETA twelvefold:
+/// the pace is the work the whole pool did in the time gone.
 #[test]
 fn first_wave_eta_tracks_pool_throughput() {
-    use super::{observed_start_cost, remaining_time};
+    use super::{observed_start_cost, remaining_time, run_permille};
     let elapsed = Duration::from_secs_f64(12.86);
     let truth = 1071.829 - elapsed.as_secs_f64();
-    let eta = remaining_time(1, 1000, elapsed, Some(Duration::from_secs(1100)), 12)
+    // Twelve restarts of a hundred points each finished side by side.
+    let wave = run_permille(12, 1000, 12, 1200, 1200, 100.0);
+    assert_eq!(wave, 12);
+    let eta = remaining_time(wave, elapsed, Some(Duration::from_secs(1100)))
         .unwrap()
         .as_secs_f64();
-    assert!((truth / 2.0..=truth * 2.0).contains(&eta));
-    // The old arithmetic, one restart at a time, overshoots the truth more than fivefold.
-    assert!(
-        remaining_time(1, 1000, elapsed, None, 1)
-            .unwrap()
-            .as_secs_f64()
-            > truth * 5.0
-    );
-    let measured = remaining_time(1, 1000, elapsed, None, 12).unwrap();
-    assert!((truth / 2.0..=truth * 2.0).contains(&measured.as_secs_f64()));
-    assert!((measured.as_secs_f64() - truth).abs() < truth * 0.02);
-    assert_eq!(
-        remaining_time(1, 1000, elapsed, Some(Duration::from_secs(2400)), 12),
-        Some(Duration::from_secs_f64(2387.14))
-    );
-    let steady = remaining_time(500, 1000, Duration::from_secs_f64(535.9), None, 12).unwrap();
+    assert!((eta - truth).abs() < truth * 0.02, "{eta} against {truth}");
+    let steady = remaining_time(
+        run_permille(500, 1000, 12, 50_000, 50_000, 100.0),
+        Duration::from_secs_f64(535.9),
+        None,
+    )
+    .unwrap();
     assert!((steady.as_secs_f64() - 535.9).abs() < 0.001);
     assert_eq!(observed_start_cost(1, elapsed, 1), Some(elapsed));
-    assert_eq!(remaining_time(1, 10, elapsed, None, 1), Some(elapsed * 9));
-    assert!(
-        remaining_time(1, 1000, elapsed, Some(Duration::from_secs(1)), 12).unwrap()
-            > Duration::ZERO
+    assert_eq!(remaining_time(100, elapsed, None), Some(elapsed * 9));
+    assert_eq!(remaining_time(1000, elapsed, None), None);
+}
+
+/// The restarts of an Entry search run for minutes side by side: a bar that counted only the
+/// finished ones stood at zero for a minute and more (2026-12-06, 0 of 100 after 5 276 points).
+/// Breakage: reading only `done`, or letting a running restart show more than its cap.
+#[test]
+fn the_running_restarts_move_the_bar_before_the_first_finishes() {
+    use super::{remaining_time, run_permille};
+    // 20 side by side of 100, each counted at 1 000 points: 5 000 points is a quarter of each.
+    let early = run_permille(0, 100, 20, 5_000, 0, 1_000.0);
+    assert_eq!(early, 50, "five restarts' worth of work out of a hundred");
+    assert!(remaining_time(early, Duration::from_secs(55), None).is_some());
+    // A restart that runs past its count stands at the cap, not past it.
+    assert_eq!(run_permille(0, 100, 20, 1_000_000, 0, 1_000.0), 190);
+    // Once restarts finish, their own average is the cost: two finished at 2 000 points each,
+    // and 18 running restarts at 1 000 points apiece are half done.
+    assert_eq!(
+        run_permille(2, 100, 20, 4_000 + 18_000, 4_000, 1_000.0),
+        110
     );
+    // Nothing known of a restart's cost: only the finished ones count.
+    assert_eq!(run_permille(3, 100, 20, 9_000, 0, 0.0), 30);
+    assert_eq!(run_permille(0, 0, 20, 9_000, 0, 1_000.0), 0);
+    assert_eq!(run_permille(100, 100, 20, 9_000, 9_000, 1_000.0), 1000);
 }
 
 /// Publishing a partial first wave would poison the next search button's prediction.
@@ -90,11 +106,15 @@ fn observed_button_and_zero_progress_eta_share_restart_cost() {
     let button = key.estimate(500, Some((key, observed)));
     assert_eq!(button, Duration::from_secs(780));
     assert_eq!(
-        remaining_time(0, 500, Duration::ZERO, Some(button), 1),
+        remaining_time(0, Duration::ZERO, Some(button)),
         Some(button)
     );
     assert_eq!(
-        remaining_time(100, 500, elapsed, None, 1),
+        remaining_time(
+            super::run_permille(100, 500, 1, 10_000, 10_000, 100.0),
+            elapsed,
+            None
+        ),
         Some(Duration::from_secs(624))
     );
     let larger = CostKey::new(586, 70, 500, &size, ModelSettings::default());

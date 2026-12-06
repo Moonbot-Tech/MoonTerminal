@@ -54,25 +54,18 @@ fn remaining_time_tracks_observed_progress_after_the_startup_estimate_expires() 
     use super::remaining_time;
     let elapsed = Duration::from_secs(229);
     assert_eq!(
-        remaining_time(229, 500, elapsed, Some(Duration::from_secs(120)), 1),
+        remaining_time(458, elapsed, Some(Duration::from_secs(120))),
         Some(Duration::from_secs(271))
     );
     assert_eq!(
-        remaining_time(0, 500, elapsed, Some(Duration::from_secs(120)), 1),
+        remaining_time(0, elapsed, Some(Duration::from_secs(120))),
         None
     );
     assert_eq!(
-        remaining_time(
-            0,
-            500,
-            Duration::from_secs(20),
-            Some(Duration::from_secs(120)),
-            1,
-        ),
+        remaining_time(0, Duration::from_secs(20), Some(Duration::from_secs(120))),
         Some(Duration::from_secs(100))
     );
-    assert_eq!(remaining_time(500, 500, elapsed, None, 1), None);
-    assert_eq!(remaining_time(501, 500, elapsed, None, 1), None);
+    assert_eq!(remaining_time(1000, elapsed, None), None);
 }
 
 /// Set synthetic slice figures without reaching the core tally's private cumulative peak.
@@ -301,13 +294,14 @@ fn empty_answer_is_not_a_variant() {
 /// Fatal refusal must not override a running search or a current successful result.
 #[test]
 fn running_refusal_and_hand_edit_precedence_is_explicit() {
-    let running = (4, 13, Some(Duration::from_secs(6)), 107, false);
+    let running = (4, 13, 307, Some(Duration::from_secs(6)), 107, false);
     assert_eq!(
         verdict_of(Some(running), Some(2), Some("refused"), None, true),
         Verdict::Running {
             done: 4,
             total: 13,
-            left: running.2,
+            permille: 307,
+            left: running.3,
             points: 107,
             stopping: false,
         }
@@ -368,6 +362,8 @@ fn running_time_left_is_unknown_when_the_unmeasured_forecast_expires() {
         estimate: Some(Duration::from_secs(6)),
         sample: (23, 9),
         stopping: false,
+        planned: 0.0,
+        shown: std::cell::Cell::new(0),
     };
     let model = SummaryModel::from_state(&state, String::new(), false);
     assert_eq!(
@@ -375,6 +371,7 @@ fn running_time_left_is_unknown_when_the_unmeasured_forecast_expires() {
         Verdict::Running {
             done: 0,
             total: 13,
+            permille: 0,
             left: None,
             points: 0,
             stopping: false,
@@ -394,6 +391,7 @@ fn running_sentence_uses_the_launched_sample_after_dropdown_changes() {
         std::time::Instant::now(),
         None,
         (23, 9),
+        0.0,
     );
     state.train_pct = 100;
     let model = SummaryModel::from_state(&state, String::new(), false);
@@ -609,6 +607,7 @@ fn a_search_start_retires_inline_consent_before_publishing_running() {
         std::time::Instant::now(),
         Some(Duration::from_secs(6)),
         (23, 9),
+        0.0,
     );
     assert!(state.write_confirm.is_none());
     assert!(state.sugg_refusal.is_none());
@@ -636,6 +635,7 @@ fn finish_search_keeps_the_generation_until_a_hard_stop() {
         std::time::Instant::now(),
         None,
         (23, 9),
+        0.0,
     );
     let seq = state.sugg_seq;
     state.finish_search();
@@ -676,6 +676,7 @@ fn a_write_reread_waits_for_a_running_search() {
         std::time::Instant::now(),
         None,
         (23, 9),
+        0.0,
     );
     let seq = state.sugg_seq;
     assert!(state.defer_reread());
@@ -738,6 +739,7 @@ fn a_cut_search_says_why_on_the_card() {
             std::time::Instant::now(),
             None,
             (23, 9),
+            0.0,
         );
     };
     start(&mut state);
@@ -814,6 +816,8 @@ fn a_stopping_run_shows_no_time_left() {
         estimate: Some(Duration::from_secs(600)),
         sample: (23, 9),
         stopping: true,
+        planned: 0.0,
+        shown: std::cell::Cell::new(0),
     };
     let model = SummaryModel::from_state(&state, String::new(), false);
     assert!(matches!(

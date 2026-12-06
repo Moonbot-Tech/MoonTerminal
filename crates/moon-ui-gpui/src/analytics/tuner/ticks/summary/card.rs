@@ -385,16 +385,13 @@ pub(in crate::analytics::tuner) fn summary_card_el(
     if let Verdict::Running {
         done,
         total,
+        permille,
         left,
         points,
         stopping,
     } = &m.verdict
     {
-        let pct = if *total == 0 {
-            0.0
-        } else {
-            (*done as f32 / *total as f32 * 100.0).clamp(0.0, 100.0)
-        };
+        let pct = (f32::from(*permille) / 10.0).clamp(0.0, 100.0);
         body = body
             .child(
                 MoonProgress::new("an-ticks-sum-progress")

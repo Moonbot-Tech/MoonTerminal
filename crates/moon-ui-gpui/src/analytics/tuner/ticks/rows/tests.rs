@@ -795,6 +795,8 @@ fn invalidate_stops_the_search_and_drops_the_variant_scores_but_keeps_the_edits(
         estimate: None,
         sample: (23, 9),
         stopping: false,
+        planned: 0.0,
+        shown: std::cell::Cell::new(0),
     };
     state.last_result = Some(moon_core::db::tuner::ticks::SearchResult {
         values: Vec::new(),

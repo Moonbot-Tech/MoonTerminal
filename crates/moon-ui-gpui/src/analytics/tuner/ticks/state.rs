@@ -545,7 +545,43 @@ pub(in crate::analytics::tuner) enum SuggState {
         sample: (usize, usize),
         /// Stop was pressed: the search is winding down to the best variant it found so far.
         stopping: bool,
+        /// Points one restart is counted at before any finishes (`SearchSize::points` over the
+        /// restarts); zero when the size is unknown ([`super::estimate::run_permille`]).
+        planned: f64,
+        /// The most of the run the bar has shown, in thousandths: a restart's cost learned from
+        /// the first ones to finish may be higher than the count, and the bar does not step back
+        /// for it.
+        shown: std::cell::Cell<u16>,
     },
+}
+
+impl SuggState {
+    /// What the running search has done, in thousandths, never less than the bar showed
+    /// before ([`super::estimate::run_permille`]); `None` while idle.
+    pub(in crate::analytics::tuner) fn run_permille(&self) -> Option<u16> {
+        let SuggState::Running {
+            handle,
+            total,
+            parallel,
+            planned,
+            shown,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let now = super::estimate::run_permille(
+            handle.completed(),
+            *total,
+            *parallel,
+            handle.scored(),
+            handle.finished_scored(),
+            *planned,
+        )
+        .max(shown.get());
+        shown.set(now);
+        Some(now)
+    }
 }
 
 /// What stopped a running search and threw its answer away ([`TicksState::stop_search`]).
@@ -1292,6 +1328,7 @@ impl TicksState {
         started: Instant,
         estimate: Option<Duration>,
         sample: (usize, usize),
+        planned: f64,
     ) {
         self.write_confirm = None;
         self.sugg_refusal = None;
@@ -1304,6 +1341,8 @@ impl TicksState {
             estimate,
             sample,
             stopping: false,
+            planned,
+            shown: std::cell::Cell::new(0),
         };
     }
 

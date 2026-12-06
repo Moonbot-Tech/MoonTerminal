@@ -98,27 +98,74 @@ fn publishes(done: usize, total: usize, parallel: usize) -> bool {
     done >= parallel.max(1) || done == total
 }
 
-/// Update remaining time using the same measured restart cost as the search button.
-pub(super) fn remaining_time(
+/// Share of one restart a running restart may show before it finishes: its length is a guess
+/// until it ends, and a bar that reached the restart's end early would then stand still there.
+const RUNNING_RESTART_CAP: f64 = 0.95;
+
+/// What a run has done, in thousandths of the whole: the restarts that finished, plus the points
+/// the running ones scored as a share of what one restart costs.
+///
+/// An Entry/Exit restart replays the sample per point and runs for minutes, all of them side by
+/// side, so the finished restarts alone stand at zero for most of a run (2026-12-06: an Entry
+/// search at 0 of 100 after a minute and 5 276 points). A restart's cost is what the finished
+/// ones cost on average, or the size's count (`planned`) before any has finished; each running
+/// one shows at most [`RUNNING_RESTART_CAP`] of a restart.
+///
+/// Args:
+///     done: Restarts finished.
+///     total: Restarts launched.
+///     parallel: Restarts run side by side.
+///     scored: Points every restart scored, the running ones included.
+///     finished_scored: Points the finished restarts scored.
+///     planned: Points one restart is counted at before any finishes; zero when unknown, and
+///         then the running restarts show nothing until one ends.
+pub(super) fn run_permille(
     done: usize,
     total: usize,
+    parallel: usize,
+    scored: usize,
+    finished_scored: usize,
+    planned: f64,
+) -> u16 {
+    if total == 0 {
+        return 0;
+    }
+    let done = done.min(total);
+    let running = (total - done).min(parallel.max(1)) as f64;
+    let per_restart = if done > 0 && finished_scored > 0 {
+        finished_scored as f64 / done as f64
+    } else {
+        planned
+    };
+    let partial = if per_restart.is_finite() && per_restart > 0.0 {
+        (scored.saturating_sub(finished_scored) as f64 / per_restart)
+            .min(running * RUNNING_RESTART_CAP)
+    } else {
+        0.0
+    };
+    ((done as f64 + partial) / total as f64 * 1000.0)
+        .floor()
+        .clamp(0.0, 1000.0) as u16
+}
+
+/// Time left at the pace the run has gone so far: what it did (`permille`) in `elapsed`. Before
+/// it has done anything measurable, the button's estimate less the time gone; `None` once that
+/// is spent too, or the run is done.
+pub(super) fn remaining_time(
+    permille: u16,
     elapsed: Duration,
     estimate: Option<Duration>,
-    parallel: usize,
 ) -> Option<Duration> {
-    let remaining = total.checked_sub(done).filter(|&n| n > 0)?;
-    if let Some(cost) = observed_start_cost(done, elapsed, parallel) {
-        let measured = cost.mul_f64(remaining as f64);
-        Some(if done < parallel.max(1) {
-            estimate.map_or(measured, |d| d.saturating_sub(elapsed).max(measured))
-        } else {
-            measured
-        })
-    } else {
-        estimate
-            .and_then(|d| d.checked_sub(elapsed))
-            .filter(|d| !d.is_zero())
+    if permille >= 1000 {
+        return None;
     }
+    if permille == 0 {
+        return estimate
+            .and_then(|d| d.checked_sub(elapsed))
+            .filter(|d| !d.is_zero());
+    }
+    let done = f64::from(permille) / 1000.0;
+    Some(elapsed.mul_f64((1.0 - done) / done))
 }
 
 /// How many of a search's restarts run side by side: the search pool's threads bound them,
