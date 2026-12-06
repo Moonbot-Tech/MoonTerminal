@@ -1342,6 +1342,12 @@ impl SessionManager {
                 data.server_version_suffix.as_deref(),
             )
         });
+        // A release asked for by number travels as the ordinary release update: MoonBot installs
+        // only its current release, and the queue has already checked it is the one asked for.
+        let target = match target {
+            UpdateTarget::ReleaseVersion(_) => UpdateTarget::Release,
+            other => other,
+        };
         self.send_core_cmd(
             core,
             CoreCmd::UpdateVersion { target, addressed },

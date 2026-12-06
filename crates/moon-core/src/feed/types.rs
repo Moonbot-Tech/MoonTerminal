@@ -544,8 +544,10 @@ pub enum FeedMsg {
     /// with logging disabled in the UI still surfaces the refusal. Carries NO payload and
     /// deliberately no timestamp: a consumer comparing it against a `sent_at_ms` would be mixing
     /// two different clocks (see `session::core_update`'s counter-not-timestamp design), so this
-    /// message exists purely as a tick for a monotonic counter on `CoreData`.
-    CoreUpdateRejected,
+    /// message exists purely as a tick for a monotonic counter on `CoreData`, plus WHICH refusal
+    /// the line was (also `[updater] Command result: Version not found`, see
+    /// [`core_update_refusal`]).
+    CoreUpdateRejected(CoreUpdateRefusal),
     /// The deployers a Hyperliquid futures core can be switched to, from its AuthCheck answer
     /// (`venue::market::switchable_deployers`).
     ///

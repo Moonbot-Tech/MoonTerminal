@@ -10,6 +10,7 @@ fn core(status: ConnStatus, runtime: Option<(bool, bool)>, trading: Option<bool>
     data.runtime_state = runtime.map(|(is_started, auto_detect_active)| RuntimeState {
         is_started,
         auto_detect_active,
+        prepared_release_version: None,
     });
     data.runtime_state_confirmed = runtime.is_some();
     data.strategies_running = trading;

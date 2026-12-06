@@ -7,6 +7,9 @@
 pub struct RuntimeState {
     pub is_started: bool,
     pub auto_detect_active: bool,
+    /// Release package the core's updater has prepared, as `version * 100` (`773` = 7.73).
+    /// `Some(0)`: none prepared. `None`: the core does not report it (older than MoonBot 7.72 L6).
+    pub prepared_release_version: Option<u32>,
 }
 
 /// Targeted `ClientSettings` edit from the toolbar.
@@ -62,6 +65,11 @@ pub enum UpdateTarget {
     Release,
     /// A named beta or test build, through `request_version_update`.
     Named(String),
+    /// A RELEASE the operator asked for by its number (`7.74` is `774`), sent as the ordinary
+    /// release update. MoonBot keeps only its current release on the update server, so the queue
+    /// sends it only when the core reports that very release prepared (or reports nothing), and
+    /// compares the build it lands on with this number.
+    ReleaseVersion(u32),
 }
 
 impl UpdateTarget {
@@ -78,7 +86,7 @@ impl UpdateTarget {
     ///     The expected handshake letter, or `None` when the target is a release.
     pub fn expected_suffix(&self) -> Option<&str> {
         match self {
-            UpdateTarget::Release => None,
+            UpdateTarget::Release | UpdateTarget::ReleaseVersion(_) => None,
             UpdateTarget::Named(name) => Some(named_build_label(name)),
         }
     }
@@ -189,6 +197,80 @@ pub fn is_core_update_rejection(msg: &str) -> bool {
         }
     }
     false
+}
+
+/// Read a MoonBot release number typed into the build field: `7.74`, `v7.74`, `7,74`.
+///
+/// The shape is `<major>.<minor>` with one or two major digits and exactly two minor digits,
+/// optionally prefixed by `v`/`V`, a comma accepted for the dot. Anything else — a test-build
+/// name such as `MoonBot-N8` or `N8`, a bare `774`, `7.7` — is not a release number.
+///
+/// Args:
+///     raw: The field's text.
+///
+/// Returns:
+///     The release as MoonBot encodes it (`7.74` -> `774`), or `None`.
+pub fn parse_release_version(raw: &str) -> Option<u32> {
+    let text = raw.trim();
+    let text = text
+        .strip_prefix('v')
+        .or_else(|| text.strip_prefix('V'))
+        .unwrap_or(text);
+    let (major, minor) = text.split_once(['.', ','])?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(major) || major.len() > 2 || !digits(minor) || minor.len() != 2 {
+        return None;
+    }
+    let major: u32 = major.parse().ok()?;
+    let minor: u32 = minor.parse().ok()?;
+    (major > 0).then_some(major * 100 + minor)
+}
+
+/// How the core refused a coordinated update, read from its log line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreUpdateRefusal {
+    /// [`CORE_UPDATE_REJECT_CODE`]: the core refused the build name itself.
+    WrongName,
+    /// The core's updater found no such build on the MoonBot server ([`is_core_update_version_not_found`]).
+    VersionNotFound,
+}
+
+/// The updater's own result line for a build the MoonBot server does not have.
+pub const CORE_UPDATE_NOT_FOUND_LINE: &str = "[updater] Command result: Version not found";
+
+/// Whether a raw `ServerLogEvent.msg` line is the core's updater saying the requested build does
+/// not exist on the MoonBot server: [`CORE_UPDATE_NOT_FOUND_LINE`], case-sensitive, as the whole
+/// line or as its tail after the core's own prefix (a timestamp), with nothing but whitespace after
+/// it. The same phrase inside other text (a quoted command, a longer sentence) is not this answer.
+///
+/// Args:
+///     msg: Decoded core log text.
+///
+/// Returns:
+///     `true` when the line is that answer.
+pub fn is_core_update_version_not_found(msg: &str) -> bool {
+    let line = msg.trim_end();
+    let Some(head) = line.strip_suffix(CORE_UPDATE_NOT_FOUND_LINE) else {
+        return false;
+    };
+    head.chars().next_back().is_none_or(char::is_whitespace)
+}
+
+/// Classify a core log line as an update refusal, if it is one.
+///
+/// Args:
+///     msg: Decoded core log text.
+///
+/// Returns:
+///     Which refusal the line is, or `None`.
+pub fn core_update_refusal(msg: &str) -> Option<CoreUpdateRefusal> {
+    if is_core_update_rejection(msg) {
+        Some(CoreUpdateRefusal::WrongName)
+    } else if is_core_update_version_not_found(msg) {
+        Some(CoreUpdateRefusal::VersionNotFound)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

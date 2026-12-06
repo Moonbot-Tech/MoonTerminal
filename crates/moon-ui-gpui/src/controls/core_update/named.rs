@@ -41,6 +41,9 @@ const NAMED_BUILD_NAME_MAX: usize = 64;
 /// the one economy this dialog may not make.
 const NAMED_LIST_ROWS: f32 = 7.0;
 
+/// The release number the hint shows as its example (`7.74`).
+const RELEASE_EXAMPLE: u32 = 774;
+
 /// Height of one name row in a scope list.
 const NAMED_LIST_ROW_H: f32 = 18.0;
 
@@ -72,6 +75,24 @@ pub(crate) fn typed_build_name(raw: &str) -> Option<String> {
         .trim()
         .to_string();
     (!typed.is_empty()).then_some(typed)
+}
+
+/// What the build field asks for: a release by its number (`7.74`), else a named test build.
+///
+/// A value shaped like a MoonBot release number is never sent as a build name: the core would
+/// look for a test build called `MoonBot-7.zip` and find nothing. See
+/// `moon_core::feed::parse_release_version`.
+///
+/// Args:
+///     raw: The field's current text.
+///
+/// Returns:
+///     The target to enqueue, or `None` when there is nothing to send.
+pub(crate) fn typed_target(raw: &str) -> Option<UpdateTarget> {
+    if let Some(release) = moon_core::feed::parse_release_version(raw) {
+        return Some(UpdateTarget::ReleaseVersion(release));
+    }
+    typed_build_name(raw).map(UpdateTarget::Named)
 }
 
 /// Create the focused build-name field.
@@ -136,6 +157,16 @@ pub(crate) fn build_name_hint(p: MoonPalette, cx: &App) -> AnyElement {
                 .text_color(moon(p.text_soft))
                 .child(form)
         }))
+        .child(div().child(t!("core_update.menu.release_hint").to_string()))
+        .child(
+            div()
+                .pl(design::ui_px(cx, 8.0))
+                .font_family(design::mono())
+                .text_color(moon(p.text_soft))
+                // A number, not a word: the same dotted form the build column prints.
+                .child(moon_core::util::fmt::core_build(RELEASE_EXAMPLE)),
+        )
+        .child(div().child(t!("core_update.menu.release_only_current").to_string()))
         .child(
             div().child(
                 t!(
@@ -329,14 +360,17 @@ fn named_footer(
                 .variant(MoonButtonVariant::Blue)
                 .label(t!("dialogs.done").to_string())
                 .on_click(move |_, window, cx| {
-                    let typed = typed_build_name(&input.read(cx).value());
+                    let typed = typed_target(&input.read(cx).value());
                     window.close_dialog(cx);
-                    let Some(typed) = typed else {
+                    let Some(target) = typed else {
                         return;
                     };
-                    update_scope(&backend, &cores, UpdateTarget::Named(typed), window, cx);
+                    update_scope(&backend, &cores, target, window, cx);
                 })
                 .render(),
         )
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests;

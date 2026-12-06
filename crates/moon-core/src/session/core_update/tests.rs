@@ -1327,3 +1327,279 @@ fn a_request_dropped_with_the_link_closes_as_not_sent_while_waiting() {
         )))
     );
 }
+
+/// Queue `core` on `ip` for `target` directly, the state `enqueue_core_update` leaves, without a
+/// live session (so a send that IS attempted closes as `NotSent`).
+fn queue_for(manager: &mut SessionManager, core: CoreId, ip: IpAddr, target: UpdateTarget) {
+    manager.core_updates.phases.insert(
+        core,
+        CoreUpdatePhase::Queued {
+            lane: ip,
+            held: false,
+            not_ready_since: None,
+        },
+    );
+    manager.core_updates.attempts.insert(
+        core,
+        AttemptMeta {
+            started_ms: 0,
+            core_name: format!("CORE_{core}"),
+            target,
+            from: Some(773),
+            from_suffix: None,
+            restarts0: 0,
+        },
+    );
+    manager
+        .core_updates
+        .lanes
+        .entry(ip)
+        .or_default()
+        .order
+        .push_back(core);
+}
+
+/// A ready core on `ip` running `running`, reporting `prepared` as its prepared release.
+fn release_core(ip: IpAddr, running: u32, prepared: Option<u32>) -> CoreData {
+    let mut data = ready_core(ip);
+    data.server_version = Some(running);
+    data.runtime_state = Some(crate::feed::RuntimeState {
+        is_started: true,
+        auto_detect_active: true,
+        prepared_release_version: prepared,
+    });
+    data
+}
+
+/// `release_version_refusal` decides a typed release per core: send it only when that release is
+/// prepared (or the core cannot say), refuse an equal-or-older one, and refuse a different package.
+#[test]
+fn a_typed_release_is_sent_only_when_the_core_can_install_it() {
+    assert_eq!(release_version_refusal(774, Some(773), Some(774)), None);
+    assert_eq!(release_version_refusal(774, Some(773), None), None);
+    assert_eq!(
+        release_version_refusal(774, Some(774), Some(0)),
+        Some(UpdateFailure::AlreadyOnRelease {
+            wanted: 774,
+            running: 774,
+        })
+    );
+    assert_eq!(
+        release_version_refusal(773, Some(774), None),
+        Some(UpdateFailure::AlreadyOnRelease {
+            wanted: 773,
+            running: 774,
+        })
+    );
+    assert_eq!(
+        release_version_refusal(774, Some(772), Some(773)),
+        Some(UpdateFailure::ReleaseNotPrepared {
+            wanted: 774,
+            prepared: Some(773),
+        })
+    );
+    assert_eq!(
+        release_version_refusal(774, Some(773), Some(0)),
+        Some(UpdateFailure::ReleaseNotPrepared {
+            wanted: 774,
+            prepared: None,
+        })
+    );
+}
+
+/// `pop_ready_lanes` must close a refused typed release UNSENT and leave the lane free, so its
+/// sibling pops on the next tick; a send there would install a release nobody asked for, and a
+/// kept `active` would wedge the lane.
+#[test]
+fn a_refused_typed_release_is_not_sent_and_frees_its_lane() {
+    let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 1));
+    let (refused, sibling) = (31, 32);
+    let mut manager = manager();
+    insert_core(&mut manager, refused, release_core(ip, 773, Some(773)));
+    insert_core(&mut manager, sibling, release_core(ip, 773, Some(774)));
+    queue_for(&mut manager, refused, ip, UpdateTarget::ReleaseVersion(774));
+    queue_for(&mut manager, sibling, ip, UpdateTarget::ReleaseVersion(774));
+
+    manager.pop_ready_lanes(1);
+    assert_eq!(
+        manager.core_update_phase(refused),
+        Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
+            UpdateFailure::ReleaseNotPrepared {
+                wanted: 774,
+                prepared: Some(773),
+            }
+        )))
+    );
+    assert_eq!(manager.core_updates.lanes[&ip].active, None);
+
+    manager.pop_ready_lanes(2);
+    // No session in this harness: the send was ATTEMPTED, which a refusal never does.
+    assert_eq!(
+        manager.core_update_phase(sibling),
+        Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
+            UpdateFailure::NotSent
+        )))
+    );
+}
+
+/// A core already on the typed release (or past it) is refused as such, unsent; a core that does
+/// not report its prepared package is sent the release.
+#[test]
+fn a_typed_release_the_core_already_runs_is_refused() {
+    let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 2));
+    let other_ip = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 3));
+    let (current, unreported) = (33, 34);
+    let mut manager = manager();
+    insert_core(&mut manager, current, release_core(ip, 774, Some(0)));
+    insert_core(&mut manager, unreported, release_core(other_ip, 773, None));
+    queue_for(&mut manager, current, ip, UpdateTarget::ReleaseVersion(774));
+    queue_for(
+        &mut manager,
+        unreported,
+        other_ip,
+        UpdateTarget::ReleaseVersion(774),
+    );
+
+    manager.pop_ready_lanes(1);
+    assert_eq!(
+        manager.core_update_phase(current),
+        Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
+            UpdateFailure::AlreadyOnRelease {
+                wanted: 774,
+                running: 774,
+            }
+        )))
+    );
+    assert_eq!(
+        manager.core_update_phase(unreported),
+        Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
+            UpdateFailure::NotSent
+        )))
+    );
+}
+
+/// A typed release that landed on another number names both; landing on it is a success.
+#[test]
+fn a_typed_release_landing_elsewhere_is_reported() {
+    let wanted = UpdateTarget::ReleaseVersion(774);
+    assert_eq!(
+        verified_outcome(&wanted, Some(772), 773, Some(""), true),
+        CoreUpdateOutcome::Failed(UpdateFailure::WrongRelease {
+            wanted: 774,
+            landed: 773,
+        })
+    );
+    assert_eq!(
+        verified_outcome(&wanted, Some(773), 774, None, true),
+        CoreUpdateOutcome::Succeeded {
+            from: Some(773),
+            to: 774,
+            to_suffix: None,
+        }
+    );
+}
+
+/// The updater's `Version not found` must close a sent NAMED attempt at once as its own failure,
+/// freeing the lane, and must leave a sent release (also a typed one) to its usual path.
+#[test]
+fn version_not_found_finishes_a_named_update_at_once() {
+    let mut manager = manager();
+    let cases = [
+        (
+            41,
+            IpAddr::V4(Ipv4Addr::new(10, 0, 2, 4)),
+            UpdateTarget::Named("MoonBot-N8".into()),
+        ),
+        (
+            42,
+            IpAddr::V4(Ipv4Addr::new(10, 0, 2, 5)),
+            UpdateTarget::Release,
+        ),
+        (
+            43,
+            IpAddr::V4(Ipv4Addr::new(10, 0, 2, 6)),
+            UpdateTarget::ReleaseVersion(774),
+        ),
+    ];
+    for (core, ip, target) in cases.clone() {
+        let mut data = ready_core(ip);
+        data.conn_epoch = 5;
+        data.update_rejects = 2;
+        insert_core(&mut manager, core, data);
+        manager.core_updates.phases.insert(
+            core,
+            CoreUpdatePhase::Sent {
+                target,
+                from: Some(773),
+                from_suffix: None,
+                epoch0: 5,
+                sent_at_ms: 0,
+                rejects0: 2,
+                addressed: None,
+            },
+        );
+        manager.core_updates.lanes.insert(
+            ip,
+            Lane {
+                order: VecDeque::new(),
+                active: Some(core),
+                stalled: false,
+            },
+        );
+        manager
+            .store
+            .core_mut(core)
+            .expect("inserted")
+            .apply(FeedMsg::CoreUpdateRejected(
+                crate::feed::CoreUpdateRefusal::VersionNotFound,
+            ));
+    }
+
+    // One second after the send: far inside the 180 s silence budget.
+    manager.advance_in_flight_updates(1_000);
+
+    assert_eq!(
+        manager.core_update_phase(41),
+        Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
+            UpdateFailure::VersionNotFound
+        )))
+    );
+    assert_eq!(manager.core_updates.lanes[&cases[0].1].active, None);
+    for core in [42, 43] {
+        assert!(
+            matches!(
+                manager.core_update_phase(core),
+                Some(CoreUpdatePhase::Sent { .. })
+            ),
+            "a release attempt is never closed by a Version not found line"
+        );
+    }
+}
+
+/// History rows written before the typed release existed still load, and the new target and
+/// failures round-trip, so `cfg/core_updates.json` keeps its ring across this build.
+#[test]
+fn typed_release_rows_round_trip_beside_old_ones() {
+    let old: CoreUpdateRecord = serde_json::from_str(
+        r#"{"core":7,"core_name":"CORE_A","lane_addr":"10.0.0.7","from":771,
+            "started_ms":1,"ended_ms":2,"target":{"Named":"MoonBot-N8"},
+            "outcome":{"Failed":"Rejected"}}"#,
+    )
+    .expect("old row must parse");
+    assert_eq!(
+        old.outcome,
+        CoreUpdateOutcome::Failed(UpdateFailure::Rejected)
+    );
+
+    let row = CoreUpdateRecord {
+        target: UpdateTarget::ReleaseVersion(774),
+        outcome: CoreUpdateOutcome::Failed(UpdateFailure::ReleaseNotPrepared {
+            wanted: 774,
+            prepared: None,
+        }),
+        ..old
+    };
+    let text = serde_json::to_string(&row).expect("serialize");
+    let back: CoreUpdateRecord = serde_json::from_str(&text).expect("round trip");
+    assert_eq!(back, row);
+}

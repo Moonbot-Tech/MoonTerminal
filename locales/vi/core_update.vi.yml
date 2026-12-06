@@ -110,3 +110,13 @@ core_update.test_build.failed: "Không kiểm tra được bản thử nghiệm:
 core_update.test_build.failed_bare: "Không kiểm tra được bản thử nghiệm"
 core_update.test_build.none_new: "Không có bản thử nghiệm mới"
 core_update.menu.unavailable: "Không dùng được — core chưa sẵn sàng hoặc đang cập nhật"
+# --- A release asked for by its number (7.74) in the build field ---
+core_update.phase.failed.version_not_found: "Core không tìm thấy bản dựng %{name} trên máy chủ MoonBot"
+core_update.phase.failed.version_not_found_bare: "Core không tìm thấy bản dựng này trên máy chủ MoonBot"
+core_update.phase.failed.already_on_release: "Core đã chạy %{running}, không cũ hơn %{wanted}: không thể cài bản phát hành cũ hơn, MoonBot chỉ giữ bản hiện tại"
+core_update.phase.failed.release_not_prepared: "Core chưa chuẩn bị gói phát hành %{wanted}; đã chuẩn bị: %{prepared}. Hãy dùng «Cập nhật lên bản phát hành»"
+core_update.phase.prepared_none: "không có"
+core_update.phase.failed.wrong_release: "Core đã cập nhật, nhưng lên %{landed} thay vì %{wanted}"
+core_update.target.release_version: "Bản phát hành %{version}"
+core_update.menu.release_hint: "Hoặc một bản phát hành theo số:"
+core_update.menu.release_only_current: "Chỉ cài được bản phát hành hiện tại: MoonBot không giữ các bản cũ."
