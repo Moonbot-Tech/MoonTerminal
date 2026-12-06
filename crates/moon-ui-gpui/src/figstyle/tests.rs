@@ -2,40 +2,89 @@
 
 // Explicit imports, never `use super::*`: the parent re-exports `gpui::*`, whose own `test`
 // shadows the built-in attribute and makes `#[test]` expand recursively.
-use super::{FigStyleTarget, Target, WorkspaceAuthority, opacity_step};
-use moon_core::figures::FigureTool;
+use super::{
+    FILL_OPACITY, FigStyleTarget, LINE_OPACITY, THICKNESS, Target, WorkspaceAuthority, alpha_pct,
+    pct_alpha, set_fill_opacity, set_line_opacity, set_thickness,
+};
+use moon_core::figures::{DEFAULT_FILL_ALPHA, DrawStyle, FigureTool};
 
-/// Every multiple of five per cent is reachable in both directions.
+/// Every whole per cent the sliders offer stores back as the same per cent.
 ///
-/// The oracle is the percentages themselves, not the byte arithmetic: the defect this replaced
-/// stepped by a fixed 24 of 255 and skipped values such as 15%, which no assertion about bytes
-/// would have caught.
+/// The oracle is the percentages themselves, not the byte arithmetic: a rounding that lands one
+/// byte off would show as a slider that reads 38 after being set to 39.
 #[test]
-fn opacity_steps_through_every_five_per_cent() {
-    let pct = |a: u8| (a as f32 / 255.0 * 100.0).round() as i32;
-    let mut a = 255u8;
-    let mut seen = vec![pct(a)];
-    for _ in 0..40 {
-        a = opacity_step(a, false);
-        seen.push(pct(a));
+fn every_whole_percent_stores_back_as_itself() {
+    for pct in 0..=100 {
+        let pct = pct as f32;
+        assert_eq!(alpha_pct(pct_alpha(pct)), pct, "{pct}% does not round-trip");
     }
-    for want in (5..=100).step_by(5) {
-        assert!(seen.contains(&want), "{want}% unreachable going down");
-    }
-    // And the floor holds rather than wrapping or underflowing.
-    assert_eq!(pct(opacity_step(opacity_step(a, false), false)), 5);
 }
 
-/// Stepping up from a value that is not on the grid snaps onto it instead of drifting off by the
-/// original remainder.
+/// The line slider cannot reach 0%, and a move to the floor stores the floor.
 #[test]
-fn opacity_snaps_an_off_grid_value_onto_the_grid() {
-    // 100 of 255 is 39%, which sits between grid points.
-    let up = opacity_step(100, true);
-    let down = opacity_step(100, false);
-    let pct = |a: u8| (a as f32 / 255.0 * 100.0).round() as i32;
-    assert_eq!(pct(up), 40);
-    assert_eq!(pct(down), 35);
+fn line_opacity_never_goes_below_the_floor() {
+    let mut style = DrawStyle::default();
+    assert!(set_line_opacity(&mut style, 0.0));
+    assert_eq!(alpha_pct(style.color[3]), LINE_OPACITY.min);
+    assert!(!set_line_opacity(&mut style, LINE_OPACITY.min));
+}
+
+/// The fill slider drives the "No fill" state: 0% is off, and one step above it is on at that
+/// per cent, not at the factory fill.
+#[test]
+fn fill_opacity_zero_is_no_fill_and_one_is_a_fill() {
+    let mut style = DrawStyle::default();
+    assert!(set_fill_opacity(&mut style, FILL_OPACITY.min));
+    assert!(!style.has_fill());
+    assert!(set_fill_opacity(&mut style, 1.0));
+    assert!(style.has_fill());
+    assert_eq!(alpha_pct(style.fill[3]), 1.0);
+    assert_ne!(style.fill[3], DEFAULT_FILL_ALPHA);
+}
+
+/// A stray fill byte of 1 reads as 0% yet paints; a move to zero must clear it, not agree with it.
+#[test]
+fn a_move_to_zero_clears_a_stray_fill_byte() {
+    let mut style = DrawStyle::default();
+    style.fill[3] = 1;
+    assert_eq!(alpha_pct(style.fill[3]), 0.0);
+    assert!(set_fill_opacity(&mut style, 0.0));
+    assert!(!style.has_fill());
+}
+
+/// The factory fill is shown as 18%, and touching the slider in place leaves its byte alone.
+#[test]
+fn a_move_onto_the_shown_percent_writes_nothing() {
+    let mut style = DrawStyle::default();
+    assert_eq!(alpha_pct(style.fill[3]), 18.0);
+    assert!(!set_fill_opacity(&mut style, 18.0));
+    assert_eq!(style.fill[3], DEFAULT_FILL_ALPHA);
+
+    // 100 of 255 reads as 39%; the in-place touch must not turn it into 99.
+    style.color[3] = 100;
+    assert!(!set_line_opacity(&mut style, 39.0));
+    assert_eq!(style.color[3], 100);
+    assert!(set_line_opacity(&mut style, 40.0));
+    assert_eq!(alpha_pct(style.color[3]), 40.0);
+}
+
+/// Thickness lands on the tenth-pixel grid inside 0.5..=6.0; one outside it keeps its value until
+/// the first move and is pulled inside by that move.
+#[test]
+fn thickness_snaps_to_the_grid_and_pulls_an_outlier_in() {
+    let mut style = DrawStyle::default();
+    assert!(set_thickness(&mut style, 0.4));
+    assert_eq!(style.thickness, 0.5);
+    assert!(set_thickness(&mut style, 2.3000002));
+    assert_eq!(style.thickness, 2.3);
+    assert!(!set_thickness(&mut style, 2.3));
+
+    style.thickness = 20.0;
+    assert!(set_thickness(&mut style, 100.0));
+    assert_eq!(style.thickness, THICKNESS.max);
+    style.thickness = 0.2;
+    assert!(set_thickness(&mut style, 0.0));
+    assert_eq!(style.thickness, THICKNESS.min);
 }
 
 /// Removing the group/figure mapping from `WorkspaceAuthority::guarded_core` would let an Alerts
@@ -57,10 +106,10 @@ fn alerts_authority_guards_its_figure_core_only() {
     assert_eq!(authority.guarded_core(&defaults), None);
 }
 
-/// Removing the authority check from either shared write funnel would leave one family of style
+/// Removing the authority check from any of the three write funnels would leave one family of style
 /// controls able to mutate a stale Alerts target even though the other family stays protected.
 #[test]
 fn both_figure_write_funnels_apply_workspace_authority() {
     let source = include_str!("mod.rs");
-    assert_eq!(source.matches("if !authority.allows(b, target)").count(), 2);
+    assert_eq!(source.matches("if !authority.allows(b, target)").count(), 3);
 }
