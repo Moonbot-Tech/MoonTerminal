@@ -251,9 +251,18 @@ async fn register(State(shared): State<Arc<Shared>>, Json(input): Json<Registrat
             )
         });
     match result {
-        Ok((client, secret)) => (StatusCode::CREATED, Json(json!({"client_id":client.id,"client_name":client.name,"redirect_uris":client.redirects,
-            "client_secret":secret,"client_secret_expires_at":0,"token_endpoint_auth_method":client.method,
-            "grant_types":["authorization_code","refresh_token"],"response_types":["code"]}))).into_response(),
+        Ok((client, secret)) => {
+            let mut body = json!({"client_id":client.id,"client_name":client.name,"redirect_uris":client.redirects,
+                "token_endpoint_auth_method":client.method,
+                "grant_types":["authorization_code","refresh_token"],"response_types":["code"]});
+            // RFC 7591 §3.2.1: both secret fields exist only when a secret is issued. A public client
+            // gets neither — the MCP SDK rejects `null` and aborts registration (#1557).
+            if let (Some(secret), Some(fields)) = (secret, body.as_object_mut()) {
+                fields.insert("client_secret".into(), json!(secret));
+                fields.insert("client_secret_expires_at".into(), json!(0));
+            }
+            (StatusCode::CREATED, Json(body)).into_response()
+        }
         Err(e) => oauth_error("invalid_client_metadata", &e.to_string()),
     }
 }
