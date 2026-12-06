@@ -703,6 +703,18 @@ impl MarketDataSource {
         inner.clients.get(&core).and_then(SharedMoonClient::get)
     }
 
+    /// Connection proof accepted by the owning feed after its lifecycle validation.
+    pub(crate) fn core_automation_origin(
+        &self,
+        core: CoreId,
+    ) -> Option<crate::automation::ConnectionOrigin> {
+        let inner = self.inner.read().expect("market source poisoned");
+        inner
+            .clients
+            .get(&core)
+            .and_then(SharedMoonClient::automation_origin)
+    }
+
     /// Return MoonProto's `chart_price_step` for a market: the CHART's aggregation step, not the
     /// exchange's tick. moonproto derives it from the ask as `max(eps, ask / 5000)` (Delphi
     /// `AddNewAksPrice`), so it is off the market's price grid — COOL at ~0.0019 reads

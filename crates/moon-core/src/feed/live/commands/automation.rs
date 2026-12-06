@@ -11,10 +11,11 @@ pub(super) fn execute(
     client: &MoonClient,
     core: u64,
     request: &Submission,
+    strategy_runtime: Option<&crate::automation::ConnectionOrigin>,
     placements: &mut StrategyPlacementGuard,
     local_edits: &mut LocalStratEdits,
 ) -> Result<Receipt> {
-    request.admitted()?;
+    request.admitted(client)?;
     match &request.action {
         Action::StrategyDelete { id } => {
             let snap = client.snapshot().context("no live snapshot")?;
@@ -29,6 +30,16 @@ pub(super) fn execute(
                 &request.expected,
                 crate::util::now_unix_ms_i64() as u64,
             )?;
+            // Station-only: on a core the feed can bind (it reports an exchange code), a deletion
+            // needs a runtime report observed on this very connection, so a retained snapshot
+            // the predecessor of a restarted process left cannot vouch for "stopped"; after a link
+            // resume on the same process, the runtime it already reported does
+            // (`automation_origin::ProofLifecycle::resumed`).
+            ensure!(
+                snap.server_info().exchange_code.is_none()
+                    || strategy_runtime.is_some_and(|origin| origin.matches(client, &snap)),
+                "awaiting a strategy runtime report for this connection"
+            );
             super::delete_stopped_strategy(client, *id)?;
             Ok(json!({"status":"submitted","strategy_id":id.to_string(),"execution_confirmed":false}).into())
         }
@@ -80,6 +91,7 @@ pub(super) fn execute(
                 crate::automation::preview(client, &request.action)? == request.expected,
                 "state changed since preview"
             );
+            request.admitted(client)?;
             crate::automation::execute(client, &request.action, &request.expected)
         }
     }

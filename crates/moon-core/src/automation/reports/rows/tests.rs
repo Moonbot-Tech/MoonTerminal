@@ -19,12 +19,18 @@ fn a_row_prints_ids_unsigned_and_money_rounded() {
     trade.profit_usdt = Some(-0.004);
     let want = Want::default();
     assert_eq!(
-        cell(&trade, "strategy_id", &want),
+        cell(&trade, "strategy_id", &want, &HashMap::new()),
         json!("18446744073709551615")
     );
     // Compared as text: JSON number equality treats -0.0 and 0.0 as equal.
-    assert_eq!(cell(&trade, "profit_usdt", &want).to_string(), "0.0");
-    assert_eq!(cell(&trade, "unknown_field", &want), Value::Null);
+    assert_eq!(
+        cell(&trade, "profit_usdt", &want, &HashMap::new()).to_string(),
+        "0.0"
+    );
+    assert_eq!(
+        cell(&trade, "unknown_field", &want, &HashMap::new()),
+        Value::Null
+    );
 }
 
 /// A trade without a USDT rate goes after the valued ones in BOTH directions: asking for the
@@ -46,7 +52,7 @@ fn an_empty_cell_sorts_last_in_both_directions() {
             by: "profit_usdt".into(),
             dir,
         }];
-        order(&mut trades, &sort, &want);
+        order(&mut trades, &sort, &want, &HashMap::new());
         let coins: Vec<&str> = trades.iter().map(|t| &*t.coin).collect();
         assert_eq!(coins, expected, "{dir:?}");
     }
@@ -82,8 +88,48 @@ fn a_column_mixing_numerals_and_names_orders_the_same_from_any_input_order() {
         [&c, &b, &a],
     ] {
         let mut trades = input.to_vec();
-        order(&mut trades, &sort, &want);
+        order(&mut trades, &sort, &want, &HashMap::new());
         let names: Vec<&str> = trades.iter().map(|t| &*t.name).collect();
         assert_eq!(names, ["1A", "9", "10"]);
     }
+}
+
+/// Optional producer IDs and timestamps retain their SQLite type and missingness.
+#[test]
+fn issue54_source_identity_preserves_signed_ids_and_historical_unknowns() {
+    use rusqlite::types::Value as Sql;
+    let want = Want {
+        source: vec!["reportuid", "emulator", "buysetdatems", "boughtq"],
+        ..Default::default()
+    };
+    let epochs = HashMap::from([(79, -3)]);
+    let mut t = Trade::sample(79, 10, "X", 100, 1.0);
+    t.rec = 9_007_199_254_740_993;
+    t.source = vec![
+        Sql::Integer(i64::MIN),
+        Sql::Null,
+        Sql::Integer(0),
+        Sql::Real(0.0),
+    ];
+    let read = |t: &Trade, field| cell(t, field, &want, &epochs);
+    assert_eq!(read(&t, "report_uid"), json!(i64::MIN.to_string()));
+    assert_eq!(read(&t, "new_rec_id"), json!("9007199254740993"));
+    assert_eq!(read(&t, "database_epoch"), json!("-3"));
+    assert_eq!(read(&t, "record_id"), Value::Null);
+    assert_eq!(read(&t, "emulator"), Value::Null);
+    assert_eq!(read(&t, "entry_placed_core_ms"), Value::Null);
+    assert_eq!(read(&t, "bought_quantity"), json!(0.0));
+    t.rec = 0;
+    for invalid in [
+        Sql::Null,
+        Sql::Integer(0),
+        Sql::Real(9_007_199_254_740_992.0),
+        Sql::Text("17".into()),
+    ] {
+        t.source[0] = invalid;
+        assert_eq!(read(&t, "report_uid"), Value::Null);
+        assert_eq!(read(&t, "new_rec_id"), Value::Null);
+        assert_eq!(read(&t, "database_epoch"), Value::Null);
+    }
+    assert!(compare(&json!(i64::MIN.to_string()), &json!("-2")).is_lt());
 }

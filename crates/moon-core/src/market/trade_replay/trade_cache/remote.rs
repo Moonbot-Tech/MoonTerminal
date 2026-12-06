@@ -43,6 +43,63 @@ impl TapeFile {
         Ok(Self { conn })
     }
 
+    /// Bounded read of the same filed spans as the terminal pull. Inspect only lengths and
+    /// packed count prefixes before decoding, in the same SQLite snapshot as the actual read.
+    pub fn bounded_spans(
+        &self,
+        exchange: &str,
+        market: &str,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> anyhow::Result<Vec<StoredSpan>> {
+        let _snapshot = self.conn.unchecked_transaction()?;
+        let mut rows_seen = 0;
+        let mut prints = 0_u64;
+        let mut bytes = 0_u64;
+        for table in Table::ALL {
+            let sql = format!(
+                "SELECT length(ticks), substr(ticks,1,10) FROM {} WHERE exchange=?1 AND market=?2
+                 AND from_ms <= ?4 AND to_ms >= ?3",
+                table.name()
+            );
+            let mut statement = self.conn.prepare_cached(&sql)?;
+            let mut rows = statement.query(rusqlite::params![exchange, market, from_ms, to_ms])?;
+            while let Some(row) = rows.next()? {
+                rows_seen += 1;
+                let len = u64::try_from(row.get::<_, i64>(0)?)
+                    .map_err(|_| anyhow::anyhow!("negative tape length; coverage unknown"))?;
+                let n = match table {
+                    Table::Legacy => {
+                        let width = codec::LEGACY_ROW_BYTES as u64;
+                        anyhow::ensure!(len % width == 0, "partial legacy print; coverage unknown");
+                        len / width
+                    }
+                    Table::Packs => {
+                        let head: Vec<u8> = row.get(1)?;
+                        let (n, used) =
+                            crate::market::varint::get_varint(&head).ok_or_else(|| {
+                                anyhow::anyhow!("invalid tape header; coverage unknown")
+                            })?;
+                        anyhow::ensure!(
+                            n != 0 || len == used as u64,
+                            "invalid empty tape pack; coverage unknown"
+                        );
+                        n
+                    }
+                };
+                bytes = bytes.saturating_add(len);
+                prints = prints.saturating_add(n);
+                anyhow::ensure!(
+                    rows_seen <= 128 && prints <= 250_000 && bytes <= 8 * 1024 * 1024,
+                    "tape decode budget exceeded; this interval is censored. Narrow the interval; an oversized stored span remains unavailable"
+                );
+            }
+        }
+        Ok(self
+            .spans(exchange, market, from_ms, to_ms)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Every span of the market intersecting `[from_ms, to_ms]`, ascending, decoded only when
     /// requested from the iterator so a page never unpacks the remainder of a long tape.
     /// An empty span is covered and quiet; a broken one is warned about and skipped, not deleted.

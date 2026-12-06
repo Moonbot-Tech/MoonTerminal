@@ -53,6 +53,8 @@ pub struct TradeFilter {
     pub profit_pct_max: Option<f64>,
     pub hold_sec_min: Option<f64>,
     pub hold_sec_max: Option<f64>,
+    pub hold_ms_min: Option<i64>,
+    pub hold_ms_max: Option<i64>,
     /// Bounds on entry conditions, by tuner field.
     #[serde(default)]
     pub entry: Vec<EntryBound>,
@@ -166,6 +168,15 @@ impl Residual {
     /// Errors:
     ///     An entry bound on a field that is not a tuner field.
     pub fn new(filter: &TradeFilter, entry_fields: &[&'static str]) -> Result<Self> {
+        ensure!(
+            filter.hold_ms_min.is_none_or(|min| min >= 0)
+                && filter.hold_ms_max.is_none_or(|max| max >= 0)
+                && !filter
+                    .hold_ms_min
+                    .zip(filter.hold_ms_max)
+                    .is_some_and(|(min, max)| min > max),
+            "hold_ms bounds must be nonnegative and ordered"
+        );
         let entry = filter
             .entry
             .iter()
@@ -237,6 +248,11 @@ impl Residual {
                 f.hold_sec_min,
                 f.hold_sec_max,
             )
+            && ((f.hold_ms_min.is_none() && f.hold_ms_max.is_none())
+                || trade.hold_ms().is_some_and(|ms| {
+                    f.hold_ms_min.is_none_or(|min| ms >= min)
+                        && f.hold_ms_max.is_none_or(|max| ms <= max)
+                }))
             && self.entry.iter().all(|(index, min, max)| {
                 // The tuner's meaning: a condition the core did not record reads as 0.
                 let value = trade.entry.get(*index).copied().flatten().unwrap_or(0.0);

@@ -631,6 +631,32 @@ pub fn read_many(core_uid: u64, uids: &[i64]) -> ReadResult<HashMap<i64, TraceEn
     read_many_on(&conn, core_uid, uids)
 }
 
+/// Read one exact filed answer for a bounded consumer. Refuse an oversized answer before
+/// loading its geometry, keeping the size check and the ordinary typed read in one snapshot.
+pub fn read_one_bounded(core_uid: u64, uid: i64) -> anyhow::Result<Option<TraceEntry>> {
+    let path = paths::db_dir_path().join(paths::ORDER_TRACES_DB_FILE);
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let Some(mut conn) =
+        open_ro(&path).map_err(|e| anyhow::anyhow!("read the trace archive: {e:?}"))?
+    else {
+        return Ok(None);
+    };
+    let tx = conn.transaction()?;
+    let (lines, bytes): (i64, i64) = tx.query_row(
+        "SELECT count(*), coalesce(sum(length(points)),0) FROM trace_lines WHERE core_uid=?1 AND report_uid=?2",
+        params![core_uid as i64, uid], |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    anyhow::ensure!(
+        lines <= 4096 && bytes <= 4 * 1024 * 1024,
+        "this report's filed trace exceeds the decode budget; its geometry is censored"
+    );
+    let mut entries = read_many_on(&tx, core_uid, &[uid])
+        .map_err(|e| anyhow::anyhow!("read the trace archive: {e:?}"))?;
+    Ok(entries.remove(&uid))
+}
+
 /// Read answers and ordered lines together in batches below SQLite's variable limit.
 ///
 /// Empty answers remain distinct from missing answers and from undecodable filed lines.

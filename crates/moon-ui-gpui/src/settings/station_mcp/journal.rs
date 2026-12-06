@@ -42,6 +42,9 @@ fn outcome_label(outcome: &str) -> String {
         "adjusted" => t!("station_mcp.outcome.adjusted"),
         "superseded" => t!("station_mcp.outcome.superseded"),
         "rejected" => t!("station_mcp.outcome.rejected"),
+        // The station could not hand an admitted action to the core's feed (core not connected,
+        // queue full), so nothing reached the core.
+        "rejected_before_dispatch" => t!("station_mcp.outcome.rejected_before_dispatch"),
         "unknown" => t!("station_mcp.outcome.unknown"),
         "already_applied" => t!("station_mcp.outcome.already_applied"),
         "applied" => t!("station_mcp.outcome.applied"),

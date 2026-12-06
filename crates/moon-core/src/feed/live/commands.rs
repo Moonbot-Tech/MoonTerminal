@@ -500,6 +500,8 @@ fn rebuild_sync(
 /// one per press. `core_config_events` collects any shared-config edit lifecycle events a queue-drain
 /// send produced; the caller sends them as `FeedMsg::CoreConfigEdit` and stamps their clock, the
 /// same as the events an event-batch-driven `SharedConfigSequence::drive` produces.
+/// `strategy_runtime` is the station automation's proof that a strategy runtime packet arrived on
+/// this connection; only a station `StrategyDelete` reads it, and no terminal command does.
 pub(super) fn drain_commands(
     cmd_rx: &Receiver<crate::feed::QueuedCmd>,
     tx: &FeedTx,
@@ -518,6 +520,7 @@ pub(super) fn drain_commands(
     chart_text: &mut ChartTextWanted,
     trace_asks: &mut Vec<i64>,
     ready_since: Option<std::time::Instant>,
+    strategy_runtime: Option<&crate::automation::ConnectionOrigin>,
 ) -> CommandDrain {
     apply_latest_market_role(
         latest_market_role,
@@ -556,6 +559,7 @@ pub(super) fn drain_commands(
                         client,
                         server.id,
                         &request,
+                        strategy_runtime,
                         strategy_placements,
                         local_strat_edits,
                     )

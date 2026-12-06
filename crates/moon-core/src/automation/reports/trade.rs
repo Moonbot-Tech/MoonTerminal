@@ -33,10 +33,13 @@ pub struct Trade {
     /// Resolution of the recorded entry, for distinguishing edits in the same second.
     pub open_precision_ms: Option<u16>,
     pub close_ms: i64,
+    pub close_precision_ms: u16,
     pub hold_sec: Option<i64>,
     pub currency: Option<&'static str>,
+    /// Qualified current native market, only when one catalogue alias and quote match the row.
+    pub market: Option<Arc<str>>,
     /// Settled result in the trade's own currency.
-    pub profit_native: f64,
+    pub profit_native: Option<f64>,
     /// Result in USDT; `None` when no rate is known, which is never read as zero.
     pub profit_usdt: Option<f64>,
     /// Return on what was spent, percent.
@@ -52,6 +55,8 @@ pub struct Trade {
     pub sell_price: Option<f64>,
     /// Displayed report id.
     pub record_id: Option<i64>,
+    /// Only requested source cells, in projection order.
+    pub source: Vec<Value>,
     /// Raw texts, read only when an answer shows them.
     pub sell_reason: Option<String>,
     pub channel_name: Option<String>,
@@ -61,6 +66,21 @@ pub struct Trade {
 }
 
 impl Trade {
+    /// Recorded interval between entry completion and close. A funding stamp describes creation.
+    pub fn hold_ms(&self) -> Option<i64> {
+        (self.reason != Reason::Funding)
+            .then(|| self.close_ms.checked_sub(self.open_ms?))
+            .flatten()
+            .filter(|ms| *ms >= 0)
+    }
+
+    /// Resolution of [`Self::hold_ms`]: the coarser of its two endpoint columns.
+    pub fn hold_precision_ms(&self) -> Option<u16> {
+        self.hold_ms()
+            .and(self.open_precision_ms)
+            .map(|open| open.max(self.close_precision_ms))
+    }
+
     /// Apply the half-open millisecond range after the index selected the two boundary seconds.
     fn in_window(&self, basis: filter::DateField, range: std::ops::Range<i64>) -> bool {
         match basis {
@@ -85,9 +105,11 @@ impl Trade {
             open_ms: Some(close_ms - 30_000),
             open_precision_ms: Some(1000),
             close_ms,
+            close_precision_ms: 1000,
             hold_sec: Some(30),
             currency: Some("USDT"),
-            profit_native: profit,
+            market: None,
+            profit_native: Some(profit),
             profit_usdt: Some(profit),
             profit_pct: Some(profit),
             volume_usdt: Some(100.0),
@@ -97,6 +119,7 @@ impl Trade {
             buy_price: Some(1.0),
             sell_price: Some(1.0),
             record_id: None,
+            source: Vec::new(),
             sell_reason: None,
             channel_name: None,
             comment: None,
@@ -108,6 +131,8 @@ impl Trade {
 /// What a read keeps besides the numbers.
 #[derive(Default)]
 pub struct Want {
+    /// Typed source columns requested by a detailed row query.
+    pub source: Vec<&'static str>,
     /// Keep the raw sell reason, channel name and comment.
     pub text: bool,
     /// Entry columns to read, tuner field names.
@@ -224,6 +249,7 @@ pub fn load<T>(
     };
     let mut cols: Vec<String> = COLUMNS.iter().map(|c| c.to_string()).collect();
     cols.extend(entry_fields.iter().map(|c| c.to_string()));
+    cols.extend(want.source.iter().map(|c| c.to_string()));
     let mut builder = Builder {
         scope,
         archive: &archive,
@@ -324,6 +350,10 @@ impl Builder<'_> {
             }
             None => (None, self.axis.stamp_to_utc_ms(close_stamp, core)),
         };
+        let precision = |stamp| match stamp {
+            crate::db::ReportStamp::Seconds(_) => 1000,
+            crate::db::ReportStamp::Millis(_) => 1,
+        };
         let coin = text(2).unwrap_or_default().to_string();
         let coin_key = crate::symbol::coin_match_key(&coin);
         let channel = text(5);
@@ -339,6 +369,13 @@ impl Builder<'_> {
             // Ids repeat across cores, so a nameless strategy keeps its core in the label.
             .unwrap_or_else(|| format!("#{sid}@{core}"));
         let volume = num(15).zip(num(16)).map(|(native, rate)| native * rate);
+        let currency = int(7)
+            .and_then(crate::db::QuoteCurrency::from_report_ordinal)
+            .map(|c| c.ticker());
+        let reason = Reason::classify(reason_text);
+        let market = currency
+            .filter(|_| reason != Reason::Funding)
+            .and_then(|currency| self.scope.markets.resolve(core, &coin, currency));
         let trade = Trade {
             core,
             rec,
@@ -348,25 +385,29 @@ impl Builder<'_> {
             short: int(3).is_some_and(|v| v != 0),
             lev: num(4).unwrap_or(0.0),
             open_ms,
-            open_precision_ms: open_stamp.map(|s| match s {
-                crate::db::ReportStamp::Seconds(_) => 1000,
-                crate::db::ReportStamp::Millis(_) => 1,
-            }),
+            open_precision_ms: open_stamp.map(precision),
             close_ms,
-            hold_sec: open.map(|o| close - o).filter(|h| *h >= 0),
-            currency: int(7)
-                .and_then(crate::db::QuoteCurrency::from_report_ordinal)
-                .map(|c| c.ticker()),
-            profit_native: num(8).unwrap_or(0.0),
+            close_precision_ms: precision(close_stamp),
+            // Preserve whole-second duration on older rows; a mixed same-second inversion
+            // cannot establish a duration.
+            hold_sec: open
+                .zip(open_ms)
+                .filter(|(_, ms)| *ms <= close_ms)
+                .map(|(seconds, _)| close - seconds)
+                .filter(|h| *h >= 0),
+            currency,
+            market,
+            profit_native: num(8),
             profit_usdt: num(9),
             profit_pct: num(10),
             volume_usdt: volume,
-            reason: Reason::classify(reason_text),
+            reason,
             name: self.intern(&name),
             name_at_trade: at_trade.map(|n| self.intern(&n)),
             buy_price: num(11),
             sell_price: num(12),
             record_id: int(13),
+            source: cells[COLUMNS.len() + self.entry_len..].to_vec(),
             sell_reason: self.want.text.then(|| reason_text.to_string()),
             channel_name: self
                 .want

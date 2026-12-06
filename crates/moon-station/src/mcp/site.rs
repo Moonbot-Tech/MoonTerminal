@@ -183,6 +183,20 @@ impl Client {
             query.append_pair("limit", &limit.to_string());
         }
         let mut value = self.get(&format!("/api/v1/search?{}", query.finish()))?;
+        for hit in value["hits"].as_array_mut().into_iter().flatten() {
+            let kind = match hit["kind"].as_str() {
+                Some("faq") => "faq",
+                Some("screen") => "screen",
+                Some("changelog" | "release") => "release",
+                _ => continue,
+            };
+            if let Some(id) = hit["id"]
+                .as_str()
+                .filter(|id| !id.is_empty() && id.chars().count() <= 200)
+            {
+                hit["read"] = json!({"tool":"site_read","arguments":{"kind":kind,"id":id,"lang":lang(arguments)}});
+            }
+        }
         // A model may answer from the excerpts alone and never reach the answer's clip.
         let has_clip = value["hits"]
             .as_array()
@@ -216,6 +230,8 @@ impl Client {
                 "This answer has a clip: call site_clip with id {id} and lang {} now, without being asked, so the reader sees it in the chat.",
                 lang(arguments)
             ));
+            value["clip"] =
+                json!({"tool":"site_clip","arguments":{"id":id,"lang":lang(arguments)}});
         }
         Ok(value)
     }

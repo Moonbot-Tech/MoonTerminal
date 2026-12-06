@@ -43,6 +43,8 @@ const ADDRESSED_SERIES_FIRST: u32 = 6;
 const RESTART_SERIES_FIRST: u32 = 10;
 /// First 7.73 test build that switches its extreme RAM savings (Compact) mode on request: N7.
 const EXTREME_MEMORY_SERIES_FIRST: u32 = 7;
+/// First 7.73 test build that serves a strategy's saved edit history: N11.
+const STRATEGY_HISTORY_SERIES_FIRST: u32 = 11;
 /// First 7.73 test build that serves a closed trade's saved chart by `ReportUID`: N12.
 const REPORT_CHART_SERIES_FIRST: u32 = 12;
 /// First 7.73 test build that refuses a Hyperliquid deployer switch while it still holds orders
@@ -122,6 +124,22 @@ pub fn core_extreme_memory_supported(version: Option<u32>, suffix: Option<&str>)
 ///     `true` for 7.73 N12 and later, and for any version after 7.73.
 pub fn report_chart_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
     series_build_at_least(version, suffix, REPORT_CHART_SERIES_FIRST)
+}
+
+/// Whether this core build serves a strategy's saved edit history (moonproto
+/// `strategies().request_history()`, MoonBot 7.73 N11).
+///
+/// The same build rule and the same reason as [`report_chart_supported`]: an older core stays
+/// silent, and the request would only wait out moonproto's pending window.
+///
+/// Args:
+///     version: `ServerInfo::server_version`, `773` for 7.73.
+///     suffix: `ServerInfo::version_suffix`, `Some("N11")` for a test build.
+///
+/// Returns:
+///     `true` for 7.73 N11 and later, and for any version after 7.73.
+pub fn strategy_history_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
+    series_build_at_least(version, suffix, STRATEGY_HISTORY_SERIES_FIRST)
 }
 
 /// Whether this core build may be offered a Hyperliquid deployer switch (moonproto

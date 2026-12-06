@@ -18,7 +18,7 @@ pub struct Args {
     pub strategy_id: String,
     pub from_ms: Option<i64>,
     pub to_ms: Option<i64>,
-    /// Instead of the list: the version in effect at this instant, with its values.
+    /// Instead of the list: the latest observation at or before this instant; inspect valid_to for coverage.
     pub at_ms: Option<i64>,
     /// With `at_ms`: only these fields, matched ignoring case.
     #[serde(default)]
@@ -37,6 +37,20 @@ const LONG_VALUE: usize = 160;
 /// Errors:
 ///     A bad id, an unreadable archive.
 pub fn run(args: Args) -> Result<Value> {
+    read_versions(args).map(archive_observation)
+}
+
+/// Archive times record Station observations, not proof of the settings applied to a fill.
+fn archive_observation(mut answer: Value) -> Value {
+    answer["time_basis"] = json!("archive_observation");
+    answer["time_semantics"] = json!(
+        "valid_from_ms, valid_to_ms and history_since_ms bound archived observations; they do not prove effective settings at trade/fill time, immutable configuration attribution, or clock alignment. With at_ms, values are the latest archived observation at or before the requested instant; inspect valid_to_ms because its interval may already have ended."
+    );
+    answer
+}
+
+/// Query the existing archive without changing its observation or paging algorithms.
+fn read_versions(args: Args) -> Result<Value> {
     let core: u64 = args.core.parse().context("core must be a decimal id")?;
     let sid = args
         .strategy_id
@@ -88,12 +102,24 @@ pub fn run(args: Args) -> Result<Value> {
     let mut versions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     let has_more = versions.len() > PAGE;
     versions.truncate(PAGE);
-    Ok(json!({
+    let next = args.offset.saturating_add(versions.len());
+    let mut answer = json!({
         "core": args.core, "strategy_id": args.strategy_id,
         "history_since_ms": since,
-        "versions": versions, "has_more": has_more, "next_offset": args.offset + versions.len(),
+        "versions": versions, "has_more": has_more, "next_offset": next,
         "values_are_data": true,
-    }))
+    });
+    if has_more {
+        let mut arguments = json!({"core":args.core,"strategy_id":args.strategy_id,"offset":next});
+        if let Some(from) = args.from_ms {
+            arguments["from_ms"] = json!(from);
+        }
+        if let Some(to) = args.to_ms {
+            arguments["to_ms"] = json!(to);
+        }
+        answer["next_page"] = json!({"tool":"strategy_versions","arguments":arguments});
+    }
+    Ok(answer)
 }
 
 /// Strategy fields that hold a coin list.
@@ -172,7 +198,7 @@ fn changed(raw: Option<&str>) -> Value {
         .into()
 }
 
-/// The version in effect at `at`, with its values, narrowed to `fields` when given.
+/// The latest observation at or before `at`; its interval may have ended. Narrow values to `fields`.
 fn at_instant(
     conn: &rusqlite::Connection,
     core: u64,
@@ -195,11 +221,19 @@ fn at_instant(
             "meaning": if since.is_some() { "the instant predates the archived history" } else { "no version of this strategy was ever archived" }}),
         );
     };
-    let Value::Object(all) =
+    let Value::Object(mut all) =
         serde_json::from_str::<Value>(&raw).context("archived version unreadable")?
     else {
         anyhow::bail!("archived version is not an object");
     };
+    let marker = all.remove(crate::strat_db::SAVED_FIELDS_KEY);
+    let saved = marker.as_ref().and_then(|origin| {
+        origin
+            .as_array()?
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<std::collections::HashSet<_>>>()
+    });
     let values: Map<String, Value> = all
         .into_iter()
         .filter(|(name, _)| !name.starts_with("__"))
@@ -211,7 +245,30 @@ fn at_instant(
         .iter()
         .filter(|f| !values.keys().any(|k| k.eq_ignore_ascii_case(f)))
         .collect();
-    let mut answer = json!({"at_ms": at, "valid_from_ms": from, "valid_to_ms": to, "fields": values, "values_are_data": true});
+    let status: Map<String, Value> = values
+        .keys()
+        .map(|name| {
+            let value_origin = match &saved {
+                Some(saved) if !values[name].is_null() => {
+                    if saved.contains(name.as_str()) {
+                        "saved_core_snapshot"
+                    } else {
+                        "schema_default_candidate"
+                    }
+                }
+                _ => "unknown",
+            };
+            (name.clone(), json!(value_origin))
+        })
+        .chain(
+            absent
+                .iter()
+                .map(|name| (name.to_string(), json!("unknown"))),
+        )
+        .collect();
+    let mut answer = json!({"at_ms": at, "valid_from_ms": from, "valid_to_ms": to, "history_since_ms":since,
+        "fields": values, "field_value_origins":status, "values_are_data": true,
+        "field_value_origins_meaning":"Origin at the archived observation: saved_core_snapshot for an explicit snapshot field, schema_default_candidate for an omitted field populated from the observed kind schema, and unknown when evidence is unavailable. Legacy normalized values are preserved with unknown origin. Neither origin proves the configuration of a worker or fill."});
     if !absent.is_empty() {
         answer["absent_fields"] = json!(absent);
     }
@@ -219,14 +276,15 @@ fn at_instant(
 }
 
 /// A UTC interval and an optional trade entry inside it.
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub struct CoreInterval {
     pub core: String,
     pub strategy_id: String,
     pub from_ms: i64,
     pub to_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub at_ms: Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fields: Vec<String>,
     #[serde(default)]
     offset: usize,
@@ -250,12 +308,22 @@ pub fn core_edits(args: &CoreInterval, history: &moonproto::StrategyHistory) -> 
                 continue;
             }
             if let Some(at) = args.at_ms.filter(|at| *at >= since) {
-                if time <= at {
-                    values.insert(&change.field, (time, edit.id, "at_or_before", &change.new));
+                let (relation, value) = if time <= at {
+                    ("at_or_before", &change.new)
                 } else {
-                    values
-                        .entry(&change.field)
-                        .or_insert((time, edit.id, "after", &change.old));
+                    ("after", &change.old)
+                };
+                let replace = values
+                    .get(&change.field)
+                    .is_none_or(|&(old_time, old_id, _, _)| {
+                        if time <= at {
+                            old_time > at || (time, edit.id) > (old_time, old_id)
+                        } else {
+                            old_time > at && (time, edit.id) < (old_time, old_id)
+                        }
+                    });
+                if replace {
+                    values.insert(&change.field, (time, edit.id, relation, value));
                 }
             }
             if total >= args.offset && changes.len() < 50 {
@@ -265,14 +333,15 @@ pub fn core_edits(args: &CoreInterval, history: &moonproto::StrategyHistory) -> 
             total += 1;
         }
     }
-    let next = args.offset + changes.len();
+    let next = args.offset.saturating_add(changes.len());
     let unknown: Vec<_> = args
         .fields
         .iter()
         .filter(|name| !values.keys().any(|field| field.eq_ignore_ascii_case(name)))
         .collect();
+    let omitted = values.len().saturating_sub(64);
     let evidence: Map<_, _> = values
-        .into_iter()
+        .into_iter().take(64)
         .map(|(field, (time, id, relation, value))| {
             (
                 field.clone(),
@@ -280,10 +349,22 @@ pub fn core_edits(args: &CoreInterval, history: &moonproto::StrategyHistory) -> 
             )
         })
         .collect();
-    json!({"core":args.core,"strategy_id":args.strategy_id,"source":"core_saved_edits","history_since_ms":since,
+    let mut answer = json!({"core":args.core,"strategy_id":args.strategy_id,"source":"core_saved_edits","history_since_ms":since,
         "from_ms":args.from_ms,"to_ms":args.to_ms,"partial_coverage":args.from_ms < since,"changes":changes,"has_more":next < total,
-        "next_offset":next,"at_ms":args.at_ms,"field_edit_evidence":evidence,"unknown_fields":unknown,
-        "meaning":"These edits belong to a strategy ID. The core can reuse IDs after deletion and does not journal strategy lifetimes or manual position overrides. Values between edits are not confirmed."})
+        "next_offset":next,
+        "meaning":"These edits belong to a strategy ID. The core can reuse IDs after deletion and does not journal strategy lifetimes or manual position overrides. An edit tied to a trade timestamp cannot establish their relative order. Values between edits are not confirmed. Select exact fields to inspect further evidence."});
+    if let Some(at) = args.at_ms {
+        answer["at_ms"] = json!(at);
+        answer["field_edit_evidence"] = json!(evidence);
+        answer["field_edit_evidence_omitted"] = json!(omitted);
+        answer["unknown_fields"] = json!(unknown);
+    }
+    if next < total {
+        let mut arguments = json!(args);
+        arguments["offset"] = json!(next);
+        answer["next_page"] = json!({"tool":"strategy_edit_history","arguments":arguments});
+    }
+    answer
 }
 
 #[cfg(test)]

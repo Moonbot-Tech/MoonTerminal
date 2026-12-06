@@ -76,6 +76,34 @@ fn an_unvalued_trade_fails_a_usdt_bound() {
     assert!(!residual.keeps(&trade));
 }
 
+#[test]
+fn millisecond_duration_bounds_reject_unknown_and_reversed_times() {
+    let filter = TradeFilter {
+        hold_ms_min: Some(423),
+        hold_ms_max: Some(423),
+        hold_sec_max: Some(0.0),
+        ..Default::default()
+    };
+    let residual = Residual::new(&filter, &[]).unwrap();
+    let mut trade = Trade::sample(1, 7, "ACE", 10_700, 1.0);
+    trade.open_ms = Some(10_277);
+    trade.open_precision_ms = Some(1);
+    trade.close_precision_ms = 1;
+    trade.hold_sec = Some(0);
+    assert!(residual.keeps(&trade));
+    trade.open_ms = Some(10_701);
+    assert!(!residual.keeps(&trade));
+    trade.open_ms = None;
+    assert!(!residual.keeps(&trade));
+    trade.open_ms = Some(10_277);
+    trade.reason = Reason::Funding;
+    assert!(!residual.keeps(&trade));
+
+    let mut reversed = filter;
+    reversed.hold_ms_max = Some(422);
+    assert!(Residual::new(&reversed, &[]).is_err());
+}
+
 /// The name at the time of the trade matches too: a renamed strategy keeps its history.
 #[test]
 fn a_strategy_name_matches_the_name_at_trade() {

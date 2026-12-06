@@ -1186,7 +1186,7 @@ fn next_key(core_uid: u64) -> String {
 /// The validity rule mirrors moonproto's `ReportSyncCheckpoint::is_valid`, which is crate-private
 /// there: a zero epoch identifies no database, and a negative cursor addresses no row. Either one
 /// would be rejected by `sync_from`, so an unusable pair is treated as no checkpoint at all.
-fn load_checkpoint(conn: &Connection, core_uid: u64) -> Option<ReportSyncCheckpoint> {
+pub(crate) fn load_checkpoint(conn: &Connection, core_uid: u64) -> Option<ReportSyncCheckpoint> {
     let epoch = super::meta_get_i64(conn, &epoch_key(core_uid))?;
     let next_from_rec_id = super::meta_get_i64(conn, &next_key(core_uid))?;
     let epoch = i32::try_from(epoch).ok()?;

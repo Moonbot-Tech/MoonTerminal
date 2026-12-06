@@ -207,6 +207,7 @@ fn the_station_calls_only_its_share_of_the_session() {
     let tg_host = workspace().join("crates/moon-station/src/tg.rs");
     let mcp_bridge = workspace().join("crates/moon-station/src/mcp/bridge.rs");
     let mcp_capture = workspace().join("crates/moon-station/src/mcp/capture.rs");
+    let mcp_chart = workspace().join("crates/moon-station/src/mcp/chart.rs");
     let mcp_history = workspace().join("crates/moon-station/src/mcp/history.rs");
     for (path, code) in station_sources() {
         let mut allowed: BTreeSet<String> = SESSION_CALLS.iter().map(|s| s.to_string()).collect();
@@ -214,6 +215,7 @@ fn the_station_calls_only_its_share_of_the_session() {
             allowed.extend(TG_HOST_SESSION_CALLS.iter().map(|s| s.to_string()));
         }
         if path == mcp_bridge {
+            // Paged orders and compact settings views use the bridge's scoped read path.
             allowed.extend(
                 [
                     "sessions",
@@ -222,25 +224,52 @@ fn the_station_calls_only_its_share_of_the_session() {
                     "automation_candle_scope",
                     // `core_status`: whether the core runs Compact, read only.
                     "automation_compact",
+                    "market_source",
                     "automation_market",
-                    "automation_orders",
+                    "automation_order_review",
+                    "automation_orders_page",
                     "automation_positions",
                     "automation_preview",
-                    "automation_schema",
-                    "automation_settings",
+                    "automation_report_market_catalog",
+                    "automation_schema_selected",
+                    "automation_settings_view",
                     "automation_strategies",
+                    "automation_strategy_field_names",
+                    "automation_strategy_read",
                     "automation_strategy_resolution",
                     "automation_submit",
                 ]
                 .map(str::to_string),
             );
+            let market_calls = methods_called_on(&code, "market_source()", false);
+            assert_eq!(
+                market_calls,
+                BTreeSet::from(["recorded_market_exchange".to_string()]),
+                "the archive bridge uses the market source only to resolve the exact core's venue"
+            );
         }
         if path == mcp_history {
-            // Read saved edits from this core with the caller's scoped read grant.
-            allowed.insert("automation_strategy_history".to_owned());
+            // Read saved edits from this core with the caller's scoped read grant, after the
+            // core's build says it can answer.
+            allowed.extend(
+                [
+                    "automation_strategy_history",
+                    "automation_core_read_unsupported",
+                ]
+                .map(str::to_string),
+            );
         }
         if path == mcp_capture {
             allowed.extend(["sessions", "store", "automation_logs"].map(str::to_string));
+        }
+        if path == mcp_chart {
+            allowed.extend(
+                [
+                    "automation_report_chart",
+                    "automation_core_read_unsupported",
+                ]
+                .map(str::to_string),
+            );
         }
         let called = methods_called_on(&code, "session", false);
         let extra: Vec<_> = called.difference(&allowed).collect();

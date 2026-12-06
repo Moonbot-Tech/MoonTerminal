@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Scope;
-use super::filter::{Residual, TradeFilter};
+use super::filter::{Reason, Residual, TradeFilter};
 use super::stats::{self, Stats};
 use super::trade::{self, Trade, Want};
 
@@ -43,11 +43,15 @@ const COMPARE: &[&str] = &[
 
 /// A compact metrics object for a comparison.
 fn brief(stats: &Stats) -> Value {
-    COMPARE
+    let mut metrics = COMPARE
         .iter()
         .map(|m| (m.to_string(), stats.output(m)))
-        .collect::<serde_json::Map<_, _>>()
-        .into()
+        .collect::<serde_json::Map<_, _>>();
+    metrics.insert(
+        "profit_factor_state".into(),
+        json!(stats.profit_factor_state()),
+    );
+    metrics.into()
 }
 
 /// Split trades in close order into the fitting part and the held-out later part.
@@ -73,6 +77,7 @@ pub fn whatif(scope: &Scope, args: WhatIfArgs) -> Result<Value> {
     }
     let ids = super::filter::strategy_ids(&args.variant)?;
     let want = Want {
+        source: Vec::new(),
         text: false,
         entry: entry.clone(),
     };
@@ -100,6 +105,12 @@ pub fn whatif(scope: &Scope, args: WhatIfArgs) -> Result<Value> {
         "train": side(train),
         "holdout": side(holdout),
         "holdout_pct": args.holdout_pct,
+        "split": {
+            "rule":"All filtered replica rows ordered by close_utc_ms, core, new_rec_id; holdout has floor(rows * pct / 100) rows before variant removal. Equal close times may straddle the cut; legacy rows can tie on all keys.",
+            "train_rows":train.len(), "holdout_rows":holdout.len(),
+            "last_train_close_ms":train.last().map(|t| t.close_ms),
+            "first_holdout_close_ms":holdout.first().map(|t| t.close_ms)
+        },
         "coverage": super::aggregate::coverage(&loaded, &totals),
         "model": "Only removes the matching trades; it cannot know which other entry a freed slot would have taken. Trust a gain that holds on the holdout part.",
     }))
@@ -135,14 +146,20 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
     let lists = lists?;
     let mut keyed = Vec::new();
     let mut unvalued = 0;
+    let mut funding = 0;
+    // The loaded rows are already ordered by close across all cores. Equal-time tie order
+    // inside the tuner cannot affect the reported boundary time.
+    let mut closes: HashMap<(u64, u64), Vec<i64>> = HashMap::new();
     for t in &loaded.trades {
         if t.reason == super::filter::Reason::Funding {
+            funding += 1;
             continue;
         }
         let Some(profit) = t.profit_usdt else {
             unvalued += 1;
             continue;
         };
+        closes.entry((t.core, t.sid)).or_default().push(t.close_ms);
         keyed.push(crate::db::tuner::coin_pick::KeyedTrade {
             key: key(t.core, t.sid),
             trade: crate::db::tuner::coin_pick::CoinTrade {
@@ -171,12 +188,15 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
         .into_iter()
         .map(|(k, pick)| {
             let (core, sid, name) = names.get(&k).cloned().unwrap_or_default();
+            let times = &closes[&(core, sid)];
             let useful = matches!(pick.verdict, crate::db::tuner::coin_pick::PickVerdict::Useful);
             let tally = |t: &crate::db::metrics::Tally| json!({"trades":t.n,"profit_usdt":stats::round(t.profit,2),"winrate_pct":stats::round(t.winrate(),2)});
             (useful, json!({
                 "core": core.to_string(), "strategy_id": sid.to_string(), "strategy_name": name,
                 "verdict": format!("{:?}", pick.verdict),
                 "candidates": pick.black.iter().map(|c| json!({"coin":c.token,"trades":c.n,"profit_usdt":stats::round(c.profit,2)})).collect::<Vec<_>>(),
+                "last_train_close_ms": pick.train_n.checked_sub(1).and_then(|i| times.get(i)),
+                "first_holdout_close_ms": times.get(pick.train_n),
                 "train_trades": pick.train_n, "holdout_trades": pick.holdout_n,
                 "holdout": {"fact": tally(&pick.fact_holdout), "with_saved_list": tally(&pick.manual_holdout), "with_candidates": tally(&pick.pick_holdout)},
             }))
@@ -189,7 +209,11 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
     Ok(json!({
         "strategies": strategies,
         "total_strategies": total,
-        "unvalued_trades_left_out": unvalued,
+        "unvalued_trades_left_out": unvalued, "funding_rows_left_out":funding,
+        "cores_on_own_clock":loaded.cores_without_clock_offset.iter().map(u64::to_string).collect::<Vec<_>>(),
+        "split":{"requested_holdout_pct":args.holdout_pct,"effective_holdout_pct":args.holdout_pct.clamp(*crate::db::tuner::coin_pick::HOLDOUT_PCT_RANGE.start(), *crate::db::tuner::coin_pick::HOLDOUT_PCT_RANGE.end()),
+            "boundary_clock":"Report close times use the available millisecond column, falling back to whole seconds. The report axis applies the measured core offset when available; cores_on_own_clock retain their producer-local clock.",
+            "rule":"Per core/strategy, valued non-funding trades ordered by close, then profit and normalized coin. Round the target training count; advance to a change in close time if possible, otherwise back up. All-equal timestamps stay in training."},
         "lists": "coins already in the strategy's saved blacklist are not proposed again; lists come from the strategy archive the Station keeps in step with the core",
     }))
 }
@@ -223,11 +247,20 @@ pub struct EffectArgs {
     pub valid_from_ms: i64,
     #[serde(default = "default_window_days")]
     pub window_days: u32,
+    #[serde(default)]
+    pub include_emulator: bool,
+    #[serde(default = "default_include_funding")]
+    pub include_funding: bool,
 }
 
 /// Two weeks on each side unless asked otherwise.
 fn default_window_days() -> u32 {
     14
+}
+
+/// `strategy_effect` counts funding rows unless the caller says otherwise.
+fn default_include_funding() -> bool {
+    true
 }
 
 /// Run `strategy_effect`: the strategy's trades before and after one edit, in one pass.
@@ -248,22 +281,66 @@ pub fn effect(scope: &Scope, args: EffectArgs) -> Result<Value> {
         from_ms: Some(from),
         to_ms: Some(to),
         strategy_ids: vec![args.strategy_id.clone()],
+        include_emulator: args.include_emulator,
+        exclude_reason: if args.include_funding {
+            vec![]
+        } else {
+            vec![Reason::Funding]
+        },
         ..Default::default()
     };
-    let (loaded, ()) = trade::load(scope, &filter, &Want::default(), |_| Ok(()))?;
+    let want = Want {
+        source: vec!["emulator"],
+        ..Want::default()
+    };
+    let (loaded, ()) = trade::load(scope, &filter, &want, |_| Ok(()))?;
+    Ok(effect_windows(&loaded, args))
+}
+
+/// The strategy's trades split at the edit into before and after windows, each with its stats.
+fn effect_windows(loaded: &trade::Loaded, args: EffectArgs) -> Value {
     let (before, after): (Vec<&Trade>, Vec<&Trade>) = loaded
         .trades
         .iter()
         .partition(|t| t.close_ms < args.valid_from_ms);
-    let (before, after) = (stats::of(before), stats::of(after));
+    let describe = |rows: &[&Trade], from, to| {
+        let stats = stats::of(rows.iter().copied());
+        let mut flags = [0; 3];
+        for row in rows {
+            let flag = match row.source.first() {
+                Some(rusqlite::types::Value::Integer(0)) => 0,
+                Some(rusqlite::types::Value::Integer(1)) => 1,
+                _ => 2,
+            };
+            flags[flag] += 1;
+        }
+        let state = if rows.is_empty() {
+            "no_matching_rows"
+        } else if stats.trades == 0 {
+            "funding_only"
+        } else {
+            "trades"
+        };
+        let mut coverage = super::aggregate::window_coverage(loaded, &stats, from, to);
+        coverage["matching_rows"] = json!(rows.len());
+        coverage["emulator_flags"] = json!({"false":flags[0],"true":flags[1],"unknown":flags[2]});
+        coverage["history_complete"] = Value::Null;
+        let window = json!({"from_ms":from,"to_ms":to,"metrics":brief(&stats),"coverage":coverage,"selection_state":state});
+        (stats, window)
+    };
+    let (before, before_window) = describe(&before, loaded.from_ms, args.valid_from_ms);
+    let (after, after_window) = describe(&after, args.valid_from_ms, loaded.to_ms);
     let small = before.trades < 20 || after.trades < 20;
-    Ok(json!({
+    json!({
         "core": args.core, "strategy_id": args.strategy_id, "valid_from_ms": args.valid_from_ms,
-        "before": {"from_ms": from, "to_ms": args.valid_from_ms, "metrics": brief(&before)},
-        "after": {"from_ms": args.valid_from_ms, "to_ms": to, "metrics": brief(&after)},
+        "before": before_window, "after": after_window,
+        "selection":{"date_field":"close","window_days":args.window_days,
+            "include_emulator":args.include_emulator,"include_funding":args.include_funding,
+            "emulator_policy":if args.include_emulator {"all stored flag values included"} else {"standard report exclusion: a missing/NULL flag can pass; stored nonzero flags are filtered when the replica has the column"},
+            "funding_policy":if args.include_funding {"funding contributes to money metrics and is counted separately from trades"} else {"funding rows excluded"}},
         "small_sample": small,
-        "caveat": "The market differs between the two windows; a change in results is not proof the edit caused it.",
-    }))
+        "caveat": "The windows contain only rows available in the replica. Zero matching rows gives no evidence about unreplicated history. Market conditions can differ between windows; results cannot establish an effect of the edit.",
+    })
 }
 
 #[cfg(test)]

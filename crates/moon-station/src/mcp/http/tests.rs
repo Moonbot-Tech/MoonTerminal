@@ -10,7 +10,7 @@ struct Fixture {
     shared: Arc<Shared>,
     router: Router,
     path: std::path::PathBuf,
-    _calls: mpsc::Receiver<super::super::Call>,
+    calls: mpsc::Receiver<super::super::Call>,
 }
 
 impl Fixture {
@@ -39,6 +39,7 @@ impl Fixture {
             )),
             http_slots: Arc::new(tokio::sync::Semaphore::new(8)),
             report_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            ticket_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             site: Arc::new(super::super::site::Client::new()),
             site_slots: Arc::new(tokio::sync::Semaphore::new(1)),
             candle_slots: Arc::new(tokio::sync::Semaphore::new(1)),
@@ -48,7 +49,7 @@ impl Fixture {
             router: router(shared.clone(), CancellationToken::new()),
             shared,
             path,
-            _calls: receiver,
+            calls: receiver,
         }
     }
 
@@ -244,6 +245,33 @@ async fn oauth_consent_unlocks_mcp_and_revocation_blocks_it_again() {
         body.contains("action_preview") && body.contains("logs_start"),
         "{body}"
     );
+    // Cross-field selections are enforced by invoke before the owner can receive a read.
+    for (name, arguments) in [
+        (
+            "strategy_schema",
+            json!({"core":"7","field":"A","field_prefix":"A"}),
+        ),
+        (
+            "strategy_read",
+            json!({"core":"7","strategy_id":"1","view":"doc_groups","fields":["A"]}),
+        ),
+        (
+            "strategy_read",
+            json!({"core":"7","strategy_id":"1","view":"field_docs"}),
+        ),
+        (
+            "strategy_read",
+            json!({"core":"7","strategy_id":"1","view":"field_docs","fields":["A"],"doc_group":"Tab"}),
+        ),
+    ] {
+        let request = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+        let (status, _, body) = f
+            .request("POST", "/mcp", request.to_string(), &headers)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("invalid tool arguments"), "{body}");
+        assert!(matches!(f.calls.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
     let grant = f.shared.auth.lock().expect("lock").status().grants[0]
         .id
         .clone();

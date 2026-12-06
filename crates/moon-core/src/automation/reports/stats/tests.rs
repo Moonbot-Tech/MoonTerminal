@@ -102,3 +102,26 @@ fn extremes_exist_only_on_their_side() {
     assert_eq!(losers.value("max_win_usdt"), None);
     assert!(numeric_metric("native_profit").is_err());
 }
+
+#[test]
+fn issue54_finite_ninety_nine_is_distinct_from_zero_gross_loss() {
+    let win = Trade::sample(1, 1, "X", 1000, 99.0);
+    let loss = Trade::sample(1, 1, "X", 2000, -1.0);
+    let mut missing = loss.clone();
+    missing.profit_native = None;
+    missing.profit_usdt = None;
+    let finite = of([&win, &loss]);
+    let winners = of([&win]);
+    assert_eq!(
+        finite.value("profit_factor"),
+        winners.value("profit_factor")
+    );
+    assert_eq!(finite.profit_factor_state(), "finite");
+    assert_eq!(winners.profit_factor_state(), "unbounded_no_gross_loss");
+    assert_eq!(
+        Stats::default().profit_factor_state(),
+        "undefined_zero_over_zero"
+    );
+    assert_eq!(of([&missing]).value("losses"), None);
+    assert!(of([&missing]).native.is_empty());
+}

@@ -6,7 +6,10 @@
 pub mod candles;
 pub mod ids;
 pub mod journal;
+mod origin;
+pub use origin::ConnectionOrigin;
 mod read;
+pub mod report_chart;
 pub mod reports;
 pub(crate) mod settings;
 mod strategies;
@@ -24,13 +27,21 @@ use crate::feed::{ConnStatus, CoreCmd};
 use crate::session::{CoreId, SessionManager};
 use crate::station_api::mcp::Scope;
 
-pub use moonproto::{OrderActionTicket, StrategyHistoryTicket};
+pub use moonproto::{OrderActionTicket, ReportChartTicket, StrategyHistoryTicket};
+
+/// Names used to discover documentation tabs without projecting strategy values.
+pub struct StrategyFieldNames {
+    pub kind: u8,
+    pub saved: Vec<String>,
+    /// Unknown when the current snapshot has no schema for this kind.
+    pub visible: Option<Vec<String>>,
+}
 
 /// Explicit semantic actions. No shell, arbitrary command ID, or raw MoonProto packet is accepted.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
-    /// Edit one or more strategies of this core in one submission: all of them or none.
+    /// Admit the edits together or refuse before dispatch. The core resolves each sent strategy separately.
     StrategyEdit {
         /// 1..=500 distinct strategies; one strategy is a list of one.
         #[schemars(length(min = 1, max = 500))]
@@ -103,6 +114,47 @@ pub enum Action {
     },
     /// Start/restart the market runtime, leave passive mode and start checked strategies; may trade.
     RuntimeRestart,
+}
+
+/// Whether the core reports an exchange code, so the feed can mint it a connection proof. A core
+/// that does not never gets one; a station deletion there keeps the retained-snapshot guard
+/// (`strategies::require_deletable`) it always had instead of waiting for a runtime proof forever.
+pub(crate) fn reports_venue(client: &moonproto::MoonClient) -> bool {
+    client
+        .snapshot()
+        .is_some_and(|snap| snap.server_info().exchange_code.is_some())
+}
+
+/// A core-held research read the station asks of a core, gated on the core's build
+/// ([`SessionManager::automation_core_read_unsupported`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoreRead {
+    /// A closed trade's saved chart (`report_chart`, MoonBot 7.73 N12, not on a Compact core).
+    ReportChart,
+    /// A strategy's saved edit history (`strategy_edit_history`, MoonBot 7.73 N11).
+    StrategyHistory,
+}
+
+/// Refusal for per-venue trading on a core the feed holds no connection proof for.
+const UNBOUND_TRADING: &str = "core connection not confirmed for trading: the core has not reported its exchange or is re-identifying; check core_status and preview again";
+
+impl Action {
+    /// Whether this action trades on the core's venue, so a preview must be bound to the exact
+    /// connection, process and market it ran on (`ConnectionOrigin`). Orders, positions and the
+    /// per-venue account switches are; strategy edits, the engine switches, settings and a runtime
+    /// restart are not, and keep working on a core that reports no exchange code.
+    pub fn needs_connection_origin(&self) -> bool {
+        matches!(
+            self,
+            Self::OrderPlace { .. }
+                | Self::OrderCancel { .. }
+                | Self::OrderMove { .. }
+                | Self::PositionClose { .. }
+                | Self::PanicSell { .. }
+                | Self::Leverage { .. }
+                | Self::HedgeMode { .. }
+        )
+    }
 }
 
 /// One strategy's part of an [`Action::StrategyEdit`]: the fields to set and, optionally, its
@@ -178,6 +230,11 @@ impl std::fmt::Debug for Authorization {
 /// One authorized preview plus its reply channel; cloneable because CoreCmd is cloneable.
 #[derive(Clone, Debug)]
 pub struct Submission {
+    /// The connection the preview was taken on, when the feed holds a proof for this core.
+    /// `None` only for a core that has none (it reports no exchange code, or its identity is
+    /// unconfirmed): such a submission may carry no per-venue trading action
+    /// ([`Action::needs_connection_origin`]).
+    pub origin: Option<ConnectionOrigin>,
     pub action: Action,
     pub expected: Value,
     pub expires: Instant,
@@ -226,7 +283,18 @@ pub struct SentRevision {
 
 impl Submission {
     /// Check time and current grant just before touching the live client's command queue.
-    pub(crate) fn admitted(&self) -> Result<()> {
+    ///
+    /// A bound submission must still meet the connection it was previewed on: a reconnect, a
+    /// restart or a market switch since the preview refuses it. An unbound one is admitted only
+    /// for actions that are not per-venue trading.
+    pub(crate) fn admitted(&self, client: &moonproto::MoonClient) -> Result<()> {
+        match &self.origin {
+            Some(origin) => ensure!(
+                origin.current(client),
+                "core connection or market changed since preview"
+            ),
+            None => ensure!(!self.action.needs_connection_origin(), "{UNBOUND_TRADING}"),
+        }
         ensure!(Instant::now() < self.expires, "preview expired");
         ensure!((self.authorization.0)(), "authorization expired or revoked");
         Ok(())
@@ -234,16 +302,75 @@ impl Submission {
 }
 
 impl SessionManager {
-    /// Exact schema and dynamic picklists of this core, not its market-data provider.
-    pub fn automation_schema(
+    /// Exact schema and dynamic picklists of this core, not its market-data provider, optionally
+    /// narrowed to one exact field or a lexical field-name prefix.
+    pub fn automation_schema_selected(
         &self,
         core: CoreId,
         kind: Option<u8>,
         field: Option<&str>,
+        prefix: Option<&str>,
         offset: usize,
     ) -> Result<Value> {
         let client = self.automation_client(core)?;
-        strategies::schema(&client, kind, field, offset)
+        strategies::schema_selected(&client, kind, field, prefix, offset)
+    }
+
+    /// Selected values and schema status use one snapshot without exposing the live client.
+    pub fn automation_strategy_read(
+        &self,
+        core: CoreId,
+        id: u64,
+        fields: &[String],
+    ) -> Result<Value> {
+        let client = self.automation_client(core)?;
+        strategies::read_selected(
+            &client,
+            id,
+            fields,
+            self.store()
+                .core(core)
+                .and_then(|c| c.strategy_runtime_origin.as_ref()),
+        )
+    }
+
+    /// Read saved keys and the kind-visible schema in the same authorized strategy snapshot.
+    pub fn automation_strategy_field_names(
+        &self,
+        core: CoreId,
+        id: u64,
+    ) -> Result<StrategyFieldNames> {
+        let client = self.automation_client(core)?;
+        let snapshot = client.snapshot().context("no live snapshot")?;
+        let strategy = snapshot.strategy_snapshots().find(|row| row.strategy_id == id)
+            .context("strategy not found in the current snapshot; refresh strategy_list on the same core before selecting an id")?;
+        let kind = strategy.kind();
+        let visible = snapshot
+            .strats()
+            .strategy_schema()
+            .filter(|schema| {
+                schema
+                    .kinds
+                    .iter()
+                    .any(|entry| entry.ordinal() == kind.ordinal())
+            })
+            .map(|schema| {
+                schema
+                    .fields
+                    .iter()
+                    .filter(|field| field.visible_for_strategy_kind(kind))
+                    .map(|field| field.name.clone())
+                    .collect()
+            });
+        Ok(StrategyFieldNames {
+            kind: kind.ordinal(),
+            saved: strategy
+                .fields
+                .iter()
+                .map(|(name, _)| name.to_string())
+                .collect(),
+            visible,
+        })
     }
 
     /// Core-authoritative strategy values and any outstanding local edit are separately labelled.
@@ -254,7 +381,67 @@ impl SessionManager {
         offset: usize,
     ) -> Result<Value> {
         let client = self.automation_client(core)?;
-        strategies::read(&client, id, offset)
+        strategies::read(
+            &client,
+            id,
+            offset,
+            self.store()
+                .core(core)
+                .and_then(|c| c.strategy_runtime_origin.as_ref()),
+        )
+    }
+
+    /// Why this core may not be asked for a core-held research read now, as the status word a
+    /// station answer carries; `None` when it may.
+    ///
+    /// The terminal's own gates decide (`saved_chart::askable` for a saved chart, Compact
+    /// included; `saved_chart::build_askable` with `strategy_history_supported` for the edit
+    /// history), on the build the store holds, which a restart withholds until MoonProto confirms
+    /// the new process. An older core stays silent on either request, so asking it would only
+    /// wait out moonproto's pending window.
+    ///
+    /// `None` for a core that is not Ready as well: the store drops the build when a core leaves
+    /// Ready, and such a core is refused as not connected by the request itself, never answered
+    /// with a build status.
+    pub fn automation_core_read_unsupported(
+        &self,
+        core: CoreId,
+        read: CoreRead,
+    ) -> Option<&'static str> {
+        use crate::market::trade_replay::saved_chart::{SavedChartSkip, askable, build_askable};
+        let compact = self.automation_compact(core) == Some(true);
+        let data = self
+            .store()
+            .core(core)
+            .filter(|data| data.status == ConnStatus::Ready)?;
+        let (version, suffix) = (data.server_version, data.server_version_suffix.as_deref());
+        let verdict = match read {
+            CoreRead::ReportChart => askable(version, suffix, compact),
+            CoreRead::StrategyHistory => {
+                build_askable(version, suffix, crate::feed::strategy_history_supported)
+            }
+        };
+        verdict.err().map(|skip| match skip {
+            SavedChartSkip::VersionUnknown => "build_unknown",
+            SavedChartSkip::OldBuild => "unsupported_build",
+            SavedChartSkip::Compact => "compact_core",
+            // Not returned by the build gates; the Ready check above already let such a core
+            // through to the request's own refusal.
+            SavedChartSkip::NotConnected | SavedChartSkip::NoClient => "core_unavailable",
+        })
+    }
+
+    /// Request exactly the selected part of a saved report chart from the connected core.
+    pub fn automation_report_chart(
+        &self,
+        core: CoreId,
+        report_uid: i64,
+        sections: moonproto::ReportChartSections,
+    ) -> Result<ReportChartTicket> {
+        Ok(self
+            .automation_client(core)?
+            .reports()
+            .request_chart(report_uid, sections)?)
     }
 
     /// Fetch the core's own saved edits, including those made while Station was offline.
@@ -315,9 +502,36 @@ impl SessionManager {
     }
 
     /// Prepare from one live snapshot; `expected` is opaque to clients and retained by the caller.
-    pub fn automation_preview(&self, core: CoreId, action: &Action) -> Result<Value> {
+    ///
+    /// Returns the preview and the connection proof it was taken on. Per-venue trading needs the
+    /// proof; any other action is bound to it when the feed holds one and previewed unbound on a
+    /// core without one (no reported exchange code), as before proofs existed.
+    pub fn automation_preview(
+        &self,
+        core: CoreId,
+        action: &Action,
+    ) -> Result<(Value, Option<ConnectionOrigin>)> {
         let client = self.automation_client(core)?;
-        preview(&client, action)
+        let origin = self.automation_origin(core, &client);
+        ensure!(
+            origin.is_some() || !action.needs_connection_origin(),
+            "{UNBOUND_TRADING}"
+        );
+        if matches!(action, Action::StrategyDelete { .. }) && reports_venue(&client) {
+            ensure!(
+                self.store()
+                    .core(core)
+                    .and_then(|c| c.strategy_runtime_origin.as_ref())
+                    .is_some_and(|observed| observed.current(&client)),
+                "awaiting a strategy runtime report for this connection"
+            );
+        }
+        let value = preview(&client, action)?;
+        ensure!(
+            origin.as_ref().is_none_or(|origin| origin.current(&client)),
+            "core connection or market changed during preview"
+        );
+        Ok((value, origin))
     }
 
     /// Return a receipt channel without blocking the SessionManager owner on the feed.
@@ -372,6 +586,17 @@ impl SessionManager {
         self.market_source()
             .core_client(core)
             .context("core client unavailable")
+    }
+
+    /// Use the feed's accepted process identity for reads and mutations deriving native evidence.
+    fn automation_origin(
+        &self,
+        core: CoreId,
+        client: &moonproto::MoonClient,
+    ) -> Option<ConnectionOrigin> {
+        self.market_source()
+            .core_automation_origin(core)
+            .filter(|origin| origin.current(client))
     }
 }
 

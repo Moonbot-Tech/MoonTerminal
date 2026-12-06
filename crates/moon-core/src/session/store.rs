@@ -532,6 +532,11 @@ pub struct CoreData {
     /// Separate from the runtime half because the two arrive over different commands: after a
     /// reconnect the core may volunteer one and stay silent about the other.
     pub strategies_running_confirmed: bool,
+    /// The connection on which the feed last accepted a native strategy runtime packet
+    /// (`FeedMsg::StrategyRuntimeObserved`). Station automation reads it so a strategy's "active"
+    /// and a deletion's "stopped" are vouched for by the process now answering; the terminal
+    /// never reads it.
+    pub(crate) strategy_runtime_origin: Option<crate::automation::ConnectionOrigin>,
     pub hedge_mode_rev: u64,
     /// Advances only when the API-key ANSWER changes — not when the same answer is re-received on
     /// the six-hourly poll, and not on the receipt stamp alone.
@@ -786,6 +791,7 @@ impl CoreData {
             strategies_running_rev: 0,
             runtime_state_confirmed: false,
             strategies_running_confirmed: false,
+            strategy_runtime_origin: None,
             hedge_mode_rev: 0,
             api_expiry_rev: 0,
             api_quota_rev: 0,
@@ -1354,6 +1360,7 @@ impl CoreData {
                     if matches!(self.status, ConnStatus::Ready) {
                         self.conn_epoch = self.conn_epoch.wrapping_add(1);
                     }
+                    self.strategy_runtime_origin = None;
                     self.server_version = None;
                     self.server_version_suffix = None;
                     self.features = CoreFeatures::default();
@@ -1688,6 +1695,7 @@ impl CoreData {
             }
             FeedMsg::CoreFeatures(features) => self.features = features,
             FeedMsg::RunStateForgotten => {
+                self.strategy_runtime_origin = None;
                 // A different MoonBot answers now, so the retained halves describe a process that
                 // is gone. Unlike a reconnect this drops the VALUES, not just their confirmation:
                 // there is nothing here for the new instance to be judged by. The build goes with
@@ -1743,6 +1751,9 @@ impl CoreData {
                     self.order_line_snapshots.clear();
                     self.order_line_snapshots_rev = self.order_line_snapshots_rev.wrapping_add(1);
                 }
+            }
+            FeedMsg::StrategyRuntimeObserved(origin) => {
+                self.strategy_runtime_origin = origin;
             }
             FeedMsg::StrategiesRunning(running, ids) => {
                 let changed = self.strategies_running != Some(running)

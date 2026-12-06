@@ -27,6 +27,22 @@ pub(crate) struct CoreReplayTicks {
 }
 
 impl MarketDataSource {
+    /// Resolve a recorder key only when the exact core's feed-accepted connection, native
+    /// catalog and venue agree with the recorder address.
+    pub fn recorded_market_exchange(&self, core: CoreId, market: &str) -> Option<String> {
+        let address = self.replay_address(core).ok()?;
+        let client = self.core_client(core)?;
+        let origin = self.core_automation_origin(core)?;
+        let snapshot = client.snapshot_versioned()?;
+        let catalog = snapshot.markets();
+        (catalog.indexes_synchronized()
+            && catalog.get(market).is_some()
+            && serves_exchange(&snapshot, &address.exchange_key)
+            && origin.matches(&client, &snapshot)
+            && origin.current(&client))
+        .then_some(address.exchange_key)
+    }
+
     /// Copy at most `max` newest prints inside inclusive UTC bounds without moving a chart
     /// cursor. Empty deltas retain the source's latest timestamp; only an unavailable market
     /// or connection returns `None`. Keep the copy bounded with periodic newest-print selection

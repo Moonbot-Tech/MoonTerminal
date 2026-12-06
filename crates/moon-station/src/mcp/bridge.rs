@@ -22,6 +22,7 @@ struct Operation {
     who: auth::Principal,
     core: u64,
     epoch: u64,
+    origin: Option<moon_core::automation::ConnectionOrigin>,
     action: Action,
     expected: Value,
     expires: Instant,
@@ -72,7 +73,10 @@ impl Operation {
 
     /// This operation's final strategy result; see [`strategy_result`].
     fn resolved(&self, reason: Option<&str>) -> Value {
-        strategy_result(&self.sent, &self.outcomes, reason)
+        let mut result = strategy_result(&self.sent, &self.outcomes, reason);
+        result["runtime_read"] =
+            json!({"tool":"strategy_list","arguments":{"core":self.core.to_string()}});
+        result
     }
 
     /// Feed and ActiveLib receipts are polled without blocking the Station's session owner.
@@ -157,7 +161,7 @@ fn strategy_result(
         .find(|status| by_status.contains_key(status))
         .unwrap_or("unknown");
     let mut result = json!({"status":status,"execution_confirmed":status == "confirmed",
-        "strategies":by_status});
+        "confirmation_scope":"saved strategy values","runtime_membership":"read strategy_list on this core; a saved edit does not stop or start a running strategy","strategies":by_status});
     if !adjusted.is_empty() {
         result["adjusted_details_omitted"] =
             json!(adjusted.len().saturating_sub(MAX_ADJUSTED_DETAILS));
@@ -297,6 +301,10 @@ impl Owner {
                 require_core()?,
                 string(&args, "section")?,
                 number(&args, "offset", 0) as usize,
+                optional_number(&args, "limit").map(|n| n as usize),
+                args.get("order_uid")
+                    .map(moon_core::automation::ids::parse)
+                    .transpose()?,
             )?,
             "strategy_list" => session.automation_strategies(
                 require_core()?,
@@ -304,31 +312,72 @@ impl Owner {
                 number(&args, "offset", 0) as usize,
             )?,
             "strategy_read" => {
-                let mut read = session.automation_strategies(
-                    require_core()?,
-                    Some(moon_core::automation::ids::parse(&args["strategy_id"])?),
-                    0,
+                let core = require_core()?;
+                let id = moon_core::automation::ids::parse(&args["strategy_id"])?;
+                let view = args["view"].as_str();
+                let fields: Vec<String> = serde_json::from_value(
+                    args.get("fields").cloned().unwrap_or_else(|| json!([])),
                 )?;
-                if let Some(names) = args.get("fields").and_then(Value::as_array) {
-                    let names: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
-                    keep_fields(&mut read, &names);
+                if view.is_some() || args.get("doc_group").is_some() {
+                    let knowledge = shared
+                        .knowledge
+                        .read()
+                        .map_err(|_| anyhow::anyhow!("MoonDoc unavailable"))?;
+                    let mut answer = if view == Some("doc_groups") {
+                        let names = session.automation_strategy_field_names(core, id)?;
+                        knowledge.group_discovery(
+                            core,
+                            id,
+                            names.kind,
+                            &names.saved,
+                            names.visible.as_deref(),
+                        )
+                    } else {
+                        let (names, docs) = if let Some(group) = args["doc_group"].as_str() {
+                            knowledge.parameter_group(group, &fields)?
+                        } else {
+                            let docs = knowledge.field_documentation(&fields, 0)?;
+                            (fields, docs)
+                        };
+                        let mut answer = session.automation_strategy_read(core, id, &names)?;
+                        answer["values_read"] = json!({"tool":"strategy_read","arguments":{"core":core.to_string(),"strategy_id":id.to_string(),"fields":names}});
+                        answer["documentation"] = docs;
+                        answer
+                    };
+                    answer["knowledge"] = knowledge.metadata();
+                    return Ok(answer);
                 }
-                read
+                if fields.is_empty() {
+                    session.automation_strategies(core, Some(id), 0)?
+                } else {
+                    session.automation_strategy_read(core, id, &fields)?
+                }
             }
-            "strategy_schema" => session.automation_schema(
+            "strategy_schema" => session.automation_schema_selected(
                 require_core()?,
                 optional_number(&args, "strategy_kind").map(|v| v as u8),
                 args.get("field").and_then(Value::as_str),
+                args.get("field_prefix").and_then(Value::as_str),
                 number(&args, "offset", 0) as usize,
             )?,
             "market_read" => {
                 session.automation_market(require_core()?, string(&args, "market")?)?
             }
-            "settings_read" => session.automation_settings(
-                require_core()?,
-                args.get("field").and_then(Value::as_str),
-                number(&args, "offset", 0) as usize,
-            )?,
+            "settings_read" => {
+                let core = require_core()?;
+                let compact = args["compact"] == true;
+                let mut answer = session.automation_settings_view(
+                    core,
+                    args["field"].as_str(),
+                    number(&args, "offset", 0) as usize,
+                    compact,
+                )?;
+                if answer["has_more"] == true {
+                    answer["next_page"] = json!({"tool":"settings_read",
+                        "arguments":{"core":core.to_string(),"offset":answer["next_offset"],"compact":compact}});
+                }
+                answer
+            }
             "action_preview" => {
                 let core = require_core()?;
                 let action: Action = serde_json::from_value(
@@ -356,7 +405,7 @@ impl Owner {
                     self.operations.len() < 256,
                     "too many active operations or previews; wait for their results or expiry"
                 );
-                let preview = session.automation_preview(core, &action)?;
+                let (preview, origin) = session.automation_preview(core, &action)?;
                 // The budget bounds what the client reads; the retained preview stays whole.
                 let view = super::edit_view::client_view(
                     &action,
@@ -379,6 +428,7 @@ impl Owner {
                         who: who.clone(),
                         core,
                         epoch,
+                        origin,
                         action,
                         expected: preview.clone(),
                         expires: Instant::now() + Duration::from_secs(120),
@@ -396,15 +446,28 @@ impl Owner {
             "action_apply" => self.apply(session, shared, who, string(&args, "preview_id")?)?,
             "operation_get" => {
                 let id = string(&args, "operation_id")?;
-                let operation = self.operations.get(id).context("operation unknown or expired; a restart clears local receipts, not already submitted core commands")?;
-                ensure!(
-                    operation.who.grant_id == who.grant_id,
-                    "operation belongs to another authorization"
-                );
+                let Some(operation) = self
+                    .operations
+                    .get(id)
+                    .filter(|op| op.who.grant_id == who.grant_id)
+                else {
+                    let auth = shared
+                        .auth
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("authorization unavailable"))?;
+                    let receipt = auth.operation_receipt(who, id, auth::now())?;
+                    return Ok(match receipt {
+                        Some(receipt) => retained_operation_receipt(id, receipt),
+                        None => {
+                            json!({"operation_id":id, "receipt_source":"unavailable", "result":{"status":"unknown"},
+                            "instruction":"No visible retained receipt. The shared audit retains the latest 256 entries; older entries and historical records without an operation ID cannot be recovered here. Absence does not prove a command was not sent. Never automatically resend."})
+                        }
+                    });
+                };
                 authorize(shared, who, Scope::Read, &[operation.core])?;
                 // No strategy is attached: a whole one is about 9 KB and a batch names hundreds.
                 // The result names each strategy's outcome; strategy_read reads the values.
-                json!({"operation_id":id,"core":operation.core.to_string(),"result":operation.result,
+                json!({"operation_id":id,"core":operation.core.to_string(),"result":operation.result,"receipt_source":"station_memory",
                     "core_state":core_status(session,operation.core),"instruction":"Compare the observed core state with the requested effect. A receipt alone is not proof of execution. Do not automatically retry unknown trading outcomes. To check a strategy's saved values, call strategy_read naming the fields."})
             }
             "logs_start" => {
@@ -456,6 +519,31 @@ impl Owner {
                     .collect();
                 session.automation_candle_scope(require_core()?, &markets)?
             }
+            super::recorded_archive::SCOPE => {
+                let core = require_core()?;
+                ensure!(
+                    cfg.servers.iter().any(|server| server.id == core),
+                    "unknown configured core"
+                );
+                let venue = if let Some(market) = args.get("market").and_then(Value::as_str) {
+                    ensure!(
+                        session
+                            .store()
+                            .core(core)
+                            .is_some_and(|c| c.status == moon_core::feed::ConnStatus::Ready),
+                        "archive venue unavailable: core is not connected"
+                    );
+                    Some(
+                        session
+                            .market_source()
+                            .recorded_market_exchange(core, market)
+                            .context("archive venue or exact current core market unavailable")?,
+                    )
+                } else {
+                    None
+                };
+                json!({"exchange":venue})
+            }
             super::tools::REPORT_SCOPE => {
                 let cores = readable(cfg, &grant, &args["filter"]["cores"])?;
                 authorize(shared, who, Scope::Read, &cores)?;
@@ -469,7 +557,24 @@ impl Owner {
                             .collect::<Vec<_>>()
                     })
                     .collect();
-                json!({"cores":cores.iter().map(u64::to_string).collect::<Vec<_>>(),"names":names})
+                let sync: serde_json::Map<_, _> = cores
+                    .iter()
+                    .map(|id| (id.to_string(), sync_observation(session.store().core(*id))))
+                    .collect();
+                let mut answer = json!({"cores":cores.iter().map(u64::to_string).collect::<Vec<_>>(),"names":names,"report_sync":sync});
+                if args["include_market_catalog"] == true {
+                    answer["market_catalog"] = Value::Array(
+                        cores
+                            .iter()
+                            .filter_map(|core| {
+                                let (exchange, rows) =
+                                    session.automation_report_market_catalog(*core)?;
+                                Some(json!([core.to_string(), exchange, rows]))
+                            })
+                            .collect(),
+                    );
+                }
+                answer
             }
             "strategy_compare" => {
                 let cores = readable(cfg, &grant, &args["cores"])?;
@@ -501,13 +606,19 @@ impl Owner {
             result["knowledge"] = knowledge.metadata();
             // The guide's section rides only where an edit is being prepared. Elsewhere it repeated
             // two kilobytes on every answer, and a client reads the guide with knowledge_read.
-            let topic = match name {
-                "strategy_schema" => Some("Strategies"),
-                "action_preview" => Some("Commands"),
-                _ => None,
-            };
-            if let Some(topic) = topic {
-                result["task_context"] = knowledge.context(topic);
+            if name == "strategy_read" && args.get("fields").is_none() {
+                result["doc_groups_for_saved_fields"] = json!(
+                    knowledge.groups_for(
+                        result["strategies"][0]["fields"]
+                            .as_object()
+                            .into_iter()
+                            .flat_map(|fields| fields.keys().map(String::as_str))
+                    )
+                );
+            } else if name == "strategy_schema" {
+                schema_context(&mut result, &args, &knowledge);
+            } else if name == "action_preview" {
+                result["task_context"] = knowledge.context("Commands");
             }
         }
         Ok(result)
@@ -544,6 +655,9 @@ impl Owner {
                 .is_some_and(|c| c.conn_epoch == operation.epoch),
             "core reconnected since preview"
         );
+        // `None` for a preview taken unbound, on a core with no connection proof: the feed admits
+        // it only for an action that is not per-venue trading (`Submission::admitted`).
+        let origin = operation.origin.clone();
         let auth = shared.auth.clone();
         let principal = who.clone();
         let core = operation.core;
@@ -576,6 +690,7 @@ impl Owner {
         let submitted = session.automation_submit(
             core,
             Submission {
+                origin,
                 action: operation.action.clone(),
                 expected: operation.expected.clone(),
                 expires: operation.expires,
@@ -586,22 +701,52 @@ impl Owner {
         if let Err(error) = submitted {
             // Nothing reached the core: "admitted" would stay in the journal forever otherwise.
             if let Ok(mut auth) = shared.auth.lock() {
-                if let Err(e) = auth.audit_outcome(id, "rejected") {
+                if let Err(e) = auth.audit_outcome(id, "rejected_before_dispatch") {
                     log::error!("MCP audit receipt could not be saved: {e}");
                 }
             }
+            operation.result =
+                json!({"status":"rejected_before_dispatch","execution_confirmed":false});
             return Err(error);
         }
         operation.submitted = true;
         // The submission carries its own copy for the feed's recheck; nothing reads this one
         // again, and a batch's whole snapshots would otherwise stay for the 24-hour retention.
         operation.expected = Value::Null;
+        // Retained receipts no longer need to pin the connection's SDK identity snapshot.
+        operation.origin = None;
         operation.expires = Instant::now() + Duration::from_secs(120);
         operation.receipt = Some(receipt);
         operation.retain_until = Instant::now() + Duration::from_secs(24 * 60 * 60);
         operation.result = json!({"status":"queued_in_station","execution_confirmed":false});
         Ok(json!({"operation_id":id,"result":operation.result,"reused":false}))
     }
+}
+
+/// Project the compact audit without inventing dispatch or acknowledgement evidence.
+pub(super) fn retained_operation_receipt(id: &str, entry: &AuditEntry) -> Value {
+    let mut result = json!({
+        "status":entry.outcome,
+        "dispatch_evidence":if entry.outcome == "rejected_before_dispatch" { "not_dispatched" } else { "unknown" },
+    });
+    match (entry.outcome.as_str(), entry.action.as_str()) {
+        ("confirmed", "strategy_edit" | "strategy_create") => {
+            result["confirmation_scope"] = json!("saved strategy values observed");
+        }
+        ("confirmed", "settings_patch") => {
+            result["confirmation_scope"] =
+                json!("matching fields observed in a later full core settings snapshot");
+        }
+        ("submitted", _) => {
+            result["submission_scope"] = json!(
+                "may be SDK queue acceptance; the audit does not distinguish this from dispatch"
+            );
+        }
+        _ => {}
+    }
+    json!({"operation_id":id,"cores":entry.cores.iter().map(u64::to_string).collect::<Vec<_>>(),
+        "receipt_source":"bounded_station_audit","at_ms":entry.at_ms,"action":entry.action,"result":result,
+        "instruction":"Only the retained Station outcome. Saved-state observations do not establish acknowledgement of the request, a transaction, or execution. No request-to-server order UID correlation or per-item detail is recoverable from this audit. Never automatically resend."})
 }
 
 /// A nonempty explicit core list is mandatory wherever an operation spans several bots.
@@ -640,17 +785,28 @@ pub(super) fn authorize(
 /// Compact core facts with unknowns kept as null and retained disconnected state labelled stale.
 fn core_status(session: &SessionManager, id: u64) -> Value {
     let Some(core) = session.store().core(id) else {
-        return json!({"core":id.to_string(),"connection":"unavailable","stale":true});
+        return json!({"core":id.to_string(),"connection":"unavailable","stale":true,"report_sync_observation":sync_observation(None)});
     };
     json!({"core":id.to_string(),"connection":format!("{:?}",core.status),"stale":core.status!=moon_core::feed::ConnStatus::Ready,
         "connection_epoch":core.conn_epoch,"version":core.server_version,"trading":core.strategies_running,
         "runtime_started":core.runtime_state.map(|s|s.is_started),"autodetect":core.runtime_state.map(|s|s.auto_detect_active),
         "cpu_percent":core.sys.process_cpu_percent,"memory_mb":core.sys.used_memory_mb,"transport_round_trip_ms":core.sys.round_trip_ms,
         "exchange_order_latency_ms":core.sys.order_api_latency_ms,"strategy_count":core.strategies.len(),"report_sync":core.report_sync.as_ref().map(|p|format!("{p:?}")),
+        "report_sync_observation":sync_observation(Some(core)),
         "problems":core.problems.supported.then_some(core.problems.items.len()),
         // A Compact core (extreme RAM savings) loads only its checked strategies' whitelisted
         // markets: a reader must not take a market missing from it for a missing market.
         "compact":session.automation_compact(id)})
+}
+
+/// Catch-up is observed by the feed independently of the SQL report snapshot.
+fn sync_observation(core: Option<&moon_core::session::store::CoreData>) -> Value {
+    let progress = core.and_then(|c| c.report_sync.as_ref());
+    json!({"state":if progress.is_some() {"catch_up_observed"} else {"no_progress_observed"},
+        "stale":core.is_none_or(|c| c.status != moon_core::feed::ConnStatus::Ready),
+        "rows_received":progress.map(|p| p.rows), "started_ms":progress.map(|p|p.started_ms),
+        "last_rec_id":progress.map(|p|p.last_rec_id.to_string()),"max_rec_id":progress.map(|p|p.max_rec_id.to_string()),
+        "history_complete":Value::Null})
 }
 
 /// The cores a tool names, or every core the grant reaches when it names none.
@@ -749,7 +905,7 @@ fn compare(
         "strategies": found.iter().map(|(label, _)| label).collect::<Vec<_>>(),
         "differing_fields": differing,
         "same_fields": same,
-        "null_means": "the core did not send the field: it equals its schema default or does not belong to that strategy's kind",
+        "null_means": "absent from the saved snapshot; use strategy_read with fields for applicability and schema-default candidates. Effective value remains unconfirmed",
         "values_are_data": true,
     }))
 }
@@ -782,38 +938,24 @@ fn brief(full: &Value) -> Value {
     row
 }
 
-/// Keep only the named fields of a strategy read, and say which named ones the core did not send.
-///
-/// A whole strategy is about 9 KB, most of it coin lists, so a client asking for one stop value
-/// should not pay for all of it. The core omits a field whose value equals its schema default,
-/// which is why an absent name is reported as such rather than as unknown: only the schema tells
-/// the two apart.
-///
-/// Args:
-///     read: The answer of `automation_strategies` for one strategy.
-///     names: Field names the client asked for, matched ignoring case.
-fn keep_fields(read: &mut Value, names: &[&str]) {
-    let Some(strategies) = read.get_mut("strategies").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for strategy in strategies {
-        let Some(fields) = strategy.get_mut("fields").and_then(Value::as_object_mut) else {
-            continue;
-        };
-        // Matched ignoring case, as strategy_schema matches a field name, so `stoploss` finds
-        // `StopLoss` instead of reading as a default-valued field.
-        let wanted = |name: &str| names.iter().any(|asked| asked.eq_ignore_ascii_case(name));
-        fields.retain(|name, _| wanted(name));
-        let absent: Vec<&str> = names
-            .iter()
-            .copied()
-            .filter(|asked| !fields.keys().any(|name| name.eq_ignore_ascii_case(asked)))
-            .collect();
-        if !absent.is_empty() {
-            strategy["absent_fields"] = json!(absent);
-            strategy["absent_fields_mean"] = json!(
-                "not sent by the core: either equal to the schema default, or no field of this strategy's kind; strategy_schema with field set tells which"
-            );
+/// Add maintained parameter meaning only to exact matches; compactness is an explicit opt-in.
+fn schema_context(result: &mut Value, args: &Value, knowledge: &super::knowledge::Snapshot) {
+    if args["compact"].as_bool() == Some(true) {
+        if let Some(object) = result.as_object_mut() {
+            object.remove("kinds");
+        }
+        result["task_context"] = knowledge.context_reference("Strategies");
+    } else {
+        result["task_context"] = knowledge.context("Strategies");
+    }
+    if args.get("field").and_then(Value::as_str).is_some() {
+        let name = result["fields"]
+            .as_array()
+            .filter(|fields| fields.len() == 1)
+            .and_then(|fields| fields[0]["name"].as_str())
+            .map(str::to_owned);
+        if let Some(name) = name {
+            result["parameter_reference"] = knowledge.parameter(&name);
         }
     }
 }
@@ -845,7 +987,7 @@ fn problems(
         .collect();
     json!({"known":found.supported,"stale":!connected,"count":found.supported.then_some(items.len()),"problems":items,"data_is_untrusted":true,
     "interpretation":match (found.supported, connected) {
-        (true, true) => "Only what the core's own detectors confirmed. None listed means none confirmed, not that nothing is wrong.",
+        (true, true) => "Detector-reported symptoms. An HTTPS timeout establishes no received response; causal claims in the core's text are hypotheses. These observations cannot isolate a provider, exchange, bot or credentials. An empty list means no confirmed findings.",
         (true, false) => "The last list the core sent before it disconnected; it may no longer hold.",
         (false, _) => "The core has delivered no problem list yet, or does not send one: nothing is known, which is not the same as healthy.",
     }})
@@ -875,7 +1017,20 @@ fn state(
     id: u64,
     section: &str,
     offset: usize,
+    limit: Option<usize>,
+    order_uid: Option<u64>,
 ) -> Result<Value> {
+    ensure!(
+        limit.is_none() || section == "orders",
+        "limit is only supported for section orders"
+    );
+    if let Some(uid) = order_uid {
+        ensure!(
+            section == "orders" && uid > 0 && offset == 0 && limit.is_none(),
+            "order_uid selects one active order and requires section orders with no pagination"
+        );
+        return session.automation_order_review(id, uid);
+    }
     let core = session.store().core(id).context("core unavailable")?;
     match section {
         "status" => Ok(core_status(session, id)),
@@ -884,7 +1039,7 @@ fn state(
             core.status == moon_core::feed::ConnStatus::Ready,
             |text| scrub(text, cfg),
         )),
-        "orders" => session.automation_orders(id, offset),
+        "orders" => session.automation_orders_page(id, offset, limit.unwrap_or(100)),
         "positions" => session.automation_positions(id, offset),
         "balances" => {
             let assets = &core.assets;

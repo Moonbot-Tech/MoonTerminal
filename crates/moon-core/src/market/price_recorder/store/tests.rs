@@ -310,3 +310,20 @@ fn the_tapes_keep_map_drops_and_cuts_segments_outside_it() {
         ]
     );
 }
+
+#[test]
+fn legacy_overlap_tail_starts_at_coverage_boundary_after_last_raw_sample() {
+    let mut store = Store::in_memory().unwrap();
+    let raw = segment(100, 150, &[(100, 20.0)]);
+    let mut preferred = segment(100, 120, &[(100, 30.0)]);
+    preferred.exchange.push_str("|USDC");
+    store.write(&[raw, preferred]).unwrap();
+    let spans = read_conn(store.conn(), "ex:00000000", "XUSDT", 100, 150).unwrap();
+    assert_eq!(spans.len(), 2);
+    assert_eq!((spans[1].from_ms, spans[1].to_ms), (121, 150));
+    assert_eq!(spans[1].samples.len(), 1);
+    assert_eq!(
+        (spans[1].samples[0].t_ms, spans[1].samples[0].bid),
+        (121, 20.0)
+    );
+}

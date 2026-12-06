@@ -801,14 +801,30 @@ pub fn trades_db_path() -> PathBuf {
 /// [`trades_db_path`], kept apart so the station's tape can be compared with the ring captures
 /// the terminal files there, and deleted after a run without touching them.
 pub fn tape_recorder_db_path() -> PathBuf {
-    db_dir().join("tape_recorder.sqlite")
+    db_dir().join(TAPE_RECORDER_DB_FILE)
+}
+
+/// The station tape recorder's store, under the data root.
+const TAPE_RECORDER_DB_FILE: &str = "tape_recorder.sqlite";
+
+/// The same recorder address without initializing the DB directory or running migrations.
+pub fn tape_recorder_db_path_no_create() -> PathBuf {
+    db_dir_path().join(TAPE_RECORDER_DB_FILE)
 }
 
 /// SQLite database the price recorder files into (see `market::price_recorder`): bid, ask, mark
 /// and funding from the core's market list around every trade. One file on a terminal and on a
 /// station alike, apart from either tape file, because the module that writes it is one.
 pub fn market_prices_db_path() -> PathBuf {
-    db_dir().join("market_prices.sqlite")
+    db_dir().join(MARKET_PRICES_DB_FILE)
+}
+
+/// The station price recorder's store, under the data root.
+const MARKET_PRICES_DB_FILE: &str = "market_prices.sqlite";
+
+/// The same recorder address without initializing the DB directory or running migrations.
+pub fn market_prices_db_path_no_create() -> PathBuf {
+    db_dir_path().join(MARKET_PRICES_DB_FILE)
 }
 
 /// SQLite database for historical quote-to-USDT rates and prepared report valuations.

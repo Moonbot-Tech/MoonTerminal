@@ -260,3 +260,27 @@ fn an_answer_with_a_clip_asks_for_it_to_be_shown() {
     let plain = client.search(&json!({"query":"x"})).unwrap();
     assert!(plain.get("next").is_none());
 }
+
+#[test]
+fn issue54_search_returns_usable_release_continuation_without_guessing_other_kinds() {
+    let (client, asked) = scripted(
+        vec![
+            ok(
+                json!({"hits":[{"kind":"changelog","id":"v3"},{"kind":"other","id":"x"},{"kind":"faq","id":""}]}),
+            ),
+            ok(json!({"id":"v3"})),
+        ],
+        vec![],
+    );
+    let found = client.search(&json!({"query":"v3","lang":"uk"})).unwrap();
+    let link = &found["hits"][0]["read"];
+    assert_eq!(link["tool"], "site_read");
+    assert_eq!(
+        link["arguments"],
+        json!({"kind":"release","id":"v3","lang":"uk"})
+    );
+    assert!(found["hits"][1].get("read").is_none());
+    assert!(found["hits"][2].get("read").is_none());
+    assert_eq!(client.read(&link["arguments"]).unwrap()["id"], "v3");
+    drop(asked);
+}
