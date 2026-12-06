@@ -8,13 +8,17 @@
 //! serve a figure already drawn ([`Target::Figure`], opened by right-click) and the style the NEXT
 //! figure will be drawn with ([`Target::ToolDefaults`], opened from the toolbar's settings button).
 //!
-//! Only the WRITE differs between the two, and it differs in exactly two functions — [`edit_style`]
-//! and [`edit_switch`]. A third writer, [`edit_hotkey_cycle`], belongs to the tool alone and is
+//! Only the WRITE differs between the two, and it differs in three functions — [`edit_style`],
+//! [`edit_style_held`] and [`edit_switch`]. The first two write a style: `edit_style` for a click,
+//! `edit_style_held` for a slider, which keeps the core's copy of an armed figure back while the
+//! thumb moves and sends it once when the thumb is let go (the way a figure drag sends on
+//! mouse-up), so a drag is not a stream of uploads and the core's echo of an earlier step cannot
+//! pull the thumb back. A fourth writer, [`edit_hotkey_cycle`], belongs to the tool alone and is
 //! offered for no figure at all: it carries Moonbot's `HotKey` switch, which says whether the
 //! switch-figure hotkey stops on this tool. An authorized figure edit goes through
 //! `Backend::edit_figure`, which persists the store and re-upserts an armed figure's blob; a stale
 //! Alerts-owned figure is refused before that write. A tool default goes to `Backend::fig_style_mut` and
-//! `Backend::set_tool_setting`, where the next draft picks it up. Every row calls one of those two
+//! `Backend::set_tool_setting`, where the next draft picks it up. Every row calls one of those
 //! funnels and knows only the explicit [`WorkspaceAuthority`] supplied by its host.
 //!
 //! Two asymmetries between the targets are deliberate and are NOT "the same rows drifting apart":
@@ -146,25 +150,27 @@ fn snapshot(backend: &Backend, target: &Target) -> Option<Snapshot> {
     }
 }
 
-/// Line thickness in logical px. Today's half-pixel steps sit on this tenth-pixel grid.
+/// Line thickness in logical px, in the half-pixel steps the figure window has always offered.
 const THICKNESS: Scale = Scale {
     min: 0.5,
     max: 6.0,
-    step: 0.1,
+    step: 0.5,
 };
 
-/// Line opacity in whole per cent. The 5% floor is deliberate: nothing brings a vanished line back.
+/// Line opacity in whole per cent, in steps of five. The 5% floor is deliberate: nothing brings a
+/// vanished line back.
 const LINE_OPACITY: Scale = Scale {
     min: 5.0,
     max: 100.0,
-    step: 1.0,
+    step: 5.0,
 };
 
-/// Fill opacity in whole per cent. Zero is the "No fill" check.
+/// Fill opacity in whole per cent, in steps of five. Zero is the "No fill" check; the factory 18%
+/// is reached through that check, the scale swatch or a colour pick, never by the slider.
 const FILL_OPACITY: Scale = Scale {
     min: 0.0,
     max: 100.0,
-    step: 1.0,
+    step: 5.0,
 };
 
 /// An opacity byte as the whole per cent the panel shows.
@@ -177,13 +183,22 @@ fn pct_alpha(pct: f32) -> u8 {
     (pct / 100.0 * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// Stores a slider's per cent into an opacity byte, never below `floor`.
+/// Puts `value` on `scale`'s grid and inside its range.
+///
+/// The slider already rounds a drag to the grid, but a wheel notch from an off-grid stored value
+/// (a 39% line, the 18% factory fill) moves by whole steps from where it stands and lands off it.
+/// Snapping here keeps every value a user can set one the stepper offered.
+fn snap(value: f32, scale: Scale) -> f32 {
+    ((value / scale.step).round() * scale.step).clamp(scale.min, scale.max)
+}
+
+/// Stores a slider's per cent into an opacity byte on `scale`'s grid.
 ///
 /// A move that lands on the per cent the byte already shows writes nothing: a stored `100` reads
 /// as 39%, and rewriting it as `99` because the thumb was touched in place would be an edit the
 /// user did not make.
-fn set_alpha(alpha: &mut u8, pct: f32, floor: f32) -> bool {
-    let pct = pct.round().clamp(floor, 100.0);
+fn set_alpha(alpha: &mut u8, pct: f32, scale: Scale) -> bool {
+    let pct = snap(pct, scale);
     // Zero is the one per cent that is a state, not a strength: a stray byte of 1 reads as 0% yet
     // still paints a fill, and a move to zero must clear it rather than agree with the caption.
     if pct == 0.0 {
@@ -198,12 +213,12 @@ fn set_alpha(alpha: &mut u8, pct: f32, floor: f32) -> bool {
     true
 }
 
-/// Stores a slider's thickness on the tenth-pixel grid, inside the slider's range.
+/// Stores a slider's thickness on the half-pixel grid, inside the slider's range.
 ///
-/// A figure brought over from Moonbot may sit outside that range; it keeps its value until the
-/// first move, which pulls it inside.
+/// A figure brought over from Moonbot may sit outside that range or off the grid; it keeps its
+/// value until the first move, which pulls it onto the grid.
 fn set_thickness(style: &mut DrawStyle, value: f32) -> bool {
-    let next = ((value * 10.0).round() / 10.0).clamp(THICKNESS.min, THICKNESS.max);
+    let next = snap(value, THICKNESS);
     let changed = next != style.thickness;
     style.thickness = next;
     changed
@@ -211,12 +226,12 @@ fn set_thickness(style: &mut DrawStyle, value: f32) -> bool {
 
 /// Stores the line's opacity from its slider.
 fn set_line_opacity(style: &mut DrawStyle, pct: f32) -> bool {
-    set_alpha(&mut style.color[3], pct, LINE_OPACITY.min)
+    set_alpha(&mut style.color[3], pct, LINE_OPACITY)
 }
 
 /// Stores the fill's opacity from its slider. Zero turns the fill off, anything above turns it on.
 fn set_fill_opacity(style: &mut DrawStyle, pct: f32) -> bool {
-    set_alpha(&mut style.fill[3], pct, FILL_OPACITY.min)
+    set_alpha(&mut style.fill[3], pct, FILL_OPACITY)
 }
 
 /// The id a control of this panel keeps its widget state under: one per figure or tool, so a

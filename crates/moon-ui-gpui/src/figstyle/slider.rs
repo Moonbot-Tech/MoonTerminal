@@ -73,6 +73,15 @@ impl Binding {
                 }
             },
         );
+        // A window that closes mid-drag never sees the release, and the figure was updated while the
+        // core's copy was held back: the entity's own release sends it.
+        cx.on_release(|this, cx| {
+            if std::mem::take(&mut this.moved) {
+                let on_release = this.on_release.clone();
+                on_release(cx);
+            }
+        })
+        .detach();
         Self {
             slider,
             on_change,
