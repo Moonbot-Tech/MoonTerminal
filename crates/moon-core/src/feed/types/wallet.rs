@@ -167,8 +167,13 @@ pub struct GlobalBalanceRow {
     /// Free account balance in USDT as `btc_balance_total * base-currency/USDT rate`. The core
     /// accounts for the base currency: a USDT bot's `btc_balance_*` is already in USDT and uses a
     /// rate of 1, while a BTC bot multiplies by BTCUSDT. `0` means the rate is unknown.
+    ///
+    /// A coin-margined (COIN-M) account is the exception: its global row counts coins, so this is
+    /// instead the sum of its free coin wallets, each at its coin's last USD price.
     pub free_usdt: f64,
-    /// Total account balance in USDT as `btc_balance_full * rate`, including unrealized PnL.
+    /// Total account balance in USDT as `btc_balance_full * rate`, including unrealized PnL. On a
+    /// coin-margined account it is the sum of the full coin wallets at their last USD prices,
+    /// with no separate unrealized-PnL term.
     pub total_usdt: f64,
     /// Server-provided core PnL from `total_pnl`, converted to USDT with the same base rate as
     /// `free_usdt` and `total_usdt`. The header PnL uses this value instead of a local sum.

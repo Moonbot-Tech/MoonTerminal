@@ -1,4 +1,26 @@
-use super::{contracts_to_coins, source_priced};
+use super::{coin_margined_equity, contracts_to_coins, source_priced};
+
+/// Breakage: a COIN-M account holding one coin or more. Its global row is denominated in that
+/// coin while the account's base currency reads as USD at rate 1, so the "dollar" equity was the
+/// coin count — 1.016 BTC published as 1.02$ instead of the ~58 000$ its wallets are worth. The
+/// old test compared that coin count against one dollar and stopped picking the wallets as soon
+/// as the account held a whole coin.
+#[test]
+fn a_coin_m_account_holding_a_whole_coin_is_valued_by_its_wallets() {
+    assert!(coin_margined_equity(true, 1.016, 58_285.0));
+    assert!(coin_margined_equity(true, 0.42, 19_700.0));
+    // A held inverse wallet whose coins are all unpriced still is not a dollar figure.
+    assert!(coin_margined_equity(true, 1.016, 0.0));
+}
+
+/// Breakage: a USDT-margined account read from its wallets — its global row IS in dollars, and
+/// a coin balance on a linear market says nothing about the margin currency.
+#[test]
+fn a_linear_account_keeps_its_global_equity() {
+    assert!(!coin_margined_equity(false, 9_742.9, 46_854.0));
+    // The legacy reading stays for a coin-margined account whose contract size is unknown.
+    assert!(coin_margined_equity(false, 0.0, 46_854.0));
+}
 
 /// Rebuilding on price ticks wastes a catalog allocation; reusing a changed catalog hides markets.
 #[test]
