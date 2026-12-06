@@ -2138,4 +2138,4 @@ impl SessionManager {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::session) mod tests;

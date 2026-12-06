@@ -229,6 +229,8 @@ pub(crate) struct Shell {
     core_settings_bl_highlight: Option<core_settings::CoinHighlight>,
     /// Tab selected in the core-settings popup, retained across openings.
     core_settings_tab: core_settings_popup::CoreSettingsTab,
+    /// The popup's Moon Streamer block, created the first time the General tab draws it.
+    core_settings_streamer: Option<Entity<crate::controls::moon_streamer::MoonStreamerBlock>>,
     /// Staged settings both tabs edit, committed by OK and dropped by Cancel or a core switch.
     ///
     /// `None` also covers "the core's full configuration has not arrived yet", which is what the

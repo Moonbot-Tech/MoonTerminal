@@ -36,11 +36,10 @@ pub enum EngineActionKind {
     /// (moonproto `request_snapshot`, MoonBot 7.72 L7 and later). The terminal does not send this
     /// request yet; the variant exists so the projection of moonproto's kinds stays total.
     RequestStrategiesSnapshot,
-    /// A Moon Streamer setting was changed or its diagnostics were requested (moonproto
-    /// `MoonStreamer`, MoonBot 7.73 N2 and later): source, reception, distribution, reconnect,
-    /// refresh or the subscriber report. The terminal does not send these yet; one variant covers
-    /// all six so the projection of moonproto's kinds stays total without a toast text per knob.
-    MoonStreamerSettings,
+    /// A Moon Streamer request (moonproto `client.moon_streamer()`, MoonBot 7.73 N2 and later),
+    /// sent from the Moon Streamer block of the core settings or by the periodic refresh. A refresh
+    /// stays out of the toasts — see [`super::MoonStreamerAction::is_silent`].
+    MoonStreamer(super::MoonStreamerAction),
     /// The Linux core's extreme RAM savings mode was saved (moonproto `set_extreme_memory_mode`,
     /// MoonBot 7.73 N7 and later); a changed mode restarts the core's service. The terminal does
     /// not send this yet; another client of the same core can, and its result reaches here.
@@ -89,6 +88,19 @@ pub enum EngineActionKind {
         /// all, or the core no longer lists the strategy, and `error_msg` carries why.
         stop_first: bool,
     },
+}
+
+impl EngineActionKind {
+    /// Whether a result of this kind stays out of the toasts.
+    ///
+    /// Only a periodic request qualifies: its answers arrive every few seconds while a view is
+    /// open, and the view shows what they brought. Everything the trader pressed is toasted.
+    pub fn is_silent(&self) -> bool {
+        match self {
+            Self::MoonStreamer(action) => action.is_silent(),
+            _ => false,
+        }
+    }
 }
 
 /// Result of an asynchronous Engine action on the core.

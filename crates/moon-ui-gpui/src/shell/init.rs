@@ -572,6 +572,7 @@ impl Shell {
             sl_input,
             lev_input,
             core_settings_tab: core_settings_popup::CoreSettingsTab::default(),
+            core_settings_streamer: None,
             core_settings_draft: None,
             core_settings_seed: None,
             core_settings_editors: Default::default(),

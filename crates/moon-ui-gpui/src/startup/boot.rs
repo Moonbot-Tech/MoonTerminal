@@ -886,6 +886,10 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                     if b.session.core_update_history_rev() != core_updates_hr0 {
                         b.core_updates_dirty = true;
                     }
+                    // Moon Streamer counters arrive only when asked, and Core Status reads them
+                    // to tell a silent stream from a live one. The session asks each core that
+                    // uses the streamer at its own slow interval; this tick only gives it a clock.
+                    b.session.tick_moon_streamer(now_ms);
                     crate::firetest::tick_backend(b, cx);
 
                     // A core whose exchange identity went stale (a market switch, a hot exchange

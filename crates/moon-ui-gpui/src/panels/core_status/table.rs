@@ -1256,7 +1256,14 @@ fn name_cell(
                 SharedString::from(format!("cs-core-compact-{}", r.id)),
                 app,
             ))
-        });
+        })
+        // Moon Streamer, only on a core that receives or distributes: most cores use none, and a
+        // badge costs them no width where a column would have squeezed every name.
+        .children(crate::controls::moon_streamer::badge::stream_badge(
+            SharedString::from(format!("cs-core-stream-{}", r.id)),
+            &r.moon_streamer,
+            app,
+        ));
     if let Some((text, level)) = reason {
         let selector = format!("cs-core-reason-{}", r.id);
         // The name gives way first, since the reason is what the row is tinted for. Only a

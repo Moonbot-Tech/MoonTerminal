@@ -1,8 +1,9 @@
 //! "General" tab of the core-settings popup, laid out like Moonbot's page of the same name:
-//! exit rules on the left, risk limits and leverage on the right, every value in the row's own
-//! caption with its slider underneath.
+//! exit rules on the left, risk limits, leverage, Actions and the core's Moon Streamer on the
+//! right, every value in the row's own caption with its slider underneath.
 //!
-//! Everything here stages into the shared draft and reaches the core on OK. The three exit rules
+//! Everything here stages into the shared draft and reaches the core on OK, except Default Alert
+//! Strategy (terminal-local) and the Moon Streamer block, which acts on the core at once. The three exit rules
 //! carry a real enable flag from the safe-share section (`use_g_take_profit`, `trailing_stop`,
 //! `panic_if_vol_drop`) rather than the compact channel's "zero means off", so switching one off
 //! keeps the level it was switched off at.
@@ -221,6 +222,7 @@ pub(super) fn compact_blacklist_rows(
 ///     view: Shell entity used to stage changes.
 ///     blacklist_expanded: Whether to render the multiline blacklist editor.
 ///     bl_reveal: Coin highlighted on this tab, when a reveal is showing.
+///     streamer: The Moon Streamer block for the popup's core, or `None` when it reports none.
 ///     cx: Application context used to read state and render controls.
 ///     on_toggle_blacklist: Callback that toggles the blacklist editor mode.
 ///
@@ -235,6 +237,7 @@ pub(super) fn general_tab(
     view: &Entity<Shell>,
     blacklist_expanded: bool,
     bl_reveal: Option<BlacklistReveal<'_>>,
+    streamer: Option<AnyView>,
     cx: &App,
     on_toggle_blacklist: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -588,7 +591,10 @@ pub(super) fn general_tab(
                 .gap(design::ui_px(cx, 8.0))
                 .child(risks)
                 .child(leverage)
-                .child(alerts),
+                .child(alerts)
+                // The core's Moon Streamer, in the room under Actions. It acts at once and is not
+                // part of the draft OK sends; `None` for a core that reports no streamer.
+                .children(streamer.map(|block| block.into_any_element())),
         )
         .into_any_element()
 }

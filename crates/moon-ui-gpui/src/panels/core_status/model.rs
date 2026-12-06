@@ -88,6 +88,9 @@ pub(super) struct CoreStatusRow {
     /// A process restart this terminal asked for is under way (`CoreData::restart`): from the
     /// press until the core is back.
     pub(super) restarting: bool,
+    /// What the core last reported about Moon Streamer. The session refreshes the counters of a
+    /// core that uses it in the background, so the cell is at most one interval behind.
+    pub(super) moon_streamer: moon_core::feed::MoonStreamerReport,
 }
 
 /// What is known about one core's exchange API key, as of a given moment.

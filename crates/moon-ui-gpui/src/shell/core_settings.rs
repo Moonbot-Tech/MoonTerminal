@@ -323,6 +323,9 @@ impl Shell {
         self.core_settings_editors.clear();
         self.core_settings_bl_highlight = None;
         self.core_settings_bl_expanded = false;
+        // Dropped like the draft: a typed address, an unfolded report or a refusal belong to this
+        // opening, not to the next one over the same core.
+        self.core_settings_streamer = None;
     }
 
     /// Close the compact popup because the gear now opens the expert window instead.
@@ -669,6 +672,23 @@ impl Shell {
                 alpha: crate::controls::coin_token::flash_alpha(item.started),
                 error: item.error.as_deref(),
             });
+        // The Moon Streamer block lives for one opening of the popup (closing drops it) and follows
+        // the core the popup was opened over. It sits on the General tab, and only for a core that
+        // reports the streamer.
+        let streamer = (self.core_settings_tab == CoreSettingsTab::General
+            && crate::controls::moon_streamer::shows(
+                self.backend.read(cx),
+                self.core_settings_target,
+            ))
+        .then(|| {
+            let backend = self.backend.clone();
+            let page = self.core_settings_streamer.get_or_insert_with(|| {
+                cx.new(|c| crate::controls::moon_streamer::MoonStreamerBlock::new(backend, c))
+            });
+            let target = self.core_settings_target;
+            page.update(cx, |page, c| page.set_core(target, None, c));
+            AnyView::from(page.clone())
+        });
         core_settings_popup::core_settings_content(
             &ctx,
             self.core_settings_tab,
@@ -680,6 +700,7 @@ impl Shell {
             reveal,
             &view,
             tab_strip,
+            streamer,
             cx,
             move |action, window, app| {
                 cancel_view.update(app, |this, cx| {

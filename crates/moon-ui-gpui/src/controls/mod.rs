@@ -58,6 +58,7 @@ mod label_fields;
 mod manual_strat;
 mod max_ceiling;
 mod metric;
+pub(crate) mod moon_streamer;
 pub(crate) mod row_selection;
 mod scale;
 mod strips;

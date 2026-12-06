@@ -109,6 +109,8 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         // the row ids an edit carries belong to the session that issued them. A refresh changes
         // nothing and is right to arrive late.
         CoreCmd::Watchdog(cmd) => cmd.tracked_action().is_some(),
+        // A switch moves where the core takes its trades from; a refresh changes nothing.
+        CoreCmd::MoonStreamer(cmd) => cmd.is_live_action(),
         CoreCmd::SetMarket { .. }
         | CoreCmd::EditStrategyFields { .. }
         | CoreCmd::DeleteStrategy { .. }

@@ -26,6 +26,7 @@ pub mod store;
 mod commands;
 mod identity_respawn;
 mod lifecycle;
+mod moon_streamer;
 mod rec_ranges;
 
 /// Re-exported from `feed` (its producer): `CoreData::sys` is this type, so the
@@ -35,6 +36,7 @@ pub use crate::feed::{
     CoreStartupStatus, CoreSysStatus, INIT_STEPS_TOTAL, ReportSyncProgress,
 };
 pub(crate) use lifecycle::tape_listings;
+pub use moon_streamer::VIEW_REFRESH_MS as MOON_STREAMER_REFRESH_MS;
 pub use run_dispatch::{RunDispatch, RunSwitch, RunTarget};
 pub use run_state::{AutoAction, CoreRunState, RunSummary, TradingAction};
 pub use store::{BalanceState, CoreId, CoreStore, TgEventRow};

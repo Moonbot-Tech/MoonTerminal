@@ -655,3 +655,5 @@ trade_window.side.long: ru es uk tr pt vi zh
 trade_window.side.short: ru es uk tr pt vi zh
 workspace.mode.auto: ru es uk tr pt vi zh
 workspace.mode.classic: ru es uk tr pt vi zh
+# Moon Streamer is the name of Moonbot's trade-stream module, written in Latin in every language.
+moon_streamer.title: ru es uk tr pt vi zh

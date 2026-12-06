@@ -5,7 +5,9 @@
 //! core the moment they are pressed (the two cancellations after one confirming click), because
 //! none of them is a value to be reviewed before committing. Below it sit the
 //! tabs, [`general`] and [`autostart`], which edit ONE staged draft and reach the core only when OK
-//! is pressed, the way the Moonbot settings window they reproduce does.
+//! is pressed, the way the Moonbot settings window they reproduce does. One block on the General
+//! tab is outside that draft: Moon Streamer (`controls::moon_streamer`) acts on the core at once,
+//! as Moonbot's own Moon Streamer window does, and says so under itself.
 //!
 //! Every edit goes to the core the popup was opened over, resolved through
 //! `core_settings::resolve_core_settings_write` at event time. The immediate actions may not fall
@@ -202,6 +204,8 @@ pub(crate) fn core_settings_tab_strip(
 ///     bl_reveal: Coin highlighted on the blacklist, when a reveal is showing.
 ///     view: Shell entity used by tab switching, staging, OK, and Cancel.
 ///     tab_strip: Pre-rendered contrast-safe tab strip, built where a mutable window is available.
+///     streamer: The Moon Streamer block, pointed at the popup's core by the caller, or `None`
+///         when that core reports no streamer; drawn in the General tab's right column.
 ///     cx: Application context used to read state and render controls.
 ///     on_armed: Callback for a click on either two-click action (Cancel All Orders, Cancel
 ///         Entries On Exchange), told which one was clicked.
@@ -221,6 +225,7 @@ pub(crate) fn core_settings_content(
     bl_reveal: Option<BlacklistReveal<'_>>,
     view: &Entity<Shell>,
     tab_strip: AnyElement,
+    streamer: Option<AnyView>,
     cx: &App,
     on_armed: impl Fn(ArmedAction, &mut Window, &mut App) + 'static,
     on_toggle_blacklist: impl Fn(&mut Window, &mut App) + 'static,
@@ -279,6 +284,7 @@ pub(crate) fn core_settings_content(
                 view,
                 blacklist_expanded,
                 bl_reveal,
+                streamer,
                 cx,
                 on_toggle_blacklist,
             ),

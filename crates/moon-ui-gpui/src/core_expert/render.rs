@@ -3,7 +3,9 @@
 //!
 //! The frame the pages hang in, and the two contracts it holds them to: nothing editable is drawn
 //! unless the window is in [`PageState::Ready`], and the footer's two send buttons — Apply and OK
-//! — are the only path to the wire. The pages themselves live in [`super::pages`], the left
+//! — are the only path to the wire for the configuration. The service blocks keep their own
+//! requests: the Special page's watchdog and Remote blocks with their own Apply, and the General
+//! page's Moon Streamer block, which acts on the anchor at once. The pages themselves live in [`super::pages`], the left
 //! column in [`super::sidebar`].
 
 use gpui::prelude::FluentBuilder;
@@ -57,7 +59,9 @@ impl Render for CoreExpertView {
         // The page's widgets are free functions that cannot read this view back mid-render, so
         // the scope they ask is lent to the thread for exactly the body's construction.
         mixed::install(std::mem::take(&mut self.mixed));
-        let body = self.body(p, window, cx).into_any_element();
+        // Before the body, which only reads: the block's entity is created and pointed here.
+        let streamer = self.sync_streamer_block(cx);
+        let body = self.body(p, streamer, window, cx).into_any_element();
         self.mixed = mixed::take();
         // How many selected cores OK reaches, and how many it skips for want of a page.
         let (pages, skipped) = self.roster.selected_pages(&self.selection);
@@ -299,6 +303,7 @@ impl CoreExpertView {
     ///
     /// Args:
     ///     p: Active palette used by the page body and its notices.
+    ///     streamer: The anchor's Moon Streamer block for the General page, if it reports one.
     ///     window: Window forwarded to the Hotkeys sub-tab strip when that page is selected.
     ///     cx: View context used to read state and build the selected page.
     ///
@@ -307,6 +312,7 @@ impl CoreExpertView {
     fn body(
         &self,
         p: MoonPalette,
+        streamer: Option<AnyView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -394,6 +400,7 @@ impl CoreExpertView {
             bl_reveal,
             watchdog,
             remote,
+            streamer,
         };
         let page = self
             .draft

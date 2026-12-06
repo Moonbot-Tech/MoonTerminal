@@ -114,8 +114,8 @@ use commands::{CommandDrain, LocalStratEdits, StrategyPlacementGuard, drain_comm
 use convert::{
     build_captured_rows, build_snapshot_rows, client_settings_from_proto, core_features_from_proto,
     core_test_build_from_proto, core_update_progress_from_proto, license_state_from_proto,
-    overlay_captured_rows, profit_state_from_proto, runtime_state_from_proto,
-    settings_event_snapshot, sys_status_from_proto, telegram_from_proto,
+    moon_streamer_from_proto, overlay_captured_rows, profit_state_from_proto,
+    runtime_state_from_proto, settings_event_snapshot, sys_status_from_proto, telegram_from_proto,
 };
 pub use convert::{percentage_stop_price, percentage_take_price};
 use deadline::CoalescedDeadline;
@@ -1133,6 +1133,9 @@ pub(super) fn run(
                             let _ = tx.send(FeedMsg::CoreFeatures(
                                 convert::core_features_from_proto(runtime),
                             ));
+                            let _ = tx.send(FeedMsg::MoonStreamer(
+                                convert::moon_streamer_from_proto(runtime),
+                            ));
                             // An addressed update survives a dropped link on the same process: its
                             // stage is retained here and nowhere else.
                             let _ = tx.send(FeedMsg::CoreUpdateProgress(
@@ -1847,16 +1850,36 @@ pub(super) fn run(
                         runtime_state_from_proto(runtime),
                         core_features_from_proto(runtime),
                         core_update_progress_from_proto(runtime),
+                        moon_streamer_from_proto(runtime),
                     )
                 })
             },
         );
-        if let Some((state, features, update)) = runtime_state {
+        if let Some((state, features, update, streamer)) = runtime_state {
             run_state_seen.runtime = true;
             if tx.send(FeedMsg::RuntimeState(state)).is_err()
                 || tx.send(FeedMsg::CoreFeatures(features)).is_err()
                 || tx.send(FeedMsg::CoreUpdateProgress(update)).is_err()
+                || tx.send(FeedMsg::MoonStreamer(streamer)).is_err()
             {
+                break;
+            }
+        }
+        // The subscriber report a Moon Streamer request asked for (MoonBot 7.73 N2+). The library
+        // keeps the latest text; `None` means none was fetched, which sends nothing.
+        let subscribers = settings_event_snapshot(
+            &events,
+            &client,
+            |ev| {
+                matches!(
+                    ev,
+                    &Event::Settings(SettingsEvent::MoonStreamerSubscribersUpdated)
+                )
+            },
+            |state| state.settings().moon_streamer_subscribers.clone(),
+        );
+        if let Some(text) = subscribers {
+            if tx.send(FeedMsg::MoonStreamerSubscribers(text)).is_err() {
                 break;
             }
         }

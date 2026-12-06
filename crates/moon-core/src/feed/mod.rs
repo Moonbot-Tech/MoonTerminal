@@ -941,6 +941,10 @@ pub enum CoreCmd {
     /// Any other core refuses. Either answer arrives as an Engine action result, which the
     /// terminal toasts; the ticket itself is not kept.
     SetExtremeMemoryMode(bool),
+    /// One Moon Streamer request (moonproto `client.moon_streamer()`, MoonBot 7.73 N2+; on an N1
+    /// core only [`MoonStreamerCmd::SetReceive`], through `settings().set_moon_stream_enabled`).
+    /// The N2 answers arrive as Engine action results; a refresh among them is not toasted.
+    MoonStreamer(MoonStreamerCmd),
     /// Switch a core to another quote currency through moonproto `settings().set_spot_currency()`
     /// (MoonBot 7.73 N11), by the currency's wire name: a spot core, or a Binance futures core
     /// offering USDT and USDC. The feed resolves the name against the client's current BaseCheck

@@ -230,6 +230,7 @@ fn sample_row(status: ConnStatus) -> CoreStatusRow {
         version_behind: None,
         update: None,
         restarting: false,
+        moon_streamer: Default::default(),
     }
 }
 

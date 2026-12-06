@@ -815,7 +815,7 @@ fn engine_action_label(
         K::RequestStrategiesSnapshot => {
             t!("shell.engine_action.request_strategies_snapshot").to_string()
         }
-        K::MoonStreamerSettings => t!("shell.engine_action.moon_streamer_settings").to_string(),
+        K::MoonStreamer(action) => moon_streamer_action_label(*action),
         K::ExtremeMemoryMode { on: true } => {
             t!("shell.engine_action.extreme_memory_on").to_string()
         }
@@ -845,6 +845,29 @@ fn engine_action_label(
         K::DeleteStrategy { name, .. } => {
             t!("shell.engine_action.delete_strategy", name = name).to_string()
         }
+    }
+}
+
+/// The toast caption of one Moon Streamer request, naming what was switched and to what.
+fn moon_streamer_action_label(action: moon_core::feed::MoonStreamerAction) -> String {
+    use moon_core::feed::{MoonStreamerAction as A, MoonStreamerSource};
+    use rust_i18n::t;
+    match action {
+        A::Refresh => t!("shell.engine_action.moon_streamer_refresh").to_string(),
+        A::Source(MoonStreamerSource::Common) => {
+            t!("shell.engine_action.moon_streamer_source_common").to_string()
+        }
+        A::Source(MoonStreamerSource::Custom(ip)) => t!(
+            "shell.engine_action.moon_streamer_source_custom",
+            ip = ip.to_string()
+        )
+        .to_string(),
+        A::Reception { on: true } => t!("shell.engine_action.moon_streamer_rx_on").to_string(),
+        A::Reception { on: false } => t!("shell.engine_action.moon_streamer_rx_off").to_string(),
+        A::Distribution { on: true } => t!("shell.engine_action.moon_streamer_tx_on").to_string(),
+        A::Distribution { on: false } => t!("shell.engine_action.moon_streamer_tx_off").to_string(),
+        A::Reconnect => t!("shell.engine_action.moon_streamer_reconnect").to_string(),
+        A::Subscribers => t!("shell.engine_action.moon_streamer_subscribers").to_string(),
     }
 }
 

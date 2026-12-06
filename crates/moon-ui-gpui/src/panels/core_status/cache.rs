@@ -588,6 +588,7 @@ impl CoreStatusView {
                 version_behind: model::version_behind_of(server_version, fleet_newest),
                 update: b.session.core_update_phase(id).cloned(),
                 restarting: core.is_some_and(|core| core.restart.is_some()),
+                moon_streamer: core.map(|core| core.moon_streamer).unwrap_or_default(),
             });
         }
         out

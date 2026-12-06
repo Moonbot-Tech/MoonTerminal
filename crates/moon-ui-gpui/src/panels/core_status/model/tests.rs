@@ -43,6 +43,7 @@ fn row(
         version_behind: None,
         update: None,
         restarting: false,
+        moon_streamer: Default::default(),
     }
 }
 

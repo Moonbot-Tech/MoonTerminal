@@ -17,12 +17,13 @@ use crate::feed::{
     CoreIdentityFacts, CoreInitStep, CoreProblem, CoreProblemCategory, CoreProblems,
     CoreStartupState, CoreStartupStatus, CoreSysStatus, CoreTelegramActiveProxy,
     CoreTelegramAuthDetails, CoreTelegramCodeType, CoreTelegramError, CoreTelegramService,
-    CoreTelegramState, EngineActionKind, EngineActionResult, LicenseState, NewsSnapshot, OrderRow,
-    OrderTrace, OrderTracePoint, ProfitState, RuntimeState, WalletKind,
+    CoreTelegramState, EngineActionKind, EngineActionResult, LicenseState, MoonStreamerAction,
+    NewsSnapshot, OrderRow, OrderTrace, OrderTracePoint, ProfitState, RuntimeState, WalletKind,
 };
 
 mod client_edit;
 mod identity;
+mod moon_streamer;
 mod news_trace;
 mod orders;
 mod settings;
@@ -33,6 +34,7 @@ pub(super) use identity::{
     api_key_expiry_from_proto, bind_fault, conn_fault_from_proto, endpoint_fault, key_fault,
     stall_fault,
 };
+pub(super) use moon_streamer::{moon_streamer_from_proto, moon_streamer_source_to_proto};
 pub(super) use news_trace::{
     license_state_from_proto, news_snapshot_from_proto, problems_from_proto, telegram_from_proto,
 };
@@ -46,6 +48,8 @@ pub(super) use settings::{
     settings_event_snapshot, snapshot_when, startup_status_from_proto, sys_status_from_proto,
 };
 pub(super) use wallet::{engine_action_result, folders_from_proto, strategies_publish_sig};
+
+use moon_streamer::moon_streamer_source_from_proto;
 
 #[cfg(test)]
 use identity::{api_days_and_unlimited, kept_at_unix};
