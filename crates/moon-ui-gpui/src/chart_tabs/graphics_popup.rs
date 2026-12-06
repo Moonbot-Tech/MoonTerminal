@@ -602,7 +602,8 @@ fn render_graphics_popup<T: GraphicsPopupHost>(
                 )),
         )
         // A square rather than a tall strip: the crosshair's places and the lines each span the
-        // whole popup — the lines' four switches in two columns — then the trades beside the
+        // whole popup — the current-price level on its own line, the other line switches in two
+        // columns under it — then the trades beside the
         // book. Group ids are `&'static str`: they only need to be unique among their siblings,
         // and the enclosing root already carries the per-host prefix.
         .child(
@@ -611,26 +612,41 @@ fn render_graphics_popup<T: GraphicsPopupHost>(
             ),
         )
         .child(
+            // The current-price level and its caption picker share the frame's first line across
+            // the whole popup; the other switches keep their two columns under it.
             popup_group("frame-lines", t!("chart.graphics.frame_lines")).child(
-                h_flex()
+                v_flex()
                     .w(full_w)
-                    .items_start()
-                    .gap(design::ui_px(cx, COLUMN_GAP))
+                    .gap(design::ui_px(cx, 6.0))
+                    .child(level_row::level_row(
+                        id,
+                        &entity,
+                        &cfg,
+                        price_level_cb,
+                        full_w,
+                        p,
+                        cx,
+                    ))
                     .child(
-                        v_flex()
-                            .w(px(ROW_W))
-                            .gap(design::ui_px(cx, 6.0))
-                            .child(last_line_cb)
-                            .child(mark_line_cb)
-                            .child(price_level_cb)
-                            .child(core_lines_cb),
-                    )
-                    .child(
-                        v_flex()
-                            .w(px(ROW_W))
-                            .gap(design::ui_px(cx, 6.0))
-                            .child(hide_move_cb)
-                            .child(moonshot_cb),
+                        h_flex()
+                            .w(full_w)
+                            .items_start()
+                            .gap(design::ui_px(cx, COLUMN_GAP))
+                            .child(
+                                v_flex()
+                                    .w(px(ROW_W))
+                                    .gap(design::ui_px(cx, 6.0))
+                                    .child(last_line_cb)
+                                    .child(mark_line_cb)
+                                    .child(core_lines_cb),
+                            )
+                            .child(
+                                v_flex()
+                                    .w(px(ROW_W))
+                                    .gap(design::ui_px(cx, 6.0))
+                                    .child(hide_move_cb)
+                                    .child(moonshot_cb),
+                            ),
                     ),
             ),
         )
@@ -926,6 +942,7 @@ pub(super) fn graphics_popup_host<T: GraphicsPopupHost>(
 }
 
 mod cursor_rows;
+mod level_row;
 
 #[cfg(test)]
 mod tests;

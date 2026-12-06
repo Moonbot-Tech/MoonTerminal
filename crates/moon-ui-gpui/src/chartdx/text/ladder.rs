@@ -86,7 +86,7 @@ impl RenderState {
             (big_pct > 0 && max_notional > 0.0).then(|| max_notional * f32::from(big_pct) / 100.0);
         let ink = color(self.axis_label);
         // The tab's own colour once picked; until then the theme's price line, as before it existed.
-        let big_ink = color(big_color.map_or(self.ladder_big_label, |[r, g, b]| {
+        let big_ink = color(big_color.map_or(self.price_line_ink, |[r, g, b]| {
             (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
         }));
         let delta = self.label_font_delta;

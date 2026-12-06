@@ -1233,6 +1233,47 @@ fn crosshair_place_names_fit_their_dropdown_in_every_language() {
     }
 }
 
+/// Every current-price level caption home fits whole in its dropdown, in every shipped language.
+///
+/// Same measure as the crosshair places above: monospaced trigger at the control tier's 14 px,
+/// 0.6 × 14 px a cell (two for a CJK character), the two-cell caret and 14 px of padding. The keys
+/// come from `PriceLevelLabel::locale_key`, so a new home is checked too.
+///
+/// Breakage: a longer translation, or a narrower `LEVEL_DD_W`, would cut one language's home with
+/// an ellipsis while the others still read whole.
+#[test]
+fn price_level_caption_homes_fit_their_dropdown_in_every_language() {
+    const CELL_PX: f32 = 0.6 * 14.0;
+    const CARET_CELLS: usize = 2;
+    const PAD_PX: f32 = 14.0;
+    let row = read_src("chart_tabs/graphics_popup/level_row.rs");
+    let width = parse_f32_const(&row, "LEVEL_DD_W").expect("LEVEL_DD_W is a plain literal");
+    let graphics = read_core_src("config/layout/graphics.rs");
+    let keys: Vec<&str> = graphics
+        .split('"')
+        .filter(|part| part.starts_with("chart.graphics.price_level_spot."))
+        .collect();
+    assert_eq!(keys.len(), 5, "every home names its dictionary key");
+    let wide = |c: char| matches!(c, '\u{2E80}'..='\u{9FFF}' | '\u{FF00}'..='\u{FFEF}');
+    let code = code_only(&row);
+    assert!(
+        code.contains(".trigger_width_scaled(LEVEL_DD_W)")
+            && code.contains(".trigger_size(MoonButtonSize::density(cx))"),
+        "level_row.rs: the dropdown must draw at LEVEL_DD_W on the density tier this test assumes"
+    );
+    for lang in SHIPPED {
+        for key in &keys {
+            let name = locale_value("shell", lang, key);
+            let cells: usize = name.chars().map(|c| if wide(c) { 2 } else { 1 }).sum();
+            let need = (cells + CARET_CELLS) as f32 * CELL_PX + PAD_PX;
+            assert!(
+                need <= width,
+                "{lang} {key} = {name:?} needs {need} px, the dropdown has {width}"
+            );
+        }
+    }
+}
+
 /// A chart host shows ONE overlay at a time, and that has to be structural rather than remembered.
 ///
 /// Both hosts used to carry a `bool` per popup, and nothing in the code kept them apart: two of the

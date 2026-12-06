@@ -104,6 +104,50 @@ pub enum BookKind {
     Ladder,
 }
 
+/// Where the current-price level ([`ChartGraphicsCfg::price_level_line`]) prints its price.
+///
+/// The level is a reading aid: the dash says WHERE price is, the caption says WHAT it is. The
+/// homes are the crosshair figures' ones the trader already knows — against the book, inside it,
+/// at the plot's left edge — plus a plate on the price axis, the way other terminals tag the
+/// last price on their scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PriceLevelLabel {
+    /// The dash alone.
+    None,
+    /// On the chart, right-aligned against the order book's left edge, above the dash.
+    #[default]
+    Right,
+    /// Inside the order book at its left edge, above the dash.
+    Book,
+    /// At the plot's left edge, above the dash.
+    Left,
+    /// A plate on the price axis, centred on the dash. Nothing when the tab hides its axis.
+    Axis,
+}
+
+impl PriceLevelLabel {
+    /// Every home, in the order the popup lists them.
+    pub const ALL: [PriceLevelLabel; 5] = [
+        PriceLevelLabel::None,
+        PriceLevelLabel::Right,
+        PriceLevelLabel::Book,
+        PriceLevelLabel::Left,
+        PriceLevelLabel::Axis,
+    ];
+
+    /// The dictionary key of this home's name in the popup's list.
+    pub fn locale_key(self) -> &'static str {
+        match self {
+            PriceLevelLabel::None => "chart.graphics.price_level_spot.none",
+            PriceLevelLabel::Right => "chart.graphics.price_level_spot.right",
+            PriceLevelLabel::Book => "chart.graphics.price_level_spot.book",
+            PriceLevelLabel::Left => "chart.graphics.price_level_spot.left",
+            PriceLevelLabel::Axis => "chart.graphics.price_level_spot.axis",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HvolSide {
@@ -238,6 +282,11 @@ pub struct ChartGraphicsCfg {
     /// reads as off, so a chart that already shows the mid path gains no line unasked.
     #[serde(default, deserialize_with = "de_lenient_false")]
     pub price_level_line: bool,
+    /// Where the level prints its price. ABSENT reads as [`PriceLevelLabel::Right`]: the caption
+    /// is a new part of a display the trader opts into with [`Self::price_level_line`], so it
+    /// ships on, and a stored choice — `none` included — is kept as stored.
+    #[serde(default, deserialize_with = "de_price_level_label")]
+    pub price_level_label: PriceLevelLabel,
     /// Whether a MoonShot order fills its corridor between the entry and the target.
     #[serde(default = "def_true", deserialize_with = "de_lenient_true")]
     pub moonshot_zone: bool,
@@ -452,6 +501,7 @@ impl Default for ChartGraphicsCfg {
             last_price_line: true,
             mark_price_line: false,
             price_level_line: false,
+            price_level_label: PriceLevelLabel::Right,
             moonshot_zone: true,
             liquidations: false,
             core_order_lines: true,

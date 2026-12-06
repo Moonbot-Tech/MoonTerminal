@@ -106,6 +106,8 @@ impl ChartDataState {
         // level labelled «current» would be a wrong picture — and its colour, the price line's.
         let price_level_on = self.chart_graphics.price_level_line && self.draws_live_market();
         let price_level_color = rgba3(self.theme.price_line, self.theme.price_line_alpha);
+        // Where the level prints its price; `None` keeps the dash bare.
+        let price_level_spot = self.chart_graphics.price_level_label;
         // The level is drawn over the base blit, so its change needs a present but never the base
         // re-bake `pixels_changed` promotes to.
         let mut overlay_changed = false;
@@ -1290,6 +1292,10 @@ impl ChartDataState {
                 price_level_color,
                 self.last_ppp,
             );
+            // The caption's price, formatted further down once this sync has refreshed the tick.
+            let caption_price = wanted_level
+                .filter(|_| price_level_spot != moon_core::config::PriceLevelLabel::None)
+                .map(|level| level.price);
             let level_rows = moon_chart::price_level::PriceRows {
                 top: pr.view.bounds[1],
                 bottom: pr.view.bounds[1] + pr.view.bounds[3],
@@ -1843,6 +1849,21 @@ impl ChartDataState {
                     })
                 });
                 text_changed |= pr.price_tick.tick() != previous_tick;
+            }
+            // The level's caption prints its price at the axis' precision — the tick just
+            // refreshed, so a tick arriving on this sync reaches the caption on this sync too.
+            // Formatted here, on the sync, rather than in the per-frame text pass. A new text — a
+            // trade the precision can see — or a new home asks for one present; an unchanged one
+            // asks for nothing.
+            let wanted_caption = caption_price.map(|price| {
+                (
+                    price_level_spot,
+                    moon_chart::axes::format_price(price, pr.price_tick.tick()),
+                )
+            });
+            if pr.price_level_caption != wanted_caption {
+                pr.price_level_caption = wanted_caption;
+                overlay_changed = true;
             }
             let ladder_grid = if ladder_wanted {
                 let min_row_px = crate::chartdx::text::label_line_px(self.theme.label_font_delta)
