@@ -671,6 +671,43 @@ fn strategies_tree_text_step_preserves_layout_and_normalizes_hand_edits() {
     }
 }
 
+/// `layout.rs:WindowLayout::strategies_formula_helper` (#1524) must read a layout written before
+/// the key existed as `None`, and a malformed hand edit as `None` too; dropping `#[serde(default)]`
+/// or the lenient decoder would reject the whole document and reset every saved window position.
+#[test]
+fn strategies_formula_helper_loads_from_old_and_hand_edited_layouts() {
+    let old = "analytics_period = \"p-cur-month\"\n\
+               strategies_group_by_venue = true\n\
+               strategies_human_labels = true\n\
+               strategies_compact_badge = false\n";
+    let decoded: WindowLayout =
+        toml::from_str(old).expect("a layout written before the formula-helper key must load");
+    assert_eq!(decoded.strategies_formula_helper, None);
+    assert_eq!(decoded.strategies_compact_badge, Some(false));
+    assert_eq!(decoded.analytics_period.as_deref(), Some("p-cur-month"));
+
+    for (written, expected) in [
+        ("true", Some(true)),
+        ("false", Some(false)),
+        ("\"yes\"", None),
+        ("1", None),
+    ] {
+        let doc = format!("{old}strategies_formula_helper = {written}\n");
+        let decoded: WindowLayout = toml::from_str(&doc)
+            .unwrap_or_else(|error| panic!("{written} must not reject the layout: {error}"));
+        assert_eq!(decoded.strategies_formula_helper, expected, "{written}");
+        assert_eq!(decoded.analytics_period.as_deref(), Some("p-cur-month"));
+    }
+
+    let stored = WindowLayout {
+        strategies_formula_helper: Some(true),
+        ..WindowLayout::default()
+    };
+    let saved = toml::to_string(&stored).expect("layout saves");
+    let reloaded: WindowLayout = toml::from_str(&saved).expect("saved layout loads");
+    assert_eq!(reloaded.strategies_formula_helper, Some(true));
+}
+
 /// Protects `layout.rs:WindowLayout::max_core_uid` from dropping active Main-core references.
 ///
 /// The plausible edit is folding only `header_ticker` into the high-water mark. A deleted core

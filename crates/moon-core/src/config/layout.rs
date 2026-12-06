@@ -268,6 +268,13 @@ pub struct WindowLayout {
     /// `None` keeps the Strategies-owned default (on). Read leniently, like its siblings.
     #[serde(default, deserialize_with = "de_lenient")]
     pub strategies_compact_badge: Option<bool>,
+    /// Strategies: whether focusing a formula field opens the formula-helper chip column beside
+    /// the parameters.
+    ///
+    /// `None` keeps the Strategies-owned default (off, so a layout written before this key
+    /// existed hides the column). Read leniently, like its siblings.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub strategies_formula_helper: Option<bool>,
     /// Strategies, "WL distribution" tab: the order its core rows were arranged in, as core
     /// uids. The top row receives coins first. Cores it does not name follow in tree order, so
     /// an absent or partial list is complete by construction. Read leniently so a malformed hand

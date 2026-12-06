@@ -323,7 +323,9 @@ impl StrategiesView {
         // either doing visibly nothing, or, worse, silently staging into a retained state left
         // over from an earlier per-section visit that this pane is not displaying. Editing a
         // formula in full mode goes through the row's own edit-in-sections button, which switches back.
+        // In per-section mode the column also waits for its gear checkbox (#1524, off by default).
         if !self.prefs.params_full
+            && self.prefs.formula_helper
             && let Some(helper) = self.formula_helper(cx)
         {
             pane_body = pane_body.child(helper);

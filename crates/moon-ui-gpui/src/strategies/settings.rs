@@ -45,6 +45,8 @@ pub(super) struct StrategiesPrefs {
     pub(super) human_labels: bool,
     /// Whether a Compact core's root row carries the "Compact" badge.
     pub(super) compact_badge: bool,
+    /// Whether focusing a formula field opens the formula-helper chip column beside the fields.
+    pub(super) formula_helper: bool,
 }
 
 impl Default for StrategiesPrefs {
@@ -57,6 +59,11 @@ impl Default for StrategiesPrefs {
     /// shows. Human labels ship ON: they arrived on by construction, so keeping them is what
     /// leaves the pane unchanged. The Compact badge ships ON as a new display feature: it decorates
     /// rows that are already there and draws nothing on a core that is not Compact.
+    ///
+    /// The formula helper ships OFF, the one deliberate exception to "a display feature ships
+    /// ON": the column opened by itself on every formula field and took a fixed slice of the
+    /// pane from the fields, and the developer decided (#1524) that an upgrade hides it for
+    /// everyone. Whoever wants the chips back turns them on once, and that choice is stored.
     fn default() -> Self {
         Self {
             group_by_venue: true,
@@ -65,6 +72,7 @@ impl Default for StrategiesPrefs {
             params_full: false,
             human_labels: true,
             compact_badge: true,
+            formula_helper: false,
         }
     }
 }
@@ -182,18 +190,38 @@ const COMPACT_BADGE: PrefRow = PrefRow {
     store: |layout, value| layout.strategies_compact_badge = Some(value),
 };
 
+/// Open the formula-helper chip column when a formula field takes focus in per-section mode.
+///
+/// One checkbox covers the whole column, for every formula field alike; the chips themselves and
+/// what a click on one appends stay as they are. Full mode never draws the column either way.
+const FORMULA_HELPER: PrefRow = PrefRow {
+    id: "formula-helper",
+    group: DISPLAY_GROUP,
+    label: "strat.settings.formula_helper",
+    read: |prefs| prefs.formula_helper,
+    set: |prefs, value| prefs.formula_helper = value,
+    saved: |layout| layout.strategies_formula_helper,
+    store: |layout, value| layout.strategies_formula_helper = Some(value),
+};
+
 /// Every preference, in the order `restore` resolves them. Persistence covers all of them wherever
 /// their control lives.
-const PREF_ROWS: [&PrefRow; 5] = [
+const PREF_ROWS: [&PrefRow; 6] = [
     &GROUP_BY_VENUE,
     &ACTIVE_ONLY,
     &PARAMS_FULL,
     &HUMAN_LABELS,
     &COMPACT_BADGE,
+    &FORMULA_HELPER,
 ];
 
 /// The subset the settings popup renders, in display order.
-const POPUP_ROWS: [&PrefRow; 3] = [&GROUP_BY_VENUE, &HUMAN_LABELS, &COMPACT_BADGE];
+const POPUP_ROWS: [&PrefRow; 4] = [
+    &GROUP_BY_VENUE,
+    &HUMAN_LABELS,
+    &COMPACT_BADGE,
+    &FORMULA_HELPER,
+];
 
 impl StrategiesView {
     /// Apply and persist one Strategies display preference.
