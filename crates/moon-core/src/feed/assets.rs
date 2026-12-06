@@ -169,6 +169,9 @@ pub(super) fn build_assets(
     // Coin-wallet equity is usable only when every held coin contributes a finite quantity at
     // a finite positive USD price; otherwise a partial sum could masquerade as the full equity.
     let mut coin_wallet_all_priced = true;
+    // A coin balance on an inverse market marks the account as coin-margined
+    // (`coin_margined_equity`): its global row then counts coins, not dollars.
+    let mut inverse_wallet_held = false;
     for h in markets.iter() {
         let bp = h.balance_position();
         let lev = h.with(|m| m.leverage_x);
@@ -243,6 +246,9 @@ pub(super) fn build_assets(
             bp.asset_balance
         };
         let has_coin_balance = bp.asset_balance != 0.0 || bp.asset_balance_full != 0.0;
+        if has_coin_balance && contract_usd.is_some() {
+            inverse_wallet_held = true;
+        }
         if has_coin_balance && seen_coin_wallet.insert(coin.clone()) {
             let coin_px_usdt = price.p_last * rate;
             let qty_full = qty_full_for_equity.abs();
@@ -408,9 +414,13 @@ pub(super) fn build_assets(
     let global_total_usdt = global_full * rate;
     let global_free_usdt = g.btc_balance_total * rate;
     // For COIN-M, global's USDT equivalent is unusable (it is denominated in the coin, so the
-    // rate is wrong), but the deduplicated coin wallets are already summed. If global is nearly
-    // zero while coin wallets exist, use them as the quarterly/COIN-M account equity.
-    let coin_margined = global_total_usdt.abs() < 1.0 && coin_wallet_full_usdt > 1.0;
+    // rate is wrong), but the deduplicated coin wallets are already summed: use them as the
+    // quarterly/COIN-M account equity.
+    let coin_margined = coin_margined_equity(
+        inverse_wallet_held,
+        global_total_usdt,
+        coin_wallet_full_usdt,
+    );
     let (total_usdt, free_usdt) = if coin_margined {
         (coin_wallet_full_usdt, coin_wallet_free_usdt)
     } else {
@@ -564,6 +574,30 @@ fn contracts_to_coins(size: f64, contract_usd: Option<f64>, price: f64) -> f64 {
         Some(cs) if price.is_finite() && price > 0.0 => size * cs / price,
         Some(_) => f64::NAN,
     }
+}
+
+/// Whether the account's USD equity must come from its coin wallets instead of the global row.
+///
+/// A COIN-M account's global row is denominated in the coin, while its base currency reads as USD
+/// at rate 1, so `global_total_usdt` is then a coin COUNT, not dollars. Comparing that count with
+/// one dollar (the only test this used to be) held only while the account owned less than one
+/// coin: at 1.016 BTC the panel published 1.02$. A coin balance held on an inverse market is the
+/// account type itself, whatever its size, so it decides first.
+///
+/// Args:
+///     inverse_wallet_held: Some coin balance sits on an inverse (contract-sized) market.
+///     global_total_usdt: The global row's equity at the base-currency rate.
+///     coin_wallet_full_usdt: The deduplicated coin wallets' full value in USD.
+///
+/// Returns:
+///     `true` to publish the coin-wallet sum. The legacy near-zero test stays as the fallback for
+///     a coin-margined market that reports no contract size, which the inverse test cannot see.
+fn coin_margined_equity(
+    inverse_wallet_held: bool,
+    global_total_usdt: f64,
+    coin_wallet_full_usdt: f64,
+) -> bool {
+    inverse_wallet_held || (global_total_usdt.abs() < 1.0 && coin_wallet_full_usdt > 1.0)
 }
 
 /// Whether the source that ACTUALLY produced the published equity vouches for its own pricing.
