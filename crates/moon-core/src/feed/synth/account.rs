@@ -202,7 +202,7 @@ fn test_build() -> Option<crate::feed::CoreTestBuild> {
     })
 }
 
-/// A VPS Ubuntu status in the phase `MOON_SYNTH_LINUX_UPDATE` names, or `None` when it is unset.
+/// A VPS Linux status in the phase `MOON_SYNTH_LINUX_UPDATE` names, or `None` when it is unset.
 ///
 /// The only way to put the Core Status Linux row on screen without a real VPS: a live core's
 /// status changes only when its host's packages do, and pressing the button there would hold that
@@ -227,7 +227,8 @@ fn linux_update(core_uid: u64, now: f64) -> Option<crate::feed::LinuxUpdateState
         revision: 7,
         detail: match phase {
             LinuxUpdatePhase::Preparing => "Waiting for entry cancellations: BB1".to_string(),
-            LinuxUpdatePhase::Installing => "Installing Ubuntu packages".to_string(),
+            // The helper's wording since core 7.74 F1, which serves Debian and Arch as well.
+            LinuxUpdatePhase::Installing => "Installing Linux packages".to_string(),
             LinuxUpdatePhase::Done => "Linux updated; cores ready".to_string(),
             _ => String::new(),
         },
