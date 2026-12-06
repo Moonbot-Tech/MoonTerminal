@@ -1319,8 +1319,8 @@ impl CoreStatusView {
                                         .text_color(rgb(p.text_muted))
                                         .child(t!("core_update.confirm.lanes").to_string()),
                                 )
-                                // What a release press installs: the page has no release number
-                                // to show, so it at least says which package it asks the core for.
+                                // What a release press installs: says which package the core is
+                                // asked for.
                                 .when(!named, |col| {
                                     col.child(
                                         div()
