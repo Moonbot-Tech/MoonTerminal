@@ -190,6 +190,30 @@ fn only_a_full_n12_core_is_asked() {
     );
 }
 
+/// The build half serves the station's edit-history gate with its own series start (N11): an
+/// older build is final, a 7.73 number still missing its letter is not known yet.
+#[test]
+fn the_build_rule_is_shared_with_the_edit_history_gate() {
+    let history = crate::feed::strategy_history_supported;
+    assert_eq!(build_askable(Some(773), Some("N11"), history), Ok(()));
+    assert_eq!(
+        build_askable(Some(773), Some("N10"), history),
+        Err(SavedChartSkip::OldBuild)
+    );
+    assert_eq!(
+        build_askable(Some(773), None, history),
+        Err(SavedChartSkip::VersionUnknown)
+    );
+    assert_eq!(
+        build_askable(None, None, history),
+        Err(SavedChartSkip::VersionUnknown)
+    );
+    assert_eq!(
+        build_askable(Some(772), None, history),
+        Err(SavedChartSkip::OldBuild)
+    );
+}
+
 /// The rows become sorted prints with the quantity's sign as the side; a row with no price or no
 /// time is dropped, and the coverage is exactly the first to the last print.
 #[test]

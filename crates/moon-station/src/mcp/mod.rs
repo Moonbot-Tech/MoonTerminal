@@ -143,6 +143,12 @@ struct Shared {
     knowledge: knowledge::SharedKnowledge,
     http_slots: Arc<Semaphore>,
     report_slots: Arc<Semaphore>,
+    /// Core-held reads in flight at once (`report_chart`, `strategy_edit_history`). Apart from
+    /// `report_slots` on purpose: a ticket waits on a core's round trip — moonproto's pending
+    /// window, page after page — not on local SQLite, so sharing the bound let two slow cores
+    /// refuse every local report read. Bounded rather than released while waiting, so the
+    /// requests outstanding on cores stay capped.
+    ticket_slots: Arc<Semaphore>,
     /// The MoonTerminal site's search API, asked off the owner thread.
     site: Arc<site::Client>,
     /// Site requests in flight at once: each holds a blocking worker for up to two timeouts.
@@ -241,6 +247,7 @@ impl Mcp {
             knowledge,
             http_slots: Arc::new(Semaphore::new(32)),
             report_slots: Arc::new(Semaphore::new(2)),
+            ticket_slots: Arc::new(Semaphore::new(2)),
             site: Arc::new(site::Client::new()),
             site_slots: Arc::new(Semaphore::new(4)),
             candle_slots: Arc::new(Semaphore::new(2)),

@@ -125,6 +125,16 @@ pub(crate) fn reports_venue(client: &moonproto::MoonClient) -> bool {
         .is_some_and(|snap| snap.server_info().exchange_code.is_some())
 }
 
+/// A core-held research read the station asks of a core, gated on the core's build
+/// ([`SessionManager::automation_core_read_unsupported`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoreRead {
+    /// A closed trade's saved chart (`report_chart`, MoonBot 7.73 N12, not on a Compact core).
+    ReportChart,
+    /// A strategy's saved edit history (`strategy_edit_history`, MoonBot 7.73 N11).
+    StrategyHistory,
+}
+
 /// Refusal for per-venue trading on a core the feed holds no connection proof for.
 const UNBOUND_TRADING: &str = "core connection not confirmed for trading: the core has not reported its exchange or is re-identifying; check core_status and preview again";
 
@@ -379,6 +389,46 @@ impl SessionManager {
                 .core(core)
                 .and_then(|c| c.strategy_runtime_origin.as_ref()),
         )
+    }
+
+    /// Why this core may not be asked for a core-held research read now, as the status word a
+    /// station answer carries; `None` when it may.
+    ///
+    /// The terminal's own gates decide (`saved_chart::askable` for a saved chart, Compact
+    /// included; `saved_chart::build_askable` with `strategy_history_supported` for the edit
+    /// history), on the build the store holds, which a restart withholds until MoonProto confirms
+    /// the new process. An older core stays silent on either request, so asking it would only
+    /// wait out moonproto's pending window.
+    ///
+    /// `None` for a core that is not Ready as well: the store drops the build when a core leaves
+    /// Ready, and such a core is refused as not connected by the request itself, never answered
+    /// with a build status.
+    pub fn automation_core_read_unsupported(
+        &self,
+        core: CoreId,
+        read: CoreRead,
+    ) -> Option<&'static str> {
+        use crate::market::trade_replay::saved_chart::{SavedChartSkip, askable, build_askable};
+        let compact = self.automation_compact(core) == Some(true);
+        let data = self
+            .store()
+            .core(core)
+            .filter(|data| data.status == ConnStatus::Ready)?;
+        let (version, suffix) = (data.server_version, data.server_version_suffix.as_deref());
+        let verdict = match read {
+            CoreRead::ReportChart => askable(version, suffix, compact),
+            CoreRead::StrategyHistory => {
+                build_askable(version, suffix, crate::feed::strategy_history_supported)
+            }
+        };
+        verdict.err().map(|skip| match skip {
+            SavedChartSkip::VersionUnknown => "build_unknown",
+            SavedChartSkip::OldBuild => "unsupported_build",
+            SavedChartSkip::Compact => "compact_core",
+            // Not returned by the build gates; the Ready check above already let such a core
+            // through to the request's own refusal.
+            SavedChartSkip::NotConnected | SavedChartSkip::NoClient => "core_unavailable",
+        })
     }
 
     /// Request exactly the selected part of a saved report chart from the connected core.

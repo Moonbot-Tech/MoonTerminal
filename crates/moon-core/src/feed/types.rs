@@ -42,6 +42,7 @@ pub use core_test_build::{CoreTestBuild, CoreTestBuildStatus, CoreTestBuildVersi
 pub use core_update_progress::{
     CoreUpdateProgress, CoreUpdateStage, addressed_update_supported, core_extreme_memory_supported,
     core_restart_supported, dex_switch_supported, report_chart_supported,
+    strategy_history_supported,
 };
 pub use core_watchdog::{
     CoreServiceResult, CoreWatchdogEntry, CoreWatchdogState, ServiceAction, ServiceDomain,

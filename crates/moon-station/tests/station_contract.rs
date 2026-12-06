@@ -249,14 +249,27 @@ fn the_station_calls_only_its_share_of_the_session() {
             );
         }
         if path == mcp_history {
-            // Read saved edits from this core with the caller's scoped read grant.
-            allowed.insert("automation_strategy_history".to_owned());
+            // Read saved edits from this core with the caller's scoped read grant, after the
+            // core's build says it can answer.
+            allowed.extend(
+                [
+                    "automation_strategy_history",
+                    "automation_core_read_unsupported",
+                ]
+                .map(str::to_string),
+            );
         }
         if path == mcp_capture {
             allowed.extend(["sessions", "store", "automation_logs"].map(str::to_string));
         }
         if path == mcp_chart {
-            allowed.insert("automation_report_chart".to_string());
+            allowed.extend(
+                [
+                    "automation_report_chart",
+                    "automation_core_read_unsupported",
+                ]
+                .map(str::to_string),
+            );
         }
         let called = methods_called_on(&code, "session", false);
         let extra: Vec<_> = called.difference(&allowed).collect();

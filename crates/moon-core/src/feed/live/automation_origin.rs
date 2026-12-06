@@ -43,6 +43,12 @@ pub(super) struct ProofLifecycle<O> {
     /// The runtime proof was withdrawn only because the identity refreshed, not by a boundary:
     /// the process that sent the packet is still the one answering, so the next mint restores it.
     runtime_carry: bool,
+    /// The MoonBot process now answering has sent a runtime packet on this client. Cleared only
+    /// when another process answers (`server_restarted`, `retire`), not by a link blip, so a
+    /// resume on the same process can vouch for what it already reported. Kept here rather than
+    /// read from the feed's `RunStateSeen`, which a light station never sets (its event filter
+    /// drops strategy events before that point).
+    reported_by_process: bool,
     /// The core switched market. Nothing is minted again on this client; the respawn the switch
     /// requests replaces the whole run.
     retired: bool,
@@ -55,6 +61,7 @@ impl<O> Default for ProofLifecycle<O> {
             runtime: None,
             runtime_unbound: false,
             runtime_carry: false,
+            reported_by_process: false,
             retired: false,
         }
     }
@@ -79,9 +86,31 @@ impl<O: Clone> ProofLifecycle<O> {
         self.withdraw()
     }
 
+    /// The link resumed on the same process (`Connected { fresh: false }` once init is done),
+    /// after its boundary was drained.
+    ///
+    /// A resume repeats neither init nor the run-state resync, and the protocol has no request for
+    /// run state, so the core may never send another runtime packet; the feed republishes the
+    /// retained one instead. The same evidence vouches for the next mint here, under the same
+    /// guard: only a runtime state THIS process already reported, never one a restarted core's
+    /// predecessor left in the retained snapshot.
+    ///
+    /// Args:
+    ///     retained: The retained snapshot still holds a runtime state.
+    pub(super) fn resumed(&mut self, retained: bool) {
+        self.runtime_unbound |= retained && self.reported_by_process && !self.retired;
+    }
+
     /// The core switched market: a boundary after which this run never mints again.
     pub(super) fn retire(&mut self) -> Changed {
         self.retired = true;
+        self.server_restarted()
+    }
+
+    /// A different MoonBot process answers (`LifecycleEvent::ServerRestart`): a boundary after
+    /// which nothing the predecessor reported, retained by the library, may vouch again.
+    pub(super) fn server_restarted(&mut self) -> Changed {
+        self.reported_by_process = false;
         self.boundary()
     }
 
@@ -156,6 +185,7 @@ impl<O: Clone> ProofLifecycle<O> {
         if boundary_pass || self.retired {
             return Changed::default();
         }
+        self.reported_by_process = true;
         match &self.origin {
             Some(origin) if current(origin) => {
                 self.runtime = Some(origin.clone());

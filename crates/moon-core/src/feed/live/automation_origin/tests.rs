@@ -95,3 +95,51 @@ fn a_stale_proof_is_dropped_before_a_new_one_is_minted() {
     assert!(mint(&mut proofs, 2).origin);
     assert_eq!(proofs.origin(), Some(&2));
 }
+
+/// A link resume on the same process repeats no runtime packet: the runtime it already reported
+/// vouches for the next proof, as the feed's retained run-state republish does.
+#[test]
+fn a_resume_on_the_same_process_re_mints_the_runtime_proof_without_a_packet() {
+    let mut proofs = ProofLifecycle::default();
+    mint(&mut proofs, 1);
+    proofs.runtime_packet(false, |_| true);
+    proofs.boundary();
+    proofs.resumed(true);
+    let minted = mint(&mut proofs, 2);
+    assert!(minted.runtime);
+    assert_eq!(proofs.runtime(), Some(&2));
+    // Nothing retained, nothing to vouch for.
+    proofs.boundary();
+    proofs.resumed(false);
+    assert!(!mint(&mut proofs, 3).runtime);
+}
+
+/// After a server restart the retained runtime belongs to the departed process, so a resume
+/// cannot vouch for it even though the library still holds it; only a packet from the new process
+/// can, and then a later resume vouches for that one.
+#[test]
+fn a_resume_after_a_restart_keeps_the_predecessors_runtime_out() {
+    let mut proofs = ProofLifecycle::default();
+    mint(&mut proofs, 1);
+    proofs.runtime_packet(false, |_| true);
+    proofs.server_restarted();
+    proofs.boundary();
+    proofs.resumed(true);
+    assert!(!mint(&mut proofs, 2).runtime);
+    assert_eq!(proofs.runtime(), None);
+    assert!(proofs.runtime_packet(false, |_| true).runtime);
+    proofs.boundary();
+    proofs.resumed(true);
+    assert!(mint(&mut proofs, 3).runtime);
+}
+
+/// A packet drained in a boundary pass may predate the restart, so it does not count as the new
+/// process having reported.
+#[test]
+fn a_packet_in_the_restart_pass_does_not_count_as_reported() {
+    let mut proofs = ProofLifecycle::<u32>::default();
+    proofs.server_restarted();
+    proofs.runtime_packet(true, |_| true);
+    proofs.resumed(true);
+    assert!(!mint(&mut proofs, 1).runtime);
+}

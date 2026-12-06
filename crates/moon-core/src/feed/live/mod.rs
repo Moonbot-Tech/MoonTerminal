@@ -839,12 +839,21 @@ pub(super) fn run(
             if station.is_some() {
                 let changed = match &ev {
                     LifecycleEvent::MarketChanged { .. } => station_proofs.retire(),
+                    LifecycleEvent::ServerRestart => station_proofs.server_restarted(),
                     LifecycleEvent::Connected { fresh: false }
                     | LifecycleEvent::Reconnecting
-                    | LifecycleEvent::ServerRestart
                     | LifecycleEvent::Disconnected => station_proofs.boundary(),
                     _ => automation_origin::Changed::default(),
                 };
+                // A resume on the same process: what it already reported vouches again, as the
+                // run-state republish below the license request does (`resumed`).
+                if reconnected && matches!(&ev, LifecycleEvent::Connected { fresh: false }) {
+                    station_proofs.resumed(
+                        client
+                            .snapshot()
+                            .is_some_and(|state| state.strats().strategies_running().is_some()),
+                    );
+                }
                 boundary_pass |= matches!(
                     &ev,
                     LifecycleEvent::MarketChanged { .. }

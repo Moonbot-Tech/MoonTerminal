@@ -475,6 +475,16 @@ async fn owner_channel_preserves_chart_busy_and_read_timeout_recovery() {
         panic!("busy owner admission succeeded");
     };
     assert_eq!(tool_error(&error)["error_code"], "REPORT_READERS_BUSY");
+    // A saved chart or edit history refused for want of a core-read slot is its own retryable
+    // refusal, not the local report readers' one.
+    let (reply, result) = oneshot::channel::<anyhow::Result<super::super::OwnerReply>>();
+    assert!(reply.send(Err(CoreReadsBusy.into())).is_ok());
+    let Err(error) = result.await.unwrap() else {
+        panic!("busy core-read admission succeeded");
+    };
+    let busy = tool_error(&error);
+    assert_eq!(busy["error_code"], "CORE_READS_BUSY");
+    assert_eq!(busy["retryable"], true);
     assert_eq!(
         tool_error(&owner_timeout(true))["error_code"],
         "STATION_READ_TIMEOUT"

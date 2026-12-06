@@ -178,6 +178,7 @@ fn shared() -> Arc<Shared> {
         )),
         http_slots: Arc::new(Semaphore::new(8)),
         report_slots: Arc::new(Semaphore::new(2)),
+        ticket_slots: Arc::new(Semaphore::new(2)),
         site: Arc::new(super::super::site::Client::new()),
         site_slots: Arc::new(Semaphore::new(1)),
         candle_slots: Arc::new(Semaphore::new(1)),

@@ -1309,7 +1309,12 @@ Saved chart requests still use one correlated core request for the selected wire
 `report_chart` applies inclusive UTC bounds to samples after decoding and pages in saved order.
 The reply gives the observed range of the stored series, selected samples and returned page.
 Mini-candle time is the stored candle timestamp. Chart samples and geometry provide no continuous
-market coverage or execution attribution.
+market coverage or execution attribution. `report_chart` and `strategy_edit_history` hold
+their own two `ticket_slots`, apart from the local report readers' `report_slots`, because they
+wait on a core's round trip rather than on SQLite. A core whose build cannot answer (saved charts:
+7.73 N12, not Compact; edit history: N11), or whose build is not reported yet, is not asked at
+all. It is answered at once with an `unsupported_build`, `compact_core` or `build_unknown`
+status, decided by the terminal's own gates (`saved_chart::askable`, `build_askable`).
 
 `recorded_archive` reads the existing Station stores under the report reader limit. Tape and price
 windows use the current core's checked venue and exact native market, and each decoded time page is
@@ -1335,9 +1340,10 @@ withdrawn (a reconnect, a restart awaiting its identity, an identity refresh bef
 mint). Market and order reads are likewise unbound then; strategy reads report `active` as
 null (`awaiting_current_runtime`) and the report market catalogue is left out until a proof is
 held again. On a core that reports an exchange code, a station `StrategyDelete` also needs a
-strategy runtime packet seen on the current proof; a core with no exchange code keeps the
-retained-snapshot guard (stopped and unchecked). The terminal's own commands, settings sequences
-and publication gates never consult any of this.
+strategy runtime packet seen on the current proof, or, after a link resume on the same
+process, the runtime that process had already reported (the run state the feed republishes); a
+core with no exchange code keeps the retained-snapshot guard (stopped and unchecked). The
+terminal's own commands, settings sequences and publication gates never consult any of this.
 
 Questions about the terminal itself go to the MoonTerminal site, not to a copy of it: `mcp/site.rs`
 asks the site's search API (`GET /api/v1/{search,faq,screen,release}` on `moonterminal.pro`, then

@@ -169,21 +169,40 @@ pub fn askable(
     suffix: Option<&str>,
     compact: bool,
 ) -> Result<(), SavedChartSkip> {
+    build_askable(version, suffix, crate::feed::report_chart_supported)?;
+    if compact {
+        return Err(SavedChartSkip::Compact);
+    }
+    Ok(())
+}
+
+/// Whether a core with this build may be sent an addressed request that `supported` gates, with
+/// an unknown build or a 7.73 number still missing its deciding letter told apart from a final
+/// refusal. The build half of [`askable`], shared with the station's other core-held reads.
+///
+/// Args:
+///     version: `ServerInfo::server_version`.
+///     suffix: `ServerInfo::version_suffix`.
+///     supported: The request's build rule, such as `feed::report_chart_supported`.
+///
+/// Returns:
+///     `Ok` when it may be sent, else `VersionUnknown` or `OldBuild`.
+pub fn build_askable(
+    version: Option<u32>,
+    suffix: Option<&str>,
+    supported: fn(Option<u32>, Option<&str>) -> bool,
+) -> Result<(), SavedChartSkip> {
     if version.is_none() {
         return Err(SavedChartSkip::VersionUnknown);
     }
-    if !crate::feed::report_chart_supported(version, suffix) {
+    if !supported(version, suffix) {
         // Whether any letter could make this number supported — true only for the series whose
         // letter decides, so 7.72 and older stay final without restating the series number here.
-        let letter_decides =
-            suffix.is_none() && crate::feed::report_chart_supported(version, Some("N4294967295"));
+        let letter_decides = suffix.is_none() && supported(version, Some("N4294967295"));
         return Err(match letter_decides {
             true => SavedChartSkip::VersionUnknown,
             false => SavedChartSkip::OldBuild,
         });
-    }
-    if compact {
-        return Err(SavedChartSkip::Compact);
     }
     Ok(())
 }

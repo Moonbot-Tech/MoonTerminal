@@ -32,7 +32,9 @@ pub(super) fn execute(
             )?;
             // Station-only: on a core the feed can bind (it reports an exchange code), a deletion
             // needs a runtime report observed on this very connection, so a retained snapshot
-            // from before a reconnect or restart cannot vouch for "stopped".
+            // the predecessor of a restarted process left cannot vouch for "stopped"; after a link
+            // resume on the same process, the runtime it already reported does
+            // (`automation_origin::ProofLifecycle::resumed`).
             ensure!(
                 snap.server_info().exchange_code.is_none()
                     || strategy_runtime.is_some_and(|origin| origin.matches(client, &snap)),

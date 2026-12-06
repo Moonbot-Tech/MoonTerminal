@@ -259,6 +259,16 @@ pub fn failure(args: &Selection, error: moonproto::ReportChartError) -> Value {
         "coverage":"Unknown. No partial chart was returned. A timeout alone cannot identify a legacy core."})
 }
 
+/// The answer for a core that was not asked at all: its build or mode does not serve saved charts
+/// (`status` from `SessionManager::automation_core_read_unsupported`).
+pub fn unsupported(args: &Selection, status: &str) -> Value {
+    json!({"core":args.core,"report_uid":args.report_uid,"view":args.view,
+        "source":"core_saved_report_chart","status":status,
+        "requested_utc_ms":args.from_ms.zip(args.to_ms),
+        "detail":"Not requested: saved charts need MoonBot 7.73 N12 or later and a core that is not in Compact mode. build_unknown passes once the core reports its build.",
+        "coverage":"Unknown. Nothing was asked of the core."})
+}
+
 /// The same projection serves every caller, including a direct tail request without a summary round trip.
 pub fn project(args: &Selection, chart: &ReportChart) -> Result<Value> {
     use View::*;

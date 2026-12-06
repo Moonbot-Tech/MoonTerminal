@@ -663,6 +663,18 @@ impl std::fmt::Display for ReportReadersBusy {
 }
 impl std::error::Error for ReportReadersBusy {}
 
+/// Every core-held read slot (`Shared::ticket_slots`) is taken; refused before any request left
+/// for a core, so repeating is safe.
+#[derive(Debug)]
+pub(super) struct CoreReadsBusy;
+
+impl std::fmt::Display for CoreReadsBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("core reads busy; retry later")
+    }
+}
+impl std::error::Error for CoreReadsBusy {}
+
 /// A read the owner did not answer in time: safe to repeat, unlike a timed-out action.
 #[derive(Debug)]
 struct OwnerReadTimeout;
@@ -690,6 +702,9 @@ fn tool_error(error: &anyhow::Error) -> Value {
     if error.is::<ReportReadersBusy>() {
         json!({"error":error.to_string(),"error_code":"REPORT_READERS_BUSY","retryable":true,
             "instruction":"Wait briefly and repeat the same read."})
+    } else if error.is::<CoreReadsBusy>() {
+        json!({"error":error.to_string(),"error_code":"CORE_READS_BUSY","retryable":true,
+            "instruction":"Another saved chart or edit history is still waiting on a core. Wait briefly and repeat the same read."})
     } else if error.is::<OwnerReadTimeout>() {
         json!({"error":error.to_string(),"error_code":"STATION_READ_TIMEOUT","retryable":true,
             "instruction":"Wait briefly and repeat the same read."})
@@ -1013,7 +1028,7 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             super::chart::TOOL,
-            "Read one N12+ saved closed-trade chart using core and signed decimal report_uid from reports_query. Summary lists series and observed bounds. Supply inclusive UTC from_ms/to_ms together on trades, mini_candles, move_points, last_price, last_avg_price or mark_price. Bounds select stored samples only, with no inference about candle constituents or continuous coverage. Use offset or tail=true within the selection, or follow next_page. Use figure_index from figures for move_points. Omitted section, empty selection, inaccessible file and failure are distinct.",
+            "Read one N12+ saved closed-trade chart using core and signed decimal report_uid from reports_query. Summary lists series and observed bounds. Supply inclusive UTC from_ms/to_ms together on trades, mini_candles, move_points, last_price, last_avg_price or mark_price. Bounds select stored samples only, with no inference about candle constituents or continuous coverage. Use offset or tail=true within the selection, or follow next_page. Use figure_index from figures for move_points. Omitted section, empty selection, inaccessible file and failure are distinct. A core whose build or mode cannot serve saved charts is not asked: status unsupported_build, compact_core, or build_unknown (retry once the core reports its build).",
             json!({"core":core,"report_uid":{"type":"string","pattern":"^-?[1-9][0-9]{0,18}$"},
                 "view":{"enum":["summary","trades","mini_candles","segments","figures","move_points","last_price","last_avg_price","mark_price"]},
                 "figure_index":offset,"offset":offset,"tail":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":100},
@@ -1022,7 +1037,7 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             super::history::TOOL,
-            "Read saved strategy edits directly from a connected MoonBot 7.73 N11+ core, including edits while Station was offline. For a trade use core, strategy_id and open_utc_ms from reports_query. With open_precision_ms=1000, edits in that second cannot be ordered against entry. A core without a measured clock offset has no confirmed UTC entry. Supply a UTC interval [from_ms,to_ms) of up to 31 days around entry and optionally at_ms to locate relevant recorded edits per field. Strategy IDs can be reused; the journal cannot establish a strategy lifecycle. These are saved settings, not an open position's effective stop.",
+            "Read saved strategy edits directly from a connected MoonBot 7.73 N11+ core, including edits while Station was offline. For a trade use core, strategy_id and open_utc_ms from reports_query. With open_precision_ms=1000, edits in that second cannot be ordered against entry. A core without a measured clock offset has no confirmed UTC entry. Supply a UTC interval [from_ms,to_ms) of up to 31 days around entry and optionally at_ms to locate relevant recorded edits per field. Strategy IDs can be reused; the journal cannot establish a strategy lifecycle. These are saved settings, not an open position's effective stop. An older core is not asked: status unsupported_build, or build_unknown until the core reports its build; neither says anything about edits.",
             json!({"core":core,"strategy_id":core,"from_ms":{"type":"integer","minimum":0},"to_ms":{"type":"integer","minimum":1},"at_ms":{"type":"integer","minimum":0},"fields":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":64},"offset":offset}),
             &["core","strategy_id","from_ms","to_ms"], true,
         ),
