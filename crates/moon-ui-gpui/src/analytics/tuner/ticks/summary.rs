@@ -47,6 +47,9 @@ pub(super) enum Verdict {
     Running {
         done: usize,
         total: usize,
+        /// What the run has done, in thousandths — the bar: the finished restarts and the work of
+        /// the running ones ([`super::estimate::run_permille`]).
+        permille: u16,
         left: Option<Duration>,
         points: usize,
         /// Stop was pressed and the run is winding down to its best so far: no time left to
@@ -111,16 +114,17 @@ pub(super) enum Unchecked {
 /// fact would credit that error to every V1, an answer that moved nothing included. Where the
 /// model has no such replay the fact stands in, and can only refuse.
 pub(super) fn verdict_of(
-    running: Option<(usize, usize, Option<Duration>, usize, bool)>,
+    running: Option<(usize, usize, u16, Option<Duration>, usize, bool)>,
     too_few: Option<usize>,
     refusal: Option<&str>,
     result: Option<&SearchResult>,
     has_changes: bool,
 ) -> Verdict {
-    if let Some((done, total, left, points, stopping)) = running {
+    if let Some((done, total, permille, left, points, stopping)) = running {
         return Verdict::Running {
             done,
             total,
+            permille,
             left,
             points,
             stopping,
@@ -437,6 +441,7 @@ pub(super) fn change_rows(
 impl SummaryModel {
     /// Build advice from the displayed point, deferring sample refusal until its tape answers.
     pub(super) fn from_state(state: &TicksState, scope_label: String, human_labels: bool) -> Self {
+        let permille = state.sugg.run_permille().unwrap_or(0);
         let running = match &state.sugg {
             SuggState::Idle => None,
             SuggState::Running {
@@ -444,22 +449,14 @@ impl SummaryModel {
                 total,
                 started,
                 estimate,
-                parallel,
                 stopping,
                 ..
             } => Some((
                 handle.completed(),
                 *total,
+                permille,
                 (!*stopping)
-                    .then(|| {
-                        remaining_time(
-                            handle.completed(),
-                            *total,
-                            started.elapsed(),
-                            *estimate,
-                            *parallel,
-                        )
-                    })
+                    .then(|| remaining_time(permille, started.elapsed(), *estimate))
                     .flatten(),
                 handle.points(),
                 *stopping,

@@ -34,6 +34,10 @@ struct Signals {
     stage: AtomicU64,
     /// Outer points scored by a whole inner search. See [`SearchHandle::points`].
     points: AtomicUsize,
+    /// Points scored by every restart, running or finished. See [`SearchHandle::scored`].
+    scored: AtomicUsize,
+    /// Points scored by the restarts that finished. See [`SearchHandle::finished_scored`].
+    finished_scored: AtomicUsize,
     /// Test seam: finish at the first answer. See [`SearchHandle::finish_on_answer`].
     #[cfg(test)]
     finish_on_answer: AtomicBool,
@@ -137,6 +141,32 @@ impl SearchHandle {
     /// Record one outer point scored by a whole inner search.
     pub(crate) fn record_point(&self) {
         self.0.points.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Points the restarts have scored so far, the ones still running included — the work a
+    /// search has done between two finished restarts. An Entry/Exit restart replays the whole
+    /// sample per point and runs for minutes, all of them side by side, so the restart count
+    /// alone stands at zero for most of a run (2026-12-06: 0 of 100 after a minute and 5 276
+    /// points). Zero for a search that does not count its points.
+    pub fn scored(&self) -> usize {
+        self.0.scored.load(Ordering::Relaxed)
+    }
+
+    /// Record one point scored by a restart.
+    pub(crate) fn record_scored(&self) {
+        self.0.scored.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Points scored by the restarts that finished: with [`Self::completed`], what one restart
+    /// costs on this run, and with [`Self::scored`], what the running ones have done.
+    pub fn finished_scored(&self) -> usize {
+        self.0.finished_scored.load(Ordering::Relaxed)
+    }
+
+    /// Record the points of a restart that finished, just before [`Self::record_restart`]: a
+    /// reader then never sees a finished restart whose points are missing from the sum.
+    pub(crate) fn record_finished_scored(&self, points: usize) {
+        self.0.finished_scored.fetch_add(points, Ordering::Relaxed);
     }
 
     /// Whether any unit of work was dropped unfinished, i.e. the answer is less than was asked

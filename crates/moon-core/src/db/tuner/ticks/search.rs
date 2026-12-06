@@ -341,11 +341,19 @@ fn search(
     // The best points the restarts met: the one to answer, and the one beside it that leaves
     // deals open (`candidate`).
     let tracker = candidate::Tracker::default();
+    // Points each restart scored, for the progress of a run whose restarts each take minutes
+    // (`SearchHandle::scored`); a point the corridor refuses is counted too, as the size counts
+    // it (`search_size`).
+    let restart_scored: Vec<std::sync::atomic::AtomicUsize> = (0..restarts)
+        .map(|_| std::sync::atomic::AtomicUsize::new(0))
+        .collect();
     // How a restart scores a point, offering it to the tracker on the way. An exit search walks
     // by the answer's own score; a search of the Entry group steers by what a point makes on the
     // deals it closed (`Steer::Closed`) and, under an entry point, walks the exit to close its
     // deals first (`Steer::Closing`).
     let scored_in = |restart: usize, steer: Steer, point: &Point| -> Option<Tally> {
+        handle.record_scored();
+        restart_scored[restart].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let replayed = replay_point(point)?;
         if replayed.open > 0 {
             unclosed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -473,6 +481,9 @@ fn search(
                         handle,
                     )
                 }?;
+                handle.record_finished_scored(
+                    restart_scored[restart].load(std::sync::atomic::Ordering::Relaxed),
+                );
                 handle.record_restart();
                 Some(Run {
                     restart,
