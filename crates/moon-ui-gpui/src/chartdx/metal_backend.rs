@@ -394,6 +394,11 @@ pub struct MetalLayers {
     /// The trade clusters, drawn with the marker pipeline from a buffer of their own.
     clusters: Vec<MarkerGpu>,
     clusters_dirty: bool,
+    /// The current-price level (`moon_chart::price_level`), zero or one instance, drawn with the
+    /// horizontal-line pipeline from a buffer of its own so a price that moves a row never
+    /// re-uploads the order geometry.
+    price_level: Vec<HLineGpu>,
+    price_level_dirty: bool,
     volume_buy_max: f32,
     volume_sell_max: f32,
     bg_uniform: BufferSlot,
@@ -417,6 +422,7 @@ pub struct MetalLayers {
     seg_buffer: BufferSlot,
     marker_buffer: BufferSlot,
     cluster_buffer: BufferSlot,
+    price_level_buffer: BufferSlot,
     candle_buffer: BufferSlot,
     candle_style_uniform: BufferSlot,
     path_buffer: BufferSlot,
@@ -479,6 +485,8 @@ impl MetalLayers {
             markers: Vec::new(),
             clusters: Vec::new(),
             clusters_dirty: true,
+            price_level: Vec::new(),
+            price_level_dirty: true,
             volume_buy_max: 1e-6,
             volume_sell_max: 1e-6,
             bg_uniform: BufferSlot::default(),
@@ -500,6 +508,7 @@ impl MetalLayers {
             seg_buffer: BufferSlot::default(),
             marker_buffer: BufferSlot::default(),
             cluster_buffer: BufferSlot::default(),
+            price_level_buffer: BufferSlot::default(),
             candle_buffer: BufferSlot::default(),
             candle_style_uniform: BufferSlot::default(),
             path_buffer: BufferSlot::default(),
@@ -905,6 +914,14 @@ impl MetalLayers {
         previous
     }
 
+    /// Replace the current-price level; `None` draws none. Drawn over the blit every frame, so a
+    /// new level does not rebake the base.
+    pub fn set_price_level(&mut self, level: Option<&LineInstance>) {
+        self.price_level.clear();
+        self.price_level.extend(level.map(hl_of));
+        self.price_level_dirty = true;
+    }
+
     /// Rewrites markers in place by index and re-uploads only the marker buffer. Markers draw
     /// after the base cache, so unlike `set_userdata` this leaves the cached base valid.
     ///
@@ -958,6 +975,7 @@ impl MetalLayers {
         self.seg_buffer = BufferSlot::default();
         self.marker_buffer = BufferSlot::default();
         self.cluster_buffer = BufferSlot::default();
+        self.price_level_buffer = BufferSlot::default();
         self.candle_buffer = BufferSlot::default();
         self.candle_style_uniform = BufferSlot::default();
         self.candles.invalidate_gpu();
@@ -1165,6 +1183,11 @@ impl MetalLayers {
         if !self.clusters.is_empty() {
             set_storage(encoder, 1, self.cluster_buffer.buffer());
             draw(encoder, &pipelines.marker, 6, self.clusters.len() as u64);
+        }
+        // The current-price level over the candles and the clusters, under every order line.
+        if !self.price_level.is_empty() {
+            set_storage(encoder, 1, self.price_level_buffer.buffer());
+            draw(encoder, &pipelines.hline, 6, self.price_level.len() as u64);
         }
         if !self.hlines.is_empty() {
             set_storage(encoder, 1, self.hline_buffer.buffer());
@@ -1919,6 +1942,11 @@ impl MetalLayers {
             self.cluster_buffer
                 .write(device, "moon_chart_clusters", &self.clusters);
             self.clusters_dirty = false;
+        }
+        if self.price_level_dirty || self.price_level_buffer.buffer.is_none() {
+            self.price_level_buffer
+                .write(device, "moon_chart_price_level", &self.price_level);
+            self.price_level_dirty = false;
         }
         if self.candle_buffer.buffer.is_none() {
             self.candles.invalidate_gpu();

@@ -227,7 +227,8 @@ fn render_graphics_popup<T: GraphicsPopupHost>(
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    // --- Lines frame: the two core price lines, the live order trail, the MoonShot corridor. ---
+    // --- Lines frame: the two core price lines, the current-price level, the core's order lines,
+    // the live order trail, the MoonShot corridor. ---
     // Each price line has a toggle of its own: the orange LastPrice and the blue MarkPrice. A
     // market whose provider reports no mark price draws none regardless of the flag.
     let last_line_cb = flag_cb(
@@ -245,6 +246,16 @@ fn render_graphics_popup<T: GraphicsPopupHost>(
         "chart.graphics.mark_price_line",
         cfg.mark_price_line,
         |c, v| c.mark_price_line = v,
+    );
+    // A dashed LEVEL across the plot at the current price (#1497), not a third price path: the
+    // two above draw prices along time, this one marks where price is now.
+    let price_level_cb = flag_cb(
+        &entity,
+        id,
+        "price-level-line",
+        "chart.graphics.price_level_line",
+        cfg.price_level_line,
+        |c, v| c.price_level_line = v,
     );
     // The order lines the core's own chart still keeps on the market: asked for when the chart
     // opens, drawn where this terminal saw nothing itself. Off asks the core nothing.
@@ -611,6 +622,7 @@ fn render_graphics_popup<T: GraphicsPopupHost>(
                             .gap(design::ui_px(cx, 6.0))
                             .child(last_line_cb)
                             .child(mark_line_cb)
+                            .child(price_level_cb)
                             .child(core_lines_cb),
                     )
                     .child(

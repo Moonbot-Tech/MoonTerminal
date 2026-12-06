@@ -627,6 +627,11 @@ pub(in crate::chartdx) struct PaneRender {
     pub(in crate::chartdx) price_scan_window: Option<(f32, f32, f32)>,
     pub(in crate::chartdx) cached_tick_price: Option<(f32, f32)>,
     pub(in crate::chartdx) cached_last_price: Option<f32>,
+    /// The current-price level this pane last handed its layers (#1497), `None` while it draws
+    /// none. Compared row by row against the wanted one (`moon_chart::price_level::level_update`)
+    /// so a trade inside the same pixel row uploads nothing. Reset with the pane, whose fresh
+    /// layers draw no level either.
+    pub(in crate::chartdx) price_level: Option<moon_chart::layers::LineInstance>,
     /// Whether this pane has ever had price data of its OWN in the window — trades, candles or an
     /// order line — as opposed to the last price and the order-book band, which are only kept on
     /// screen. Decides whether the price fit may fall back to those references; see `fit_band`.
@@ -896,6 +901,7 @@ impl PaneRender {
             price_scan_window: None,
             cached_tick_price: None,
             cached_last_price: None,
+            price_level: None,
             saw_window_data: false,
             cached_order_price: None,
             active: false,

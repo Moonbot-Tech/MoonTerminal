@@ -38,6 +38,8 @@ impl WgpuLayers {
             markers: Vec::new(),
             clusters: Vec::new(),
             clusters_dirty: true,
+            price_level: Vec::new(),
+            price_level_dirty: true,
             volume_buy_max: 1e-6,
             volume_sell_max: 1e-6,
             bg_uniform: BufferSlot::default(),
@@ -61,6 +63,7 @@ impl WgpuLayers {
             seg_buffer: BufferSlot::default(),
             marker_buffer: BufferSlot::default(),
             cluster_buffer: BufferSlot::default(),
+            price_level_buffer: BufferSlot::default(),
             candle_buffer: BufferSlot::default(),
             candle_style_uniform: BufferSlot::default(),
             path_buffer: BufferSlot::default(),
@@ -358,6 +361,14 @@ impl WgpuLayers {
         previous
     }
 
+    /// Replace the current-price level; `None` draws none. Drawn over the blit every frame, so a
+    /// new level does not rebake the base.
+    pub fn set_price_level(&mut self, level: Option<&LineInstance>) {
+        self.price_level.clear();
+        self.price_level.extend(level.map(hl_of));
+        self.price_level_dirty = true;
+    }
+
     pub fn needs_base_cache(&self, gpu: &RawGpuAccess) -> bool {
         self.base_cache.needs_rebuild(gpu)
     }
@@ -385,6 +396,7 @@ impl WgpuLayers {
         self.seg_buffer = BufferSlot::default();
         self.marker_buffer = BufferSlot::default();
         self.cluster_buffer = BufferSlot::default();
+        self.price_level_buffer = BufferSlot::default();
         self.candle_buffer = BufferSlot::default();
         self.candle_style_uniform = BufferSlot::default();
         self.path_buffer = BufferSlot::default();

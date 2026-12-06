@@ -182,6 +182,16 @@ impl WgpuLayers {
                 self.clusters.len() as u32,
             );
         }
+        // The current-price level over the candles and the clusters, under every order line.
+        if !self.price_level.is_empty() {
+            draw_pipeline(
+                pass,
+                &pipelines.hline,
+                &binds.price_level,
+                6,
+                self.price_level.len() as u32,
+            );
+        }
         if !self.hlines.is_empty() {
             draw_pipeline(
                 pass,

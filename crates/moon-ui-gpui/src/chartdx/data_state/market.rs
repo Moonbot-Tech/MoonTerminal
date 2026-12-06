@@ -101,6 +101,14 @@ impl ChartDataState {
                 0.0,
             ],
         };
+        // The current-price level (#1497): the switch, gated once for the sync on a chart that has a
+        // current price at all — a frozen replay or a historical chart shows a past market, where a
+        // level labelled «current» would be a wrong picture — and its colour, the price line's.
+        let price_level_on = self.chart_graphics.price_level_line && self.draws_live_market();
+        let price_level_color = rgba3(self.theme.price_line, self.theme.price_line_alpha);
+        // The level is drawn over the base blit, so its change needs a present but never the base
+        // re-bake `pixels_changed` promotes to.
+        let mut overlay_changed = false;
         // `shape` is per PANE — whether its clusters are drawn — and is set beside them below.
         let next_tick_style = TickStyleGpu {
             buy: rgb4(self.theme.tick_buy),
@@ -1273,6 +1281,31 @@ impl ChartDataState {
                 pr.gpu_prepare_dirty = true;
                 pixels_changed = true;
             }
+            // The level follows `last_price` — the number the «Цена» caption prints — and is
+            // re-uploaded only when the pixel row it lands on moves under the view just set: a
+            // trade inside the same row, or a mouse move, costs one comparison here.
+            let wanted_level = moon_chart::price_level::wanted_level(
+                price_level_on && !self.orderbook_only,
+                last_price,
+                price_level_color,
+                self.last_ppp,
+            );
+            let level_rows = moon_chart::price_level::PriceRows {
+                top: pr.view.bounds[1],
+                bottom: pr.view.bounds[1] + pr.view.bounds[3],
+                view_price0: pr.view.view_price0,
+                price_to_px: pr.view.price_to_px,
+            };
+            if let Some(next) = moon_chart::price_level::level_update(
+                pr.price_level.as_ref(),
+                wanted_level,
+                level_rows,
+            ) {
+                pr.price_level = next;
+                pr.layers.set_price_level(next.as_ref());
+                pr.gpu_prepare_dirty = true;
+                overlay_changed = true;
+            }
             pr.epoch_ms = pane.view.epoch_ms;
             pr.right_margin_frac = pane.view.right_margin_frac;
             // The camera walks only while the anchor does: a per-chart Pause (#688) stops the
@@ -2383,7 +2416,7 @@ impl ChartDataState {
         if pixels_changed || (book_changed && PlatformLayers::BOOK_IN_BASE) {
             st.base_dirty = true;
         }
-        if pixels_changed || cursor_changed || text_changed || book_changed {
+        if pixels_changed || cursor_changed || text_changed || book_changed || overlay_changed {
             st.needs_present = true;
         }
         drop(container);
