@@ -8,7 +8,10 @@
 //! each member supplies its own Orders, PnL, Session, Pos and active leverage. The single-core
 //! scope displays those rows directly. [`grouped`] folds them by venue and market for multi-core
 //! scopes, unless the column menu's "One row per core" (`layout.screener_rows_per_core`) keeps
-//! every core's line. Rows come from moon-core's `MarketDataSource::screener_rows`.
+//! every core's line. The same menu's "Remember selection"
+//! (`layout.screener_remember_selection`) hands the bottom bar's selection to the next window of
+//! the run through [`ScreenerSelection`], kept in memory on `Backend`. Rows come from moon-core's
+//! `MarketDataSource::screener_rows`.
 //!
 //! [`view`] owns state, window rendering, and [`open`]; [`table`] owns the column schema, formatting,
 //! sorting, and row rendering. [`prepared`] holds coherent market publications and applies the
@@ -26,5 +29,5 @@ mod prepared;
 mod table;
 mod view;
 
-pub(crate) use view::ScreenerView;
 pub use view::open;
+pub(crate) use view::{ScreenerSelection, ScreenerView};

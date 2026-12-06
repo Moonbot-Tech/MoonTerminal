@@ -942,6 +942,14 @@ pub struct WindowLayout {
     /// leniently so a malformed hand edit cannot discard the complete window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_rows_per_core: Option<bool>,
+    /// Screener: whether a closed window's bottom-bar selection (sources, Type, Listed, Market,
+    /// Vol., auto-figures filter) comes back in the next window of the same run.
+    ///
+    /// Only the switch is saved; the selection itself is kept in memory and never survives a
+    /// restart. `None` is off, the default the trader asked for. Read leniently, like its
+    /// neighbour, so a malformed hand edit cannot discard the complete window layout.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_remember_selection: Option<bool>,
     /// Panel-tab index in its "home" tab strip at DETACH time, so returning it to the dock restores
     /// THE SAME position rather than the canonical priority position. Key: `group:panel`
     /// (for example, `default:Orders`). No entry → return by priority.

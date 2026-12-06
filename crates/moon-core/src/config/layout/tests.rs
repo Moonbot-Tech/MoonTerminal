@@ -1513,6 +1513,30 @@ fn screener_rows_per_core_round_trips_without_endangering_layout() {
     }
 }
 
+/// `layout.rs:WindowLayout::screener_remember_selection` must survive a restart, load an older
+/// file as off (the default the trader chose), and never let a malformed hand edit take the
+/// neighbouring Screener settings down with it.
+#[test]
+fn screener_remember_selection_round_trips_and_defaults_off() {
+    let saved = WindowLayout {
+        screener_remember_selection: Some(true),
+        ..WindowLayout::default()
+    };
+    let encoded = toml::to_string(&saved).expect("the layout must serialize");
+    let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load");
+    assert_eq!(decoded.screener_remember_selection, Some(true));
+
+    let absent: WindowLayout = toml::from_str("screener_rows_per_core = true\n")
+        .expect("a layout written before the switch must remain readable");
+    assert_eq!(absent.screener_remember_selection, None);
+
+    let malformed: WindowLayout =
+        toml::from_str("screener_rows_per_core = true\nscreener_remember_selection = 3\n")
+            .expect("a malformed switch must not reject the layout");
+    assert_eq!(malformed.screener_rows_per_core, Some(true));
+    assert_eq!(malformed.screener_remember_selection, None);
+}
+
 /// The header clock's compatibility offset must survive as the seed city migration reads.
 ///
 /// Breakage this pins: deleting `layout.rs:header_clock_offset_min` as dead code once

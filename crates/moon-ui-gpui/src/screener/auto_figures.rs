@@ -93,7 +93,9 @@ pub(super) type Answer = (CoreId, String, MarketScan);
 
 /// The answers of the latest press, by provider and market.
 ///
-/// Lives on the Screener window for its session and is never written to disk. A press starts a
+/// Lives on the Screener window for its session and is never written to disk; with the column
+/// menu's "Remember selection" on, a finished book is handed to the next window of the same run
+/// (`view::remember`). A press starts a
 /// new run ([`Self::begin`]), which drops every earlier answer, and only the slices of THAT run land
 /// ([`Self::apply`]): a late slice of a run the user restarted is recognised by its number and
 /// dropped.

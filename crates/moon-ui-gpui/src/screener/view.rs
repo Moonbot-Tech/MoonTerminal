@@ -35,7 +35,25 @@ use super::table::{
     short_listed_captions,
 };
 
+mod remember;
 mod scan;
+
+pub(crate) use remember::ScreenerSelection;
+
+/// `state` holding `text` with the cursor after it, as typing it would have left the box.
+///
+/// `default_value` leaves the cursor before the text, so a box restored by "Remember selection"
+/// and reached from the keyboard would take the next keystroke in front of what it holds;
+/// `set_value` puts the cursor at the end and emits no change event.
+fn filled(
+    mut state: MoonInputState,
+    text: String,
+    window: &mut Window,
+    cx: &mut Context<MoonInputState>,
+) -> MoonInputState {
+    state.set_value(text, window, cx);
+    state
+}
 
 /// What the Type list offers, in menu order. `None` is an exchange this build cannot name.
 const TYPE_CHOICES: [Option<MarketKind>; 4] = [
@@ -151,6 +169,9 @@ pub struct ScreenerView {
     /// The saved choice to list a multi-core scope one row per core
     /// (`layout.screener_rows_per_core`), mirrored here so a re-select reads no layout.
     rows_per_core: bool,
+    /// The saved "Remember selection" switch (`layout.screener_remember_selection`), mirrored here
+    /// for the release hook that hands the bottom bar to the next window (`remember`).
+    remember_selection: bool,
     /// Workspace scope marker over every live session, or `None` when the preset is unresolved.
     /// A resolved full scope still keeps a marker whose facts are empty. Screener is a group-less
     /// singleton with no `EffectiveCoreScope` of its own, so this is built with
@@ -176,7 +197,10 @@ pub struct ScreenerView {
     /// Sort key from `COLS` and descending/ascending direction.
     sort_key: String,
     sort_desc: bool,
-    /// Session-only core filter, not persisted, as in Orders. Empty means every core.
+    /// Session-only core filter, never written to disk, as in Orders. Empty means every core.
+    ///
+    /// This field and the other bottom-bar controls marked session-only below are handed to the
+    /// next window of the same run while "Remember selection" is on (`remember`).
     sel_cores: HashSet<CoreId>,
     /// Session-only: the market kinds ticked in the Type list. Empty means every kind; `None`
     /// among them is an exchange this build cannot name.
@@ -197,7 +221,8 @@ pub struct ScreenerView {
     col_order_cache: Vec<SharedString>,
     /// One trailing refresh coalesces feed events without losing their final publication.
     refresh_task: Option<Task<()>>,
-    /// Session-only: the latest Calculate press's auto-figure answers (`screener::auto_figures`).
+    /// Session-only: the latest Calculate press's auto-figure answers (`screener::auto_figures`);
+    /// only a finished run is handed on (`remember::finished_book`).
     scan_book: Rc<super::auto_figures::ScanBook>,
     /// The run a press started; replacing it stops the old one at its next slice.
     scan_task: Option<Task<()>>,
@@ -224,9 +249,31 @@ impl ScreenerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let coin_input = cx.new(|cx| MoonInputState::new(window, cx).placeholder("BTC"));
-        let dvol_input =
-            cx.new(|cx| MoonInputState::new(window, cx).default_value(DEFAULT_MIN_VOL));
+        // The bottom bar a previous window of this run left, when the switch asks for it.
+        let remember_selection = backend
+            .read(cx)
+            .layout
+            .screener_remember_selection
+            .unwrap_or(false);
+        let restored = remember_selection
+            .then(|| backend.read(cx).screener_selection.clone())
+            .flatten();
+        let coin_text = restored
+            .as_ref()
+            .map_or("", |r| r.coin.as_str())
+            .to_string();
+        let dvol_text = restored
+            .as_ref()
+            .map_or(DEFAULT_MIN_VOL, |r| r.dvol.as_str())
+            .to_string();
+        let coin_input = cx.new(|cx| {
+            let state = MoonInputState::new(window, cx).placeholder("BTC");
+            filled(state, coin_text, window, cx)
+        });
+        let dvol_input = cx.new(|cx| {
+            let state = MoonInputState::new(window, cx);
+            filled(state, dvol_text, window, cx)
+        });
         for input in [&coin_input, &dvol_input] {
             cx.subscribe(input, |this: &mut Self, _, ev: &MoonInputEvent, cx| {
                 let _stall = crate::diag::stall::span(
@@ -243,8 +290,13 @@ impl ScreenerView {
 
         // Read by the approach choice of the auto-figures list alone, so a change re-selects the
         // published rows and starts no publication.
+        let scan_pct_text = restored
+            .as_ref()
+            .map_or(String::new(), |r| r.scan_pct.clone());
         let scan_pct_input = cx.new(|cx| {
-            MoonInputState::new(window, cx).placeholder(scan::DEFAULT_APPROACH_PCT.to_string())
+            let state =
+                MoonInputState::new(window, cx).placeholder(scan::DEFAULT_APPROACH_PCT.to_string());
+            filled(state, scan_pct_text, window, cx)
         });
         cx.subscribe(
             &scan_pct_input,
@@ -367,17 +419,33 @@ impl ScreenerView {
         })
         .detach();
 
+        // Hand the bottom bar to the next window of this run. Read from the switch as it stands at
+        // close, so turning it off while the window is open keeps nothing.
+        cx.on_release(|this, app| {
+            if !this.remember_selection {
+                return;
+            }
+            let selection = this.selection(app);
+            this.backend
+                .update(app, |b, _| b.screener_selection = Some(selection));
+        })
+        .detach();
+
         let rows_per_core = backend
             .read(cx)
             .layout
             .screener_rows_per_core
             .unwrap_or(false);
+        let restored_scan = restored
+            .as_ref()
+            .map(|r| (r.scan_choice, r.scan_book.clone().unwrap_or_default()));
         let mut this = Self {
             backend,
             rows: Rc::new(Vec::new()),
             cores_shown: 0,
             grouped_scope: false,
             rows_per_core,
+            remember_selection,
             prepared: Default::default(),
             prepare_task: None,
             prepare_seq: 0,
@@ -394,17 +462,23 @@ impl ScreenerView {
             dvol_input,
             sort_key: restored_sort.0,
             sort_desc: restored_sort.1,
-            sel_cores: HashSet::new(),
-            type_sel: HashSet::new(),
-            listed_sel: HashSet::new(),
+            sel_cores: restored
+                .as_ref()
+                .map_or_else(HashSet::new, |r| r.sel_cores.clone()),
+            type_sel: restored
+                .as_ref()
+                .map_or_else(HashSet::new, |r| r.type_sel.clone()),
+            listed_sel: restored.map_or_else(HashSet::new, |r| r.listed_sel),
             exchange_logos_ready: false,
             visible_cols,
             table_state,
             col_order_cache,
             refresh_task: None,
-            scan_book: Rc::default(),
+            scan_book: restored_scan
+                .as_ref()
+                .map_or_else(Rc::default, |(_, book)| book.clone()),
             scan_task: None,
-            scan_choice: scan::ScanChoice::Any,
+            scan_choice: restored_scan.map_or(scan::ScanChoice::Any, |(choice, _)| choice),
             scan_pct_input,
             opened_mark: None,
             rows_scroll: MoonVirtualListScrollHandle::new(),
@@ -644,8 +718,9 @@ impl ScreenerView {
         self.table_state.update(cx, move |state, _| {
             state.set_sort(indicator_key, indicator_ascending)
         });
-        // The auto-figures column sorts by answers that live for this window's session only, so
-        // its sort is not stored: the next open would sort by an empty column. The sort stored
+        // The auto-figures column sorts by answers that live in memory only (at most handed to the
+        // next window of the run by "Remember selection"), so its sort is not stored: the next
+        // open would sort by an empty column. The sort stored
         // before it stays, and comes back on reopen.
         if store && self.sort_key != super::auto_figures::AUTO_FIGURES_KEY {
             let preference =
@@ -1176,6 +1251,19 @@ impl ScreenerView {
             .checked(self.rows_per_core)
             .on_click(move |_, _, app| {
                 rows_view.update(app, |t, cx| t.set_rows_per_core(!t.rows_per_core, cx));
+            }),
+        );
+        let remember_view = view.clone();
+        menu = menu.item(
+            MoonMenuItem::with_key(
+                "col-remember-selection",
+                t!("screener.remember_selection").to_string(),
+            )
+            .checked(self.remember_selection)
+            .on_click(move |_, _, app| {
+                remember_view.update(app, |t, cx| {
+                    t.set_remember_selection(!t.remember_selection, cx)
+                });
             }),
         );
         menu = menu.item(MoonMenuItem::separator());
