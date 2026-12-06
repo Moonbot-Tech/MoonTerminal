@@ -359,6 +359,30 @@ fn sparse_chart_graphics_use_the_new_defaults_without_rewriting_saved_values() {
     assert!(typo.mark_price_line);
 }
 
+/// The level's caption ships on for a profile saved before it existed, a stored choice — `none`
+/// above all — survives a reload, and a home from a newer build costs only the caption.
+#[test]
+fn price_level_caption_defaults_right_and_keeps_a_stored_choice() {
+    let old: ChartGraphicsCfg =
+        toml::from_str("price_level_line = true\n").expect("a pre-caption profile loads");
+    assert_eq!(old.price_level_label, PriceLevelLabel::Right);
+    let off: ChartGraphicsCfg =
+        toml::from_str("price_level_label = \"none\"\n").expect("a stored home loads");
+    assert_eq!(off.price_level_label, PriceLevelLabel::None);
+    let saved = toml::to_string(&ChartGraphicsCfg {
+        price_level_label: PriceLevelLabel::Axis,
+        ..ChartGraphicsCfg::default()
+    })
+    .expect("graphics serialize");
+    let back: ChartGraphicsCfg = toml::from_str(&saved).expect("graphics round-trip");
+    assert_eq!(back.price_level_label, PriceLevelLabel::Axis);
+    let newer: ChartGraphicsCfg =
+        toml::from_str("price_level_label = \"ticker\"\nmark_price_line = true\n")
+            .expect("an unknown home must not reject the block");
+    assert_eq!(newer.price_level_label, PriceLevelLabel::Right);
+    assert!(newer.mark_price_line);
+}
+
 /// Dropping the legacy-opacity migration would leave an old tab drawing at 34%, while migrating
 /// neighbours would silently rewrite a hand-edited choice.
 #[test]

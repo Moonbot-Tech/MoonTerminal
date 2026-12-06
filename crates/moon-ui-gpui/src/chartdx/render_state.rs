@@ -174,10 +174,11 @@ pub(in crate::chartdx) struct RenderState {
     pub(in crate::chartdx) axis_label: u32,
     pub(in crate::chartdx) caption_label: u32,
     pub(in crate::chartdx) readout_label: u32,
-    /// Ladder rows at or past the highlight threshold print their volume in the last-price line's
-    /// colour (`ChartTheme.price_line`), the orange a DOM ladder marks its walls with — unless the
-    /// tab picked a colour of its own (`ChartGraphicsCfg::ladder_big_color`), which wins.
-    pub(in crate::chartdx) ladder_big_label: u32,
+    /// The last-price line's colour (`ChartTheme.price_line`) as text ink. Ladder rows at or past
+    /// the highlight threshold print their volume in it — the orange a DOM ladder marks its walls
+    /// with — unless the tab picked a colour of its own (`ChartGraphicsCfg::ladder_big_color`),
+    /// which wins; the current-price level's caption prints in it, so it reads as the dash's.
+    pub(in crate::chartdx) price_line_ink: u32,
     /// Order-line and cursor label font-size adjustment in pixels from `ChartTheme.label_font_delta`.
     /// `text/runs.rs` applies it through label draw/measure helpers used by the line-label column and
     /// cursor readout in `text/prepare.rs`.
@@ -944,11 +945,13 @@ impl RenderState {
                 let label = moon_chart::axes::format_price(price, pr.price_tick.tick());
                 let text_w = readout_text_width(&label, pr.readout_price_width);
                 let line_h = pr.readout_price_line_h.max(1.0);
-                let x = if axis_on_right {
-                    pane_right - 3.0
-                } else {
-                    (plot_left - 3.0).max(pane_left + READOUT_INSET + READOUT_PAD_X + text_w)
-                };
+                let x = super::text::axis_readout_x(
+                    axis_on_right,
+                    pane_left,
+                    pane_right,
+                    plot_left,
+                    text_w,
+                );
                 let dst = readout_rect_dst(x, cy_log, text_w, line_h, 1.0, 0.5, sf);
                 pr.readout_rects.push(ReadoutRect { dst, bg, border, m });
             }

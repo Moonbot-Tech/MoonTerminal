@@ -694,6 +694,27 @@ impl RenderState {
                 &mut placed,
             )?;
 
+            // The current-price level's price, at the home the tab chose, on the row of the dash
+            // the layers hold. After the order and figure captions, so it prints over them; before
+            // the crosshair's values, which stay on top where the two meet.
+            let level_axis_span = match self.panes[idx].price_level {
+                Some(level) => {
+                    let frame = super::price_level_caption::LevelCaptionFrame {
+                        row: line_y(level.price),
+                        plot_left,
+                        plot_top,
+                        plot_bottom,
+                        zone_left,
+                        pane_left,
+                        pane_right,
+                        axis: (!axis_hidden).then_some(axis_on_right),
+                        gap: cursor_label_gap(level.thickness, sf),
+                    };
+                    self.draw_price_level_caption(ctx, idx, &frame, &mut placed)?
+                }
+                None => None,
+            };
+
             // Sells-to-zone mode marker: a badge riding the crosshair while the mode is armed,
             // so the mode is visible where the eyes already are — Moonbot marks its own
             // cursor the same way. Deliberately NOT behind the crosshair-label switch: that switch
@@ -833,12 +854,13 @@ impl RenderState {
                         readout_metrics_changed = true;
                     }
                     // Right places the badge at the panel's right edge beyond the book; Left uses the left gutter.
-                    let x = if axis_on_right {
-                        pane_right - 3.0
-                    } else {
-                        (plot_left - 3.0)
-                            .max(pane_left + READOUT_INSET + READOUT_PAD_X + metrics.width.as_f32())
-                    };
+                    let x = axis_readout_x(
+                        axis_on_right,
+                        pane_left,
+                        pane_right,
+                        plot_left,
+                        metrics.width.as_f32(),
+                    );
                     let dst = readout_rect_dst(x, cy_log, metrics, 1.0, 0.5, sf);
                     self.draw_label_text(ctx, &label, x, cy_log, 1.0, 0.5, readout)?;
                     skip_price_label_y = Some(rect_y_range_log(dst, sf));
@@ -994,7 +1016,13 @@ impl RenderState {
                 let price = y_min + (plot_bottom - y) / price_to_px.max(1e-6);
                 let overlaps_readout = skip_price_label_y
                     .is_some_and(|(top, bottom)| y >= top - 1.0 && y <= bottom + 1.0);
+                // The level's axis plate stays on screen while the pointer is away, so a grid label
+                // whose text would touch it — not just one centred inside it — gives way.
+                let overlaps_level = level_axis_span.is_some_and(|(top, bottom)| {
+                    y >= top - LINE_H * 0.5 && y <= bottom + LINE_H * 0.5
+                });
                 if y >= plot_top - 1.0
+                    && !overlaps_level
                     && y <= plot_bottom + 1.0
                     && !overlaps_readout
                     && (last_y - y).abs() >= min_v_gap

@@ -321,6 +321,40 @@ fn pct_hsla(v: f32, positive: u32, negative: u32) -> Hsla {
     color(if v >= 0.0 { positive } else { negative })
 }
 
+/// Inset of a price-axis plate's right edge from the axis' outer edge, logical pixels.
+const AXIS_READOUT_INSET: f32 = 3.0;
+
+/// The right-edge X of a plate printed on the price axis — the crosshair's price and the
+/// current-price level's caption — in logical pixels.
+///
+/// One answer for every plate on the axis, and for the backdrop drawn under the crosshair's (in
+/// `render_state.rs`), so a plate and its text cannot land at two different places. On the right
+/// axis the plate hugs the pane's right edge; on the left one it hugs the plot, pushed right only
+/// as far as a text wider than the gutter needs to stay inside the pane.
+///
+/// Args:
+///     axis_on_right: Whether the tab shows its axis right of the order book.
+///     pane_left: The pane's left edge.
+///     pane_right: The pane's right edge.
+///     plot_left: The plot's left edge, where a left axis ends.
+///     text_w: The plate's text width.
+///
+/// Returns:
+///     The X the text's right edge is anchored at (alignment 1.0).
+pub(in crate::chartdx) fn axis_readout_x(
+    axis_on_right: bool,
+    pane_left: f32,
+    pane_right: f32,
+    plot_left: f32,
+    text_w: f32,
+) -> f32 {
+    if axis_on_right {
+        pane_right - AXIS_READOUT_INSET
+    } else {
+        (plot_left - AXIS_READOUT_INSET).max(pane_left + READOUT_INSET + READOUT_PAD_X + text_w)
+    }
+}
+
 fn clamp_anchor(value: f32, min: f32, max: f32) -> f32 {
     if min <= max {
         value.clamp(min, max)
@@ -742,6 +776,7 @@ pub(in crate::chartdx) use clusters::{
 mod ladder;
 pub(in crate::chartdx) use ladder::format_ladder_labels;
 mod prepare;
+mod price_level_caption;
 mod ruler;
 mod runs;
 mod tick_volume;

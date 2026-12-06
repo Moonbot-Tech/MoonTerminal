@@ -603,7 +603,7 @@ pub(in crate::chartdx) struct PaneRender {
     /// The tab's ladder highlight threshold, percent of `ladder_max_notional`; `0` is off.
     pub(in crate::chartdx) ladder_big_pct: u8,
     /// The tab's own colour for those highlighted volumes; `None` follows the theme's price line
-    /// (`RenderState::ladder_big_label`). Copied from the tab's graphics like the threshold.
+    /// (`RenderState::price_line_ink`). Copied from the tab's graphics like the threshold.
     pub(in crate::chartdx) ladder_big_color: Option<[u8; 3]>,
     /// Right end, in logical pixels, of the widest row volume the ladder printed THIS present;
     /// `None` when it printed none. The crosshair's "past the volumes" home clears it.
@@ -632,6 +632,13 @@ pub(in crate::chartdx) struct PaneRender {
     /// so a trade inside the same pixel row uploads nothing. Reset with the pane, whose fresh
     /// layers draw no level either.
     pub(in crate::chartdx) price_level: Option<moon_chart::layers::LineInstance>,
+    /// The level's caption: where it prints and its formatted price, `None` while the pane draws
+    /// no level or the tab chose no caption. Formatted on every sync — a data revision, never a
+    /// frame — and replaced only when the home or the text changes, so a trade that moves neither
+    /// asks for no present. The text pass places it on [`Self::price_level`]'s row, so caption and
+    /// dash cannot sit a row apart.
+    pub(in crate::chartdx) price_level_caption:
+        Option<(moon_core::config::PriceLevelLabel, String)>,
     /// Whether this pane has ever had price data of its OWN in the window — trades, candles or an
     /// order line — as opposed to the last price and the order-book band, which are only kept on
     /// screen. Decides whether the price fit may fall back to those references; see `fit_band`.
@@ -902,6 +909,7 @@ impl PaneRender {
             cached_tick_price: None,
             cached_last_price: None,
             price_level: None,
+            price_level_caption: None,
             saw_window_data: false,
             cached_order_price: None,
             active: false,
