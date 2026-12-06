@@ -420,9 +420,11 @@ fn release_by_number_failures_name_the_versions() {
         update_tooltip(&wrong, None),
         "The core updated, but to 7.73 instead of 7.74"
     );
-    let missing = failed(UpdateFailure::VersionNotFound);
+    let missing = failed(UpdateFailure::VersionNotFound {
+        name: "MoonBot-N8".into(),
+    });
     assert_eq!(
-        update_tooltip(&missing, Some(&UpdateTarget::Named("MoonBot-N8".into()))),
+        update_tooltip(&missing, None),
         "The core did not find build MoonBot-N8 on the MoonBot server"
     );
 }

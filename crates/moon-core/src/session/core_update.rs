@@ -780,7 +780,12 @@ impl SessionManager {
                         // its own wording; same gate, same counter.
                         let failure = match data.last_update_refusal {
                             Some(CoreUpdateRefusal::VersionNotFound) => {
-                                UpdateFailure::VersionNotFound
+                                UpdateFailure::VersionNotFound {
+                                    name: match target {
+                                        UpdateTarget::Named(name) => name.clone(),
+                                        _ => String::new(),
+                                    },
+                                }
                             }
                             Some(CoreUpdateRefusal::WrongName) | None => UpdateFailure::Rejected,
                         };

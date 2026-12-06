@@ -114,7 +114,7 @@ core_update.menu.unavailable: "No disponible — núcleo no listo o ya actualiz�
 core_update.phase.failed.version_not_found: "El núcleo no encontró la build %{name} en el servidor de MoonBot"
 core_update.phase.failed.version_not_found_bare: "El núcleo no encontró esta build en el servidor de MoonBot"
 core_update.phase.failed.already_on_release: "El núcleo ya ejecuta %{running}, no anterior a %{wanted}: no se puede instalar una versión anterior, MoonBot solo guarda la actual"
-core_update.phase.failed.release_not_prepared: "No hay paquete de la versión %{wanted} preparado en el núcleo; preparado: %{prepared}. Use «Actualizar a la versión estable»"
+core_update.phase.failed.release_not_prepared: "No hay paquete de la versión %{wanted} preparado en el núcleo; preparado: %{prepared}. Use «Actualizar a la versión de lanzamiento»"
 core_update.phase.prepared_none: "ninguno"
 core_update.phase.failed.wrong_release: "El núcleo se actualizó, pero a %{landed} en lugar de %{wanted}"
 core_update.target.release_version: "Versión %{version}"

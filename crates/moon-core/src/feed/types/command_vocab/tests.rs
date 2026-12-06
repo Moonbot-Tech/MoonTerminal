@@ -60,7 +60,10 @@ fn the_updaters_version_not_found_line_is_a_refusal() {
         "[updater] Command result: Version not found"
     ));
     assert!(is_core_update_version_not_found(
-        "12:00:01 [updater] Command result: Version not found  "
+        "  [updater] Command result: Version not found  "
+    ));
+    assert!(!is_core_update_version_not_found(
+        "diagnostic: [updater] Command result: Version not found"
     ));
     assert!(!is_core_update_version_not_found(
         "[updater] Command result: Version not found yet"

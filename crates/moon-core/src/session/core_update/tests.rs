@@ -1378,6 +1378,13 @@ fn a_typed_release_is_sent_only_when_the_core_can_install_it() {
     assert_eq!(release_version_refusal(774, Some(773), Some(774)), None);
     assert_eq!(release_version_refusal(774, Some(773), None), None);
     assert_eq!(
+        release_version_refusal(774, Some(774), Some(774)),
+        Some(UpdateFailure::AlreadyOnRelease {
+            wanted: 774,
+            running: 774,
+        })
+    );
+    assert_eq!(
         release_version_refusal(774, Some(774), Some(0)),
         Some(UpdateFailure::AlreadyOnRelease {
             wanted: 774,
@@ -1489,6 +1496,14 @@ fn a_typed_release_landing_elsewhere_is_reported() {
             landed: 773,
         })
     );
+    // The link came back to the same process: no install, not a wrong one.
+    assert_eq!(
+        verified_outcome(&wanted, Some(773), 773, None, false),
+        CoreUpdateOutcome::Unchanged {
+            version: 773,
+            to_suffix: None,
+        }
+    );
     assert_eq!(
         verified_outcome(&wanted, Some(773), 774, None, true),
         CoreUpdateOutcome::Succeeded {
@@ -1561,7 +1576,9 @@ fn version_not_found_finishes_a_named_update_at_once() {
     assert_eq!(
         manager.core_update_phase(41),
         Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
-            UpdateFailure::VersionNotFound
+            UpdateFailure::VersionNotFound {
+                name: "MoonBot-N8".to_string(),
+            }
         )))
     );
     assert_eq!(manager.core_updates.lanes[&cases[0].1].active, None);

@@ -239,9 +239,9 @@ pub enum CoreUpdateRefusal {
 pub const CORE_UPDATE_NOT_FOUND_LINE: &str = "[updater] Command result: Version not found";
 
 /// Whether a raw `ServerLogEvent.msg` line is the core's updater saying the requested build does
-/// not exist on the MoonBot server: [`CORE_UPDATE_NOT_FOUND_LINE`], case-sensitive, as the whole
-/// line or as its tail after the core's own prefix (a timestamp), with nothing but whitespace after
-/// it. The same phrase inside other text (a quoted command, a longer sentence) is not this answer.
+/// not exist on the MoonBot server: [`CORE_UPDATE_NOT_FOUND_LINE`], case-sensitive, as the WHOLE
+/// message (surrounding whitespace aside). MoonProto carries the log time apart from the text, so
+/// the updater's line arrives bare; the same phrase inside other text is not this answer.
 ///
 /// Args:
 ///     msg: Decoded core log text.
@@ -249,11 +249,7 @@ pub const CORE_UPDATE_NOT_FOUND_LINE: &str = "[updater] Command result: Version 
 /// Returns:
 ///     `true` when the line is that answer.
 pub fn is_core_update_version_not_found(msg: &str) -> bool {
-    let line = msg.trim_end();
-    let Some(head) = line.strip_suffix(CORE_UPDATE_NOT_FOUND_LINE) else {
-        return false;
-    };
-    head.chars().next_back().is_none_or(char::is_whitespace)
+    msg.trim() == CORE_UPDATE_NOT_FOUND_LINE
 }
 
 /// Classify a core log line as an update refusal, if it is one.

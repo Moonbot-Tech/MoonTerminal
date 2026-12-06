@@ -213,7 +213,8 @@ pub enum CoreUpdateOutcome {
 /// else, including a moved number or `Some("")`, is `Unchanged` carrying `to_suffix`. A missing
 /// letter (`None`) keeps the older rule: a Named attempt that restarted onto an equal number is
 /// installed. A Release attempt ignores the letter and compares numbers. A release asked for by
-/// number that lands on any other number is `Failed(WrongRelease)`.
+/// number that lands on any other number, after a restart or on a moved number, is
+/// `Failed(WrongRelease)`.
 ///
 /// Args:
 ///     target: What this attempt asked the core to install.
@@ -232,8 +233,10 @@ pub fn verified_outcome(
     restarted: bool,
 ) -> CoreUpdateOutcome {
     let carried = to_suffix.map(str::to_string);
+    // A link that returned to the SAME process on the same build is no install at all: it stays
+    // the release path's `Unchanged` below, never a wrong release.
     if let UpdateTarget::ReleaseVersion(wanted) = target {
-        if to != *wanted {
+        if to != *wanted && (restarted || from != Some(to)) {
             return CoreUpdateOutcome::Failed(UpdateFailure::WrongRelease {
                 wanted: *wanted,
                 landed: to,
@@ -328,8 +331,8 @@ pub enum UpdateFailure {
     /// The core's updater answered a named build with `Version not found`: the MoonBot server has
     /// no build of that name (`feed::is_core_update_version_not_found`). Nothing started; the lane
     /// ADVANCES, exactly as for [`Rejected`](Self::Rejected). Same PERSISTENCE NOTE as
-    /// [`CoreUpdateOutcome::Unverified`].
-    VersionNotFound,
+    /// [`CoreUpdateOutcome::Unverified`]. `name` is the build the attempt asked for.
+    VersionNotFound { name: String },
     /// A release asked for by number ([`UpdateTarget::ReleaseVersion`]) that the core already
     /// runs or has passed: nothing was sent, since MoonBot's server keeps only the current
     /// release and no older one can be installed. The lane advances.
@@ -357,11 +360,11 @@ pub fn release_version_refusal(
     running: Option<u32>,
     prepared: Option<u32>,
 ) -> Option<UpdateFailure> {
-    if prepared == Some(wanted) {
-        return None;
-    }
     if let Some(running) = running.filter(|running| *running >= wanted) {
         return Some(UpdateFailure::AlreadyOnRelease { wanted, running });
+    }
+    if prepared == Some(wanted) {
+        return None;
     }
     prepared.map(|prepared| UpdateFailure::ReleaseNotPrepared {
         wanted,
