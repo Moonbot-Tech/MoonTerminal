@@ -263,6 +263,43 @@ async fn oauth_consent_unlocks_mcp_and_revocation_blocks_it_again() {
     );
 }
 
+/// RFC 7591 §3.2.1: a public client gets no `client_secret` and no `client_secret_expires_at` at
+/// all — the MCP SDK's registration schema rejects `null` for either and aborts the flow (#1557).
+/// A confidential client still receives both.
+#[tokio::test]
+async fn registration_omits_secret_fields_for_public_clients() {
+    let f = Fixture::new();
+    let register = |method: &'static str| {
+        json!({"client_name":"Test AI","redirect_uris":["https://ai.example/callback"],"token_endpoint_auth_method":method})
+            .to_string()
+    };
+    let headers = [("content-type", "application/json")];
+
+    let (status, _, body) = f
+        .request("POST", "/oauth/register", register("none"), &headers)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let public: Value = serde_json::from_str(&body).expect("client JSON");
+    let public = public.as_object().expect("JSON object");
+    assert!(!public.contains_key("client_secret"), "{body}");
+    assert!(!public.contains_key("client_secret_expires_at"), "{body}");
+    assert_eq!(public["token_endpoint_auth_method"], "none");
+    assert!(public["client_id"].is_string(), "{body}");
+
+    let (status, _, body) = f
+        .request(
+            "POST",
+            "/oauth/register",
+            register("client_secret_post"),
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let confidential: Value = serde_json::from_str(&body).expect("client JSON");
+    assert!(confidential["client_secret"].is_string(), "{body}");
+    assert_eq!(confidential["client_secret_expires_at"], 0, "{body}");
+}
+
 /// Browser cross-origin requests and invented public approval routes grant no authority.
 #[tokio::test]
 async fn foreign_browser_origins_cannot_register_or_authorize() {
