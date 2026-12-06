@@ -1,6 +1,6 @@
 //! Automation reads distinguish core intent, exchange facts and incomplete valuations.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 use crate::session::SessionManager;
@@ -27,45 +27,250 @@ impl SessionManager {
             .take(100)
             .map(|(market, value)| json!({"market":market,"position":position(value)}))
             .collect();
-        Ok(
-            json!({"hedge_mode":snapshot.account().hedge_mode(),"rows":rows,
-            "next_offset":offset+rows.len(),"has_more":positions.len()>offset+rows.len(),
-            "read_at_ms":crate::util::now_unix_ms_i64(),"units":"Native per-market position quantities; inverse contracts are not base-asset quantities."}),
-        )
+        let next = offset.saturating_add(rows.len());
+        let has_more = positions.len() > next;
+        let mut answer = json!({"hedge_mode":snapshot.account().hedge_mode(),"rows":rows,
+            "next_offset":next,"has_more":has_more,"read_at_ms":crate::util::now_unix_ms_i64(),
+            "coverage":{"source":"retained account per-market balance positions","includes_emulator_workers":false,
+                "source_at_ms":null,"meaning":"An empty list means no nonzero position fields observed in this account snapshot. Emulator workers are visible in section orders. The account snapshot supplies no per-UID position reconciliation."},
+            "units":"Native per-market position quantities; inverse contracts are not base-asset quantities."});
+        if has_more {
+            answer["next_page"] = json!({"tool":"core_state","arguments":{"core":core.to_string(),"section":"positions","offset":next}});
+        }
+        Ok(answer)
     }
 
     /// Read a market in one handle guard: live market handles are not frozen by snapshot revision.
+    ///
+    /// When the feed holds a connection proof for this core, the read is bound to it: the
+    /// catalogue must be the current process's and synchronized, and the proof must still hold
+    /// after the read. A core that reports no exchange code never gets a proof; it is read as
+    /// before, unbound, with `archive_exchange` null.
     pub fn automation_market(&self, core: u64, name: &str) -> Result<Value> {
         let client = self.automation_client(core)?;
+        let origin = self.automation_origin(core, &client);
         let snapshot = client.snapshot().context("snapshot unavailable")?;
+        if origin.is_some() {
+            ensure!(
+                snapshot.identity_is_current() && snapshot.markets().indexes_synchronized(),
+                "current core market catalogue is still refreshing"
+            );
+        }
         let compact = self.automation_compact(core) == Some(true);
         let market = snapshot.markets().get(name).with_context(|| {
-            super::missing_market(compact, "market not found; use its exact core name")
+            super::missing_market(
+                compact,
+                "market not found; use the exact native market from core_state orders or the qualified market field in reports_query",
+            )
         })?;
-        Ok(market.with(|m| json!({"market":name,"bid":m.price.bid,"ask":m.price.ask,"midpoint":m.price.p_last,
+        let exchange = self.market_source().recorded_market_exchange(core, name);
+        let answer = market.with(|m| json!({"market":market.name(),"archive_exchange":exchange,
+            "market_basis":"retained_native_catalogue","active_listing":null,"tradable":null,
+            "bid":m.price.bid,"ask":m.price.ask,"midpoint":m.price.p_last,
             "mark_price":m.price.mark_price,"mark_price_known":m.price.mark_price_found,
             "tick_size":m.tick_size(),"quantity_step":m.step_size(),"min_quantity":m.min_qty(),"max_quantity":m.max_qty(),
             "min_notional":m.min_notional(),"max_notional":m.max_notional(),"min_price":m.min_price(),"max_price":m.max_price(),
-            "contract_size":m.contract_size(),"funding_rate":m.price.funding_rate,"read_at_ms":crate::util::now_unix_ms_i64()})))
+            "quote_source_at_ms":Value::Null,"quote_age_ms":Value::Null,
+            "quote_time_basis":"The retained MoonProto price row supplies no bid/ask source timestamp. read_at_ms is Station response time.",
+            "units":{"funding_rate":"fraction (0.0001 = 0.01%); zero can also mean the update omitted funding","funding_period_hours":Value::Null,
+                "max_notional":"quote currency; zero means no positive stated cap in this field. Other limits may still apply."},
+            "contract_size":m.contract_size(),"funding_rate":m.price.funding_rate,"read_at_ms":crate::util::now_unix_ms_i64()}));
+        ensure!(
+            origin.is_none_or(|origin| origin.current(&client)),
+            "core connection changed during the market read"
+        );
+        Ok(answer)
     }
 
-    /// Exchange order values are separate from optimistic target prices in the core's order model.
-    pub fn automation_orders(&self, core: u64, offset: usize) -> Result<Value> {
+    /// Retained native names and exact aliases on a ready venue. Listing membership is unknown.
+    pub fn automation_report_market_catalog(
+        &self,
+        core: u64,
+    ) -> Option<(Option<String>, Vec<(String, String, String)>)> {
+        let client = self.automation_client(core).ok()?;
+        let origin = self.automation_origin(core, &client)?;
+        let snapshot = client.snapshot()?;
+        if !snapshot.identity_is_current() || !snapshot.markets().indexes_synchronized() {
+            return None;
+        }
+        let mut rows = Vec::new();
+        for handle in snapshot.markets().iter() {
+            handle.with(|market| {
+                let quote = &market.base_currency;
+                if quote.is_empty() {
+                    return;
+                }
+                let native = handle.name();
+                let aliases = [
+                    native,
+                    market.market_name_mb_classic.as_str(),
+                    market.market_currency.as_str(),
+                    market.market_currency_canonic.as_str(),
+                ];
+                rows.extend(
+                    aliases
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(index, alias)| {
+                            !alias.is_empty()
+                                && !aliases[..*index]
+                                    .iter()
+                                    .any(|prev| prev.eq_ignore_ascii_case(alias))
+                        })
+                        .map(|(_, alias)| (alias.to_owned(), quote.clone(), native.to_owned())),
+                );
+            });
+        }
+        let venue = snapshot.markets().iter().next().and_then(|market| {
+            self.market_source()
+                .recorded_market_exchange(core, market.name())
+        });
+        origin.current(&client).then_some((venue, rows))
+    }
+
+    /// One bounded page from this call's active-order snapshot. Exchange order values are
+    /// separate from optimistic target prices in the core's order model.
+    pub fn automation_orders_page(&self, core: u64, offset: usize, limit: usize) -> Result<Value> {
         let client = self.automation_client(core)?;
         let snapshot = client.snapshot().context("snapshot unavailable")?;
-        let rows: Vec<_> = snapshot
+        let limit = limit.clamp(1, 100);
+        let mut active = snapshot
             .orders()
             .iter()
             .filter(|order| !order.job_is_done)
-            .skip(offset)
-            .take(100)
-            .map(order)
-            .collect();
-        Ok(
-            json!({"orders":rows,"next_offset":offset+rows.len(),"read_at_ms":crate::util::now_unix_ms_i64(),
-            "correlation":"Exchange fields and subsequent core snapshots are evidence; target prices can be local optimistic edits."}),
-        )
+            .skip(offset);
+        let rows: Vec<_> = active.by_ref().take(limit).map(order).collect();
+        let has_more = active.next().is_some();
+        let next = offset.saturating_add(rows.len());
+        let mut answer = json!({"orders":rows,"next_offset":next,"has_more":has_more,"read_at_ms":crate::util::now_unix_ms_i64(),
+            "pagination":"Each call reads the current active orders. Offsets can omit or repeat UIDs when the list changes.",
+            "buy_size_unit":"Raw core pending-order size. The order model supplies no unit discriminator; do not infer base quantity or quote notional from its magnitude. exchange_buy.quantity and exchange_sell.quantity are exchange order quantities.",
+            "correlation":"Leg values come from the retained core order model, simulated for emulator workers. Target prices and panic flags can include local optimistic edits."});
+        if has_more {
+            answer["next_page"] = json!({"tool":"core_state","arguments":{"core":core.to_string(),"section":"orders","offset":next,"limit":limit}});
+        }
+        if let Some(uid) = answer["orders"].get(0).and_then(|row| row["uid"].as_str()) {
+            answer["review_first_order"] = json!({"tool":"core_state","arguments":{"core":core.to_string(),"section":"orders","order_uid":uid}});
+        }
+        Ok(answer)
     }
+
+    /// One exact active UID, without joining reports, positions, or chart-line history.
+    pub fn automation_order_review(&self, core: u64, uid: u64) -> Result<Value> {
+        let client = self.automation_client(core)?;
+        // Bound to the feed's connection proof when the core has one; a core that reports no
+        // exchange code is read unbound, as its other reads are.
+        let origin = self.automation_origin(core, &client);
+        let snapshot = client.snapshot().context("snapshot unavailable")?;
+        ensure!(
+            origin.is_none() || snapshot.identity_is_current(),
+            "current core identity is still refreshing"
+        );
+        let row = snapshot
+            .orders()
+            .get(uid)
+            .filter(|row| !row.job_is_done)
+            .context("active order UID unavailable; refresh core_state section=orders")?;
+        let mut detail = order(row);
+        detail["review"] = order_review(row);
+        if snapshot.markets().get(&row.market_name).is_some() {
+            detail["quote_read"] = json!({"tool":"market_read","arguments":{"core":core.to_string(),"market":row.market_name}});
+        }
+        ensure!(
+            origin.is_none_or(|origin| origin.current(&client)),
+            "core connection changed during the order read"
+        );
+        Ok(json!({"orders":[detail],"has_more":false,"read_at_ms":crate::util::now_unix_ms_i64()}))
+    }
+}
+
+/// The per-leg review of one active order: phase, leg timestamps, remainders and protection,
+/// with every fact the order model cannot establish left null.
+fn order_review(order: &moonproto::state::Order) -> Value {
+    use moonproto::OrderWorkerStatus as Status;
+    let entry = order.buy_order;
+    let exit = order.sell_order;
+    let time = |time: moonproto::MoonTime| (time.unix_millis() > 0).then(|| time.unix_millis());
+    let entry_closed = time(entry.close_time());
+    let entry_completed = entry_completion(entry, entry_closed);
+    let last_leg_event = [
+        time(entry.create_time()),
+        time(entry.open_time()),
+        entry_closed,
+        time(exit.create_time()),
+        time(exit.open_time()),
+        time(exit.close_time()),
+    ]
+    .into_iter()
+    .flatten()
+    .max();
+    let phase = match order.status {
+        Status::None => Some("pending"),
+        Status::BuyFail | Status::BuySet | Status::BuyCancel | Status::BuyDone => Some("entry"),
+        Status::SellFail
+        | Status::SellSet
+        | Status::SellCancel
+        | Status::SellDone
+        | Status::SellAlmostDone => Some("exit"),
+        _ => None,
+    };
+    json!({
+        "worker_phase":phase,"leg_source":if order.emulator_mode {"core_emulator"} else {"core_reported_exchange_legs"},
+        "entry_leg":{"created_at_ms":time(entry.create_time()),"opened_at_ms":time(entry.open_time()),
+            "closed_at_ms":entry_closed,"completed_at_ms":entry_completed,"remaining_quantity":leg_remaining(entry)},
+        "exit_leg":{"created_at_ms":time(exit.create_time()),"opened_at_ms":time(exit.open_time()),
+            "closed_at_ms":time(exit.close_time()),"remaining_quantity":leg_remaining(exit)},
+        "last_leg_event_at_ms":last_leg_event,"worker_last_change_at_ms":null,
+        "open_age_ms":null,"locally_observed_duration_ms":null,"position_remaining_quantity":null,
+        "protection":order_protection(order.stops, order.use_market_stop, order.vstop_on, order.vstop_fixed, order.vstop_level, order.vstop_vol),
+        "time_basis":"Positive leg timestamps are the retained core wire values in Unix milliseconds. Clock alignment and worker start/last-change times are unknown. Creation/opening are placement evidence; completion needs a closed, uncanceled leg with positive quantity and zero remainder. The newest leg timestamp can predate later worker changes.",
+        "quantity_basis":"Remaining quantity is the corresponding positive-sized leg's reported native remainder. A working exit leg, including SellSet, cannot establish total position remaining.",
+        "panic_basis":"panic_sell and panic_sell_auto are retained ActiveLib order flags. ActiveLib can set them optimistically before a core echo. They do not prove submission, triggering or execution."
+    })
+}
+
+/// When the entry leg completed: closed, not canceled, positive size and nothing remaining.
+fn entry_completion(leg: moonproto::ExchangeOrder, close: Option<i64>) -> Option<i64> {
+    (leg_remaining(leg) == Some(0.0) && leg.is_closed() && !leg.canceled())
+        .then_some(close)
+        .flatten()
+}
+
+/// A positive-sized leg's reported remainder, when it lies within the leg's size.
+fn leg_remaining(leg: moonproto::ExchangeOrder) -> Option<f64> {
+    (leg.quantity.is_finite()
+        && leg.quantity > 0.0
+        && (0.0..=leg.quantity).contains(&leg.quantity_remaining))
+    .then_some(leg.quantity_remaining)
+}
+
+/// The order's retained stop, trailing, take-profit and VStop settings, labelled as settings,
+/// not as armed or confirmed protection.
+fn order_protection(
+    stops: moonproto::StopSettings,
+    use_market_stop: bool,
+    vstop_on: bool,
+    vstop_fixed: bool,
+    vstop_level: f64,
+    vstop_volume: f64,
+) -> Value {
+    let fixed_price = (stops.stop_loss_enabled()
+        && stops.stop_loss_fixed()
+        && stops.stop_loss_level().is_finite()
+        && stops.stop_loss_level() > 0.0)
+        .then(|| stops.stop_loss_level());
+    json!({
+        "source":"ActiveLib retained order (canonical stops, vstop and planned sections, with possible local optimistic changes)",
+        "stop_loss":{"enabled":stops.stop_loss_enabled(),"fixed":stops.stop_loss_fixed(),
+            "reported_level":stops.stop_loss_level(),"spread_pct":stops.stop_loss_spread(),
+            "reported_fixed_price":fixed_price},
+        "trailing":{"enabled":stops.trailing_enabled(),"fixed":stops.trailing_fixed(),
+            "reported_level":stops.trailing_level(),"spread_pct":stops.trailing_spread()},
+        "take_profit":{"enabled":stops.take_profit_enabled(),"reported_price":stops.take_profit()},
+        "vstop":{"enabled":vstop_on,"fixed":vstop_fixed,"reported_level":vstop_level,"reported_volume":vstop_volume},
+        "use_market_stop":use_market_stop,"core_confirmation":null,"effective_trigger_price":null,
+        "meaning":"Order settings can differ from saved strategy settings. Fixed levels use the market price unit. Non-fixed stop-loss level can be a percent or a core-materialized price; its unit is unresolved here. VStop volume is the retained raw value. A flag or level does not establish a core echo, an armed exchange stop, a trigger or execution."
+    })
 }
 
 /// Share the same factual order representation between reads and mutation preconditions.

@@ -50,7 +50,7 @@ mod source;
 mod store;
 
 pub use lines::{StoredPriceLines, StoredPriceSpan, load_lines};
-pub use store::{FundingRate, PriceSample, PriceSpan, read};
+pub use store::{FundingRate, PriceSample, PriceSpan, read, read_bounded};
 
 use std::collections::HashMap;
 use std::path::PathBuf;

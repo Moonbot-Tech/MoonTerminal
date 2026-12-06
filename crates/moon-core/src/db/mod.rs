@@ -29,6 +29,7 @@ mod read_cancel;
 pub(crate) mod read_fail;
 mod reader_budget;
 mod rep;
+pub(crate) use rep::load_checkpoint;
 pub mod report_axis;
 mod report_read;
 pub mod report_recovery;

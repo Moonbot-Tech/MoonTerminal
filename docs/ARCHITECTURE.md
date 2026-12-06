@@ -1265,7 +1265,9 @@ Disabling access revokes grants. It cannot undo a command already dispatched to 
 
 HTTP workers never own a SessionManager or raw MoonClient. A bounded queue transfers semantic
 reads and commands to the Station owner. Only `mcp/bridge.rs` reaches the `automation_*` session
-API and only `mcp/capture.rs` controls log delivery; source-contract tests keep that boundary.
+API, besides the two ticket readers `mcp/chart.rs` (`automation_report_chart`) and
+`mcp/history.rs` (`automation_strategy_history`), and only `mcp/capture.rs` controls log delivery;
+source-contract tests keep that boundary.
 Trading and strategy writes enter the existing per-core feed queue. A preview is validated
 again there. Applying a retained preview twice cannot dispatch twice; an expired/evicted ID is
 rejected. All 64-bit core/strategy/order identities cross MCP as decimal strings.
@@ -1302,6 +1304,40 @@ search/read tools; a guide section rides on an answer only where an edit is bein
 never changes permissions or writes settings. Cursor events require client polling; an absent
 AI chat is not awakened by MCP. Reports use the existing replica, clock correction and currency
 coverage instead of a parallel accounting implementation.
+
+Saved chart requests still use one correlated core request for the selected wire section.
+`report_chart` applies inclusive UTC bounds to samples after decoding and pages in saved order.
+The reply gives the observed range of the stored series, selected samples and returned page.
+Mini-candle time is the stored candle timestamp. Chart samples and geometry provide no continuous
+market coverage or execution attribution.
+
+`recorded_archive` reads the existing Station stores under the report reader limit. Tape and price
+windows use the current core's checked venue and exact native market, and each decoded time page is
+at most 15 minutes. The default `spans` view reports coverage, gaps, and summaries. `tape/prints`
+lays out stored print time, price, quantity, side and source. Follow row continuation before
+advancing the time page. Quantity uses recorder units and can represent contracts. Tape files do
+not retain the donor, upstream event ID, multiplier, or source-specific sub-millisecond time
+needed for stronger attribution. `prices/states` gives clipped effective bid/ask/mark intervals
+inside decoded spans, including a state carried within its span across the requested boundary.
+Traces retain saved point order, and a time filter selects the geometry by its point timestamps.
+
+A station preview is bound to the connection it ran on. The feed keeps a `ConnectionOrigin`
+(`automation/origin.rs`: client, transport counters, confirmed identity allocation, venue and
+account) and mints it only on a station (`feed/live/automation_origin.rs`). It is withdrawn on a
+link loss or resume, a server restart, a market switch, a status that is not Ready and on every
+`IdentityUpdated`. It is minted again from the current snapshot after the next lifecycle drain,
+once the core is Ready and no restart's identity is withheld (`publish_gate::RestartIdentity`).
+The client survives a same-market restart, so the proof is never pinned once per run. Per-venue
+trading (orders, positions, leverage, hedge mode) needs the proof at preview and again at the
+feed's dequeue. Other actions are bound when a proof is held and previewed unbound when none
+is: on a core that reports no exchange code, and in the short windows where the proof is
+withdrawn (a reconnect, a restart awaiting its identity, an identity refresh before the next
+mint). Market and order reads are likewise unbound then; strategy reads report `active` as
+null (`awaiting_current_runtime`) and the report market catalogue is left out until a proof is
+held again. On a core that reports an exchange code, a station `StrategyDelete` also needs a
+strategy runtime packet seen on the current proof; a core with no exchange code keeps the
+retained-snapshot guard (stopped and unchecked). The terminal's own commands, settings sequences
+and publication gates never consult any of this.
 
 Questions about the terminal itself go to the MoonTerminal site, not to a copy of it: `mcp/site.rs`
 asks the site's search API (`GET /api/v1/{search,faq,screen,release}` on `moonterminal.pro`, then

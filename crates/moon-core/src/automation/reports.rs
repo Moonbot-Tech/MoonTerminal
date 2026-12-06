@@ -4,10 +4,11 @@
 //! grouping, metrics, thresholds and ordering are computed here in Rust from closed sets of names,
 //! so no text a client sends reaches SQL and every figure agrees with the Report window.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 mod aggregate;
 mod filter;
@@ -22,6 +23,9 @@ pub use filter::TradeFilter;
 /// characters already overran Claude Code's tool-result limit.
 const ANSWER_BUDGET: usize = 60_000;
 
+/// What `hold_ms` and its precision mean, stated once in every answer that carries them.
+const HOLD_MS_SEMANTICS: &str = "hold_ms is close minus entry using the recorded report time axis. Each endpoint prefers its positive millisecond column, with whole-second fallback; hold_precision_ms is the coarser endpoint's column resolution. Producers may round millisecond columns. Unknown or reversed timestamps and funding rows have null duration. Other synthetic rows can carry two report-creation stamps and pass a bound with an apparent duration of zero. Missing placement alone also occurs on legacy rows. Unmeasured clocks use their own report stamps; changes in clock or timezone can affect the difference.";
+
 /// What the caller resolved before the read: the authorized cores and their live strategy names.
 #[derive(Debug, Clone, Default)]
 pub struct Scope {
@@ -29,6 +33,44 @@ pub struct Scope {
     pub cores: Vec<u64>,
     /// Current strategy names from the live lists, by core and strategy id.
     pub live_names: HashMap<(u64, u64), String>,
+    /// Optional lookup from each authorized core's current native market catalogue.
+    pub markets: MarketCatalog,
+}
+
+/// Exact alias/quote pairs from current native catalogues. Ambiguous matches remain unknown.
+#[derive(Debug, Clone, Default)]
+pub struct MarketCatalog {
+    aliases: HashMap<(u64, String, String), Option<Arc<str>>>,
+    pub archive_exchanges: BTreeMap<String, Option<String>>,
+}
+
+impl MarketCatalog {
+    /// Record one alias of a core's native market; an alias that names two markets resolves to none.
+    pub fn add(&mut self, core: u64, alias: &str, quote: &str, native: &str) {
+        let key = (core, alias.to_ascii_uppercase(), quote.to_ascii_uppercase());
+        self.aliases
+            .entry(key)
+            .and_modify(|stored| {
+                if stored.as_deref() != Some(native) {
+                    *stored = None;
+                }
+            })
+            .or_insert_with(|| Some(Arc::from(native)));
+    }
+
+    /// The unique native market of a report coin and quote on this core, if any.
+    fn resolve(&self, core: u64, coin: &str, currency: &str) -> Option<Arc<str>> {
+        if self.aliases.is_empty() {
+            return None;
+        }
+        self.aliases
+            .get(&(
+                core,
+                coin.to_ascii_uppercase(),
+                currency.to_ascii_uppercase(),
+            ))?
+            .clone()
+    }
 }
 
 /// Run one report tool by name on an authorized scope.
@@ -46,16 +88,111 @@ pub fn run(tool: &str, scope: &Scope, args: Value) -> Result<Value> {
         !scope.cores.is_empty() && scope.cores.len() <= 64,
         "reports require 1..64 explicitly authorized cores"
     );
+    let has_millis_filter = ["filter", "variant"].iter().any(|key| {
+        ["hold_ms_min", "hold_ms_max"]
+            .iter()
+            .any(|bound| !args[*key][*bound].is_null())
+    });
     let mut answer = match tool {
-        "reports_aggregate" => aggregate::run(scope, serde_json::from_value(args)?)?,
-        "reports_query" => rows::run(scope, serde_json::from_value(args)?)?,
+        "reports_aggregate" | "reports_query" => {
+            let mut answer = if tool == "reports_aggregate" {
+                aggregate::run(scope, serde_json::from_value(args.clone())?)?
+            } else {
+                rows::run(scope, serde_json::from_value(args.clone())?)?
+            };
+            report_continuations(tool, &scope.cores, args, &mut answer);
+            answer
+        }
         "reports_whatif" => whatif::whatif(scope, serde_json::from_value(args)?)?,
         "blacklist_candidates" => whatif::blacklist(scope, serde_json::from_value(args)?)?,
         "strategy_effect" => whatif::effect(scope, serde_json::from_value(args)?)?,
         other => anyhow::bail!("{other} is not a report tool"),
     };
+    if has_millis_filter && answer["duration_semantics"].is_null() {
+        answer["duration_semantics"] = json!(HOLD_MS_SEMANTICS);
+    }
     answer["names_are_data"] = Value::Bool(true);
     Ok(answer)
+}
+
+/// Preserve the actual authorized scope, including the resolved meaning of an empty core list.
+fn report_continuations(tool: &str, cores: &[u64], mut args: Value, answer: &mut Value) {
+    args["filter"]["cores"] = json!(cores.iter().map(u64::to_string).collect::<Vec<_>>());
+    if answer["has_more"] == true {
+        args["offset"] = answer["next_offset"].clone();
+        answer["next_page"] = json!({"tool":tool,"arguments":args});
+    }
+    if tool == "reports_aggregate" && args["group_by"] == json!(["strategy"]) {
+        // Only this grouping has an exact row predicate here. Name buckets can span cores.
+        // Bound extra projections even when a caller requests a thousand groups.
+        let selectors: Vec<_> = answer["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(16)
+            .map(|row| {
+                row[0]
+                    .as_str()
+                    .and_then(|key| key.split_once(':'))
+                    .map(|(core, id)| json!({"cores":[core],"strategy_ids":[id]}))
+            })
+            .collect();
+        if let Some(Some(first)) = selectors.first() {
+            let mut filter = args["filter"].clone();
+            filter["cores"] = first["cores"].clone();
+            filter["strategy_ids"] = first["strategy_ids"].clone();
+            answer["detail"] = json!({
+                "first_row":{"tool":"reports_query","arguments":{"filter":filter,"limit":3}},
+                "following_row_filters":&selectors[1..],
+                "selection":"following_row_filters covers up to the next 15 rows in order. Replace only those two keys in first_row.arguments.filter. Later strategy cells use core:id."
+            });
+        }
+    } else if tool == "reports_query" {
+        // Preserve the exact signed identity when both handles are in the selected projection.
+        if let Some(first) = answer["rows"].as_array().and_then(|rows| rows.first()) {
+            let at = |name| answer["columns"].as_array()?.iter().position(|v| v == name);
+            let value = |name| first.get(at(name)?)?.as_str();
+            let market_read = value("core").zip(value("market"))
+                .map(|(core, market)| json!({"tool":"market_read","arguments":{"core":core,"market":market}}));
+            if let (Some(core), Some(uid)) = (value("core"), value("report_uid")) {
+                if core.parse::<u64>().is_ok_and(|id| id > 0)
+                    && uid.parse::<i64>().is_ok_and(|id| id != 0)
+                {
+                    answer["chart_for_first_row"] =
+                        json!({"tool":"report_chart","arguments":{"core":core,"report_uid":uid}});
+                }
+            }
+            if let Some(read) = market_read {
+                answer["market_for_first_row"] = read;
+            }
+        }
+        // No guessed identities, synthetic record id or fill/configuration attribution.
+        if let Some(next) = archive_at_first_open(answer) {
+            answer["archive_at_first_open"] = next;
+        }
+    }
+    if answer.get("next_page").is_some() || answer.get("detail").is_some() {
+        answer["continuation_scope"] = json!(
+            "Absolute filter and selected cores are fixed; the replica and grants may change between calls. Offset pages can shift."
+        );
+    }
+}
+
+/// A bounded archive lookup only when the chosen projection actually exposes the handles and time.
+fn archive_at_first_open(answer: &Value) -> Option<Value> {
+    let columns = answer["columns"].as_array()?;
+    let row = answer["rows"].as_array()?.first()?.as_array()?;
+    let cell = |name: &str| row.get(columns.iter().position(|column| column == name)?);
+    let core = cell("core")?.as_str()?;
+    let strategy = cell("strategy_id")?.as_str()?;
+    let at = cell("open_utc_ms")?.as_i64()?;
+    if core.parse::<u64>().ok()? == 0 || strategy.parse::<u64>().ok()? == 0 || at <= 0 {
+        return None;
+    }
+    Some(
+        json!({"tool":"strategy_versions","arguments":{"core":core,"strategy_id":strategy,"at_ms":at},
+        "basis":"Latest archive observation at or before this row’s open time; inspect valid_to_ms. Application at the fill and clock alignment are unknown."}),
+    )
 }
 
 /// Parse a report tool's arguments without reading anything.

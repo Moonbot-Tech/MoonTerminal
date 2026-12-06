@@ -735,7 +735,22 @@ fn a_dump_keeps_a_default_the_snapshot_omitted_and_lets_an_explicit_field_win() 
         "buyPrice": 0.4,
         "stopLoss": -1.0,
     });
-    assert_eq!(dump.fields, expect.as_object().unwrap().clone());
+    let mut values = dump.fields;
+    let saved = values.remove(crate::strat_db::SAVED_FIELDS_KEY).unwrap();
+    assert_eq!(values, expect.as_object().unwrap().clone());
+    assert_eq!(saved.as_array().unwrap().len(), 2);
+    assert!(
+        saved
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("buyPrice"))
+    );
+    assert!(
+        saved
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("Short"))
+    );
 }
 
 /// Defaults are per kind. A map that only knows another kind must not leak that kind's fields
@@ -749,7 +764,10 @@ fn a_dump_does_not_borrow_another_kinds_defaults() {
     );
     let snapshot = snapshot_at(7, &[("buyPrice", FieldValue::Double(1.0))]);
     let dump = strat_db_dump(&snapshot, &defaults, false);
-    let expect = serde_json::json!({ "buyPrice": 1.0 });
+    let expect = serde_json::json!({
+        "buyPrice": 1.0,
+        "__station_saved_fields_v1": ["buyPrice"],
+    });
     assert_eq!(dump.fields, expect.as_object().unwrap().clone());
 }
 

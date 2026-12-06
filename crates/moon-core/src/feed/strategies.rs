@@ -845,9 +845,15 @@ pub(super) fn strat_db_dump(
             fields.insert(n.clone(), fv_json(v));
         }
     }
+    let mut saved = Vec::<&str>::new();
     for (n, v) in s.fields.iter() {
         fields.insert(n.to_string(), fv_json(v));
+        saved.push(n.as_ref());
     }
+    fields.insert(
+        crate::strat_db::SAVED_FIELDS_KEY.into(),
+        serde_json::json!(saved),
+    );
     let name = strat_display_name(s);
     crate::strat_db::StratDump {
         // Signed representation: the core writes an order's strategyid as a Delphi signed value.

@@ -10,18 +10,20 @@ use serde_json::{Value, json};
 use crate::session::SessionManager;
 
 impl SessionManager {
-    /// Read current values and matching schema entries without projecting through UI settings.
-    pub fn automation_settings(
+    /// Read current values and matching schema entries without projecting through UI settings;
+    /// `compact` skips per-field schema expansion when a caller already knows the settings.
+    pub fn automation_settings_view(
         &self,
         core: u64,
         field: Option<&str>,
         offset: usize,
+        compact: bool,
     ) -> Result<Value> {
         let config = self
             .automation_client(core)?
             .settings()
             .build_shared_config()?;
-        read(&config, field, offset)
+        read(&config, field, offset, compact)
     }
 }
 
@@ -90,22 +92,61 @@ pub(crate) fn field<'a>(values: &'a Value, path: &str) -> Result<&'a Value> {
 }
 
 /// Current values are distinct from schema defaults and retain a source catalog version.
-fn read(config: &SharedConfig, selected: Option<&str>, offset: usize) -> Result<Value> {
+fn read(
+    config: &SharedConfig,
+    selected: Option<&str>,
+    offset: usize,
+    compact: bool,
+) -> Result<Value> {
+    ensure!(
+        selected.is_none() || offset == 0,
+        "field selects one exact setting; omit offset"
+    );
+    if let Some(path) = selected.filter(|path| !catalog().contains_key(*path)) {
+        let parent = path.rsplit_once('.').map(|(parent, _)| parent);
+        let nearby = catalog()
+            .keys()
+            .filter(|known| {
+                parent.is_some_and(|parent| {
+                    known
+                        .rsplit_once('.')
+                        .is_some_and(|(group, _)| group == parent)
+                })
+            })
+            .take(8)
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        anyhow::bail!(
+            "unknown SDK setting path {path:?}. Read settings_read with compact=true and no field to discover exact paths. Catalogue examples: {}",
+            if nearby.is_empty() {
+                catalog()
+                    .keys()
+                    .take(5)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                nearby.join(", ")
+            }
+        );
+    }
     let values = config.json_values()?;
     let fields: Vec<_> = catalog()
         .iter()
         .filter(|(path, _)| selected.is_none_or(|wanted| wanted == path.as_str()))
         .skip(offset)
         .take(40)
-        .map(|(path, schema)| Ok(json!({"path":path,"value":field(&values,path)?,"schema":schema})))
+        .map(|(path, schema)| {
+            let mut row = json!({"path":path,"value":field(&values,path)?});
+            if !compact {
+                row["schema"] = schema.clone();
+            }
+            Ok(row)
+        })
         .collect::<Result<_>>()?;
-    ensure!(
-        selected.is_none() || !fields.is_empty(),
-        "setting does not exist in the SDK catalog"
-    );
     Ok(
         json!({"source":"ActiveLib core safe-share snapshot","core_config_version":config.core_config_version(),
-        "fields":fields,"next_offset":offset+fields.len(),"total_fields":catalog().len(),
+        "fields":fields,"has_more":selected.is_none() && offset.saturating_add(fields.len()) < catalog().len(),"next_offset":offset.saturating_add(fields.len()),"total_fields":catalog().len(),
         "contract":"Types and field paths come from the SDK; MoonDoc supplies units and dependencies. JSON null represents a nonfinite core number, not a value to copy into a patch. On an optional field (such as trading.auto_start_2.cancel_buys_on_exit) null means the core's full snapshot omitted it because its build predates the field; such a core can also read false here once its compact settings arrive, does not act on the setting, and is not changed by patching it. Preserve unknown fields. A schema default is not a core value. UI-only preferences do not imply a working headless feature."}),
     )
 }

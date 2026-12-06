@@ -354,6 +354,41 @@ pub fn read(
     )
 }
 
+/// The same group-aware read under a byte/segment budget, checked in its own read snapshot.
+/// Every price record uses at least two bytes; this caps decoded records as well as storage.
+pub fn read_bounded(
+    exchange: &str,
+    market: &str,
+    from_ms: i64,
+    to_ms: i64,
+) -> anyhow::Result<Vec<PriceSpan>> {
+    let path = crate::config::paths::market_prices_db_path_no_create();
+    if !path.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let Some(mut conn) = open_read(&path)? else {
+        return Ok(Vec::new());
+    };
+    let tx = conn.transaction()?;
+    let mut segments = 0_i64;
+    let mut bytes = 0_i64;
+    for key in storage_keys(&tx, exchange, market)? {
+        let (count, size): (i64, i64) = tx.query_row(
+            "SELECT count(*), coalesce(sum(length(data)),0) FROM segments
+             WHERE exchange=?1 AND market=?2 AND from_ms<=?4 AND to_ms>=?3",
+            params![key, market, from_ms, to_ms],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        segments += count;
+        bytes += size;
+        anyhow::ensure!(
+            segments <= 128 && bytes <= 512 * 1024,
+            "price decode budget exceeded; this interval is censored. Narrow the interval; an oversized segment remains unavailable"
+        );
+    }
+    Ok(read_conn(&tx, exchange, market, from_ms, to_ms)?)
+}
+
 /// [`read`] against the file at `path`.
 pub(super) fn read_at(
     path: &Path,

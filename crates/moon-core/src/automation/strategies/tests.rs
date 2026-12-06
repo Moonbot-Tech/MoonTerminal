@@ -186,3 +186,232 @@ fn only_changed_strategies_are_sent_in_the_order_listed() {
         {"id":"9","unchanged":false},{"id":"4","unchanged":true},{"id":"2","unchanged":false}]});
     assert_eq!(changed_ids(&preview), vec![9, 2]);
 }
+
+/// A missing live default cannot be filled from a name, type, or public documentation default.
+#[test]
+fn selected_values_keep_saved_defaults_unknown_and_applicability_separate() {
+    let mut row = json!({"id":"18446744073709551615","pending_edit":true,"fields":{
+        "HookTimeFrame":10,"HiddenSaved":"18446744073709551615","CoinsBlackList":"A,B"}});
+    let fields = [
+        "hooktimeframe",
+        "HiddenSaved",
+        "PumpVolEMA",
+        "EmulatorMode",
+        "OtherKind",
+        "UnknownField",
+        "HOOKTIMEFRAME",
+    ]
+    .map(str::to_owned);
+    select_fields(&mut row, &fields, |name| {
+        Some(match name {
+            "HiddenSaved" | "OtherKind" => Some((false, Some(json!(0)))),
+            "PumpVolEMA" => Some((true, Some(json!(2)))),
+            "EmulatorMode" => Some((true, None)),
+            "hooktimeframe" => Some((true, Some(json!(2)))),
+            _ => None,
+        })
+    });
+    assert_eq!(
+        row["fields"],
+        json!({"HookTimeFrame":10,"HiddenSaved":"18446744073709551615"})
+    );
+    assert_eq!(
+        row["absent_fields"],
+        json!(["PumpVolEMA", "EmulatorMode", "OtherKind", "UnknownField"])
+    );
+    assert_eq!(row["field_status"]["PumpVolEMA"]["schema_default"], 2);
+    assert_eq!(
+        row["field_status"]["PumpVolEMA"]["value_origin"],
+        "schema_default_candidate"
+    );
+    assert_eq!(
+        row["field_status"]["EmulatorMode"]["unknown_reason"],
+        "default_not_supplied"
+    );
+    assert!(
+        row["field_status"]["EmulatorMode"]
+            .get("schema_default")
+            .is_none()
+    );
+    assert_eq!(
+        row["field_status"]["OtherKind"]["value_origin"],
+        "not_applicable"
+    );
+    assert_eq!(
+        row["field_status"]["UnknownField"]["unknown_reason"],
+        "field_not_in_schema"
+    );
+    assert_eq!(
+        row["field_status"]["HiddenSaved"]["value_origin"],
+        "saved_core_snapshot"
+    );
+    assert_eq!(row["field_status"]["HiddenSaved"]["applicable"], false);
+    assert!(
+        row["field_status"]["HiddenSaved"]
+            .get("schema_discrepancy")
+            .is_some()
+    );
+    assert_eq!(row["field_status"].as_object().unwrap().len(), 6);
+    assert_eq!(row["id"], "18446744073709551615");
+    assert_eq!(row["pending_edit"], true);
+}
+
+/// A successful saved-value read must survive a core that has not supplied its schema yet.
+#[test]
+fn selected_read_without_schema_preserves_values_and_leaves_absence_unknown() {
+    let mut row = json!({"fields":{"StopLoss":-1.5,"SellPrice":0.3}});
+    select_fields(
+        &mut row,
+        &["stoploss".into(), "EmulatorMode".into()],
+        |_| None,
+    );
+    assert_eq!(row["fields"], json!({"StopLoss":-1.5}));
+    assert_eq!(
+        row["field_status"]["stoploss"]["value_origin"],
+        "saved_core_snapshot"
+    );
+    assert!(row["field_status"]["stoploss"]["applicable"].is_null());
+    assert_eq!(
+        row["field_status"]["EmulatorMode"]["unknown_reason"],
+        "schema_unavailable"
+    );
+}
+
+/// Lexical discovery filters before paging and projects only the returned rows, never all choices.
+#[test]
+fn schema_selection_pages_filtered_names_and_signals_end() {
+    let fields: Vec<_> = (0..53)
+        .map(|n| format!("Hook{n}"))
+        .chain(["CommonFilter".into()])
+        .collect();
+    let projected = std::cell::Cell::new(0);
+    let page = |name, prefix, offset| {
+        schema_page(
+            fields.iter().filter(|f| field_matches(f, name, prefix)),
+            offset,
+            |field| {
+                projected.set(projected.get() + 1);
+                json!({"name":field})
+            },
+        )
+    };
+    let first = page(None, Some("hOoK"), 0);
+    assert_eq!(first["fields"].as_array().unwrap().len(), 50);
+    assert_eq!(first["matched_fields"], 53);
+    assert_eq!(first["has_more"], true);
+    assert_eq!(
+        projected.replace(0),
+        50,
+        "dynamic choices must be evaluated only for this page"
+    );
+    let end = page(None, Some("Hook"), 50);
+    assert_eq!(end["returned_count"], 3);
+    assert_eq!(end["next_offset"], 53);
+    assert_eq!(end["has_more"], false);
+    assert_eq!(projected.replace(0), 3);
+    let beyond = page(None, Some("Hook"), 100);
+    assert_eq!(beyond["next_offset"], 100);
+    assert_eq!(beyond["returned_count"], 0);
+    assert_eq!(beyond["matched_fields"], 53);
+    assert_eq!(beyond["has_more"], false);
+    assert_eq!(projected.replace(0), 0);
+    assert_eq!(page(Some("Hook"), None, 0)["matched_fields"], 0);
+    assert_eq!(projected.replace(0), 0);
+    assert_eq!(page(Some("hOoK2"), None, 0)["returned_count"], 1);
+    assert_eq!(
+        projected.get(),
+        1,
+        "an exact read must not project other fields"
+    );
+}
+
+/// Nonfinite numeric defaults serialize to null; a supplied null is still unknown, not a candidate.
+#[test]
+fn null_default_projection_stays_unknown_while_saved_null_is_preserved() {
+    for default in [
+        None,
+        Some(Value::Null),
+        Some(json!(f64::NAN)),
+        Some(json!(f64::INFINITY)),
+        Some(json!(f64::NEG_INFINITY)),
+    ] {
+        let mut row = json!({"fields":{"SavedNull":null}});
+        select_fields(
+            &mut row,
+            &["SavedNull".into(), "MissingNonfinite".into()],
+            |_| Some(Some((true, default.clone()))),
+        );
+        assert!(row["fields"]["SavedNull"].is_null());
+        assert_eq!(
+            row["field_status"]["SavedNull"]["value_origin"],
+            "saved_core_snapshot"
+        );
+        assert_eq!(
+            row["field_status"]["MissingNonfinite"]["value_origin"],
+            "unknown"
+        );
+        assert_eq!(
+            row["field_status"]["MissingNonfinite"]["unknown_reason"],
+            if default.is_some() {
+                "default_not_representable"
+            } else {
+                "default_not_supplied"
+            }
+        );
+        assert!(
+            row["field_status"]["MissingNonfinite"]
+                .get("schema_default")
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn strategy_page_distinguishes_full_final_page_next_and_stale_id() {
+    let page = |count, offset| strategy_page(0..count, false, offset, |n| json!(n)).unwrap();
+    assert_eq!(page(50, 0)["has_more"], false);
+    assert_eq!(page(51, 0)["has_more"], true);
+    assert_eq!(page(51, 50)["strategies"], json!([50]));
+    assert_eq!(page(50, 50)["next_offset"], 50);
+    assert_eq!(page(50, 51)["has_more"], false);
+    let stale = strategy_page(0..0, true, 0, |n| json!(n)).unwrap_err();
+    assert!(stale.to_string().contains("same core"));
+}
+
+#[test]
+fn runtime_membership_has_connection_scoped_evidence_independent_of_selection() {
+    assert_eq!(
+        super::activity(Some(&[1, 4]), Some(true), 4),
+        (Some(true), "active_strategy_ids")
+    );
+    assert_eq!(
+        super::activity(Some(&[]), Some(true), 4),
+        (Some(false), "active_strategy_ids")
+    );
+    assert_eq!(
+        super::activity(None, Some(false), 4),
+        (Some(false), "global_engine_stopped")
+    );
+    assert_eq!(
+        super::activity(None, Some(true), 4),
+        (None, "membership_unavailable")
+    );
+    assert_eq!(
+        super::activity(None, None, 4),
+        (None, "membership_unavailable")
+    );
+}
+
+#[test]
+fn retained_membership_or_stopped_engine_after_reconnect_is_unknown() {
+    for members in [Some(&[4][..]), Some(&[][..]), None] {
+        let mut row = json!({"checked":false});
+        super::annotate_runtime(&mut row, members, Some(false), 4, true, false);
+        assert_eq!(row["active"], Value::Null);
+        assert_eq!(row["active_source"], "awaiting_current_runtime");
+        assert_eq!(row["checked"], false);
+        assert_eq!(row["pending_edit"], true);
+        super::annotate_runtime(&mut row, members, Some(false), 4, true, true);
+        assert_eq!(row["active"], members.is_some_and(|ids| ids.contains(&4)));
+    }
+}

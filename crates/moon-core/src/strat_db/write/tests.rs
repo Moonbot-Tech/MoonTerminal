@@ -1,5 +1,18 @@
 use super::*;
 
+#[test]
+fn field_origin_metadata_does_not_change_archive_content_or_diffs() {
+    let bare = serde_json::json!({"StopLoss":-5.0});
+    let mut marked = bare.clone();
+    marked[crate::strat_db::SAVED_FIELDS_KEY] = serde_json::json!([]);
+    let ignored = HashSet::new();
+    let marked = marked.as_object().unwrap();
+    let bare_fields = bare.as_object().unwrap();
+    assert_eq!(strip(marked, &ignored), *bare_fields);
+    assert_eq!(hash_of(marked, &ignored), hash_of(bare_fields, &ignored));
+    assert!(diff_maps(&bare.to_string(), &strip(marked, &ignored), &ignored).is_empty());
+}
+
 /// An unlimited or global trim would retain the oldest version or erase another strategy's history.
 #[test]
 fn version_retention_keeps_newest_4096_per_strategy() {

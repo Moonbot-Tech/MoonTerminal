@@ -895,3 +895,114 @@ fn each_waiting_request_carries_its_own_code_check() {
     );
     assert_eq!(owner(&tunnel_code).client_name, TUNNEL_CLIENT_NAME);
 }
+
+/// A restart can recover an older receipt only under the surviving grant's current core access.
+#[test]
+fn issue54_durable_receipt_survives_restart_and_enforces_scope_and_retention() {
+    let mut f = Fixture::new();
+    let (client, verifier, code) = f.consent();
+    let tokens =
+        f.0.exchange(&client.id, &code, &client.redirects[0], &verifier, 1003)
+            .unwrap();
+    let who = f.0.bearer(&tokens.access_token, 1004).unwrap();
+    let grant = who.grant_id.clone();
+    let mut disk = f.0.disk.clone();
+    disk.push_audit(journal_entry("evicted", &grant));
+    disk.push_audit(journal_entry("interrupted", &grant));
+    disk.push_audit(journal_entry("foreign", "other-grant"));
+    disk.push_audit(journal_entry("", &grant));
+    for n in 0..253 {
+        disk.push_audit(journal_entry(&format!("later-{n}"), &grant));
+    }
+    f.0.save(disk).unwrap();
+    f.0 = Auth::open(f.0.path.clone()).unwrap();
+    assert!(
+        f.0.status()
+            .audit
+            .iter()
+            .all(|e| e.operation != "interrupted")
+    );
+    assert_eq!(
+        f.0.operation_receipt(&who, "interrupted", 1005)
+            .unwrap()
+            .unwrap()
+            .outcome,
+        "unknown"
+    );
+    for id in ["evicted", "foreign", "", "never-recorded"] {
+        assert!(f.0.operation_receipt(&who, id, 1005).unwrap().is_none());
+    }
+    assert!(
+        f.0.operation_receipt(&who, "interrupted", ACCESS_MS + 1004)
+            .is_err()
+    );
+    set_access(&mut f, read_only(&[22]), 1006).unwrap();
+    assert!(
+        f.0.operation_receipt(&who, "interrupted", 1007)
+            .unwrap()
+            .is_none()
+    );
+    f.0.revoke(&grant).unwrap();
+    assert!(f.0.operation_receipt(&who, "interrupted", 1008).is_err());
+}
+
+#[test]
+fn durable_receipts_qualify_saved_state_and_unknown_dispatch_after_restart() {
+    let mut f = Fixture::new();
+    let (client, verifier, code) = f.consent();
+    let tokens =
+        f.0.exchange(&client.id, &code, &client.redirects[0], &verifier, 1003)
+            .unwrap();
+    let who = f.0.bearer(&tokens.access_token, 1004).unwrap();
+    let cases = [
+        (
+            "strategy_edit",
+            "confirmed",
+            "unknown",
+            Some("saved strategy values observed"),
+        ),
+        (
+            "settings_patch",
+            "confirmed",
+            "unknown",
+            Some("matching fields observed in a later full core settings snapshot"),
+        ),
+        ("order_place", "submitted", "unknown", None),
+        (
+            "order_cancel",
+            "rejected_before_dispatch",
+            "not_dispatched",
+            None,
+        ),
+    ];
+    for (action, outcome, _, _) in cases {
+        let mut entry = journal_entry(action, &who.grant_id);
+        entry.action = action.into();
+        f.0.audit(entry).unwrap();
+        f.0.audit_outcome(action, outcome).unwrap();
+    }
+
+    f.0 = Auth::open(f.0.path.clone()).unwrap();
+    for (action, status, dispatch, scope) in cases {
+        let entry = f.0.operation_receipt(&who, action, 1005).unwrap().unwrap();
+        let response = super::super::bridge::retained_operation_receipt(action, entry);
+        assert_eq!(response["result"]["status"], status);
+        assert_eq!(response["result"]["dispatch_evidence"], dispatch);
+        assert_eq!(response["result"]["confirmation_scope"].as_str(), scope);
+        assert!(response["result"].get("execution_confirmed").is_none());
+        assert!(
+            response["instruction"]
+                .as_str()
+                .unwrap()
+                .contains("Never automatically resend")
+        );
+        if status == "submitted" {
+            assert!(
+                response["result"]["submission_scope"]
+                    .as_str()
+                    .unwrap()
+                    .contains("SDK queue acceptance")
+            );
+        }
+    }
+}

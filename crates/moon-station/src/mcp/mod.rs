@@ -7,10 +7,12 @@
 mod auth;
 mod bridge;
 mod capture;
+mod chart;
 mod edit_view;
 mod history;
 mod http;
 mod knowledge;
+mod recorded_archive;
 mod site;
 mod tools;
 mod tunnel;
@@ -101,13 +103,33 @@ struct Call {
     name: String,
     arguments: Value,
     expires: Instant,
-    reply: oneshot::Sender<std::result::Result<OwnerReply, String>>,
+    read_only: bool,
+    runtime: tokio::runtime::Handle,
+    reply: oneshot::Sender<Result<OwnerReply>>,
 }
 
-/// A core read returns its ticket so the owner can keep serving the core while HTTP waits.
+impl Call {
+    /// Drop abandoned calls and answer expired ones before their tool can run.
+    fn admit(self, now: Instant) -> Option<Self> {
+        if self.reply.is_closed() {
+            return None;
+        }
+        if now >= self.expires {
+            let _ = self.reply.send(Err(tools::owner_timeout(self.read_only)));
+            return None;
+        }
+        Some(self)
+    }
+}
+
+/// Start the admitted ticket on the HTTP runtime before handing off its result. Its slot
+/// survives even if the caller disconnects during handoff.
 enum OwnerReply {
     Value(Value),
-    StrategyHistory(history::Read),
+    ScopedRead {
+        core: u64,
+        result: tokio::task::JoinHandle<Result<Value>>,
+    },
 }
 
 /// Shared protocol state; the network worker never owns or locks SessionManager.
@@ -290,12 +312,23 @@ impl Mcp {
             let Ok(call) = self.calls.try_recv() else {
                 break;
             };
-            if call.reply.is_closed() || Instant::now() >= call.expires {
+            let Some(call) = call.admit(Instant::now()) else {
                 continue;
-            }
-            let result = if call.name == history::TOOL {
-                history::request(session, &self.shared, &call.who, call.arguments)
-                    .map(OwnerReply::StrategyHistory)
+            };
+            let result = if call.name == chart::TOOL {
+                chart::request(session, &self.shared, &call.who, call.arguments).map(|read| {
+                    OwnerReply::ScopedRead {
+                        core: read.core,
+                        result: call.runtime.spawn(read.finish()),
+                    }
+                })
+            } else if call.name == history::TOOL {
+                history::request(session, &self.shared, &call.who, call.arguments).map(|read| {
+                    OwnerReply::ScopedRead {
+                        core: read.core,
+                        result: call.runtime.spawn(read.finish()),
+                    }
+                })
             } else {
                 self.bridge
                     .call(
@@ -307,8 +340,7 @@ impl Mcp {
                         call.arguments,
                     )
                     .map(OwnerReply::Value)
-            }
-            .map_err(|e| e.to_string());
+            };
             let _ = call.reply.send(result);
         }
     }

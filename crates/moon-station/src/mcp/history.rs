@@ -10,7 +10,7 @@ use moon_core::session::SessionManager;
 use moon_core::station_api::mcp::Scope;
 use serde_json::Value;
 
-use super::{Shared, auth, bridge::authorize};
+use super::{Shared, auth, bridge::authorize, tools::ReportReadersBusy};
 
 /// The core-owned counterpart to the observer's strategy_versions archive.
 pub(super) const TOOL: &str = "strategy_edit_history";
@@ -44,7 +44,11 @@ pub(super) fn request(
             .is_none_or(|at| (args.from_ms..args.to_ms).contains(&at)),
         "at_ms must be inside the interval"
     );
-    let slot = shared.report_slots.clone().try_acquire_owned()?;
+    let slot = shared
+        .report_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ReportReadersBusy)?;
     let ticket = session.automation_strategy_history(
         core,
         args.strategy_id.parse()?,

@@ -34,7 +34,7 @@ impl SharedConfigSequence {
                 && self.automation.is_none(),
             "settings writer is busy; wait for its result and preview again"
         );
-        request.admitted()?;
+        request.admitted(client)?;
         let Action::SettingsPatch { fields } = &request.action else {
             anyhow::bail!("not a settings patch");
         };
@@ -49,7 +49,7 @@ impl SharedConfigSequence {
             return Ok(());
         }
         let changed = current.patch_json(fields)?;
-        request.admitted()?;
+        request.admitted(client)?;
         self.transmit(client, &changed)?;
         let _ = request.reply.try_send(Ok(json!({"status":"submitted","pending":true,"execution_confirmed":false,"fields":preview["after"]}).into()));
         self.automation = Some(PendingAutomation {

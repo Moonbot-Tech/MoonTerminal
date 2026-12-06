@@ -39,6 +39,10 @@ use rusqlite::Connection;
 
 use crate::config::paths;
 
+/// Names explicitly sent by the core in a normalized dump. Other non-null fields in a
+/// marked dump are schema candidates. The archive excludes `__` keys from version identity.
+pub(crate) const SAVED_FIELDS_KEY: &str = "__station_saved_fields_v1";
+
 /// Normalized dump of one strategy (server snapshot plus schema defaults).
 pub struct StratDump {
     /// Signed representation of the server's u64 id (joined to `orders_rep.strategyid`).

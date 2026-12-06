@@ -907,6 +907,27 @@ impl Auth {
         self.save(next)
     }
 
+    /// Return the bounded audit receipt only to its grant under its current core permissions.
+    pub fn operation_receipt(
+        &self,
+        who: &Principal,
+        id: &str,
+        at: i64,
+    ) -> Result<Option<&AuditEntry>> {
+        let grant = self.check(who, Scope::Read, &[], at)?;
+        Ok(self.disk.audit.iter().rev().find(|entry| {
+            !id.is_empty()
+                && entry.operation == id
+                && entry.grant_id == who.grant_id
+                && !entry.cores.is_empty()
+                && entry.cores.iter().all(|core| {
+                    grant
+                        .scopes_on(*core)
+                        .is_some_and(|s| s.contains(&Scope::Read))
+                })
+        }))
+    }
+
     /// Move an operation's journal entry to its latest state, one line per action. An entry aged
     /// out of the bounded journal is simply gone.
     pub fn audit_outcome(&mut self, operation: &str, outcome: &str) -> Result<()> {

@@ -327,6 +327,10 @@ pub enum FeedMsg {
     /// commands (`TRuntimeStateCommand` and `TStratRuntimeState`) and at different moments, so
     /// merging them would force one arrival to invent a value for the other half.
     StrategiesRunning(bool, Option<std::sync::Arc<[u64]>>),
+    /// A native strategy runtime packet was accepted on this connection: the station's proof that
+    /// "active" and "stopped" describe the process now answering, not a retained earlier one.
+    /// Read only by station automation; `None` withdraws the proof.
+    StrategyRuntimeObserved(Option<crate::automation::ConnectionOrigin>),
     /// Core account hedge mode for dual-side positions, sent on `HedgeModeUpdated`.
     HedgeMode(bool),
     /// Exchange API-key expiration for this core, sent on a successful

@@ -136,3 +136,78 @@ fn tape_blobs_are_read_only_as_the_iterator_advances() {
     assert_eq!(resumed.len(), 1);
     assert_eq!(resumed[0].ticks[0].time_ms, 150.0);
 }
+
+/// Only this exact archive key and page count toward admission. Bad lengths and excessive
+/// expansion must never be reported as a successful quiet span.
+#[test]
+fn bounded_archive_tape_refuses_oversize_and_malformed_rows_in_scope() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    insert_span(&conn, "venue", "M", 0, 9, &[], TileSource::Core, 1).unwrap();
+    conn.execute(
+        "INSERT INTO packs VALUES('venue', 'M', 10, 19, x'90a10f', 250000, 1, 1)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO spans VALUES('other_venue', 'M', 0, 9, x'ff', 1, 1)",
+        [],
+    )
+    .unwrap();
+    let file = TapeFile { conn };
+    assert_eq!(file.bounded_spans("venue", "M", 0, 9).unwrap().len(), 1);
+    // 0x90 0xa1 0x0f encodes 250000, exactly the budget; missing deflate data is a decode gap.
+    assert!(file.bounded_spans("venue", "M", 10, 19).unwrap().is_empty());
+    file.conn
+        .execute("UPDATE packs SET ticks=x'91a10f' WHERE from_ms=10", [])
+        .unwrap();
+    assert!(file.bounded_spans("venue", "M", 10, 19).is_err());
+    assert!(file.bounded_spans("other_venue", "M", 0, 9).is_err());
+}
+
+#[test]
+fn bounded_archive_tape_preserves_quantity_side_and_source_in_both_layouts() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    let mut legacy = tick(50, 1.25, Side::Sell);
+    legacy.qty = 0.125;
+    conn.execute(
+        "INSERT INTO spans VALUES('v', 'M', 0, 99, ?1, 0, 1)",
+        [codec::encode_legacy(&[legacy])],
+    )
+    .unwrap();
+    let mut packed = tick(150, 2.5, Side::Buy);
+    packed.qty = -2.0;
+    insert_span(
+        &conn,
+        "v",
+        "M",
+        100,
+        199,
+        &[packed, tick(150, 4.0, Side::Sell)],
+        TileSource::Core,
+        1,
+    )
+    .unwrap();
+    let file = TapeFile { conn };
+    let spans = file.bounded_spans("v", "M", 50, 150).unwrap();
+    assert_eq!(spans.len(), 2);
+    for (span, expected, source) in [
+        (&spans[0], legacy, TileSource::Venue),
+        (&spans[1], packed, TileSource::Core),
+    ] {
+        let row = span.ticks[0];
+        assert_eq!(span.source, source);
+        assert_eq!(
+            (row.time_ms, row.price, row.qty, row.side),
+            (
+                expected.time_ms,
+                expected.price,
+                expected.qty,
+                expected.side
+            )
+        );
+    }
+    assert_eq!(spans[1].ticks[1].time_ms, 150.0);
+    assert_eq!(spans[1].ticks[1].side, Side::Sell);
+}

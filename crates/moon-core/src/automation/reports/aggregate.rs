@@ -196,6 +196,7 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
         stats::numeric_metric(&having.metric)?;
     }
     let want = Want {
+        source: Vec::new(),
         text: false,
         entry: quantile_field.into_iter().collect(),
     };
@@ -257,6 +258,13 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
         "totals": metrics.iter().map(|m| (m.clone(), totals.output(m))).collect::<serde_json::Map<_, _>>(),
         "coverage": coverage(&loaded, &totals),
     });
+    if metrics.iter().any(|metric| metric == "profit_factor") {
+        answer["profit_factor_state"] = json!({
+            "rows": kept.iter().skip(args.offset).take(next - args.offset).map(|(_, s)| s.profit_factor_state()).collect::<Vec<_>>(),
+            "total": totals.profit_factor_state(),
+            "numeric_convention": "On valued trades: 99 for positive wins and zero gross loss, 0 for zero/zero. Sorting and having retain this compatibility number."
+        });
+    }
     if let Some(bounds) = bounds {
         answer["entry_quantile_bounds"] = json!(bounds);
     }
@@ -265,12 +273,20 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
 
 /// What the figures stand on: trades read, valued, and the caveats only when they apply.
 pub fn coverage(loaded: &Loaded, totals: &Stats) -> Value {
+    window_coverage(loaded, totals, loaded.from_ms, loaded.to_ms)
+}
+
+/// What a report window actually covered: counts, unvalued and funding rows, and the filters
+/// that shaped it.
+pub(super) fn window_coverage(loaded: &Loaded, totals: &Stats, from: i64, to: i64) -> Value {
     let mut coverage = json!({
         "trades": totals.trades,
         "unvalued": totals.unvalued + totals.funding_unvalued,
         "funding_rows": totals.funding_rows,
-        "window_utc_ms": [loaded.from_ms, loaded.to_ms],
-        "window_is": "from_ms inclusive, to_ms exclusive, at whole seconds",
+        "trades_missing_native_outcome":totals.unknown_native_outcomes,
+        "window_utc_ms": [from, to],
+        "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
+        "emulator_filter":"The standard exclusion drops rows marked emulator; absent historical flags can pass this filter. Request emulator in reports_query to verify each row.",
     });
     if totals.unvalued + totals.funding_unvalued > 0 {
         coverage["unvalued_means"] = json!(

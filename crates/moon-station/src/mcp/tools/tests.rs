@@ -1,4 +1,4 @@
-//! Validate model input against the advertised schema before an owner-thread command can run.
+//! Validate model input before an owner-thread command can run.
 
 use super::*;
 
@@ -47,6 +47,7 @@ fn report_schemas_agree_with_their_parsers() {
         "exclude_coins":["ACE"],"coin_like":"J%","strategy_ids":["0","7"],"strategy_name":"MainShot !test","side":"short",
         "currency":"USDT","reason":["stoploss"],"exclude_reason":["funding"],"lev_min":1,"lev_max":20,"profit_usdt_min":-5,
         "profit_usdt_max":5,"profit_pct_min":-1,"profit_pct_max":1,"hold_sec_min":0,"hold_sec_max":60,
+        "hold_ms_min":42,"hold_ms_max":60600,
         "entry":[{"field":"d1m","min":0,"max":3}],"include_emulator":true});
     let cases = [
         (
@@ -69,7 +70,7 @@ fn report_schemas_agree_with_their_parsers() {
         ),
         (
             "strategy_effect",
-            json!({"core":"1","strategy_id":"7","valid_from_ms":5,"window_days":14}),
+            json!({"core":"1","strategy_id":"7","valid_from_ms":5,"window_days":14,"include_emulator":true,"include_funding":false}),
         ),
         (
             "strategy_versions",
@@ -85,6 +86,21 @@ fn report_schemas_agree_with_their_parsers() {
         moon_core::automation::reports::check_args(name, arguments)
             .unwrap_or_else(|e| panic!("parser rejects {name}: {e}"));
     }
+}
+
+#[test]
+fn archive_schema_accepts_expected_exchange_on_window_continuations() {
+    let (_, validator) = catalog()
+        .iter()
+        .find(|(tool, _)| tool.name == "recorded_archive")
+        .unwrap();
+    let mut args = json!({"core":"2","source":"tape","market":"BTCUSDT","from_ms":1,"to_ms":2});
+    assert!(validator.is_valid(&args));
+    args["expected_exchange"] = json!("17:12ab34ef");
+    assert!(validator.is_valid(&args));
+    assert!(super::super::recorded_archive::Selection::parse(&args).is_ok());
+    args["expected_exchange"] = json!("too long to be a recorded venue");
+    assert!(!validator.is_valid(&args));
 }
 
 /// Regression target: one `bytes=-` for every failure. The over-budget answer is the one that
@@ -116,6 +132,14 @@ fn narrowing_arguments_are_bounded() {
         ),
         ("logs_get", json!({"capture_id":"x","contains":""})),
         ("core_state", json!({"core":"1","section":"everything"})),
+        (
+            "core_state",
+            json!({"core":"1","section":"orders","order_uid":123}),
+        ),
+        (
+            "reports_query",
+            json!({"filter":{"from_ms":1,"to_ms":2,"hold_ms_min":-1}}),
+        ),
     ];
     for (name, arguments) in refused {
         let (_, validator) = catalog()
@@ -310,4 +334,217 @@ fn strategy_kind_written_with_a_zero_fraction_is_read_as_that_kind() {
     assert!(validator.is_valid(&arguments));
     assert_eq!(optional_number(&arguments, "strategy_kind"), Some(3));
     assert_eq!(optional_number(&json!({"core":"1"}), "strategy_kind"), None);
+}
+
+/// The call validator rejects ambiguous discovery and retains every legacy selector.
+#[test]
+fn strategy_schema_optional_discovery_is_bounded_and_exclusive() {
+    let (_, validator) = catalog()
+        .iter()
+        .find(|(tool, _)| tool.name == "strategy_schema")
+        .unwrap();
+    for valid in [
+        json!({"core":"79"}),
+        json!({"core":"79","field":"Hook"}),
+        json!({"core":"79","strategy_kind":20,"field_prefix":"Hook","compact":true,"offset":50}),
+    ] {
+        assert!(validator.is_valid(&valid), "{valid}");
+    }
+    for invalid in [
+        json!({"core":"79","field_prefix":""}),
+        json!({"core":"79","field":"Hook","field_prefix":"Hook"}),
+        json!({"core":"79","compact":"true"}),
+        json!({"core":"79","field_prefix":7}),
+    ] {
+        assert!(!validator.is_valid(&invalid), "{invalid}");
+    }
+}
+
+#[test]
+fn strategy_read_only_accepts_typed_group_selection() {
+    let (_, validator) = catalog()
+        .iter()
+        .find(|(t, _)| t.name == "strategy_read")
+        .unwrap();
+    let args =
+        json!({"core":"79","strategy_id":"1","doc_group":"Filters / Time","fields":["Other"]});
+    assert!(validator.is_valid(&args));
+    for invalid in [
+        json!(""),
+        json!(true),
+        json!({"group":"Time"}),
+        json!("x".repeat(129)),
+    ] {
+        let mut bad = args.clone();
+        bad["doc_group"] = invalid;
+        assert!(!validator.is_valid(&bad));
+    }
+}
+
+#[test]
+fn strategy_read_views_accept_only_compatible_selections() {
+    let (_, validator) = catalog()
+        .iter()
+        .find(|(t, _)| t.name == "strategy_read")
+        .unwrap();
+    let base = json!({"core":"79","strategy_id":"18446744073709551615"});
+    for (extra, valid) in [
+        (json!({}), true),
+        (json!({"fields":["A"]}), true),
+        (json!({"doc_group":"Tab","fields":["A"]}), true),
+        (json!({"view":"doc_groups"}), true),
+        (json!({"view":"field_docs","fields":["A"]}), true),
+        (json!({"view":"field_docs"}), false),
+        (json!({"view":"field_docs","fields":[]}), false),
+        (
+            json!({"view":"field_docs","fields":["A"],"doc_group":"Tab"}),
+            false,
+        ),
+        (json!({"view":"doc_groups","fields":["A"]}), false),
+        (json!({"view":"doc_groups","doc_group":"Tab"}), false),
+        (json!({"view":"all"}), false),
+    ] {
+        let mut args = base.clone();
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        assert_eq!(validator.is_valid(&args), valid, "{args}");
+    }
+}
+
+/// The wire schema presents the complete object even for clients that flatten logical branches.
+#[test]
+fn strategy_selectors_are_listed_as_flat_objects() {
+    for name in ["strategy_read", "strategy_schema"] {
+        let (tool, _) = catalog().iter().find(|(t, _)| t.name == name).unwrap();
+        let schema = &tool.input_schema;
+        assert!(!schema.contains_key("anyOf"));
+        assert!(!schema.contains_key("not"));
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(schema["properties"]["core"]["type"], "string");
+        if name == "strategy_read" {
+            assert_eq!(schema["required"], json!(["core", "strategy_id"]));
+            assert_eq!(schema["properties"]["strategy_id"]["type"], "string");
+        } else {
+            assert_eq!(schema["required"], json!(["core"]));
+        }
+    }
+}
+
+#[test]
+fn issue54_busy_is_retryable_only_for_the_typed_report_reader_refusal() {
+    let busy = tool_error(&ReportReadersBusy.into());
+    assert_eq!(busy["error_code"], "REPORT_READERS_BUSY");
+    assert_eq!(busy["retryable"], true);
+    for other in [
+        "report readers busy; retry later",
+        "invalid tool arguments: wrong type",
+        "operation timed out",
+    ] {
+        assert!(
+            tool_error(&anyhow::anyhow!(other))
+                .get("retryable")
+                .is_none()
+        );
+    }
+    for (name, args, valid) in [
+        ("settings_read", json!({"core":"1","compact":true}), true),
+        ("settings_read", json!({"core":"1","compact":"true"}), false),
+        (
+            "core_state",
+            json!({"core":"1","section":"orders","limit":1}),
+            true,
+        ),
+        (
+            "core_state",
+            json!({"core":"1","section":"orders","limit":101}),
+            false,
+        ),
+    ] {
+        let (_, validator) = catalog().iter().find(|(t, _)| t.name == name).unwrap();
+        assert_eq!(validator.is_valid(&args), valid);
+    }
+}
+
+#[tokio::test]
+async fn owner_channel_preserves_chart_busy_and_read_timeout_recovery() {
+    let (reply, result) = oneshot::channel::<anyhow::Result<super::super::OwnerReply>>();
+    assert!(reply.send(Err(ReportReadersBusy.into())).is_ok());
+    let Err(error) = result.await.unwrap() else {
+        panic!("busy owner admission succeeded");
+    };
+    assert_eq!(tool_error(&error)["error_code"], "REPORT_READERS_BUSY");
+    assert_eq!(
+        tool_error(&owner_timeout(true))["error_code"],
+        "STATION_READ_TIMEOUT"
+    );
+    let mutation = tool_error(&owner_timeout(false));
+    assert!(mutation.get("retryable").is_none());
+    assert!(
+        mutation["error"]
+            .as_str()
+            .unwrap()
+            .contains("operation status")
+    );
+}
+
+#[tokio::test]
+async fn expired_owner_queue_calls_use_read_or_mutation_recovery() {
+    let expires = Instant::now();
+    for (name, read_only) in [("report_chart", true), ("action_apply", false)] {
+        let (reply, result) = oneshot::channel();
+        let call = Call {
+            who: auth::Principal {
+                token_hash: String::new(),
+                grant_id: String::new(),
+            },
+            name: name.into(),
+            arguments: json!({}),
+            expires,
+            read_only,
+            runtime: tokio::runtime::Handle::current(),
+            reply,
+        };
+        assert!(call.admit(expires).is_none());
+        let Err(error) = result.await.unwrap() else {
+            panic!("expired owner call was dispatched");
+        };
+        let response = tool_error(&error);
+        if read_only {
+            assert_eq!(response["error_code"], "STATION_READ_TIMEOUT");
+            assert_eq!(response["retryable"], true);
+        } else {
+            assert!(response.get("retryable").is_none());
+            assert!(
+                response["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("operation status")
+            );
+        }
+    }
+}
+
+/// The new readers parse with serde, which would refuse `5.0` for an integer field the schema
+/// admits; `integral_args` hands them the integer, as `optional_number` reads one. A fraction is
+/// left for the reader to refuse.
+#[test]
+fn new_reader_integers_written_with_a_zero_fraction_are_read_as_integers() {
+    let mut args = json!({"core":"1","source":"tape","market":"BTCUSDT","view":"prints",
+        "from_ms":1.0,"to_ms":2e3,"limit":5.0});
+    let (_, validator) = catalog()
+        .iter()
+        .find(|(tool, _)| tool.name == super::super::recorded_archive::TOOL)
+        .unwrap();
+    assert!(validator.is_valid(&args));
+    assert!(super::super::recorded_archive::Selection::parse(&args).is_err());
+    integral_args(&mut args, &["offset", "limit", "from_ms", "to_ms"]);
+    assert_eq!(args["limit"], json!(5));
+    assert_eq!(args["to_ms"], json!(2000));
+    assert!(super::super::recorded_archive::Selection::parse(&args).is_ok());
+    let mut filter = json!({"hold_ms_min":1500.0,"hold_ms_max":0.5});
+    integral_args(&mut filter, &["hold_ms_min", "hold_ms_max"]);
+    assert_eq!(filter, json!({"hold_ms_min":1500,"hold_ms_max":0.5}));
+    assert_eq!(optional_number(&json!({"limit":7.0}), "limit"), Some(7));
 }

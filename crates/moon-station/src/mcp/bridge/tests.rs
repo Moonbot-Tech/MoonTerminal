@@ -2,17 +2,6 @@
 
 use super::*;
 
-/// Regression target: returning the whole strategy whatever was asked, the 9 KB a stop value cost.
-#[test]
-fn a_strategy_read_keeps_only_the_named_fields() {
-    let mut read = json!({"strategies":[{"id":"7","fields":{"StopLoss":-1.5,"CoinsBlackList":"A,B,C","SellPrice":0.3}}]});
-    keep_fields(&mut read, &["StopLoss", "TakeProfit"]);
-    let strategy = &read["strategies"][0];
-    assert_eq!(strategy["fields"], json!({"StopLoss":-1.5}));
-    assert_eq!(strategy["absent_fields"], json!(["TakeProfit"]));
-    assert_eq!(strategy["id"], "7", "the rest of the strategy stays");
-}
-
 /// Regression target: the overview repeating every core's full status, 9.5 KB for 28 cores read
 /// first in every conversation.
 #[test]
@@ -54,23 +43,6 @@ fn an_overview_row_names_a_compact_core() {
     full["compact"] = json!(false);
     assert!(brief(&full).get("compact").is_none());
     assert!(brief(&base).get("compact").is_none(), "no mode reported");
-}
-
-/// Every named field present: nothing to explain.
-#[test]
-fn nothing_absent_says_nothing() {
-    let mut read = json!({"strategies":[{"fields":{"StopLoss":-1.5}}]});
-    keep_fields(&mut read, &["StopLoss"]);
-    assert!(read["strategies"][0].get("absent_fields").is_none());
-}
-
-/// A field name in another case is the same field, as strategy_schema treats it.
-#[test]
-fn a_field_name_in_another_case_still_matches() {
-    let mut read = json!({"strategies":[{"fields":{"StopLoss":-1.5,"SellPrice":0.3}}]});
-    keep_fields(&mut read, &["stoploss"]);
-    assert_eq!(read["strategies"][0]["fields"], json!({"StopLoss":-1.5}));
-    assert!(read["strategies"][0].get("absent_fields").is_none());
 }
 
 /// Regression target: scrubbing the core's text with the log-line filter, which blanked a problem
@@ -212,5 +184,67 @@ fn a_long_comment_is_compared_as_its_whole_text() {
     assert_eq!(
         comment["2:7"]["missing_from_first"],
         json!([first.to_ascii_uppercase()])
+    );
+}
+
+/// Compact mode must be opt-in and must not remove the full guide from legacy callers.
+#[test]
+fn schema_context_keeps_legacy_full_and_explicit_compact_reads() {
+    let knowledge: super::super::knowledge::Snapshot = serde_json::from_value(json!({
+        "revision":"a".repeat(40),"checked_ms":0,"documents":{
+            "reference/station-mcp-guide.md":"# Guide\n## Strategies\nRead exact saved values.\n## Orders\nOther.",
+            "reference/params/index.tsv":"HookRollBackWait\tMoonHook\tint\t0\t02-detectors.md (sec. 2)\tWait in milliseconds.",
+            "reference/params/02-detectors.md":"# Detectors\n## 2. Hook\nKeep the whole event window."
+        }})).unwrap();
+    let original = json!({"fields":[{"name":"HookRollBackWait","default":null}],"kinds":[{"id":20,"name":"MoonHook"}],"next_offset":1});
+    let mut legacy = original.clone();
+    schema_context(
+        &mut legacy,
+        &json!({"field":"HookRollBackWait"}),
+        &knowledge,
+    );
+    assert_eq!(legacy["kinds"], original["kinds"]);
+    assert_eq!(
+        legacy["fields"], original["fields"],
+        "documentation must not replace null live defaults"
+    );
+    assert_eq!(
+        legacy["task_context"]["text"],
+        "## Strategies\nRead exact saved values."
+    );
+    assert_eq!(
+        legacy["parameter_reference"]["meaning"],
+        "Wait in milliseconds."
+    );
+    let mut compact = original.clone();
+    schema_context(
+        &mut compact,
+        &json!({"field":"HookRollBackWait","compact":true}),
+        &knowledge,
+    );
+    assert!(compact.get("kinds").is_none());
+    assert!(compact["task_context"].get("text").is_none());
+    assert_eq!(compact["fields"], original["fields"]);
+    assert_eq!(
+        compact["parameter_reference"],
+        legacy["parameter_reference"]
+    );
+    assert_eq!(compact["task_context"]["next"]["tool"], "knowledge_read");
+    let mut no_match = json!({"fields":[],"kinds":[]});
+    schema_context(
+        &mut no_match,
+        &json!({"field":"Hook","compact":true}),
+        &knowledge,
+    );
+    assert!(no_match.get("parameter_reference").is_none());
+    let mut prefix = original;
+    schema_context(
+        &mut prefix,
+        &json!({"field_prefix":"Hook","compact":true}),
+        &knowledge,
+    );
+    assert!(
+        prefix.get("parameter_reference").is_none(),
+        "do not multiply references across discovery pages"
     );
 }

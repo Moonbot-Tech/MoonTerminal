@@ -98,6 +98,7 @@ pub struct Stats {
     /// Trades, Funding rows excluded: Funding is money, not a trade.
     pub trades: i64,
     pub wins: i64,
+    pub unknown_native_outcomes: i64,
     /// Trades without a USDT rate; while any exist, drawdown is withheld.
     pub unvalued: i64,
     /// Valued trades in close order: USDT sums, profit factor, drawdown.
@@ -124,10 +125,21 @@ pub struct Stats {
 }
 
 impl Stats {
+    /// Interpret the compatibility number using its actual operands (99 can be a finite ratio).
+    pub fn profit_factor_state(&self) -> &'static str {
+        if self.tally.lsum > 0.0 {
+            "finite"
+        } else if self.tally.wsum > 0.0 {
+            "unbounded_no_gross_loss"
+        } else {
+            "undefined_zero_over_zero"
+        }
+    }
+
     /// Add one trade; trades must arrive in close order, as `load` returns them.
     pub fn push(&mut self, trade: &Trade) {
-        if let Some(currency) = trade.currency {
-            *self.native.entry(currency).or_default() += trade.profit_native;
+        if let (Some(currency), Some(profit)) = (trade.currency, trade.profit_native) {
+            *self.native.entry(currency).or_default() += profit;
         }
         if trade.reason == Reason::Funding {
             self.funding_rows += 1;
@@ -141,7 +153,10 @@ impl Stats {
         self.trades += 1;
         // The sign is read in the trade's own money, so an unvalued trade still counts as a win
         // or a loss; zero is a loss, as in every other report aggregate.
-        if trade.profit_native > 0.0 {
+        if trade.profit_native.is_none() {
+            self.unknown_native_outcomes += 1;
+            self.run = 0;
+        } else if trade.profit_native.is_some_and(|profit| profit > 0.0) {
             self.wins += 1;
             self.run = 0;
         } else {
@@ -190,6 +205,11 @@ impl Stats {
         let ratio = |a: i64| (n > 0).then(|| a as f64 / n as f64);
         Some(match metric {
             "trades" => n as f64,
+            "wins" | "losses" | "winrate_pct" | "max_consecutive_losses"
+                if self.unknown_native_outcomes > 0 =>
+            {
+                return None;
+            }
             "wins" => self.wins as f64,
             "losses" => (n - self.wins) as f64,
             "winrate_pct" => crate::db::metrics::winrate(self.wins, n),

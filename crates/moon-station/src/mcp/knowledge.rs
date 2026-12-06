@@ -248,6 +248,238 @@ impl Snapshot {
         }
     }
 
+    /// A compact, revision-qualified guide continuation; the full section remains explicitly readable.
+    pub fn context_reference(&self, topic: &str) -> Value {
+        self.section_reference("reference/station-mcp-guide.md", &format!("## {topic}"))
+            .unwrap_or_else(|| json!({"available":false,"topic":topic,"reason":"guide section unavailable or ambiguous","instruction":"Use knowledge_search; do not invent missing guidance."}))
+    }
+
+    /// Index rows with their canonical parameter and tab; the remaining columns are parsed by parameter().
+    fn index_rows(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.documents
+            .get("reference/params/index.tsv")
+            .into_iter()
+            .flat_map(|index| index.lines())
+            .filter(|line| !line.starts_with("ParamName\tTab\t"))
+            .filter_map(|line| {
+                let mut columns = line.split('\t');
+                Some((columns.next()?, columns.next()?, line))
+            })
+    }
+
+    /// Show which maintained tabs actually contain a named saved field.
+    pub fn groups_for<'a>(&self, names: impl Iterator<Item = &'a str>) -> Option<Vec<&str>> {
+        self.documents.get("reference/params/index.tsv")?;
+        let names: std::collections::BTreeSet<_> = names.map(str::to_ascii_lowercase).collect();
+        Some(
+            self.index_rows()
+                .filter(|(field, tab, _)| {
+                    !tab.is_empty() && names.contains(&field.to_ascii_lowercase())
+                })
+                .map(|(_, tab, _)| tab)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    /// Join indexed tabs for saved keys and schema-visible keys; a missing source stays unknown.
+    pub fn group_discovery(
+        &self,
+        core: u64,
+        id: u64,
+        kind: u8,
+        saved: &[String],
+        visible: Option<&[String]>,
+    ) -> Value {
+        let tabs = self
+            .groups_for(saved.iter().map(String::as_str))
+            .map(|saved_tabs| {
+                let mut rows = BTreeMap::new();
+                for tab in saved_tabs {
+                    rows.insert(tab, (true, visible.map(|_| false)));
+                }
+                if let Some(fields) = visible {
+                    for tab in self
+                        .groups_for(fields.iter().map(String::as_str))
+                        .unwrap_or_default()
+                    {
+                        rows.entry(tab).or_insert((false, None)).1 = Some(true);
+                    }
+                }
+                rows.into_iter()
+                    .map(|(tab, (saved, visible))| json!([tab, saved, visible]))
+                    .collect::<Vec<_>>()
+            });
+        json!({"kind":kind,"kind_schema_available":visible.is_some(),"columns":["doc_group","has_saved_fields","has_kind_visible_fields"],"rows":tabs,
+            "read":{"tool":"strategy_read","shared_arguments":{"core":core.to_string(),"strategy_id":id.to_string()},"add_argument_from_column":"doc_group"},
+            "scope":"Add the chosen doc_group cell to shared_arguments. Each flag means at least one indexed field in this tab. Null rows mean index unavailable; null visibility means kind schema unavailable. Other tabs can affect operation."})
+    }
+
+    /// Resolve a documented tab once, then use the existing selected-read path for live status.
+    /// Meaning and documentary defaults have a separate source from saved or schema-candidate values.
+    pub fn parameter_group(&self, tab: &str, extra: &[String]) -> Result<(Vec<String>, Value)> {
+        ensure!(
+            self.documents.contains_key("reference/params/index.tsv"),
+            "MoonDoc parameter index unavailable; use strategy_read with known fields"
+        );
+        let mut names = Vec::new();
+        for (field, _, _) in self.index_rows().filter(|(_, group, _)| *group == tab) {
+            ensure!(
+                !field.is_empty()
+                    && field.len() <= 128
+                    && !names
+                        .iter()
+                        .any(|name: &String| name.eq_ignore_ascii_case(field)),
+                "ambiguous or malformed MoonDoc group; select known fields explicitly"
+            );
+            names.push(field.to_owned());
+            ensure!(
+                names.len() <= 64,
+                "MoonDoc group exceeds 64 fields; select known fields explicitly"
+            );
+        }
+        ensure!(
+            !names.is_empty(),
+            "MoonDoc tab not found at this revision; use strategy_read view doc_groups or search the parameter index"
+        );
+        let group_fields = names.len();
+        for field in extra {
+            if !names.iter().any(|name| name.eq_ignore_ascii_case(field)) {
+                names.push(field.clone());
+            }
+        }
+        ensure!(
+            names.len() <= 64,
+            "MoonDoc group plus additional fields exceeds 64; reduce the additional selection"
+        );
+        let mut docs = self.field_documentation(&names, group_fields)?;
+        docs["tab"] = json!(tab);
+        docs["group_fields"] = json!(group_fields);
+        docs["scope"] = json!(
+            "First group_fields rows are the indexed tab; remaining rows are requested extras. Other tabs can affect operation. Null documentation cells are unknown. Defaults here are documentary; see field_status for saved/schema origins. Section reads must return the knowledge.revision of this result; if it changed, resolve the group again."
+        );
+        Ok((names, docs))
+    }
+
+    /// The public index carries units and dependencies in its short meaning when documented.
+    /// Indexed group members require a unique reference; an exact extra can lack documentation.
+    pub fn field_documentation(&self, names: &[String], group_fields: usize) -> Result<Value> {
+        let mut sections = Vec::new();
+        let mut rows = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            let item = self.parameter(name);
+            ensure!(
+                i >= group_fields || item["available"] == true,
+                "MoonDoc tab contains an unavailable or ambiguous parameter reference for {name}; select known fields explicitly"
+            );
+            let section = item
+                .get("doc_ref")
+                .and_then(|reference| reference.get("next"))
+                .map(|next| {
+                    if let Some(position) = sections.iter().position(|known| known == next) {
+                        position
+                    } else {
+                        sections.push(next.clone());
+                        sections.len() - 1
+                    }
+                });
+            rows.push(json!([
+                name,
+                item["meaning"],
+                item["documentation_default"],
+                section
+            ]));
+        }
+        Ok(
+            json!({"columns":["name","indexed_meaning","documentation_default","section_index"],"rows":rows,"sections":sections,
+            "scope":"Exact requested fields. Units and dependencies are stated only where documented in the indexed meaning. Null cells are unknown; documentary defaults do not establish live values. Check knowledge.revision when reading sections."}),
+        )
+    }
+
+    /// Project maintained meaning and a real section from the cached TSV, never a second catalogue.
+    pub fn parameter(&self, name: &str) -> Value {
+        let unavailable = || json!({"available":false,"reason":"parameter index or section unavailable, malformed or ambiguous"});
+        let matches: Vec<_> = self
+            .index_rows()
+            .filter(|(field, _, _)| field.eq_ignore_ascii_case(name))
+            .map(|(_, _, line)| line)
+            .collect();
+        if matches.len() != 1 {
+            return unavailable();
+        }
+        let columns: Vec<_> = matches[0].splitn(6, '\t').collect();
+        if columns.len() != 6 || columns.iter().any(|column| column.trim().is_empty()) {
+            return unavailable();
+        }
+        let Some((file, section)) = columns[4].split_once(" (sec. ") else {
+            return unavailable();
+        };
+        let Some(section) = section
+            .strip_suffix(')')
+            .and_then(|number| number.parse::<u16>().ok())
+        else {
+            return unavailable();
+        };
+        let Some(basename) = file.strip_suffix(".md") else {
+            return unavailable();
+        };
+        if basename.is_empty() || basename.contains(['/', '\\', '.', '?', '#', '%']) {
+            return unavailable();
+        }
+        let path = format!("reference/params/{file}");
+        let Some(document) = self.documents.get(&path) else {
+            return unavailable();
+        };
+        let prefix = format!("## {section}. ");
+        let headings: Vec<_> = document
+            .lines()
+            .filter(|line| line.starts_with(&prefix))
+            .collect();
+        if headings.len() != 1 {
+            return unavailable();
+        }
+        let Some(reference) = self.section_reference(&path, headings[0]) else {
+            return unavailable();
+        };
+        json!({"available":true,"name":columns[0],"meaning":columns[5],
+            "documentation_default":columns[3],"default_origin":"public documentation, not a live schema or runtime value",
+            "doc_ref":reference})
+    }
+
+    /// Resolve an actual unique heading, with bounded read arguments and explicit remainder.
+    fn section_reference(&self, path: &str, heading: &str) -> Option<Value> {
+        if self.revision.len() != 40 || !self.revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        let document = self.documents.get(path)?;
+        let lines: Vec<_> = document.lines().collect();
+        let positions: Vec<_> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| **line == heading)
+            .map(|(index, _)| index)
+            .collect();
+        if positions.len() != 1 {
+            return None;
+        }
+        let first = positions[0];
+        let total = 1 + lines
+            .iter()
+            .skip(first + 1)
+            .take_while(|line| !line.starts_with("## "))
+            .count();
+        let count = total.min(100);
+        Some(
+            json!({"available":true,"revision":self.revision,"path":path,"first_line":first+1,
+            "lines":count,"section_lines":total,"has_more":total>count,"next_line":first+1+count,
+            "url":self.url(path,first+1),
+            "next":{"tool":"knowledge_read","arguments":{"path":path,"first_line":first+1,"lines":count}},
+            "instruction":"Compare the knowledge_read revision with this reference; if it changed, resolve the reference again. knowledge_read cannot pin a revision. If truncated, continue from the actual knowledge_read response's next_line (not this reference's requested end); the byte budget may return fewer lines."}),
+        )
+    }
+
     /// Every answer carries revision, age and refresh failure so stale knowledge is visible.
     pub fn metadata(&self) -> Value {
         json!({"source":"Moonbot-Tech/MoonDoc", "revision":self.revision, "checked_at_ms":self.checked_ms,
@@ -323,10 +555,18 @@ impl Snapshot {
             bytes += line.len();
             lines.push(line);
         }
-        Ok(
-            json!({"knowledge":self.metadata(),"path":path,"first_line":first,"next_line":first+lines.len(),
-            "text":lines.join("\n"),"truncated_line":truncated_line,"url":self.url(path,first)}),
-        )
+        let mut answer = json!({"knowledge":self.metadata(),"path":path,"first_line":first,"next_line":first+lines.len(),
+            "text":lines.join("\n"),"truncated_line":truncated_line,"url":self.url(path,first)});
+        if path == "reference/station-mcp-guide.md"
+            && lines
+                .iter()
+                .any(|line| line.contains("at_ms") || line.contains("version in effect"))
+        {
+            answer["station_archive_contract"] = json!(
+                "strategy_versions.at_ms returns the latest archived observation at or before that time. Inspect valid_to_ms. Applied configuration at order/fill time remains unknown."
+            );
+        }
+        Ok(answer)
     }
 
     /// Link to the exact cached revision so later publication cannot change the cited evidence.

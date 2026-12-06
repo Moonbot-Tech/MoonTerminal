@@ -34,6 +34,7 @@ use super::strategies;
 
 mod account_reconciliation;
 mod archive_probe;
+mod automation_origin;
 mod capture;
 mod client_settings;
 mod commands;
@@ -146,6 +147,23 @@ pub(crate) fn coalesced_order_rows(
         rows,
         captured_turns,
         round_trip_fee_pct: None,
+    }
+}
+
+/// Hand changed station-automation proofs to their readers: the connection proof to the client
+/// slot the session's automation reads, the runtime proof to the store as
+/// `FeedMsg::StrategyRuntimeObserved`.
+fn publish_station_proofs(
+    changed: automation_origin::Changed,
+    proofs: &automation_origin::ProofLifecycle<crate::automation::ConnectionOrigin>,
+    slot: &SharedMoonClient,
+    tx: &FeedTx,
+) {
+    if changed.origin {
+        slot.set_automation_origin(proofs.origin().cloned());
+    }
+    if changed.runtime {
+        let _ = tx.send(FeedMsg::StrategyRuntimeObserved(proofs.runtime().cloned()));
     }
 }
 
@@ -354,6 +372,10 @@ pub(super) fn run(
     // Withholds the build from a `ServerRestart` until MoonProto confirms the new process's
     // identity with `Event::IdentityUpdated`; see `publish_gate::RestartIdentity`.
     let mut restart_identity = publish_gate::RestartIdentity::default();
+    // The station automation's connection and runtime proofs; see `automation_origin`. Kept on a
+    // station only: the terminal previews no automation action, and its commands consult none.
+    let mut station_proofs =
+        automation_origin::ProofLifecycle::<crate::automation::ConnectionOrigin>::default();
     // Which run-state halves the MoonBot instance CURRENTLY on the other end has reported.
     //
     // Not "has the terminal ever seen them": MoonProto keeps its retained state across a server
@@ -567,6 +589,7 @@ pub(super) fn run(
             chart_text,
             &mut trace_asks,
             ready_since,
+            station_proofs.runtime(),
         );
         if command_drain == CommandDrain::Disconnected {
             return Ok(());
@@ -757,6 +780,9 @@ pub(super) fn run(
         // startup send would never fire, and because the poll gate is `!is_ready` it could never
         // re-open either — the cell would freeze at its last in-progress figure forever.
         let was_ready = is_ready;
+        // A pass that drained a lifecycle boundary: a strategy runtime packet drained after it may
+        // predate the boundary (see `automation_origin`).
+        let mut boundary_pass = false;
         for ev in lifecycle_events.drain(..) {
             if matches!(
                 &ev,
@@ -810,6 +836,25 @@ pub(super) fn run(
                 LifecycleEvent::Connected { fresh }
                     if reconnect_is_operational(*fresh, init_completed)
             );
+            if station.is_some() {
+                let changed = match &ev {
+                    LifecycleEvent::MarketChanged { .. } => station_proofs.retire(),
+                    LifecycleEvent::Connected { fresh: false }
+                    | LifecycleEvent::Reconnecting
+                    | LifecycleEvent::ServerRestart
+                    | LifecycleEvent::Disconnected => station_proofs.boundary(),
+                    _ => automation_origin::Changed::default(),
+                };
+                boundary_pass |= matches!(
+                    &ev,
+                    LifecycleEvent::MarketChanged { .. }
+                        | LifecycleEvent::Connected { fresh: false }
+                        | LifecycleEvent::Reconnecting
+                        | LifecycleEvent::ServerRestart
+                        | LifecycleEvent::Disconnected
+                );
+                publish_station_proofs(changed, &station_proofs, &client_slot, tx);
+            }
             let st = match ev {
                 LifecycleEvent::Connecting => ConnStatus::Stage("connecting…".into()),
                 LifecycleEvent::Connected { fresh } => {
@@ -972,6 +1017,10 @@ pub(super) fn run(
             // the key may have been replaced while this core was away — subject to the poll's own
             // cooldown, which is what keeps a flapping core from asking on every reconnect.
             let ready = st == ConnStatus::Ready;
+            if !ready && station.is_some() {
+                let changed = station_proofs.not_ready();
+                publish_station_proofs(changed, &station_proofs, &client_slot, tx);
+            }
             if ready && !is_ready {
                 ready_since = Some(Instant::now());
             } else if !ready {
@@ -1140,6 +1189,20 @@ pub(super) fn run(
             }
         }
         restart_identity.lifecycle_drained();
+        // After the lifecycle drain and before the domain drain: a proof is minted only once every
+        // boundary queued ahead of the current identity has been seen (see `automation_origin`).
+        if station.is_some() {
+            let changed = station_proofs.refresh(
+                is_ready && !restart_identity.withholds(),
+                |origin| !origin.current(&client),
+                || {
+                    client.snapshot().and_then(|snap| {
+                        crate::automation::ConnectionOrigin::capture(&client, &snap)
+                    })
+                },
+            );
+            publish_station_proofs(changed, &station_proofs, &client_slot, tx);
+        }
         // Propagate a terminal startup failure as Err so the app-level loop recreates the client;
         // moonproto cannot revive this runtime itself.
         if let Some(e) = connect_failed {
@@ -1153,6 +1216,20 @@ pub(super) fn run(
         // Read before the station filter, which keeps no identity event: a restart's build is
         // withheld on every host until MoonProto confirms the new process's version and account.
         let mut restart_confirmed_in_batch = false;
+        if station.is_some() {
+            if events.iter().any(|ev| matches!(ev, Event::IdentityUpdated)) {
+                let changed = station_proofs.identity_updated();
+                publish_station_proofs(changed, &station_proofs, &client_slot, tx);
+            }
+            if events
+                .iter()
+                .any(|ev| matches!(ev, Event::Strat(StratEvent::RuntimeState { .. })))
+            {
+                let changed =
+                    station_proofs.runtime_packet(boundary_pass, |origin| origin.current(&client));
+                publish_station_proofs(changed, &station_proofs, &client_slot, tx);
+            }
+        }
         if events.iter().any(|ev| matches!(ev, Event::IdentityUpdated)) {
             let current = client
                 .snapshot()

@@ -36,60 +36,326 @@ pub(super) fn row(strategy: &StrategySnapshot) -> Value {
         "kind":strategy.kind().ordinal(),"checked":strategy.checked,"path":strategy.path,"fields":fields})
 }
 
-/// Read a bounded schema page, including live dynamic picklists omitted by the UI projection.
-pub(super) fn schema(
+/// Optional lexical discovery uses the same live schema, never a separate field catalogue.
+pub(super) fn schema_selected(
     client: &MoonClient,
     kind: Option<u8>,
     name: Option<&str>,
+    prefix: Option<&str>,
     offset: usize,
 ) -> Result<Value> {
+    ensure!(
+        name.is_none() || prefix.is_none(),
+        "field and field_prefix are mutually exclusive"
+    );
+    ensure!(
+        prefix.is_none_or(|p| !p.is_empty()),
+        "field_prefix must not be empty"
+    );
     let snapshot = client.snapshot().context("no live snapshot")?;
     let schema = snapshot
         .strats()
         .strategy_schema()
         .context("strategy schema unavailable")?;
-    let fields: Vec<_> = schema.fields.iter().filter(|f| kind.is_none_or(|k| f.visible_for_strategy_kind(StrategyKind::from_ordinal(k))) && name.is_none_or(|n| f.name.eq_ignore_ascii_case(n))).skip(offset).take(50).map(|f| json!({
-        "name":f.name,"type":f.type_id.name(),"default":f.default_value.as_ref().map(value),
-        "visible_kinds":f.visible_strategy_kinds().map(|k| k.ordinal()).collect::<Vec<_>>(),
-        "static_choices":f.static_picklist,"dynamic_choices":f.dynamic_picklist.as_ref().map(|p| p.values_from_snapshots(snapshot.strategy_snapshots())),
-        "layout":format!("{:?}",f.layout)
-    })).collect();
-    Ok(
-        json!({"format_version":schema.format_version,"kinds":schema.kinds.iter().map(|k| json!({"id":k.ordinal(),"name":k.name})).collect::<Vec<_>>(),
-        "next_offset":offset+fields.len(),"fields":fields,"semantics":"Schema supplies types and visibility. Use MoonDoc for units, dependencies and trading meaning. Int64/UInt64 values are decimal strings."}),
-    )
+    let fields = schema
+        .fields
+        .iter()
+        .filter(|f| kind.is_none_or(|k| f.visible_for_strategy_kind(StrategyKind::from_ordinal(k))))
+        .filter(|f| field_matches(&f.name, name, prefix));
+    let mut answer = schema_page(fields, offset, |f| {
+        json!({
+            "name":f.name,"type":f.type_id.name(),"default":f.default_value.as_ref().map(value),
+            "visible_kinds":f.visible_strategy_kinds().map(|k| k.ordinal()).collect::<Vec<_>>(),
+            "static_choices":f.static_picklist,"dynamic_choices":f.dynamic_picklist.as_ref().map(|p| p.values_from_snapshots(snapshot.strategy_snapshots())),
+            "layout":format!("{:?}",f.layout)
+        })
+    });
+    answer["format_version"] = json!(schema.format_version);
+    answer["kinds"] = json!(
+        schema
+            .kinds
+            .iter()
+            .map(|k| json!({"id":k.ordinal(),"name":k.name}))
+            .collect::<Vec<_>>()
+    );
+    Ok(answer)
+}
+
+/// Case-insensitive exact/prefix names are lexical selectors, independent of field projection.
+fn field_matches(field: &str, name: Option<&str>, prefix: Option<&str>) -> bool {
+    name.is_none_or(|name| field.eq_ignore_ascii_case(name))
+        && prefix.is_none_or(|prefix| {
+            field
+                .as_bytes()
+                .get(..prefix.len())
+                .is_some_and(|part| part.eq_ignore_ascii_case(prefix.as_bytes()))
+        })
+}
+
+/// Count matching references, then project only the returned page (dynamic choices can be costly).
+fn schema_page<T>(
+    fields: impl Iterator<Item = T>,
+    offset: usize,
+    project: impl Fn(T) -> Value,
+) -> Value {
+    let matched: Vec<_> = fields.collect();
+    let matched_fields = matched.len();
+    let fields: Vec<_> = matched
+        .into_iter()
+        .skip(offset)
+        .take(50)
+        .map(project)
+        .collect();
+    json!({"next_offset":offset.saturating_add(fields.len()),"returned_count":fields.len(),
+        "matched_fields":matched_fields,"has_more":offset.saturating_add(fields.len())<matched_fields,
+        "fields":fields,"semantics":"Schema supplies types and visibility, not effective runtime values. A null default is unknown. Use MoonDoc for units, dependencies and trading meaning. Int64/UInt64 values are decimal strings. field is case-insensitive exact; field_prefix is lexical only, not a complete detector group. Counts cover the filtered selection."})
 }
 
 /// A stopped engine also confirms inactivity on older cores without per-strategy membership.
-fn execution_state(state: &moonproto::state::StratsState, id: u64) -> Option<bool> {
-    state
-        .active_strategy_ids()
-        .map(|ids| ids.binary_search(&id).is_ok())
-        .or_else(|| state.strategies_running().filter(|running| !running))
+fn execution_state(state: &moonproto::state::StratsState, id: u64) -> (Option<bool>, &'static str) {
+    activity(
+        state.active_strategy_ids().as_deref(),
+        state.strategies_running(),
+        id,
+    )
+}
+
+/// Whether a strategy runs, and on what evidence: per-strategy membership, or a stopped engine
+/// on a core that reports no membership.
+fn activity(
+    members: Option<&[u64]>,
+    engine: Option<bool>,
+    id: u64,
+) -> (Option<bool>, &'static str) {
+    match members {
+        Some(ids) => (Some(ids.binary_search(&id).is_ok()), "active_strategy_ids"),
+        None if engine == Some(false) => (Some(false), "global_engine_stopped"),
+        None => (None, "membership_unavailable"),
+    }
+}
+
+/// Whether the snapshot's runtime state may be reported as current: a runtime packet was seen on
+/// the connection proof `snapshot` still belongs to, or the core reports no exchange code, so no
+/// proof can ever exist and its retained state is read as before proofs did.
+fn runtime_current(
+    client: &MoonClient,
+    snapshot: &moonproto::MoonStateSnapshot,
+    observed: Option<&super::ConnectionOrigin>,
+) -> bool {
+    snapshot.server_info().exchange_code.is_none()
+        || observed.is_some_and(|origin| origin.matches(client, snapshot))
+}
+
+/// Attach the independently observed runtime state to a saved strategy row.
+fn annotate_runtime(
+    row: &mut Value,
+    members: Option<&[u64]>,
+    engine: Option<bool>,
+    id: u64,
+    pending_edit: bool,
+    current: bool,
+) {
+    let (active, source) = if current {
+        activity(members, engine, id)
+    } else {
+        (None, "awaiting_current_runtime")
+    };
+    row["active"] = json!(active);
+    row["active_source"] = json!(source);
+    row["pending_edit"] = json!(pending_edit);
 }
 
 /// Recheck live execution and selection at submission; older cores do not guard active deletion.
 pub(crate) fn require_deletable(state: &moonproto::state::StratsState, id: u64) -> Result<()> {
     ensure!(
-        state.snapshot(id).is_some_and(|s| !s.checked) && execution_state(state, id) == Some(false),
+        state.snapshot(id).is_some_and(|s| !s.checked)
+            && execution_state(state, id).0 == Some(false),
         "the core must confirm the strategy is stopped and unchecked before deletion"
     );
     Ok(())
 }
 
 /// Read retained core state; unresolved local desired values are not passed off as applied values.
-pub(super) fn read(client: &MoonClient, id: Option<u64>, offset: usize) -> Result<Value> {
+pub(super) fn read(
+    client: &MoonClient,
+    id: Option<u64>,
+    offset: usize,
+    observed: Option<&super::ConnectionOrigin>,
+) -> Result<Value> {
     let snapshot = client.snapshot().context("no live snapshot")?;
-    let rows: Vec<_> = snapshot.strategy_snapshots().filter(|s| id.is_none_or(|id| s.strategy_id == id)).skip(offset).take(if id.is_some() { 1 } else { 50 }).map(|s| {
-        let mut result = if id.is_some() { row(s) } else { json!({"id":s.strategy_id.to_string(),"name":s.fields.get("StrategyName").map(value),"kind":s.kind().ordinal(),"checked":s.checked,"path":s.path}) };
-        result["active"] = json!(execution_state(snapshot.strats(), s.strategy_id));
-        result["pending_edit"] = json!(snapshot.strategy_edit(s.strategy_id).is_some());
-        result
-    }).collect();
-    ensure!(id.is_none() || !rows.is_empty(), "strategy not found");
-    Ok(
-        json!({"source":"ActiveLib core snapshot","next_offset":offset+rows.len(),"strategies":rows}),
+    let schema = snapshot.strats().strategy_schema();
+    let current = runtime_current(client, &snapshot, observed);
+    let members = snapshot.strats().active_strategy_ids();
+    let engine = snapshot.strats().strategies_running();
+    strategy_page(
+        snapshot
+            .strategy_snapshots()
+            .filter(|s| id.is_none_or(|id| s.strategy_id == id)),
+        id.is_some(),
+        offset,
+        |s| {
+            let mut result = if id.is_some() {
+                row(s)
+            } else {
+                let mut item = json!({"id":s.strategy_id.to_string(),"name":s.fields.get("StrategyName").map(value),"kind":s.kind().ordinal(),"checked":s.checked,"path":s.path});
+                if let Some(kind) = schema.and_then(|schema| {
+                    schema
+                        .kinds
+                        .iter()
+                        .find(|k| k.ordinal() == s.kind().ordinal())
+                }) {
+                    item["kind_name"] = json!(kind.name);
+                }
+                item
+            };
+            annotate_runtime(
+                &mut result,
+                members.as_deref(),
+                engine,
+                s.strategy_id,
+                snapshot.strategy_edit(s.strategy_id).is_some(),
+                current,
+            );
+            result
+        },
     )
+}
+
+/// Look ahead once for lists, including full 50-row final pages. Retain the legacy numeric offset.
+fn strategy_page<T>(
+    rows: impl Iterator<Item = T>,
+    single: bool,
+    offset: usize,
+    project: impl FnMut(T) -> Value,
+) -> Result<Value> {
+    let mut rows = rows.skip(offset);
+    let strategies: Vec<_> = rows
+        .by_ref()
+        .take(if single { 1 } else { 50 })
+        .map(project)
+        .collect();
+    ensure!(
+        !single || !strategies.is_empty(),
+        "strategy not found in the current snapshot; refresh strategy_list on the same core before selecting an id"
+    );
+    let mut answer = json!({"source":"ActiveLib core snapshot","next_offset":offset.saturating_add(strategies.len()),"strategies":strategies});
+    if !single {
+        answer["has_more"] = json!(rows.next().is_some());
+    }
+    Ok(answer)
+}
+
+/// Read selected saved values and schema origins from one snapshot; unavailable schema is unknown.
+pub(super) fn read_selected(
+    client: &MoonClient,
+    id: u64,
+    names: &[String],
+    observed: Option<&super::ConnectionOrigin>,
+) -> Result<Value> {
+    let snapshot = client.snapshot().context("no live snapshot")?;
+    let strategy = snapshot
+        .strategy_snapshots()
+        .find(|s| s.strategy_id == id)
+        .context("strategy not found in the current snapshot; refresh strategy_list on the same core before selecting an id")?;
+    let schema = snapshot.strats().strategy_schema();
+    let mut result = row(strategy);
+    let current = runtime_current(client, &snapshot, observed);
+    annotate_runtime(
+        &mut result,
+        snapshot.strats().active_strategy_ids().as_deref(),
+        snapshot.strats().strategies_running(),
+        id,
+        snapshot.strategy_edit(id).is_some(),
+        current,
+    );
+    select_fields(&mut result, names, |name| {
+        schema.map(|schema| {
+            schema
+                .fields
+                .iter()
+                .find(|f| f.name.eq_ignore_ascii_case(name))
+                .map(|f| {
+                    (
+                        f.visible_for_strategy_kind(strategy.kind()),
+                        f.default_value.as_ref().map(value),
+                    )
+                })
+        })
+    });
+    Ok(
+        json!({"source":"ActiveLib core snapshot","next_offset":1,"strategies":[result],
+        "identity_semantics":{"version":"strategy format version, not a content revision",
+        "last_date":"core strategy revision stamp, not an immutable content hash or fill acknowledgement"}}),
+    )
+}
+
+/// Preserve raw absence while separating saved values, schema candidates and unknowns.
+/// `lookup`: None means no schema; Some(None) means the field is unknown to this schema.
+fn select_fields(
+    strategy: &mut Value,
+    names: &[String],
+    lookup: impl Fn(&str) -> Option<Option<(bool, Option<Value>)>>,
+) {
+    let Some(fields) = strategy.get_mut("fields").and_then(Value::as_object_mut) else {
+        return;
+    };
+    fields.retain(|name, _| names.iter().any(|asked| asked.eq_ignore_ascii_case(name)));
+    let mut status = serde_json::Map::new();
+    let absent: Vec<_> = names
+        .iter()
+        .filter(|name| !fields.keys().any(|field| field.eq_ignore_ascii_case(name)))
+        .collect();
+    for name in names {
+        if status
+            .keys()
+            .any(|previous: &String| previous.eq_ignore_ascii_case(name))
+        {
+            continue;
+        }
+        let saved = fields.keys().any(|field| field.eq_ignore_ascii_case(name));
+        let schema = lookup(name);
+        let applicable = schema
+            .as_ref()
+            .and_then(|field| field.as_ref().map(|(visible, _)| *visible));
+        let mut state = json!({"applicable":applicable});
+        if saved {
+            state["value_origin"] = json!("saved_core_snapshot");
+            if applicable == Some(false) {
+                state["schema_discrepancy"] =
+                    json!("saved field is not visible for this kind in the current schema");
+            }
+        } else {
+            match schema {
+                Some(Some((false, _))) => {
+                    state["value_origin"] = json!("not_applicable");
+                }
+                Some(Some((true, Some(default)))) if !default.is_null() => {
+                    state["value_origin"] = json!("schema_default_candidate");
+                    state["schema_default"] = default;
+                }
+                other => {
+                    state["value_origin"] = json!("unknown");
+                    state["unknown_reason"] = json!(match other {
+                        None => "schema_unavailable",
+                        Some(None) => "field_not_in_schema",
+                        Some(Some((true, Some(_)))) => "default_not_representable",
+                        _ => "default_not_supplied",
+                    });
+                }
+            }
+        }
+        status.insert(name.clone(), state);
+    }
+    if !absent.is_empty() {
+        strategy["absent_fields"] = json!(absent);
+        strategy["absent_fields_mean"] = json!(
+            "Not sent by the core. Consult field_status; missing or null schema defaults remain unknown."
+        );
+    }
+    strategy["field_status"] = status.into();
+    strategy["field_status_meaning"] = json!(
+        "Saved snapshot values and schema-default candidates are not proof of effective runtime state. Pending local desired values are excluded. Documentation defaults do not resolve missing live defaults."
+    );
 }
 
 /// A preview refuses to compete with an existing local edit of the same strategy.

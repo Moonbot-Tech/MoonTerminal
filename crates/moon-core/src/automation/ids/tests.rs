@@ -46,3 +46,20 @@ fn optional_strategy_identity_is_exact() {
         }
     ));
 }
+
+#[test]
+fn order_batches_are_unavailable_while_single_panic_sell_is_accepted() {
+    let batch = json!({"kind":"order_batch","items":[{"uid":"19","intent":"enable_panic_sell"}]});
+    assert!(serde_json::from_value::<Action>(batch).is_err());
+    let single = json!({"kind":"panic_sell","uid":"19","enabled":true});
+    assert!(matches!(
+        serde_json::from_value::<Action>(single).unwrap(),
+        Action::PanicSell {
+            uid: 19,
+            enabled: true
+        }
+    ));
+    let schema = Action::schema().to_string();
+    assert!(!schema.contains("\"order_batch\""));
+    assert!(schema.contains("\"panic_sell\""));
+}

@@ -212,6 +212,9 @@ struct MoonClientSlot {
     /// of the system clock, or the application clock a capture build pins in the past
     /// (`util::time::pin_clock`), must not make a connection look older or younger than it is.
     catalog_since: Option<std::time::Instant>,
+    /// The station automation's proof for the installed client (`feed::live::automation_origin`),
+    /// cleared with the client. Always `None` on a terminal, whose feed mints none.
+    automation_origin: Option<crate::automation::ConnectionOrigin>,
 }
 
 impl MoonClientSlot {
@@ -223,6 +226,7 @@ impl MoonClientSlot {
         }
         self.client = client;
         self.catalog_since = None;
+        self.automation_origin = None;
         self.epoch
     }
 
@@ -253,6 +257,26 @@ impl SharedMoonClient {
 
     pub fn get(&self) -> Option<Arc<MoonClient>> {
         self.get_with_epoch().map(|(client, _)| client)
+    }
+
+    /// Publish the feed's current station-automation proof for the installed client.
+    pub(crate) fn set_automation_origin(
+        &self,
+        origin: Option<crate::automation::ConnectionOrigin>,
+    ) {
+        self.inner
+            .write()
+            .expect("moon client slot poisoned")
+            .automation_origin = origin;
+    }
+
+    /// The station-automation proof the feed last published for the installed client.
+    pub(crate) fn automation_origin(&self) -> Option<crate::automation::ConnectionOrigin> {
+        self.inner
+            .read()
+            .expect("moon client slot poisoned")
+            .automation_origin
+            .clone()
     }
 
     /// Record that the installed client applied a market list.

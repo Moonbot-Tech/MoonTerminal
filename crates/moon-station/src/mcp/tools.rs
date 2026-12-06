@@ -181,7 +181,7 @@ impl ServerHandler for Server {
             Err(error) => {
                 let class = error_class(&error);
                 (
-                    CallToolResult::structured_error(json!({"error":error.to_string()})),
+                    CallToolResult::structured_error(tool_error(&error)),
                     format!("error={class}"),
                 )
             }
@@ -289,7 +289,7 @@ impl Server {
         name: String,
         arguments: Value,
     ) -> anyhow::Result<Value> {
-        let (_, validator) = catalog()
+        let (tool, validator) = catalog()
             .iter()
             .find(|(tool, _)| tool.name == name)
             .ok_or_else(|| anyhow::anyhow!("unknown tool"))?;
@@ -301,6 +301,37 @@ impl Server {
             .lock()
             .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
             .check(&who, Scope::Read, &[], auth::now())?;
+        // The new readers parse their arguments with serde, which refuses `50.0` for an integer
+        // field the schema admitted; read such a value as `optional_number` does.
+        let mut arguments = arguments;
+        if name == super::recorded_archive::TOOL || name == super::chart::TOOL {
+            integral_args(
+                &mut arguments,
+                &["figure_index", "offset", "limit", "from_ms", "to_ms"],
+            );
+        }
+        for conditions in ["filter", "variant"] {
+            if let Some(conditions) = arguments.get_mut(conditions) {
+                integral_args(conditions, &["hold_ms_min", "hold_ms_max"]);
+            }
+        }
+        if name == super::recorded_archive::TOOL {
+            let core = moon_core::automation::ids::parse(&arguments["core"])?;
+            let selection = super::recorded_archive::Selection::parse(&arguments)?;
+            let scope = self
+                .owner_call(
+                    who.clone(),
+                    super::recorded_archive::SCOPE.into(),
+                    arguments,
+                    true,
+                )
+                .await?;
+            let exchange = scope["exchange"].as_str().map(str::to_owned);
+            super::bridge::authorize(&self.0, &who, Scope::Read, &[core])?;
+            return self
+                .read_reports(who, vec![core], move || selection.read(exchange.as_deref()))
+                .await;
+        }
         if REPORT_TOOLS.contains(&name.as_str()) || name == "strategy_versions" {
             return self.report(who, name, arguments).await;
         }
@@ -326,7 +357,8 @@ impl Server {
         if name == "market_candles" {
             return self.candles(who, arguments).await;
         }
-        self.owner_call(who, name, arguments).await
+        let read_only = tool.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true);
+        self.owner_call(who, name, arguments, read_only).await
     }
 
     /// Queue one call on the Station owner and wait for its answer, rechecking the grant after.
@@ -335,6 +367,7 @@ impl Server {
         who: auth::Principal,
         name: String,
         arguments: Value,
+        read_only: bool,
     ) -> anyhow::Result<Value> {
         let (reply, read) = oneshot::channel();
         let expires = Instant::now() + Duration::from_secs(8);
@@ -344,27 +377,22 @@ impl Server {
                 who: who.clone(),
                 name,
                 arguments,
+                runtime: tokio::runtime::Handle::current(),
                 expires,
+                read_only,
                 reply,
             })
             .map_err(|_| anyhow::anyhow!("Station is busy; no command was admitted"))?;
         self.0.owner.unpark();
         let result = tokio::time::timeout(Duration::from_secs(10), read)
             .await
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "Station response timed out; inspect operation status before retrying an action"
-                )
-            })??
-            .map_err(anyhow::Error::msg)?;
+            .map_err(|_| owner_timeout(read_only))???;
         let result = match result {
             super::OwnerReply::Value(value) => value,
-            super::OwnerReply::StrategyHistory(read) => {
-                let core = read.core;
-                // The SDK keeps paging if an HTTP caller leaves; keep its read slot until completion.
-                let value = tokio::spawn(read.finish()).await??;
+            super::OwnerReply::ScopedRead { core, result } => {
+                let completed = result.await?;
                 super::bridge::authorize(&self.0, &who, Scope::Read, &[core])?;
-                value
+                completed?
             }
         };
         // Revocation while the owner was reading also suppresses the delayed response.
@@ -411,10 +439,15 @@ impl Server {
             let scope_args = if name == "strategy_effect" {
                 json!({"filter":{"cores":[single("core")?.to_string()]}})
             } else {
-                json!({"filter":{"cores":arguments["filter"]["cores"].clone()}})
+                let include_market_catalog = name == "reports_query"
+                    && arguments["fields"]
+                        .as_array()
+                        .is_some_and(|fields| fields.iter().any(|field| field == "market"));
+                json!({"filter":{"cores":arguments["filter"]["cores"].clone()},
+                    "include_market_catalog":include_market_catalog})
             };
             let scope = self
-                .owner_call(who.clone(), REPORT_SCOPE.into(), scope_args)
+                .owner_call(who.clone(), REPORT_SCOPE.into(), scope_args, true)
                 .await?;
             let mut live_names = std::collections::HashMap::new();
             for entry in scope["names"].as_array().into_iter().flatten() {
@@ -432,15 +465,41 @@ impl Server {
                 .flatten()
                 .filter_map(|c| c.as_str().and_then(|c| c.parse().ok()))
                 .collect();
-            return self
+            let sync = scope["report_sync"].clone();
+            let mut markets = moon_core::automation::reports::MarketCatalog::default();
+            for entry in scope["market_catalog"].as_array().into_iter().flatten() {
+                if let (Some(core_id), Some(rows)) = (entry[0].as_str(), entry[2].as_array()) {
+                    let Ok(core) = core_id.parse() else {
+                        continue;
+                    };
+                    markets
+                        .archive_exchanges
+                        .insert(core_id.to_owned(), entry[1].as_str().map(str::to_owned));
+                    for row in rows {
+                        if let (Some(alias), Some(quote), Some(native)) =
+                            (row[0].as_str(), row[1].as_str(), row[2].as_str())
+                        {
+                            markets.add(core, alias, quote, native);
+                        }
+                    }
+                }
+            }
+            let mut result = self
                 .read_reports(who, cores.clone(), move || {
                     moon_core::automation::reports::run(
                         &name,
-                        &moon_core::automation::reports::Scope { cores, live_names },
+                        &moon_core::automation::reports::Scope {
+                            cores,
+                            live_names,
+                            markets,
+                        },
                         arguments,
                     )
                 })
-                .await;
+                .await?;
+            result["replica_observation"] = json!({"catch_up_before_read":sync,
+                "coverage":"Only rows available in the Station replica under this filter. Feed progress was sampled separately before the SQL read; its absence or a retained checkpoint does not prove complete producer history."});
+            return Ok(result);
         };
         self.0
             .auth
@@ -466,17 +525,18 @@ impl Server {
             .report_slots
             .clone()
             .try_acquire_owned()
-            .map_err(|_| anyhow::anyhow!("report readers busy; retry later"))?;
-        let mut value = tokio::task::spawn_blocking(move || {
+            .map_err(|_| ReportReadersBusy)?;
+        let read_result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             read()
         })
-        .await??;
+        .await?;
         self.0
             .auth
             .lock()
             .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
             .check(&who, Scope::Read, &cores, auth::now())?;
+        let mut value = read_result?;
         if let Ok(knowledge) = self.0.knowledge.read() {
             value["knowledge"] = knowledge.metadata();
         }
@@ -533,6 +593,7 @@ impl Server {
                 who.clone(),
                 CANDLES_SCOPE.into(),
                 json!({"core":arguments["core"],"markets":names}),
+                true,
             )
             .await?;
         let exchange_key = scope["exchange_key"]
@@ -591,6 +652,52 @@ impl Server {
     }
 }
 
+/// Only the read semaphore's pre-dispatch refusal is safe to classify as retryable here.
+#[derive(Debug)]
+pub(super) struct ReportReadersBusy;
+
+impl std::fmt::Display for ReportReadersBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("report readers busy; retry later")
+    }
+}
+impl std::error::Error for ReportReadersBusy {}
+
+/// A read the owner did not answer in time: safe to repeat, unlike a timed-out action.
+#[derive(Debug)]
+struct OwnerReadTimeout;
+
+impl std::fmt::Display for OwnerReadTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Station read timed out")
+    }
+}
+impl std::error::Error for OwnerReadTimeout {}
+
+/// The error for an owner call that timed out, retryable only for a read.
+pub(super) fn owner_timeout(read_only: bool) -> anyhow::Error {
+    if read_only {
+        OwnerReadTimeout.into()
+    } else {
+        anyhow::anyhow!(
+            "Station response timed out; inspect operation status before retrying an action"
+        )
+    }
+}
+
+/// A tool error as the client reads it, with a code and retry hint for the typed retryable cases.
+fn tool_error(error: &anyhow::Error) -> Value {
+    if error.is::<ReportReadersBusy>() {
+        json!({"error":error.to_string(),"error_code":"REPORT_READERS_BUSY","retryable":true,
+            "instruction":"Wait briefly and repeat the same read."})
+    } else if error.is::<OwnerReadTimeout>() {
+        json!({"error":error.to_string(),"error_code":"STATION_READ_TIMEOUT","retryable":true,
+            "instruction":"Wait briefly and repeat the same read."})
+    } else {
+        json!({"error":error.to_string()})
+    }
+}
+
 /// What kind of failure a call ended in, for the call's log line: an answer over the budget is the
 /// one that says a tool needs narrowing, and it must not read like a refused permission.
 fn error_class(error: &anyhow::Error) -> &'static str {
@@ -629,6 +736,27 @@ pub(super) fn string<'a>(value: &'a Value, key: &str) -> anyhow::Result<&'a str>
 /// that spelling as absent and answer with the default (the first page again for an `offset`).
 pub(super) fn number(value: &Value, key: &str, default: u64) -> u64 {
     optional_number(value, key).unwrap_or(default)
+}
+
+/// Rewrite the named members of `object` that arrived as integer-valued floats (`50.0`, which
+/// JSON Schema counts as an integer) into JSON integers, so a serde-typed reader sees the integer
+/// the schema admitted instead of refusing it. Anything else is left for the reader to judge.
+pub(super) fn integral_args(object: &mut Value, keys: &[&str]) {
+    for key in keys {
+        let Some(value) = object.get_mut(*key) else {
+            continue;
+        };
+        if value.is_i64() || value.is_u64() {
+            continue;
+        }
+        // 2^53: past it a float no longer names one integer exactly.
+        if let Some(whole) = value
+            .as_f64()
+            .filter(|v| v.fract() == 0.0 && v.abs() <= 9_007_199_254_740_992.0)
+        {
+            *value = json!(whole as i64);
+        }
+    }
 }
 
 /// An optional unsigned integer with no default: `None` when absent, read like [`number`] —
@@ -710,7 +838,22 @@ fn catalog() -> &'static [(Tool, jsonschema::Validator)] {
             build_catalog()
                 .into_iter()
                 .map(|tool| {
-                    let schema = Value::Object((*tool.input_schema).clone());
+                    // Clients see ordinary typed properties. The call validator also checks
+                    // the selector combinations described by these two tools.
+                    let mut schema = Value::Object((*tool.input_schema).clone());
+                    match tool.name.as_ref() {
+                        "strategy_schema" => {
+                            schema["not"] = json!({"required":["field","field_prefix"]});
+                        }
+                        "strategy_read" => {
+                            schema["anyOf"] = json!([
+                                {"not":{"required":["view"]}},
+                                {"properties":{"view":{"const":"doc_groups"}},"not":{"anyOf":[{"required":["fields"]},{"required":["doc_group"]}]}},
+                                {"properties":{"view":{"const":"field_docs"}},"required":["fields"],"not":{"required":["doc_group"]}}
+                            ]);
+                        }
+                        _ => {}
+                    }
                     let validator = jsonschema::validator_for(&schema)
                         .expect("built-in tool schema must compile");
                     (tool, validator)
@@ -736,6 +879,8 @@ fn build_catalog() -> Vec<Tool> {
         "side":{"enum":["long","short"]},"currency":{"type":"string","maxLength":16},"reason":reasons,"exclude_reason":reasons,
         "lev_min":number,"lev_max":number,"profit_usdt_min":number,"profit_usdt_max":number,"profit_pct_min":number,"profit_pct_max":number,
         "hold_sec_min":number,"hold_sec_max":number,
+        "hold_ms_min":{"type":"integer","minimum":0,"description":"Inclusive minimum difference between recorded report stamps, with whole-second fallback. Synthetic rows can pass with two creation stamps."},
+        "hold_ms_max":{"type":"integer","minimum":0,"description":"Inclusive maximum difference between recorded report stamps. Synthetic rows can pass with two creation stamps. See reports_query hold_precision_ms."},
         "entry":{"type":"array","maxItems":20,"items":{"type":"object","properties":{"field":{"type":"string","maxLength":32},"min":number,"max":number},"required":["field"],"additionalProperties":false}},
         "include_emulator":{"type":"boolean"}});
     let filter = json!({"type":"object","properties":conditions,"required":["from_ms","to_ms"],"additionalProperties":false});
@@ -753,36 +898,36 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "core_state",
-            "Read one bot's current runtime, account balances, open orders and diagnostic state. Target prices are not exchange-confirmed prices. Section problems lists what the core's own detectors confirmed about itself, without a log capture.",
-            json!({"core":core,"section":{"enum":["status","orders","positions","balances","settings","problems"]},"offset":offset}),
+            "Read one bot's current runtime, account balances, open orders and diagnostic state. Orders are the core's retained workers, including emulator. Target prices may be optimistic. Section orders accepts limit (1–100) and next_page, or order_uid alone for an active worker's leg times, remaining leg quantities and reported stop settings. Worker and position quantities are separate. Section positions reads account balance positions; emulator workers appear under orders. Section problems returns the core detector’s evidence and diagnostic text.",
+            json!({"core":core,"section":{"enum":["status","orders","positions","balances","settings","problems"]},"offset":offset,"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Only for an orders page."},"order_uid":{"type":"string","pattern":"^[1-9][0-9]{0,19}$","description":"Exact active worker UID for section orders; omit limit and offset."}}),
             &["core", "section"],
             true,
         ),
         tool(
             "strategy_list",
-            "List live strategies, kind, folder, checked state, active state and pending edits. checked is the checkbox: selected to run, not running. active is whether the core actually runs this strategy (MoonBot 7.73 N12 reports it per strategy); false also when the core's strategy engine is stopped; null means the core has not reported it, never that it is stopped. A strategy can be deleted only when checked is false and active is false.",
+            "List saved strategies, live schema kind labels when available, folder, checked and pending state. Stop when has_more is false. checked is the saved checkbox. active is current runtime membership, or false for a confirmed stopped engine. null means this connection lacks per-strategy evidence. pending_edit describes saved edits. A strategy can be deleted only when checked is false and active is false.",
             json!({"core":core,"offset":offset}),
             &["core"],
             true,
         ),
         tool(
             "strategy_read",
-            "Read exact values of one core strategy, preserving numeric precision. active tells whether the core actually runs it, as in strategy_list (null: not reported; checked alone is not running). Pending local edits are labelled separately. Consult schema and MoonDoc before changing fields. Name fields to read only those: a whole strategy is about 9 KB, much of it coin lists. A field the core does not send is listed in absent_fields: it equals its schema default or does not belong to this strategy's kind.",
-            json!({"core":core,"strategy_id":core,"fields":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"minItems":1,"maxItems":64}}),
+            "Read one saved strategy, including the separate checked, active (null if unknown), and pending_edit indicators. Omit selectors for all saved fields. Use view=doc_groups alone to discover indexed tabs for saved or kind-visible fields without reading values. With no view, select exact fields or select an exact doc_group with optional extra fields for dependencies (64 names total). The group includes indexed meanings, source sections and field provenance. For view=field_docs supply 1–64 exact fields and omit doc_group to include meanings and documented units. A tab is not every applicable filter. Saved, schema-default candidate, not applicable and unknown are distinct; documentation defaults do not prove effective values. version is the format and last_date a core revision stamp.",
+            json!({"core":core,"strategy_id":core,"view":{"enum":["doc_groups","field_docs"]},"doc_group":{"type":"string","minLength":1,"maxLength":128},"fields":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"minItems":1,"maxItems":64}}),
             &["core", "strategy_id"],
             true,
         ),
         tool(
             "strategy_schema",
-            "Read the core's actual schema: types, defaults, kind visibility and static/dynamic choices. Units and semantic restrictions come from MoonDoc. Page with offset or select field/kind.",
-            json!({"core":core,"strategy_kind":{"type":"integer","minimum":0,"maximum":255},"field":{"type":"string","maxLength":128},"offset":offset}),
+            "Read the core's actual schema: types, defaults, kind visibility and static/dynamic choices. Units and semantic restrictions come from MoonDoc. field is case-insensitive exact, not a group search. field_prefix is optional lexical discovery (Hook does not include every common filter relevant to MoonHook), mutually exclusive with field. Pages hold up to 50 filtered fields; matched_fields/has_more describe this selection. compact=true omits the full kind catalogue and repeated guide text, keeping a revision-qualified guide read and confirmed parameter references; default is the legacy full answer. Null schema defaults are unknown, not false/zero or effective runtime state.",
+            json!({"core":core,"strategy_kind":{"type":"integer","minimum":0,"maximum":255},"field":{"type":"string","maxLength":128},"field_prefix":{"type":"string","minLength":1,"maxLength":128},"compact":{"type":"boolean"},"offset":offset}),
             &["core"],
             true,
         ),
         tool(
             "market_read",
-            "Read current market prices and exchange quantity/price rules. p_last is the bid/ask midpoint, not a last trade. No trade/depth subscription is started.",
-            json!({"core":core,"market":{"type":"string","maxLength":64}}),
+            "Read retained prices and exchange quantity/price rules for an exact native name in this core's retained market catalogue. Active listing, tradability and per-market freshness remain unknown. midpoint is the average of bid and ask. read_at_ms is Station response time. Funding is a fraction. No trade/depth subscription is started.",
+            json!({"core":core,"market":{"type":"string","minLength":1,"maxLength":128}}),
             &["core", "market"],
             true,
         ),
@@ -798,14 +943,14 @@ fn build_catalog() -> Vec<Tool> {
         )),
         tool(
             "settings_read",
-            "Read the current full safe-share settings with exact SDK field paths, types, constraints and MoonDoc references. Page by offset or select one field. Service versions are read-only; schema defaults are not current values. Use action_preview/settings_patch to edit named fields on a fresh base.",
-            json!({"core":core,"field":{"type":"string","maxLength":256},"offset":offset}),
+            "Read current safe-share settings with exact SDK field paths, types, constraints and MoonDoc references. Follow next_page or select one exact field without offset. compact=true returns current values without repeating schemas; use it to discover paths. Service versions are read-only; schema defaults are not current values. Use action_preview/settings_patch to edit named fields on a fresh base.",
+            json!({"core":core,"field":{"type":"string","maxLength":256},"compact":{"type":"boolean"},"offset":offset}),
             &["core"],
             true,
         ),
         tool(
             "action_preview",
-            "Validate one explicit change against current core state and permissions. Returns a short-lived preview ID and concrete before/after. Does not submit commands. Explain effects before applying. strategy_edit takes a list of up to 500 strategies of ONE core, each with its own fields: one preview and one apply for all of them, all or nothing (one pending, missing or invalid strategy refuses the whole list and names it). Its preview lists each strategy's name and only the fields that differ; a long coin list shows as counts and the coins added/removed unless full_lists is true. A strategy already holding the values is listed as unchanged and not sent. Several cores take one preview each. Order balance_amount is in the account settlement currency, NOT base quantity or margin; a selected strategy can override it. Read the preview's effective size and limits.",
+            "Validate one explicit change against current core state and permissions. Order batches are unavailable. Fixed-price set_stop_loss is unavailable here: the SDK cannot carry a preview revision guard to dequeue. Returns a short-lived preview ID and concrete before/after. Does not submit commands. Explain effects before applying. strategy_edit takes a list of up to 500 strategies of ONE core, each with its own fields: one pending, missing or invalid strategy refuses the entire list before dispatch. The core resolves each sent strategy separately, without a batch rollback guarantee. Its preview lists each strategy's name and only the fields that differ; a long coin list shows as counts and the coins added/removed unless full_lists is true. A strategy already holding the values is listed as unchanged and not sent. Several cores take one preview each. Order balance_amount is in the account settlement currency, NOT base quantity or margin; a selected strategy can override it. Read the preview's effective size and limits.",
             json!({"core":core,"action":Action::schema(),"full_lists":{"type":"boolean","description":"Show long strategy values (coin lists) whole in a strategy_edit preview."}}),
             &["core", "action"],
             true,
@@ -819,14 +964,14 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "operation_get",
-            "Read a submitted operation and current observed state. A strategy edit's result lists each strategy id under its outcome (confirmed, adjusted with what the core kept, superseded, unknown); read values with strategy_read. Unknown/timeout is not success or safe-to-retry. Order creation cannot be exactly correlated to a server UID by current MoonProto.",
+            "Read a submitted operation and current observed state. After restart, use the same operation_id to read the retained bounded audit receipt (latest 256 audit entries, same grant and currently readable cores). Missing receipt means unknown; never resend automatically. A live strategy edit's result lists each strategy id under its outcome (confirmed, adjusted with what the core kept, superseded, unknown); read values with strategy_read. Unknown/timeout is not success or safe-to-retry. Order creation cannot be exactly correlated to a server UID by current MoonProto.",
             json!({"operation_id":id}),
             &["operation_id"],
             true,
         ),
         tool(
             "reports_aggregate",
-            "Group closed trades from the Station's report replica and compute metrics: the way to answer which coins, strategies, hours or close reasons make or lose money. filter is shared by every report tool (from_ms/to_ms UTC required; cores empty = every core you may read). group_by strategy_name joins one strategy name across cores. Metrics default to trades, winrate_pct, profit_usdt_sum, profit_factor, stoploss_share; others: wins, losses, profit_usdt_avg, profit_usdt_median, gross_win_usdt, gross_loss_usdt, profit_pct_avg, profit_pct_median, max_win_usdt, max_loss_usdt, stoploss_count, liquidations, funding_usdt, avg_hold_sec, median_hold_sec, volume_usdt, max_consecutive_losses, max_drawdown_usdt, first_trade_ms, last_trade_ms, unvalued, native_profit. Funding counts as money, not as a trade; a trade without a USDT rate is counted as unvalued, never as zero. having and sort use exact values; output is rounded.",
+            "Group closed trades from the Station's report replica and compute metrics: the way to answer which coins, strategies, hours or close reasons make or lose money. filter is shared by every report tool (from_ms/to_ms UTC required; cores empty = every core you may read). group_by strategy_name joins one strategy name across cores. Metrics default to trades, winrate_pct, profit_usdt_sum, profit_factor, stoploss_share; others: wins, losses, profit_usdt_avg, profit_usdt_median, gross_win_usdt, gross_loss_usdt, profit_pct_avg, profit_pct_median, max_win_usdt, max_loss_usdt, stoploss_count, liquidations, funding_usdt, avg_hold_sec, median_hold_sec, volume_usdt, max_consecutive_losses, max_drawdown_usdt, first_trade_ms, last_trade_ms, unvalued, native_profit. Funding counts as money, not as a trade; a trade without a USDT rate is counted as unvalued, never as zero. profit_factor_state identifies finite, unbounded and undefined ratios; legacy numeric 99 or 0 represent zero gross loss. having and sort use those numeric values; output is rounded. Group by strategy alone for a scoped detail call.",
             json!({"filter":filter.clone(),"group_by":{"type":"array","items":{"enum":["core","coin","side","currency","reason","lev","strategy","strategy_name","bucket","hour_of_day","weekday","hold_bucket","entry_quantile"]},"maxItems":4},
                 "bucket_size":{"enum":["hour","day","week"]},"tz":{"type":"string","maxLength":64},"entry_quantile":{"type":"object","properties":{"field":{"type":"string","maxLength":32},"bins":{"type":"integer","minimum":2,"maximum":10}},"required":["field"],"additionalProperties":false},
                 "metrics":{"type":"array","items":{"type":"string","maxLength":32},"maxItems":27},"having":{"type":"array","maxItems":8,"items":{"type":"object","properties":{"metric":{"type":"string","maxLength":32},"op":{"enum":[">",">=","<","<=","=","!="]},"value":{"type":"number"}},"required":["metric","op","value"],"additionalProperties":false}},
@@ -836,7 +981,7 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "reports_query",
-            "List the closed trades a filter selects, newest close first, as columns. Default fields: core, coin, strategy_id, strategy_name, side, lev, open_utc_ms, open_precision_ms, close_utc_ms, hold_sec, buyprice, sellprice, profit_pct, profit_usdt, reason; on request also sellreason, strategy_name_at_trade, record_id, channelname, comment, currency, profit_native, volume_usdt and tuner entry fields. Prefer reports_aggregate for totals.",
+            "For a saved chart include core and report_uid, then use report_chart. List the closed trades a filter selects, newest close first, as columns. Default fields are core, coin, strategy_id, strategy_name, side, lev, open_utc_ms, open_precision_ms, close_utc_ms, hold_sec, buyprice, sellprice, profit_pct, profit_usdt, reason and close_precision_ms. Optional hold_ms compares the recorded entry and close stamps, with hold_precision_ms for the coarser endpoint. Synthetic rows can carry two creation stamps. entry_latency_ms measures placement to completion separately. Optional market is a unique exact alias and quote match in the source core's retained native catalogue. Active listing and historical venue membership remain unknown. Other optional fields include sellreason, strategy_name_at_trade, record_id, channelname, comment, currency, profit_native, volume_usdt and tuner entry fields. Source evidence fields include report_uid, new_rec_id, database_epoch, entry_placed_core_ms, entry_completed_core_ms, exit_placed_core_ms, exit_placed_core_s, closed_core_ms, bought_quantity, quantity, emulator, spent_native and gained_reported. On funding/synthetic rows the completion, exit placement and close millisecond columns timestamp report creation. Select core alongside database-local IDs. Follow next_page and the available first-row reads. Use reports_aggregate for totals.",
             json!({"filter":filter.clone(),"fields":{"type":"array","items":{"type":"string","maxLength":32},"maxItems":40},"sort":sort.clone(),"limit":{"type":"integer","minimum":1,"maximum":1000},"offset":offset}),
             &["filter"],
             true,
@@ -850,10 +995,30 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "blacklist_candidates",
-            "Suggest coins to blacklist per strategy with the tuner's own coin pick, checked on a later held-out part of the window. Coins already in the strategy's saved blacklist are not proposed again. A plain list of losing coins is mostly noise; read verdict and holdout.",
+            "Suggest coins to blacklist per strategy with the tuner's own coin pick, checked on a later held-out part of the window. Coins already in the strategy's saved blacklist are not proposed again. A plain list of losing coins is mostly noise; read verdict and holdout. Boundary times use report close timestamps, in milliseconds where available and whole seconds otherwise; cores_on_own_clock identifies cores without a measured offset.",
             json!({"filter":filter.clone(),"min_trades":{"type":"integer","minimum":1,"maximum":100},"holdout_pct":{"type":"integer","minimum":0,"maximum":90}}),
             &["filter"],
             true,
+        ),
+        tool(
+            super::recorded_archive::TOOL,
+            "Read existing Station recordings. For tape or prices supply core, exact native market, and inclusive UTC from_ms/to_ms. The connected core resolves the venue. Follow next_page with expected_exchange intact to keep the same venue. Direct reads can omit expected_exchange. Default view spans summarizes decoded coverage and gaps. Use view prints for filed tape rows or states for effective bid/ask/mark replay intervals, with limit 1..100. Each time page covers up to 15 minutes. For traces use core and signed report_uid, optionally from_ms/to_ms and point offset. Stored observations cannot establish fills or trigger times.",
+            json!({"core":core,"source":{"enum":["tape","prices","traces"]},
+                "view":{"enum":["spans","prints","states"]},"limit":{"type":"integer","minimum":1,"maximum":100},
+                "market":{"type":"string","minLength":1,"maxLength":128},
+                "expected_exchange":{"type":"string","minLength":10,"maxLength":12},
+                "from_ms":{"type":"integer","minimum":0,"maximum":9007199254740991_i64},"to_ms":{"type":"integer","minimum":0,"maximum":9007199254740991_i64},
+                "report_uid":{"type":"string","pattern":"^-?[1-9][0-9]{0,18}$"},"offset":offset}),
+            &["core","source"], true,
+        ),
+        tool(
+            super::chart::TOOL,
+            "Read one N12+ saved closed-trade chart using core and signed decimal report_uid from reports_query. Summary lists series and observed bounds. Supply inclusive UTC from_ms/to_ms together on trades, mini_candles, move_points, last_price, last_avg_price or mark_price. Bounds select stored samples only, with no inference about candle constituents or continuous coverage. Use offset or tail=true within the selection, or follow next_page. Use figure_index from figures for move_points. Omitted section, empty selection, inaccessible file and failure are distinct.",
+            json!({"core":core,"report_uid":{"type":"string","pattern":"^-?[1-9][0-9]{0,18}$"},
+                "view":{"enum":["summary","trades","mini_candles","segments","figures","move_points","last_price","last_avg_price","mark_price"]},
+                "figure_index":offset,"offset":offset,"tail":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":100},
+                "from_ms":{"type":"integer","minimum":0,"maximum":9007199254740991_i64},"to_ms":{"type":"integer","minimum":0,"maximum":9007199254740991_i64}}),
+            &["core","report_uid"], true,
         ),
         tool(
             super::history::TOOL,
@@ -863,21 +1028,21 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "strategy_versions",
-            "Read one strategy's archived versions (valid_from, change kind, origin, what changed; long coin lists shown as their size), newest first, with history_since_ms. With at_ms: the version observed by Station or a terminal at that instant and its values, optionally only the named fields.",
+            "Read one strategy's archived versions, newest first, and follow next_page. With at_ms read the latest archived observation at or before the instant; optionally select exact fields. Check valid_to_ms for interval coverage. field_value_origins distinguishes explicit snapshot values, observed schema-default candidates and unknown origin, including legacy normalized values. The boundaries date archive observations. Applied settings at trade or fill time remain unknown.",
             json!({"core":core,"strategy_id":core,"from_ms":{"type":"integer"},"to_ms":{"type":"integer"},"at_ms":{"type":"integer"},"fields":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":64},"offset":offset}),
             &["core", "strategy_id"],
             true,
         ),
         tool(
             "strategy_effect",
-            "Metrics of one strategy's trades before and after one edit (valid_from_ms from strategy_versions), window_days on each side, in USDT with coverage. Flags a small sample; the market differs between the windows.",
-            json!({"core":core,"strategy_id":core,"valid_from_ms":{"type":"integer"},"window_days":{"type":"integer","minimum":1,"maximum":90}}),
+            "Compare one strategy across half-open close-time windows around valid_from_ms from strategy_versions. window_days defaults to 14 on each side; the after window stops at the read cutoff if sooner. Set include_emulator=true to include emulator rows. The default uses the shared report exclusion and can retain historical rows with no emulator flag. Funding contributes to money metrics by default; set include_funding=false to exclude it. Each window reports the matching replica coverage and distinguishes empty from funding-only results.",
+            json!({"core":core,"strategy_id":core,"valid_from_ms":{"type":"integer"},"window_days":{"type":"integer","minimum":1,"maximum":90},"include_emulator":{"type":"boolean"},"include_funding":{"type":"boolean"}}),
             &["core", "strategy_id", "valid_from_ms"],
             true,
         ),
         tool(
             "strategy_compare",
-            "Compare the live strategies of one name across cores and return only the fields that differ. A field a core does not send equals its schema default. Long coin lists are shown as counts and differences from the first strategy; full_lists returns them whole.",
+            "Compare the live strategies of one name across cores and return only the fields that differ. Null means the saved field was not sent; use strategy_read with fields for schema provenance. Long coin lists are shown as counts and differences from the first strategy; full_lists returns them whole.",
             json!({"strategy_name":{"type":"string","minLength":1,"maxLength":128},"cores":{"type":"array","items":core,"maxItems":64},"full_lists":{"type":"boolean"}}),
             &["strategy_name"],
             true,
