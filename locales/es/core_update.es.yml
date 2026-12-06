@@ -82,7 +82,7 @@ core_update.confirm.servers_many: "en %{n} servidores"
 core_update.confirm.q_release: "¿Actualizar %{cores} %{servers} a la versión de lanzamiento?"
 core_update.confirm.q_named: "¿Actualizar %{cores} %{servers} a la build indicada abajo?"
 core_update.confirm.lanes: "Las actualizaciones se ejecutan en paralelo entre servidores — no más de un núcleo a la vez por servidor."
-core_update.confirm.release_what: "Cada núcleo descarga su paquete de lanzamiento — no la build más nueva de esta página ni una de prueba. La terminal no ve el número de la versión de lanzamiento."
+core_update.confirm.release_what: "Cada núcleo descarga su paquete de lanzamiento — no la build más nueva de esta página ni una de prueba."
 # --- Row context menu: the ordinary release update, and the named beta/test build one level
 # deeper (a free-text prompt -- MoonProto has no list of available builds to offer) ---
 core_update.menu.release: "Actualizar a la versión de lanzamiento"

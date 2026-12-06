@@ -82,7 +82,7 @@ core_update.confirm.servers_many: "trên %{n} máy chủ"
 core_update.confirm.q_release: "Cập nhật %{cores} %{servers} lên bản phát hành?"
 core_update.confirm.q_named: "Cập nhật %{cores} %{servers} lên bản dựng ghi bên dưới?"
 core_update.confirm.lanes: "Cập nhật chạy song song giữa các máy chủ — không quá một core mỗi lần trên mỗi máy chủ."
-core_update.confirm.release_what: "Mỗi core tải gói phát hành của nó — không phải bản dựng mới nhất trên trang này, cũng không phải bản thử nghiệm. Terminal không thấy số hiệu bản phát hành."
+core_update.confirm.release_what: "Mỗi core tải gói phát hành của nó — không phải bản dựng mới nhất trên trang này, cũng không phải bản thử nghiệm."
 # --- Row context menu: the ordinary release update, and the named beta/test build one level
 # deeper (a free-text prompt -- MoonProto has no list of available builds to offer) ---
 core_update.menu.release: "Cập nhật lên bản phát hành"

@@ -82,7 +82,7 @@ core_update.confirm.servers_many: "%{n} sunucudaki"
 core_update.confirm.q_release: "%{servers} %{cores} yayın sürümüne güncellensin mi?"
 core_update.confirm.q_named: "%{servers} %{cores} aşağıda yazılan sürüme güncellensin mi?"
 core_update.confirm.lanes: "Güncellemeler sunucular arasında paralel gider — sunucu başına aynı anda en fazla bir çekirdek."
-core_update.confirm.release_what: "Her çekirdek kendi yayın paketini indirir — bu sayfadaki en yeni sürümü ya da bir test sürümünü değil. Terminal yayın numarasını göremez."
+core_update.confirm.release_what: "Her çekirdek kendi yayın paketini indirir — bu sayfadaki en yeni sürümü ya da bir test sürümünü değil."
 # --- Row context menu: the ordinary release update, and the named beta/test build one level
 # deeper (a free-text prompt -- MoonProto has no list of available builds to offer) ---
 core_update.menu.release: "Yayın sürümüne güncelle"

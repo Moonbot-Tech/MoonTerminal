@@ -82,7 +82,7 @@ core_update.confirm.servers_many: "位于 %{n} 台服务器"
 core_update.confirm.q_release: "将 %{cores}（%{servers}）更新到正式版？"
 core_update.confirm.q_named: "将 %{cores}（%{servers}）更新到下方指定的版本？"
 core_update.confirm.lanes: "各服务器并行更新——每台服务器同时最多更新一个内核。"
-core_update.confirm.release_what: "每个内核会下载自己的正式版安装包——不是本页上最新的版本，也不是测试版。终端看不到正式版的版本号。"
+core_update.confirm.release_what: "每个内核会下载自己的正式版安装包——不是本页上最新的版本，也不是测试版。"
 # --- Row context menu: the ordinary release update, and the named beta/test build one level
 # deeper (a free-text prompt -- MoonProto has no list of available builds to offer) ---
 core_update.menu.release: "更新到正式版"

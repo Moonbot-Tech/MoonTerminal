@@ -82,7 +82,7 @@ core_update.confirm.servers_many: "на %{n} серверах"
 core_update.confirm.q_release: "Оновити %{cores} %{servers} до релізу?"
 core_update.confirm.q_named: "Оновити %{cores} %{servers} до збірки, вказаної нижче?"
 core_update.confirm.lanes: "Оновлення йдуть паралельно між серверами — не більше одного ядра за раз на кожному."
-core_update.confirm.release_what: "Ядро завантажить свій релізний пакет — не найновішу збірку на цій сторінці й не тестову. Номер релізу терміналу не видно."
+core_update.confirm.release_what: "Ядро завантажить свій релізний пакет — не найновішу збірку на цій сторінці й не тестову."
 # --- Row context menu: the ordinary release update, and the named beta/test build one level
 # deeper (a free-text prompt -- MoonProto has no list of available builds to offer) ---
 core_update.menu.release: "Оновити до релізу"
