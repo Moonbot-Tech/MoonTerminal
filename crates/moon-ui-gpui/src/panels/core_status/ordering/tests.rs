@@ -42,6 +42,7 @@ fn row_with_key(id: u64, days: Option<i32>) -> CoreStatusRow {
         version_behind: None,
         update: None,
         restarting: false,
+        moon_streamer: Default::default(),
     }
 }
 

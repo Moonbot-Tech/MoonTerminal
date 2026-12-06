@@ -55,12 +55,20 @@ pub(in crate::feed::live) fn engine_action_result(
         },
         K::ReloadOrderBook => EngineActionKind::ReloadOrderBook,
         K::RequestStrategiesSnapshot => EngineActionKind::RequestStrategiesSnapshot,
-        K::RefreshMoonStreamer
-        | K::SetMoonStreamerSource { .. }
-        | K::SetMoonStreamerDistribution { .. }
-        | K::SetMoonStreamerReception { .. }
-        | K::ReconnectMoonStreamer
-        | K::RequestMoonStreamerSubscribers => EngineActionKind::MoonStreamerSettings,
+        K::RefreshMoonStreamer => EngineActionKind::MoonStreamer(MoonStreamerAction::Refresh),
+        K::SetMoonStreamerSource { source } => EngineActionKind::MoonStreamer(
+            MoonStreamerAction::Source(moon_streamer_source_from_proto(*source)),
+        ),
+        K::SetMoonStreamerDistribution { enabled } => {
+            EngineActionKind::MoonStreamer(MoonStreamerAction::Distribution { on: *enabled })
+        }
+        K::SetMoonStreamerReception { enabled } => {
+            EngineActionKind::MoonStreamer(MoonStreamerAction::Reception { on: *enabled })
+        }
+        K::ReconnectMoonStreamer => EngineActionKind::MoonStreamer(MoonStreamerAction::Reconnect),
+        K::RequestMoonStreamerSubscribers => {
+            EngineActionKind::MoonStreamer(MoonStreamerAction::Subscribers)
+        }
     };
     EngineActionResult {
         kind,

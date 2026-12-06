@@ -333,6 +333,8 @@ pub(super) fn expert_blacklist_rows(
 ///     store: Controls built for this render.
 ///     draft: Staged page every control reads.
 ///     bl_reveal: Coin highlighted on the blacklist, when a reveal is showing.
+///     streamer: The anchor's Moon Streamer block, drawn under the risk limits; `None` when the
+///         core reports no streamer.
 ///     p: Active palette.
 ///     cx: Application context for font-scaled geometry.
 ///
@@ -343,6 +345,7 @@ pub(super) fn body(
     store: &EditorStore,
     draft: &CoreConfig,
     bl_reveal: Option<BlacklistReveal<'_>>,
+    streamer: Option<gpui::AnyView>,
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
@@ -643,7 +646,13 @@ pub(super) fn body(
                 .child(order_handling)
                 .child(entry)
                 .child(transfer),
-            v_flex().w_full().gap(design::ui_px(cx, 8.0)).child(risks),
+            // The core's Moon Streamer under the risk limits, in the room the right column has. It
+            // acts at once and is not part of the page OK sends.
+            v_flex()
+                .w_full()
+                .gap(design::ui_px(cx, 8.0))
+                .child(risks)
+                .children(streamer.map(|block| block.into_any_element())),
             cx,
         ))
         .into_any_element()

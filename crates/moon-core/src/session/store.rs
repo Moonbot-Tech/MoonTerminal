@@ -15,8 +15,8 @@ use crate::feed::{
     AssetsSnapshot, ChartAlertUpdate, ChartTextRows, ClientSettings, ConnStatus, CoreConfig,
     CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult, CoreConfigEditRow,
     CoreConfigState, CoreFeatures, CoreTelegramState, CoreTgEvent, DetectRow, EngineActionKind,
-    EngineActionResult, EntryPriceNotice, FeedMsg, LicenseState, NewsSnapshot, OrderRow,
-    ProfitState, RuntimeState, STRATEGY_EDIT_NOTE_CAP, STRATEGY_EDIT_NOTE_KEEP_MS,
+    EngineActionResult, EntryPriceNotice, FeedMsg, LicenseState, MoonStreamerReport, NewsSnapshot,
+    OrderRow, ProfitState, RuntimeState, STRATEGY_EDIT_NOTE_CAP, STRATEGY_EDIT_NOTE_KEEP_MS,
     StrategyEditNote, StrategyEditOutcome, StrategyEditPhase, StrategyEditRow, StrategyRow,
     StrategySchemaModel, TempBlacklistRow, TransferAssetsSnapshot,
 };
@@ -191,6 +191,21 @@ pub struct CoreData {
     /// It has NO revision counter, for the reason `server_version` gives: its readers (the order
     /// menu) read it when they open, and a counter nothing reads is dead weight.
     pub features: CoreFeatures,
+    /// What the core reports about Moon Streamer, by what its build can report. Cleared with
+    /// [`Self::features`] on any departure from Ready and on `RunStateForgotten`: the diagnostic
+    /// sample describes a link that may have changed while nobody was connected, and a different
+    /// process may answer next. The feed re-sends it with every runtime report.
+    pub moon_streamer: MoonStreamerReport,
+    /// The subscriber report the core sent on the last request, or `None` when none was fetched
+    /// on this connection. Cleared with [`Self::moon_streamer`]: moonproto asks for a new request
+    /// after a reconnect, since a refresh does not bring the report.
+    pub moon_streamer_subscribers: Option<std::sync::Arc<str>>,
+    /// Moves whenever [`Self::moon_streamer`] or [`Self::moon_streamer_subscribers`] changes —
+    /// what the Moon Streamer block gates its repaint on. An identical refresh does not move it.
+    pub moon_streamer_rev: u64,
+    /// Unix ms of the last Moon Streamer refresh this terminal sent the core, `0` for none; see
+    /// `SessionManager::refresh_moon_streamer`. Bookkeeping of the request, not core state.
+    pub moon_streamer_polled_ms: i64,
     /// Whether the core's global strategy engine is running, or `None` until it reports.
     ///
     /// `None` is a THIRD state, not a false: a core that has connected but has not yet sent
@@ -740,6 +755,10 @@ impl CoreData {
             profit_state: None,
             runtime_state: None,
             features: CoreFeatures::default(),
+            moon_streamer: MoonStreamerReport::Unknown,
+            moon_streamer_subscribers: None,
+            moon_streamer_rev: 0,
+            moon_streamer_polled_ms: 0,
             strategies_running: None,
             active_strategy_ids: None,
             hedge_mode: None,
@@ -870,6 +889,19 @@ impl CoreData {
         };
         let take = missed.min(self.log.len());
         (self.log.iter().skip(self.log.len() - take), self.log_seq)
+    }
+
+    /// Drop what the core said about Moon Streamer, moving the revision only if there was
+    /// anything to drop. The poll stamp goes too, so the next connection is refreshed at once.
+    fn forget_moon_streamer(&mut self) {
+        self.moon_streamer_polled_ms = 0;
+        if self.moon_streamer != MoonStreamerReport::Unknown
+            || self.moon_streamer_subscribers.is_some()
+        {
+            self.moon_streamer = MoonStreamerReport::Unknown;
+            self.moon_streamer_subscribers = None;
+            self.moon_streamer_rev = self.moon_streamer_rev.wrapping_add(1);
+        }
     }
 
     /// Drain queued Engine action results for the active window's shell.
@@ -1364,6 +1396,7 @@ impl CoreData {
                     self.server_version = None;
                     self.server_version_suffix = None;
                     self.features = CoreFeatures::default();
+                    self.forget_moon_streamer();
                     if self.runtime_state_confirmed {
                         self.runtime_state_confirmed = false;
                         self.runtime_state_rev = self.runtime_state_rev.wrapping_add(1);
@@ -1694,6 +1727,18 @@ impl CoreData {
                 }
             }
             FeedMsg::CoreFeatures(features) => self.features = features,
+            FeedMsg::MoonStreamer(report) => {
+                if self.moon_streamer != report {
+                    self.moon_streamer = report;
+                    self.moon_streamer_rev = self.moon_streamer_rev.wrapping_add(1);
+                }
+            }
+            FeedMsg::MoonStreamerSubscribers(text) => {
+                if self.moon_streamer_subscribers.as_deref() != Some(&*text) {
+                    self.moon_streamer_subscribers = Some(text);
+                    self.moon_streamer_rev = self.moon_streamer_rev.wrapping_add(1);
+                }
+            }
             FeedMsg::RunStateForgotten => {
                 self.strategy_runtime_origin = None;
                 // A different MoonBot answers now, so the retained halves describe a process that
@@ -1701,6 +1746,7 @@ impl CoreData {
                 // there is nothing here for the new instance to be judged by. The build goes with
                 // them: an update from N2 to an older build must not keep N2's controls.
                 self.features = CoreFeatures::default();
+                self.forget_moon_streamer();
                 if self.runtime_state.take().is_some() || self.runtime_state_confirmed {
                     self.runtime_state_confirmed = false;
                     self.runtime_state_rev = self.runtime_state_rev.wrapping_add(1);
@@ -1972,7 +2018,10 @@ impl CoreData {
                 }
             }
             FeedMsg::EngineActions(results) => {
-                self.engine_actions.extend(results);
+                // A periodic request's answers are not news to toast; what they brought is
+                // already in the state they refreshed.
+                self.engine_actions
+                    .extend(results.into_iter().filter(|r| !r.kind.is_silent()));
                 while self.engine_actions.len() > MAX_ENGINE_ACTIONS {
                     self.engine_actions.pop_front();
                 }

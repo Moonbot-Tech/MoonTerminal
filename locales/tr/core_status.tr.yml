@@ -464,3 +464,8 @@ core_status.restart.question_n_many: "%{n} çekirdek yeniden başlatılsın mı?
 core_status.restart.note: "Çekirdek normal şekilde kapanır ve aynı sürüm ve ayarlarla yeniden başlar. Yeniden başlatma sırasında stratejiler çalışmaz; çekirdek çıkışta girişleri iptal edecek şekilde ayarlıysa girişler iptal edilir."
 core_status.restart.status: "Yeniden başlatılıyor…"
 core_status.restart.send_failed: "%{core}: yeniden başlatma gönderilmedi — çekirdeğin bağlantısı kesildi veya zaten yeniden başlatılıyor"
+core_status.stream.blocked: "çalışmıyor"
+core_status.stream.silent: "akış yok"
+core_status.stream.serve_failed: "port açılmadı"
+core_status.stream.badge: "yayın: %{status}"
+core_status.stream.badge_ok: "yayın"

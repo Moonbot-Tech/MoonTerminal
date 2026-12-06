@@ -44,6 +44,20 @@ pub(super) fn dropped(cmd: &CoreCmd, reason: &str) -> Option<FeedMsg> {
             ),
         ]));
     }
+    // A Moon Streamer switch answers through an Engine action toast too; a dropped refresh has no
+    // reader to tell.
+    if let CoreCmd::MoonStreamer(stream) = cmd {
+        let action = stream.action();
+        if action.is_silent() {
+            return None;
+        }
+        return Some(FeedMsg::EngineActions(vec![
+            crate::feed::EngineActionResult::not_sent(
+                crate::feed::EngineActionKind::MoonStreamer(action),
+                format!("dropped: {reason}"),
+            ),
+        ]));
+    }
     if let CoreCmd::SetSpotCurrency(currency) = cmd {
         return Some(FeedMsg::EngineActions(vec![
             crate::feed::EngineActionResult::not_sent(

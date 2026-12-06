@@ -116,6 +116,7 @@ fn core(name: &str, version: Option<u32>, suffix: Option<&str>) -> CoreStatusRow
         version_behind: None,
         update: None,
         restarting: false,
+        moon_streamer: Default::default(),
     }
 }
 

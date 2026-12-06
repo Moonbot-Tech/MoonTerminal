@@ -13,6 +13,7 @@ mod core_test_build;
 mod core_update_progress;
 mod core_watchdog;
 mod linux_update;
+mod moon_streamer;
 
 pub use chart_archive::ChartArchiveAnswer;
 pub use compact_mode::{COMPACT_MARKET_LIMIT, CompactWhitelist, compact_whitelist};
@@ -52,6 +53,11 @@ pub use core_watchdog::{
 pub use linux_update::{
     LINUX_UPDATE_PROBLEM_KIND, LinuxUpdateAction, LinuxUpdateEvent, LinuxUpdatePhase,
     LinuxUpdateSeverity, LinuxUpdateState,
+};
+pub use moon_streamer::{
+    CoreMoonStreamer, MoonStreamerAction, MoonStreamerCmd, MoonStreamerDistribution,
+    MoonStreamerListener, MoonStreamerReceiver, MoonStreamerReception, MoonStreamerReport,
+    MoonStreamerSource,
 };
 
 mod client_trade;
@@ -477,6 +483,15 @@ pub enum FeedMsg {
     /// The core's retained progress of its latest addressed update, on every runtime-state report
     /// and on a reconnect. `None` before the first addressed update in this core process.
     CoreUpdateProgress(Option<CoreUpdateProgress>),
+    /// What the core reports about Moon Streamer, from the same runtime report as
+    /// [`Self::CoreFeatures`] and sent beside it — on every report, including the one replayed
+    /// after a reconnect. Its own message rather than a field of [`RuntimeState`]: the diagnostic
+    /// sample moves on every refresh, and the RUN controls that compare `RuntimeState` must not
+    /// wake for a trade-rate change.
+    MoonStreamer(MoonStreamerReport),
+    /// The display-ready subscriber report a 7.73 N2+ core sends after
+    /// [`MoonStreamerCmd::RequestSubscribers`]. An empty text is a valid empty report.
+    MoonStreamerSubscribers(std::sync::Arc<str>),
     /// The core's latest test-build discovery (MoonBot 7.73 N8+), on every change moonproto
     /// announces. A reconnect to the same process announces nothing new, so the store keeps the
     /// last value across a lost link. `None` after the core process was replaced.

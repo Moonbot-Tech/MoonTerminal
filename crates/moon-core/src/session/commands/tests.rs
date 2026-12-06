@@ -9,10 +9,10 @@ use crate::session::{CoreSession, CoreStore, conn_sig};
 use std::ops::{Deref, DerefMut};
 use std::sync::mpsc::Receiver;
 
-const CORE: CoreId = 9_111;
+pub(in crate::session) const CORE: CoreId = 9_111;
 
 /// Keep the inert feed's receivers alive until the session handle has stopped it.
-struct Fixture {
+pub(in crate::session) struct Fixture {
     session: SessionManager,
     _attempts: Receiver<Attempt>,
     done: Receiver<()>,
@@ -40,7 +40,7 @@ impl Drop for Fixture {
 }
 
 /// A session with an inert transport whose command receiver remains alive during the test.
-fn fixture(on: bool, text: &str) -> Fixture {
+pub(in crate::session) fn fixture(on: bool, text: &str) -> Fixture {
     let config: ServerConfig = serde_json::from_str(r#"{"id":9111,"name":"CORE_A"}"#).unwrap();
     let (handle, attempts, done) = crate::feed::tests::backoff_feed(config.clone());
     attempts.recv_timeout(Duration::from_secs(2)).unwrap();

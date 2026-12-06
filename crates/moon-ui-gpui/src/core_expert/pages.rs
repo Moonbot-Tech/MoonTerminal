@@ -68,6 +68,8 @@ pub(super) struct PageCtx<'a> {
     pub(super) watchdog: Option<WatchdogCtx<'a>>,
     /// The Remote block's outgoing-bot context, present while that section is open.
     pub(super) remote: Option<RemoteCtx<'a>>,
+    /// The anchor's Moon Streamer block for the General page, `None` when it reports no streamer.
+    pub(super) streamer: Option<gpui::AnyView>,
 }
 
 /// Ids of the page's text boxes that hold a value on its way somewhere else rather than a setting.
@@ -155,7 +157,15 @@ pub(super) fn page(
     cx: &App,
 ) -> Option<AnyElement> {
     match tab {
-        ExpertTab::General => Some(general::body(view, store, draft, ctx.bl_reveal, p, cx)),
+        ExpertTab::General => Some(general::body(
+            view,
+            store,
+            draft,
+            ctx.bl_reveal,
+            ctx.streamer.clone(),
+            p,
+            cx,
+        )),
         ExpertTab::Login => Some(login::body(view, store, p, cx)),
         ExpertTab::Telegram => Some(telegram::body(
             view,

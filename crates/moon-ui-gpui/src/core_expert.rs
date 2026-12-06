@@ -253,6 +253,10 @@ pub struct CoreExpertView {
     watchdog: watchdog::WatchdogBlock,
     /// The Special page's Remote block: the outgoing bot and channel, also outside the page OK sends.
     remote: remote::RemoteBlock,
+    /// The General page's Moon Streamer block, created the first time the General tab asks for it;
+    /// drawn only while the page itself is (see `body`). It addresses
+    /// the anchor.
+    streamer: Option<Entity<crate::controls::moon_streamer::MoonStreamerBlock>>,
     focus: FocusHandle,
 }
 
@@ -366,6 +370,7 @@ impl CoreExpertView {
             bl_highlight: None,
             watchdog: watchdog::WatchdogBlock::default(),
             remote: remote::RemoteBlock::default(),
+            streamer: None,
             focus: cx.focus_handle(),
         };
         match bind {
@@ -381,6 +386,34 @@ impl CoreExpertView {
             }
         }
         this
+    }
+
+    /// Point the Moon Streamer block at the anchor while the General page is drawn, creating it on
+    /// first use, and return it for the page — `None` on another tab or for an anchor that reports
+    /// no streamer.
+    ///
+    /// The block addresses ONE core: a core's stream server and source are its own, and copying an
+    /// address across a selection is not what Moonbot's window does either. With several cores
+    /// selected it says which one it addresses, as the watchdog block does.
+    fn sync_streamer_block(&mut self, cx: &mut Context<Self>) -> Option<AnyView> {
+        let anchor = self.anchor;
+        if self.tab != ExpertTab::General
+            || !crate::controls::moon_streamer::shows(self.backend.read(cx), anchor)
+        {
+            return None;
+        }
+        let backend = self.backend.clone();
+        let page = self.streamer.get_or_insert_with(|| {
+            cx.new(|c| crate::controls::moon_streamer::MoonStreamerBlock::new(backend, c))
+        });
+        let note = anchor
+            .filter(|_| self.roster.selected(&self.selection).count() > 1)
+            .and_then(|core| self.roster.name(core).cloned())
+            .map(|name| {
+                SharedString::from(t!("moon_streamer.anchor_only", core = name).to_string())
+            });
+        page.update(cx, |page, c| page.set_core(anchor, note, c));
+        Some(AnyView::from(page.clone()))
     }
 
     /// Core the page was seeded from — the anchor, once its page has arrived and while it may be

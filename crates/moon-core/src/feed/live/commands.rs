@@ -23,6 +23,7 @@ use crate::util::now_unix_ms as now_ms;
 mod automation;
 mod chart_text;
 mod local_edits;
+mod moon_streamer;
 mod placement;
 
 pub(in crate::feed) use chart_text::ChartTextWanted;
@@ -1424,6 +1425,9 @@ pub(super) fn drain_commands(
                         ]));
                     }
                 }
+            }
+            Ok(CoreCmd::MoonStreamer(cmd)) => {
+                moon_streamer::send(client, crate::feed::core_label(server.id), cmd, tx);
             }
             Ok(CoreCmd::SetSpotCurrency(name)) => {
                 // MoonBot 7.73 N11. Resolved here, against the answer this client holds now: the
