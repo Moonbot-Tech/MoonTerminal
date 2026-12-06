@@ -118,38 +118,9 @@ pub fn merge(sf: ServersFile, meta: SettingsFile, uid_floor: Option<u64>) -> Mer
     let mut telegram = sf.telegram;
     dirty |= telegram.adopt_legacy_owner();
     let mut groups = meta.groups.clone();
-    for group in &mut groups {
-        if group.trade.repair() {
-            dirty = true;
-        }
-    }
-    // A core's OWN generation is repaired on exactly the same terms as a group's: it feeds the same
-    // order path, so a hand-edited or truncated file must not be able to size an order from a
-    // non-finite preset just because the values live under a server row instead of a group row.
+    dirty |= repair_group_trades(&mut groups);
     let mut meta_servers = meta.servers.clone();
-    for server in &mut meta_servers {
-        // A core whose switch is on but which carries no generation predates the seeding rule in
-        // `set_core_own_trade` — every file written while the flag meant "read the values back out
-        // of the core" is in that state. Seed it from its group HERE, once, so no later reader has
-        // to decide what an enabled-but-empty core shows: the display and write routes would
-        // otherwise disagree about it, and the sync loop would push a generation the toolbar never
-        // displayed.
-        if server.own_trade_config && server.trade.is_none() {
-            server.trade = Some(
-                groups
-                    .iter()
-                    .find(|g| g.name == server.group)
-                    .map(|g| g.trade.clone())
-                    .unwrap_or_default(),
-            );
-            dirty = true;
-        }
-        if let Some(trade) = server.trade.as_mut() {
-            if trade.repair() {
-                dirty = true;
-            }
-        }
-    }
+    dirty |= repair_core_trades(&mut meta_servers, &groups);
     // A repaired list is written back so a hand-edited file converges once instead of being
     // re-repaired on every launch. Absent members are NOT a repair — see `core_groups`.
     let mut core_groups = meta.core_groups.clone();
@@ -158,54 +129,7 @@ pub fn merge(sf: ServersFile, meta: SettingsFile, uid_floor: Option<u64>) -> Mer
     let servers: Vec<ServerConfig> = sf
         .servers
         .into_iter()
-        .map(|e| {
-            // Bind metadata by uid, or by name for an older file.
-            let m = if e.uid != 0 {
-                meta_servers.iter().find(|m| m.uid == e.uid)
-            } else {
-                meta_servers.iter().find(|m| m.name == e.name)
-            };
-            // Use the stable uid from the file or issue a fresh one and mark the config dirty.
-            let uid = if e.uid != 0 {
-                e.uid
-            } else {
-                dirty = true;
-                next_uid.issue()
-            };
-            // Same once-only rule the Settings key field applies, through the same function: an
-            // older config that predates the field gets its mode from the key it already has,
-            // while a stored choice outranks the key it was seeded from.
-            let transport = servers::seeded_transport(m.and_then(|m| m.transport), e.key.expose());
-            ServerConfig {
-                // Runtime CoreId equals the stable uid, NOT a position, so it survives server
-                // additions/removals/reordering without recreating windows, subscriptions, or layout.
-                id: uid,
-                uid,
-                name: e.name,
-                active: m.map(|m| m.active).unwrap_or(true),
-                feed: m.map(|m| m.feed).unwrap_or_default(),
-                key: e.key,
-                endpoint_override: e.endpoint_override,
-                endpoint_to_station: e.endpoint_to_station,
-                group: m
-                    .map(|m| m.group.clone())
-                    .unwrap_or_else(servers::default_group),
-                market: m
-                    .map(|m| m.market.clone())
-                    .unwrap_or_else(servers::default_market),
-                color: m.map(|m| m.color).unwrap_or_else(servers::default_color),
-                synthetic: false,
-                chart_bundle: m.map(|m| m.chart_bundle.clone()).unwrap_or_default(),
-                default_alert_strategy: m.map(|m| m.default_alert_strategy).unwrap_or(0),
-                own_trade_config: m.is_some_and(|m| m.own_trade_config),
-                strat_slots: m.and_then(|m| m.strat_slots.clone()),
-                manual_strategy: m.and_then(|m| m.manual_strategy.clone()),
-                trade: m.and_then(|m| m.trade.clone()),
-                transport,
-                workspace_membership: m.map(|m| m.workspace_membership).unwrap_or_default(),
-                total_mode: m.map(|m| m.total_mode).unwrap_or_default(),
-            }
-        })
+        .map(|e| runtime_server(e, &meta_servers, &mut next_uid, &mut dirty))
         .collect();
 
     // Older settings files can name a server group without carrying a matching `[[groups]]` row.
@@ -239,6 +163,109 @@ pub fn merge(sf: ServersFile, meta: SettingsFile, uid_floor: Option<u64>) -> Mer
         dirty,
         chart_core_remap_needed,
         telegram,
+    }
+}
+
+/// Repair every group's trade generation; true when any group changed.
+///
+/// Every group is repaired, also after an earlier one already changed.
+fn repair_group_trades(groups: &mut [GroupConfig]) -> bool {
+    let mut changed = false;
+    for group in groups {
+        if group.trade.repair() {
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Seed and repair each core's OWN trade generation; true when any core changed.
+///
+/// A core's OWN generation is repaired on exactly the same terms as a group's: it feeds the same
+/// order path, so a hand-edited or truncated file must not be able to size an order from a
+/// non-finite preset just because the values live under a server row instead of a group row.
+fn repair_core_trades(meta_servers: &mut [ServerMeta], groups: &[GroupConfig]) -> bool {
+    let mut changed = false;
+    for server in meta_servers {
+        // A core whose switch is on but which carries no generation predates the seeding rule in
+        // `set_core_own_trade` — every file written while the flag meant "read the values back out
+        // of the core" is in that state. Seed it from its group HERE, once, so no later reader has
+        // to decide what an enabled-but-empty core shows: the display and write routes would
+        // otherwise disagree about it, and the sync loop would push a generation the toolbar never
+        // displayed.
+        if server.own_trade_config && server.trade.is_none() {
+            server.trade = Some(
+                groups
+                    .iter()
+                    .find(|g| g.name == server.group)
+                    .map(|g| g.trade.clone())
+                    .unwrap_or_default(),
+            );
+            changed = true;
+        }
+        if let Some(trade) = server.trade.as_mut() {
+            if trade.repair() {
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Build one runtime server from its `servers.enc` entry and its bound metadata.
+///
+/// A missing uid is issued from `next_uid` and sets `dirty`.
+fn runtime_server(
+    e: ServerEntry,
+    meta_servers: &[ServerMeta],
+    next_uid: &mut UidCounter,
+    dirty: &mut bool,
+) -> ServerConfig {
+    // Bind metadata by uid, or by name for an older file.
+    let m = if e.uid != 0 {
+        meta_servers.iter().find(|m| m.uid == e.uid)
+    } else {
+        meta_servers.iter().find(|m| m.name == e.name)
+    };
+    // Use the stable uid from the file or issue a fresh one and mark the config dirty.
+    let uid = if e.uid != 0 {
+        e.uid
+    } else {
+        *dirty = true;
+        next_uid.issue()
+    };
+    // Same once-only rule the Settings key field applies, through the same function: an
+    // older config that predates the field gets its mode from the key it already has,
+    // while a stored choice outranks the key it was seeded from.
+    let transport = servers::seeded_transport(m.and_then(|m| m.transport), e.key.expose());
+    ServerConfig {
+        // Runtime CoreId equals the stable uid, NOT a position, so it survives server
+        // additions/removals/reordering without recreating windows, subscriptions, or layout.
+        id: uid,
+        uid,
+        name: e.name,
+        active: m.map(|m| m.active).unwrap_or(true),
+        feed: m.map(|m| m.feed).unwrap_or_default(),
+        key: e.key,
+        endpoint_override: e.endpoint_override,
+        endpoint_to_station: e.endpoint_to_station,
+        group: m
+            .map(|m| m.group.clone())
+            .unwrap_or_else(servers::default_group),
+        market: m
+            .map(|m| m.market.clone())
+            .unwrap_or_else(servers::default_market),
+        color: m.map(|m| m.color).unwrap_or_else(servers::default_color),
+        synthetic: false,
+        chart_bundle: m.map(|m| m.chart_bundle.clone()).unwrap_or_default(),
+        default_alert_strategy: m.map(|m| m.default_alert_strategy).unwrap_or(0),
+        own_trade_config: m.is_some_and(|m| m.own_trade_config),
+        strat_slots: m.and_then(|m| m.strat_slots.clone()),
+        manual_strategy: m.and_then(|m| m.manual_strategy.clone()),
+        trade: m.and_then(|m| m.trade.clone()),
+        transport,
+        workspace_membership: m.map(|m| m.workspace_membership).unwrap_or_default(),
+        total_mode: m.map(|m| m.total_mode).unwrap_or_default(),
     }
 }
 
