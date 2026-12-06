@@ -92,7 +92,8 @@ fn resync_mapped_rewrites_only_the_changed_span() {
     assert_eq!(gpu, [80, 20, 30]);
 }
 
-/// Breakage: wgpu or Metal still clears the base cache on every `set_userdata` or `set_clusters`.
+/// Breakage: wgpu or Metal still clears the base cache on every `set_userdata`, `set_clusters` or
+/// `set_price_level`.
 /// Consequence: a trade-arrow or order-line edit rebakes candles and the book.
 #[test]
 fn backends_rebake_the_base_only_when_zones_change() {
@@ -124,6 +125,16 @@ fn backends_rebake_the_base_only_when_zones_change() {
             .find("\n    pub fn ")
             .expect("function after set_clusters");
         assert!(!clusters[..next].contains("base_cache"));
+        // The current-price level (#1497) moves with the market: invalidating the base there
+        // would rebake candles and the book on every pixel row the price crosses.
+        let level_at = src
+            .find("pub fn set_price_level(")
+            .expect("set_price_level");
+        let level = &src[level_at + 1..];
+        let level_end = level
+            .find("\n    pub fn ")
+            .expect("function after set_price_level");
+        assert!(!level[..level_end].contains("base_cache"));
     }
 }
 

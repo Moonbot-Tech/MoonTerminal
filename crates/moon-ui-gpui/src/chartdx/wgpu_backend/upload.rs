@@ -204,6 +204,16 @@ impl WgpuLayers {
             );
             self.clusters_dirty = false;
         }
+        if self.price_level_dirty || self.price_level_buffer.buffer.is_none() {
+            binds_dirty |= self.price_level_buffer.write(
+                device,
+                queue,
+                "moon_chart_price_level",
+                wgpu::BufferUsages::STORAGE,
+                &self.price_level,
+            );
+            self.price_level_dirty = false;
+        }
         binds_dirty |= Self::upload_candle_window(
             &mut self.candles,
             &mut self.candle_buffer,
@@ -705,6 +715,12 @@ impl WgpuLayers {
             &self.view_uniform,
             &self.cluster_buffer,
         );
+        let price_level_bind = self.bind_view_storage(
+            device,
+            &pipelines.view_storage_layout,
+            &self.view_uniform,
+            &self.price_level_buffer,
+        );
         self.prepared_binds = Some(PreparedBindGroups {
             bg: bg_bind,
             grid: grid_bind,
@@ -723,6 +739,7 @@ impl WgpuLayers {
             seg: seg_bind,
             marker: marker_bind,
             cluster: cluster_bind,
+            price_level: price_level_bind,
         });
     }
 }

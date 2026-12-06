@@ -591,6 +591,23 @@ impl PlatformLayers {
         }
     }
 
+    /// Replace the current-price level (#1497), `None` for none. Every backend draws it with its
+    /// horizontal-line pipeline from a one-slot buffer of its own, over the base blit, so neither
+    /// the order geometry nor the base cache is touched. When it changes is decided once, in
+    /// `moon_chart::price_level::level_update`.
+    pub fn set_price_level(&mut self, level: Option<&LineInstance>) {
+        #[cfg(windows)]
+        self.userdata.set_level(level);
+        #[cfg(target_os = "linux")]
+        self.wgpu.set_price_level(level);
+        #[cfg(target_os = "macos")]
+        self.metal.set_price_level(level);
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        {
+            let _ = level;
+        }
+    }
+
     pub fn set_userdata(
         &mut self,
         zones: &[ZoneInstance],

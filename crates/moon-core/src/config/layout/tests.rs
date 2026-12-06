@@ -337,17 +337,26 @@ fn sparse_chart_graphics_use_the_new_defaults_without_rewriting_saved_values() {
         assert_eq!(cfg.connector_thickness_px, 3.0);
         assert_eq!(cfg.candle_volume_height, 0.10);
         assert!(!cfg.mark_price_line);
+        // The current-price level (#1497) is opt-in: a profile saved before it gains no line.
+        assert!(!cfg.price_level_line);
         assert!(!cfg.liquidations);
     }
     let stored: ChartGraphicsCfg = toml::from_str(
         "connector_thickness_px = 2.0\ncandle_volume_height = 0.18\n\
-         mark_price_line = true\nliquidations = true\n",
+         mark_price_line = true\nprice_level_line = true\nliquidations = true\n",
     )
     .expect("explicit values load");
     assert_eq!(stored.connector_thickness_px, 2.0);
     assert_eq!(stored.candle_volume_height, 0.18);
     assert!(stored.mark_price_line);
+    assert!(stored.price_level_line);
     assert!(stored.liquidations);
+    // A hand-typed value of the wrong type falls back to off without resetting its neighbours.
+    let typo: ChartGraphicsCfg =
+        toml::from_str("price_level_line = \"yes\"\nmark_price_line = true\n")
+            .expect("a malformed flag must not reject the block");
+    assert!(!typo.price_level_line);
+    assert!(typo.mark_price_line);
 }
 
 /// Dropping the legacy-opacity migration would leave an old tab drawing at 34%, while migrating

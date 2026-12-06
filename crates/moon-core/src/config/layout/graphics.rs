@@ -230,6 +230,14 @@ pub struct ChartGraphicsCfg {
     /// no mark price draws none regardless.
     #[serde(default, deserialize_with = "de_lenient_false")]
     pub mark_price_line: bool,
+    /// Whether a dashed horizontal level is drawn across the plot at the current price — the last
+    /// trade, or the book mid before the first one: the number the «Цена» caption prints (#1497).
+    ///
+    /// A LEVEL, not a third price path: [`Self::last_price_line`] draws the mid along time, this
+    /// one marks where price is now against the history in view. OFF by default and an absent key
+    /// reads as off, so a chart that already shows the mid path gains no line unasked.
+    #[serde(default, deserialize_with = "de_lenient_false")]
+    pub price_level_line: bool,
     /// Whether a MoonShot order fills its corridor between the entry and the target.
     #[serde(default = "def_true", deserialize_with = "de_lenient_true")]
     pub moonshot_zone: bool,
@@ -443,6 +451,7 @@ impl Default for ChartGraphicsCfg {
             bright_closed_trades: false,
             last_price_line: true,
             mark_price_line: false,
+            price_level_line: false,
             moonshot_zone: true,
             liquidations: false,
             core_order_lines: true,

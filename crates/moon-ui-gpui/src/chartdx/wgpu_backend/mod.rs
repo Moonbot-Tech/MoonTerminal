@@ -362,6 +362,7 @@ struct PreparedBindGroups {
     seg: wgpu::BindGroup,
     marker: wgpu::BindGroup,
     cluster: wgpu::BindGroup,
+    price_level: wgpu::BindGroup,
 }
 
 /// Retained chart data, style uniforms, and cached GPU layers.
@@ -404,6 +405,11 @@ pub struct WgpuLayers {
     /// The trade clusters, drawn with the marker pipeline from a buffer of their own.
     clusters: Vec<MarkerGpu>,
     clusters_dirty: bool,
+    /// The current-price level (`moon_chart::price_level`), zero or one instance, drawn with the
+    /// horizontal-line pipeline from a buffer of its own so a price that moves a row never
+    /// re-uploads the order geometry.
+    price_level: Vec<HLineGpu>,
+    price_level_dirty: bool,
     volume_buy_max: f32,
     volume_sell_max: f32,
     bg_uniform: BufferSlot,
@@ -429,6 +435,7 @@ pub struct WgpuLayers {
     seg_buffer: BufferSlot,
     marker_buffer: BufferSlot,
     cluster_buffer: BufferSlot,
+    price_level_buffer: BufferSlot,
     candle_buffer: BufferSlot,
     candle_style_uniform: BufferSlot,
     path_buffer: BufferSlot,

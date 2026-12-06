@@ -51,6 +51,9 @@ struct UdPipe {
     cl_buf: ID3D11Buffer,
     cl_srv: ID3D11ShaderResourceView,
     cl_cap: u32,
+    /// One slot: the current-price level (`moon_chart::price_level`).
+    lv_buf: ID3D11Buffer,
+    lv_srv: ID3D11ShaderResourceView,
 }
 
 #[derive(Default)]
@@ -93,6 +96,12 @@ pub struct UserDataLayer {
     cl_count: u32,
     /// `cl_cpu` changed, or the buffer under it was rebuilt, since the last upload.
     cl_dirty: bool,
+    /// The current-price level, drawn by the horizontal-line pipeline from a one-slot buffer of
+    /// its own, so a price that moves a row never re-uploads the order geometry. Kept on the CPU
+    /// to be written again whenever the pipe is rebuilt.
+    level: Option<HLineGpu>,
+    /// `level` changed, or the buffer under it was rebuilt, since the last upload.
+    level_dirty: bool,
     device_generation: u64,
 }
 
@@ -116,6 +125,8 @@ impl UserDataLayer {
             cl_cpu: Vec::new(),
             cl_count: 0,
             cl_dirty: false,
+            level: None,
+            level_dirty: false,
             device_generation: 0,
         }
     }
@@ -125,6 +136,13 @@ impl UserDataLayer {
         let previous = std::mem::replace(&mut self.cl_cpu, clusters);
         self.cl_dirty = true;
         previous
+    }
+
+    /// Replace the current-price level; `None` draws none. The caller decides when it moved a
+    /// row (`moon_chart::price_level::level_update`), so every call is an upload.
+    pub fn set_level(&mut self, level: Option<&LineInstance>) {
+        self.level = level.map(hl_of);
+        self.level_dirty = true;
     }
 
     /// Upload all order geometry after an order or view mutation.
@@ -220,8 +238,10 @@ impl UserDataLayer {
             }
         }
         if self.pipe.is_none() {
-            // A fresh pipe holds empty buffers: the clusters' CPU copy goes up again below.
+            // A fresh pipe holds empty buffers: the clusters' and the level's CPU copies go up
+            // again below.
             self.cl_dirty = true;
+            self.level_dirty = true;
             self.pipe = Some(Self::create_pipe(
                 device,
                 INITIAL_ZONE_BUFFER_CAPACITY,
@@ -244,6 +264,7 @@ impl UserDataLayer {
             if needs_resize {
                 self.pipe = Some(Self::create_pipe(device, zone_cap, hl_cap, seg_cap, mk_cap));
                 self.cl_dirty = true;
+                self.level_dirty = true;
             }
             let pipe = self.pipe.as_ref().unwrap();
             self.zone_count = upload_all(context, &pipe.zone_buf, &p.zone);
@@ -273,6 +294,14 @@ impl UserDataLayer {
             }
             self.cl_count = upload_all(context, &pipe.cl_buf, &self.cl_cpu);
             self.cl_dirty = false;
+        }
+        if self.level_dirty
+            && let Some(pipe) = self.pipe.as_ref()
+        {
+            if let Some(level) = self.level {
+                update_dynamic(context, &pipe.lv_buf, &[level]);
+            }
+            self.level_dirty = false;
         }
     }
 
@@ -323,7 +352,12 @@ impl UserDataLayer {
         rtv: &ID3D11RenderTargetView,
         gpu: &RawGpuAccess,
     ) {
-        if self.hl_count == 0 && self.seg_count == 0 && self.mk_count == 0 && self.cl_count == 0 {
+        if self.hl_count == 0
+            && self.seg_count == 0
+            && self.mk_count == 0
+            && self.cl_count == 0
+            && self.level.is_none()
+        {
             return;
         }
         let Some(pipe) = self.pipe.as_ref() else {
@@ -343,6 +377,14 @@ impl UserDataLayer {
                 context.VSSetShader(&pipe.mk_vs, None);
                 context.PSSetShader(&pipe.mk_ps, None);
                 context.DrawInstanced(6, self.cl_count, 0, 0);
+            }
+            // The current-price level over the candles and the clusters, under every order line:
+            // a reading aid, never in front of what the user can act on.
+            if self.level.is_some() {
+                context.VSSetShaderResources(1, Some(&[Some(pipe.lv_srv.clone())]));
+                context.VSSetShader(&pipe.hl_vs, None);
+                context.PSSetShader(&pipe.hl_ps, None);
+                context.DrawInstanced(6, 1, 0, 0);
             }
             if self.hl_count > 0 {
                 context.VSSetShaderResources(1, Some(&[Some(pipe.hl_srv.clone())]));
@@ -382,6 +424,7 @@ impl UserDataLayer {
         let mk_buf = create_structured(device, std::mem::size_of::<MarkerGpu>() as u32, mk_cap);
         let cl_cap = INITIAL_CLUSTER_BUFFER_CAPACITY;
         let cl_buf = create_structured(device, std::mem::size_of::<MarkerGpu>() as u32, cl_cap);
+        let lv_buf = create_structured(device, std::mem::size_of::<HLineGpu>() as u32, 1);
         UdPipe {
             zone_vs: make_vs(device, HLSL, "zone_vertex"),
             zone_ps: make_ps(device, HLSL, "zone_fragment"),
@@ -403,6 +446,8 @@ impl UserDataLayer {
             mk_cap,
             cl_srv: create_srv(device, &cl_buf),
             cl_cap,
+            lv_srv: create_srv(device, &lv_buf),
+            lv_buf,
             zone_buf,
             hl_buf,
             seg_buf,
