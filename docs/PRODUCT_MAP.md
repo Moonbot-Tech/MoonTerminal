@@ -222,7 +222,9 @@ column — `Both`, `Spot`, `Fut` or `?` in the cell, Moonbot's `Both`, `Spot Onl
 market kinds of that exchange, read from the arbitrage stream and the catalogs of connected
 cores, with `…` for the first minute after a core connects, while the answer is still on its
 way; the footer holds a multi-select list for Type and one for Listed, both for the session
-only; Default view in the column menu restores the shipped columns, sort and Vol. filter), the news panel
+only — unless "Remember selection" in the column menu (off by default, the switch itself
+remembered) hands the footer's sources, Type, Listed, Market, Vol. and auto-figures filter to the
+next Screener window of the same run, never across a restart; Default view in the column menu restores the shipped columns, sort and Vol. filter), the news panel
 (per-core feed, tag filters, jump to a coin), Log (core lines, addresses
 redacted; for a core on a Linux server the terminal can enter, its whole trading log for a
 chosen day pulled into the file list beside the live copy, which holds only the hours the terminal
