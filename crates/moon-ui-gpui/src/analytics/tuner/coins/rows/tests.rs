@@ -226,6 +226,59 @@ fn a_suggested_coin_is_never_hidden() {
     assert_eq!(c.counts.hidden, 1, "only the unsuggested XBBB is hidden");
 }
 
+/// #1591: an unsaved REMOVAL (off the working list, still on the saved one) under the trade
+/// threshold leaves "All" and counts as hidden, yet stays reviewable in "Changed". Exempting it
+/// in every view is what made the threshold field look dead on a draft that unticked most of a
+/// list.
+#[test]
+fn an_unsaved_removal_under_the_threshold_leaves_all_but_stays_in_changed() {
+    let base = coin_base([coin("XAAA", 1), coin("XBBB", 12)]);
+    let scoped = Arc::new(base.coins.clone());
+    let mut s = CoinsState::default();
+    s.adopt(CoinLists::parse("XAAA", ""));
+    s.toggle(true, "XAAA".to_string());
+    assert!(s.is_changed("XAAA"), "XAAA is an unsaved removal");
+    s.min_trades = 5;
+    s.filter = CoinFilter::All;
+    let c = rows_for(&mut s, &base, &scoped);
+    let names: Vec<&str> = c.rows.iter().map(|r| r.name.as_ref()).collect();
+    assert_eq!(names, ["XBBB"], "1 trade < 5 and no tick: not in All");
+    assert_eq!(c.counts.hidden, 1);
+    assert_eq!(c.counts.changed, 1, "the Changed chip still counts it");
+
+    s.filter = CoinFilter::Changed;
+    let c = rows_for(&mut s, &base, &scoped);
+    let names: Vec<&str> = c.rows.iter().map(|r| r.name.as_ref()).collect();
+    assert_eq!(names, ["XAAA"], "the draft stays reviewable in Changed");
+    assert_eq!(
+        c.counts.hidden, 0,
+        "nothing under the threshold is hidden there"
+    );
+}
+
+/// #1591, the owner's choice: a suggested coin under the trade threshold leaves "All" — the
+/// pick keeps its own "Suggested" view, which `a_suggested_coin_is_never_hidden` pins.
+#[test]
+fn a_suggested_coin_under_the_threshold_leaves_all() {
+    let base = coin_base([coin("XAAA", 2), coin("XBBB", 9)]);
+    let scoped = Arc::new(base.coins.clone());
+    let mut s = CoinsState {
+        min_trades: 5,
+        suggestion: Some(SuggestedLists {
+            black: vec!["XAAA".to_string()],
+            white: Vec::new(),
+        }),
+        ..Default::default()
+    };
+    s.pick_rev += 1;
+    s.filter = CoinFilter::All;
+    let c = rows_for(&mut s, &base, &scoped);
+    let names: Vec<&str> = c.rows.iter().map(|r| r.name.as_ref()).collect();
+    assert_eq!(names, ["XBBB"], "2 trades < 5, only suggested: not in All");
+    assert_eq!(c.counts.hidden, 1);
+    assert_eq!(c.counts.suggested, 1, "the Suggested chip still counts it");
+}
+
 /// Toggling "no trades" changes what the table shows, so it must change the cached model.
 #[test]
 fn toggling_no_trades_rebuilds_the_rows() {

@@ -55,7 +55,9 @@ pub(in crate::analytics::tuner) struct CoinCounts {
     pub(in crate::analytics::tuner) black_traded: usize,
     pub(in crate::analytics::tuner) white: usize,
     pub(in crate::analytics::tuner) changed: usize,
-    /// Searched coins the trade-count rule hid.
+    /// Searched coins the trade-count rule hid, out of `all`. Depends on the active view: an
+    /// unsaved change or a suggestion under the threshold is hidden (and counted here) except
+    /// in its own view, which exempts it.
     pub(in crate::analytics::tuner) hidden: usize,
     /// Distinct tokens the last pick suggests among the searched coins.
     pub(in crate::analytics::tuner) suggested: usize,
@@ -185,8 +187,10 @@ fn build(
     if lists_known {
         seen_tok.extend(report.iter().map(|(name, _)| coin_token(name)));
     }
-    // A coin on either list, saved or working, is ALWAYS shown — even one no report row
-    // names, at zero trades — so the list the user edits never has members the table hides.
+    // A coin on either list, saved or working, ALWAYS gets a row — even one no report row
+    // names, at zero trades — so no list member is out of the table's reach. The hide rule
+    // below still applies: a working-list member always shows, while a saved-only token (an
+    // unsaved removal) under the threshold is reviewable in "Changed", not in "All".
     let mut listed: Vec<String> = state
         .work
         .black
@@ -241,12 +245,18 @@ fn build(
             }
         }
         counts.all += 1;
-        // "No aggregate" means ZERO trades. A listed, edited or suggested coin is never
-        // hidden: it is the coin the user is deciding about.
+        // "No aggregate" means ZERO trades. A coin on a working list is never hidden — the
+        // field's tooltip and the caption promise exactly that. An unsaved membership change
+        // and a suggestion of the last pick are exempt only in their own view ("Changed",
+        // "Suggested"), where the user reviews just those coins. In every other view they obey
+        // the threshold like any coin: a draft that unticked most of a list once left nearly
+        // the whole "All" table exempt and the field looking dead (#1591).
         let n = stat.map_or(0, |g| g.n);
-        if !(black || white || changed || auto.is_some())
-            && (n < state.min_trades || (state.hide_zero && n == 0))
-        {
+        let exempt = black
+            || white
+            || (changed && state.filter == CoinFilter::Changed)
+            || (auto.is_some() && state.filter == CoinFilter::Suggested);
+        if !exempt && (n < state.min_trades || (state.hide_zero && n == 0)) {
             counts.hidden += 1;
             continue;
         }
