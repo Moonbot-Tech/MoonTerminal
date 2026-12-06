@@ -1,6 +1,6 @@
 # MoonTerminal Architecture
 
-Last updated: 2026-09-21.
+Last updated: 2026-12-06.
 
 This document describes the terminal's current public architecture and deliberately omits old
 experimental migration plans.
@@ -67,7 +67,7 @@ uses a separate visible interval for live data, fixtures and frozen replay. Cand
 the visible boundary contribute at their displayed timeframe, including on cached repeat reads.
 
 Closed-trade arrows sit at the report timestamps. `ReportStamp` plus
-`ReportAxis::stamp_pair_to_utc_ms` feed `chartdx::trade_history_sync::trade_mark` with milliseconds
+`ReportAxis::stamp_pair_to_utc_ms` feed `chartdx::trade_history_sync::trade_mark_with` with milliseconds
 when the core supplied them and whole seconds otherwise; nothing moves a mark afterwards.
 
 The current live-path left the old constant polling and top-down chart-data push:
@@ -471,8 +471,15 @@ everything the terminal decides about a venue: its brand (which logo), its marke
 book its provider pulls. `Exchange::from_code` and `session::orderbook_kind_for_exchange` are
 projections of that table rather than tables of their own.
 
-A core's venue arrives once per connection, on `FeedMsg::Identity { id, dex, reported }`, and
-`SessionManager` retains one `CoreVenue` per identified core. `core_venues()` hands that map out by
+A core's venue arrives once per MoonProto client, on `FeedMsg::Identity { id, dex, reported }`, and
+`SessionManager` retains one `CoreVenue` per identified core. MoonProto's own link reconnect and a
+confirmed core restart on the same market keep the client and the venue it published; Settings
+Reconnect and the feed's retry after a failed run start a fresh client. When the client can no
+longer vouch for its venue — the core switched its exchange, quote currency or DEX, one market-list
+refresh on a non-Compact core added a large share of its markets, or MoonProto did not confirm a
+restarted process within two minutes — the feed sends `FeedMsg::IdentityStale` and the session
+queues a debounced respawn (`feed/live/identity_refresh.rs`, `session/identity_respawn.rs`), whose
+fresh client publishes the venue again. `core_venues()` hands that map out by
 reference, so no consumer rebuilds it — or reaches back into a client snapshot for a caption — while
 rendering. Every core list (the pickers, the Profit Monitor, the rail, Log sources, Connections,
 detection cards) groups by `ExchangeId` and captions through `controls::venue_section_label`.
