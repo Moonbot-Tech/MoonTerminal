@@ -938,7 +938,7 @@ fn delayed_workspace_actions_revalidate_inside_the_dispatch_path() {
     );
 
     let figstyle = read_src("figstyle/mod.rs");
-    for writer in ["fn edit_style(", "fn edit_switch("] {
+    for writer in ["fn edit_style(", "fn edit_style_held(", "fn edit_switch("] {
         assert!(
             compact(braced_body(&figstyle, writer)).contains("if!authority.allows(b,target)"),
             "{writer} must refuse stale Alerts-owned figure writes"

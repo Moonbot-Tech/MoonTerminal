@@ -486,9 +486,14 @@ impl Backend {
     /// everywhere it has to go: the store marks itself dirty for `figures.json`, and an ARMED
     /// figure re-upserts its blob so the core's copy does not keep the old look.
     ///
-    /// The single write path for the per-figure settings, so no caller can change a figure and
-    /// forget one of those two. `edit` returns whether anything actually changed; an unchanged
-    /// figure costs no save and no round trip to the core.
+    /// The write path for the per-figure settings that go out at once, so no click-shaped caller
+    /// can change a figure and forget one of those two. `edit` returns whether anything actually
+    /// changed; an unchanged figure costs no save and no round trip to the core.
+    ///
+    /// The one other path is a settings slider (`figstyle::edit_style_held`): while the thumb
+    /// moves it edits the store only, holding the core's copy back so a drag is not a stream of
+    /// uploads, and the single send follows through [`Self::reupsert_figure_alert`] when the thumb
+    /// is let go or its panel closes. Nothing else may edit a figure without one of the two.
     ///
     /// A figure that came FROM the core is edited like any other, because dragging one already
     /// works that way: the edit goes back as a re-encoded blob. That round trip keeps only the
