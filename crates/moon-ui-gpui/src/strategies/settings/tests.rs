@@ -3,8 +3,8 @@
 use moon_core::config::layout::WindowLayout;
 
 use super::{
-    ACTIVE_ONLY, GROUP_BY_VENUE, POPUP_ROWS, PREF_ROWS, StrategiesPrefs,
-    settings_content_width_value,
+    ACTIVE_ONLY, FORMULA_HELPER, GROUP_BY_VENUE, HUMAN_LABELS, POPUP_ROWS, PREF_ROWS,
+    StrategiesPrefs, settings_content_width_value,
 };
 
 /// Return the brace-balanced implementation body for one unique source signature.
@@ -108,7 +108,57 @@ fn saved_preferences_restore_independently() {
             params_full: false,
             human_labels: true,
             compact_badge: true,
+            formula_helper: false,
         }
+    );
+}
+
+/// #1524: a layout that never stored the formula-helper key must hide the column. Flipping
+/// `StrategiesPrefs::default().formula_helper` to `true` — the usual "a display feature ships ON"
+/// reflex — would bring the column back for every upgraded profile.
+#[test]
+fn absent_formula_helper_key_hides_the_column() {
+    let mut neighbours_saved = WindowLayout::default();
+    (HUMAN_LABELS.store)(&mut neighbours_saved, true);
+    (GROUP_BY_VENUE.store)(&mut neighbours_saved, true);
+    for layout in [WindowLayout::default(), neighbours_saved] {
+        assert!(
+            !StrategiesPrefs::restore(&layout).formula_helper,
+            "an absent formula-helper key resolves to off"
+        );
+    }
+}
+
+/// Dropping `FORMULA_HELPER` from `PREF_ROWS` would leave the checkbox drawn and writing
+/// `layout.toml` while `restore` ignored the stored value, so the column would vanish again on the
+/// next launch.
+#[test]
+fn a_stored_formula_helper_choice_survives_restore() {
+    for stored in [true, false] {
+        let mut layout = WindowLayout::default();
+        (FORMULA_HELPER.store)(&mut layout, stored);
+        assert_eq!(layout.strategies_formula_helper, Some(stored));
+        let restored = StrategiesPrefs::restore(&layout);
+        assert_eq!(restored.formula_helper, stored);
+        assert!(
+            restored.human_labels && restored.group_by_venue,
+            "the formula-helper key must not move its neighbours"
+        );
+    }
+}
+
+/// `params/panel.rs` attaching the helper column without reading the preference would make the
+/// checkbox a no-op: the column would open on every formula field whatever the gear says.
+#[test]
+fn the_parameters_pane_gates_the_helper_column_on_its_preference() {
+    let panel = include_str!("../params/panel.rs");
+    let attach = panel
+        .find("self.formula_helper(cx)")
+        .expect("the parameters pane attaches the formula helper");
+    let gate = &panel[attach.saturating_sub(200)..attach];
+    assert!(
+        gate.contains("!self.prefs.params_full") && gate.contains("self.prefs.formula_helper"),
+        "the helper column must be gated on per-section mode and on its own preference"
     );
 }
 
