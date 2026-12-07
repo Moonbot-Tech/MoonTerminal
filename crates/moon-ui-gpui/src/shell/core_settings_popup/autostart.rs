@@ -1,6 +1,8 @@
 //! "AutoStart" tab of the core-settings popup, reproducing Moonbot's settings page of the same name.
 //!
-//! Every control here edits the Shell-owned draft; nothing reaches the core until OK. The values
+//! Every control here but one edits the Shell-owned draft; nothing reaches the core until OK. The
+//! exception is remember-state, drawn read-only because a core serving this terminal always clears
+//! it — see [`remember_state_row`]. The values
 //! come from `trading.auto_start`, `trading.auto_start_2`, and `visual.blink_config` of the core's
 //! safe-share configuration — see `moon_core::feed::AutoStartSettings` for the field-by-field
 //! mapping.
@@ -11,12 +13,13 @@
 //! action on the core, not a setting to be staged.
 
 use gpui::*;
-use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, h_flex, v_flex};
+use moon_ui::{MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
 use moon_core::feed::{CoreConfig, ResetProfitKind};
 use moon_core::session::CoreId;
 
+use crate::panels::common::text_tooltip;
 use crate::panels::popup_group;
 use crate::shell::Shell;
 use crate::shell::core_settings::draft::{
@@ -75,6 +78,37 @@ fn profit_line(
         .gap(design::ui_px(cx, 6.0))
         .child(caption(text, p, cx))
         .child(reset)
+}
+
+/// Moonbot's "or remember and restore the same state" box, drawn read-only with the reason on hover.
+///
+/// A MoonBot core that serves MoonProto clients starts with Start, Auto-detect and Strategies on
+/// and remember-state off, and puts them back that way after every compact client-settings command
+/// — so on every core this terminal talks to the option can never take effect, and an OK that set
+/// it was undone moments later (#1525). The box therefore shows the core's own value and carries
+/// no handler at all: a disabled `MoonCheckbox` takes neither a click nor keyboard focus, and the
+/// draft field it shows is never written here, so OK only ever sends back what the core reported.
+///
+/// Args:
+///     checked: The value the core reports, read from the draft's seed.
+///
+/// Returns:
+///     The disabled checkbox inside its tooltip target.
+fn remember_state_row(checked: bool) -> impl IntoElement {
+    // Content-sized row: the tooltip answers over the box and its caption, not the empty width.
+    h_flex().child(
+        div()
+            .id("as-remember-why")
+            .tooltip(text_tooltip(
+                t!("core_settings.as_remember_locked").to_string(),
+            ))
+            .child(
+                MoonCheckbox::new("as-remember")
+                    .label(t!("core_settings.as_remember").to_string())
+                    .checked(checked)
+                    .disabled(true),
+            ),
+    )
 }
 
 /// Builds the AutoStart tab's body.
@@ -138,13 +172,7 @@ pub(super) fn autostart_tab(
                         |d, on| d.auto_start.strategies_on = on,
                     )),
             )
-            .child(flag(
-                "as-remember",
-                t!("core_settings.as_remember").to_string(),
-                s.remember_state,
-                view,
-                |d, on| d.auto_start.remember_state = on,
-            ))
+            .child(remember_state_row(s.remember_state))
             .child(flag(
                 "as-update",
                 t!("core_settings.as_update").to_string(),
@@ -823,3 +851,6 @@ pub(super) fn slider_specs(
         ),
     ]
 }
+
+#[cfg(test)]
+mod tests;
