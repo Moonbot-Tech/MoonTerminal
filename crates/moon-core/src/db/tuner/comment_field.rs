@@ -11,8 +11,7 @@
 
 use std::collections::HashSet;
 
-/// Tuner column holding the `xPriceDelta` of a DropsDetection comment; NULL for any other row.
-pub(super) const DROPS_PRICE_DELTA: &str = "xpricedelta";
+pub(super) use moon_tape_model::fields::DROPS_PRICE_DELTA;
 
 /// SQL projecting a comment-derived tuner field, or `None` when `col` is a real report column.
 ///

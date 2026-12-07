@@ -2,7 +2,9 @@
 
 use super::{compat, load::Loaded};
 use crate::db::tuner::ticks::{
-    ModelSettings, PRICE_TOLERANCE, TICK_PARAMS, entry_model_for,
+    ModelSettings, PRICE_TOLERANCE, TICK_PARAMS,
+    bench_api::verify::is_stop_reason,
+    entry_model_for,
     params::{StrategyValues, exit_params},
     profit_pct, simulate, verify,
 };
@@ -54,7 +56,7 @@ pub(super) fn score_pair(
     let entry = compat::entry_of(&a.deal.kind, &sv, model);
     let exit = exit_params(&sv, ModelSettings::default());
     let outcome = simulate(&a.deal, &a.ticks, &entry, &exit, a.entry_line.as_deref());
-    let stop = verify::is_stop_reason(&b.deal.sell_reason);
+    let stop = is_stop_reason(&b.deal.sell_reason);
     let time_tol = if stop {
         verify::BOOK_STOP_TIME_TOLERANCE_MS
     } else {

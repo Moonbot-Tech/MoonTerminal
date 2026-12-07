@@ -84,9 +84,11 @@ fn serde_from(text: &str, line_start: usize) -> Option<String> {
 
 /// Index the crate's braced struct bodies and enum names; a struct read through
 /// `#[serde(from = "X")]` is indexed under the name `X`'s body is read by.
-fn index_sources(src: &Path) -> (HashMap<String, String>, BTreeSet<String>) {
+fn index_sources(roots: &[&Path]) -> (HashMap<String, String>, BTreeSet<String>) {
     let mut files = Vec::new();
-    rust_files(src, &mut files);
+    for root in roots {
+        rust_files(root, &mut files);
+    }
     let mut structs = HashMap::new();
     let mut read_via = Vec::new();
     let mut enums = BTreeSet::new();
@@ -204,8 +206,10 @@ fn type_names(ty: &str) -> Vec<&str> {
 
 #[test]
 fn every_settings_enum_goes_through_the_tolerant_adapter() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let (structs, enums) = index_sources(&src);
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let core_src = crate_dir.join("src");
+    let model_src = crate_dir.join("../moon-tape-model/src");
+    let (structs, enums) = index_sources(&[&core_src, &model_src]);
 
     let mut visited = BTreeSet::new();
     let mut queue = vec!["SettingsFile".to_string()];
@@ -216,7 +220,7 @@ fn every_settings_enum_goes_through_the_tolerant_adapter() {
         }
         let body = structs
             .get(&owner)
-            .unwrap_or_else(|| panic!("struct {owner} not found in moon-core/src"));
+            .unwrap_or_else(|| panic!("struct {owner} not found in the settings source roots"));
         for field in fields(body) {
             if field.attrs.contains(ADAPTER) || field.attrs.contains("skip_deserializing") {
                 continue;

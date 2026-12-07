@@ -4425,6 +4425,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "moon-tape-model",
  "moonproto",
  "rayon",
  "rusqlite",
@@ -4892,6 +4893,17 @@ dependencies = [
  "log",
  "rayon",
  "tracing",
+]
+
+[[package]]
+name = "moon-tape-model"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "rayon",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]

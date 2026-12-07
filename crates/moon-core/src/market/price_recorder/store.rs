@@ -12,6 +12,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+pub use moon_tape_model::prices::{FundingRate, PriceSample, PriceSpan};
 use rusqlite::{Connection, OpenFlags, params};
 
 use super::codec;
@@ -303,35 +304,6 @@ impl Store {
             (pragma("page_count")? - pragma("freelist_count")?).max(0) * pragma("page_size")?;
         Ok(u64::try_from(used).unwrap_or(0))
     }
-}
-
-/// Funding as the list carried it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FundingRate {
-    /// The rate, as the core sends it (`0.0001` = 0.01 %).
-    pub rate: f64,
-    /// The next charge, the core's wire time as Unix milliseconds.
-    pub next_ms: i64,
-}
-
-/// The market's prices from `t_ms` until the next sample.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PriceSample {
-    pub t_ms: i64,
-    pub bid: f64,
-    pub ask: f64,
-    pub mark: f64,
-    /// `None` until a list carried funding for the market.
-    pub funding: Option<FundingRate>,
-}
-
-/// One unbroken stretch: the samples in it hold from `from_ms` through `to_ms`, and nothing is
-/// known of the market just outside it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PriceSpan {
-    pub from_ms: i64,
-    pub to_ms: i64,
-    pub samples: Vec<PriceSample>,
 }
 
 /// What the file holds of `market` on `exchange_key` over `[from_ms, to_ms]`, as unbroken

@@ -457,16 +457,7 @@ fn value_text(v: &serde_json::Value) -> Option<String> {
     })
 }
 
-/// One live strategy as the search's automatic ranges read it
-/// (`ticks::params::range::Population`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct LiveStrategy {
-    /// `SignalType` — the spelling a deal's kind has (`strategy_kinds`), not the `kind` column,
-    /// which spells some kinds otherwise (`PumpDetection` for `PumpsDetection`).
-    pub kind: String,
-    /// The asked fields the strategy's dump holds, by LOWERCASE name, in strategy format.
-    pub values: std::collections::HashMap<String, String>,
-}
+pub use moon_tape_model::ticks::params::live::LiveStrategy;
 
 /// What [`live_strategies`] last read, and the state of the file it read it from.
 struct LiveCache {

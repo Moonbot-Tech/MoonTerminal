@@ -5,6 +5,7 @@
 //! If the file is absent, the first read writes defaults so system keys are visible and editable
 //! without consulting the source.
 
+pub use moon_tape_model::window::MAX_TRADE_MARGIN_S;
 use serde::{Deserialize, Serialize};
 
 use super::{paths, toml_io};
@@ -98,9 +99,6 @@ const RETIRED_TRADE_MARGIN_S: u32 = 65;
 
 /// Preserve the retired default's migration independently of the current default.
 const RETIRED_TRADE_MARGIN_REPLACEMENT_S: u32 = 30;
-
-/// Ceiling on [`TradeReplayStoreCfg::margin_s`] — the last of [`TRADE_MARGIN_STEPS_S`].
-pub const MAX_TRADE_MARGIN_S: u32 = 7200;
 
 impl Default for TradeReplayStoreCfg {
     /// Keep the full recording window when no user window was saved.

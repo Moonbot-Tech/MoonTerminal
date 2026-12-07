@@ -13,6 +13,7 @@
 //! the file may only ever turn tracing ON.
 
 use super::config::DiagCfg;
+pub use moon_tape_model::observe::TICKS_AXIS_TARGET;
 
 /// Filter used when `RUST_LOG` says nothing.
 ///
@@ -159,13 +160,6 @@ pub fn filter_rejection(filter: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
-
-/// Explicit `target:` of the tuner Entry/Exit axis' lines — its load and its per-deal tape
-/// fetch — raised to `info` by [`DEFAULT_BASE_FILTER`]. Named here, beside the directive, so the
-/// two cannot drift apart: the axis logs with this constant as its target rather than with its
-/// own `module_path!()`, which would be muted again by the binary's `warn` baseline the day the
-/// module moved.
-pub const TICKS_AXIS_TARGET: &str = "moonterminal::analytics::tuner::ticks";
 
 /// Module prefix of the Telegram crate, the Mini App's command handlers included — raised to
 /// `info` by [`DEFAULT_BASE_FILTER`] so an owner command leaves a line in the app log, on the

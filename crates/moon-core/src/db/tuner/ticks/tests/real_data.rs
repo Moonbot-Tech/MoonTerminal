@@ -30,9 +30,9 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
+use super::super::bench_api::{fact_anchor, take_latency_ms};
 use super::super::calibrate;
 use super::super::exit::ExitModel;
-use super::super::exit::line::take_latency_ms;
 use super::super::mshot::DEFAULT_LATENCY_MS;
 use super::super::params::{StrategyValues, exit_params, mshot_params, param_keys};
 use super::super::*;
@@ -41,6 +41,7 @@ use crate::db::analytics::Query;
 use crate::db::order_traces::{TraceEntry, read_many};
 use crate::db::tuner::strategy_values_at;
 use crate::feed::report_traces::ArchivedLineKind;
+use crate::feed::types::Tick;
 use crate::market::kline_cache::KlineCache;
 use crate::market::trade_replay::{Coverage, TickQuery, long_position_ms, query_held};
 use crate::symbol::{coin_match_key, coin_of_market};
@@ -52,6 +53,12 @@ mod entry_fix;
 mod money;
 mod search;
 mod stop_logs;
+
+/// Verification details used only by the offline harness.
+mod verify {
+    pub use moon_tape_model::ticks::bench_api::verify::*;
+    pub use moon_tape_model::ticks::verify::*;
+}
 
 /// One trade's d1m and d5m errors at the report's stamp (`StampCheck::error`).
 type ShortErrors = (Option<f64>, Option<f64>);
@@ -635,7 +642,7 @@ impl TakeFillDiag {
             .map(|k| k.price as f64)
             .reduce(better);
         let archived_fill = exit_points
-            .and_then(|pts| verify::ArchivedExit::of(deal, exit, pts).fill)
+            .and_then(|pts| verify::archived_fill(deal, exit, pts))
             .map(|(_, p)| p);
         let reference = archived_fill.unwrap_or(deal.sell_price);
         if !(reference.is_finite() && reference > 0.0) {
@@ -898,7 +905,7 @@ fn partners_of(
 ) -> Vec<Partner> {
     deals
         .iter()
-        .filter(|d| d.kind == super::entry::KIND_MOONSHOT)
+        .filter(|d| d.kind == entry::KIND_MOONSHOT)
         .filter_map(|d| {
             let venue = venues.get(&d.core_uid)?.clone();
             let values = strategy_values_at(d.strategy_id, Some(d.core_uid), d.buy_ms, keys)?;
@@ -932,10 +939,7 @@ fn partners_of(
 /// (`calibrate::replace_round_trip_samples`, the median per core).
 fn core_round_trips(deals: &[Deal]) -> HashMap<u64, f64> {
     let mut samples: HashMap<u64, Vec<i64>> = HashMap::new();
-    for deal in deals
-        .iter()
-        .filter(|d| d.kind == super::entry::KIND_MOONSHOT)
-    {
+    for deal in deals.iter().filter(|d| d.kind == entry::KIND_MOONSHOT) {
         let (Some(points), _, _) = archived_lines(deal) else {
             continue;
         };
@@ -1494,7 +1498,7 @@ fn real_data_reproduction() {
             (Some(base), Some(rt)) => base + rt,
             _ => latency,
         };
-        let entry = super::params::entry_params_for(
+        let entry = params::entry_params_for(
             &deal.kind,
             &sv,
             ModelSettings {
@@ -1609,7 +1613,7 @@ fn real_data_reproduction() {
                         f.is_some_and(|f| (f.price - deal.buy_price).abs() <= deal.buy_price * 5e-4)
                     };
                     if !on_fact(shifted) {
-                        let (since, level) = MshotEntry::fact_anchor(&deal, entry_line.as_deref());
+                        let (since, level) = fact_anchor(&deal, entry_line.as_deref());
                         let near: Vec<String> = ticks
                             .iter()
                             .filter(|t| {
@@ -1663,7 +1667,7 @@ fn real_data_reproduction() {
                     }
                 }
             }
-            let (since, level) = MshotEntry::fact_anchor(&deal, entry_line.as_deref());
+            let (since, level) = fact_anchor(&deal, entry_line.as_deref());
             let (_, far) = own.bounds_pct(&deal.corridor_deltas_at(deal.buy_ms));
             let side = ticks
                 .iter()
@@ -1927,8 +1931,7 @@ fn real_data_reproduction() {
                 values: &laid,
                 defaults: &defaults,
             };
-            let v_entry =
-                super::params::entry_params_for(&deal.kind, &lsv, ModelSettings::default());
+            let v_entry = params::entry_params_for(&deal.kind, &lsv, ModelSettings::default());
             let mut v_exit = exit_params(&lsv, ModelSettings::default());
             if let Some(rule) = fast_price {
                 v_exit.model.fast_price = rule;
