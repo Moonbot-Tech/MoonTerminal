@@ -2954,6 +2954,126 @@ fn chart_history_carries_the_emulator_flag_and_defaults_it_to_real() {
     );
 }
 
+/// Dropping the `strategyid` projection from `query_chart_trade_history`, making it REQUIRED, or
+/// carrying the replica's `0` as an identity must fail here.
+///
+/// The chart paints a report trade's archived lines in its strategy's current colours (#1597), so
+/// the id has to reach every row. A replica table that predates the column must still return every
+/// trade, with no strategy — its lines then keep the theme's colours.
+#[test]
+fn chart_history_carries_the_strategy_id_and_tolerates_an_old_table() {
+    let with_column = Connection::open_in_memory().expect("open strategy fixture");
+    with_column
+        .execute_batch(
+            "CREATE TABLE orders_rep (
+                 core_uid INTEGER NOT NULL,
+                 newrecid INTEGER NOT NULL,
+                 coin TEXT,
+                 buydate INTEGER,
+                 closedate INTEGER,
+                 buyprice REAL,
+                 sellprice REAL,
+                 quantity REAL,
+                 isshort INTEGER,
+                 strategyid INTEGER
+             );
+             INSERT INTO orders_rep VALUES
+                 (7, 21, 'BTCUSDT', 50, 100, 10.0, 12.0, 2.0, 0, -1234567),
+                 (7, 22, 'BTCUSDT', 60, 110, 10.0, 12.0, 2.0, 0, 0),
+                 (7, 23, 'BTCUSDT', 70, 120, 10.0, 12.0, 2.0, 0, NULL);",
+        )
+        .expect("seed strategy fixture");
+    let result = query_chart_trade_history(&with_column, 7, &["btcusdt".to_string()], None, 10)
+        .expect("query chart history with a strategy column");
+    let mut seen: Vec<(i64, Option<i64>)> = result
+        .records
+        .iter()
+        .map(|record| (record.record_id, record.strategy_id))
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(
+        seen,
+        vec![(21, Some(-1_234_567)), (22, None), (23, None)],
+        "the signed id is carried as stored; zero and NULL mean no strategy"
+    );
+
+    // An old-shape table without the column: every trade still returns, none with a strategy.
+    let without_column = Connection::open_in_memory().expect("open legacy fixture");
+    without_column
+        .execute_batch(
+            "CREATE TABLE orders_rep (
+                 core_uid INTEGER NOT NULL,
+                 newrecid INTEGER NOT NULL,
+                 coin TEXT,
+                 buydate INTEGER,
+                 closedate INTEGER,
+                 buyprice REAL,
+                 sellprice REAL,
+                 quantity REAL,
+                 isshort INTEGER
+             );
+             INSERT INTO orders_rep VALUES
+                 (7, 31, 'BTCUSDT', 50, 100, 10.0, 12.0, 2.0, 0),
+                 (7, 32, 'BTCUSDT', 60, 110, 10.0, 12.0, 2.0, 0);",
+        )
+        .expect("seed legacy fixture");
+    let legacy = query_chart_trade_history(&without_column, 7, &["btcusdt".to_string()], None, 10)
+        .expect("a source without the strategy column must still return every trade");
+    assert_eq!(legacy.records.len(), 2);
+    assert!(
+        legacy
+            .records
+            .iter()
+            .all(|record| record.strategy_id.is_none())
+    );
+
+    // A liquidation carries `strategyid = 0` and names its owner; with the strategy database
+    // attached it is credited to that owner, as the Report's own rows are.
+    let attributed = Connection::open_in_memory().expect("open liquidation fixture");
+    attributed
+        .execute_batch(
+            "CREATE TABLE orders_rep (
+                 core_uid INTEGER NOT NULL,
+                 newrecid INTEGER NOT NULL,
+                 coin TEXT,
+                 buydate INTEGER,
+                 closedate INTEGER,
+                 buyprice REAL,
+                 sellprice REAL,
+                 quantity REAL,
+                 isshort INTEGER,
+                 strategyid INTEGER,
+                 channelname TEXT,
+                 signaltype TEXT
+             );
+             INSERT INTO orders_rep VALUES
+                 (7, 41, 'BTCUSDT', 50, 100, 10.0, 12.0, 2.0, 0, 0, 'LIQUIDATION', 'EMA_01 ( Kind )'),
+                 (7, 42, 'BTCUSDT', 60, 110, 10.0, 12.0, 2.0, 0, 0, 'LIQUIDATION', 'GONE ( Kind )');
+             ATTACH DATABASE ':memory:' AS strat;
+             CREATE TABLE strat.strategies (
+                 core_uid INTEGER NOT NULL,
+                 strategy_id INTEGER NOT NULL,
+                 name TEXT NOT NULL,
+                 deleted INTEGER NOT NULL
+             );
+             INSERT INTO strat.strategies VALUES (7, -7, 'EMA_01', 0);",
+        )
+        .expect("seed liquidation fixture");
+    let result = query_chart_trade_history(&attributed, 7, &["btcusdt".to_string()], None, 10)
+        .expect("query chart history with attribution");
+    let mut seen: Vec<(i64, Option<i64>)> = result
+        .records
+        .iter()
+        .map(|record| (record.record_id, record.strategy_id))
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(
+        seen,
+        vec![(41, Some(-7)), (42, None)],
+        "a liquidation takes its owner's id; an unknown owner stays without a strategy"
+    );
+}
+
 /// `report_read/passes.rs:run_row_pass` — the open block carries its OWN leading order, newest opening
 /// first, independent of whatever column the table itself is sorted by, and independent of which
 /// physical source each open row lives in.

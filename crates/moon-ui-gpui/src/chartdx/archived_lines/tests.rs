@@ -41,6 +41,7 @@ fn record(
         quote: None,
         profit_pct: None,
         report_uid: uid,
+        strategy_id: None,
     }
 }
 

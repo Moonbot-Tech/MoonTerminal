@@ -108,6 +108,7 @@ fn replay_price_transform() {
             quote: None,
             profit_pct: Some(1.85),
             report_uid: None,
+            strategy_id: None,
         }]));
         engine.set_trade_replay(Some(Rc::new(TradeReplaySeries {
             source: TradeReplaySource::CoreTicks,
