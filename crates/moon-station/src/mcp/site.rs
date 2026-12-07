@@ -179,7 +179,8 @@ impl Client {
         if let Some(scope) = arguments["scope"].as_str() {
             query.append_pair("scope", scope);
         }
-        if let Some(limit) = arguments["limit"].as_u64() {
+        // Read as every other tool's integers are: the schema admits `3.0` as the integer 3.
+        if let Some(limit) = super::tools::optional_number(arguments, "limit") {
             query.append_pair("limit", &limit.to_string());
         }
         let mut value = self.get(&format!("/api/v1/search?{}", query.finish()))?;
