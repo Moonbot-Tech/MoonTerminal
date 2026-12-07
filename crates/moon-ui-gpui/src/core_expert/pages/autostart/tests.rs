@@ -1,7 +1,8 @@
-//! The expert AutoStart page's remember-state box stays read-only (#1525).
+//! The expert AutoStart page's four core-owned boxes stay read-only: remember-state (#1525) and the
+//! three startup boxes, Start, Auto-detect and Strategies, which the core turns on at every start.
 //!
-//! Read as source text: what must hold is that no control of the page writes the field and that the
-//! box is drawn dead — properties of the code, not of one render.
+//! Read as source text: what must hold is that no control of the page writes those fields and that
+//! the boxes are drawn dead — properties of the code, not of one render.
 
 /// The page's own source.
 const SOURCE: &str = include_str!("../autostart.rs");
@@ -41,6 +42,57 @@ fn remember_box_is_disabled_writes_nothing_and_has_a_tooltip() {
     assert!(
         page.contains("remember_state_row(a.remember_state, view)"),
         "the page must draw the read-only row with the core's value"
+    );
+}
+
+/// No control of the page stages Start, Auto-detect or Strategies. A core serving this terminal
+/// turns all three on at every start, so a value staged here would promise a startup it never does.
+#[test]
+fn no_control_of_the_page_writes_the_startup_boxes() {
+    for field in [
+        "auto_start.auto_start =",
+        "auto_start.auto_detect_on =",
+        "auto_start.strategies_on =",
+    ] {
+        assert!(
+            !SOURCE.contains(field),
+            "the expert AutoStart page stages `{field}` again; the core sets it itself at startup"
+        );
+    }
+}
+
+/// The three startup boxes are drawn through `flag` with `enabled = false` and a setter that writes
+/// nothing, under one tooltip, and the page draws them from the core's values.
+#[test]
+fn startup_boxes_are_disabled_write_nothing_and_have_a_tooltip() {
+    let body = fn_body(SOURCE, "fn startup_boxes_row(");
+    // Whitespace dropped, so the checks survive rustfmt re-wrapping the calls.
+    let flat: String = body.chars().filter(|ch| !ch.is_whitespace()).collect();
+    for (id, value) in [
+        ("\"exp-as-start\"", "start"),
+        ("\"exp-as-detect\"", "detect"),
+        ("\"exp-as-strats\"", "strategies"),
+    ] {
+        let call = &flat[flat
+            .find(id)
+            .unwrap_or_else(|| panic!("the row must draw the {id} box"))..];
+        assert!(
+            call.contains(&format!("{value},false,view,|_,_|{{}}")),
+            "the {id} box must be drawn with enabled = false and a setter that writes nothing"
+        );
+    }
+    assert!(
+        body.contains("core_settings.as_startup_locked"),
+        "the row must carry the tooltip that says why it is locked"
+    );
+    let page: String = fn_body(SOURCE, "pub(super) fn body(")
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .collect();
+    assert!(
+        // No closing paren: rustfmt leaves a trailing comma once it splits the call.
+        page.contains("startup_boxes_row(a.auto_start,a.auto_detect_on,a.strategies_on,view,cx"),
+        "the page must draw the read-only row with the core's values"
     );
 }
 

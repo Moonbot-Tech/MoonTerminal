@@ -163,7 +163,7 @@ core_expert.buy_msg_price: "Покупать по цене из сообщ. %{v}
 core_expert.buy_stops_from_message: "Брать Стопы и ТейкПрофит из сообщ."
 core_expert.buy_example: "пример: Yesterday we called #NEO; don’t buy now"
 
-# --- "Автостарт" page. Live: every row edits AutoStartSettings or BtcBlinkSettings. The rest of ---
+# --- "Автостарт" page. Live: every row but the four read-only startup boxes edits AutoStartSettings or BtcBlinkSettings. The rest of ---
 # --- its wording is reused from `core_settings.as_*`, which the compact popup already carries. ---
 core_expert.as_enable_on_start: "Включать при запуске:"
 core_expert.as_btc_delta_over: "BTC delta >"

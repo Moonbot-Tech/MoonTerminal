@@ -1,8 +1,9 @@
 //! "AutoStart" tab of the core-settings popup, reproducing Moonbot's settings page of the same name.
 //!
-//! Every control here but one edits the Shell-owned draft; nothing reaches the core until OK. The
-//! exception is remember-state, drawn read-only because a core serving this terminal always clears
-//! it — see [`remember_state_row`]. The values
+//! Every control here but four edits the Shell-owned draft; nothing reaches the core until OK. The
+//! exceptions are Start, Auto-detect and Strategies, which a core serving this terminal always
+//! turns on at startup, and remember-state, which it always clears — all four drawn read-only, see
+//! [`startup_boxes_row`] and [`remember_state_row`]. The values
 //! come from `trading.auto_start`, `trading.auto_start_2`, and `visual.blink_config` of the core's
 //! safe-share configuration — see `moon_core::feed::AutoStartSettings` for the field-by-field
 //! mapping.
@@ -87,7 +88,8 @@ fn profit_line(
 /// — so on every core this terminal talks to the option can never take effect, and an OK that set
 /// it was undone moments later (#1525). The box therefore shows the core's own value and carries
 /// no handler at all: a disabled `MoonCheckbox` takes neither a click nor keyboard focus, and the
-/// draft field it shows is never written here, so OK only ever sends back what the core reported.
+/// draft field it shows is never written here, so OK sends back the value the core reported when
+/// the popup was seeded.
 ///
 /// Args:
 ///     checked: The value the core reports, read from the draft's seed.
@@ -107,6 +109,60 @@ fn remember_state_row(checked: bool) -> impl IntoElement {
                     .label(t!("core_settings.as_remember").to_string())
                     .checked(checked)
                     .disabled(true),
+            ),
+    )
+}
+
+/// Moonbot's three "turn on at startup" boxes — Start, Auto-detect, Strategies — drawn read-only
+/// with the reason on hover.
+///
+/// A core serving MoonProto clients turns all three on at every start and launches the strategies
+/// that are checked, whatever this tab says (confirmed by the core's developer after #1525), so a
+/// box the user could untick would promise a startup the core never performs. Like
+/// [`remember_state_row`], the boxes show the core's own values and carry no handler: a disabled
+/// `MoonCheckbox` takes neither a click nor keyboard focus, and the draft fields they show are
+/// never written here. One tooltip covers the row, since the reason is the same for all three.
+///
+/// Args:
+///     start: The core's Start value, read from the draft's seed.
+///     detect: The core's Auto-detect value.
+///     strategies: The core's Strategies value.
+///     cx: Application context for the theme's spacing.
+///
+/// Returns:
+///     The three disabled checkboxes inside one tooltip target.
+fn startup_boxes_row(start: bool, detect: bool, strategies: bool, cx: &App) -> impl IntoElement {
+    let locked = |id: &'static str, label: String, checked: bool| {
+        MoonCheckbox::new(id)
+            .label(label)
+            .checked(checked)
+            .disabled(true)
+    };
+    // Content-sized row: the tooltip answers over the boxes and their captions, not the empty width.
+    h_flex().child(
+        div()
+            .id("as-startup-why")
+            .tooltip(text_tooltip(
+                t!("core_settings.as_startup_locked").to_string(),
+            ))
+            .child(
+                h_flex()
+                    .gap(design::ui_px(cx, 10.0))
+                    .child(locked(
+                        "as-start",
+                        t!("core_settings.as_start").to_string(),
+                        start,
+                    ))
+                    .child(locked(
+                        "as-detect",
+                        t!("core_settings.as_detect").to_string(),
+                        detect,
+                    ))
+                    .child(locked(
+                        "as-strats",
+                        t!("core_settings.as_strats").to_string(),
+                        strategies,
+                    )),
             ),
     )
 }
@@ -146,32 +202,12 @@ pub(super) fn autostart_tab(
         v_flex()
             .w_full()
             .gap(gap)
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(design::ui_px(cx, 10.0))
-                    .child(flag(
-                        "as-start",
-                        t!("core_settings.as_start").to_string(),
-                        s.auto_start,
-                        view,
-                        |d, on| d.auto_start.auto_start = on,
-                    ))
-                    .child(flag(
-                        "as-detect",
-                        t!("core_settings.as_detect").to_string(),
-                        s.auto_detect_on,
-                        view,
-                        |d, on| d.auto_start.auto_detect_on = on,
-                    ))
-                    .child(flag(
-                        "as-strats",
-                        t!("core_settings.as_strats").to_string(),
-                        s.strategies_on,
-                        view,
-                        |d, on| d.auto_start.strategies_on = on,
-                    )),
-            )
+            .child(startup_boxes_row(
+                s.auto_start,
+                s.auto_detect_on,
+                s.strategies_on,
+                cx,
+            ))
             .child(remember_state_row(s.remember_state))
             .child(flag(
                 "as-update",
