@@ -117,12 +117,12 @@ fn paste_here_item(
     view: &Entity<StrategiesView>,
     core: CoreId,
     target: String,
-    paste_ready: bool,
+    paste_block: Option<ops::PasteBlock>,
 ) -> MoonMenuItem {
     let mut item = MoonMenuItem::with_key("paste-here", t!("strat.menu_paste_here").to_string())
-        .disabled(!paste_ready);
-    if !paste_ready {
-        item = item.right_label(t!("strat.reason_nothing_to_paste").to_string());
+        .disabled(paste_block.is_some());
+    if let Some(block) = paste_block {
+        item = item.right_label(t!(block.reason_key()).to_string());
     }
     item.on_click({
         let view = view.clone();
@@ -139,7 +139,7 @@ fn paste_here_item(
                 let landed = this.paste_into(core, target, &mut split_folders, cx);
                 this.note_split_folders(split_folders, cx);
                 let note = match (landed, moving) {
-                    (0, _) => tree::ui::TreeNote::NothingToPaste,
+                    (0, _) => tree::ui::TreeNote::nothing_pasted(cx),
                     (n, true) => tree::ui::TreeNote::Moved { strategies: n },
                     (n, false) => tree::ui::TreeNote::Pasted {
                         strategies: n,
@@ -222,8 +222,15 @@ impl StrategiesView {
         self.op = None;
         self.op_input = None;
         let pos = menu.pos;
-        let paste_ready = self.clipboard_for_core(menu.core, cx).is_some();
-        let items = self.context_menu_items(&menu, paste_ready, cx);
+        let paste_block = match self.clipboard_for_core(menu.core, cx) {
+            Some(_) => None,
+            None => Some(ops::PasteBlock::of(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+            )),
+        };
+        let items = self.context_menu_items(&menu, paste_block, cx);
         // Fitted, not fixed: the longest entry did not fit the fixed 190 px level, and a row that
         // overruns its level no longer lays out like the rows that fit it.
         window.open_fitted_moon_context_menu(
@@ -241,7 +248,7 @@ impl StrategiesView {
     fn context_menu_items(
         &self,
         menu: &ContextMenu,
-        paste_ready: bool,
+        paste_block: Option<ops::PasteBlock>,
         cx: &Context<Self>,
     ) -> Vec<MoonMenuItem> {
         let core = menu.core;
@@ -288,7 +295,7 @@ impl StrategiesView {
                     &view,
                     core,
                     strategy_path::join_path(path),
-                    paste_ready,
+                    paste_block,
                 ));
                 let t = strategy_path::join_path(path);
                 items.push(
@@ -466,14 +473,14 @@ impl StrategiesView {
                     .core(core)
                     .is_none_or(|cd| cd.strategies.is_empty());
 
-                items.push(paste_here_item(&view, core, String::new(), paste_ready));
+                items.push(paste_here_item(&view, core, String::new(), paste_block));
                 let mut all = MoonMenuItem::with_key(
                     "paste-all-cores",
                     t!("strat.menu_paste_all_cores", n = visible).to_string(),
                 )
-                .disabled(!paste_ready);
-                if !paste_ready {
-                    all = all.right_label(t!("strat.reason_nothing_to_paste").to_string());
+                .disabled(paste_block.is_some());
+                if let Some(block) = paste_block {
+                    all = all.right_label(t!(block.reason_key()).to_string());
                 }
                 items.push(all.on_click({
                     let view = view.clone();

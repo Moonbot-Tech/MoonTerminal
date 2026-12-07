@@ -281,6 +281,8 @@ pub(crate) enum TreeNote {
     Pasted { strategies: usize, cores: usize },
     /// There was nothing on either clipboard to paste.
     NothingToPaste,
+    /// The clipboard holds text, but no strategy, folder or section the window can read.
+    ClipUnrecognized,
     /// A reveal named a strategy that is neither on its core nor kept in the Deleted branch.
     ///
     /// The Report keeps trades of strategies long gone; without this the window would open on
@@ -368,6 +370,9 @@ impl TreeNote {
             Self::NothingToPaste => {
                 MoonNotification::info(t!("strat.note_nothing_to_paste").to_string())
             }
+            Self::ClipUnrecognized => {
+                MoonNotification::warning(t!("strat.note_clip_unrecognized").to_string())
+            }
             Self::Cut { marked } => {
                 MoonNotification::info(t!("strat.note_cut", n = marked).to_string())
             }
@@ -429,6 +434,22 @@ impl TreeNote {
     /// Push this note through a window that is already in hand.
     pub(crate) fn say(self, window: &mut Window, cx: &mut App) {
         window.push_notification(self.notification(), cx);
+    }
+
+    /// The note for a paste that placed nothing, worded by what the clipboard actually holds.
+    ///
+    /// Shared by every paste door. Only text that is no strategy at all gets its own wording: a
+    /// strategy export can place nothing for reasons the text does not show (a cut pasted back
+    /// into its own folder, a core the dispatch refused), so it keeps the neutral note rather
+    /// than a cause guessed from the text.
+    pub(crate) fn nothing_pasted(cx: &App) -> Self {
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        match ops::PasteBlock::of(text.as_deref()) {
+            ops::PasteBlock::Unrecognized => Self::ClipUnrecognized,
+            ops::PasteBlock::Empty | ops::PasteBlock::Section | ops::PasteBlock::NotForCore => {
+                Self::NothingToPaste
+            }
+        }
     }
 }
 
@@ -913,6 +934,10 @@ impl StrategiesView {
 
     /// Paste into every target the tree currently addresses, and report once.
     ///
+    /// A section on the clipboard (MoonBot's chapter text) is the exception: it holds settings,
+    /// not a strategy, so it is pasted onto the selected strategies as field drafts instead, the
+    /// way MoonBot's own Ctrl+V treats a «Copy Chapter».
+    ///
     /// Args:
     ///     window: Window used to show the aggregate paste or move result.
     ///     cx: View context used to resolve targets and dispatch each paste.
@@ -921,6 +946,12 @@ impl StrategiesView {
     ///     Nothing; cross-core cuts defer their final outcome until the destination echo arrives.
     pub(super) fn paste_to_targets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.retire_replaced_cut(cx);
+        // A section on the clipboard is pasted onto the selected strategies, as MoonBot's own
+        // Ctrl+V does with a «Copy Chapter»: it holds settings, never a strategy to create.
+        if super::super::section_clip::clipboard_section(cx).is_some() {
+            self.paste_section(cx).say(window, cx);
+            return;
+        }
         let moving = self.cut.is_some();
         let targets = self.paste_targets(cx);
         let mut split_folders = Vec::new();
@@ -935,7 +966,7 @@ impl StrategiesView {
         }
         self.note_split_folders(split_folders, cx);
         let note = match (strategies, moving) {
-            (0, _) => tree::ui::TreeNote::NothingToPaste,
+            (0, _) => tree::ui::TreeNote::nothing_pasted(cx),
             // A cross-core cut reports through its own follow-up, so it is not double-announced.
             (n, true) => tree::ui::TreeNote::Moved { strategies: n },
             (n, false) => tree::ui::TreeNote::Pasted {

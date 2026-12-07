@@ -15,7 +15,54 @@ use moon_core::feed::strategy_path::{join_path, path_segments, split_path};
 use moon_core::feed::{SchemaKind, StrategyRow};
 use moon_core::session::CoreId;
 
-mod moonbot_text;
+pub(in crate::strategies) mod moonbot_text;
+
+/// Why the clipboard cannot be pasted as strategies.
+///
+/// "Clipboard empty" is said only when it is: a section copied in MoonBot or in the section list
+/// is pasted onto strategies, not as one, and any other text is simply not a strategy — causes
+/// the operator fixes differently, so none may borrow another's wording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteBlock {
+    /// No text at all.
+    Empty,
+    /// A section (MoonBot's chapter text): it pastes onto strategies, not as one.
+    Section,
+    /// A strategy or folder export the destination cannot place: its schema has not arrived, or
+    /// it has no such kind.
+    NotForCore,
+    /// Text that is neither a strategy, a folder nor a section.
+    Unrecognized,
+}
+
+impl PasteBlock {
+    /// Judge the system clipboard's text, `None` when it holds none.
+    ///
+    /// Called only once a paste found nothing it could place, so text shaped like an export means
+    /// the destination refused it, not that it is something else.
+    pub fn of(text: Option<&str>) -> Self {
+        match text.map(str::trim) {
+            None | Some("") => Self::Empty,
+            Some(text) if moonbot_text::parse_partial(text).is_some() => Self::Section,
+            Some(text)
+                if moonbot_text::looks_like_export(text) || clip_from_text(text).is_some() =>
+            {
+                Self::NotForCore
+            }
+            Some(_) => Self::Unrecognized,
+        }
+    }
+
+    /// Locale key of the short reason shown beside a disabled paste row.
+    pub fn reason_key(self) -> &'static str {
+        match self {
+            Self::Empty => "strat.reason_nothing_to_paste",
+            Self::Section => "strat.reason_clip_is_section",
+            Self::NotForCore => "strat.reason_clip_not_for_core",
+            Self::Unrecognized => "strat.reason_clip_unrecognized",
+        }
+    }
+}
 
 /// What a copy in this window put on the clipboard: the strategies, and the exact text written
 /// to the system clipboard for them.

@@ -1,6 +1,9 @@
 //! Message-format regressions for strategy exports and folder batches pasted from MoonBot.
 
-use super::{expand_magnitude, parse, write};
+use super::{
+    PartialClip, draft_from_grid, expand_magnitude, grid_text, parse, parse_partial, write,
+    write_partial,
+};
 use crate::strategies::tree::ops::{
     ClipItem, Clipboard, clipboard_matches_internal, make_clipboard, paste_plan, resolve_clipboard,
 };
@@ -580,4 +583,103 @@ fn a_strategy_without_signal_type_pastes_as_drops() {
     assert!(!text.contains("SignalType="));
     let pasted = parse(&text, &[live_drops()]).expect("pastes as MoonBot's default kind");
     assert_eq!(pasted[0].kind_ordinal, 2);
+}
+
+/// MoonBot's «Copy Chapter» on Stops followed by «Add Chapter» on Sell order, byte for byte as
+/// its clipboard holds it: CRLF, unindented field lines, and no line break after the end marker.
+const MB_CHAPTERS: &str = "##Begin_Partial\r\n#Chapters=Stops, Sell order\r\nUseStopLoss=YES\r\nStopLoss=-2.5000\r\nSellPrice=1.20\r\nVolLongInterval=30k\r\n##End_Partial";
+
+#[test]
+fn moonbot_chapter_copy_parses_with_its_fields_in_order() {
+    let clip = parse_partial(MB_CHAPTERS).expect("MoonBot's own chapter clipboard");
+    assert_eq!(clip.chapters, "Stops, Sell order");
+    let names: Vec<&str> = clip.fields.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        ["UseStopLoss", "StopLoss", "SellPrice", "VolLongInterval"]
+    );
+    assert_eq!(clip.fields[1].1, "-2.5000");
+}
+
+#[test]
+fn written_chapter_text_keeps_the_shape_moonbot_reads() {
+    // MoonBot compares the first line whole, requires the chapter line second, and matches a
+    // field by the text before `=`: an indent there would make it drop the field silently.
+    let clip = PartialClip {
+        chapters: "Stops".into(),
+        fields: vec![
+            ("UseStopLoss".into(), "YES".into()),
+            ("Comment".into(), "two\nlines".into()),
+        ],
+    };
+    let text = write_partial(&clip);
+    let lines: Vec<&str> = text.split("\r\n").collect();
+    assert_eq!(
+        lines,
+        [
+            "##Begin_Partial",
+            "#Chapters=Stops",
+            "UseStopLoss=YES",
+            "Comment=two lines",
+            "##End_Partial"
+        ]
+    );
+    assert_eq!(
+        parse_partial(&text).map(|c| c.fields.len()),
+        Some(2),
+        "the terminal reads back what it wrote"
+    );
+}
+
+#[test]
+fn chapter_parse_refuses_what_is_not_a_chapter_clipboard() {
+    assert!(
+        parse_partial(HOOK).is_none(),
+        "a whole strategy is not a section"
+    );
+    assert!(parse_partial("##Begin_Partial\r\nStopLoss=1\r\n##End_Partial").is_none());
+    assert!(parse_partial("##Begin_Partial\r\n#Chapters=\r\nStopLoss=1").is_none());
+    assert!(parse_partial("##Begin_Partial\r\n#Chapters=Stops\r\n##End_Partial").is_none());
+    assert!(
+        parse_partial("##Begin_Partial\r\n#Chapters=Stops\r\nStopLoss=1\r\nbroken line").is_none(),
+        "a malformed line rejects the whole text instead of applying the lines before it"
+    );
+}
+
+#[test]
+fn chapter_parse_keeps_the_first_value_and_stops_at_the_end_marker() {
+    let text = "```\n##Begin_Partial\n#chapters=Stops\nStopLoss=-1\nstoploss=-9\n##End_Partial\nTail=1\n```";
+    let clip = parse_partial(text).expect("fenced, case-insensitive markers");
+    assert_eq!(
+        clip.fields,
+        vec![("StopLoss".to_string(), "-1".to_string())]
+    );
+}
+
+#[test]
+fn grid_values_become_the_drafts_the_editor_would_stage() {
+    let size = field("VolLongInterval", "Double");
+    assert_eq!(draft_from_grid(&size, "30k").as_deref(), Some("30000"));
+    assert_eq!(draft_from_grid(&size, " 2.5 ").as_deref(), Some("2.5"));
+    let check = field("UseStopLoss", "Bool");
+    assert_eq!(draft_from_grid(&check, "YES").as_deref(), Some("Yes"));
+    assert_eq!(draft_from_grid(&check, "0").as_deref(), Some("No"));
+    assert_eq!(draft_from_grid(&check, "maybe"), None);
+    let text = field("Comment", "String");
+    assert_eq!(draft_from_grid(&text, "10k").as_deref(), Some("10k"));
+    assert_eq!(
+        grid_text(&check, "Yes"),
+        "YES",
+        "MoonBot's spelling on copy"
+    );
+}
+
+#[test]
+fn an_unchecked_box_without_a_default_is_copied_as_no() {
+    // The core omits a field equal to its zero default, so the panel reads such a box as "".
+    let check = field("UseStopLoss", "Bool");
+    assert_eq!(grid_text(&check, ""), "NO");
+    assert_eq!(draft_from_grid(&check, "").as_deref(), Some("No"));
+    assert_eq!(grid_text(&field("StopLoss", "Double"), ""), "0");
+    assert_eq!(grid_text(&field("Comment", "String"), ""), "");
 }
