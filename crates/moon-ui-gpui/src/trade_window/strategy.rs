@@ -177,7 +177,7 @@ impl TradeWindowView {
     /// Returns:
     ///     The block's facts, ready to render.
     pub(super) fn strategy_block(&self, cx: &App) -> Option<StrategyBlock> {
-        let strategy_id = self.meta.strategy_id?;
+        let strategy_id = self.record.strategy_id?;
         let backend = self.backend.read(cx);
         // `Ready`, not "in the store": a configured core stays in the store through every
         // disconnect, and only its status says whether it can answer a reveal.
@@ -232,7 +232,7 @@ impl TradeWindowView {
         // Copied out before the reveal takes `cx` mutably.
         let (backend, core, strategy_id) = {
             let this = view.read(cx);
-            (this.backend.clone(), this.core, this.meta.strategy_id)
+            (this.backend.clone(), this.core, this.record.strategy_id)
         };
         let Some(strategy_id) = strategy_id else {
             return;

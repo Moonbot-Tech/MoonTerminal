@@ -168,7 +168,8 @@ pub(crate) fn open_trade_window(backend: &Entity<Backend>, seed: TradeSeed, cx: 
 pub(crate) struct TradeSeed {
     /// The trade being shown.
     pub(crate) record: ChartTradeRecord,
-    /// What the trade carried beside its prices — the detect line, the strategy, the exit reason.
+    /// What the trade carried beside its prices — the detect line and the exit reason. The
+    /// strategy is not here: [`ChartTradeRecord::strategy_id`] carries the Report's attribution.
     pub(crate) meta: TradeMeta,
     /// All closed neighbours selected from the same Report snapshot.
     pub(crate) history: Vec<ChartTradeRecord>,
@@ -239,7 +240,7 @@ fn new_view(
     // Resolved HERE, while the session is in hand: naming the strategy is a session lookup. Whether
     // it could be named travels with it — a core still connecting has no list yet, and the window
     // keeps asking until it does.
-    let (resolved, named) = super::trade_labels(owner.read(vcx), core, &meta);
+    let (resolved, named) = super::trade_labels(owner.read(vcx), core, record.strategy_id, &meta);
     let labels = std::rc::Rc::new(resolved);
     // Whether they are printed at all, per host like the rail: a window prints them unless told
     // not to, the tuner's pane only when told to.
