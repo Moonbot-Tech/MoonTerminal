@@ -114,6 +114,46 @@ fn neighbours_use_the_report_axis_for_inclusive_bounds() {
     );
 }
 
+/// The seed read the window is opened from (`period_history`, as `load_trade` calls it) hands out
+/// records carrying the Report's attribution: a liquidation (stored with `strategyid = 0`)
+/// credited to the owner it names, a liquidation whose owner is gone credited to nobody, and an
+/// ordinary trade its own stored id. The window's caption, strategy block and version lookup all
+/// read that record's id — the only strategy id the window holds — so this is the value they show.
+#[test]
+fn the_seeded_record_carries_the_strategy_the_report_credits() {
+    let conn = Connection::open_in_memory().expect("liquidation fixture DB");
+    conn.execute_batch(
+        "CREATE TABLE orders_rep (
+            core_uid INTEGER, newrecid INTEGER, coin TEXT, buydate INTEGER, closedate INTEGER,
+            buyprice REAL, sellprice REAL, quantity REAL, isshort INTEGER,
+            emulator INTEGER, deleted INTEGER, strategyid INTEGER,
+            channelname TEXT, signaltype TEXT
+        );
+        INSERT INTO orders_rep VALUES
+            (7, 1, 'BTC', 50, 100, 10, 12, 2, 0, 0, 0, 0, 'LIQUIDATION', 'EMA_01 ( Kind )'),
+            (7, 2, 'BTC', 60, 110, 10, 12, 2, 0, 0, 0, 0, 'LIQUIDATION', 'GONE ( Kind )'),
+            (7, 3, 'BTC', 70, 120, 10, 12, 2, 0, 0, 0, 4, 'EMA_01', 'EMA_01 ( Kind )');
+        ATTACH DATABASE ':memory:' AS strat;
+        CREATE TABLE strat.strategies (
+            core_uid INTEGER NOT NULL, strategy_id INTEGER NOT NULL,
+            name TEXT NOT NULL, deleted INTEGER NOT NULL
+        );
+        INSERT INTO strat.strategies VALUES (7, -7, 'EMA_01', 0), (7, -9, 'GONE', 1);",
+    )
+    .expect("seed liquidation rows");
+    let rows = period_history(&conn, 7, "BTC", &ReportFilter::default()).expect("period history");
+    let mut seen = rows
+        .iter()
+        .map(|r| (r.record_id, r.strategy_id))
+        .collect::<Vec<_>>();
+    seen.sort_unstable();
+    assert_eq!(
+        seen,
+        vec![(1, Some(-7)), (2, None), (3, Some(4))],
+        "owner credited; a deleted owner leaves no strategy; an ordinary trade keeps its own id"
+    );
+}
+
 /// Run a headless chart check on the stack size required by the Windows chart tests.
 fn chart_thread(check: fn()) {
     std::thread::Builder::new()

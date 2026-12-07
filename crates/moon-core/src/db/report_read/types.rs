@@ -144,7 +144,8 @@ pub struct ChartTradeRecord {
     /// The EFFECTIVE id the Report shows: a liquidation row, stored with `0`, is credited to the
     /// owner strategy it names when the strategy database is attached (`effective_sid_expr`).
     /// OPTIONAL at the source like [`Self::report_uid`]; zero is the replica's "no strategy" and
-    /// reads as `None`, as in `TradeMeta::strategy_id`.
+    /// reads as `None`. The trade-detail window names its strategy from this field too, so its
+    /// caption and strategy block agree with the Report and with these colours.
     pub strategy_id: Option<i64>,
 }
 
