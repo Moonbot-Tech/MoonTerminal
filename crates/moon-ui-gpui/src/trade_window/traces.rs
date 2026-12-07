@@ -271,6 +271,9 @@ impl TradeWindowView {
                 exit: ReportExit::of_record(record, &axis),
                 entry: ReportEntry::of_record(record, &axis),
                 bright: false,
+                // The trade's own lines take its strategy's current colours where the strategy
+                // asks for its own; the chart resolves the id against this core's list (#1597).
+                strategy_id: record.strategy_wire_id(),
             }
         };
         let mut store =

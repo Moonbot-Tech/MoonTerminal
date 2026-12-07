@@ -298,6 +298,7 @@ fn market_draw_order_survives_archived_appends_before_a_reprice() {
                 }),
                 entry: None,
                 bright: false,
+                strategy_id: 0,
             },
             &[],
         );
@@ -328,6 +329,7 @@ fn closed_draw_index_matches_ring_when_archives_and_live_evictions_mix() {
                 }),
                 entry: None,
                 bright: false,
+                strategy_id: 0,
             },
             &[],
         );

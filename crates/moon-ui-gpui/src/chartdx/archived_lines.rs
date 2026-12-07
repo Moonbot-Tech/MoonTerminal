@@ -437,6 +437,8 @@ fn archived_store(
                 entry: ReportEntry::of_record(record, axis),
                 // Moonbot draws its closed trades' lines in full colour; so does this style.
                 bright: true,
+                // Painted in the strategy's current colours where it asks for its own (#1597).
+                strategy_id: record.strategy_wire_id(),
             },
             archived,
         );

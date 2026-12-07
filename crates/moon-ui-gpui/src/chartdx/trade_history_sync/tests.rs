@@ -65,6 +65,7 @@ fn trade_mark_places_a_clock_skewed_trade_on_its_true_utc_candles() {
         quote: None,
         profit_pct: Some(0.16),
         report_uid: None,
+        strategy_id: None,
     };
     let axis = ReportAxis::from_measured(
         HashMap::from([(
@@ -109,6 +110,7 @@ fn trade_mark_uses_the_report_stamps_without_any_tape_input() {
         quote: None,
         profit_pct: Some(0.16),
         report_uid: None,
+        strategy_id: None,
     };
 
     let mark = trade_mark_with(&record, &ReportAxis::identity_core_local(), true, true);

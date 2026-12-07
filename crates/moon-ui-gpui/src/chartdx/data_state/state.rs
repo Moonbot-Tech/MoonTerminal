@@ -190,9 +190,12 @@ impl ChartDataState {
                 if !self.draws_live_market() {
                     sig = sig.wrapping_mul(31).wrapping_add(self.frozen_overlay_rev);
                 }
+                // The strategy list and schema paint the order lines in BOTH modes: a frozen
+                // viewer's archived lines take their strategy's current colours too (#1597), so a
+                // colour edit, or the list arriving after the window opened, must wake it.
+                sig = sig.wrapping_mul(31).wrapping_add(core_st.strategies_rev);
+                sig = sig.wrapping_mul(31).wrapping_add(core_st.schema_rev);
                 if self.draws_live_market() {
-                    sig = sig.wrapping_mul(31).wrapping_add(core_st.strategies_rev);
-                    sig = sig.wrapping_mul(31).wrapping_add(core_st.schema_rev);
                     // The closed trades' archived lines ride the same buffer as the live orders.
                     sig = sig.wrapping_mul(31).wrapping_add(self.archived_lines_rev);
                     // So do the core's kept order lines: an answer on a quiet chart wakes it.

@@ -63,6 +63,9 @@ pub fn query_chart_trade_history_for_cores(
 
     let requested = limit.saturating_add(1);
     let meta = report_strategy_meta(conn, &scope).map_err(|error| read_fail(CONTEXT, error))?;
+    // Whether liquidation rows can be attributed to their owner strategy, decided once as the
+    // Report's trade pass decides it (`stream.rs`): by the strategy database being attached.
+    let strategies_attached = crate::db::analytics::strategies_attached(conn);
     let mut compatible_source = false;
     let mut records = Vec::new();
     for source in read_sources_res(conn)? {
@@ -148,12 +151,21 @@ pub fn query_chart_trade_history_for_cores(
         let buy_set_ms_sql = optional("buysetdatems");
         let corridor_down_sql = optional("buycorridordown");
         let corridor_up_sql = optional("buycorridorup");
+        // The strategy that made the trade, optional the same way: its current colours paint the
+        // trade's archived lines, and a source without the column draws them in the theme's.
+        // Through the same attribution the Report's own rows take, so a liquidation the Report
+        // credits to its owner strategy is painted in that strategy's colours too.
+        let strategy_id_sql = if source.cols.contains("strategyid") {
+            crate::db::analytics::effective_sid_expr("r", &source.cols, strategies_attached)
+        } else {
+            "NULL".to_string()
+        };
         let sql = format!(
             "SELECT {record_id}, r.core_uid, r.coin, r.buydate, r.closedate, \
              r.buyprice, r.sellprice, r.quantity, r.isshort, \
              {profit_sql}, {quote_sql}, {percent_sql}, {emulator_sql}, \
              {buy_ms_sql}, {close_ms_sql}, {report_uid_sql}, {sell_set_sql}, {sell_set_ms_sql}, \
-             {buy_set_ms_sql}, {corridor_down_sql}, {corridor_up_sql} \
+             {buy_set_ms_sql}, {corridor_down_sql}, {corridor_up_sql}, {strategy_id_sql} \
              FROM {} r{where_sql} \
              ORDER BY r.closedate DESC, {record_id} DESC LIMIT ?",
             source.table
@@ -189,6 +201,7 @@ pub fn query_chart_trade_history_for_cores(
                         row.get::<_, Value>(18)?,
                         row.get::<_, Value>(19)?,
                         row.get::<_, Value>(20)?,
+                        row.get::<_, Value>(21)?,
                     ),
                 ))
             })
@@ -213,7 +226,7 @@ pub fn query_chart_trade_history_for_cores(
                 report_uid,
                 sell_set_date,
                 sell_set_ms,
-                (buy_set_ms, corridor_down, corridor_up),
+                (buy_set_ms, corridor_down, corridor_up, strategy_id),
             ) = row.map_err(|error| read_fail(CONTEXT, error))?;
             let Some(buy_date) = report_value_i64(&buy_date) else {
                 continue;
@@ -272,6 +285,8 @@ pub fn query_chart_trade_history_for_cores(
                 // writes 0 for a row received before the core reported the column, and the core
                 // never issues 0 as an identity. All three mean "not askable".
                 report_uid: report_value_i64(&report_uid).filter(|uid| *uid != 0),
+                // Zero is the replica's "no strategy", never an identity a list can match.
+                strategy_id: report_value_i64(&strategy_id).filter(|id| *id != 0),
             });
         }
     }
