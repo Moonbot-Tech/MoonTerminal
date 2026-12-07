@@ -24,8 +24,8 @@
 //! whole General area, so that overlap is the one every live row of the General page here already
 //! has, and these two rows add no new kind of it.
 //!
-//! And one row is held back by this window rather than by the wire: see "No trades on markets"
-//! below.
+//! "No trades on markets" is live too, as the one-line comma-separated text Moonbot's own box
+//! stores; what the core does with it differs by exchange — see that row below.
 //!
 //! Three rows were dead until moonproto shipped a reference for every shared setting (9b616b9), and
 //! each is live now on what that reference settled rather than on a resemblance:
@@ -59,6 +59,7 @@ use crate::shell::parse_num;
 use super::super::CoreExpertView;
 use super::super::widgets::{
     action, caption, choice_live, dropdown, field, flag_dead, flag_live, hint, link, num, slider,
+    text_block,
 };
 
 /// The writes of the rows this page draws but the snapshot does not carry.
@@ -675,21 +676,28 @@ pub(super) fn body(
                     .gap(design::ui_px(cx, 8.0))
                     .child(caption(
                         t!("core_expert.sp_no_trades").to_string(),
-                        false,
+                        true,
                         p,
                         cx,
                     ))
-                    // Shown, not edited, and not shown WHOLE: the wire holds this list one ticker
-                    // per line, and a single-line box neither renders the second line nor could
-                    // keep it — an edit here would replace the core's whole list with whatever
-                    // fitted on one line. The value still round-trips untouched; giving this row a
-                    // multi-line control is what would make it editable.
+                    // One line, as Moonbot's own box: the list is tickers separated by commas
+                    // (#1616), and OK sends the typed text as it is — splitting it into lines would
+                    // store a list the engine does not read that way.
                     .child(div().flex_1().min_w_0().children(field(
                         store,
                         "exp-sp-no-trades",
-                        false,
+                        true,
                     ))),
             )
+            // The row stays on every core, but only a Binance USDT Futures core resubscribes its
+            // trade stream when the list changes; elsewhere the text is merely stored. The hint
+            // says so rather than promising a stopped tape on every exchange.
+            .child(text_block(
+                t!("core_expert.sp_no_trades_hint").to_string(),
+                p.text_soft,
+                false,
+                cx,
+            ))
     };
 
     // --- "Remote" -----------------------------------------------------------------------------
