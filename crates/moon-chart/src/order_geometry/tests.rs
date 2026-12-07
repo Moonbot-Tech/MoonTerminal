@@ -2258,3 +2258,86 @@ fn take_profit_switch_off_hides_only_the_take_profit_line() {
     assert!(!line_kind_drawn(LineKind::TakeProfit, false));
     assert!(line_kind_drawn(LineKind::Stop, false));
 }
+
+/// A report trade's archived lines take its strategy's CURRENT colours by id (#1597): the own entry
+/// and exit are painted, an inherited line keeps the theme, and so do a strategy that no longer
+/// exists and one whose own-colours box is off. A rename keeps the id and so the colours.
+#[test]
+fn archived_trade_lines_take_their_strategys_current_colours() {
+    use moon_core::feed::{ArchivedLineKind, ArchivedOrderTrace};
+    use moon_core::session::order_lines::ArchivedOrdersInput;
+    let trace = |own: bool, kind: ArchivedLineKind, at_ms: f64, price: f64| ArchivedOrderTrace {
+        own,
+        kind,
+        stop_price: None,
+        stop_time_ms: None,
+        points: vec![(at_ms, price)],
+    };
+    let store = OrderLineStore::archived(
+        ArchivedOrdersInput {
+            market: "BTCUSDT",
+            is_short: false,
+            quantity: 1.0,
+            entry_fill_ms: Some(1_500.0),
+            close_ms: 2_500.0,
+            exit: None,
+            entry: None,
+            bright: false,
+            strategy_id: 7,
+        },
+        &[
+            trace(true, ArchivedLineKind::Entry, 1_000.0, 60_000.0),
+            trace(true, ArchivedLineKind::Exit, 1_600.0, 62_000.0),
+            trace(false, ArchivedLineKind::Exit, 900.0, 61_000.0),
+        ],
+    );
+    let style = OrdersStyle {
+        max_closed_orders: u32::MAX,
+        ..OrdersStyle::default()
+    };
+    let custom_buy = [
+        0x12 as f32 / 255.0,
+        0x34 as f32 / 255.0,
+        0x56 as f32 / 255.0,
+    ];
+    let custom_sell = [
+        0xAB as f32 / 255.0,
+        0xCD as f32 / 255.0,
+        0xEF as f32 / 255.0,
+    ];
+    let painted_at = |segs: &[SegInstance], price: f32, rgb: [f32; 3]| {
+        segs.iter().any(|s| s.p0 == price && s.color[..3] == rgb)
+    };
+    let theme = draw_strategy_segments(&store, &[], None, &style).0;
+    let painted = draw_strategy_segments(&store, &[custom_strategy()], None, &style).0;
+    assert!(
+        theme.iter().any(|s| s.p0 == 61_000.0),
+        "the inherited line is drawn"
+    );
+    assert!(
+        painted_at(&painted, 60_000.0, custom_buy),
+        "own entry in the buy colour"
+    );
+    assert!(
+        painted_at(&painted, 62_000.0, custom_sell),
+        "own exit in the sell colour"
+    );
+    assert!(
+        !painted_at(&painted, 61_000.0, custom_buy) && !painted_at(&painted, 61_000.0, custom_sell),
+        "an inherited line belongs to an ancestor and keeps the theme"
+    );
+    assert!(!painted_at(&theme, 60_000.0, custom_buy));
+    let bytes = |segs: &[SegInstance]| bytemuck::cast_slice::<SegInstance, u8>(segs).to_vec();
+    let mut deleted = custom_strategy();
+    deleted.id = 8;
+    let mut unchecked = custom_strategy();
+    unchecked.fields[0].1 = "No".into();
+    for rows in [vec![deleted], vec![unchecked]] {
+        let fallback = draw_strategy_segments(&store, &rows, None, &style).0;
+        assert_eq!(bytes(&fallback), bytes(&theme));
+    }
+    let mut renamed = custom_strategy();
+    renamed.name = "renamed".into();
+    let after_rename = draw_strategy_segments(&store, &[renamed], None, &style).0;
+    assert_eq!(bytes(&after_rename), bytes(&painted));
+}

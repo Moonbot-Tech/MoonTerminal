@@ -1,5 +1,6 @@
 //! The picture of one closed trade, sent to Telegram: every print of its tape as a cross in the
-//! colour of the side that took it, the volume along the bottom, the entry and exit orders as the
+//! colour of the side that took it, the volume along the bottom with its peak written at the
+//! height the tallest column reaches, the entry and exit orders as the
 //! steps they rested at, the stop, both fills with their prices, and the result above.
 //!
 //! Drawn without a graphics library — the station runs on one CPU and a gigabyte: an RGB canvas
@@ -33,6 +34,18 @@ const PLOT_BOTTOM: f32 = HEIGHT as f32 - 48.0;
 const VOLUME_SHARE: f32 = 0.22;
 /// Width of one volume column.
 const VOLUME_BAR: f32 = 6.0;
+/// A dash of the dotted line at the height the tallest column reaches — finer than the stop's
+/// dashes, so the two never read as the same kind of line.
+const PEAK_DASH: f32 = 6.0;
+/// The gap between two dashes of the peak line.
+const PEAK_GAP: f32 = 8.0;
+/// The peak line's opacity: there to read the columns against, quieter than the prints.
+const PEAK_ALPHA: f32 = 0.55;
+/// The margin of the volume scale label's plate around its text.
+const LABEL_PAD: f32 = 5.0;
+/// How much of what lies under the volume scale label — prints, grid — its plate hides, so the
+/// label stays legible over a busy tape.
+const LABEL_PLATE: f32 = 0.85;
 
 const SIZE_TITLE: f32 = 32.0;
 const SIZE_TEXT: f32 = 26.0;
@@ -215,13 +228,38 @@ pub(crate) fn render(chart: &DealChart<'_>) -> Option<Vec<u8>> {
     clock_axis(&mut canvas, &mut text, &plot, chart.zone);
     let peak_volume = volume(&mut canvas, &plot, &ticks);
     crosses(&mut canvas, &plot, &ticks);
+    // What the volume scale's label must not cover: the stop, the orders and the fills.
+    let mut taken: Vec<Rect> = Vec::new();
     if let Some(stop) = chart.stop.filter(|p| *p > 0.0) {
-        stop_level(&mut canvas, &mut text, &plot, &scale, stop);
+        stop_level(&mut canvas, &mut text, &plot, &scale, stop, &mut taken);
     }
     let exit_ink = if chart.short { EXIT_SHORT } else { EXIT_LONG };
-    order_steps(&mut canvas, &plot, &entry_line, chart.entry, INK);
-    order_steps(&mut canvas, &plot, &exit_line, chart.exit, exit_ink);
-    fills(&mut canvas, &mut text, &plot, &scale, chart, exit_ink);
+    order_steps(
+        &mut canvas,
+        &plot,
+        &entry_line,
+        chart.entry,
+        INK,
+        &mut taken,
+    );
+    order_steps(
+        &mut canvas,
+        &plot,
+        &exit_line,
+        chart.exit,
+        exit_ink,
+        &mut taken,
+    );
+    fills(
+        &mut canvas,
+        &mut text,
+        &plot,
+        &scale,
+        chart,
+        exit_ink,
+        &mut taken,
+    );
+    volume_scale(&mut canvas, &mut text, peak_volume, chart.base, &taken);
     header(&mut canvas, &mut text, chart, &scale);
     summary(&mut canvas, &mut text, chart, &ticks, peak_volume);
     Some(png::encode(canvas.w, canvas.h, &canvas.px))
@@ -389,8 +427,24 @@ fn clock_pattern(step_s: i64) -> &'static str {
     }
 }
 
-/// The traded quantity per column along the bottom, sold under bought. Returns the tallest
-/// column, which the summary names.
+/// A box on the canvas: left, top, right, bottom.
+type Rect = (f32, f32, f32, f32);
+
+/// The area two boxes share; boxes that only touch share none.
+fn overlap_area(a: Rect, b: Rect) -> f32 {
+    let w = (a.2.min(b.2) - a.0.max(b.0)).max(0.0);
+    let h = (a.3.min(b.3) - a.1.max(b.1)).max(0.0);
+    w * h
+}
+
+/// The height the tallest volume column reaches: the top of the volume band.
+fn peak_y() -> f32 {
+    PLOT_BOTTOM - (PLOT_BOTTOM - PLOT_TOP) * VOLUME_SHARE
+}
+
+/// The traded quantity per column along the bottom, sold under bought, and a dotted line across
+/// the plot at the height the tallest column reaches — the one tick of the volume's scale, which
+/// [`volume_scale`] names. Returns the tallest column, which the summary names too.
 fn volume(canvas: &mut Canvas, plot: &Plot, ticks: &[&Tick]) -> f64 {
     let columns = ((PLOT_RIGHT - PLOT_LEFT) / VOLUME_BAR).ceil() as usize + 1;
     let mut sums = vec![(0.0f64, 0.0f64); columns];
@@ -406,7 +460,7 @@ fn volume(canvas: &mut Canvas, plot: &Plot, ticks: &[&Tick]) -> f64 {
     if peak <= 0.0 {
         return 0.0;
     }
-    let tall = (PLOT_BOTTOM - PLOT_TOP) * VOLUME_SHARE;
+    let tall = PLOT_BOTTOM - peak_y();
     for (i, (bought, sold)) in sums.into_iter().enumerate() {
         let x = PLOT_LEFT + i as f32 * VOLUME_BAR;
         let sold_h = (sold / peak) as f32 * tall;
@@ -420,7 +474,73 @@ fn volume(canvas: &mut Canvas, plot: &Plot, ticks: &[&Tick]) -> f64 {
             0.35,
         );
     }
+    let mut x = PLOT_LEFT;
+    while x < PLOT_RIGHT {
+        canvas.hline(
+            x,
+            (x + PEAK_DASH).min(PLOT_RIGHT),
+            peak_y(),
+            1.5,
+            MUTED,
+            PEAK_ALPHA,
+        );
+        x += PEAK_DASH + PEAK_GAP;
+    }
     peak
+}
+
+/// The volume's scale (#1300): the tallest column's quantity, written as the summary's `VOL max`
+/// is, with the base coin, on the dotted line at the height that column reaches — so every other
+/// column reads against it. Without it a column only says "less than the busiest moment here".
+///
+/// The label sits just above the line at the plot's left end, or its right end, or just under
+/// the line at either end — the first of those that covers none of `taken` (the stop, the orders,
+/// the fills); when every place covers something, the one that covers least. A plate under it
+/// keeps it legible over the prints and the grid. Nothing when the window traded nothing.
+fn volume_scale(canvas: &mut Canvas, text: &mut Text, peak: f64, base: &str, taken: &[Rect]) {
+    if !(peak > 0.0 && peak.is_finite()) {
+        return;
+    }
+    let label = format!("{} {}", format::volume(peak), base);
+    let label = label.trim_end();
+    let Some(plate) = scale_label_place(
+        text.width(label, SIZE_SMALL),
+        text.cap_height(SIZE_SMALL),
+        taken,
+    ) else {
+        return;
+    };
+    canvas.rect((plate.0, plate.1), (plate.2, plate.3), PANEL, LABEL_PLATE);
+    text.draw(
+        canvas,
+        (plate.0 + LABEL_PAD, plate.3 - LABEL_PAD),
+        label,
+        SIZE_SMALL,
+        MUTED,
+        1.0,
+    );
+}
+
+/// The plate of a volume scale label `width` wide with capitals `cap` tall: of above the peak
+/// line at the left end, above it at the right end, under it at the left end and under it at the
+/// right end, the first that overlaps the least area of `taken` — so the first free one, and the
+/// least covering one when none is free. `None` when the label is wider than the plot.
+fn scale_label_place(width: f32, cap: f32, taken: &[Rect]) -> Option<Rect> {
+    let (w, h) = (width + 2.0 * LABEL_PAD, cap + 2.0 * LABEL_PAD);
+    let line = peak_y();
+    let (left, right) = (PLOT_LEFT + 8.0, PLOT_RIGHT - 8.0 - w);
+    if right < left {
+        return None;
+    }
+    // Above: the plate's bottom clears the line; under: its top clears it.
+    let (above, under) = (line - 2.0 - h, line + 2.0);
+    let places = [(left, above), (right, above), (left, under), (right, under)]
+        .map(|(x, y)| (x, y, x + w, y + h));
+    let covered = |p: &Rect| -> f32 { taken.iter().map(|t| overlap_area(*p, *t)).sum() };
+    // `min_by` keeps the first of equal ones, so a free place wins in the order above.
+    places
+        .into_iter()
+        .min_by(|a, b| covered(a).total_cmp(&covered(b)))
 }
 
 /// A cross per print, or per pixel column its first, last, lowest and highest print once the
@@ -466,41 +586,61 @@ fn column_extremes<'a>(ticks: &[&'a Tick], plot: &Plot) -> Vec<&'a Tick> {
     picked.into_iter().map(|i| ticks[i]).collect()
 }
 
-/// The stop: a dashed line across the plot, its price at the left end.
-fn stop_level(canvas: &mut Canvas, text: &mut Text, plot: &Plot, scale: &PriceScale, stop: f64) {
+/// The stop: a dashed line across the plot, its price at the left end. The line and the label go
+/// into `taken`.
+fn stop_level(
+    canvas: &mut Canvas,
+    text: &mut Text,
+    plot: &Plot,
+    scale: &PriceScale,
+    stop: f64,
+    taken: &mut Vec<Rect>,
+) {
     let y = plot.y(stop);
+    taken.push((PLOT_LEFT, y - 1.0, PLOT_RIGHT, y + 1.0));
     let mut x = PLOT_LEFT;
     while x < PLOT_RIGHT {
         canvas.hline(x, (x + 14.0).min(PLOT_RIGHT), y, 2.0, SELL, 0.8);
         x += 24.0;
     }
     let label = format!("STOP {}", format::exact_price(stop, scale.decimals));
-    text.draw(
-        canvas,
-        (PLOT_LEFT + 8.0, y - 8.0),
-        &label,
-        SIZE_SMALL,
-        SELL,
-        1.0,
-    );
+    let (left, baseline) = (PLOT_LEFT + 8.0, y - 8.0);
+    text.draw(canvas, (left, baseline), &label, SIZE_SMALL, SELL, 1.0);
+    taken.push((
+        left,
+        baseline - text.cap_height(SIZE_SMALL),
+        left + text.width(&label, SIZE_SMALL),
+        baseline,
+    ));
 }
 
 /// The steps an order rested at up to its fill, and a riser where the fill was better than the
-/// rest. Nothing without a recorded line.
-fn order_steps(canvas: &mut Canvas, plot: &Plot, rests: &[(i64, f64)], fill: (i64, f64), ink: Rgb) {
+/// rest. Nothing without a recorded line. Each step and riser goes into `taken`.
+fn order_steps(
+    canvas: &mut Canvas,
+    plot: &Plot,
+    rests: &[(i64, f64)],
+    fill: (i64, f64),
+    ink: Rgb,
+    taken: &mut Vec<Rect>,
+) {
     if fill.1 <= 0.0 || rests.is_empty() {
         return;
     }
     let end = plot.x(fill.0);
+    let half = ORDER_WIDTH / 2.0;
     for (i, &(at, price)) in rests.iter().enumerate() {
         let x0 = plot.x(at);
         let y = plot.y(price);
         let x1 = rests.get(i + 1).map_or(end, |next| plot.x(next.0)).max(x0);
         canvas.hline(x0, x1, y, ORDER_WIDTH, ink, 1.0);
+        taken.push((x0, y - half, x1, y + half));
         let next = rests.get(i + 1).map_or(fill.1, |next| next.1);
         let y_next = plot.y(next);
         if (y_next - y).abs() > 0.5 {
-            canvas.vline(x1, y.min(y_next), y.max(y_next), ORDER_WIDTH, ink, 1.0);
+            let (top, bottom) = (y.min(y_next), y.max(y_next));
+            canvas.vline(x1, top, bottom, ORDER_WIDTH, ink, 1.0);
+            taken.push((x1 - half, top, x1 + half, bottom));
         }
     }
 }
@@ -508,7 +648,8 @@ fn order_steps(canvas: &mut Canvas, plot: &Plot, rests: &[(i64, f64)], fill: (i6
 /// Both fills: a dot, its name and price beside it, and a chip on the price axis. The entry's
 /// label goes above its line and the exit's below, so two fills a second apart do not write over
 /// each other; a label that would leave the plot turns to the other side of its dot. Two chips
-/// closer than a chip's height are moved apart, the exit's away from the entry's.
+/// closer than a chip's height are moved apart, the exit's away from the entry's. Each dot and
+/// label goes into `occupied`.
 fn fills(
     canvas: &mut Canvas,
     text: &mut Text,
@@ -516,9 +657,10 @@ fn fills(
     scale: &PriceScale,
     chart: &DealChart<'_>,
     exit_ink: Rgb,
+    occupied: &mut Vec<Rect>,
 ) {
     let cap = text.cap_height(SIZE_SMALL);
-    let mut taken: Option<(f32, f32, f32, f32)> = None;
+    let mut taken: Option<Rect> = None;
     let mut chip_at: Option<f32> = None;
     for (name, (at, price), ink, above) in [
         ("ENTRY", chart.entry, INK, true),
@@ -545,6 +687,8 @@ fn fills(
         }
         text.draw(canvas, (left, baseline), &label, SIZE_SMALL, ink, 1.0);
         taken = Some((left, baseline - cap, left + width, baseline));
+        occupied.extend(taken);
+        occupied.push((x - DOT, y - DOT, x + DOT, y + DOT));
         let chip_y = chip_place(y, chip_at);
         chip_at = Some(chip_y);
         chip(

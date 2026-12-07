@@ -39,6 +39,7 @@ fn record(core_uid: u64, record_id: i64, coin: &str, buy: i64, close: i64) -> Ch
         quote: None,
         profit_pct: None,
         report_uid: None,
+        strategy_id: None,
     }
 }
 
@@ -53,20 +54,18 @@ fn fixture() -> Connection {
              buydate INTEGER,
              closedate INTEGER,
              comment TEXT,
-             strategyid INTEGER,
              sellreason TEXT
          );",
     )
     .expect("create trade-meta fixture");
     conn.execute(
-        "INSERT INTO orders_rep VALUES (7, 11, 'BTC', 100, 200, ?1, -8797559844610818221,
-             'Auto Price Down')",
+        "INSERT INTO orders_rep VALUES (7, 11, 'BTC', 100, 200, ?1, 'Auto Price Down')",
         [REAL_COMMENT],
     )
     .expect("seed detected trade");
     conn.execute_batch(
-        "INSERT INTO orders_rep VALUES (7, 12, 'ETH', 300, 400, '', 0, '');
-         INSERT INTO orders_rep VALUES (8, 11, 'BTC', 100, 200, 'other core', 5, 'Sell Price');",
+        "INSERT INTO orders_rep VALUES (7, 12, 'ETH', 300, 400, '', '');
+         INSERT INTO orders_rep VALUES (8, 11, 'BTC', 100, 200, 'other core', 'Sell Price');",
     )
     .expect("seed bare trades");
     conn
@@ -119,13 +118,12 @@ fn the_exact_row_answers_and_a_foreign_core_does_not() {
         .expect("read trade meta")
         .expect("row 11 exists");
     assert!(meta.detect.starts_with("<HookTest1>Hook Short"));
-    assert_eq!(meta.strategy_id, Some(-8797559844610818221));
     assert_eq!(meta.sell_reason, "Auto Price Down");
 
     let other = query_trade_meta(&conn, &record(8, 11, "BTC", 100, 200))
         .expect("read trade meta")
         .expect("row 11 of core 8 exists");
-    assert_eq!(other.strategy_id, Some(5), "read the other core's row");
+    assert_eq!(other.detect, "other core", "read the other core's row");
 
     assert_eq!(
         query_trade_meta(&conn, &record(9, 11, "BTC", 100, 200)).expect("read trade meta"),
@@ -173,25 +171,6 @@ fn a_row_the_core_wrote_nothing_about_has_nothing_to_print() {
     );
 }
 
-/// Strategy `0` is no strategy: the replica stores it for "none", and a caption naming strategy
-/// zero would be a number matching nothing in the reader's list.
-#[test]
-fn strategy_zero_is_no_strategy() {
-    let conn = Connection::open_in_memory().expect("open zero-strategy fixture");
-    conn.execute_batch(
-        "CREATE TABLE orders_rep (
-             core_uid INTEGER NOT NULL, newrecid INTEGER NOT NULL, coin TEXT,
-             buydate INTEGER, closedate INTEGER, comment TEXT, strategyid INTEGER);
-         INSERT INTO orders_rep VALUES (7, 11, 'BTC', 100, 200, 'PumpDetection: 4%', 0);",
-    )
-    .expect("seed zero-strategy fixture");
-    let meta = query_trade_meta(&conn, &record(7, 11, "BTC", 100, 200))
-        .expect("read trade meta")
-        .expect("row 11 exists");
-    assert_eq!(meta.detect, "PumpDetection: 4%");
-    assert_eq!(meta.strategy_id, None);
-}
-
 /// A replica predating these columns answers without failing — it simply has nothing to state.
 ///
 /// The direction that matters: an old profile still OPENS the window, with empty captions, rather
@@ -235,29 +214,26 @@ fn a_typed_row_without_a_rec_id_is_found_by_its_own_id() {
 /// Values are decoded by their STORAGE CLASS, not by the column's declared type.
 ///
 /// The replica is written by an untyped upsert, so a column can hold whatever the core sent. A
-/// typed decode would fail the whole row and lose the two fields that were perfectly readable.
+/// typed decode would fail the whole row and lose the field that was perfectly readable: here an
+/// integer-stored `sellreason` beside a readable detect line.
 #[test]
 fn an_oddly_stored_value_costs_only_itself() {
     let conn = Connection::open_in_memory().expect("open odd-storage fixture");
     conn.execute_batch(
         "CREATE TABLE orders_rep (
              core_uid INTEGER NOT NULL, newrecid INTEGER NOT NULL, coin TEXT,
-             buydate INTEGER, closedate INTEGER, comment TEXT, strategyid INTEGER,
-             sellreason TEXT);
-         INSERT INTO orders_rep VALUES (7, 11, 'BTC', 100, 200, 'PumpDetection: 4%',
-             '-8797559844610818221', 'Sell Price');",
+             buydate INTEGER, closedate INTEGER, comment TEXT, sellreason);
+         INSERT INTO orders_rep VALUES (7, 11, 'BTC', 100, 200, 'PumpDetection: 4%', 42);",
     )
     .expect("seed odd-storage fixture");
     let meta = query_trade_meta(&conn, &record(7, 11, "BTC", 100, 200))
         .expect("read trade meta")
         .expect("row 11 exists");
-    assert_eq!(meta.detect, "PumpDetection: 4%");
-    assert_eq!(meta.sell_reason, "Sell Price");
     assert_eq!(
-        meta.strategy_id,
-        Some(-8797559844610818221),
-        "a text-stored id is parsed rather than losing the whole row"
+        meta.detect, "PumpDetection: 4%",
+        "the readable field survives"
     );
+    assert_eq!(meta.sell_reason, "", "the unreadable one alone is dropped");
 }
 
 /// Record id `0` is the projection for "this source cannot address rows", so it is never asked

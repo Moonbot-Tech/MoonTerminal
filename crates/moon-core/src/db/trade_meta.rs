@@ -1,5 +1,5 @@
-//! What ONE closed trade was, beyond its prices: the detect line that opened it, the strategy that
-//! owns it, and the reason it closed.
+//! What ONE closed trade was, beyond its prices: the detect line that opened it and the reason it
+//! closed.
 //!
 //! # Why this is not part of [`super::ChartTradeRecord`]
 //!
@@ -21,16 +21,18 @@
 //! # Where the values come from
 //!
 //! The core writes its detect line into `comment`, together with a diagnostic tail of its own that
-//! nobody reading a chart wants beside the candles — see [`detect_text`]. `strategyid` is the
-//! Delphi-signed identity the Report already resolves to a name through the session's strategy
-//! store, so this layer carries the ID and lets the UI name it: a terminal reading a replica of a
-//! core it is no longer connected to has no name to give, and a number the reader can still match
-//! against their own strategy list is a better answer than an empty caption.
+//! nobody reading a chart wants beside the candles — see [`detect_text`].
+//!
+//! The strategy that owns the trade is deliberately NOT read here. The record this lookup is
+//! handed already carries it ([`super::ChartTradeRecord::strategy_id`]), through the same
+//! attribution the Report's rows take: a liquidation stored with `strategyid = 0` is credited to
+//! the owner strategy it names. A raw `strategyid` read here would be a second answer that
+//! disagrees with the Report on exactly those rows.
 
 use rusqlite::Connection;
 
 use super::read_fail::read_fail;
-use super::report_read::{record_identity_expr, report_value_i64, report_value_text};
+use super::report_read::{record_identity_expr, report_value_text};
 use super::{ChartTradeRecord, ReadResult, read_sources_res};
 
 #[cfg(test)]
@@ -47,11 +49,6 @@ mod tests;
 pub struct TradeMeta {
     /// The detect line as the core wrote it, with its diagnostic tail removed.
     pub detect: String,
-    /// Delphi-signed strategy identity that owns the trade, or `None` when the row carries none.
-    ///
-    /// Zero is not one: the replica stores it for "no strategy", and a caption naming strategy `0`
-    /// would be a number that matches nothing in the reader's list.
-    pub strategy_id: Option<i64>,
     /// Why the position closed, as the core stated it: `Auto Price Down`, `StopLoss …`, `Sell Price`.
     pub sell_reason: String,
 }
@@ -66,7 +63,7 @@ impl TradeMeta {
     /// Returns:
     ///     `true` when every field is absent.
     pub fn is_empty(&self) -> bool {
-        self.detect.is_empty() && self.strategy_id.is_none() && self.sell_reason.is_empty()
+        self.detect.is_empty() && self.sell_reason.is_empty()
     }
 }
 
@@ -151,13 +148,13 @@ fn push_check(
     checks.push_str(&format!(" AND r.{column} = ?{at}{suffix}"));
 }
 
-/// Read the detect line, strategy and exit reason of one exact trade.
+/// Read the detect line and exit reason of one exact trade.
 ///
 /// Takes the RECORD rather than its id: see the module docs for why an id alone cannot address a
 /// row while both report sources are live. A source that cannot spell the identity, or that answers
 /// with a row whose coin and timestamps do not match this trade, is skipped rather than trusted.
 ///
-/// Every column is optional: a replica predating `comment`, `strategyid` or `sellreason` answers
+/// Every column is optional: a replica predating `comment` or `sellreason` answers
 /// with the fields it does have, and the captions built on the missing ones print nothing. A source
 /// that answers with NOTHING AT ALL does not end the search — the other one may still carry the
 /// prose.
@@ -215,9 +212,8 @@ pub fn query_trade_meta(
         let close = rusqlite::types::Value::Integer(record.close_date);
         push_check(&mut checks, &mut params, "closedate", close, false);
         let sql = format!(
-            "SELECT {}, {}, {} FROM {} r WHERE r.core_uid = ?1 AND {} = ?2{checks} LIMIT 1",
+            "SELECT {}, {} FROM {} r WHERE r.core_uid = ?1 AND {} = ?2{checks} LIMIT 1",
             column("comment"),
-            column("strategyid"),
             column("sellreason"),
             source.table,
             record_identity_expr(&source),
@@ -229,16 +225,13 @@ pub fn query_trade_meta(
                 // reaches the other identically. The replica is written by an UNTYPED upsert
                 // (`rep::apply_upsert` stores whatever the core sent), so a column can hold a
                 // storage class its declared type does not suggest; a typed `get` on one of them
-                // fails the WHOLE row, taking the two perfectly readable fields down with it.
+                // fails the WHOLE row, taking the perfectly readable field down with it.
                 Ok(TradeMeta {
                     detect: detect_text(
                         &report_value_text(&row.get::<_, rusqlite::types::Value>(0)?)
                             .unwrap_or_default(),
                     ),
-                    // Filtered rather than carried: the replica stores 0 for "no strategy".
-                    strategy_id: report_value_i64(&row.get::<_, rusqlite::types::Value>(1)?)
-                        .filter(|id| *id != 0),
-                    sell_reason: report_value_text(&row.get::<_, rusqlite::types::Value>(2)?)
+                    sell_reason: report_value_text(&row.get::<_, rusqlite::types::Value>(1)?)
                         .unwrap_or_default()
                         .trim()
                         .to_string(),

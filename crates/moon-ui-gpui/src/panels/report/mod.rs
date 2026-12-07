@@ -19,6 +19,7 @@ mod actions;
 pub(crate) mod columns;
 mod comment;
 mod controls;
+mod double_click;
 mod export;
 mod keys;
 mod overview_narrow;
@@ -995,6 +996,9 @@ pub struct ReportPanel {
     closed_only: bool,
     /// Controlled multi-selection keyed by stable report row identity.
     selection: ReportSelection,
+    /// Pairs a row double-click with the row its FIRST press clicked, which the comment pane
+    /// appearing or resizing between the presses can move away from the pointer (#1598).
+    double_click: double_click::RowDoubleClick,
     needs_query: bool,
     query_inflight: bool,
     query_seq: u64,

@@ -55,6 +55,12 @@ pub struct ArchivedOrdersInput<'a> {
     /// colour. [`OrderLineStore::archived`] ignores it: there the subject is bright and the rest
     /// pale by construction.
     pub bright: bool,
+    /// The trade's strategy id as the wire carries it (`strategyid` bits), `0` for none. Stamped
+    /// on the trade's OWN lines and on the report's fallback lines, so the chart paints them in
+    /// that strategy's current colours when its "use own colours" box is on (#1597) — resolved by
+    /// id at draw time, never stored as a colour. An inherited line keeps `0`: it is an
+    /// ancestor's order, and the archive does not say which strategy placed it.
+    pub strategy_id: u64,
 }
 
 /// The exit order as the report row records it: where a trade's exit line is placed when the
@@ -166,7 +172,7 @@ impl OrderLineStore {
                     .is_none_or(|order| order.lines[kind as usize].steps.is_empty());
             if joins_subject {
                 let order = subject.get_or_insert_with(|| {
-                    archived_order(&input, SUBJECT_UID, seq as u64, first_ms, true)
+                    archived_order(&input, SUBJECT_UID, seq as u64, first_ms, true, true)
                 });
                 order.create_ms = order.create_ms.min(first_ms);
                 order.lines[kind as usize] = match kind {
@@ -177,7 +183,7 @@ impl OrderLineStore {
             }
             let uid = next_uid;
             next_uid += 1;
-            let mut order = archived_order(&input, uid, seq as u64, first_ms, false);
+            let mut order = archived_order(&input, uid, seq as u64, first_ms, false, trace.own);
             order.lines[kind as usize] = line;
             store.insert_closed(order);
         }
@@ -186,7 +192,14 @@ impl OrderLineStore {
         if let Some(exit) = input.exit.filter(|_| !has_own_exit(traces)) {
             let (start_ms, line) = report_exit_line(exit, input.close_ms);
             let order = subject.get_or_insert_with(|| {
-                archived_order(&input, SUBJECT_UID, traces.len() as u64, start_ms, true)
+                archived_order(
+                    &input,
+                    SUBJECT_UID,
+                    traces.len() as u64,
+                    start_ms,
+                    true,
+                    true,
+                )
             });
             order.create_ms = order.create_ms.min(start_ms);
             order.lines[LineKind::Sell as usize] = line;
@@ -195,7 +208,14 @@ impl OrderLineStore {
         // from the placement to the fill the subject is dated with.
         if let Some(entry) = input.entry.filter(|_| !has_own_entry(traces)) {
             let order = subject.get_or_insert_with(|| {
-                archived_order(&input, SUBJECT_UID, traces.len() as u64, entry.set_ms, true)
+                archived_order(
+                    &input,
+                    SUBJECT_UID,
+                    traces.len() as u64,
+                    entry.set_ms,
+                    true,
+                    true,
+                )
             });
             order.create_ms = order.create_ms.min(entry.set_ms);
             order.lines[LineKind::Buy as usize] = report_entry_line(entry);
@@ -244,8 +264,14 @@ impl OrderLineStore {
             };
             // Built as a non-subject — that flag also dates the entry fill, which only the first
             // own entry line below may carry — and then lit up when the caller asked for it.
-            let mut order =
-                archived_order(&input, next_uid, seq_base + seq as u64, first_ms, false);
+            let mut order = archived_order(
+                &input,
+                next_uid,
+                seq_base + seq as u64,
+                first_ms,
+                false,
+                trace.own,
+            );
             order.subject = input.bright;
             if trace.own && kind == LineKind::Buy && !fill_taken {
                 fill_taken = true;
@@ -269,6 +295,7 @@ impl OrderLineStore {
                 seq_base + traces.len() as u64,
                 start_ms,
                 false,
+                true,
             );
             order.subject = input.bright;
             order.lines[LineKind::Sell as usize] = line;
@@ -284,6 +311,7 @@ impl OrderLineStore {
                 seq_base + traces.len() as u64 + 1,
                 entry.set_ms,
                 false,
+                true,
             );
             order.subject = input.bright;
             order.entry_fill_ms = input.entry_fill_ms;
@@ -417,17 +445,22 @@ fn report_exit_line(exit: ReportExit, close_ms: f64) -> (f64, LineTrace) {
 }
 
 /// A closed, filled order with no lines yet; the caller hangs the archived lines on it.
+///
+/// `own` is whether the line belongs to THIS trade — an own archived line or one the report
+/// states — rather than one inherited from an ancestor; only an own line carries the trade's
+/// strategy id ([`ArchivedOrdersInput::strategy_id`]), so only it takes the strategy's colours.
 fn archived_order(
     input: &ArchivedOrdersInput<'_>,
     uid: u64,
     seq: u64,
     create_ms: f64,
     subject: bool,
+    own: bool,
 ) -> RetainedOrder {
     RetainedOrder {
         uid,
         market: input.market.to_owned(),
-        strat_id: 0,
+        strat_id: if own { input.strategy_id } else { 0 },
         strat_name: String::new(),
         is_short: input.is_short,
         emulator: false,

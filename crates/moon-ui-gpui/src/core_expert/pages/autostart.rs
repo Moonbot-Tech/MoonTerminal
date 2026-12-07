@@ -6,6 +6,9 @@
 //! lists, so OK sends what the page shows. The compact popup draws the same fields in its
 //! own compact order; this page follows Moonbot's layout instead, row for row.
 //!
+//! One box is drawn but never edited: remember-state, which a core serving this terminal always
+//! clears — see [`remember_state_row`].
+//!
 //! One row edits another area: the cancel-entries-on-exit switch under auto-update, which Moonbot
 //! 7.73 N5 moved here from its General page. The terminal projects it with the General page's
 //! expert rows (`OrderRulesSettings::cancel_buys_on_exit`); the tab strip counts it here through
@@ -25,6 +28,7 @@ use moon_core::session::CoreId;
 
 use crate::Backend;
 use crate::design;
+use crate::panels::common::text_tooltip;
 use crate::shell::editors::EditorStore;
 use crate::shell::{ERRORS_LEVEL_BOUNDS, PING_LEVEL_BOUNDS, fmt_hhmm, parse_hhmm, parse_num};
 
@@ -342,6 +346,41 @@ fn set_cancel_buys_on_exit(draft: &mut CoreConfig, on: bool) {
     }
 }
 
+/// Moonbot's "or remember and restore the same state" box, drawn read-only with the reason on hover.
+///
+/// A MoonBot core that serves MoonProto clients starts with Start, Auto-detect and Strategies on
+/// and remember-state off, and puts them back that way after every compact client-settings command
+/// — so on every core this terminal talks to the option can never take effect, and an OK that set
+/// it was undone moments later (#1525). The row stays, because a trader compares this page against
+/// Moonbot's and a missing row reads as a bug, but it shows the core's own value and can stage
+/// nothing: disabled `MoonCheckbox` takes neither a click nor keyboard focus, and the setter is a
+/// no-op besides, so OK only ever carries back what the core reported.
+///
+/// Args:
+///     checked: The value the core reports.
+///     view: Window entity [`flag`] takes; nothing is staged through it.
+///
+/// Returns:
+///     The disabled checkbox inside its tooltip target.
+fn remember_state_row(checked: bool, view: &Entity<CoreExpertView>) -> impl IntoElement {
+    // Content-sized row: the tooltip answers over the box and its caption, not the empty width.
+    h_flex().child(
+        div()
+            .id("exp-as-remember-why")
+            .tooltip(text_tooltip(
+                t!("core_settings.as_remember_locked").to_string(),
+            ))
+            .child(flag(
+                "exp-as-remember",
+                t!("core_settings.as_remember").to_string(),
+                checked,
+                false,
+                view,
+                |_, _| {},
+            )),
+    )
+}
+
 /// Build the page.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn body(
@@ -398,14 +437,7 @@ pub(super) fn body(
                     |d, on| d.auto_start.strategies_on = on,
                 )),
         )
-        .child(flag(
-            "exp-as-remember",
-            t!("core_settings.as_remember").to_string(),
-            a.remember_state,
-            true,
-            view,
-            |d, on| d.auto_start.remember_state = on,
-        ))
+        .child(remember_state_row(a.remember_state, view))
         .child(flag(
             "exp-as-update",
             t!("core_settings.as_update").to_string(),
@@ -903,3 +935,6 @@ pub(super) fn body(
         .child(blink)
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests;

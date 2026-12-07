@@ -135,9 +135,30 @@ pub struct ChartTradeRecord {
     /// asked about", never a zero to be sent as a key. Neither [`Self::record_id`] nor an order
     /// uid may stand in for it.
     pub report_uid: Option<i64>,
+    /// Delphi-signed `strategyid` of the strategy that made the trade, or `None` when the row
+    /// carries none.
+    ///
+    /// The chart paints the trade's archived order lines in that strategy's CURRENT colours when
+    /// its "use own colours" box is on (#1597), so the id travels and the colour does not: a
+    /// repaint of the strategy repaints old trades, and a rename keeps the id and the colour.
+    /// The EFFECTIVE id the Report shows: a liquidation row, stored with `0`, is credited to the
+    /// owner strategy it names when the strategy database is attached (`effective_sid_expr`).
+    /// OPTIONAL at the source like [`Self::report_uid`]; zero is the replica's "no strategy" and
+    /// reads as `None`. The trade-detail window names its strategy from this field too, so its
+    /// caption and strategy block agree with the Report and with these colours.
+    pub strategy_id: Option<i64>,
 }
 
 impl ChartTradeRecord {
+    /// The strategy id as the session's strategy store keys it, `0` when the row carries none.
+    ///
+    /// `as u64` because the store keys strategies by the same bits the wire carries — the
+    /// conversion every other id-bearing lookup in the terminal makes — and `0` because that is
+    /// what an order without a strategy carries in `RetainedOrder::strat_id`.
+    pub fn strategy_wire_id(&self) -> u64 {
+        self.strategy_id.map_or(0, |id| id as u64)
+    }
+
     /// The entry stamp to use, preferring the millisecond column when the core supplied one.
     ///
     /// Returns:

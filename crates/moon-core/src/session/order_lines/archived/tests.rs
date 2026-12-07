@@ -20,6 +20,7 @@ fn input() -> ArchivedOrdersInput<'static> {
         exit: None,
         entry: None,
         bright: false,
+        strategy_id: 0,
     }
 }
 
@@ -116,6 +117,7 @@ fn appended_neighbours_are_pale_and_keep_their_own_fill() {
         exit: None,
         entry: None,
         bright: false,
+        strategy_id: 0,
     };
     store.append_archived(
         neighbour,
@@ -422,6 +424,7 @@ fn an_exit_trace_that_ends_off_the_sell_price_is_carried_to_it_at_the_close() {
         ArchivedOrdersInput {
             exit: Some(exit),
             bright: true,
+            strategy_id: 0,
             ..input()
         },
         &[
@@ -483,4 +486,48 @@ fn an_exit_trace_that_ends_off_the_sell_price_is_carried_to_it_at_the_close() {
     let sell = &store.market_draw_orders("ADAUSDT", usize::MAX)[0].lines[LineKind::Sell as usize];
     assert_eq!(sell.steps, vec![(2_000.0, 1.2)]);
     assert_eq!(sell.server_points, drawn_points(&odd));
+}
+
+/// The trade's strategy id rides its OWN lines and the report's fallback lines, so the chart can
+/// paint them in that strategy's current colours (#1597); an inherited line is an ancestor's order
+/// and keeps no id. Stamping every line, or none, must fail here.
+#[test]
+fn own_and_report_lines_carry_the_trade_strategy_and_inherited_lines_do_not() {
+    let with_strategy = ArchivedOrdersInput {
+        strategy_id: 7,
+        exit: Some(report_exit()),
+        ..input()
+    };
+    let store = OrderLineStore::archived(
+        with_strategy,
+        &[
+            trace(true, ArchivedLineKind::Entry, &[(1_000.0, 1.0)]),
+            trace(true, ArchivedLineKind::Entry, &[(1_100.0, 1.2)]),
+            trace(false, ArchivedLineKind::Exit, &[(500.0, 0.9)]),
+        ],
+    );
+    let mut drawn = store.market_draw_orders("ADAUSDT", usize::MAX);
+    drawn.sort_by_key(|o| o.uid);
+    // The subject (own entry + the report's exit), the second own entry, the inherited exit.
+    let ids: Vec<u64> = drawn.iter().map(|o| o.strat_id).collect();
+    assert_eq!(ids, vec![7, 7, 0]);
+
+    let mut neighbours = OrderLineStore::default();
+    neighbours.append_archived(
+        ArchivedOrdersInput {
+            strategy_id: 9,
+            exit: Some(report_exit()),
+            entry: Some(ReportEntry {
+                price: 1.0,
+                set_ms: 1_000.0,
+            }),
+            ..input()
+        },
+        &[trace(false, ArchivedLineKind::Entry, &[(500.0, 0.8)])],
+    );
+    let mut drawn = neighbours.market_draw_orders("ADAUSDT", usize::MAX);
+    drawn.sort_by_key(|o| o.uid);
+    // The inherited entry, then the report's exit and entry fallbacks.
+    let ids: Vec<u64> = drawn.iter().map(|o| o.strat_id).collect();
+    assert_eq!(ids, vec![0, 9, 9]);
 }

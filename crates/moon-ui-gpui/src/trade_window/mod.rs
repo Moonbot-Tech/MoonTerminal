@@ -270,9 +270,14 @@ pub(super) fn utc_stamps_ms(
 /// longer connected to has no name to give, and the id is printed instead: a number the reader can
 /// still match against their own strategy list beats an empty caption.
 ///
+/// The id is the RECORD's ([`ChartTradeRecord::strategy_id`]), not a second read of the raw
+/// column: it is the Report's own attribution, so a liquidation the Report credits to its owner
+/// strategy is named — and painted — as that strategy here too.
+///
 /// Args:
 ///     backend: Live state holding the session and its strategy store.
 ///     core: Core that recorded the trade.
+///     strategy_id: The strategy the Report credits the trade to; `None` for none.
 ///     meta: What the replica answered for it.
 ///
 /// Returns:
@@ -281,18 +286,17 @@ pub(super) fn utc_stamps_ms(
 pub(super) fn trade_labels(
     backend: &Backend,
     core: CoreId,
+    strategy_id: Option<i64>,
     meta: &TradeMeta,
 ) -> (crate::chartdx::TradeLabels, bool) {
-    let name = meta
-        .strategy_id
-        .and_then(|id| strategy_name(backend, core, id));
+    let name = strategy_id.and_then(|id| strategy_name(backend, core, id));
     // Named when there was nothing to name, too: a trade that carries no strategy at all is not
     // waiting for one to arrive.
-    let named = meta.strategy_id.is_none() || name.is_some();
+    let named = strategy_id.is_none() || name.is_some();
     let strategy = name
         // The signed number, because that is what the Report's own `strategyid` cell shows the
         // reader — a caption standing in for a name has to match the table the window opened from.
-        .or_else(|| meta.strategy_id.map(|id| id.to_string()))
+        .or_else(|| strategy_id.map(|id| id.to_string()))
         .unwrap_or_default();
     (
         crate::chartdx::TradeLabels {
@@ -466,11 +470,13 @@ pub(crate) struct TradeWindowView {
     user_candle_mode: u8,
     /// Monotonic dispatch counter, so a Retry supersedes an in-flight fetch instead of racing it.
     sequence: u64,
-    /// What the replica said this trade carried, kept so the strategy can be named LATER.
+    /// What the replica said this trade carried — detect line and exit reason — kept so the
+    /// captions can be rebuilt when the strategy is named LATER.
     ///
     /// A core still connecting has no strategy list yet, and the window would otherwise print the
     /// raw id for its whole life — the Report's dedup path re-focuses an open window rather than
-    /// rebuilding it, so there is no second chance anywhere else.
+    /// rebuilding it, so there is no second chance anywhere else. The id itself is
+    /// [`Self::record`]'s, the Report's own attribution.
     meta: TradeMeta,
     /// Whether the strategy still has to be named. Cleared the moment it is, so the backend
     /// observer stops walking a core's strategy list — which runs into the thousands — per notify.
@@ -711,7 +717,10 @@ impl TradeWindowView {
                 *slot = Some(show);
                 backend.layout_dirty = true;
             }
-            show.then(|| std::rc::Rc::new(trade_labels(backend, self.core, &self.meta).0))
+            show.then(|| {
+                let strategy_id = self.record.strategy_id;
+                std::rc::Rc::new(trade_labels(backend, self.core, strategy_id, &self.meta).0)
+            })
         });
         self.panel.update(cx, |panel, pcx| {
             panel.attach_trade_labels(labels, pcx);
@@ -857,7 +866,7 @@ impl TradeWindowView {
     ///     buy_utc_ms: Entry instant in Unix UTC milliseconds, on the clock `valid_from` uses.
     ///     cx: View context.
     fn spawn_strategy_lookup(&mut self, buy_utc_ms: i64, cx: &mut Context<Self>) {
-        let Some(strategy_id) = self.meta.strategy_id else {
+        let Some(strategy_id) = self.record.strategy_id else {
             return;
         };
         let core = self.core;
@@ -886,7 +895,7 @@ impl TradeWindowView {
         if !self.strategy_pending {
             return;
         }
-        let Some(id) = self.meta.strategy_id else {
+        let Some(id) = self.record.strategy_id else {
             self.strategy_pending = false;
             return;
         };

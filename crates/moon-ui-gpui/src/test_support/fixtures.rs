@@ -304,6 +304,7 @@ pub(crate) fn history(n: usize) -> Vec<ChartTradeRecord> {
                 profit: Some(2.0),
                 profit_pct: Some(20.0),
                 report_uid: Some(id),
+                strategy_id: None,
                 quote: Some(QuoteCurrency::usdt()),
             }
         })

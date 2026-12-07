@@ -233,6 +233,7 @@ fn neighbour_toggle_selects_all_or_focus_without_losing_the_snapshot() {
         profit: None,
         profit_pct: None,
         report_uid: None,
+        strategy_id: None,
         quote: None,
     };
     let neighbour = ChartTradeRecord {
@@ -457,6 +458,7 @@ fn scale_history(count: i64) -> Vec<moon_core::db::ChartTradeRecord> {
             profit: None,
             profit_pct: None,
             report_uid: Some(id),
+            strategy_id: None,
             quote: None,
         })
         .collect()
