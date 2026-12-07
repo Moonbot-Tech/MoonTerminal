@@ -133,6 +133,11 @@ impl ReportPanel {
                     return;
                 }
                 view_double.update(app, |this, cx| {
+                    // Resolved at the second press already (`on_report_press`), for the row the
+                    // first press clicked; `row` here is whatever slid under the pointer since.
+                    if this.double_click.resolved() {
+                        return;
+                    }
                     // The selection quirk does not go away, so the compensation stays and the new
                     // action is ADDED to the gesture that already fires rather than replacing it.
                     this.keep_report_row_selected(row, cx);
@@ -716,6 +721,15 @@ impl Render for ReportPanel {
             .size_full()
             .relative()
             .track_focus(&self.focus)
+            // Presses reach the double-click tracker from both sides: inside the panel before any
+            // child (capture), outside it so a series this panel never saw cannot pair up. A press
+            // on an occluding overlay drawn over the panel reaches neither — see `double_click`.
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.on_report_press(event, cx);
+            }))
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, _| {
+                this.double_click.press_elsewhere();
+            }))
             .on_key_down(cx.listener(Self::on_report_key))
             .on_action(cx.listener(Self::on_report_copy))
             // Set monospace on the panel root, as in Orders, Assets, Analytics, and Screener.

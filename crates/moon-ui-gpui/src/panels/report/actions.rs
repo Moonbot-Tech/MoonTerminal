@@ -565,7 +565,9 @@ impl ReportPanel {
     ///
     /// Returns:
     ///     Nothing. Shift takes precedence over Ctrl/Command, and a plain click on the row that is
-    ///     already the whole selection clears it — see [`ReportSelection::click`].
+    ///     already the whole selection clears it — see [`ReportSelection::click`]. The release of a
+    ///     double-click already resolved at its second press is ignored: it names whatever row slid
+    ///     under the pointer, not the one the user double-clicked (#1598).
     pub(super) fn select_report_row(
         &mut self,
         row: usize,
@@ -575,13 +577,45 @@ impl ReportPanel {
         let Some(data) = self.data.data() else {
             return;
         };
-        self.selection.click(
-            data.row_keys.get(row).copied().flatten(),
-            &data.row_keys,
-            modifiers.shift,
-            modifiers.secondary(),
-        );
+        let key = data.row_keys.get(row).copied().flatten();
+        if !self.double_click.row_clicked(key) {
+            return;
+        }
+        self.selection
+            .click(key, &data.row_keys, modifiers.shift, modifiers.secondary());
         cx.notify();
+    }
+
+    /// Feed one mouse press inside the panel to the double-click tracker, and open the trade when
+    /// the press completes a double-click.
+    ///
+    /// Runs in the capture phase on the panel root, so it sees the press before the table or the
+    /// comment pane does — including the second press that lands on the pane the first press just
+    /// opened, which the table never hears about. Opening at the second PRESS is the moment the
+    /// platform itself calls a double-click.
+    ///
+    /// Args:
+    ///     event: The press, with the platform's click count.
+    ///     cx: Panel context used to repaint the selection and open the trade window.
+    pub(super) fn on_report_press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let Some(key) = self
+            .double_click
+            .press(event.button, event.click_count, event.modifiers)
+        else {
+            return;
+        };
+        // Resolved by identity, not by index: a query republished between the two presses can
+        // reorder the rows. A row that is gone opens nothing rather than whatever took its index.
+        let Some(row) = self.data.data().and_then(|data| {
+            data.row_keys
+                .iter()
+                .position(|row_key| *row_key == Some(key))
+        }) else {
+            return;
+        };
+        self.selection.select_only(Some(key));
+        cx.notify();
+        self.open_trade_detail(row, cx);
     }
 
     /// Keep the double-clicked row selected.
