@@ -1,7 +1,7 @@
 //! Picking the most profitable contiguous range out of quantile-sliced samples.
 //!
 //! Both tuner searches ask the same question and used to answer it with their own copy of an
-//! O(edges²) double loop: the single-field suggestion in [`super::suggest_field`] over sample
+//! O(edges²) double loop: the single-field suggestion in the single-field tuner over sample
 //! positions, and the all-fields threshold search over per-bin prefix sums. The two differ only
 //! in what they slice, so the decision itself lives here once.
 
@@ -20,7 +20,7 @@ mod tests;
 /// `eligible` optionally restricts lower and upper edges to bounds a strategy can represent.
 ///
 /// `floor` is supplied rather than derived from a baseline here: both callers happen to build it
-/// the same way, as the no-filter profit plus [`super::super::metrics::improvement_margin`], but
+/// the same way, as the no-filter profit plus [`crate::metrics::improvement_margin`], but
 /// taking the finished threshold keeps `f64::NEG_INFINITY` — "accept any slice" — expressible,
 /// which is what the exhaustive-scan oracle uses to compare the two searches over the whole
 /// candidate space rather than only over the improving part of it.
@@ -34,7 +34,8 @@ mod tests;
 /// equal profits — because the pairwise scan visited `i` then `j` ascending and kept the first
 /// strict maximum. That is not cosmetic: on data with repeated profits several slices score
 /// identically, and picking a different one hands the user different thresholds.
-pub(super) fn best_pair(
+#[doc(hidden)]
+pub fn best_pair(
     profit_at: &[f64],
     count_at: &[usize],
     min_n: usize,

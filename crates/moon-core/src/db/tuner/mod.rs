@@ -13,16 +13,20 @@ use rusqlite::Connection;
 use super::analytics::{
     GroupStat, HourStat, Query, coin_groups_from_source, strategies_for_coins_on,
 };
-use super::metrics::{Tally, improvement_margin, winrate};
+use super::metrics::{Tally, improvement_margin};
 use super::read_fail::read_fail_on;
 use super::{ReadFail, ReadResult};
+pub use moon_tape_model::metrics::VarStats;
+pub(crate) use moon_tape_model::metrics::stats_from_tally;
+pub use moon_tape_model::rounding::round_bound;
+use moon_tape_model::rounding::round_pair_outward;
 
 pub mod coin_pick;
 /// Tuner fields parsed out of the report comment at read time.
 pub(in crate::db) mod comment_field;
-mod fields;
+use moon_tape_model::fields;
 /// The shared "best contiguous slice by profit" kernel both searches decide with.
-mod range_pick;
+use moon_tape_model::range_pick;
 mod strategy_read;
 /// Automatic threshold search over all fields at once, scan plus DB-free optimizer.
 pub mod threshold_search;
@@ -202,28 +206,6 @@ fn time_window_where(tw: TimeWindow) -> String {
         format!(" AND ({expr} BETWEEN {f} AND {t})")
     } else {
         format!(" AND ({expr} <= {t} OR {expr} >= {f})")
-    }
-}
-
-/// KPI values for one column of the "Fact vs v1..vN" matrix.
-#[derive(Clone, Debug, Default)]
-pub struct VarStats {
-    pub n: i64,
-    pub wins: i64,
-    pub profit: f64,
-    pub pf: f64,
-    pub avg: f64,
-    /// Average win and absolute average loss.
-    pub avg_win: f64,
-    pub avg_loss: f64,
-    /// Average entry size in the group's exact persisted quote currency (`spentbtc`).
-    pub avg_spent: f64,
-    pub max_dd: f64,
-}
-
-impl VarStats {
-    pub fn winrate(&self) -> f64 {
-        winrate(self.wins, self.n)
     }
 }
 
@@ -769,32 +751,6 @@ fn variant_stats_sql(src: &str, variants: &[Variant]) -> String {
     )
 }
 
-/// Finalize one variant tally with its independently accumulated entry spend.
-///
-/// Args:
-///     tally: Chronological profit sequence aggregate.
-///     spent: Sum of entry sizes for the same matched rows.
-///
-/// Returns:
-///     Complete KPI values for one variant.
-pub(crate) fn stats_from_tally(tally: Tally, spent: f64) -> VarStats {
-    let mut stats = VarStats {
-        n: tally.n,
-        wins: tally.wins,
-        profit: tally.profit,
-        max_dd: tally.max_dd,
-        ..VarStats::default()
-    };
-    if stats.n > 0 {
-        stats.avg = tally.avg();
-        stats.avg_win = tally.avg_win();
-        stats.avg_loss = tally.avg_loss();
-        stats.pf = tally.profit_factor();
-        stats.avg_spent = spent / stats.n as f64;
-    }
-    stats
-}
-
 /// Histogram bucket: `[lo, hi)`, with the last bucket including `hi`.
 #[derive(Clone, Debug)]
 pub struct HistBucket {
@@ -920,48 +876,6 @@ pub struct Suggestion {
     /// Period profit under this filter and the number of remaining trades.
     pub profit: f64,
     pub n: i64,
-}
-
-/// Smart rounding for a suggested bound: three significant digits based on magnitude,
-/// OUTWARD (`up=false` rounds a lower bound down; `up=true` rounds an upper bound up), so
-/// the rounded range does not exclude any selected trades.
-pub fn round_bound(v: f64, up: bool) -> f64 {
-    if v == 0.0 || !v.is_finite() {
-        return v;
-    }
-    let mag = v.abs().log10().floor() as i32;
-    // A grid index `r` maps back as `r / 10^k` (or `r * 10^k`) with an EXACT power of ten, which
-    // lands on the double nearest the decimal; `r * 0.001` drifts a ULP and can cross `v` itself.
-    let pow = 10f64.powi((mag - 2).abs());
-    // Below ~1e-306 the power overflows; the raw value is the only bound that cannot cross itself.
-    if !pow.is_finite() {
-        return v;
-    }
-    let at = |r: f64| if mag < 2 { r / pow } else { r * pow };
-    let q = if mag < 2 { v * pow } else { v / pow };
-    if at(q.round()) == v {
-        return v;
-    }
-    let mut r = if up { q.ceil() } else { q.floor() };
-    // `q` carries its own rounding error, so its ceil/floor can still land one step inside `v`.
-    if up && at(r) < v {
-        r += 1.0;
-    } else if !up && at(r) > v {
-        r -= 1.0;
-    }
-    at(r)
-}
-
-/// Round `(from, to)` outward to three significant digits, but keep the RAW pair when doing so
-/// would push both bounds past the observed range `[lo, hi]` and turn the pair into a no-op
-/// filter. Shared by single-field and joint threshold suggestions.
-pub(super) fn round_pair_outward(from: f64, to: f64, lo: f64, hi: f64) -> (f64, f64) {
-    let (rf, rt) = (round_bound(from, false), round_bound(to, true));
-    if rf > lo || rt < hi {
-        (rf, rt)
-    } else {
-        (from, to)
-    }
 }
 
 /// Find the best threshold range for one field.

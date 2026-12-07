@@ -124,3 +124,52 @@ impl Tally {
 
 #[cfg(test)]
 mod tests;
+
+/// KPI values for one column of the "Fact vs v1..vN" matrix.
+#[derive(Clone, Debug, Default)]
+pub struct VarStats {
+    pub n: i64,
+    pub wins: i64,
+    pub profit: f64,
+    pub pf: f64,
+    pub avg: f64,
+    /// Average win and absolute average loss.
+    pub avg_win: f64,
+    pub avg_loss: f64,
+    /// Average entry size in the group's exact persisted quote currency (`spentbtc`).
+    pub avg_spent: f64,
+    pub max_dd: f64,
+}
+
+impl VarStats {
+    pub fn winrate(&self) -> f64 {
+        winrate(self.wins, self.n)
+    }
+}
+
+/// Finalize one variant tally with its independently accumulated entry spend.
+///
+/// Args:
+///     tally: Chronological profit sequence aggregate.
+///     spent: Sum of entry sizes for the same matched rows.
+///
+/// Returns:
+///     Complete KPI values for one variant.
+#[doc(hidden)]
+pub fn stats_from_tally(tally: Tally, spent: f64) -> VarStats {
+    let mut stats = VarStats {
+        n: tally.n,
+        wins: tally.wins,
+        profit: tally.profit,
+        max_dd: tally.max_dd,
+        ..VarStats::default()
+    };
+    if stats.n > 0 {
+        stats.avg = tally.avg();
+        stats.avg_win = tally.avg_win();
+        stats.avg_loss = tally.avg_loss();
+        stats.pf = tally.profit_factor();
+        stats.avg_spent = spent / stats.n as f64;
+    }
+    stats
+}

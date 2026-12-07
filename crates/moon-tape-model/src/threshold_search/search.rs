@@ -28,10 +28,14 @@ use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
 
-use super::super::{range_pick, round_pair_outward};
 use super::handle::SearchHandle;
-use crate::db::metrics::{Tally, improvement_margin};
+use crate::fields::{FieldClass, FieldSpec};
+use crate::metrics::{Tally, improvement_margin};
+use crate::range_pick;
+use crate::rounding::round_pair_outward;
 
+#[cfg(any(test, feature = "test-support"))]
+pub(super) mod oracle;
 #[cfg(test)]
 mod tests;
 
@@ -141,7 +145,7 @@ pub fn cap_global_pool() {
         .thread_name(|i| format!("moon-rayon-{i}"))
         .build_global()
     {
-        log::warn!("tuner: rayon's global pool was not capped — {e}");
+        log::warn!(target: "moon_core::db::tuner::threshold_search::search", "tuner: rayon's global pool was not capped — {e}");
     }
 }
 
@@ -183,7 +187,7 @@ fn pool() -> Option<&'static rayon::ThreadPool> {
             .thread_name(|i| format!("moon-tuner-{i}"))
             .build()
             .inspect_err(|e| {
-                log::warn!("tuner: threshold search falls back to rayon's global pool — {e}")
+                log::warn!(target: "moon_core::db::tuner::threshold_search::search", "tuner: threshold search falls back to rayon's global pool — {e}")
             })
             .ok()
     })
@@ -210,54 +214,6 @@ pub fn install<R: Send>(f: impl FnOnce() -> R + Send) -> R {
     }
 }
 
-/// Run a whole background job — a replay of the table, a readiness pass, a coin pick — inside
-/// the tuner's search pool, so its CPU counts against the tuner's budget rather than adding a
-/// thread on top of a running search.
-///
-/// The caller's read-cancellation token ([`crate::db::current_read_cancellation`]) is a
-/// thread-local, so it is carried onto the pool thread: without it the job's own
-/// `current_is_cancelled` checks would read `false` and an abandoned job would run to its end.
-///
-/// Args:
-///     f: The job.
-///
-/// Returns:
-///     Whatever `f` returns.
-pub fn install_job<R: Send>(f: impl FnOnce() -> R + Send) -> R {
-    let cancellation = crate::db::current_read_cancellation();
-    install(move || match cancellation {
-        Some(cancellation) => crate::db::with_read_cancellation(cancellation, f),
-        None => f(),
-    })
-}
-
-/// Map `items` in parallel inside the tuner's search pool, each task under the caller's
-/// read-cancellation token — for a crate that has no rayon of its own (the readiness pass).
-///
-/// The token is a thread-local ([`crate::db::current_read_cancellation`]), so it is carried
-/// into every task: a task's own `current_is_cancelled` checks would otherwise read `false`.
-///
-/// Args:
-///     items: The work, one task each.
-///     f: The task; must not block on another thread's answer (it runs on a pool worker).
-///
-/// Returns:
-///     Each item's result, in the order of `items`.
-pub fn par_map_job<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
-    let cancellation = crate::db::current_read_cancellation();
-    install(|| {
-        items
-            .into_par_iter()
-            .map(|item| match &cancellation {
-                Some(cancellation) => {
-                    crate::db::with_read_cancellation(cancellation.clone(), || f(item))
-                }
-                None => f(item),
-            })
-            .collect()
-    })
-}
-
 /// Most threads of the pool the variant columns are scored on ([`install_column`]): a column is
 /// one replay of the sample, a fraction of a second on two threads, and a pool this small takes
 /// little from the tuner's budget, the rest of which is the search's ([`pool_split_of`]).
@@ -277,7 +233,7 @@ fn column_pool() -> Option<&'static rayon::ThreadPool> {
             .thread_name(|i| format!("moon-tuner-column-{i}"))
             .build()
             .inspect_err(|e| {
-                log::warn!("tuner: variant columns fall back to the search's pool — {e}")
+                log::warn!(target: "moon_core::db::tuner::threshold_search::search", "tuner: variant columns fall back to the search's pool — {e}")
             })
             .ok()
     })
@@ -292,7 +248,8 @@ fn column_pool() -> Option<&'static rayon::ThreadPool> {
 ///
 /// Returns:
 ///     Whatever `f` returns.
-pub(crate) fn install_column<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+#[doc(hidden)]
+pub fn install_column<R: Send>(f: impl FnOnce() -> R + Send) -> R {
     match column_pool() {
         Some(pool) => pool.install(f),
         None => install(f),
@@ -307,7 +264,8 @@ pub(crate) fn install_column<R: Send>(f: impl FnOnce() -> R + Send) -> R {
 ///
 /// The low bit is forced on because xorshift64* is degenerate on a zero state and the mix can
 /// legitimately produce zero.
-pub(crate) fn restart_seed(base: u64, restart: usize) -> u64 {
+#[doc(hidden)]
+pub fn restart_seed(base: u64, restart: usize) -> u64 {
     // splitmix64, the standard companion mixer for seeding a weaker generator.
     let mut z = (base ^ restart as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -496,11 +454,11 @@ pub(super) struct Columns {
 /// Returns:
 ///     Whether the trade stays in under those bounds.
 fn value_passes(fi: usize, v: f64, from: Option<f64>, to: Option<f64>) -> bool {
-    let spec = &super::super::FIELDS[fi];
+    let spec = &crate::fields::FIELDS[fi];
     let from = from.filter(|v| !spec.bound_is_off(false, *v));
     let to = to.filter(|v| !spec.bound_is_off(true, *v));
     let min_ok = match from {
-        Some(_) if spec.class == super::super::FieldClass::Detect && !v.is_finite() => true,
+        Some(_) if spec.class == FieldClass::Detect && !v.is_finite() => true,
         Some(bound) => v >= bound,
         None => true,
     };
@@ -534,7 +492,7 @@ type EdgeMask = (Vec<bool>, Vec<bool>);
 /// Derive saved-bound eligibility from observed extrema, carrying across empty bins.
 /// Outer edges may open a zero-off side because they already admit every row on that side.
 pub(super) fn saved_edge_mask(
-    spec: &super::super::FieldSpec,
+    spec: &FieldSpec,
     bins: &[u16],
     values: &[f64],
     ne: usize,
@@ -636,9 +594,9 @@ impl Search {
         let mut edges: Vec<Vec<f64>> = Vec::with_capacity(nf);
         let mut bins: Vec<u16> = Vec::with_capacity(nf * n);
         for (fi, col) in cols.vals.iter().enumerate() {
-            let detect = super::super::FIELDS
+            let detect = crate::fields::FIELDS
                 .get(fi)
-                .is_some_and(|spec| spec.class == super::super::FieldClass::Detect);
+                .is_some_and(|spec| spec.class == FieldClass::Detect);
             // Missing Detect values stay out of the edges. Counted as zeros they pile up at the
             // bottom, and every Min then looks like it removed those deals.
             let mut sorted: Vec<f64> = if detect {
@@ -711,7 +669,7 @@ impl Search {
             .count();
         let eligible = (0..nf)
             .map(|fi| {
-                let spec = &super::super::FIELDS[fi];
+                let spec = &crate::fields::FIELDS[fi];
                 (spec.zero_disables() != (false, false)).then(|| {
                     saved_edge_mask(spec, &bins[fi * n..(fi + 1) * n], &cols.vals[fi][..n], ne)
                 })
@@ -760,7 +718,7 @@ impl Search {
                     let e = &self.edges[fi];
                     (from, to) = round_pair_outward(from, to, e[0], e[self.ne]);
                 }
-                let (from, to) = super::super::FIELDS[fi].canonical_bounds(from, to);
+                let (from, to) = crate::fields::FIELDS[fi].canonical_bounds(from, to);
                 (from.is_some() || to.is_some()).then_some((fi, from, to))
             })
             .collect()
@@ -1284,7 +1242,7 @@ impl Search {
             self.min_n,
             tot_c,
             floor,
-            super::super::FIELDS[fi].min_only(),
+            crate::fields::FIELDS[fi].min_only(),
             self.eligible[fi]
                 .as_ref()
                 .map(|(lower, upper)| (lower.as_slice(), upper.as_slice())),

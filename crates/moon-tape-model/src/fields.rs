@@ -1,4 +1,8 @@
-use super::comment_field;
+//! Report fields and the bounds their persisted settings support.
+
+/// The numeric price delta derived from a Drops comment.
+#[doc(hidden)]
+pub const DROPS_PRICE_DELTA: &str = "xpricedelta";
 
 /// Field class indicating which strategy Ignore flag disables its filter.
 /// `IgnoreFilters` disables ALL classes; `IgnoreDelta` and `IgnoreVolume` disable their own.
@@ -82,7 +86,8 @@ impl FieldSpec {
     }
 
     /// Turn saved zero-off values and an unsavable Max into absent bounds before scoring.
-    pub(super) fn canonical_bounds(&self, from: f64, to: f64) -> (Option<f64>, Option<f64>) {
+    #[doc(hidden)]
+    pub fn canonical_bounds(&self, from: f64, to: f64) -> (Option<f64>, Option<f64>) {
         (
             (!self.bound_is_off(false, from)).then_some(from),
             (!self.min_only() && !self.bound_is_off(true, to)).then_some(to),
@@ -292,7 +297,7 @@ pub const FIELDS: &[FieldSpec] = &[
     // `comment_field`. The strategy fires once it reaches `DropsPriceDelta`, so raising that
     // parameter to X drops exactly the deals below X; there is no Max parameter.
     field(
-        comment_field::DROPS_PRICE_DELTA,
+        DROPS_PRICE_DELTA,
         "xPriceDelta",
         FieldClass::Detect,
         Some("DropsPriceDelta"),

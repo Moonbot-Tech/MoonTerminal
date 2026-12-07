@@ -39,10 +39,10 @@ struct Signals {
     /// Points scored by the restarts that finished. See [`SearchHandle::finished_scored`].
     finished_scored: AtomicUsize,
     /// Test seam: finish at the first answer. See [`SearchHandle::finish_on_answer`].
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     finish_on_answer: AtomicBool,
     /// Test seam: turn the armed finish into a hard cancel at the first answer.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     cancel_on_answer: AtomicBool,
 }
 
@@ -127,7 +127,8 @@ impl SearchHandle {
     }
 
     /// Record one finished restart. An abandoned restart never calls this.
-    pub(crate) fn record_restart(&self) {
+    #[doc(hidden)]
+    pub fn record_restart(&self) {
         self.0.completed.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -139,7 +140,8 @@ impl SearchHandle {
     }
 
     /// Record one outer point scored by a whole inner search.
-    pub(crate) fn record_point(&self) {
+    #[doc(hidden)]
+    pub fn record_point(&self) {
         self.0.points.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -153,7 +155,8 @@ impl SearchHandle {
     }
 
     /// Record one point scored by a restart.
-    pub(crate) fn record_scored(&self) {
+    #[doc(hidden)]
+    pub fn record_scored(&self) {
         self.0.scored.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -165,7 +168,8 @@ impl SearchHandle {
 
     /// Record the points of a restart that finished, just before [`Self::record_restart`]: a
     /// reader then never sees a finished restart whose points are missing from the sum.
-    pub(crate) fn record_finished_scored(&self, points: usize) {
+    #[doc(hidden)]
+    pub fn record_finished_scored(&self, points: usize) {
         self.0.finished_scored.fetch_add(points, Ordering::Relaxed);
     }
 
@@ -182,7 +186,8 @@ impl SearchHandle {
     }
 
     /// Mark that a unit of work was dropped unfinished. One-way, like cancellation.
-    pub(crate) fn note_abandoned(&self) {
+    #[doc(hidden)]
+    pub fn note_abandoned(&self) {
         self.0.abandoned.store(true, Ordering::Relaxed);
     }
 
@@ -251,5 +256,7 @@ impl SearchHandle {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+mod test_seams;
 #[cfg(test)]
 mod tests;

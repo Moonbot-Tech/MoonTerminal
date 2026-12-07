@@ -34,7 +34,7 @@ use std::ops::Range;
 use super::ComposeDecision;
 use super::handle::SearchHandle;
 use super::search::Search;
-use crate::db::metrics::improvement_margin;
+use crate::metrics::improvement_margin;
 
 mod ranking;
 
@@ -47,6 +47,9 @@ use ranking::{adaptive_width, worst_fold};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "test-support")]
+pub(super) mod snapshot;
 
 /// Branches retained at an unambiguous composition depth.
 ///
@@ -129,7 +132,7 @@ pub(super) struct Fold {
     /// recomputing it per candidate would answer identically thousands of times per run. It is
     /// built by [`Self::new`] so no caller can scope it to the FIT prefix by accident, which
     /// would bias every lift in one direction while every number still looked plausible.
-    base: crate::db::metrics::Tally,
+    base: crate::metrics::Tally,
 }
 
 impl Fold {
@@ -293,7 +296,7 @@ fn budget_for(cores: usize) -> Option<ComposeBudget> {
     }
     Some(ComposeBudget {
         folds: 5,
-        max_fields: super::super::FIELDS.len(),
+        max_fields: crate::fields::FIELDS.len(),
         beam_width_min: BEAM_WIDTH_MIN,
         beam_width_max: BEAM_WIDTH_MAX,
         seed_groups: SEED_GROUPS,
@@ -341,7 +344,7 @@ struct Quality {
 ///
 /// Returns:
 ///     Finite metrics used by ranking and robust acceptance.
-fn quality_on(tally: crate::db::metrics::Tally, base: &crate::db::metrics::Tally) -> Quality {
+fn quality_on(tally: crate::metrics::Tally, base: &crate::metrics::Tally) -> Quality {
     let trades = tally.n as f64;
     // An empty baseline leaves nothing to be better than, so the fold contributes no lift rather
     // than an infinity. `Tally::avg` already answers zero there, and `retention` is zero for the
