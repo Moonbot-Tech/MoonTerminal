@@ -914,6 +914,10 @@ pub fn infer_tick(ticks: &[Tick]) -> Option<f64> {
 
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
+pub mod bench_api;
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
 pub mod fixtures;
 
 #[cfg(test)]

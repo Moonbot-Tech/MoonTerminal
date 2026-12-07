@@ -253,7 +253,7 @@ impl KlineRoute {
     /// OKX, which does not refuse an over-large `limit` — it silently serves fewer rows, so an
     /// optimistic number there is exactly the truncation this doc comment warns about.
     ///
-    /// The widest window this module ever asks for is [`super::MAX_SPAN_MS`], seven days, or
+    /// The nominal [`replay context budget`](super::replay_window_ms) is seven days, or
     /// 10_080 one-minute bars. Against these caps that is 6 requests for Gate futures, 11 for Gate
     /// spot, 21 for Hyperliquid, 34 for OKX and 51 for BitGet. Only the last is close enough to
     /// [`super::worker::JOB_DEADLINE`] to reach it on a slow day, and the honest outcome there is

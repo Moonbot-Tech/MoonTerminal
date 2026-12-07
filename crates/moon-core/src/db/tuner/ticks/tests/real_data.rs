@@ -30,9 +30,9 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
+use super::super::bench_api::{fact_anchor, take_latency_ms};
 use super::super::calibrate;
 use super::super::exit::ExitModel;
-use super::super::fixtures::{fact_anchor, take_latency_ms};
 use super::super::mshot::DEFAULT_LATENCY_MS;
 use super::super::params::{StrategyValues, exit_params, mshot_params, param_keys};
 use super::super::*;
@@ -56,7 +56,7 @@ mod stop_logs;
 
 /// Verification details used only by the offline harness.
 mod verify {
-    pub use moon_tape_model::ticks::fixtures::verify::*;
+    pub use moon_tape_model::ticks::bench_api::verify::*;
     pub use moon_tape_model::ticks::verify::*;
 }
 

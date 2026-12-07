@@ -9,14 +9,12 @@ pub const MINUTE_MS: i64 = 60_000;
 /// Minimum history before entry, so the setup can be read in its broader market context.
 ///
 /// This is a floor against proportional padding, not additional padding for long positions.
-#[doc(hidden)]
-pub const LEAD_FLOOR_MS: i64 = 6 * 60 * MINUTE_MS;
+const LEAD_FLOOR_MS: i64 = 6 * 60 * MINUTE_MS;
 
 /// Minimum history after exit, so the continuation or reversal remains available when zooming out.
 ///
 /// The future portion is naturally unavailable for a recently closed trade.
-#[doc(hidden)]
-pub const TRAIL_FLOOR_MS: i64 = 2 * 60 * MINUTE_MS;
+const TRAIL_FLOOR_MS: i64 = 2 * 60 * MINUTE_MS;
 
 /// Budget on the CONTEXT a replay pays for, in milliseconds — not a ceiling on the window.
 ///
@@ -30,15 +28,13 @@ pub const TRAIL_FLOOR_MS: i64 = 2 * 60 * MINUTE_MS;
 /// [`ReplayWindow::over_budget`]. It used to CENTRE the window here instead, which on a long
 /// enough position pushed the entry and the exit outside their own picture — the defect this
 /// module exists to remove, not one it may reintroduce at the top of its range.
-#[doc(hidden)]
-pub const MAX_SPAN_MS: i64 = 7 * 24 * 60 * MINUTE_MS;
+const MAX_SPAN_MS: i64 = 7 * 24 * 60 * MINUTE_MS;
 
 /// Fraction of the trade's own duration added on each side as market context.
 ///
 /// The goal is a picture of the trade IN CONTEXT — what price did BEFORE the entry and AFTER the
 /// exit — so a window clipped exactly to the position would answer the wrong question.
-#[doc(hidden)]
-pub const CONTEXT_FRACTION: f64 = 0.5;
+const CONTEXT_FRACTION: f64 = 0.5;
 
 /// How far before the entry and past the exit a MODEL's request treats the tape as part of the
 /// trade itself (walked under the trade budget, never cut short by the normal page ceiling):
@@ -58,6 +54,8 @@ pub const MODEL_PAD_MS: i64 = 30_000;
 pub const KEEP_RAW_MS: i64 = 30_000;
 
 /// Ceiling in seconds for the configured replay margin.
+///
+/// This is the last of the terminal's configured margin steps (`TRADE_MARGIN_STEPS_S`).
 pub const MAX_TRADE_MARGIN_S: u32 = 7200;
 
 /// The inclusive millisecond window a replay covers.
@@ -88,11 +86,11 @@ pub struct ReplayWindow {
     /// them must read the same position as long or short whatever the Storage tab did
     /// meanwhile.
     pub long_position_ms: i64,
-    /// Whether this window is WIDER than [`MAX_SPAN_MS`] because its floors demanded it.
+    /// Whether this window exceeds the context budget described by [`replay_window_with`].
     ///
     /// Renamed from `clipped`, and the rename is the point: the field used to mean "half the
     /// position was thrown away to fit the budget", which is no longer a thing that can happen —
-    /// [`LEAD_FLOOR_MS`] and [`TRAIL_FLOOR_MS`] are honoured whatever the budget says. What is
+    /// The lead and trail floors are honoured whatever the budget says. What is
     /// worth telling a caller now is the opposite fact: this fetch is expensive and may come back
     /// as a retryable failure rather than a chart.
     ///
@@ -195,14 +193,11 @@ impl ReplayWindow {
 
 /// Compute the window to fetch around one trade from millisecond bounds.
 ///
-/// The window is the position padded by [`CONTEXT_FRACTION`] of its own duration on each side, so
-/// a long trade gets proportionally more context than a short one — but never less than
-/// [`LEAD_FLOOR_MS`] before the entry and [`TRAIL_FLOOR_MS`] after the exit, which is what makes
-/// a forty-second scalp a picture of a market rather than a picture of two candles. The result is
-/// then trimmed back toward those floors — never past them — when the result outruns
-/// [`MAX_SPAN_MS`]. The budget spends the CONTEXT, so an exit with no bars after it is not a
-/// state this function can produce at any position length. Sub-second opens and closes are
-/// legitimate.
+/// The window adds half the position's duration on each side, with at least six hours before
+/// entry and two hours after exit. Even a forty-second scalp gets enough history to show the
+/// surrounding market. When the result exceeds the seven-day context budget, the proportional
+/// padding is trimmed toward those floors. Every position keeps post-exit context, and
+/// sub-second timestamps are valid.
 ///
 /// Args:
 ///     open_ms: Position open, in Unix milliseconds.

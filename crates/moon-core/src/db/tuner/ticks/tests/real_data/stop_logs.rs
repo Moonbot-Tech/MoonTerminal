@@ -9,9 +9,9 @@ use rusqlite::{Connection, OpenFlags};
 use super::core_log::{
     self, CoreEvent, DealKey, LevelKind, Match, StopFire, StopLevelEvent, TakeBranch,
 };
+use crate::db::tuner::ticks::bench_api::{FastPriceState, stop_side, verify::is_stop_reason};
 use crate::db::tuner::ticks::exit::line::LineWalk;
 use crate::db::tuner::ticks::exit::stops::StopTrigger;
-use crate::db::tuner::ticks::fixtures::{FastPriceState, stop_side, verify::is_stop_reason};
 use crate::db::tuner::ticks::settings::FastPrice;
 use crate::db::tuner::ticks::{
     Deal, ExitKind, ExitModel, ExitParams, Fill, ModelSettings, record, verify,

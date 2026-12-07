@@ -31,7 +31,7 @@ fn ema_holdout(
     own_profit: f64,
     suggestion_profit: f64,
 ) {
-    use crate::db::tuner::ticks::{ExitModel, fixtures::formula_source, params, record, verify};
+    use crate::db::tuner::ticks::{ExitModel, bench_api::formula_source, params, record, verify};
     let mut summaries = [
         super::super::EmaFilterCheck::default(),
         super::super::EmaFilterCheck::default(),

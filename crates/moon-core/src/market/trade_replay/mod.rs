@@ -302,14 +302,8 @@ impl ReplayIntent {
 
 /// Compute the window to fetch around one trade from millisecond bounds.
 ///
-/// The window is the position padded by [`CONTEXT_FRACTION`](moon_tape_model::window::CONTEXT_FRACTION) of its own duration on each side, so
-/// a long trade gets proportionally more context than a short one — but never less than
-/// [`LEAD_FLOOR_MS`](moon_tape_model::window::LEAD_FLOOR_MS) before the entry and [`TRAIL_FLOOR_MS`](moon_tape_model::window::TRAIL_FLOOR_MS) after the exit, which is what makes
-/// a forty-second scalp a picture of a market rather than a picture of two candles. The result is
-/// then trimmed back toward those floors — never past them — when the result outruns
-/// [`MAX_SPAN_MS`](moon_tape_model::window::MAX_SPAN_MS). The budget spends the CONTEXT, so an exit with no bars after it is not a
-/// state this function can produce at any position length. Sub-second opens and closes are
-/// legitimate.
+/// Uses the context rules in [`replay_window_with`] and captures the terminal's current
+/// long-position threshold for a valid window.
 ///
 /// Args:
 ///     open_ms: Position open, in Unix milliseconds.

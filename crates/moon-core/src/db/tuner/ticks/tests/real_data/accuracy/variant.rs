@@ -2,8 +2,9 @@
 
 use super::{compat, load::Loaded};
 use crate::db::tuner::ticks::{
-    ModelSettings, PRICE_TOLERANCE, TICK_PARAMS, entry_model_for,
-    fixtures::verify::is_stop_reason,
+    ModelSettings, PRICE_TOLERANCE, TICK_PARAMS,
+    bench_api::verify::is_stop_reason,
+    entry_model_for,
     params::{StrategyValues, exit_params},
     profit_pct, simulate, verify,
 };
