@@ -1,13 +1,14 @@
 //! Moonbot's "Автостарт" page, control for control — and the second page of this window that is
 //! fully LIVE.
 //!
-//! Every switch, box and slider here edits `moon_core::feed::AutoStartSettings` or
-//! `BtcBlinkSettings`, both of which the terminal projects and `moon_core::feed::CORE_FIELDS`
-//! lists, so OK sends what the page shows. The compact popup draws the same fields in its
+//! Every switch, box and slider here but the four read-only boxes below edits
+//! `moon_core::feed::AutoStartSettings` or `BtcBlinkSettings`, both of which the terminal projects
+//! and `moon_core::feed::CORE_FIELDS` lists, so OK sends what the page shows. The compact popup draws the same fields in its
 //! own compact order; this page follows Moonbot's layout instead, row for row.
 //!
-//! One box is drawn but never edited: remember-state, which a core serving this terminal always
-//! clears — see [`remember_state_row`].
+//! Four boxes are drawn but never edited: Start, Auto-detect and Strategies, which a core serving
+//! this terminal always turns on at startup, and remember-state, which it always clears — see
+//! [`startup_boxes_row`] and [`remember_state_row`].
 //!
 //! One row edits another area: the cancel-entries-on-exit switch under auto-update, which Moonbot
 //! 7.73 N5 moved here from its General page. The terminal projects it with the General page's
@@ -381,6 +382,71 @@ fn remember_state_row(checked: bool, view: &Entity<CoreExpertView>) -> impl Into
     )
 }
 
+/// Moonbot's three "turn on at startup" boxes — Start, Auto-detect, Strategies — drawn read-only
+/// with the reason on hover.
+///
+/// A core serving MoonProto clients turns all three on at every start and launches the strategies
+/// that are checked, whatever this page says (confirmed by the core's developer after #1525), so a
+/// box the user could untick would promise a startup the core never performs. Like
+/// [`remember_state_row`], the boxes show the core's own values and stage nothing: `flag` draws
+/// them disabled, and the setter writes nothing, so OK only ever carries back what the core
+/// reported. One tooltip covers the row, since the reason is the same for all three.
+///
+/// Args:
+///     start: The core's Start value.
+///     detect: The core's Auto-detect value.
+///     strategies: The core's Strategies value.
+///     view: Window entity [`flag`] takes; nothing is staged through it.
+///     cx: Application context for the theme's spacing.
+///
+/// Returns:
+///     The three disabled checkboxes inside one tooltip target.
+fn startup_boxes_row(
+    start: bool,
+    detect: bool,
+    strategies: bool,
+    view: &Entity<CoreExpertView>,
+    cx: &App,
+) -> impl IntoElement {
+    // Content-sized row: the tooltip answers over the boxes and their captions, not the empty width.
+    h_flex().child(
+        div()
+            .id("exp-as-startup-why")
+            .tooltip(text_tooltip(
+                t!("core_settings.as_startup_locked").to_string(),
+            ))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(design::ui_px(cx, 18.0))
+                    .child(flag(
+                        "exp-as-start",
+                        t!("core_settings.as_start").to_string(),
+                        start,
+                        false,
+                        view,
+                        |_, _| {},
+                    ))
+                    .child(flag(
+                        "exp-as-detect",
+                        t!("core_settings.as_detect").to_string(),
+                        detect,
+                        false,
+                        view,
+                        |_, _| {},
+                    ))
+                    .child(flag(
+                        "exp-as-strats",
+                        t!("core_settings.as_strats").to_string(),
+                        strategies,
+                        false,
+                        view,
+                        |_, _| {},
+                    )),
+            ),
+    )
+}
+
 /// Build the page.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn body(
@@ -407,36 +473,13 @@ pub(super) fn body(
             p,
             cx,
         ))
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .gap(design::ui_px(cx, 18.0))
-                .child(flag(
-                    "exp-as-start",
-                    t!("core_settings.as_start").to_string(),
-                    a.auto_start,
-                    true,
-                    view,
-                    |d, on| d.auto_start.auto_start = on,
-                ))
-                .child(flag(
-                    "exp-as-detect",
-                    t!("core_settings.as_detect").to_string(),
-                    a.auto_detect_on,
-                    true,
-                    view,
-                    |d, on| d.auto_start.auto_detect_on = on,
-                ))
-                .child(flag(
-                    "exp-as-strats",
-                    t!("core_settings.as_strats").to_string(),
-                    a.strategies_on,
-                    true,
-                    view,
-                    |d, on| d.auto_start.strategies_on = on,
-                )),
-        )
+        .child(startup_boxes_row(
+            a.auto_start,
+            a.auto_detect_on,
+            a.strategies_on,
+            view,
+            cx,
+        ))
         .child(remember_state_row(a.remember_state, view))
         .child(flag(
             "exp-as-update",
