@@ -535,3 +535,83 @@ fn forget_across_cores_preserves_live_and_other_group_history() {
         assert_eq!(remaining, vec![(11, 2), (22, 2), (33, 1), (33, 2)]);
     }
 }
+
+/// Pins the head write on each path that stores no new version — the false-positive hash change,
+/// the unchanged restore and the unchanged restore under another hash. Dropping the head UPSERT or
+/// the cache refresh on any of them leaves a stale hash cached, so every later echo of the same set
+/// is re-diffed and counted as a change; dropping a `writes` bump misreports the changed count.
+#[test]
+fn unversioned_head_writes_refresh_cache_and_count() {
+    const CORE: u64 = 7;
+    let key = (CORE as i64, 1);
+    let (conn, mut st) = setup();
+    let one = [dump(1, "A", 5, "x")];
+    let both = [dump(1, "A", 5, "x"), dump(2, "B", 3, "x")];
+    let only_two = [dump(2, "B", 3, "x")];
+    let stored_hash = |conn: &Connection| -> (i64, i64) {
+        conn.query_row(
+            "SELECT content_hash, deleted FROM strategies WHERE strategy_id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        apply_full_set(&conn, &mut st, CORE, "core", true, &one).unwrap(),
+        1
+    );
+    let real = st.heads[&key].content_hash;
+
+    // A live head cached under another hash with the same content: refreshed, not versioned.
+    st.heads.get_mut(&key).unwrap().content_hash ^= 1;
+    assert_eq!(
+        apply_full_set(&conn, &mut st, CORE, "core", false, &one).unwrap(),
+        1
+    );
+    assert_eq!(st.heads[&key].content_hash, real, "cache refreshed");
+    assert_eq!(stored_hash(&conn), (real, 0));
+    assert_eq!(versions(&conn, 1).len(), 1, "no version for an empty diff");
+    assert_eq!(
+        apply_full_set(&conn, &mut st, CORE, "core", false, &one).unwrap(),
+        0
+    );
+
+    // Deleted (2 is created, 1 is deleted), then restored unchanged: the version is reopened.
+    assert_eq!(
+        apply_full_set(&conn, &mut st, CORE, "core", false, &only_two).unwrap(),
+        2
+    );
+    assert!(st.heads[&key].deleted);
+    assert_eq!(
+        apply_full_set(&conn, &mut st, CORE, "core", false, &both).unwrap(),
+        1
+    );
+    assert!(!st.heads[&key].deleted, "cache revived");
+    assert_eq!(st.heads[&key].content_hash, real);
+    assert_eq!(stored_hash(&conn), (real, 0));
+    assert_eq!(
+        apply_full_set(&conn, &mut st, CORE, "core", false, &both).unwrap(),
+        0
+    );
+
+    // Deleted again, then restored unchanged under another cached hash: reopened as well.
+    assert_eq!(
+        apply_full_set(&conn, &mut st, CORE, "core", false, &only_two).unwrap(),
+        1
+    );
+    st.heads.get_mut(&key).unwrap().content_hash ^= 1;
+    assert_eq!(
+        apply_full_set(&conn, &mut st, CORE, "core", false, &both).unwrap(),
+        1
+    );
+    assert!(!st.heads[&key].deleted, "cache revived");
+    assert_eq!(st.heads[&key].content_hash, real, "cache refreshed");
+    assert_eq!(stored_hash(&conn), (real, 0));
+    assert_eq!(
+        apply_full_set(&conn, &mut st, CORE, "core", false, &both).unwrap(),
+        0
+    );
+    let v = versions(&conn, 1);
+    assert_eq!(v.len(), 1, "every restore reopened the one version");
+    assert!(v[0].2.is_none(), "and left it open");
+}
