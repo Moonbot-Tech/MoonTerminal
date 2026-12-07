@@ -141,6 +141,24 @@ fn the_query_and_the_id_are_encoded_so_they_cannot_change_the_path() {
     );
 }
 
+/// `site_search`'s schema declares `limit` an integer, and JSON Schema counts `3.0` as one, so the
+/// validator in `invoke` lets it through. The site must then be asked for 3 hits — the integer the
+/// schema admitted, as `tools::number` reads every other tool's integers — not for its own default.
+#[test]
+fn a_search_limit_written_as_3_0_is_sent_as_3() {
+    let (client, script) = scripted(vec![ok(json!({}))], vec![]);
+    client
+        .search(&json!({"query":"core","lang":"en","limit":3.0}))
+        .unwrap();
+    let asked = script.asked.lock().unwrap().clone();
+    let search = url::Url::parse(&asked[0]).unwrap();
+    let limit = search
+        .query_pairs()
+        .find(|(key, _)| key == "limit")
+        .map(|(_, value)| value.into_owned());
+    assert_eq!(limit.as_deref(), Some("3"), "asked {}", asked[0]);
+}
+
 #[test]
 fn a_bare_dot_segment_is_encoded_and_cannot_reach_another_endpoint() {
     let (client, script) = scripted(vec![ok(json!({}))], vec![]);
