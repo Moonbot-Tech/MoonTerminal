@@ -217,6 +217,90 @@ fn chips_stay_apart_and_inside() {
     );
 }
 
+/// The volume's scale label sits on the peak line at the left end, and moves to the next free
+/// place when the stop, an order or a fill is there; with every place taken it keeps the first.
+#[test]
+fn the_volume_scale_label_sits_on_the_peak_and_steps_aside() {
+    let line = peak_y();
+    let free = scale_label_place(120.0, 16.0, &[]).unwrap();
+    assert_eq!(free.0, PLOT_LEFT + 8.0);
+    assert!(free.3 <= line && free.3 > line - 4.0, "{free:?} vs {line}");
+    // An order step along the left end, just above the line.
+    let step = (PLOT_LEFT, line - 10.0, PLOT_LEFT + 300.0, line - 7.0);
+    let right = scale_label_place(120.0, 16.0, &[step]).unwrap();
+    assert!(
+        right.2 <= PLOT_RIGHT && right.0 > PLOT_LEFT + 300.0,
+        "{right:?}"
+    );
+    assert!(right.3 <= line);
+    // A stop line across the whole plot just above the line: under it.
+    let stop = (PLOT_LEFT, line - 10.0, PLOT_RIGHT, line - 8.0);
+    let under = scale_label_place(120.0, 16.0, &[stop]).unwrap();
+    assert!(under.1 >= line, "{under:?}");
+    // Nowhere free: the place that covers least — here the thin stop line above, not the order
+    // resting across the whole band under it.
+    let rest = (PLOT_LEFT, line, PLOT_RIGHT, PLOT_BOTTOM);
+    assert_eq!(scale_label_place(120.0, 16.0, &[stop, rest]), Some(free));
+    // Everything equally covered: the first place, not none.
+    let all = (PLOT_LEFT, PLOT_TOP, PLOT_RIGHT, PLOT_BOTTOM);
+    assert_eq!(scale_label_place(120.0, 16.0, &[all]), Some(free));
+}
+
+/// The stop and the orders tell the volume scale where they are drawn: a stop or an order step at
+/// the label's height must push it aside, which it can only do if their boxes were recorded.
+#[test]
+fn the_stop_and_the_orders_record_where_they_are_drawn() {
+    let plot = Plot {
+        t0: 0,
+        t1: 1_000,
+        low: 0.0,
+        high: 100.0,
+    };
+    let scale = PriceScale::fit([0.0, 100.0].into_iter()).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, PANEL);
+    let mut text = Text::default();
+    let mut taken = Vec::new();
+    stop_level(&mut canvas, &mut text, &plot, &scale, 20.0, &mut taken);
+    let y = plot.y(20.0);
+    assert!(
+        taken
+            .iter()
+            .any(|r| r.1 <= y && r.3 >= y && r.2 - r.0 > 1_000.0)
+    );
+    let at_label = scale_label_place(120.0, 16.0, &[]).unwrap();
+    let price = plot.low
+        + (PLOT_BOTTOM - at_label.3 + 6.0) as f64 / (PLOT_BOTTOM - PLOT_TOP) as f64
+            * (plot.high - plot.low);
+    let mut steps = Vec::new();
+    order_steps(
+        &mut canvas,
+        &plot,
+        &[(0, price)],
+        (500, 50.0),
+        INK,
+        &mut steps,
+    );
+    assert!(
+        steps.iter().any(|r| overlap_area(at_label, *r) > 0.0),
+        "{steps:?} vs {at_label:?}"
+    );
+    assert!(
+        steps.iter().any(|r| r.3 - r.1 > 100.0),
+        "the riser: {steps:?}"
+    );
+}
+
+/// A window that traded nothing writes no volume scale: a "0" over an empty band is no scale.
+#[test]
+fn an_empty_volume_band_writes_no_scale() {
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, PANEL);
+    let mut text = Text::default();
+    volume_scale(&mut canvas, &mut text, 0.0, "ACE", &[]);
+    assert!(canvas.px == Canvas::new(WIDTH, HEIGHT, PANEL).px);
+    volume_scale(&mut canvas, &mut text, 1_200.0, "ACE", &[]);
+    assert!(canvas.px != Canvas::new(WIDTH, HEIGHT, PANEL).px);
+}
+
 /// A day-long trade still draws, and its clock names the date.
 #[test]
 fn a_long_window_draws() {
