@@ -1058,6 +1058,7 @@ impl ReportPanel {
             dates_rendered: false,
             closed_only: scope.is_some(),
             selection: ReportSelection::default(),
+            double_click: double_click::RowDoubleClick::default(),
             needs_query: true,
             query_inflight: false,
             query_seq: 0,

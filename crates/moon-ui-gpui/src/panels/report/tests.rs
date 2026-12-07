@@ -1845,3 +1845,274 @@ fn coin_suggestions_paint_over_the_table_and_alone_take_its_clicks(cx: &mut gpui
         "the lifted list must sit above the table and occlude it"
     );
 }
+
+/// Rows in the double-click probe: enough to scroll, so the bottom one sits at the scroll limit.
+const PROBE_ROWS: usize = 40;
+
+/// What the double-click probe did: its selection, the rows it opened, and the panel's tracker.
+#[derive(Default)]
+struct DoubleClickLog {
+    selection: super::selection::ReportSelection,
+    tracker: super::double_click::RowDoubleClick,
+    opened: Vec<usize>,
+}
+
+/// The table above a strip that exists only while a row is selected, like the comment pane, with a
+/// COPY of `ReportPanel`'s double-click wiring (the panel cannot be built in a unit test): the root
+/// feeds the tracker its presses (capture inside, `on_mouse_down_out` outside), row clicks pass
+/// through `row_clicked`, and the table's double-click callback stands down for a series the
+/// tracker resolved. The panel's own copy is pinned by
+/// `the_panel_feeds_its_presses_and_row_clicks_to_the_double_click_tracker`.
+struct DoubleClickProbe {
+    state: gpui::Entity<moon_ui::MoonDataTableState>,
+    scroll: moon_ui::MoonVirtualListScrollHandle,
+    keys: std::rc::Rc<Vec<Option<super::selection::ReportRowKey>>>,
+    log: std::rc::Rc<std::cell::RefCell<DoubleClickLog>>,
+}
+
+impl gpui::Render for DoubleClickProbe {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, div, px};
+        use moon_ui::{MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn};
+        let strip = self.log.borrow().selection.current().is_some();
+        let (select_log, select_keys) = (self.log.clone(), self.keys.clone());
+        let (double_log, double_keys) = (self.log.clone(), self.keys.clone());
+        let table = MoonDataTable::new("probe-table", PROBE_ROWS, move |ix, _, _| {
+            let cell = div().child(format!("{ix}"));
+            let cell = if ix + 1 == PROBE_ROWS {
+                cell.debug_selector(|| "probe-last-row".into())
+            } else {
+                cell
+            };
+            MoonDataRow::new([MoonDataCell::element(cell)])
+        })
+        .state(&self.state)
+        .columns([MoonDataTableColumn::new("c", "c", 100.0)])
+        .track_scroll(&self.scroll)
+        .row_height(20.0)
+        .controlled_row_selection(true)
+        .on_select_row(move |row, window, _| {
+            let key = select_keys.get(row).copied().flatten();
+            let mut log = select_log.borrow_mut();
+            if log.tracker.row_clicked(key) {
+                log.selection.click(key, &select_keys, false, false);
+            }
+            window.refresh();
+        })
+        .on_double_click_row(move |row, window, _| {
+            let mut log = double_log.borrow_mut();
+            if log.tracker.resolved() {
+                return;
+            }
+            log.selection
+                .select_only(double_keys.get(row).copied().flatten());
+            log.opened.push(row);
+            window.refresh();
+        });
+        let (press_log, press_keys) = (self.log.clone(), self.keys.clone());
+        let out_log = self.log.clone();
+        div()
+            .capture_any_mouse_down(move |event, window, _| {
+                let mut log = press_log.borrow_mut();
+                let Some(key) = log
+                    .tracker
+                    .press(event.button, event.click_count, event.modifiers)
+                else {
+                    return;
+                };
+                if let Some(row) = press_keys.iter().position(|row_key| *row_key == Some(key)) {
+                    log.selection.select_only(Some(key));
+                    log.opened.push(row);
+                    window.refresh();
+                }
+            })
+            .on_mouse_down_out(move |_, _, _| out_log.borrow_mut().tracker.press_elsewhere())
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().child(table))
+            .children(strip.then(|| {
+                div()
+                    .flex_none()
+                    .h(px(50.0))
+                    .w_full()
+                    .debug_selector(|| "probe-strip".into())
+            }))
+    }
+}
+
+/// Open the probe scrolled to its bottom row, with `selected` as the starting selection.
+fn double_click_probe(
+    selected: Option<usize>,
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::VisualTestContext,
+    std::rc::Rc<std::cell::RefCell<DoubleClickLog>>,
+    Vec<Option<super::selection::ReportRowKey>>,
+) {
+    use gpui::{AppContext as _, ScrollStrategy, px, size};
+    cx.update(|cx| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Dark,
+                1.0,
+            ),
+            cx,
+        );
+    });
+    let keys: Vec<_> = (0..PROBE_ROWS as i64)
+        .map(|db_id| Some(super::selection::ReportRowKey::Legacy { core_uid: 1, db_id }))
+        .collect();
+    let mut log = DoubleClickLog::default();
+    if let Some(row) = selected {
+        log.selection.select_only(keys[row]);
+    }
+    let log = std::rc::Rc::new(std::cell::RefCell::new(log));
+    let scroll = moon_ui::MoonVirtualListScrollHandle::new();
+    let window = cx.open_window(size(px(300.0), px(300.0)), {
+        let (log, scroll, keys) = (log.clone(), scroll.clone(), keys.clone());
+        move |_, cx| DoubleClickProbe {
+            state: cx.new(|_| moon_ui::MoonDataTableState::new()),
+            scroll,
+            keys: std::rc::Rc::new(keys),
+            log,
+        }
+    });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    probe_draw(&mut visual);
+    scroll.scroll_to_item(PROBE_ROWS - 1, ScrollStrategy::Bottom);
+    probe_draw(&mut visual);
+    probe_draw(&mut visual);
+    (visual, log, keys)
+}
+
+/// Draw one frame, as the app does between two presses that are not instantaneous.
+fn probe_draw(visual: &mut gpui::VisualTestContext) {
+    visual.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+}
+
+/// One press and release of the left button at `at`, as the platform numbers it.
+fn probe_click(visual: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, count: usize) {
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    let modifiers = Modifiers::default();
+    visual.simulate_event(MouseDownEvent {
+        position: at,
+        modifiers,
+        button: MouseButton::Left,
+        click_count: count,
+        first_mouse: false,
+    });
+    visual.simulate_event(MouseUpEvent {
+        position: at,
+        modifiers,
+        button: MouseButton::Left,
+        click_count: count,
+    });
+}
+
+/// #1598, the pane disappears: the bottom row is the sole selection, the first press clears it,
+/// the frame drawn before the second press drops the comment pane and the table re-clamps its
+/// scroll, so the second press lands on another row. The trade under the FIRST press must open
+/// and stay highlighted.
+#[gpui::test]
+fn a_double_click_on_the_bottom_row_opens_that_row(cx: &mut gpui::TestAppContext) {
+    let (mut visual, log, keys) = double_click_probe(Some(PROBE_ROWS - 1), cx);
+    let at = visual
+        .debug_bounds("probe-last-row")
+        .expect("last row on screen")
+        .center();
+    probe_click(&mut visual, at, 1);
+    probe_draw(&mut visual);
+    probe_click(&mut visual, at, 2);
+    probe_draw(&mut visual);
+    let log = log.borrow();
+    assert_eq!(log.opened, vec![PROBE_ROWS - 1]);
+    assert_eq!(log.selection.current(), keys[PROBE_ROWS - 1]);
+    assert_eq!(log.selection.len(), 1);
+}
+
+/// #1598, the pane appears: nothing is selected, the first press selects the bottom row and the
+/// frame before the second press puts the comment pane over the spot it was clicked at. The
+/// second press lands on the pane, and the trade must still open.
+#[gpui::test]
+fn a_double_click_whose_second_press_lands_on_the_new_pane_opens_the_row(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (mut visual, log, keys) = double_click_probe(None, cx);
+    let at = visual
+        .debug_bounds("probe-last-row")
+        .expect("last row on screen")
+        .center();
+    probe_click(&mut visual, at, 1);
+    probe_draw(&mut visual);
+    assert!(
+        visual
+            .debug_bounds("probe-strip")
+            .is_some_and(|strip| strip.contains(&at)),
+        "control: the pane must now cover the point of the first press"
+    );
+    probe_click(&mut visual, at, 2);
+    probe_draw(&mut visual);
+    let log = log.borrow();
+    assert_eq!(log.opened, vec![PROBE_ROWS - 1]);
+    assert_eq!(log.selection.current(), keys[PROBE_ROWS - 1]);
+}
+
+/// #1598: the probe above proves the tracker against real GPUI dispatch, but only through its own
+/// copy of the wiring; `ReportPanel` cannot be built in a unit test, so the panel's copy is pinned
+/// here at the source level, as the other wiring tests in this file are.
+///
+/// Mutations: dropping the root's `capture_any_mouse_down` or `on_mouse_down_out`, moving either off
+/// the panel root, dropping the `row_clicked` gate in `select_report_row` or moving it after the
+/// selection click, or dropping the `resolved()` stand-down in the table's double-click callback.
+#[test]
+fn the_panel_feeds_its_presses_and_row_clicks_to_the_double_click_tracker() {
+    let render = code_only(include_str!("render.rs"));
+    let body = braced_body(&render, "fn render(");
+    let root_at = body
+        .find(".id(\"report-panel\")")
+        .expect("the panel root keeps its id");
+    let root_end = root_at
+        + body[root_at..]
+            .find(".on_key_down(cx.listener(Self::on_report_key))")
+            .expect("the panel root keeps its key handler");
+    let root = &body[root_at..root_end];
+    let capture_at = root
+        .find(".capture_any_mouse_down(")
+        .expect("the panel root must feed its presses to the tracker before any child");
+    assert!(root[capture_at..].contains("this.on_report_press(event, cx)"));
+    let out_at = root
+        .find(".on_mouse_down_out(")
+        .expect("the panel root must tell the tracker about presses outside it");
+    assert!(root[out_at..].contains("this.double_click.press_elsewhere()"));
+
+    let table = braced_body(&render, "pub(super) fn table_el(");
+    let double_at = table
+        .find(".on_double_click_row(")
+        .expect("the table keeps its double-click callback");
+    let stand_down_at = double_at
+        + table[double_at..]
+            .find("this.double_click.resolved()")
+            .expect("the table callback must stand down for a resolved double-click");
+    let open_at = double_at
+        + table[double_at..]
+            .find("this.open_trade_detail(row, cx)")
+            .expect("the table callback still opens the fallback double-click");
+    assert!(stand_down_at < open_at);
+
+    let actions = code_only(include_str!("actions.rs"));
+    let select = braced_body(&actions, "pub(super) fn select_report_row(");
+    let gate_at = select
+        .find("self.double_click.row_clicked(key)")
+        .expect("a row click must pass through the tracker");
+    let click_at = select
+        .find(".click(")
+        .expect("a row click still reaches the selection");
+    assert!(gate_at < click_at);
+}
