@@ -70,7 +70,10 @@ pub struct SpecialSettings {
     pub iceberg_step: f64,
     /// `trading.sell_x2_level`: the volume percentile above which the sell quantity doubles.
     pub sell_x2_level: i32,
-    /// `trading.no_trades_markets_text`: tickers that generate no signals, one per line.
+    /// `trading.no_trades_markets_text`: tickers whose trade stream the core leaves out of its
+    /// subscription, in one line separated by commas, matched without regard to case — the text
+    /// Moonbot's own box stores. Not the coin blacklist, and not a list of lines. Only a Binance
+    /// USDT Futures core acts on it, resubscribing its trade stream when the list changes.
     pub no_trades_markets_text: String,
     /// `trading.orders_control.liq_control`: watch how near a position is to liquidation.
     pub liq_control: bool,
