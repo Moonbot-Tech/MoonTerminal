@@ -608,7 +608,7 @@ impl StrategiesView {
         }
         self.note_split_folders(split_folders, cx);
         let note = match strategies {
-            0 => tree::ui::TreeNote::NothingToPaste,
+            0 => tree::ui::TreeNote::nothing_pasted(cx),
             _ => tree::ui::TreeNote::Pasted {
                 strategies,
                 cores: reached,

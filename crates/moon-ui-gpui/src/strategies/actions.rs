@@ -676,8 +676,9 @@ impl StrategiesView {
         cx.notify();
     }
 
-    /// Clear editor widgets after applying or discarding visible drafts, preserving hidden values.
-    fn clear_field_editor_cache(&mut self) {
+    /// Clear editor widgets after applying, discarding or pasting visible drafts, preserving hidden
+    /// values: a retained input keeps the text it had, and only a fresh one reads the new draft.
+    pub(super) fn clear_field_editor_cache(&mut self) {
         self.field_inputs.clear();
         self.field_memos.clear();
         self.field_colors.clear();
