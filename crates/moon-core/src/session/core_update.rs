@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use super::SessionManager;
 use super::store::CoreId;
-use crate::feed::{ConnStatus, CoreStartupState, CoreUpdateStage, UpdateTarget};
+use crate::feed::{ConnStatus, CoreStartupState, CoreUpdateRefusal, CoreUpdateStage, UpdateTarget};
 
 /// Update phases, outcomes, history rows, and timeout budgets.
 mod model;
@@ -776,13 +776,26 @@ impl SessionManager {
                         log::warn!(
                             "core {core}: update target refused by the core, advancing lane"
                         );
+                        // The updater's `Version not found` closes the attempt the same way, with
+                        // its own wording; same gate, same counter.
+                        let failure = match data.last_update_refusal {
+                            Some(CoreUpdateRefusal::VersionNotFound) => {
+                                UpdateFailure::VersionNotFound {
+                                    name: match target {
+                                        UpdateTarget::Named(name) => name.clone(),
+                                        _ => String::new(),
+                                    },
+                                }
+                            }
+                            Some(CoreUpdateRefusal::WrongName) | None => UpdateFailure::Rejected,
+                        };
                         transitions.push((
                             core,
                             Transition::Done {
                                 lane_addr,
                                 from: *from,
                                 from_suffix: from_suffix.clone(),
-                                outcome: CoreUpdateOutcome::Failed(UpdateFailure::Rejected),
+                                outcome: CoreUpdateOutcome::Failed(failure),
                                 stall: false,
                             },
                         ));
@@ -1198,6 +1211,28 @@ impl SessionManager {
                         self.core_updates.phases.remove(&core);
                         continue;
                     };
+                    // A release asked for by number is decided per core from what it reports NOW:
+                    // a refused core is closed unsent and leaves `active` empty, so the lane's next
+                    // core pops on the following tick.
+                    if let UpdateTarget::ReleaseVersion(wanted) = target {
+                        let prepared = data
+                            .runtime_state
+                            .and_then(|state| state.prepared_release_version);
+                        if let Some(failure) = release_version_refusal(wanted, from, prepared) {
+                            log::info!(
+                                "core {core}: release {wanted} not sent ({failure:?}), advancing lane"
+                            );
+                            self.finish_core(
+                                core,
+                                addr,
+                                from,
+                                from_suffix,
+                                CoreUpdateOutcome::Failed(failure),
+                                now_ms,
+                            );
+                            continue;
+                        }
+                    }
                     match self.update_core_version(core, target.clone()) {
                         Ok(addressed) => {
                             if let Some(lane) = self.core_updates.lanes.get_mut(&addr) {

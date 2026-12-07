@@ -563,6 +563,11 @@ fn build_text(version: Option<u32>, suffix: Option<&str>) -> String {
 fn target_text(target: &UpdateTarget) -> String {
     match target {
         UpdateTarget::Release => t!("core_update.target.release").to_string(),
+        UpdateTarget::ReleaseVersion(version) => t!(
+            "core_update.target.release_version",
+            version = moon_core::util::fmt::core_build(*version)
+        )
+        .to_string(),
         UpdateTarget::Named(name) => {
             t!("core_update.target.named", name = named_build_label(name)).to_string()
         }

@@ -85,7 +85,13 @@ pub(crate) fn retry_core(
         log::warn!("core {core}: retry refused, no recorded target for its last attempt");
         return;
     };
-    if let UpdateTarget::Named(previous) = target {
+    // A typed release reopens the field too, holding the number it asked for.
+    let previous = match &target {
+        UpdateTarget::Named(previous) => Some(previous.clone()),
+        UpdateTarget::ReleaseVersion(wanted) => Some(moon_core::util::fmt::core_build(*wanted)),
+        UpdateTarget::Release => None,
+    };
+    if let Some(previous) = previous {
         let name = core_name(backend, core, app);
         open_named_dialog(
             backend.clone(),

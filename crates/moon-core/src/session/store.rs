@@ -282,6 +282,9 @@ pub struct CoreData {
     /// clearing it on a reconnect blip would lose a rejection observed just before the blip and
     /// silently regress that attempt back to the 180s `NeverDropped` stall it exists to avoid.
     pub update_rejects: u64,
+    /// Which refusal the latest `FeedMsg::CoreUpdateRejected` was, read together with
+    /// [`Self::update_rejects`] to word the failure. `None` until the first one.
+    pub last_update_refusal: Option<crate::feed::CoreUpdateRefusal>,
     /// The core keeps sending its log although this connection asked it not to
     /// (`FeedMsg::LogDeliveryIgnored`): an older core. Connections says so beside the flag rather
     /// than letting it read as though the stream had stopped.
@@ -768,6 +771,7 @@ impl CoreData {
             server_version_suffix: None,
             conn_epoch: 0,
             update_rejects: 0,
+            last_update_refusal: None,
             log_delivery_ignored: false,
             engine_actions: VecDeque::new(),
             restart: None,
@@ -2140,8 +2144,9 @@ impl CoreData {
                 self.server_version = Some(version);
                 self.server_version_suffix = suffix;
             }
-            FeedMsg::CoreUpdateRejected => {
+            FeedMsg::CoreUpdateRejected(refusal) => {
                 self.update_rejects = self.update_rejects.wrapping_add(1);
+                self.last_update_refusal = Some(refusal);
             }
             FeedMsg::LogDeliveryIgnored(ignored) => {
                 self.log_delivery_ignored = ignored;

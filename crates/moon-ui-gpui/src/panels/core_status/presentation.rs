@@ -650,6 +650,10 @@ fn update_failure_locale_key(failure: &UpdateFailure) -> &'static str {
         UpdateFailure::Abandoned => "core_update.phase.failed.abandoned",
         UpdateFailure::Rejected => "core_update.phase.failed.rejected",
         UpdateFailure::CoreError(_) => "core_update.phase.failed.core_error",
+        UpdateFailure::VersionNotFound { .. } => "core_update.phase.failed.version_not_found_bare",
+        UpdateFailure::AlreadyOnRelease { .. } => "core_update.phase.failed.already_on_release",
+        UpdateFailure::ReleaseNotPrepared { .. } => "core_update.phase.failed.release_not_prepared",
+        UpdateFailure::WrongRelease { .. } => "core_update.phase.failed.wrong_release",
     }
 }
 
@@ -775,9 +779,50 @@ pub(super) fn update_tooltip(phase: &CoreUpdatePhase, target: Option<&UpdateTarg
             )
             .to_string()
         }
-        CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(failure)) => {
-            t!(update_failure_locale_key(failure)).to_string()
+        CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(failure)) => failure_text(failure, target),
+    }
+}
+
+/// Text for one failed attempt; the release-by-number failures name their versions, and a
+/// build the MoonBot server lacks names that build.
+///
+/// Args:
+///     failure: Why the attempt failed.
+///     target: Attempt target when the caller has it.
+///
+/// Returns:
+///     The localized phrase.
+fn failure_text(failure: &UpdateFailure, target: Option<&UpdateTarget>) -> String {
+    let build = |v: u32| moon_core::util::fmt::core_build(v);
+    match (failure, target) {
+        (UpdateFailure::VersionNotFound { name }, _) if !name.trim().is_empty() => t!(
+            "core_update.phase.failed.version_not_found",
+            name = name.as_str()
+        )
+        .to_string(),
+        (UpdateFailure::AlreadyOnRelease { wanted, running }, _) => t!(
+            "core_update.phase.failed.already_on_release",
+            running = build(*running),
+            wanted = build(*wanted)
+        )
+        .to_string(),
+        (UpdateFailure::ReleaseNotPrepared { wanted, prepared }, _) => {
+            let prepared =
+                prepared.map_or_else(|| t!("core_update.phase.prepared_none").to_string(), build);
+            t!(
+                "core_update.phase.failed.release_not_prepared",
+                wanted = build(*wanted),
+                prepared = prepared
+            )
+            .to_string()
         }
+        (UpdateFailure::WrongRelease { wanted, landed }, _) => t!(
+            "core_update.phase.failed.wrong_release",
+            landed = build(*landed),
+            wanted = build(*wanted)
+        )
+        .to_string(),
+        _ => t!(update_failure_locale_key(failure)).to_string(),
     }
 }
 

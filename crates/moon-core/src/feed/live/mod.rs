@@ -2458,13 +2458,13 @@ pub(super) fn run(
                     );
                     let _ = tx.send(FeedMsg::LogDeliveryIgnored(true));
                 }
-                if crate::feed::is_core_update_rejection(&l.msg) {
+                if let Some(refusal) = crate::feed::core_update_refusal(&l.msg) {
                     log::warn!(
                         "[{}] core update refused: {}",
                         server.name,
                         crate::applog::redact::addresses(&l.msg)
                     );
-                    let _ = tx.send(FeedMsg::CoreUpdateRejected);
+                    let _ = tx.send(FeedMsg::CoreUpdateRejected(refusal));
                 }
                 dex_switch::forward_rejection(&l.msg, tx);
             }

@@ -82,7 +82,7 @@ core_update.confirm.servers_many: "en %{n} servidores"
 core_update.confirm.q_release: "¿Actualizar %{cores} %{servers} a la versión de lanzamiento?"
 core_update.confirm.q_named: "¿Actualizar %{cores} %{servers} a la build indicada abajo?"
 core_update.confirm.lanes: "Las actualizaciones se ejecutan en paralelo entre servidores — no más de un núcleo a la vez por servidor."
-core_update.confirm.release_what: "Cada núcleo descarga su paquete de lanzamiento — no la build más nueva de esta página ni una de prueba. La terminal no ve el número de la versión de lanzamiento."
+core_update.confirm.release_what: "Cada núcleo descarga su paquete de lanzamiento — no la build más nueva de esta página ni una de prueba."
 # --- Row context menu: the ordinary release update, and the named beta/test build one level
 # deeper (a free-text prompt -- MoonProto has no list of available builds to offer) ---
 core_update.menu.release: "Actualizar a la versión de lanzamiento"
@@ -110,3 +110,13 @@ core_update.test_build.failed: "No se pudo comprobar la build de prueba: %{error
 core_update.test_build.failed_bare: "No se pudo comprobar la build de prueba"
 core_update.test_build.none_new: "No hay una build de prueba nueva"
 core_update.menu.unavailable: "No disponible — núcleo no listo o ya actualizándose"
+# --- A release asked for by its number (7.74) in the build field ---
+core_update.phase.failed.version_not_found: "El núcleo no encontró la build %{name} en el servidor de MoonBot"
+core_update.phase.failed.version_not_found_bare: "El núcleo no encontró esta build en el servidor de MoonBot"
+core_update.phase.failed.already_on_release: "El núcleo ya ejecuta %{running}, no anterior a %{wanted}: no se puede instalar una versión anterior, MoonBot solo guarda la actual"
+core_update.phase.failed.release_not_prepared: "No hay paquete de la versión %{wanted} preparado en el núcleo; preparado: %{prepared}. Use «Actualizar a la versión de lanzamiento»"
+core_update.phase.prepared_none: "ninguno"
+core_update.phase.failed.wrong_release: "El núcleo se actualizó, pero a %{landed} en lugar de %{wanted}"
+core_update.target.release_version: "Versión %{version}"
+core_update.menu.release_hint: "O una versión estable por su número:"
+core_update.menu.release_only_current: "Solo se puede instalar la versión estable actual: MoonBot no guarda las anteriores."

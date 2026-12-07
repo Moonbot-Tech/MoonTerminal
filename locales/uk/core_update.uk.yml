@@ -82,7 +82,7 @@ core_update.confirm.servers_many: "на %{n} серверах"
 core_update.confirm.q_release: "Оновити %{cores} %{servers} до релізу?"
 core_update.confirm.q_named: "Оновити %{cores} %{servers} до збірки, вказаної нижче?"
 core_update.confirm.lanes: "Оновлення йдуть паралельно між серверами — не більше одного ядра за раз на кожному."
-core_update.confirm.release_what: "Ядро завантажить свій релізний пакет — не найновішу збірку на цій сторінці й не тестову. Номер релізу терміналу не видно."
+core_update.confirm.release_what: "Ядро завантажить свій релізний пакет — не найновішу збірку на цій сторінці й не тестову."
 # --- Row context menu: the ordinary release update, and the named beta/test build one level
 # deeper (a free-text prompt -- MoonProto has no list of available builds to offer) ---
 core_update.menu.release: "Оновити до релізу"
@@ -110,3 +110,13 @@ core_update.test_build.failed: "Не вдалося перевірити тес�
 core_update.test_build.failed_bare: "Не вдалося перевірити тестову збірку"
 core_update.test_build.none_new: "Нової тестової версії немає"
 core_update.menu.unavailable: "Недоступно — ядро не готове або вже оновлюється"
+# --- A release asked for by its number (7.74) in the build field ---
+core_update.phase.failed.version_not_found: "Ядро не знайшло збірку %{name} на сервері MoonBot"
+core_update.phase.failed.version_not_found_bare: "Ядро не знайшло цю збірку на сервері MoonBot"
+core_update.phase.failed.already_on_release: "Ядро вже на %{running}, не старіше за %{wanted}: відкотитися на старий реліз не можна, MoonBot зберігає лише поточний"
+core_update.phase.failed.release_not_prepared: "На ядрі не підготовлено реліз %{wanted}; підготовлено: %{prepared}. Скористайтеся «Оновити до релізу»"
+core_update.phase.prepared_none: "немає"
+core_update.phase.failed.wrong_release: "Ядро оновилося, але на %{landed} замість %{wanted}"
+core_update.target.release_version: "Реліз %{version}"
+core_update.menu.release_hint: "Або реліз за номером:"
+core_update.menu.release_only_current: "Встановити можна лише поточний реліз: старі MoonBot не зберігає."
