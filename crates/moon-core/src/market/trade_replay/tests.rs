@@ -1,5 +1,18 @@
 use super::*;
 
+/// A valid replay captures the terminal setting and invalid stamps still refuse a window.
+#[test]
+fn replay_window_captures_the_live_long_position_threshold() {
+    let _settings = crate::market::tape_recorder::catchup::tests::SWITCH_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let window = replay_window_ms(100_000, 110_000, 60_000).expect("valid stamps");
+    assert_eq!(window.long_position_ms, long_position_ms());
+    assert!(replay_window_ms(110_000, 100_000, 60_000).is_none());
+    assert!(replay_window_ms(0, 100_000, 60_000).is_none());
+    assert!(replay_window_ms(100_000, 0, 60_000).is_none());
+}
+
 /// Measure frozen history reads for a full prepared window and a camera-sized subrange.
 #[test]
 #[ignore = "scale probe: prints timings"]

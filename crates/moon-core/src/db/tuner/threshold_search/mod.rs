@@ -15,12 +15,11 @@
 
 mod jobs;
 
-/// Compatibility paths shared by the search jobs and tape fitting.
+/// Compatibility paths for terminal search jobs.
 pub(crate) mod search {
     pub use super::jobs::{install_job, par_map_job};
     pub use moon_tape_model::threshold_search::search::{
-        HEAVY_SEARCH_MIN_CORES, cap_global_pool, heavy_search_supported, install, install_column,
-        restart_seed, search_threads,
+        HEAVY_SEARCH_MIN_CORES, cap_global_pool, heavy_search_supported, install, search_threads,
     };
 }
 

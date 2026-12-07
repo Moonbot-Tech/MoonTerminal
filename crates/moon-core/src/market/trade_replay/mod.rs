@@ -300,7 +300,25 @@ impl ReplayIntent {
     }
 }
 
-/// Compute the replay window using the live long-position threshold for a valid trade.
+/// Compute the window to fetch around one trade from millisecond bounds.
+///
+/// The window is the position padded by [`CONTEXT_FRACTION`](moon_tape_model::window::CONTEXT_FRACTION) of its own duration on each side, so
+/// a long trade gets proportionally more context than a short one — but never less than
+/// [`LEAD_FLOOR_MS`](moon_tape_model::window::LEAD_FLOOR_MS) before the entry and [`TRAIL_FLOOR_MS`](moon_tape_model::window::TRAIL_FLOOR_MS) after the exit, which is what makes
+/// a forty-second scalp a picture of a market rather than a picture of two candles. The result is
+/// then trimmed back toward those floors — never past them — when the result outruns
+/// [`MAX_SPAN_MS`](moon_tape_model::window::MAX_SPAN_MS). The budget spends the CONTEXT, so an exit with no bars after it is not a
+/// state this function can produce at any position length. Sub-second opens and closes are
+/// legitimate.
+///
+/// Args:
+///     open_ms: Position open, in Unix milliseconds.
+///     close_ms: Position close, in Unix milliseconds.
+///     margin_ms: Prints asked for around the position, per end — [`margin_ms`] for a live
+///         window; see [`ReplayWindow::margin_ms`].
+///
+/// Returns:
+///     The window to fetch, or `None` when the stamps cannot describe one.
 pub fn replay_window_ms(open_ms: i64, close_ms: i64, margin_ms: i64) -> Option<ReplayWindow> {
     // Load the live threshold only after the bounds describe a trade.
     replay_window_with(open_ms, close_ms, margin_ms, 0).map(|window| ReplayWindow {

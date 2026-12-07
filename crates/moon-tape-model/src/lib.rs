@@ -14,4 +14,5 @@ pub mod schema;
 pub mod strategy_deps;
 pub mod tape;
 pub mod threshold_search;
+pub mod ticks;
 pub mod window;

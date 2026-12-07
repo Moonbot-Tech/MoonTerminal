@@ -10,7 +10,8 @@ use super::core_log::{
     self, CoreEvent, DealKey, LevelKind, Match, StopFire, StopLevelEvent, TakeBranch,
 };
 use crate::db::tuner::ticks::exit::line::LineWalk;
-use crate::db::tuner::ticks::exit::stops::{FastPriceState, StopTrigger, stop_side};
+use crate::db::tuner::ticks::exit::stops::StopTrigger;
+use crate::db::tuner::ticks::fixtures::{FastPriceState, stop_side, verify::is_stop_reason};
 use crate::db::tuner::ticks::settings::FastPrice;
 use crate::db::tuner::ticks::{
     Deal, ExitKind, ExitModel, ExitParams, Fill, ModelSettings, record, verify,
@@ -260,7 +261,7 @@ impl StopLogDiag {
             let walked = walk(kept, None);
             let stop_time = stop_time(&walked);
             let pop = population.entry((kind.clone(), half)).or_default();
-            if verify::is_stop_reason(&deal.sell_reason) {
+            if is_stop_reason(&deal.sell_reason) {
                 pop.fact_stops += 1;
                 pop.no_log += usize::from(matches!(stop_match, Match::None) && !lost[i]);
                 pop.lost += usize::from(lost[i]);
@@ -270,7 +271,7 @@ impl StopLogDiag {
                 pop.false_early += usize::from(is_early(stop_time, deal.close_ms));
             }
             if let Some(fire) = fire {
-                if !fire.trailing && verify::is_stop_reason(&deal.sell_reason) {
+                if !fire.trailing && is_stop_reason(&deal.sell_reason) {
                     let (label, key) = &keys[i];
                     let levels = core_log::match_levels(
                         key,
@@ -521,9 +522,7 @@ impl StopLogDiag {
             .kept
             .iter()
             .enumerate()
-            .filter(|(i, kept)| {
-                matched[*i].is_some() && verify::is_stop_reason(&kept.deal.sell_reason)
-            })
+            .filter(|(i, kept)| matched[*i].is_some() && is_stop_reason(&kept.deal.sell_reason))
             .map(|(i, _)| i)
             .collect();
         let fit_n = eligible
@@ -616,9 +615,7 @@ impl StopLogDiag {
         for p in [default, period] {
             let mut by_kind: BTreeMap<String, Population> = BTreeMap::new();
             for k in &self.kept {
-                if day_half(k.deal.buy_ms) == Half::Held
-                    && !verify::is_stop_reason(&k.deal.sell_reason)
-                {
+                if day_half(k.deal.buy_ms) == Half::Held && !is_stop_reason(&k.deal.sell_reason) {
                     let row = by_kind.entry(ascii(&k.deal.kind)).or_default();
                     row.non_stops += 1;
                     row.false_early +=
@@ -1373,7 +1370,7 @@ fn ab_fast_rules(kept: &[Kept], fires: &[Option<&StopFire>]) {
                 if !k.exit.fast_stop_loss || day_half(k.deal.buy_ms) != half {
                     continue;
                 }
-                let factual_stop = verify::is_stop_reason(&k.deal.sell_reason);
+                let factual_stop = is_stop_reason(&k.deal.sell_reason);
                 let fire = fire.filter(|f| !f.trailing && f.fixed.is_some());
                 if factual_stop && fire.is_none() {
                     continue;

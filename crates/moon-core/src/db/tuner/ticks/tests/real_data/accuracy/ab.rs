@@ -31,7 +31,7 @@ fn ema_holdout(
     own_profit: f64,
     suggestion_profit: f64,
 ) {
-    use crate::db::tuner::ticks::{ExitModel, params, record, verify};
+    use crate::db::tuner::ticks::{ExitModel, fixtures::formula_source, params, record, verify};
     let mut summaries = [
         super::super::EmaFilterCheck::default(),
         super::super::EmaFilterCheck::default(),
@@ -43,8 +43,8 @@ fn ema_holdout(
         laid.extend(params::fold_formula_edits(&row.values, values));
         let after = params::formula_slot_values(&laid);
         if !before.is_empty() {
-            let source = params::formula_source(&laid).unwrap_or("");
-            let original = params::formula_source(&row.values).unwrap_or("");
+            let source = formula_source(&laid).unwrap_or("");
+            let original = formula_source(&row.values).unwrap_or("");
             if printed.insert((original.to_owned(), source.to_owned())) {
                 let mut slots: Vec<_> = before.iter().collect();
                 slots.sort_by_key(|(key, _)| *key);
