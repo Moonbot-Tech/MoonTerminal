@@ -1,6 +1,7 @@
 //! Strategy actions, edit lifecycle and schema models.
 
 use super::WalletKind;
+pub use moon_tape_model::schema::{SchemaField, SchemaFieldUi, SchemaSection};
 
 /// Engine action accepted or rejected by the core through `Event::EngineAction`.
 ///
@@ -283,38 +284,6 @@ pub enum StrategyEditOutcome {
     TimedOut,
     /// Neither a resolving note nor a `TimedOut` row: still awaiting a verdict.
     Pending,
-}
-
-/// Schema-field widget kind from moonproto `StrategyFieldUiKind`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SchemaFieldUi {
-    Edit,
-    Checkbox,
-    Combo,
-    Color,
-}
-
-/// Description of one strategy-schema field, decoupled from moonproto.
-#[derive(Debug, Clone)]
-pub struct SchemaField {
-    pub name: String,
-    /// Type name from the core schema, such as `Bool`, `Int32`, `Double`, or `String`. The UI uses
-    /// it to avoid rendering numeric fields as multiline memos (see `is_memo_field`) and to decide
-    /// whether typed text is a value this field can hold at all (see
-    /// [`field_text_is_valid`](crate::feed::field_text_is_valid)).
-    pub type_name: String,
-    pub ui: SchemaFieldUi,
-    /// Static value list used to populate the field's Combo editor.
-    pub picklist: Vec<String>,
-    /// Formatted default value when the schema provides one.
-    pub default: Option<String>,
-}
-
-/// Field section for one strategy kind, such as main or filters.
-#[derive(Debug, Clone)]
-pub struct SchemaSection {
-    pub title: String,
-    pub fields: Vec<SchemaField>,
 }
 
 /// Schema for one strategy kind and its sections.

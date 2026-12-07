@@ -6,7 +6,7 @@
 # offscreen→readback; rendering now uses an own-pass DX11 implementation (chartdx). See
 # docs/ARCHITECTURE.md (the "Rendering" section).
 [workspace]
-members = ["crates/moon-core", "crates/moon-chart", "crates/moon-tg", "crates/moon-ui-gpui", "crates/moon-station", "crates/moon-remote"]
+members = ["crates/moon-core", "crates/moon-tape-model", "crates/moon-chart", "crates/moon-tg", "crates/moon-ui-gpui", "crates/moon-station", "crates/moon-remote"]
 resolver = "2"
 
 [profile.release]
@@ -40,6 +40,9 @@ opt-level = 3
 # the wildcard above covers dependencies only. Kept at 2 rather than 3: it buys the same speed
 # here and rebuilds noticeably faster after an edit.
 [profile.dev.package.moon-core]
+opt-level = 2
+
+[profile.dev.package.moon-tape-model]
 opt-level = 2
 
 # The chart builds per-frame order geometry and re-folds retained trades into bubbles. The

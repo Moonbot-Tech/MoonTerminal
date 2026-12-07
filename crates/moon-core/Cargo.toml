@@ -20,6 +20,7 @@ desktop = ["dep:keyring"]
 moonproto-diagnostics = ["moonproto/diagnostics"]
 
 [dependencies]
+moon-tape-model = { path = "../moon-tape-model" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 schemars = "1"
@@ -128,6 +129,9 @@ windows-sys = { version = "0.61", features = [
 # Descriptor count on Exhausted log lines: `fcntl(F_GETFD)` is a kernel query
 # that allocates no descriptor, so the probe still answers at the open-file cliff.
 libc = "0.2"
+
+[dev-dependencies]
+moon-tape-model = { path = "../moon-tape-model", features = ["test-support"] }
 
 [lints]
 workspace = true

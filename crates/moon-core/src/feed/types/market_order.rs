@@ -1,11 +1,6 @@
 //! Market identity, price data and order-row types.
 
-/// Side of a trade.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    Buy,
-    Sell,
-}
+pub use moon_tape_model::tape::{Side, Tick};
 
 /// Core exchange identifier composed of moonproto's `ExchangeCode` byte and a HIP-3 DEX
 /// discriminator.
@@ -55,17 +50,6 @@ fn fnv1a32(bytes: &[u8]) -> u32 {
         hash = hash.wrapping_mul(0x0100_0193);
     }
     hash
-}
-
-/// One trade tick represented as a semantic chart point.
-#[derive(Debug, Clone, Copy)]
-pub struct Tick {
-    /// Unix time in milliseconds from the core's `row.unix_millis()`.
-    pub time_ms: f64,
-    pub price: f32,
-    /// Absolute trade quantity in the base currency.
-    pub qty: f32,
-    pub side: Side,
 }
 
 /// Retained LastPrice or MarkPrice line point with time already converted to Unix milliseconds.
