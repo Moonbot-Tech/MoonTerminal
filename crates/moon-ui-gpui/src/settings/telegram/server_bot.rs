@@ -289,7 +289,8 @@ pub(super) fn access_edited(draft: Option<&TelegramConfig>, base: Option<&Access
 }
 
 impl SettingsView {
-    /// After each job end: forget submitted secrets, refresh the token input after hand-over
+    /// After each job end: forget submitted secrets (kept while a probed host key awaits the
+    /// install that reads them), refresh the token input after hand-over
     /// erasure or return, re-read which server is set up, and keep the newest progress
     /// line in view.
     pub(in crate::settings) fn server_bot_sync(
@@ -297,11 +298,12 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (finished, erased, line_seq, bot_unknown, new_access, bot_gone) = {
+        let (finished, probe_pending, erased, line_seq, bot_unknown, new_access, bot_gone) = {
             let b = self.backend.read(cx);
             let access = b.station.bot.as_ref().and_then(|s| s.access.as_ref());
             (
                 b.station.finished,
+                b.station.install_probe.is_some(),
                 b.station.erased,
                 b.station.line_seq,
                 b.station.bot.is_none() && b.station.bot_error.is_none(),
@@ -366,13 +368,13 @@ impl SettingsView {
             if ed.known.is_none() {
                 ed.station_access.clear();
             }
-            for state in [
-                &ed.password,
-                &ed.passphrase,
-                &ed.old_admin,
-                &ed.server_token,
-            ] {
-                state.update(cx, |st, c| st.set_value("", window, c));
+            // The secrets go once a job has used them — but not after the host-key probe: the
+            // install it leads to reads the same password (or key passphrase) from the form, and
+            // an emptied field failed «Доверять ключу и установить» with "the password is empty".
+            // The probe stays pending until the next user job starts (the install itself) or the
+            // review's «Отмена», which empties the fields on its own.
+            if !probe_pending {
+                self.server_bot_forget_secrets(window, cx);
             }
         }
         // Only a hand-over empties the bot's token field: a token typed there and not saved yet
@@ -1072,12 +1074,29 @@ impl SettingsView {
                             .size(design::CONTROL_TIER)
                             .label(t!("telegram.server.cancel").to_string())
                             .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.server_bot_clear_install_probe(cx);
+                                // The probe's finish left them for the install; with no install
+                                // they go now.
+                                this.server_bot_forget_secrets(window, cx);
                             }))
                             .render(),
                     ),
             )
+    }
+
+    /// Empty the form's secret fields — the provider password, the key passphrase, the old
+    /// administrator password and the station bot token — once nothing pending will read them.
+    fn server_bot_forget_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ed = &self.telegram.server;
+        for state in [
+            &ed.password,
+            &ed.passphrase,
+            &ed.old_admin,
+            &ed.server_token,
+        ] {
+            state.update(cx, |st, c| st.set_value("", window, c));
+        }
     }
 
     /// Drop the probed key: a later install reads it again.
