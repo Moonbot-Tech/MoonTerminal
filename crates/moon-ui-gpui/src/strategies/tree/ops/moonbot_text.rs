@@ -7,6 +7,10 @@
 //!
 //! [`write`] produces the same format for the terminal's own copy, so a strategy or a folder
 //! copied here pastes into MoonBot's strategy window as well as into another terminal (#884).
+//!
+//! MoonBot's chapter clipboard — «Copy Chapter» / «Add Chapter» on a strategy-editor header — is
+//! a third text of the same family: [`write_partial`] and [`parse_partial`] carry one or more
+//! sections' values, which paste onto existing strategies rather than create one (#543).
 
 use super::{ClipItem, STRATEGY_NAME_FIELD};
 use moon_core::feed::{SchemaField, SchemaKind};
@@ -303,15 +307,183 @@ fn one_line(value: &str) -> String {
     value.replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
+/// The text inside one Markdown code fence, or the text itself when it is not fenced.
+///
+/// A strategy shared through a chat often arrives wrapped in a fence; the fence is not part of
+/// MoonBot's format, so both readers below strip it first.
+///
+/// Returns:
+///     `None` for an opened fence that never closes.
+fn unfence(text: &str) -> Option<&str> {
+    let text = text.trim().trim_start_matches('\u{feff}');
+    if text.starts_with("```") {
+        let (_, body) = text.split_once('\n')?;
+        body.trim_end().strip_suffix("```")
+    } else {
+        Some(text)
+    }
+}
+
+/// MoonBot's clipboard for one or more strategy-editor chapters: field values that are applied
+/// onto EXISTING strategies, never a strategy of their own.
+///
+/// MoonBot writes it from a chapter header's «Copy Chapter» and grows it with «Add Chapter»; the
+/// terminal writes the same text from its section list, so either side pastes the other's copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::strategies) struct PartialClip {
+    /// The chapter names, joined with `, ` as MoonBot joins them; shown to the operator only.
+    pub chapters: String,
+    /// Field name and value pairs in text order, values in MoonBot's grid text.
+    pub fields: Vec<(String, String)>,
+}
+
+/// First line of a [`PartialClip`] text.
+const PARTIAL_BEGIN: &str = "##Begin_Partial";
+/// Prefix of a [`PartialClip`] text's second line, which carries the chapter names.
+const PARTIAL_CHAPTERS: &str = "#Chapters=";
+/// Last line of a [`PartialClip`] text.
+const PARTIAL_END: &str = "##End_Partial";
+
+/// Write a chapter clipboard exactly the way MoonBot's «Copy Chapter» writes it.
+///
+/// MoonBot's reader is strict about the shape: the first line must be the begin marker, the
+/// second the chapter line, and every field line `Name=value` with nothing before the name — a
+/// name it cannot match to a field is dropped silently, so an indented line would be lost there.
+///
+/// Args:
+///     clip: The chapters and the fields, values already in MoonBot's grid text.
+///
+/// Returns:
+///     The text, CRLF line breaks, ending on the end marker as MoonBot's own copy does.
+pub(in crate::strategies) fn write_partial(clip: &PartialClip) -> String {
+    let mut out = String::new();
+    out.push_str(PARTIAL_BEGIN);
+    out.push_str(EOL);
+    out.push_str(PARTIAL_CHAPTERS);
+    out.push_str(&one_line(&clip.chapters));
+    out.push_str(EOL);
+    for (key, value) in &clip.fields {
+        out.push_str(key);
+        out.push('=');
+        out.push_str(&one_line(value));
+        out.push_str(EOL);
+    }
+    out.push_str(PARTIAL_END);
+    out
+}
+
+/// Read a chapter clipboard written by MoonBot's «Copy Chapter» / «Add Chapter» or by
+/// [`write_partial`].
+///
+/// Atomic like [`parse`]: a field line without `=` rejects the whole text rather than applying
+/// what came before it. A name repeated later keeps its first value, the one MoonBot's own paste
+/// reads. Nothing after the end marker is read.
+///
+/// Args:
+///     text: Clipboard text, optionally wrapped in a Markdown code fence.
+///
+/// Returns:
+///     The clip, or `None` when the text is not a chapter clipboard, names no chapter, or holds no
+///     field at all.
+pub(in crate::strategies) fn parse_partial(text: &str) -> Option<PartialClip> {
+    let text = unfence(text)?;
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    if !lines.next()?.trim().eq_ignore_ascii_case(PARTIAL_BEGIN) {
+        return None;
+    }
+    let chapters_line = lines.next()?.trim();
+    let chapters = chapters_line
+        .get(..PARTIAL_CHAPTERS.len())
+        .filter(|head| head.eq_ignore_ascii_case(PARTIAL_CHAPTERS))
+        .map(|_| chapters_line[PARTIAL_CHAPTERS.len()..].trim())
+        .filter(|chapters| !chapters.is_empty())?;
+    let mut fields: Vec<(String, String)> = Vec::new();
+    for line in lines {
+        if line.trim().eq_ignore_ascii_case(PARTIAL_END) {
+            break;
+        }
+        let (key, value) = line.split_once('=')?;
+        let key = key.trim();
+        if key.is_empty() {
+            return None;
+        }
+        if fields
+            .iter()
+            .any(|(seen, _)| seen.eq_ignore_ascii_case(key))
+        {
+            continue;
+        }
+        // Literal, like a strategy export: the value is everything after the first `=`.
+        fields.push((key.to_string(), value.to_string()));
+    }
+    (!fields.is_empty()).then(|| PartialClip {
+        chapters: chapters.to_string(),
+        fields,
+    })
+}
+
+/// A field's value spelled in MoonBot's grid text, the form a chapter clipboard carries.
+///
+/// A checkbox is rewritten — the terminal stages `Yes`/`No`, MoonBot writes `YES`/`NO` — and an
+/// EMPTY non-string value becomes the zero of its type: a core omits a field equal to its default
+/// and a schema states only non-zero defaults, so an unchecked box with no default reads back as
+/// `""`, and written that way neither reader could tell it from a missing value.
+/// Numbers are otherwise written as the plain text the core holds, which MoonBot's reader takes.
+pub(in crate::strategies) fn grid_text(field: &SchemaField, value: &str) -> String {
+    match field.type_name.as_str() {
+        "String" => value.to_string(),
+        "Bool" if value.trim().is_empty() => "NO".to_string(),
+        "Bool" => bool_text(value),
+        _ if value.trim().is_empty() => "0".to_string(),
+        _ => value.to_string(),
+    }
+}
+
+/// Whether the text is shaped like a strategy or folder export — whatever the destination core
+/// makes of its kinds. Lets a paste that found no strategy it could place say "not for this core"
+/// rather than "not a strategy".
+///
+/// A text cut short (no closing marker) is not counted: it is broken, not refused.
+pub(in crate::strategies) fn looks_like_export(text: &str) -> bool {
+    let Some(text) = unfence(text) else {
+        return false;
+    };
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let opens = lines.next().is_some_and(|first| {
+        first == "##Begin_Strategy"
+            || first == "##MultiSelection"
+            || first.starts_with("#Begin_Folder ")
+    });
+    opens
+        && lines
+            .next_back()
+            .is_some_and(|last| last == "##End_Strategy" || last == "#End_Folder")
+}
+
+/// Turn a chapter clipboard's value into the draft value the terminal's editor would stage for
+/// `field`.
+///
+/// A checkbox becomes `Yes`/`No`, what its editor stages; a number loses MoonBot's grid magnitude
+/// suffix (`30k`), which the core's parser refuses; a string is kept verbatim.
+///
+/// Returns:
+///     `None` for a checkbox value that is neither yes nor no, which no draft can represent.
+pub(in crate::strategies) fn draft_from_grid(field: &SchemaField, value: &str) -> Option<String> {
+    match field.type_name.as_str() {
+        "Bool" => match bool_text(value).as_str() {
+            "YES" => Some("Yes".to_string()),
+            // An empty value is an unchecked box, as `values_equal` reads it.
+            "NO" | "" => Some("No".to_string()),
+            _ => None,
+        },
+        "String" => Some(value.to_string()),
+        _ => Some(expand_magnitude(value).unwrap_or_else(|| value.trim().to_string())),
+    }
+}
+
 /// Parse a complete MoonBot export atomically; malformed or unsupported strategies reject the batch.
 pub(super) fn parse(text: &str, kinds: &[SchemaKind]) -> Option<Vec<ClipItem>> {
-    let text = text.trim().trim_start_matches('\u{feff}');
-    let text = if text.starts_with("```") {
-        let (_, body) = text.split_once('\n')?;
-        body.trim_end().strip_suffix("```")?
-    } else {
-        text
-    };
+    let text = unfence(text)?;
     let mut folders = Vec::new();
     let mut fields: Option<Vec<(String, String)>> = None;
     let mut items = Vec::new();

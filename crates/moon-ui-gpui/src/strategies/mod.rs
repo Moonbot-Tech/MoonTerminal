@@ -21,6 +21,7 @@ mod overview;
 mod param_entries;
 mod params;
 mod rules;
+mod section_clip;
 pub(crate) mod sections;
 mod selection;
 mod session;

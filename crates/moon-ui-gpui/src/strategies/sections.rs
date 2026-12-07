@@ -161,6 +161,27 @@ fn section_caption(raw_title: &str, human_labels: bool, muted: Hsla, cx: &App) -
         )
 }
 
+/// Right-click handler of one section row: the copy / add / paste menu of that section.
+///
+/// Shared by the live list and the version-diff list, so copying a section out of a saved version
+/// opens the same menu; the menu itself decides what a version allows.
+///
+/// Args:
+///     section_ix: Index of the row's section in the selected kind's schema.
+///     cx: View context the listener is bound to.
+///
+/// Returns:
+///     A mouse-down listener for `MouseButton::Right`.
+fn section_menu_listener(
+    section_ix: usize,
+    cx: &Context<StrategiesView>,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+        cx.stop_propagation();
+        this.open_section_menu(section_ix, ev.position, window, cx);
+    })
+}
+
 impl StrategiesView {
     /// Measure the longest selected runtime section title for responsive first-run layout.
     ///
@@ -344,7 +365,8 @@ impl StrategiesView {
                             cx.notify();
                         }
                         this.request_param_scroll(i, cx);
-                    }));
+                    }))
+                    .on_mouse_down(MouseButton::Right, section_menu_listener(i, cx));
                 if on {
                     row = row
                         .bg(moon_alpha(p.amber, 0.16))
@@ -408,7 +430,8 @@ impl StrategiesView {
                         cx.notify();
                     }
                     this.request_param_scroll(i, cx);
-                }));
+                }))
+                .on_mouse_down(MouseButton::Right, section_menu_listener(i, cx));
             if on {
                 row = row
                     .bg(moon_alpha(p.amber, 0.16))

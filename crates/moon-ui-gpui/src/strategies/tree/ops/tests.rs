@@ -740,3 +740,19 @@ fn a_new_strategy_is_dated_on_the_cores_wall_clock() {
         "2026-11-06 03:10"
     );
 }
+
+/// Each reason a paste placed nothing is told apart, so none borrows another's wording (#543).
+#[test]
+fn a_paste_block_names_the_real_reason() {
+    let chapter = "##Begin_Partial\r\n#Chapters=Stops\r\nStopLoss=-2\r\n##End_Partial";
+    let strategy = "##Begin_Strategy\r\nActive=0\r\nStrategyName=A\r\n##End_Strategy";
+    assert_eq!(PasteBlock::of(None), PasteBlock::Empty);
+    assert_eq!(PasteBlock::of(Some("  \r\n")), PasteBlock::Empty);
+    assert_eq!(PasteBlock::of(Some(chapter)), PasteBlock::Section);
+    assert_eq!(
+        PasteBlock::of(Some(strategy)),
+        PasteBlock::NotForCore,
+        "a strategy the core refused is still a strategy"
+    );
+    assert_eq!(PasteBlock::of(Some("hello")), PasteBlock::Unrecognized);
+}
