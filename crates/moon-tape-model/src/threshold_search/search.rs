@@ -34,6 +34,9 @@ use crate::metrics::{Tally, improvement_margin};
 use crate::range_pick;
 use crate::rounding::round_pair_outward;
 
+/// Keep threshold search warnings routed through their original diagnostic target.
+const LOG_TARGET: &str = "moon_core::db::tuner::threshold_search::search";
+
 #[cfg(any(test, feature = "test-support"))]
 pub(super) mod oracle;
 #[cfg(test)]
@@ -145,7 +148,7 @@ pub fn cap_global_pool() {
         .thread_name(|i| format!("moon-rayon-{i}"))
         .build_global()
     {
-        log::warn!(target: "moon_core::db::tuner::threshold_search::search", "tuner: rayon's global pool was not capped — {e}");
+        log::warn!(target: LOG_TARGET, "tuner: rayon's global pool was not capped — {e}");
     }
 }
 
@@ -187,7 +190,7 @@ fn pool() -> Option<&'static rayon::ThreadPool> {
             .thread_name(|i| format!("moon-tuner-{i}"))
             .build()
             .inspect_err(|e| {
-                log::warn!(target: "moon_core::db::tuner::threshold_search::search", "tuner: threshold search falls back to rayon's global pool — {e}")
+                log::warn!(target: LOG_TARGET, "tuner: threshold search falls back to rayon's global pool — {e}")
             })
             .ok()
     })
@@ -233,7 +236,7 @@ fn column_pool() -> Option<&'static rayon::ThreadPool> {
             .thread_name(|i| format!("moon-tuner-column-{i}"))
             .build()
             .inspect_err(|e| {
-                log::warn!(target: "moon_core::db::tuner::threshold_search::search", "tuner: variant columns fall back to the search's pool — {e}")
+                log::warn!(target: LOG_TARGET, "tuner: variant columns fall back to the search's pool — {e}")
             })
             .ok()
     })

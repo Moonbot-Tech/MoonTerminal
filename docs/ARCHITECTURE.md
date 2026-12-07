@@ -8,6 +8,7 @@ experimental migration plans.
 ## Crates
 
 - `moon-core` — UI-agnostic core: connections, config, sessions, market state, reports.
+- `moon-tape-model` — trade replay, verification, and strategy fitting from caller-supplied market data.
 - `moon-chart` — chart math: time/price view, phase-clean default scale, pan/zoom, axes.
 - `moon-tg` — the Telegram bot and Mini App over `moon-core`'s transport: chat reports, labels,
   Mini App routes, pairing. The terminal and the station each host it through `TgHost`.

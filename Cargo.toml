@@ -42,6 +42,7 @@ opt-level = 3
 [profile.dev.package.moon-core]
 opt-level = 2
 
+# Keep the extracted replay and fitting loops at the same optimization level as moon-core.
 [profile.dev.package.moon-tape-model]
 opt-level = 2
 

@@ -1,4 +1,8 @@
 //! Data and calculations for modelling trades from recorded market tape.
+//!
+//! See the [crate README](#moon-tape-model) for the public inputs, outputs, and feature flags.
+
+#![doc = include_str!("../README.md")]
 
 pub mod build_name;
 pub mod coin_key;
