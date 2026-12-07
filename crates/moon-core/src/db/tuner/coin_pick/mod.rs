@@ -10,9 +10,8 @@ mod batch_read;
 pub use batch_read::{saved_lists_for, suggest_coins_by_strategy};
 pub use moon_tape_model::coin_pick::{
     BatchProgress, CoinPick, CoinPickParams, CoinSuggestion, CoinTrade, DEFAULT_HOLDOUT_PCT,
-    DEFAULT_MIN_TRADES, HOLDOUT_PCT_RANGE, KeyedTrade, MAX_PICK, MIN_HOLDOUT_TOUCHED,
-    MIN_HOLDOUT_TRADES, ManualLists, NOISE_ABS_SHARE, NoiseReason, PickSettings, PickVerdict,
-    T_GATE, coin_pick_from_rows, coin_picks_from_rows,
+    DEFAULT_MIN_TRADES, HOLDOUT_PCT_RANGE, KeyedTrade, ManualLists, NoiseReason, PickSettings,
+    PickVerdict, coin_pick_from_rows, coin_picks_from_rows,
 };
 
 /// Materialize query trades in the tuner's pinned valuation snapshot, then fit in memory.

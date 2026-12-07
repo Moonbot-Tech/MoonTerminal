@@ -250,17 +250,17 @@ pub struct Deal {
     pub deltas: Deltas,
     /// The deltas along the window, as the core re-evaluated them — every field of
     /// [`deltas::DeltaField`] the history could give and the report filled
-    /// ([`deltas::track_for`]); filled by the caller that holds the tape, before the other model
+    /// (`deltas::track_for`); filled by the caller that holds the tape, before the other model
     /// inputs (the stop anchor reads the stop through it). `None` keeps the snapshot everywhere.
     pub delta_track: Option<std::sync::Arc<deltas::DeltaTrack>>,
     /// The core's ticker — BID, ASK, mark — as the market list recorded it around the trade
-    /// ([`quotes::read_for`]): the mark delta along the window where it agrees with the report at
+    /// (`quotes::read_for`): the mark delta along the window where it agrees with the report at
     /// its stamp, and the book the stops read. `None` — a trade from before the recording, a spot
     /// market, a hole — leaves every reader on the snapshot and the prints, as before it existed.
     pub quotes: Option<std::sync::Arc<quotes::QuoteTrack>>,
     /// The market's price bars — one-minute klines, five-minute ones where no minute bar lies —
     /// from [`deltas::PRICE_HISTORY_MS`] before the window through the tape's end
-    /// ([`deltas::track_for`]): what a rule that looks back further than the tape reads, as
+    /// (`deltas::track_for`): what a rule that looks back further than the tape reads, as
     /// SellLevel's `SellLevelTime` does. `None` without a kline cache; the rule then reads the tape
     /// alone.
     pub bars: Option<std::sync::Arc<[deltas::Bar]>>,

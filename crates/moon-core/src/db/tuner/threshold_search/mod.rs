@@ -19,7 +19,7 @@ mod jobs;
 pub(crate) mod search {
     pub use super::jobs::{install_job, par_map_job};
     pub use moon_tape_model::threshold_search::search::{
-        HEAVY_SEARCH_MIN_CORES, cap_global_pool, heavy_search_supported, install, search_threads,
+        cap_global_pool, heavy_search_supported, install, search_threads,
     };
 }
 
@@ -30,14 +30,13 @@ use crate::db::read_fail::read_fail_on;
 pub(crate) use moon_tape_model::threshold_search::train_split;
 pub use moon_tape_model::threshold_search::{
     ComposeBudget, ComposeDecision, ComposeSkip, ComposedSet, EDGES_MAX, EDGES_MAX_LIGHT,
-    EDGES_MIN, FieldRange, RESTARTS_MAX, RESTARTS_MAX_LIGHT, RESTARTS_MIN, RejectedSet,
-    SearchHandle, SearchParams, SearchResult, composition_budget, edges_max, restarts_max,
+    EDGES_MIN, RESTARTS_MIN, SearchHandle, SearchParams, SearchResult, composition_budget,
+    edges_max, restarts_max,
 };
 use moon_tape_model::threshold_search::{chronological_order, effective_field_value, gather};
 use rusqlite::Connection;
 pub use search::{
-    HEAVY_SEARCH_MIN_CORES, cap_global_pool, heavy_search_supported, install, install_job,
-    par_map_job, search_threads,
+    cap_global_pool, heavy_search_supported, install, install_job, par_map_job, search_threads,
 };
 
 #[cfg(test)]

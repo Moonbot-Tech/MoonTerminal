@@ -18,7 +18,6 @@ use super::read_fail::read_fail_on;
 use super::{ReadFail, ReadResult};
 pub use moon_tape_model::metrics::VarStats;
 pub(crate) use moon_tape_model::metrics::stats_from_tally;
-pub use moon_tape_model::rounding::round_bound;
 use moon_tape_model::rounding::round_pair_outward;
 
 pub mod coin_pick;
