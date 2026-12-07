@@ -887,6 +887,7 @@ fn a_repeated_run_state_report_is_silent_but_a_lost_connection_is_not() {
     core.apply(FeedMsg::RuntimeState(crate::feed::RuntimeState {
         is_started: true,
         auto_detect_active: true,
+        prepared_release_version: None,
     }));
     core.apply(FeedMsg::StrategiesRunning(true, None));
     let (runtime_rev, trading_rev) = (core.runtime_state_rev, core.strategies_running_rev);
@@ -931,6 +932,7 @@ fn each_run_state_half_moves_only_its_own_revision() {
     core.apply(FeedMsg::RuntimeState(crate::feed::RuntimeState {
         is_started: true,
         auto_detect_active: false,
+        prepared_release_version: None,
     }));
     assert_ne!(core.runtime_state_rev, runtime_rev);
     assert_eq!(core.strategies_running_rev, trading_rev);
@@ -950,6 +952,7 @@ fn a_reconnect_keeps_the_run_state_but_marks_it_unconfirmed() {
     core.apply(FeedMsg::RuntimeState(crate::feed::RuntimeState {
         is_started: true,
         auto_detect_active: true,
+        prepared_release_version: None,
     }));
     core.apply(FeedMsg::StrategiesRunning(true, None));
     assert!(core.runtime_state_confirmed && core.strategies_running_confirmed);
@@ -998,6 +1001,7 @@ fn a_server_restart_forgets_the_previous_instances_run_state() {
     core.apply(FeedMsg::RuntimeState(crate::feed::RuntimeState {
         is_started: true,
         auto_detect_active: true,
+        prepared_release_version: None,
     }));
     core.apply(FeedMsg::StrategiesRunning(true, None));
     let (runtime_rev, trading_rev) = (core.runtime_state_rev, core.strategies_running_rev);

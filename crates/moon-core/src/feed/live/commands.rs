@@ -1517,7 +1517,9 @@ pub(super) fn drain_commands(
                 // MoonBot 7.73 N6+: only this core, and the returned UID is what the answer and
                 // the reported stages carry. On the feed channel before either can exist.
                 let (name, is_release) = match target {
-                    UpdateTarget::Release => (String::new(), true),
+                    UpdateTarget::Release | UpdateTarget::ReleaseVersion(_) => {
+                        (String::new(), true)
+                    }
                     UpdateTarget::Named(n) => (n, false),
                 };
                 let sent = client
@@ -1543,7 +1545,9 @@ pub(super) fn drain_commands(
                 // Fire-and-forget: no ack, and MoonProto expects the link to drop. Completion is
                 // observed only as a version change through the store; see `CoreCmd::UpdateVersion`.
                 let result = match target {
-                    UpdateTarget::Release => client.settings().request_release_update(),
+                    UpdateTarget::Release | UpdateTarget::ReleaseVersion(_) => {
+                        client.settings().request_release_update()
+                    }
                     UpdateTarget::Named(n) => client.settings().request_version_update(n),
                 };
                 if let Err(error) = result {

@@ -1319,8 +1319,8 @@ impl CoreStatusView {
                                         .text_color(rgb(p.text_muted))
                                         .child(t!("core_update.confirm.lanes").to_string()),
                                 )
-                                // What a release press installs: the page has no release number
-                                // to show, so it at least says which package it asks the core for.
+                                // What a release press installs: says which package the core is
+                                // asked for.
                                 .when(!named, |col| {
                                     col.child(
                                         div()
@@ -1391,7 +1391,7 @@ impl CoreStatusView {
                                     .on_click(move |_, window, cx| {
                                         let target = match &confirm_input {
                                             Some(input) => {
-                                                let typed = core_update::typed_build_name(
+                                                let typed = core_update::typed_target(
                                                     &input.read(cx).value(),
                                                 );
                                                 let Some(typed) = typed else {
@@ -1400,7 +1400,7 @@ impl CoreStatusView {
                                                     window.close_dialog(cx);
                                                     return;
                                                 };
-                                                UpdateTarget::Named(typed)
+                                                typed
                                             }
                                             None => UpdateTarget::Release,
                                         };

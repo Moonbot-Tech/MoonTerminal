@@ -387,3 +387,44 @@ fn a_core_failure_shows_its_text_and_success_names_the_build() {
     assert!(update_tooltip(&updated, None).starts_with("Updated to 7.73"));
     assert!(update_tooltip(&updated, None).contains("N6"));
 }
+
+/// The release-by-number failures name their versions, and a missing build names itself.
+#[test]
+fn release_by_number_failures_name_the_versions() {
+    let _locale = crate::test_locale::force("en");
+    let failed = |failure| CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(failure));
+    let not_prepared = failed(UpdateFailure::ReleaseNotPrepared {
+        wanted: 774,
+        prepared: Some(773),
+    });
+    let text = update_tooltip(&not_prepared, None);
+    assert!(
+        text.contains("7.74") && text.contains("prepared: 7.73"),
+        "{text}"
+    );
+    let none = failed(UpdateFailure::ReleaseNotPrepared {
+        wanted: 774,
+        prepared: None,
+    });
+    assert!(update_tooltip(&none, None).contains("prepared: none"));
+    let current = failed(UpdateFailure::AlreadyOnRelease {
+        wanted: 774,
+        running: 774,
+    });
+    assert!(update_tooltip(&current, None).contains("already runs 7.74"));
+    let wrong = failed(UpdateFailure::WrongRelease {
+        wanted: 774,
+        landed: 773,
+    });
+    assert_eq!(
+        update_tooltip(&wrong, None),
+        "The core updated, but to 7.73 instead of 7.74"
+    );
+    let missing = failed(UpdateFailure::VersionNotFound {
+        name: "MoonBot-N8".into(),
+    });
+    assert_eq!(
+        update_tooltip(&missing, None),
+        "The core did not find build MoonBot-N8 on the MoonBot server"
+    );
+}

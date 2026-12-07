@@ -252,6 +252,7 @@ fn run_from(
     let _ = tx.send(FeedMsg::RuntimeState(crate::feed::RuntimeState {
         is_started: !env_flag("MOON_SYNTH_STOPPED"),
         auto_detect_active: true,
+        prepared_release_version: None,
     }));
     // The build's optional commands, announced beside the run state exactly as `feed::live` sends
     // them beside every runtime report — after `Ready`, because the store forgets them on any other

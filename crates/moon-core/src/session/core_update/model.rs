@@ -212,7 +212,9 @@ pub enum CoreUpdateOutcome {
 /// letter equals [`UpdateTarget::expected_suffix`] (trimmed, ASCII case-insensitive). Anything
 /// else, including a moved number or `Some("")`, is `Unchanged` carrying `to_suffix`. A missing
 /// letter (`None`) keeps the older rule: a Named attempt that restarted onto an equal number is
-/// installed. A Release attempt ignores the letter and compares numbers.
+/// installed. A Release attempt ignores the letter and compares numbers. A release asked for by
+/// number that lands on any other number, after a restart or on a moved number, is
+/// `Failed(WrongRelease)`.
 ///
 /// Args:
 ///     target: What this attempt asked the core to install.
@@ -231,6 +233,16 @@ pub fn verified_outcome(
     restarted: bool,
 ) -> CoreUpdateOutcome {
     let carried = to_suffix.map(str::to_string);
+    // A link that returned to the SAME process on the same build is no install at all: it stays
+    // the release path's `Unchanged` below, never a wrong release.
+    if let UpdateTarget::ReleaseVersion(wanted) = target {
+        if to != *wanted && (restarted || from != Some(to)) {
+            return CoreUpdateOutcome::Failed(UpdateFailure::WrongRelease {
+                wanted: *wanted,
+                landed: to,
+            });
+        }
+    }
     if let (UpdateTarget::Named(_), Some(reported)) = (target, to_suffix) {
         let expected = target.expected_suffix().unwrap_or("");
         if restarted && reported.trim().eq_ignore_ascii_case(expected) {
@@ -316,6 +328,48 @@ pub enum UpdateFailure {
     /// so nothing is in flight on that IP and the lane ADVANCES. The text is the core's own.
     /// Same PERSISTENCE NOTE as [`CoreUpdateOutcome::Unverified`].
     CoreError(String),
+    /// The core's updater answered a named build with `Version not found`: the MoonBot server has
+    /// no build of that name (`feed::is_core_update_version_not_found`). Nothing started; the lane
+    /// ADVANCES, exactly as for [`Rejected`](Self::Rejected). Same PERSISTENCE NOTE as
+    /// [`CoreUpdateOutcome::Unverified`]. `name` is the build the attempt asked for.
+    VersionNotFound { name: String },
+    /// A release asked for by number ([`UpdateTarget::ReleaseVersion`]) that the core already
+    /// runs or has passed: nothing was sent, since MoonBot's server keeps only the current
+    /// release and no older one can be installed. The lane advances.
+    AlreadyOnRelease { wanted: u32, running: u32 },
+    /// A release asked for by number while the core reports a different release package prepared,
+    /// or none (`prepared: None`): nothing was sent, since the core can install only the release it
+    /// prepared. The lane advances.
+    ReleaseNotPrepared { wanted: u32, prepared: Option<u32> },
+    /// A release asked for by number on a core that does not report its prepared package: the
+    /// ordinary release update was sent and the core came back on `landed`, not on `wanted`.
+    WrongRelease { wanted: u32, landed: u32 },
+}
+
+/// What to do with a release asked for by number, decided per core just before the send.
+///
+/// Args:
+///     wanted: The typed release, `version * 100`.
+///     running: The build the core runs now.
+///     prepared: The core's prepared release package (`Some(0)` none, `None` not reported).
+///
+/// Returns:
+///     `None` to send the ordinary release update, or the failure that closes the attempt unsent.
+pub fn release_version_refusal(
+    wanted: u32,
+    running: Option<u32>,
+    prepared: Option<u32>,
+) -> Option<UpdateFailure> {
+    if let Some(running) = running.filter(|running| *running >= wanted) {
+        return Some(UpdateFailure::AlreadyOnRelease { wanted, running });
+    }
+    if prepared == Some(wanted) {
+        return None;
+    }
+    prepared.map(|prepared| UpdateFailure::ReleaseNotPrepared {
+        wanted,
+        prepared: (prepared > 0).then_some(prepared),
+    })
 }
 
 /// One closed row of update history.

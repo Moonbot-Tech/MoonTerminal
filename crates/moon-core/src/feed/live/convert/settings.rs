@@ -63,6 +63,7 @@ pub(in crate::feed::live) fn runtime_state_from_proto(
     RuntimeState {
         is_started: s.is_started,
         auto_detect_active: s.auto_detect_active,
+        prepared_release_version: s.prepared_release_version,
     }
 }
 
