@@ -1370,6 +1370,38 @@ fn an_unfilled_variant_is_not_a_trade() {
 
 // ---- verify: reproducing the fact --------------------------------------------------------
 
+/// Freeze the complete replay and verification outputs for one synthetic MoonShot trade.
+#[test]
+fn synthetic_replay_and_verify_golden_output() {
+    let deal = Deal {
+        core_name: "CORE_A".into(),
+        coin: "AAA".into(),
+        ..deal()
+    };
+    let ticks = tape(&[(0, 100.0), (10_000, 99.0), (20_000, 100.0)]);
+    let entry = EntryParams::MoonShot(mshot());
+    let exit = ExitParams::default();
+    let replay = simulate(&deal, &ticks, &entry, &exit, None);
+    let verdict = verify(&deal, &ticks, &entry, &exit, None, None);
+    let serialized = serde_json::to_string(&(format!("{replay:?}"), format!("{verdict:?}")))
+        .expect("serialize golden replay and verdict");
+    assert_eq!(
+        serialized,
+        concat!(
+            r#"["Outcome { fill: Some(Fill { t_ms: 10000, price: 99.0 }), exit: Some(Exit { t_ms: 20000, "#,
+            r#"price: 99.99, kind: Take }), profit_pct: Some(0.9999999999999948) }","Verdict { entry: "#,
+            r#"Some(true), entry_dev_pct: Some(0.0), exit: Some(true), exit_dev_pct: "#,
+            r#"Some(-0.010000000000005116), fill: Some(Fill { t_ms: 10000, price: 99.0 }), exit_kind: "#,
+            r#"Some(Take), line_points: None, entry_finding: Hit, exit_finding: Hit, fill_clock_ms: "#,
+            r#"Some(0), rules: RuleFlags { stop: true, fast_stop: true, ladder: false, trailing: false, "#,
+            r#"price_down: false, sell_level: false, pump_move: false, sell_delay: false, sell_at_last: "#,
+            r#"false, sell_modifier: false, stop_modifier: false, delta_terms: false, corridor_terms: "#,
+            r#"false, price_bug: false }, stop: StopFacts { trigger: None, moment_ms: None, quote: None, "#,
+            r#"ticker_age_ms: None }, ticker_phase: None }"]"#,
+        )
+    );
+}
+
 #[test]
 fn verify_marks_an_entry_inside_the_tolerance() {
     // Fact buy at 99.0; the model fills at 99.0 exactly → ✓, and the take at 99.99 → ✓ against
