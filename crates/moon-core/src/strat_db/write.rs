@@ -278,6 +278,21 @@ pub(super) fn apply_full_set(
         let key = (uid, d.strategy_id);
         let content_hash = hash_of(&d.fields, &st.ignore);
         let head_hash = head_hash_of(d);
+        // Every path that keeps the strategy live ends with this: the head row is upserted and
+        // its hashes cached, so an echo of the same set skips it.
+        let write_head = |heads: &mut HashMap<(i64, i64), Head>| -> rusqlite::Result<()> {
+            upsert_head(&tx, uid, core_name, d, content_hash, head_hash, now)?;
+            heads.insert(
+                key,
+                Head {
+                    content_hash,
+                    head_hash,
+                    deleted: false,
+                    server_ver: d.server_ver,
+                },
+            );
+            Ok(())
+        };
         let origin: Option<&str> = if initial {
             None // First set after a (re)connect: the edit may have occurred while offline.
         } else if d.local_edit {
@@ -291,23 +306,8 @@ pub(super) fn apply_full_set(
         // the deletion interval is folded into the reopened version's validity window.
         if let Some(h) = st.heads.get(&key) {
             if h.deleted && h.content_hash == content_hash {
-                tx.execute(
-                    "UPDATE strategy_versions SET valid_to=NULL
-                     WHERE core_uid=?1 AND strategy_id=?2 AND valid_from=(
-                        SELECT MAX(valid_from) FROM strategy_versions
-                        WHERE core_uid=?1 AND strategy_id=?2)",
-                    rusqlite::params![uid, d.strategy_id],
-                )?;
-                upsert_head(&tx, uid, core_name, d, content_hash, head_hash, now)?;
-                st.heads.insert(
-                    key,
-                    Head {
-                        content_hash,
-                        head_hash,
-                        deleted: false,
-                        server_ver: d.server_ver,
-                    },
-                );
+                reopen_latest_version(&tx, uid, d.strategy_id)?;
+                write_head(&mut st.heads)?;
                 writes += 1;
                 log::info!(
                     "стратегии(db): {core_name} «{}» восстановлена без изменений — версия переоткрыта",
@@ -361,38 +361,14 @@ pub(super) fn apply_full_set(
                 // The same content under another hash: a head a sync created hashed the incoming
                 // row's key order. It is the restore without a change that the shortcut above
                 // handles, not a version of its own.
-                tx.execute(
-                    "UPDATE strategy_versions SET valid_to=NULL
-                     WHERE core_uid=?1 AND strategy_id=?2 AND valid_from=(
-                        SELECT MAX(valid_from) FROM strategy_versions
-                        WHERE core_uid=?1 AND strategy_id=?2)",
-                    rusqlite::params![uid, d.strategy_id],
-                )?;
-                upsert_head(&tx, uid, core_name, d, content_hash, head_hash, now)?;
-                st.heads.insert(
-                    key,
-                    Head {
-                        content_hash,
-                        head_hash,
-                        deleted: false,
-                        server_ver: d.server_ver,
-                    },
-                );
+                reopen_latest_version(&tx, uid, d.strategy_id)?;
+                write_head(&mut st.heads)?;
                 writes += 1;
                 continue;
             }
             if change_kind == "params" && n_changed == 0 && prev.is_some() {
                 // For a false-positive hash change, update the cache and head without a version.
-                upsert_head(&tx, uid, core_name, d, content_hash, head_hash, now)?;
-                st.heads.insert(
-                    key,
-                    Head {
-                        content_hash,
-                        head_hash,
-                        deleted: false,
-                        server_ver: d.server_ver,
-                    },
-                );
+                write_head(&mut st.heads)?;
                 writes += 1;
                 continue;
             }
@@ -439,16 +415,7 @@ pub(super) fn apply_full_set(
             );
         }
 
-        upsert_head(&tx, uid, core_name, d, content_hash, head_hash, now)?;
-        st.heads.insert(
-            key,
-            Head {
-                content_hash,
-                head_hash,
-                deleted: false,
-                server_ver: d.server_ver,
-            },
-        );
+        write_head(&mut st.heads)?;
         writes += 1;
     }
 
@@ -484,6 +451,20 @@ pub(super) fn apply_full_set(
 
     tx.commit()?;
     Ok(writes)
+}
+
+/// Reopen a strategy's latest version (`valid_to=NULL`) for a restore that brings no change.
+///
+/// By policy the deletion interval is folded into the reopened version's validity window.
+fn reopen_latest_version(conn: &Connection, uid: i64, strategy_id: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE strategy_versions SET valid_to=NULL
+                     WHERE core_uid=?1 AND strategy_id=?2 AND valid_from=(
+                        SELECT MAX(valid_from) FROM strategy_versions
+                        WHERE core_uid=?1 AND strategy_id=?2)",
+        rusqlite::params![uid, strategy_id],
+    )?;
+    Ok(())
 }
 
 fn upsert_head(
