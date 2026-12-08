@@ -165,22 +165,12 @@ fn overlay_leverage(conn: &Connection, q: &Query, deals: &mut [Deal]) -> ReadRes
         let mut stmt = conn.prepare(&sql).map_err(|e| read_fail_on(conn, CTX, e))?;
         // The same widening as the hook detect's read: `closedate` is the core's own clock, the
         // bounds are true UTC, and the scanned keys (`wanted`) are what actually select.
+        let (from, to) = widened_close_bounds(q);
         let mut rows = stmt
-            .query(rusqlite::params![
-                q.from
-                    .saturating_add(i64::from(crate::db::report_axis::MIN_OFFSET_SECS)),
-                q.to.saturating_add(i64::from(crate::db::report_axis::MAX_OFFSET_SECS))
-            ])
+            .query(rusqlite::params![from, to])
             .map_err(|e| read_fail_on(conn, CTX, e))?;
         while let Some(r) = rows.next().map_err(|e| read_fail_on(conn, CTX, e))? {
-            let key = (
-                r.get::<_, Option<i64>>(0)
-                    .map_err(|e| read_fail_on(conn, CTX, e))?
-                    .unwrap_or(0) as u64,
-                r.get::<_, Option<i64>>(1)
-                    .map_err(|e| read_fail_on(conn, CTX, e))?
-                    .unwrap_or(0),
-            );
+            let key = report_key(conn, CTX, r)?;
             if !wanted.contains(&key) {
                 continue;
             }
@@ -482,22 +472,12 @@ fn overlay_hook_detect(conn: &Connection, q: &Query, deals: &mut [Deal]) -> Read
         // `closedate` is the core's own clock and the bounds are true UTC: widened by the widest
         // offset any core can carry, so a trade the scan admitted near a period edge is never
         // cut here. The scanned keys (`wanted`) are what actually select.
+        let (from, to) = widened_close_bounds(q);
         let mut rows = stmt
-            .query(rusqlite::params![
-                q.from
-                    .saturating_add(i64::from(crate::db::report_axis::MIN_OFFSET_SECS)),
-                q.to.saturating_add(i64::from(crate::db::report_axis::MAX_OFFSET_SECS))
-            ])
+            .query(rusqlite::params![from, to])
             .map_err(|e| read_fail_on(conn, CTX, e))?;
         while let Some(r) = rows.next().map_err(|e| read_fail_on(conn, CTX, e))? {
-            let key = (
-                r.get::<_, Option<i64>>(0)
-                    .map_err(|e| read_fail_on(conn, CTX, e))?
-                    .unwrap_or(0) as u64,
-                r.get::<_, Option<i64>>(1)
-                    .map_err(|e| read_fail_on(conn, CTX, e))?
-                    .unwrap_or(0),
-            );
+            let key = report_key(conn, CTX, r)?;
             if !wanted.contains(&key) {
                 continue;
             }
@@ -562,14 +542,7 @@ fn overlay_usdt_profit(
         .map_err(|e| read_fail_on(conn, CTX, e))?;
     let mut money: HashMap<(u64, i64), f64> = HashMap::new();
     while let Some(r) = rows.next().map_err(|e| read_fail_on(conn, CTX, e))? {
-        let key = (
-            r.get::<_, Option<i64>>(0)
-                .map_err(|e| read_fail_on(conn, CTX, e))?
-                .unwrap_or(0) as u64,
-            r.get::<_, Option<i64>>(1)
-                .map_err(|e| read_fail_on(conn, CTX, e))?
-                .unwrap_or(0),
-        );
+        let key = report_key(conn, CTX, r)?;
         let profit = r
             .get::<_, Option<f64>>(2)
             .map_err(|e| read_fail_on(conn, CTX, e))?
@@ -592,6 +565,48 @@ fn overlay_usdt_profit(
         );
     }
     Ok(())
+}
+
+/// The `closedate` bounds a raw report-table overlay scans: the query's true-UTC period widened
+/// by the widest offset any core's clock can carry ([`crate::db::report_axis::MIN_OFFSET_SECS`]
+/// ..=[`crate::db::report_axis::MAX_OFFSET_SECS`]), since `closedate` is the core's own clock.
+///
+/// Args:
+///     q: The floored query the scan ran with.
+///
+/// Returns:
+///     The `(from, to)` pair bound as `?1` and `?2`.
+fn widened_close_bounds(q: &Query) -> (i64, i64) {
+    (
+        q.from
+            .saturating_add(i64::from(crate::db::report_axis::MIN_OFFSET_SECS)),
+        q.to.saturating_add(i64::from(crate::db::report_axis::MAX_OFFSET_SECS)),
+    )
+}
+
+/// The `(core_uid, reportuid)` key of a report row selected with those two as its first two
+/// columns, a NULL in either reading as 0.
+///
+/// Args:
+///     conn: The snapshot the row was read in, for the read failure.
+///     ctx: The calling overlay's read-failure context.
+///     r: The row.
+///
+/// Returns:
+///     The key, or the read failure of the first column that could not be read.
+fn report_key(
+    conn: &Connection,
+    ctx: &'static str,
+    r: &rusqlite::Row<'_>,
+) -> ReadResult<(u64, i64)> {
+    Ok((
+        r.get::<_, Option<i64>>(0)
+            .map_err(|e| read_fail_on(conn, ctx, e))?
+            .unwrap_or(0) as u64,
+        r.get::<_, Option<i64>>(1)
+            .map_err(|e| read_fail_on(conn, ctx, e))?
+            .unwrap_or(0),
+    ))
 }
 
 #[cfg(test)]
