@@ -536,6 +536,7 @@ fn order_row(uid: u64, create_time_ms: f64) -> OrderRow {
         create_time_ms,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         price: 60_000.0,
         fill_pct: 0.0,
         strat: "test".into(),

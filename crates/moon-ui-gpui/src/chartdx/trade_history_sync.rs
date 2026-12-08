@@ -287,6 +287,7 @@ impl ChartDataState {
             // with the arrows.
             pane.archived_store = None;
             pane.archived_store_key = None;
+            pane.report_twins = None;
             // So is the filtered mark list: the report axis and the history live in its inputs.
             pane.trade_source = None;
             pane.gpu_prepare_dirty = true;
@@ -534,8 +535,8 @@ impl ChartDataState {
     ///     view: The pane's own view, supplying the epoch and the scale clustering works in.
     ///     markers: Existing order/figure/news marker union to extend.
     ///     lines_drawn: `Some` when this pane's order pass draws the archived lines, so the
-    ///         arrows of an answered end must give way; carries the close instants of the live
-    ///         closed orders the live pass draws, whose trades get no arrows at all.
+    ///         arrows of a lined end must give way. A frozen viewer supplies its store's closes
+    ///         and a live pane supplies an empty slice because its store draws every own-core row.
     ///     segs: Existing order/figure segment union to extend with the connectors.
     ///     source: The pane's retained `TradeSource`, reused while its key holds.
     ///
@@ -572,7 +573,10 @@ impl ChartDataState {
             .wrapping_add(u64::from(self.draws_live_market()).wrapping_mul(0x9E37_79B9_7F4A_7C15))
             .wrapping_add(
                 lines_drawn
-                    .map_or(u64::MAX, crate::chartdx::archived_lines::twins_signature)
+                    .map_or(
+                        u64::MAX,
+                        crate::chartdx::archived_lines::drawn_closes_signature,
+                    )
                     .wrapping_mul(0xA24B_AED4_963E_E407),
             )
             .wrapping_add(core.wrapping_mul(0x9FB2_1C65_1E98_DF25));
@@ -655,11 +659,8 @@ impl ChartDataState {
                 sorted: prepared.sorted.clone(),
             };
         }
-        // One sort for the whole history. The twin test used to scan every retained close for
-        // every row, on the UI thread, each time this source was rebuilt. The frozen viewer
-        // answers the same window against the store's own closes.
-        let drawn_index = lines_drawn.map(super::archived_lines::LiveTwinIndex::from_closes);
-        let live_twins = drawn_index.as_ref().filter(|_| self.draws_live_market());
+        // Sort the frozen store's closes once for the whole history.
+        let drawn_index = lines_drawn.map(super::archived_lines::DrawnCloseIndex::from_closes);
         // When the order pass draws the closed trades as lines, an END drawn as a line loses its
         // arrow, which would sit on top of it: one or the other, per end. For the pane's OWN core
         // the EXIT is a line — from the archive or from the row itself — so its arrow never draws
@@ -668,8 +669,8 @@ impl ChartDataState {
         // keeps its arrow otherwise. A record the pane admits but does not own is not lined: the
         // archived exit line is never built for a foreign core, and dropping its arrow would hide
         // the exit. The CALLER says whether the lines are drawn — a pane without a core runs no
-        // order pass at all, and its arrows stay — and names the trades that closed this session,
-        // which the live store draws whole: no arrow for either of their ends.
+        // order pass at all, and its arrows stay. A live pane that draws lines uses the report
+        // store as soon as the row is available, so its replacement session orders add no marks.
         let mut sources = Vec::new();
         // The replica stores seconds and, when the core supplied them, milliseconds; every other
         // instance in this layer is relative milliseconds.
@@ -682,18 +683,10 @@ impl ChartDataState {
             })
             .filter(|(_, record)| trade_kind_visible(&self.chart_graphics, record.emulator))
             .filter_map(|(index, record)| {
-                // On a live chart a twin of a live closed order draws both its lines from the
-                // session store; on a frozen viewer the list names what the frozen store draws,
-                // and the ends are decided per trade — see `archived_line_ends`. A record this
-                // pane admits but does not own never reaches that: it keeps both arrows.
+                // Decide lined ends per own-core trade. A foreign record keeps both arrows.
                 let owned = record.core_uid == core;
-                let (entry_lined, exit_lined) = if owned {
-                    if live_twins
-                        .as_ref()
-                        .is_some_and(|twins| self.is_live_twin(record, twins))
-                    {
-                        (true, true)
-                    } else if let Some(drawn) = drawn_index.as_ref() {
+                let (entry_lined, exit_lined) =
+                    if let Some(drawn) = drawn_index.as_ref().filter(|_| owned) {
                         if let Some(source) = prepared {
                             self.frozen_archived_line_ends(
                                 record,
@@ -704,10 +697,7 @@ impl ChartDataState {
                         }
                     } else {
                         (false, false)
-                    }
-                } else {
-                    (false, false)
-                };
+                    };
                 if entry_lined && exit_lined {
                     return None;
                 }

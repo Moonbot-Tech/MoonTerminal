@@ -801,6 +801,7 @@ fn order(uid: u64) -> OrderRow {
         create_time_ms: 1_000.0,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         price: 60_000.0,
         fill_pct: 0.0,
         strat: "test".into(),
@@ -851,6 +852,45 @@ fn filled_order(uid: u64, now: f64) -> OrderRow {
     r.sell_price = 61_000.0;
     r.stop_loss = Some(59_000.0);
     r
+}
+
+/// Closing before the local clock catches up must keep the trade on its wire times.
+#[test]
+fn lagging_local_clock_keeps_the_wire_fill_and_close() {
+    let mut store = OrderLineStore::default();
+    let local_now = now_unix_ms();
+    let core_now = local_now + 5_000.0;
+    let mut row = filled_order(77, core_now);
+    row.create_time_ms = core_now - 60_000.0;
+    row.entry_fill_time_ms = core_now - 1_000.0;
+    row.sell_create_time_ms = core_now - 1_000.0;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    row.job_is_done = true;
+    row.exit_close_time_ms = core_now;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+
+    let order = &store.orders[&77];
+    assert_eq!(order.entry_fill_ms, Some(row.entry_fill_time_ms));
+    assert_eq!(order.closed_ms, Some(core_now));
+    assert!(order.closed_store_ms.unwrap() < core_now);
+}
+
+/// A late wire close replaces local receipt time without reopening or reinserting the order.
+#[test]
+fn terminal_order_replaces_the_receipt_fallback_when_the_wire_close_arrives() {
+    let mut store = OrderLineStore::default();
+    let now = now_unix_ms();
+    let mut row = filled_order(77, now);
+    row.job_is_done = true;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    let initial = store.order_state(77).unwrap();
+    assert_eq!(store.orders[&77].closed_ms, initial.closed_store_ms);
+
+    row.exit_close_time_ms = now - 1_000.0;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    assert_eq!(store.orders[&77].closed_ms, Some(now - 1_000.0));
+    assert_eq!(store.order_state(77).unwrap(), initial);
+    assert_eq!(store.market_draw_orders("BTCUSDT", 10).len(), 1);
 }
 
 #[test]

@@ -210,6 +210,7 @@ fn fixture() -> Vec<(u64, String, Vec<OrderRow>)> {
                     create_time_ms: uid as f64,
                     sell_create_time_ms: 0.0,
                     entry_fill_time_ms: 0.0,
+                    exit_close_time_ms: 0.0,
                     price: 11.0,
                     fill_pct: 100.0,
                     strat: "EMA".to_string(),

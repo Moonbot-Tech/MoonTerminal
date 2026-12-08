@@ -23,6 +23,7 @@ fn overlay_row(uid: u64, revision: u64) -> OrderRow {
         create_time_ms: 1000.0,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         price: 100.0,
         fill_pct: 0.0,
         strat: "synthetic".into(),

@@ -251,8 +251,8 @@ impl CoreClockSkew {
     /// Subtracts the adopted skew from every wire time in `rows`, in place. A no-op while nothing
     /// has been adopted, which keeps an honest UTC core's batch byte-identical.
     ///
-    /// Corrects `create_time_ms`, `sell_create_time_ms`, and `entry_fill_time_ms` — each only when
-    /// present (`> 1.0`) — plus `buy_trace.points[0]` and `sell_trace.points[0]` ONLY. The rest of
+    /// Corrects both legs' creation and close times when present (`> 1.0`), plus the matching
+    /// anchors of `buy_trace.points[0]` and `sell_trace.points[0]`. The rest of
     /// each trace, `tmp_point`, and `stop_time_ms` are already corrected by the core itself (see
     /// `feed/live/convert/orders.rs::order_trace`), so touching them again would double-correct exactly the
     /// values that need no help.
@@ -273,6 +273,9 @@ impl CoreClockSkew {
             }
             if r.entry_fill_time_ms > 1.0 {
                 r.entry_fill_time_ms -= self.skew_ms;
+            }
+            if r.exit_close_time_ms > 1.0 {
+                r.exit_close_time_ms -= self.skew_ms;
             }
             // A trace's FIRST point is raw only while it is still the ANCHOR moonproto planted at
             // open — the leg's own `create_time`. A long-lived line is shrunk from the FRONT once

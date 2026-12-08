@@ -1,16 +1,17 @@
 //! The ranking behind the lines style's asks, and the store it draws.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use moon_core::config::ChartGraphicsCfg;
+use moon_core::config::{ChartGraphicsCfg, ChartTheme, OrdersStyle, TradeHistoryStyle};
 use moon_core::db::{ChartTradeRecord, ReportAxis};
 use moon_core::feed::{ArchivedLineKind, ArchivedOrderTrace};
 
 // Named imports, not `super::*`: the parent's parent glob-imports gpui, whose `test` attribute
 // would shadow the built-in one under a glob.
 use super::{archived_store, frozen_line_ends, frozen_store_drawn, line_ends, rank_wanted};
-use moon_core::session::order_lines::LineKind;
+use moon_core::session::order_lines::{LineKind, OrderLineStore};
 
 fn record(
     id: i64,
@@ -106,7 +107,7 @@ fn store_holds_every_trade_of_the_pane_with_its_exit_line_answered_or_not() {
     resolved.insert(13, lines());
     resolved.insert(99, lines());
     let graphics = ChartGraphicsCfg::default();
-    let store = archived_store(&records, &resolved, 7, "ADAUSDT", &[], &graphics, &axis)
+    let store = archived_store(&records, &resolved, 7, "ADAUSDT", &graphics, &axis)
         .expect("core 7 has two trades");
     let mut drawn = store.market_draw_orders("ADAUSDT", usize::MAX);
     drawn.sort_by_key(|order| order.uid);
@@ -142,18 +143,10 @@ fn store_holds_every_trade_of_the_pane_with_its_exit_line_answered_or_not() {
         1,
         "only the answered trade has an entry line"
     );
-    assert!(archived_store(&records, &resolved, 9, "ADAUSDT", &[], &graphics, &axis).is_none());
+    assert!(archived_store(&records, &resolved, 9, "ADAUSDT", &graphics, &axis).is_none());
     // No answers at all: the exit lines still draw.
-    let unanswered = archived_store(
-        &records,
-        &HashMap::new(),
-        7,
-        "ADAUSDT",
-        &[],
-        &graphics,
-        &axis,
-    )
-    .expect("the rows alone place two exit lines");
+    let unanswered = archived_store(&records, &HashMap::new(), 7, "ADAUSDT", &graphics, &axis)
+        .expect("the rows alone place two exit lines");
     assert_eq!(
         unanswered.market_draw_orders("ADAUSDT", usize::MAX).len(),
         2
@@ -193,36 +186,140 @@ fn only_the_entry_keeps_its_arrow_until_the_archive_names_its_line() {
     assert_eq!(line_ends(&inherited_only, &resolved, true), (true, true));
 }
 
+/// A report arriving after the live close replaces the session marks with the report stamps.
 #[test]
-fn a_trade_whose_order_closed_this_session_is_left_to_the_live_store() {
-    let axis = ReportAxis::identity_core_local();
-    let records = vec![
-        record(1, 7, 1_700_000_000, Some(11), false),
-        record(2, 7, 1_700_000_500, Some(12), false),
-    ];
-    let mut resolved = HashMap::new();
-    resolved.insert(11, lines());
-    resolved.insert(12, lines());
-    let graphics = ChartGraphicsCfg::default();
-    // The live store closed an order 3 s after the row's close instant: same trade, skipped.
-    let live = [1_700_000_003_000.0];
-    let store = archived_store(&records, &resolved, 7, "ADAUSDT", &live, &graphics, &axis)
-        .expect("the other trade still draws from the archive");
-    let drawn = store.market_draw_orders("ADAUSDT", usize::MAX);
-    assert_eq!(
-        drawn.len(),
-        2,
-        "the other trade: archived entry plus the row's exit"
-    );
-    assert!(
-        drawn
+fn live_chart_draws_the_report_stamps_after_the_row_arrives() {
+    crate::test_support::fixtures::on_visual_stack(|| {
+        let epoch = 1_700_000_000_000.0;
+        let mut report = record(1, 1, 1_700_000_600, None, false);
+        report.buy_ms = Some(1_700_000_000_123);
+        report.close_ms = Some(1_700_000_600_456);
+        report.buy_set_ms = Some(1_699_999_990_000);
+        let fixture = crate::test_support::fixtures::core_store(1, 0, 1, 0, 0);
+        let mut order = fixture.core(1).unwrap().orders[0].clone();
+        report.coin.clone_from(&order.market);
+        order.is_short = false;
+        order.emulator = false;
+        order.buy_price = report.buy_price;
+        order.sell_price = report.sell_price;
+        order.create_time_ms = epoch - 10_000.0;
+        order.entry_fill_time_ms = epoch + 4_000.0;
+        order.sell_create_time_ms = epoch + 540_000.0;
+        order.exit_close_time_ms = epoch + 603_000.0;
+        order.job_is_done = true;
+        order.filled = true;
+        order.buy_trace = None;
+        order.sell_trace = None;
+        let market = order.market.clone();
+        let matched_uid = order.uid;
+        let mut other = order.clone();
+        other.uid += 1;
+        other.create_time_ms = epoch - 60_000.0;
+        other.entry_fill_time_ms = epoch - 45_000.0;
+        let mut live_store = OrderLineStore::default();
+        live_store.update(&[order, other], 0);
+
+        let mut engine = super::super::ChartEngine::new(epoch, ChartTheme::default());
+        engine.open(1, &market);
+        let mut data = engine.data.borrow_mut();
+        data.w = 1_000;
+        data.set_report_axis(ReportAxis::identity_core_local());
+        data.chart_graphics.trade_history_style = TradeHistoryStyle::MoonbotLines;
+        engine
+            .state
+            .borrow_mut()
+            .panes
+            .push(super::PaneRender::new());
+        let visible = data.visible_order_lines(
+            &mut engine.state.borrow_mut().panes[0],
+            1,
+            &market,
+            &live_store,
+            10,
+        );
+        assert_eq!(visible.len(), 2);
+        let matched = visible
             .iter()
-            .all(|order| order.closed_ms == Some(1_700_000_500_000.0)),
-        "nothing of the twinned trade — not even its row's exit line"
-    );
-    // Both twinned: nothing is drawn from the archive at all.
-    let both = [1_700_000_003_000.0, 1_700_000_490_000.0];
-    assert!(archived_store(&records, &resolved, 7, "ADAUSDT", &both, &graphics, &axis).is_none());
+            .find(|order| order.uid == matched_uid)
+            .unwrap();
+        assert_eq!(matched.entry_fill_ms, Some(epoch + 4_000.0));
+        assert_eq!(matched.closed_ms, Some(epoch + 603_000.0));
+
+        data.set_trade_history(Rc::new(vec![report]));
+        let visible = data.visible_order_lines(
+            &mut engine.state.borrow_mut().panes[0],
+            1,
+            &market,
+            &live_store,
+            10,
+        );
+        assert_eq!(visible.len(), 1);
+        assert_eq!(
+            visible[0].uid,
+            matched_uid + 1,
+            "a nearby close alone is insufficient"
+        );
+        let archive = data
+            .archived_store_for_pane(1, &market)
+            .expect("report lines");
+        let mut segments = Vec::new();
+        let mut markers = Vec::new();
+        moon_chart::build_order_geometry(
+            archive.market_draw_orders(&market, usize::MAX),
+            false,
+            &[],
+            None,
+            &OrdersStyle::default(),
+            &ChartGraphicsCfg {
+                hide_entry_fill_arrow: true,
+                hide_closed_sell_line: false,
+                ..data.chart_graphics
+            },
+            false,
+            1.0,
+            None,
+            None,
+            epoch,
+            epoch + 610_000.0,
+            -60_000.0,
+            620_000.0,
+            620_000.0,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut segments,
+            &mut markers,
+        );
+        assert!(
+            segments
+                .iter()
+                .any(|line| line.p0 == 1.0 && line.t1_rel == 123.0)
+        );
+        assert!(
+            segments
+                .iter()
+                .any(|line| line.p0 == 1.1 && line.t1_rel == 600_456.0)
+        );
+        drop(data);
+
+        let span = (epoch - 20_000.0, epoch + 640_000.0);
+        assert!(
+            engine
+                .trade_geometry_for_tests(1, Some(&[]), span)
+                .1
+                .is_empty()
+        );
+        engine.data.borrow_mut().chart_graphics.trade_history_style = TradeHistoryStyle::Marks;
+        let (_, arrows, _) = engine.trade_geometry_for_tests(1, None, span);
+        let expected = [(1.0, 123.0), (1.1, 600_456.0)];
+        assert_eq!(arrows.len(), expected.len());
+        for (price, time) in expected {
+            assert!(
+                arrows
+                    .iter()
+                    .any(|arrow| arrow.price == price && arrow.t_rel == time)
+            );
+        }
+    });
 }
 
 /// A frozen viewer honours the trade style: the store draws in the lines style and not in marks.
@@ -272,7 +369,7 @@ fn a_frozen_viewer_keeps_both_arrows_for_a_trade_its_store_does_not_hold() {
     assert_eq!(line_ends(&unasked, &map, false), (false, true));
 }
 
-/// Time the live-twin scan and the lines ranking at the chart's history cap.
+/// Time the frozen close lookup and the lines ranking at the chart's history cap.
 ///
 /// A chart keeps 1000 durable rows and up to 500 closed orders. The twin test used to walk every
 /// closed instant for every row, and the ranking sorted every askable row to keep thirty. Both
@@ -306,7 +403,7 @@ fn bench_goal_e_archived_lines() {
         "goal_e_live_twin_linear_1000x500: {} ns/iter",
         start.elapsed().as_nanos() / 20
     );
-    let index = super::LiveTwinIndex::from_closes(&live);
+    let index = super::DrawnCloseIndex::from_closes(&live);
     let start = Instant::now();
     for _ in 0..50 {
         let mut hits = 0u32;
@@ -357,23 +454,21 @@ fn bench_goal_e_archived_lines() {
             &HashMap::new(),
             1,
             "XALPHAUSDT",
-            &live,
             &graphics,
             &axis,
         ));
     }
     println!(
-        "goal_e_archived_store_1000x500: {} ns/iter",
+        "goal_e_archived_store_1000: {} ns/iter",
         start.elapsed().as_nanos() / 20
     );
 }
 
 /// The sorted index must accept a close exactly when the linear scan would.
 ///
-/// Breakage: a binary search that rounds the 15 s window differently hides a live closed order's
-/// twin, so the archive draws a second copy of a trade the session store already drew.
+/// Rounding the 15 s window differently can make the frozen viewer duplicate a line with an arrow.
 #[test]
-fn live_twin_index_matches_the_linear_scan() {
+fn drawn_close_index_matches_the_linear_scan() {
     fn linear(close: i64, live: &[f64]) -> bool {
         let close = close as f64;
         live.iter()
@@ -390,7 +485,7 @@ fn live_twin_index_matches_the_linear_scan() {
         1.7e12 + 20_000.0,
         f64::NEG_INFINITY,
     ];
-    let index = super::LiveTwinIndex::from_closes(&live);
+    let index = super::DrawnCloseIndex::from_closes(&live);
     let queries = [
         0,
         15_000,
