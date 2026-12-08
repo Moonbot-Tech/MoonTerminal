@@ -558,3 +558,67 @@ fn new_reader_integers_written_with_a_zero_fraction_are_read_as_integers() {
     assert_eq!(filter, json!({"hold_ms_min":1500,"hold_ms_max":0.5}));
     assert_eq!(optional_number(&json!({"limit":7.0}), "limit"), Some(7));
 }
+
+/// The report and strategy-history readers parse with serde too: every integer their schema
+/// admits written with a zero fraction (`10.0`, `1.7e12`) reaches them as that integer, nested
+/// members included, through the normalisation `invoke` runs. A fraction is left for the reader.
+#[test]
+fn report_tools_read_an_integer_written_as_a_whole_float() {
+    let filter = json!({"cores":["1"],"from_ms":1.0,"to_ms":2.0,"hold_ms_min":5.0});
+    let cases = [
+        (
+            "reports_query",
+            json!({"filter":filter,"limit":10.0,"offset":5.0}),
+        ),
+        (
+            "reports_aggregate",
+            json!({"filter":filter,"group_by":["entry_quantile"],
+                "entry_quantile":{"field":"x","bins":3.0},"limit":10.0,"offset":5.0}),
+        ),
+        (
+            "blacklist_candidates",
+            json!({"filter":filter,"min_trades":5.0,"holdout_pct":30.0}),
+        ),
+        (
+            "reports_whatif",
+            json!({"filter":filter,"variant":{"coins":["JCT"],"from_ms":1.0},"holdout_pct":30.0}),
+        ),
+        (
+            "strategy_versions",
+            json!({"core":"1","strategy_id":"2","from_ms":1.0,"to_ms":2.0,"at_ms":1.0,"offset":5.0}),
+        ),
+        (
+            "strategy_effect",
+            json!({"core":"1","strategy_id":"2","valid_from_ms":1.7e12,"window_days":14.0}),
+        ),
+    ];
+    let normalised = |name: &str, mut arguments: Value| {
+        let (tool, validator) = catalog()
+            .iter()
+            .find(|(tool, _)| tool.name == name)
+            .unwrap();
+        assert!(validator.is_valid(&arguments), "schema rejects {name}");
+        integral_tool_args(tool, &mut arguments);
+        arguments
+    };
+    for (name, arguments) in cases {
+        moon_core::automation::reports::check_args(name, normalised(name, arguments))
+            .unwrap_or_else(|e| panic!("parser rejects {name}: {e}"));
+    }
+    let history = normalised(
+        super::super::history::TOOL,
+        json!({"core":"1","strategy_id":"2","from_ms":1.0,"to_ms":2.0,"at_ms":1.0,"offset":5.0}),
+    );
+    serde_json::from_value::<moon_core::automation::strategy_history::CoreInterval>(history)
+        .unwrap_or_else(|e| panic!("parser rejects the strategy history read: {e}"));
+    let (query, _) = catalog()
+        .iter()
+        .find(|(tool, _)| tool.name == "reports_query")
+        .unwrap();
+    let mut fraction = json!({"filter":{"cores":["1"],"from_ms":1,"to_ms":2.5},"limit":10.5});
+    integral_tool_args(query, &mut fraction);
+    assert_eq!(
+        fraction,
+        json!({"filter":{"cores":["1"],"from_ms":1,"to_ms":2.5},"limit":10.5})
+    );
+}
