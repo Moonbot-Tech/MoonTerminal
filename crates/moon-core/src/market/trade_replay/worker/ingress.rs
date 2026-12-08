@@ -451,8 +451,15 @@ pub(super) fn run_lane(rx: &Receiver<LaneJob>, shared: &Shared) {
                             );
                         }
                         // Normal, not an error, for the same reason as the candle send above.
+                        let outcome = if series.is_empty()
+                            && !matches!(series.tick_status, TickStatus::ArchivePending { .. })
+                        {
+                            stage.fallback.unwrap_or(TradeReplayOutcome::Ready(series))
+                        } else {
+                            TradeReplayOutcome::Ready(series)
+                        };
                         let mut served = Served {
-                            outcome: TradeReplayOutcome::Ready(series),
+                            outcome,
                             tick_stage: None,
                         };
                         let wait = arm_native_wait(&request, &mut served, Instant::now());

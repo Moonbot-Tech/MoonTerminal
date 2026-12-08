@@ -631,7 +631,7 @@ pub(super) fn serve(
 
 /// The tick stage for a just-built candle series ([`tick_stage_for`]), with the series stamped
 /// to match: a tick series already in hand becomes the stage's baseline and reads `Streaming`;
-/// a candle series keeps the `Pending` [`compose`] gave it.
+/// a candle series starts `Pending` again so a reopened view can accept the new stage's result.
 ///
 /// One helper for every site in [`serve`] that produces a fresh candle answer: the
 /// ring-hit-but-not-settled branch, the unlisted-venue branch, the SQLite-cache-hit branch, the
@@ -643,8 +643,8 @@ pub(super) fn serve(
 /// Args:
 ///     venue: Venue the candles came from.
 ///     key: The ring key this stage would replace on success.
-///     series: The just-built series; its `tick_status` reads `Streaming` when it already carries
-///         ticks.
+///     series: The outgoing series, stamped `Streaming` when it already carries ticks and
+///         `Pending` when it only carries candles.
 ///
 /// Returns:
 ///     The stage to queue.
@@ -657,6 +657,8 @@ pub(super) fn stage_and_stamp(
     if series.source.is_ticks() {
         stage.baseline = Some(series.clone());
         series.tick_status = TickStatus::Streaming;
+    } else {
+        series.tick_status = TickStatus::Pending;
     }
     stage
 }

@@ -1,5 +1,6 @@
 use std::cell::Cell;
 
+use super::super::archive;
 use super::*;
 use crate::feed::Side;
 use crate::market::trade_replay::rest::{FetchError, TradePage};
@@ -1021,6 +1022,142 @@ fn chart_archive_covers_both_ends_crossing_midnight() {
     )
     .expect("both ends are published");
     assert_eq!(series.covered, expected);
+}
+
+/// A broad 90-day focus requests the four endpoint days and leaves its middle to candles.
+#[test]
+fn chart_archive_caps_a_ninety_day_focus_at_its_endpoints() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.address.venue = Some(crate::venue::Venue {
+        brand: crate::venue::Brand::Bybit,
+        kind: crate::venue::MarketKind::Futures,
+    });
+    let day = 86_400_000;
+    let open = 10 * day;
+    let close = open + 90 * day;
+    request.window = ReplayWindow {
+        from_ms: open - day,
+        to_ms: close + day,
+        open_ms: open,
+        close_ms: close,
+        margin_ms: 1000,
+        // Force one continuous focus to exercise the archive's independent bound.
+        long_position_ms: i64::MAX,
+        over_budget: false,
+    };
+    let expected =
+        Coverage::from_spans([(open - 1000, open + day - 1), (close - day, close + 1000)]);
+    let stage = tile_stage_for_archive(&request);
+    let (series, _) = serve_ticks_with(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &Mutex::new(TickTileStore::default()),
+        None,
+        |route, _, missing, _| {
+            assert_eq!(archive::utc_days(route, missing).len(), 4);
+            assert_eq!(*missing, expected);
+            Ok(archive::ArchiveFill {
+                covered: missing.clone(),
+                ticks: vec![tick(open, 10.0), tick(close, 11.0)],
+                deferred: None,
+            })
+        },
+    )
+    .expect("published endpoint tape");
+    assert_eq!(series.covered, expected);
+    assert!(!series.covered.contains_ms(open + 45 * day));
+}
+
+/// Closing the chart keeps completed archive spans for later requests without sending a reply.
+#[test]
+fn cancelled_chart_archive_files_only_completed_spans() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.address.venue = Some(crate::venue::Venue {
+        brand: crate::venue::Brand::Bybit,
+        kind: crate::venue::MarketKind::Futures,
+    });
+    let tiles = Mutex::new(TickTileStore::default());
+    let stage = tile_stage_for_archive(&request);
+    let completed = Coverage::one((1_500_000, 1_799_999));
+    let result = serve_ticks_with(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        None,
+        |_, _, _, _| {
+            request.cancel.store(true, Ordering::Relaxed);
+            Ok(archive::ArchiveFill {
+                covered: completed.clone(),
+                ticks: vec![tick(1_600_000, 10.0)],
+                deferred: None,
+            })
+        },
+    );
+    assert!(matches!(result, Err(None)));
+    let key = (request.address.exchange_key, request.market);
+    let held = held_coverage(
+        &lock_tiles(&tiles),
+        &key,
+        &request.window.focus_spans(),
+        Coverage::none(),
+    );
+    assert_eq!(held, completed);
+}
+
+/// A chart transport failure with no tape returns an unsettled candle answer.
+#[test]
+fn chart_archive_transport_failure_retries_on_reopen() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.address.venue = Some(crate::venue::Venue {
+        brand: crate::venue::Brand::Bybit,
+        kind: crate::venue::MarketKind::Futures,
+    });
+    let stage = tile_stage_for_archive(&request);
+    let tiles = Mutex::new(TickTileStore::default());
+    let (mut series, retry_on_reopen) = serve_ticks_with(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        None,
+        |_, _, _, _| {
+            Err(archive::ArchiveError::Transient(
+                "synthetic disconnect".into(),
+            ))
+        },
+    )
+    .expect("retryable candle outcome");
+    assert!(retry_on_reopen);
+    assert_eq!(series.tick_status, TickStatus::Failed);
+    assert!(series.covered.is_empty());
+    let next_stage = stage_and_stamp(request.address.venue, &stage.key, &mut series);
+    assert_eq!(series.tick_status, TickStatus::Pending);
+    let (next, _) = serve_ticks_with(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &next_stage,
+        &tiles,
+        None,
+        |_, _, missing, _| {
+            assert_eq!(*missing, request.window.focus_spans());
+            Ok(archive::ArchiveFill {
+                covered: missing.clone(),
+                ticks: vec![tick(request.window.open_ms, 10.0)],
+                deferred: None,
+            })
+        },
+    )
+    .expect("the next request gets the tape");
+    assert_eq!(next.covered, request.window.focus_spans());
 }
 
 /// A pending Bybit day must remain visible while native observation runs.
