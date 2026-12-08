@@ -24,6 +24,15 @@ enum Route {
     Open,
 }
 
+/// What the command window and its Settings owner must do for the selected route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CommandWindowAction {
+    /// Leave the owned command-window chain in place.
+    Keep,
+    /// Close Commands and minimize Settings so neither owned window covers the group.
+    CloseAndMinimizeSettings,
+}
+
 /// Panel and workspace facts needed to choose a route.
 struct RouteState {
     /// Auto always keeps operational panels group-owned and forbids detachment.
@@ -42,6 +51,14 @@ fn route(state: RouteState) -> Route {
         Route::Raise
     } else {
         Route::Open
+    }
+}
+
+/// Only the group-focus route needs the owned command-window chain moved out of the way.
+fn command_window_action(route: Route) -> CommandWindowAction {
+    match route {
+        Route::Focus => CommandWindowAction::CloseAndMinimizeSettings,
+        Route::Raise | Route::Open => CommandWindowAction::Keep,
     }
 }
 
@@ -75,6 +92,9 @@ pub(super) fn updates_row_for_core(
 }
 
 /// Show Core Status for `uid` in Updates mode without introducing a second updater surface.
+///
+/// This opener is called by the core command window. On the group-focus route, close that window
+/// and minimize its Settings owner before activation so neither owned window covers Core Status.
 pub(crate) fn open_updates(backend: &Entity<Backend>, uid: u64, window: &mut Window, cx: &mut App) {
     let Some((group, state, group_open)) = route_state(backend, uid, cx) else {
         log::warn!("core updates opener: unknown core uid {uid}");
@@ -88,13 +108,26 @@ pub(crate) fn open_updates(backend: &Entity<Backend>, uid: u64, window: &mut Win
         backend.mark_backend_dirty(cx);
     });
 
-    match route(state) {
+    let route = route(state);
+    if command_window_action(route) == CommandWindowAction::CloseAndMinimizeSettings {
+        window.remove_window();
+        minimize_settings(backend, cx);
+    }
+    match route {
         Route::Focus => focus_group(backend, &group, cx),
         Route::Raise => {
             crate::window::detached::raise_existing(backend, &group, PANEL, cx);
         }
         Route::Open if group_open => open_detached(backend, group, window, cx),
         Route::Open => spawn_group(backend, group, cx),
+    }
+}
+
+/// Minimize Settings without closing it, preserving any unsaved draft for the user's return.
+fn minimize_settings(backend: &Entity<Backend>, cx: &mut App) {
+    let handle = backend.read(cx).settings_window;
+    if let Some(handle) = handle {
+        let _ = handle.update(cx, |_, window, _| window.minimize_window());
     }
 }
 
