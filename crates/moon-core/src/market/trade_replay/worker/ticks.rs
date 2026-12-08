@@ -9,6 +9,7 @@ use super::*;
 /// store holds whole sends nothing, claims no permit and paces nothing. Whatever the walk brings
 /// back is filed into the store before the series is composed, so the composition is ONE path,
 /// always from the tiles, whether the prints came from this walk, from an earlier one, or both.
+/// Chart stages with an archive as their only venue route fill missing focus days from it.
 /// Trade-only tiles use a bounded extended allowance before optional focus margins are fetched.
 ///
 /// Args:
@@ -48,6 +49,8 @@ pub(super) fn serve_ticks(
 }
 
 /// Run the production tick pipeline with injected archive transport and persisted cache.
+///
+/// Charts share the model's archive pipeline when their venue has no REST trade route.
 pub(super) fn serve_ticks_with(
     agent: &ureq::Agent,
     gate: &ReplayGate,
@@ -117,10 +120,10 @@ pub(super) fn serve_ticks_with(
             )
         });
     };
-    // No venue to ask — none has a route, or the focus is past the route's retention: the focus
-    // is served from what the tiles hold inside it — a capture from the core's archive, the
-    // tuner's fetch, an earlier window — or the window prints `none`, the reason there is no
-    // venue to ask.
+    let chart_archive =
+        request.intent == ReplayIntent::Chart && stage.route.is_none() && stage.archive.is_some();
+    // Compose what the tiles hold inside the focus, including prints just filed by the archive
+    // step. With no usable tape, report the reason supplied by the stage.
     let serve_held = |none: TickStatus| {
         let (covered, runs) = {
             let store = lock_tiles(tiles);
@@ -133,7 +136,12 @@ pub(super) fn serve_ticks_with(
         };
         let (ticks, side_slots) = flatten_runs(runs, request.tick_value);
         if ticks.is_empty() {
-            return Err(Some(none));
+            let status = if chart_archive && none == TickStatus::Failed && covered.covers(&focus) {
+                TickStatus::NoTrades
+            } else {
+                none
+            };
+            return Err(Some(status));
         }
         let partial = !covered.contains((request.window.from_ms, request.window.to_ms));
         let (ticks, thinning) = fit_ticks_around(ticks, TICK_BUDGET, &request.window.raw_spans());
@@ -177,13 +185,16 @@ pub(super) fn serve_ticks_with(
     let mut archive_pending = None;
     if let Some(archive) = stage
         .archive
-        .filter(|_| request.intent == ReplayIntent::Model)
+        .filter(|_| request.intent == ReplayIntent::Model || chart_archive)
     {
         let held = held_coverage(&lock_tiles(tiles), &key, &focus, Coverage::none());
         let uncovered = old.minus(&held);
         archive_pending = super::super::archive::publication_pending(archive, &uncovered, now_ms);
         let missing = archive_request(archive, &uncovered);
         if !missing.is_empty() {
+            if chart_archive && request.cancel.load(Ordering::Relaxed) {
+                return Err(None);
+            }
             match fetch_archive(archive, &request.market, &missing, gate) {
                 Ok(fill) => {
                     let covered = fill.covered.clip(&missing);
@@ -269,7 +280,17 @@ pub(super) fn serve_ticks_with(
                 Err(error) => Err(error),
             };
         }
-        return serve_held(TickStatus::NoRoute);
+        let empty_status = if chart_archive {
+            TickStatus::Failed
+        } else {
+            TickStatus::NoRoute
+        };
+        return serve_held(empty_status).map(|(mut series, retry)| {
+            if chart_archive && stage.fallback.is_some() {
+                series.tick_status = TickStatus::ContextUnavailable;
+            }
+            (series, retry)
+        });
     };
     let deadline = Instant::now() + JOB_DEADLINE;
     let trade_deadline = deadline + (TRADE_DEADLINE - JOB_DEADLINE);
@@ -582,7 +603,7 @@ pub(super) fn serve_ticks_with(
     Ok((series, retry_on_reopen))
 }
 
-/// Admit at most three distinct UTC archive days for one model request, including holed spans.
+/// Admit at most three published UTC days from the uncovered focus, including holed spans.
 fn archive_request(archive: venue_caps::ArchiveRoute, missing: &Coverage) -> Coverage {
     let days = super::super::archive::utc_days(archive, missing);
     let admitted = Coverage::from_spans(days.into_iter().take(3).map(|day| {

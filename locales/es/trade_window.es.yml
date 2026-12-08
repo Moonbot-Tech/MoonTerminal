@@ -68,7 +68,7 @@ trade_window.source.ticks_edges_bucketed: "ticks del exchange, paso de %{secs} s
 
 # Joined to any of the tick captions above with " - " in code — the separator glyph never
 # lives in the dictionary.
-trade_window.source.ticks_edges: "bordes cubiertos por velas de %{min} min"
+trade_window.source.ticks_gaps: "huecos cubiertos por velas de %{min} min"
 
 # Долгая позиция: тики только вокруг входа и выхода, середина — свечи. Присоединяется так же.
 trade_window.source.ticks_ends: "ticks en la entrada y la salida, velas de %{min} min entre ellas"

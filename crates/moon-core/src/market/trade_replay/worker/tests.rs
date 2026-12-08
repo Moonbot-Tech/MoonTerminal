@@ -848,17 +848,219 @@ fn archived_focus_serves_bybit_and_old_binance_without_rest() {
     }
 }
 
-/// Opening an old chart must serve held tape without starting a daily archive download.
+/// A Bybit chart with only the lead held must fill the trade and keep its candle context.
 #[test]
-fn chart_intent_never_calls_archive() {
+fn bybit_chart_with_partial_tiles_covers_the_trade() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.market = "SYNUSDT".into();
+    request.address.venue = Some(crate::venue::Venue {
+        brand: crate::venue::Brand::Bybit,
+        kind: crate::venue::MarketKind::Futures,
+    });
+    request.intent = ReplayIntent::Chart;
+    let mut stage = tile_stage_for_archive(&request);
+    stage.candles = [0.0, 1_800_000.0]
+        .map(|t_open_ms| ChartCandle {
+            t_open_ms,
+            open: 10.0,
+            high: 12.0,
+            low: 9.0,
+            close: 11.0,
+            volume: 5.0,
+            quote_volume: 55.0,
+        })
+        .to_vec();
+    let key = (request.address.exchange_key.clone(), request.market.clone());
+    let tiles = Mutex::new(TickTileStore::default());
+    lock_tiles(&tiles).insert(
+        key,
+        1_500_000,
+        1_799_999,
+        vec![tick(1_600_000, 9.0), tick(1_700_000, 10.0)],
+        TileSource::Venue,
+    );
+    let trade = (1_800_000, 1_860_000);
+    let (series, _) = serve_ticks_with(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        None,
+        |_, _, missing, _| {
+            assert!(missing.contains(trade));
+            Ok(super::super::archive::ArchiveFill {
+                covered: missing.clone(),
+                ticks: vec![tick(trade.0 + 1000, 11.0)],
+                deferred: None,
+            })
+        },
+    )
+    .expect("held and archived tape");
+    assert_eq!(series.source, TradeReplaySource::Ticks);
+    assert!(series.partial);
+    assert!(series.covered.contains(trade), "{:?}", series.covered);
+    let mut chart = super::super::ChartHistoryBuffers::default();
+    series.read_into(
+        0.0,
+        0.0,
+        3_600_000.0,
+        Some(&super::super::CandleReadParams {
+            tf_ms: 60_000,
+            trades_from_rel_ms: 0.0,
+            trades_limit: 100,
+            shipped_revision: 0,
+            series_reset: false,
+        }),
+        &mut chart,
+    );
+    assert!(chart.ticks.iter().any(|tick| tick.time_ms == 1_801_000.0));
+    assert_eq!(chart.candles.len(), 1);
+    assert_eq!(chart.candles[0].t_open_ms, 0.0);
+}
+
+/// A chart crossing midnight asks once for the missing day, confined to its focus.
+#[test]
+fn chart_intent_fetches_only_uncovered_focus_days() {
     let (reply, _rx) = mpsc::channel();
     let mut request = tile_request(reply);
     request.address.venue = Some(crate::venue::Venue {
         brand: crate::venue::Brand::Bybit,
         kind: crate::venue::MarketKind::Futures,
     });
-    request.intent = ReplayIntent::Chart;
+    let day = 86_400_000;
+    let midnight = 10 * day;
+    request.window = ReplayWindow {
+        from_ms: midnight - 2 * day,
+        to_ms: midnight + 2 * day,
+        open_ms: midnight - 1000,
+        close_ms: midnight + 1000,
+        margin_ms: 500,
+        long_position_ms: 300_000,
+        over_budget: false,
+    };
     let stage = tile_stage_for_archive(&request);
+    let tiles = Mutex::new(TickTileStore::default());
+    lock_tiles(&tiles).insert(
+        (request.address.exchange_key.clone(), request.market.clone()),
+        midnight - day,
+        midnight - 1,
+        vec![tick(midnight - 1000, 10.0)],
+        TileSource::Venue,
+    );
+    let agent = rest::agent();
+    let gate = ReplayGate::new();
+    let fetched = Cell::new(false);
+    for _ in 0..2 {
+        let (series, _) = serve_ticks_with(
+            &agent,
+            &gate,
+            &request,
+            &stage,
+            &tiles,
+            None,
+            |route, _, missing, _| {
+                assert_eq!(route, venue_caps::ArchiveRoute::BybitTradingDaily);
+                assert!(!fetched.replace(true), "reopening must use filed tape");
+                assert_eq!(*missing, Coverage::one((midnight, midnight + 1500)));
+                Ok(super::super::archive::ArchiveFill {
+                    covered: missing.clone(),
+                    ticks: vec![tick(midnight + 1000, 11.0)],
+                    deferred: None,
+                })
+            },
+        )
+        .expect("held and archived tape");
+        assert_eq!(
+            series.covered,
+            Coverage::one((midnight - 1500, midnight + 1500))
+        );
+        assert_eq!(series.ticks.len(), 2);
+    }
+}
+
+/// A pending Bybit day must remain visible while native observation runs.
+#[test]
+fn chart_keeps_archive_pending_with_or_without_held_ticks() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.address.venue = Some(crate::venue::Venue {
+        brand: crate::venue::Brand::Bybit,
+        kind: crate::venue::MarketKind::Futures,
+    });
+    let day = 86_400_000;
+    let today = crate::util::time::now_unix_ms_i64().div_euclid(day) * day;
+    request.window = ReplayWindow {
+        from_ms: today,
+        to_ms: today + 60_000,
+        open_ms: today,
+        close_ms: today + 60_000,
+        margin_ms: 0,
+        long_position_ms: 300_000,
+        over_budget: false,
+    };
+    let key = tile_stage_for_archive(&request).key;
+    let stage = held_tape_stage(
+        request.intent,
+        &key,
+        TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow),
+    )
+    .tick_stage
+    .expect("an archive-only venue can serve tape even without klines");
+    let tiles = Mutex::new(TickTileStore::default());
+    let expected = TickStatus::ArchivePending {
+        retry_at_ms: today + 216_000_000,
+    };
+    let answer = || {
+        serve_ticks_with(
+            &rest::agent(),
+            &ReplayGate::new(),
+            &request,
+            &stage,
+            &tiles,
+            None,
+            |_, _, _, _| panic!("unpublished day reached archive transport"),
+        )
+    };
+    assert!(matches!(answer(), Err(Some(status)) if status == expected));
+    lock_tiles(&tiles).insert(
+        (request.address.exchange_key.clone(), request.market.clone()),
+        today,
+        today + 1000,
+        vec![tick(today + 500, 10.0)],
+        TileSource::Venue,
+    );
+    let (series, retry) = answer().expect("retain the partial tape");
+    assert!(retry);
+    assert_eq!(series.tick_status, expected);
+    for source in [series, {
+        let mut candles = compose(&request, request.address.venue, Vec::new());
+        candles.tick_status = expected;
+        candles
+    }] {
+        let mut served = Served {
+            outcome: TradeReplayOutcome::Ready(source),
+            tick_stage: None,
+        };
+        assert!(arm_native_wait(&request, &mut served, Instant::now()).is_some());
+        assert!(
+            matches!(served.outcome, TradeReplayOutcome::Ready(ref series) if series.tick_status == expected)
+        );
+    }
+}
+
+/// A venue with a REST trade route keeps the chart off its daily archive after retention.
+#[test]
+fn rest_venue_chart_skips_archive_after_retention() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.address.venue = Some(crate::venue::Venue {
+        brand: crate::venue::Brand::Binance,
+        kind: crate::venue::MarketKind::Futures,
+    });
+    let stage = tile_stage_for_archive(&request);
+    assert!(stage.route.is_some() && stage.archive.is_some());
     let result = serve_ticks_with(
         &rest::agent(),
         &ReplayGate::new(),
@@ -866,9 +1068,12 @@ fn chart_intent_never_calls_archive() {
         &stage,
         &Mutex::new(TickTileStore::default()),
         None,
-        |_, _, _, _| panic!("chart archive call"),
+        |_, _, _, _| panic!("the chart reached the REST venue's archive"),
     );
-    assert!(matches!(result, Err(Some(TickStatus::NoRoute))));
+    assert!(matches!(
+        result,
+        Err(Some(TickStatus::OutOfRetention { .. }))
+    ));
 }
 
 /// A model spanning many days must not download more than three daily archives per request.
