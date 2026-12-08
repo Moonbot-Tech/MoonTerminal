@@ -190,7 +190,7 @@ pub(super) fn serve_ticks_with(
         let held = held_coverage(&lock_tiles(tiles), &key, &focus, Coverage::none());
         let uncovered = old.minus(&held);
         archive_pending = super::super::archive::publication_pending(archive, &uncovered, now_ms);
-        let missing = archive_request(archive, &uncovered);
+        let missing = archive_request(archive, &uncovered, request.intent);
         if !missing.is_empty() {
             if chart_archive && request.cancel.load(Ordering::Relaxed) {
                 return Err(None);
@@ -603,10 +603,17 @@ pub(super) fn serve_ticks_with(
     Ok((series, retry_on_reopen))
 }
 
-/// Admit at most three published UTC days from the uncovered focus, including holed spans.
-fn archive_request(archive: venue_caps::ArchiveRoute, missing: &Coverage) -> Coverage {
-    let days = super::super::archive::utc_days(archive, missing);
-    let admitted = Coverage::from_spans(days.into_iter().take(3).map(|day| {
+/// Admit published focus days, keeping the model's three-day limit for batch work.
+fn archive_request(
+    archive: venue_caps::ArchiveRoute,
+    missing: &Coverage,
+    intent: ReplayIntent,
+) -> Coverage {
+    let mut days = super::super::archive::utc_days(archive, missing);
+    if intent == ReplayIntent::Model {
+        days.truncate(3);
+    }
+    let admitted = Coverage::from_spans(days.into_iter().map(|day| {
         let start = day
             .and_hms_opt(0, 0, 0)
             .expect("UTC midnight")

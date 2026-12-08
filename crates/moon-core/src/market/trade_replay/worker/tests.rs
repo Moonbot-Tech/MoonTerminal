@@ -980,6 +980,49 @@ fn chart_intent_fetches_only_uncovered_focus_days() {
     }
 }
 
+/// A long position can need four UTC days when both focus spans straddle midnight.
+#[test]
+fn chart_archive_covers_both_ends_crossing_midnight() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.address.venue = Some(crate::venue::Venue {
+        brand: crate::venue::Brand::Bybit,
+        kind: crate::venue::MarketKind::Futures,
+    });
+    let day = 86_400_000;
+    let open = 10 * day;
+    let close = 14 * day;
+    request.window = ReplayWindow {
+        from_ms: open - day,
+        to_ms: close + day,
+        open_ms: open,
+        close_ms: close,
+        margin_ms: 1000,
+        long_position_ms: 300_000,
+        over_budget: false,
+    };
+    let stage = tile_stage_for_archive(&request);
+    let expected = Coverage::from_spans([(open - 1000, open + 1000), (close - 1000, close + 1000)]);
+    let (series, _) = serve_ticks_with(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &Mutex::new(TickTileStore::default()),
+        None,
+        |_, _, missing, _| {
+            assert_eq!(*missing, expected);
+            Ok(super::super::archive::ArchiveFill {
+                covered: missing.clone(),
+                ticks: vec![tick(open, 10.0), tick(close, 11.0)],
+                deferred: None,
+            })
+        },
+    )
+    .expect("both ends are published");
+    assert_eq!(series.covered, expected);
+}
+
 /// A pending Bybit day must remain visible while native observation runs.
 #[test]
 fn chart_keeps_archive_pending_with_or_without_held_ticks() {
