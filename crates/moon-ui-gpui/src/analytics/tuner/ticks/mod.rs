@@ -490,6 +490,7 @@ impl AnalyticsView {
                 "analytics.ticks.set_counts",
                 n = set_n,
                 base_open = self.ticks.base_open,
+                nearer = self.ticks.base_nearer,
                 no_tape = no_tape
             ),
             None => t!(

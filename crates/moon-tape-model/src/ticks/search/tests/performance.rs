@@ -95,6 +95,7 @@ fn repeated_point_search_preserves_the_answer() {
             refused: 0,
             left_open: 0,
             left_open_by_held: 0,
+            nearer_corridor: 0,
             entry_points: 0,
             fills_reused: 52_209,
             cornered: 0,

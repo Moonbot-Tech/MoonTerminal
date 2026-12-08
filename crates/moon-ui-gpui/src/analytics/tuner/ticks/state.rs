@@ -665,6 +665,9 @@ pub(in crate::analytics) struct TicksState {
     pub(in crate::analytics::tuner) set_fact: Option<VarStats>,
     /// Replayable rows the strategies as they stand leave open, out of every column.
     pub(in crate::analytics::tuner) base_open: usize,
+    /// Replayable rows the strategies as stored come nearer than the trade's own corridor, out
+    /// of every column under the corridor switch (`search::comparable`).
+    pub(in crate::analytics::tuner) base_nearer: usize,
     /// The last cut of the sample (`search::comparable`), reused while its key holds: it
     /// depends on the deals, the defaults, the kind and the model, never on the variant.
     pub(in crate::analytics::tuner) cut_cache: Option<CutCache>,
@@ -937,6 +940,7 @@ impl Default for TicksState {
             var_untraded: 0,
             set_fact: None,
             base_open: 0,
+            base_nearer: 0,
             cut_cache: None,
             var_seq: 0,
             var_task: None,
@@ -1024,6 +1028,9 @@ pub(in crate::analytics::tuner) struct CutKey {
     pub(in crate::analytics::tuner) kind: String,
     pub(in crate::analytics::tuner) model: moon_core::db::tuner::ticks::ModelSettings,
     pub(in crate::analytics::tuner) defaults: Vec<(String, f64)>,
+    /// The corridor switch: under it the cut also drops the deals the strategies come nearer
+    /// than (`search::comparable`).
+    pub(in crate::analytics::tuner) keep_corridor: bool,
 }
 
 /// One cut of the sample: the deals kept, how many the base leaves open, and the fact over the
@@ -1033,6 +1040,8 @@ pub(in crate::analytics::tuner) struct CutCache {
     pub(in crate::analytics::tuner) key: CutKey,
     pub(in crate::analytics::tuner) kept: Arc<HashSet<i64>>,
     pub(in crate::analytics::tuner) base_open: usize,
+    /// How many the strategies as stored come nearer than (`search::comparable`).
+    pub(in crate::analytics::tuner) base_nearer: usize,
     pub(in crate::analytics::tuner) fact: VarStats,
 }
 
@@ -1591,6 +1600,7 @@ impl TicksState {
         self.var_untraded = 0;
         self.set_fact = None;
         self.base_open = 0;
+        self.base_nearer = 0;
     }
 
     /// Put the published rows back in force after a reload that found nothing to change: the
