@@ -175,6 +175,26 @@ fn core_status_version_suffix_follows_the_build_that_reported_it() {
     assert_eq!(core.server_version_suffix, None);
 }
 
+/// A retained test offer keeps its comparison build across an ordinary disconnect, so the Updates
+/// header can disable it as offline. A replacement connection clears that basis with the discovery.
+#[test]
+fn test_offer_version_survives_disconnect_but_not_replacement() {
+    let mut core = CoreData::new();
+    core.apply(FeedMsg::CoreVersion {
+        version: 773,
+        suffix: Some("N7".to_string()),
+    });
+    core.apply(FeedMsg::Status(ConnStatus::Disconnected));
+
+    assert_eq!(core.server_version, None);
+    assert_eq!(core.test_offer_version, Some(773));
+    assert_eq!(core.test_offer_version_suffix.as_deref(), Some("N7"));
+
+    core.begin_connection_attempt();
+    assert_eq!(core.test_offer_version, None);
+    assert_eq!(core.test_offer_version_suffix, None);
+}
+
 /// `store.rs:CoreData::apply` must replace a letter with `None` when the next handshake omits it.
 ///
 /// Keeping the previous `Some("R3")` would show a letter the core no longer reports.

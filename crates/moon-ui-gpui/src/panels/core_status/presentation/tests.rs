@@ -435,15 +435,19 @@ fn release_by_number_failures_name_the_versions() {
 fn version_hover_names_own_and_other_prepared_releases() {
     let _locale = crate::test_locale::force("en");
     assert_eq!(
-        version_behind_tooltip(Some(773), Some("N6"), 774, Some(774), true),
+        version_behind_tooltip(Some(773), Some("N6"), 774, Some(774), Some(774)),
         "Release 7.74 is downloaded for this core; currently 7.73 N6"
     );
     assert_eq!(
-        version_behind_tooltip(Some(773), Some("N6"), 774, None, true),
+        version_behind_tooltip(Some(773), Some("N6"), 774, None, Some(774)),
         "Outdated build: 7.73 N6. Your other cores have already downloaded release 7.74"
     );
     assert_eq!(
-        version_behind_tooltip(Some(773), Some("N6"), 774, None, false),
+        version_behind_tooltip(Some(773), Some("N6"), 775, None, Some(774)),
+        "Outdated build: 7.73 N6. Your other cores have already downloaded release 7.74"
+    );
+    assert_eq!(
+        version_behind_tooltip(Some(773), Some("N6"), 774, None, None),
         "Outdated Moonbot build: 7.73 N6. The newest across your cores is 7.74"
     );
 }

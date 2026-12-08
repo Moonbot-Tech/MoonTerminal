@@ -859,12 +859,15 @@ fn prepared_releases_join_the_fleet_newest_basis() {
         3,
         release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 3)), 773, Some(0)),
     );
+    let mut replaced = release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 4)), 770, Some(799));
+    replaced.runtime_state_confirmed = false;
+    insert_core(&mut manager, 4, replaced);
 
     assert_eq!(manager.fleet_newest_version(), Some(774));
     assert_eq!(manager.fleet_prepared_release_version(), Some(774));
     let mut behind = manager.cores_behind();
     behind.sort_unstable();
-    assert_eq!(behind, vec![1, 2, 3]);
+    assert_eq!(behind, vec![1, 2, 3, 4]);
 }
 
 /// `core_updates.json` rows written before the letter fields still load, with those fields absent.
@@ -1397,6 +1400,7 @@ fn release_core(ip: IpAddr, running: u32, prepared: Option<u32>) -> CoreData {
         auto_detect_active: true,
         prepared_release_version: prepared,
     });
+    data.runtime_state_confirmed = true;
     data
 }
 

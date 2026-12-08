@@ -770,6 +770,7 @@ impl CoreStatusView {
             (
                 core.server_version,
                 core.runtime_state
+                    .filter(|_| core.runtime_state_confirmed)
                     .and_then(|state| state.prepared_release_version),
             )
         }));
@@ -791,8 +792,8 @@ impl CoreStatusView {
                 };
                 TestCore {
                     id: row.id,
-                    version: row.server_version,
-                    suffix: row.server_version_suffix.as_deref(),
+                    version: data.and_then(|core| core.test_offer_version),
+                    suffix: data.and_then(|core| core.test_offer_version_suffix.as_deref()),
                     discovery: data.and_then(|core| core.core_test_build.as_ref()),
                     availability,
                 }

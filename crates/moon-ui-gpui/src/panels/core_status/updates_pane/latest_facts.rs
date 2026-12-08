@@ -3,6 +3,7 @@
 //! Release discovery is fleet-wide. Test builds are folded from the panel's visible cores once
 //! per snapshot; only the selection-dependent install scope is resolved again for a render.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -46,6 +47,10 @@ pub(in crate::panels::core_status) struct TestCore<'a> {
 /// One distinct advertised build and every visible core it fits.
 #[derive(Debug, Clone)]
 pub(in crate::panels::core_status) struct TestBuildModel {
+    /// Numeric build version, kept because install names contain only the suffix.
+    pub(in crate::panels::core_status) version: u32,
+    /// Test suffix, also part of the build's identity.
+    pub(in crate::panels::core_status) suffix: String,
     /// Build text supplied by MoonProto, such as `7.74 N8`.
     pub(in crate::panels::core_status) display: String,
     /// Install name supplied by MoonProto, such as `MoonBot-N8`.
@@ -70,6 +75,10 @@ pub(in crate::panels::core_status) enum TestDisabled {
 /// One test-build row and the exact scope its install button opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::panels::core_status) struct TestBuildLine {
+    /// Numeric build version, used to revalidate exactly this advertised build.
+    pub(in crate::panels::core_status) version: u32,
+    /// Test suffix, used with the version and install name.
+    pub(in crate::panels::core_status) suffix: String,
     /// Build text to paint.
     pub(in crate::panels::core_status) display: String,
     /// Name to prefill in the existing named-update dialog.
@@ -149,9 +158,15 @@ pub(in crate::panels::core_status) fn fold_test_builds(
         }
         let position = builds
             .iter()
-            .position(|build| build.install_name == latest.install_name)
+            .position(|build| {
+                build.version == latest.version
+                    && build.suffix == latest.suffix
+                    && build.install_name == latest.install_name
+            })
             .unwrap_or_else(|| {
                 builds.push(TestBuildModel {
+                    version: latest.version,
+                    suffix: latest.suffix.clone(),
                     display: latest.display.clone(),
                     install_name: latest.install_name.clone(),
                     offered: Vec::new(),
@@ -196,15 +211,17 @@ pub(in crate::panels::core_status) fn latest_facts(
     let tests = builds
         .iter()
         .map(|build| {
-            let offered: Vec<(CoreId, TestAvailability)> = if selecting {
-                build
-                    .offered
-                    .iter()
-                    .copied()
-                    .filter(|(id, _)| selected.contains(id))
-                    .collect()
+            let offered: Cow<'_, [(CoreId, TestAvailability)]> = if selecting {
+                Cow::Owned(
+                    build
+                        .offered
+                        .iter()
+                        .copied()
+                        .filter(|(id, _)| selected.contains(id))
+                        .collect(),
+                )
             } else {
-                build.offered.clone()
+                Cow::Borrowed(&build.offered)
             };
             let cores: Rc<[CoreId]> = if selecting {
                 offered
@@ -230,6 +247,8 @@ pub(in crate::panels::core_status) fn latest_facts(
                 Some(TestDisabled::Offline)
             };
             TestBuildLine {
+                version: build.version,
+                suffix: build.suffix.clone(),
                 display: build.display.clone(),
                 install_name: build.install_name.clone(),
                 cores,

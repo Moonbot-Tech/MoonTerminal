@@ -41,7 +41,7 @@ fn row_with_key(id: u64, days: Option<i32>) -> CoreStatusRow {
         server_version_suffix: None,
         version_behind: None,
         prepared_release_version: None,
-        newest_is_prepared: false,
+        fleet_prepared_version: None,
         update: None,
         restarting: false,
         moon_streamer: Default::default(),

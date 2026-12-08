@@ -22,11 +22,11 @@ use crate::design;
 use super::CoreStatusView;
 use super::chart::paint_series;
 use super::ip_cell::{ip_cell, ip_text};
-use super::model::{ServerKey, ServerStatusGroup};
+use super::model::{GroupVersion, ServerKey, ServerStatusGroup};
 use super::ordering::natural_cmp;
 use super::presentation::{
-    LoadLevel, card_attention_color, cpu_level, cpu_load, free_mem_level, group_build_parts,
-    memory_free, status_level,
+    LoadLevel, card_attention_color, cpu_level, cpu_load, free_mem_level, memory_free,
+    status_level, version_behind_tooltip,
 };
 use super::update_menu;
 
@@ -240,6 +240,45 @@ pub(super) fn ordered_server_grid(
         .overflow_y_scrollbar()
 }
 
+/// Resolve a server card's release-aware build tooltip.
+///
+/// Args:
+///     group: Aggregated uniform build and its member cores' prepared-release facts.
+///
+/// Returns:
+///     The same own/other prepared or running-build hover as a Flat version cell, or `None` when
+///     the group has no single reported build behind the fleet basis.
+pub(super) fn server_version_tooltip(group: &ServerStatusGroup) -> Option<String> {
+    let (have, newest) = group.version_behind?;
+    let suffix = match &group.version {
+        GroupVersion::Uniform { suffix, .. } => suffix.as_deref(),
+        GroupVersion::Mixed | GroupVersion::Absent => None,
+    };
+    let prepared = group
+        .cores
+        .iter()
+        .filter_map(|core| {
+            core.prepared_release_version.filter(|prepared| {
+                *prepared > 0
+                    && core
+                        .server_version
+                        .is_some_and(|running| *prepared > running)
+            })
+        })
+        .max();
+    let fleet_prepared = group
+        .cores
+        .iter()
+        .find_map(|core| core.fleet_prepared_version);
+    Some(version_behind_tooltip(
+        Some(have),
+        suffix,
+        newest,
+        prepared,
+        fleet_prepared,
+    ))
+}
+
 /// One server card.
 ///
 /// A flat `table_body` box under the Flat skin, MoonUI's card surface under Facet. Under either
@@ -271,8 +310,7 @@ fn server_card(
     let marked = group.has_warn() || selected;
     let cpu_text = cpu_load(group.system_cpu_percent, group.logical_cpu_count);
     let ram_text = memory_free(group.process_memory_mb, group.free_physical_memory_mb);
-    let parts = group_build_parts(&group.version);
-    let _ = parts;
+    let version_tooltip = server_version_tooltip(group);
     let cpu_color = bar_color(cpu_level(group.system_cpu_percent), p);
     let ram_color = bar_color(free_mem_level(group.free_physical_memory_mb), p);
     let rename_view = weak_view.clone();
@@ -323,6 +361,9 @@ fn server_card(
             } else {
                 card
             }
+        })
+        .when_some(version_tooltip, |card, tooltip| {
+            card.tooltip(crate::panels::common::text_tooltip(tooltip))
         })
         .on_click(move |_, _, app| {
             let Some(view) = select_view.upgrade() else {

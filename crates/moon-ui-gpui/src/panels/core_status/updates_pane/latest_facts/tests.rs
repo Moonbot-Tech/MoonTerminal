@@ -11,12 +11,17 @@ use super::{
 
 /// A publisher result with one retained build, independently of the check's current status.
 fn discovery(status: CoreTestBuildStatus, suffix: &str) -> CoreTestBuild {
+    discovery_at(status, 774, suffix)
+}
+
+/// A publisher result at a chosen numeric version and suffix.
+fn discovery_at(status: CoreTestBuildStatus, version: u32, suffix: &str) -> CoreTestBuild {
     CoreTestBuild {
         status,
         latest: Some(CoreTestBuildVersion {
-            version: 774,
+            version,
             suffix: suffix.to_string(),
-            display: format!("7.74 {suffix}"),
+            display: format!("{}.{} {suffix}", version / 100, version % 100),
             install_name: format!("MoonBot-{suffix}"),
         }),
         error: "publisher unavailable".to_string(),
@@ -97,6 +102,24 @@ fn test_lines_include_only_offerable_distinct_builds() {
     assert_eq!(builds[1].offered, [(6, TestAvailability::Updating)]);
 }
 
+/// Install names omit the numeric version, so 7.73 N8 and 7.74 N8 must remain separate rows and
+/// scopes. Folding by `MoonBot-N8` alone would show one version and install the other on its cores.
+#[test]
+fn same_install_name_at_different_versions_keeps_distinct_rows() {
+    let old = discovery_at(CoreTestBuildStatus::Ready, 773, "N8");
+    let new = discovery_at(CoreTestBuildStatus::Ready, 774, "N8");
+    let cores = [
+        core(1, Some(772), None, Some(&old), TestAvailability::Available),
+        core(2, Some(772), None, Some(&new), TestAvailability::Available),
+    ];
+    let builds = fold_test_builds(&cores);
+    assert_eq!(builds.len(), 2);
+    assert_eq!(builds[0].version, 773);
+    assert_eq!(builds[0].offered, [(1, TestAvailability::Available)]);
+    assert_eq!(builds[1].version, 774);
+    assert_eq!(builds[1].offered, [(2, TestAvailability::Available)]);
+}
+
 /// A hand-built offer keeps the selection tests independent of publisher folding.
 fn offer(availabilities: &[(u64, TestAvailability)]) -> TestBuildModel {
     let offered = availabilities.to_vec();
@@ -108,6 +131,8 @@ fn offer(availabilities: &[(u64, TestAvailability)]) -> TestBuildModel {
         .collect::<Vec<_>>()
         .into();
     TestBuildModel {
+        version: 774,
+        suffix: "N8".to_string(),
         display: "7.74 N8".to_string(),
         install_name: "MoonBot-N8".to_string(),
         offered,

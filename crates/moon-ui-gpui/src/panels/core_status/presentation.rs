@@ -610,7 +610,7 @@ pub(super) fn version_color(behind: bool, reported: bool, p: MoonPalette) -> u32
 ///     suffix: The letter reported with `have`. The newest build stays a bare number.
 ///     newest: The newest running or prepared build across the fleet.
 ///     prepared: This core's own prepared release, when reported.
-///     newest_is_prepared: Whether another core's prepared release can explain the newest basis.
+///     fleet_prepared: Highest confirmed prepared release anywhere in the fleet.
 ///
 /// Returns:
 ///     Localized hover text naming this build and the relevant prepared or running release.
@@ -619,7 +619,7 @@ pub(super) fn version_behind_tooltip(
     suffix: Option<&str>,
     newest: u32,
     prepared: Option<u32>,
-    newest_is_prepared: bool,
+    fleet_prepared: Option<u32>,
 ) -> String {
     let own_prepared = prepared
         .filter(|prepared| *prepared > 0 && have.is_some_and(|running| *prepared > running));
@@ -631,13 +631,18 @@ pub(super) fn version_behind_tooltip(
         )
         .to_string();
     }
-    let key = if newest_is_prepared {
-        "core_status.version_behind_prepared"
-    } else {
-        "core_status.version_behind"
-    };
+    if let Some(prepared) = fleet_prepared
+        .filter(|prepared| *prepared > 0 && have.is_some_and(|running| *prepared > running))
+    {
+        return t!(
+            "core_status.version_behind_prepared",
+            have = version_text(have, suffix),
+            newest = moon_core::util::fmt::core_build(prepared)
+        )
+        .to_string();
+    }
     t!(
-        key,
+        "core_status.version_behind",
         have = version_text(have, suffix),
         newest = moon_core::util::fmt::core_build(newest)
     )

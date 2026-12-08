@@ -61,7 +61,7 @@ fn scoped_row(id: u64, behind: Option<u32>) -> CoreStatusRow {
         server_version_suffix: None,
         version_behind: behind,
         prepared_release_version: None,
-        newest_is_prepared: false,
+        fleet_prepared_version: None,
         update: None,
         restarting: false,
         moon_streamer: Default::default(),

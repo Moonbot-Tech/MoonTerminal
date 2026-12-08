@@ -818,8 +818,8 @@ impl CoreStatusView {
     /// test build's `offered_to` gate.
     ///
     /// Args:
-    ///     kind: Ordinary fleet action to use when `test_name` is absent.
-    ///     test_name: Advertised install name to revalidate, or `None` for an ordinary fleet plan.
+    ///     kind: Ordinary fleet action to use when `test_build` is absent.
+    ///     test_build: Full advertised build identity to revalidate, or `None` for an ordinary plan.
     ///     visible: Core ids the current presentation may command.
     ///     cx: Application context used to read current store and lane state.
     ///
@@ -828,12 +828,12 @@ impl CoreStatusView {
     fn update_plan(
         &self,
         kind: FleetUpdateKind,
-        test_name: Option<&str>,
+        test_build: Option<&TestBuildLine>,
         visible: &[CoreId],
         cx: &App,
     ) -> FleetUpdatePlan {
-        match test_name {
-            Some(name) => self.test_build_plan(name, visible, cx),
+        match test_build {
+            Some(build) => self.test_build_plan(build, visible, cx),
             None => self.fleet_update_plan(kind == FleetUpdateKind::Behind, visible, cx),
         }
     }
@@ -841,17 +841,22 @@ impl CoreStatusView {
     /// Resolve exactly the cores one advertised test build can install on now.
     ///
     /// This repeats the header's publisher and lane gates at the moment of use, then applies the
-    /// same selection rule as the other fleet actions. Revalidation prevents a stale rendered count
-    /// from reaching a core whose build, availability, or selection changed after the row was drawn.
+    /// same selection rule as the other fleet actions. Matching the numeric version and suffix as
+    /// well as the install name keeps two platforms' `MoonBot-N8` offers distinct.
     ///
     /// Args:
-    ///     install_name: MoonProto's install name for the advertised build.
+    ///     build: Numeric version, suffix, and install name advertised by the clicked row.
     ///     visible: Core ids the current presentation may command.
     ///     cx: Application context used to read the backend.
     ///
     /// Returns:
     ///     Offered, selected, currently free cores and their distinct update lanes.
-    fn test_build_plan(&self, install_name: &str, visible: &[CoreId], cx: &App) -> FleetUpdatePlan {
+    fn test_build_plan(
+        &self,
+        build: &TestBuildLine,
+        visible: &[CoreId],
+        cx: &App,
+    ) -> FleetUpdatePlan {
         let scope = self.selected_or_visible(visible);
         let b = self.backend.read(cx);
         let mut lanes: HashSet<IpAddr> = HashSet::new();
@@ -863,9 +868,11 @@ impl CoreStatusView {
             let offered = data
                 .core_test_build
                 .as_ref()
-                .and_then(|build| build.latest.as_ref())
+                .and_then(|discovery| discovery.latest.as_ref())
                 .is_some_and(|latest| {
-                    latest.install_name == install_name
+                    latest.version == build.version
+                        && latest.suffix == build.suffix
+                        && latest.install_name == build.install_name
                         && latest
                             .offered_to(data.server_version, data.server_version_suffix.as_deref())
                 });
@@ -880,6 +887,29 @@ impl CoreStatusView {
         }
         FleetUpdatePlan {
             cores: Rc::from(cores),
+            lanes: lanes.len(),
+        }
+    }
+
+    /// Use exactly the scope printed on a test-build button when its confirmation opens.
+    ///
+    /// Newly eligible cores never join the clicked action. The Yes handler still revalidates this
+    /// list and can only shrink it, preserving the ordinary confirmation's race protection.
+    fn clicked_test_build_plan(&self, line: &TestBuildLine, cx: &App) -> FleetUpdatePlan {
+        let b = self.backend.read(cx);
+        let lanes: HashSet<IpAddr> = line
+            .cores
+            .iter()
+            .filter_map(|id| {
+                b.session
+                    .store()
+                    .core(*id)
+                    .and_then(|core| core.endpoint)
+                    .map(|endpoint| endpoint.address)
+            })
+            .collect();
+        FleetUpdatePlan {
+            cores: line.cores.clone(),
             lanes: lanes.len(),
         }
     }
@@ -1335,7 +1365,12 @@ impl CoreStatusView {
         cx: &mut Context<Self>,
     ) {
         let test_name = test_build.as_ref().map(|line| line.install_name.clone());
-        let plan = self.update_plan(kind, test_name.as_deref(), &self.visible_cores(cx), cx);
+        let plan = match &test_build {
+            Some(line) => self.clicked_test_build_plan(line, cx),
+            None => {
+                self.fleet_update_plan(kind == FleetUpdateKind::Behind, &self.visible_cores(cx), cx)
+            }
+        };
         if plan.cores.is_empty() {
             return;
         }
@@ -1373,7 +1408,7 @@ impl CoreStatusView {
                 let confirm_view = view.clone();
                 let confirm_cores = confirmed.clone();
                 let confirm_input = input.clone();
-                let confirm_test_name = test_name.clone();
+                let confirm_test_build = test_build.clone();
                 let field = input.clone();
                 let offer_backend = backend.clone();
                 let offer_cores = confirmed.clone();
@@ -1526,7 +1561,7 @@ impl CoreStatusView {
                                             .read(cx)
                                             .update_plan(
                                                 kind,
-                                                confirm_test_name.as_deref(),
+                                                confirm_test_build.as_ref(),
                                                 &confirm_view.read(cx).visible_cores(cx),
                                                 cx,
                                             )

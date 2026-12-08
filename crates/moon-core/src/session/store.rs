@@ -423,6 +423,14 @@ pub struct CoreData {
     /// Kept across a lost link like [`Self::linux_update`]: the same process keeps its result.
     /// Cleared by a replacement connection, which may point at another core.
     pub core_test_build: Option<crate::feed::CoreTestBuild>,
+    /// Running build used to evaluate `core_test_build` after an ordinary disconnect.
+    ///
+    /// `server_version` is deliberately cleared while not Ready, but the retained publisher result
+    /// still needs its last comparison basis to draw a disabled offline offer. This pair survives
+    /// that disconnect and is cleared only with the retained discovery on a replacement connection.
+    pub test_offer_version: Option<u32>,
+    /// Letter paired with [`Self::test_offer_version`], with the same replacement lifecycle.
+    pub test_offer_version_suffix: Option<String>,
     /// The core's answer to `core_update_request`: its UID and the error text, empty when the
     /// package is ready.
     pub core_update_reply: Option<(u64, String)>,
@@ -850,6 +858,8 @@ impl CoreData {
             core_update_request: None,
             core_update_progress: None,
             core_test_build: None,
+            test_offer_version: None,
+            test_offer_version_suffix: None,
             core_update_reply: None,
             order_line_snapshots: HashMap::new(),
             order_line_snapshots_rev: 0,
@@ -1227,6 +1237,8 @@ impl CoreData {
         self.core_update_progress = None;
         // The discovered test build is the replaced core's; another core may run another platform.
         self.core_test_build = None;
+        self.test_offer_version = None;
+        self.test_offer_version_suffix = None;
         // The order-line snapshots link to order uids of the replaced session; the charts ask the
         // replacement again.
         if !self.order_line_snapshots.is_empty() {
@@ -1751,6 +1763,8 @@ impl CoreData {
                 // them: an update from N2 to an older build must not keep N2's controls.
                 self.features = CoreFeatures::default();
                 self.forget_moon_streamer();
+                self.test_offer_version = None;
+                self.test_offer_version_suffix = None;
                 if self.runtime_state.take().is_some() || self.runtime_state_confirmed {
                     self.runtime_state_confirmed = false;
                     self.runtime_state_rev = self.runtime_state_rev.wrapping_add(1);
@@ -2142,7 +2156,9 @@ impl CoreData {
             }
             FeedMsg::CoreVersion { version, suffix } => {
                 self.server_version = Some(version);
-                self.server_version_suffix = suffix;
+                self.server_version_suffix = suffix.clone();
+                self.test_offer_version = Some(version);
+                self.test_offer_version_suffix = suffix;
             }
             FeedMsg::CoreUpdateRejected(refusal) => {
                 self.update_rejects = self.update_rejects.wrapping_add(1);

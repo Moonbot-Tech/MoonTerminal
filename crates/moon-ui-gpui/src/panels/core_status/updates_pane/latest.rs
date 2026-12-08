@@ -89,7 +89,7 @@ fn latest_row(
                 .w(design::ui_px(cx, 64.0))
                 .flex_none()
                 .font_family(design::ui_font())
-                .text_size(design::t_caption(cx))
+                .text_size(design::ui_px(cx, 10.0))
                 .child(label.unwrap_or_default()),
         )
         .child(value)

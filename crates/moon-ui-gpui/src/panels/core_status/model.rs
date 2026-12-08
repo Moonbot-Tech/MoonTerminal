@@ -85,8 +85,8 @@ pub(super) struct CoreStatusRow {
     pub(super) version_behind: Option<u32>,
     /// Release package this core's own updater has prepared; zero and absence carry no release fact.
     pub(super) prepared_release_version: Option<u32>,
-    /// Whether the fleet's newest basis is also reported as a prepared release anywhere.
-    pub(super) newest_is_prepared: bool,
+    /// Highest confirmed prepared release anywhere in the fleet, for release-aware tooltip text.
+    pub(super) fleet_prepared_version: Option<u32>,
     /// This core's current update-queue phase, or `None` if it has never been enqueued.
     pub(super) update: Option<CoreUpdatePhase>,
     /// A process restart this terminal asked for is under way (`CoreData::restart`): from the

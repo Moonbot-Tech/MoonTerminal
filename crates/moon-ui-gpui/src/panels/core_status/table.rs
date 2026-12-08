@@ -1450,7 +1450,7 @@ fn version_hover_cell(
                 r.server_version_suffix.as_deref(),
                 newest,
                 r.prepared_release_version,
-                r.newest_is_prepared,
+                r.fleet_prepared_version,
             )))
         })
 }

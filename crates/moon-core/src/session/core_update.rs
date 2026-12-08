@@ -282,6 +282,7 @@ impl SessionManager {
                 [
                     core.server_version,
                     core.runtime_state
+                        .filter(|_| core.runtime_state_confirmed)
                         .and_then(|state| state.prepared_release_version)
                         .filter(|version| *version > 0),
                 ]
@@ -302,6 +303,7 @@ impl SessionManager {
             .cores()
             .filter_map(|(_, core)| {
                 core.runtime_state
+                    .filter(|_| core.runtime_state_confirmed)
                     .and_then(|state| state.prepared_release_version)
             })
             .filter(|version| *version > 0)
