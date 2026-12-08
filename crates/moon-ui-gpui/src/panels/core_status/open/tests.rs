@@ -1,10 +1,11 @@
 //! Updates opener routing and one-shot request regressions.
 
 use super::{
-    CommandWindowAction, Route, RouteState, apply_updates_request, command_window_action, route,
-    updates_row_for_core,
+    CommandWindowAction, Route, RouteState, apply_updates_request, command_window_action,
+    dispatch_command_window_action, route, updates_row_for_core,
 };
 use crate::panels::core_status::CoreStatusMode;
+use std::cell::RefCell;
 
 /// Existing docked and detached surfaces must be reused instead of spawning a second panel.
 #[test]
@@ -91,6 +92,24 @@ fn command_window_gets_out_of_the_way_only_for_group_focus() {
             CommandWindowAction::Keep
         );
     }
+}
+
+/// Dispatch must issue both Focus requests in order, and must not issue either on other routes.
+#[test]
+fn focus_dispatch_closes_command_then_minimizes_settings() {
+    let calls = RefCell::new(Vec::new());
+    dispatch_command_window_action(
+        CommandWindowAction::CloseAndMinimizeSettings,
+        || calls.borrow_mut().push("close"),
+        || calls.borrow_mut().push("minimize"),
+    );
+    assert_eq!(calls.into_inner(), ["close", "minimize"]);
+
+    dispatch_command_window_action(
+        CommandWindowAction::Keep,
+        || panic!("Keep must not close Commands"),
+        || panic!("Keep must not minimize Settings"),
+    );
 }
 
 /// A request must switch to Updates once and leave nothing for a later panel or render to replay.

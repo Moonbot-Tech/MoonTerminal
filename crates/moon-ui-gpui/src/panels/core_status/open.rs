@@ -62,6 +62,21 @@ fn command_window_action(route: Route) -> CommandWindowAction {
     }
 }
 
+/// Dispatch both window requests in the order that leaves no owned window covering the group.
+fn dispatch_command_window_action(
+    action: CommandWindowAction,
+    close_command: impl FnOnce(),
+    minimize_settings: impl FnOnce(),
+) {
+    match action {
+        CommandWindowAction::Keep => {}
+        CommandWindowAction::CloseAndMinimizeSettings => {
+            close_command();
+            minimize_settings();
+        }
+    }
+}
+
 /// Consume a matching request once and resolve the requested presentation.
 pub(super) fn apply_updates_request(
     request: &mut Option<u64>,
@@ -109,10 +124,11 @@ pub(crate) fn open_updates(backend: &Entity<Backend>, uid: u64, window: &mut Win
     });
 
     let route = route(state);
-    if command_window_action(route) == CommandWindowAction::CloseAndMinimizeSettings {
-        window.remove_window();
-        minimize_settings(backend, cx);
-    }
+    dispatch_command_window_action(
+        command_window_action(route),
+        || window.remove_window(),
+        || crate::window::windowing::minimize_settings(backend, cx),
+    );
     match route {
         Route::Focus => focus_group(backend, &group, cx),
         Route::Raise => {
@@ -120,14 +136,6 @@ pub(crate) fn open_updates(backend: &Entity<Backend>, uid: u64, window: &mut Win
         }
         Route::Open if group_open => open_detached(backend, group, window, cx),
         Route::Open => spawn_group(backend, group, cx),
-    }
-}
-
-/// Minimize Settings without closing it, preserving any unsaved draft for the user's return.
-fn minimize_settings(backend: &Entity<Backend>, cx: &mut App) {
-    let handle = backend.read(cx).settings_window;
-    if let Some(handle) = handle {
-        let _ = handle.update(cx, |_, window, _| window.minimize_window());
     }
 }
 
