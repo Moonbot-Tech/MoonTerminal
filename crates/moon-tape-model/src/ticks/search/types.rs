@@ -79,8 +79,12 @@ pub struct SearchParams<'a> {
     pub model: ModelSettings,
     /// Whether a point whose entry corridor comes nearer the price than a trade's own, at any
     /// moment of that trade's entry order, is out of the search
-    /// ([`MshotParams::never_closer_than`]). Read only while the Entry group is searched: a
-    /// search of the exit alone moves no corridor.
+    /// ([`MshotParams::never_closer_than`]). The point rule is read only while an Entry field is
+    /// searched or held: a search of the exit alone moves no corridor, and neither does a
+    /// searchable Entry group whose every field is locked. In every search it also takes out of
+    /// the sample the deals the strategies as stored already come nearer than
+    /// (`tally::nearer_at_base`): their replayed entry is one the fills-only sample cannot vouch
+    /// for.
     pub keep_corridor: bool,
     /// How much riskier than the fact an answer may be, on the deals it is fitted on: a point
     /// past a limit is refused ([`risk`]).
@@ -157,6 +161,10 @@ pub struct SearchStats {
     pub left_open: usize,
     /// Deals left open by held edits that close as-is, making the scored sample smaller.
     pub left_open_by_held: usize,
+    /// Deals whose strategy as it stands places the entry nearer the price than the trade's own
+    /// corridor, taken out of the sample before the search under [`SearchParams::keep_corridor`]
+    /// (`tally::nearer_at_base`).
+    pub nearer_corridor: usize,
     /// Entry points scored by a whole search of the exit under them — a search of both groups
     /// ([`nested`]); zero for a search of one.
     pub entry_points: usize,

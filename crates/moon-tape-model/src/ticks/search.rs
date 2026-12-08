@@ -169,6 +169,11 @@ fn search(
         held: &held,
         ..*params
     };
+    // The corridor rules hold only where the search moves an entry field: a searchable Entry
+    // group whose every field is locked moves no corridor. Read off the group flag alone, an
+    // exit search over strategies that already stand nearer the price than some trade ran had
+    // every point refused for a corridor it could not move (LinKvo, 2026-12-07).
+    let moves_entry = params.vary_entry && fields.iter().any(|f| f.group == ParamGroup::Entry);
     // The strategies of the WHOLE sample stay the bases throughout, a strategy whose every deal
     // leaves the sample below among them: where each number field starts, what completes a point
     // (`deps`) and the parameters built per base are then the same for the filter and for every
@@ -181,8 +186,14 @@ fn search(
         of_kept,
         left_open,
         left_open_by_held,
+        nearer,
     } = cut(deals, params);
     let deals = kept.as_slice();
+    // A sample the corridor cut emptied is too small, not a search with nothing to do: said
+    // as such, since a miss carries no stats to show the cut by.
+    if deals.is_empty() && !nearer.is_empty() {
+        return Err(SearchMiss::TooFew { n: 0 });
+    }
     if deals.is_empty() || fields.is_empty() {
         return Err(SearchMiss::Nothing);
     }
@@ -215,7 +226,16 @@ fn search(
     let pinned = pinned::off_grid(&fields, params.grids, &start, &bases.owns, params.defaults);
     // Held over the whole sample, the holdout included: a corridor nearer the price than a
     // trade's own is out whichever side of the cut the trade sits on.
-    let guard = (params.keep_corridor && params.vary_entry).then(|| CorridorGuard::of(deals));
+    // An Entry field the search does not move but В1 holds moves the corridor of every point
+    // alike: the sample was cut by the strategies as stored (`tally::nearer_at_base`), so such
+    // an edit is held to the rule here.
+    let holds_entry = params.held.keys().any(|key| {
+        TICK_PARAMS
+            .iter()
+            .any(|f| f.key == key.as_str() && f.group == ParamGroup::Entry)
+    });
+    let guard =
+        (params.keep_corridor && (moves_entry || holds_entry)).then(|| CorridorGuard::of(deals));
     // Which bases start with their corridor fields in order: the search must not invert one
     // that is, and must not be held hostage by one that already is — a strategy stored inverted
     // would otherwise refuse every point of a search that never touches its corridor. The
@@ -253,7 +273,7 @@ fn search(
     // refused here too, before either the fill cache or replay cache can score a guessed take —
     // and counted apart: a search refused for unknown takes is told so, not sent to the corridor.
     let corridor_refuses = |per_base: &[(EntryParams, ExitParams)]| {
-        let corridor = (params.vary_entry && inverts(&start_ordered, per_base))
+        let corridor = (moves_entry && inverts(&start_ordered, per_base))
             || guard
                 .as_ref()
                 .is_some_and(|g| !g.holds(&bases.of_deal, per_base));
@@ -564,6 +584,7 @@ fn search(
         refused,
         left_open: left_open.len(),
         left_open_by_held,
+        nearer_corridor: nearer.len(),
         entry_points: entry_scored.load(std::sync::atomic::Ordering::Relaxed),
         fills_reused: fill_cache.reused(),
         cornered: load(&cornered),
@@ -591,7 +612,7 @@ fn search(
                 .count()
         });
         (
-            params.vary_entry && inverts(&start_ordered, &per_base),
+            moves_entry && inverts(&start_ordered, &per_base),
             nearer,
             closing::protected(&per_base),
             unknown_takes(deals, &bases.of_deal, &per_base),

@@ -452,6 +452,8 @@ impl AnalyticsView {
                             view.update(app, |this, cx| {
                                 this.ticks.keep_corridor = on;
                                 this.persist_ticks_settings(cx);
+                                // The switch decides the columns' cut too.
+                                this.arm_ticks_variants(cx);
                                 cx.notify();
                             });
                         }

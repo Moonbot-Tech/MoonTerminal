@@ -1606,12 +1606,19 @@ fn a_perturbed_start_stays_near_the_base() {
 /// A search whose every point would bring a trade's corridor nearer the price than its own
 /// comes back with that reason: the trade ran a corridor wider than any grid value, so nothing
 /// the Entry group can be set to keeps it — and with the switch off the same search answers.
+/// The strategy holds the trade's own corridor, so the deals stay in the sample
+/// (`tally::nearer_at_base`) and it is the points that are refused.
 #[test]
 fn a_search_that_no_point_can_keep_the_corridor_of_says_so() {
     let mut deals: Vec<PreparedDeal> = (1..=4).map(|uid| prepared(uid, 101.0)).collect();
+    let mut own = base();
+    own.insert("MShotPrice".into(), "100".into());
+    own.insert("MShotPriceMin".into(), "90".into());
+    let own = Arc::new(own);
     for d in &mut deals {
         d.deal.kind = "MoonShot".into();
         d.deal.own_entry = Some(EntryParams::MoonShot(corridor(100.0, 90.0, 0.0)));
+        d.own = own.clone();
     }
     let held = HashMap::new();
     let defaults = HashMap::new();
@@ -1644,6 +1651,131 @@ fn a_search_that_no_point_can_keep_the_corridor_of_says_so() {
         risk: Default::default(),
         screen_entry: false,
         ..params
+    };
+    let result = suggest(&deals, &params, &SearchHandle::new());
+    assert!(!matches!(result, Err(SearchMiss::Corridor)), "{result:?}");
+}
+
+/// Under the corridor switch the sample loses exactly the deals whose strategy as it stands
+/// already places the entry nearer the price than the trade's own corridor — their replayed
+/// entry is one the fills-only sample cannot vouch for — and keeps the rest; with the switch off
+/// it keeps every one. Left in, they refused every point of a search that cannot widen the
+/// corridor, an exit search above all (LinKvo, 2026-12-07: "drop them from the sample").
+#[test]
+fn a_deal_the_strategy_already_comes_nearer_than_is_out_of_the_sample() {
+    let deals = nearer_and_kept_deals();
+    let held = HashMap::new();
+    let defaults = HashMap::new();
+    let locked: HashSet<String> = crate::ticks::params::TICK_PARAMS
+        .iter()
+        .filter(|f| f.group == crate::ticks::params::ParamGroup::Entry)
+        .map(|f| f.key.to_string())
+        .collect();
+    let params = SearchParams {
+        held: &held,
+        defaults: &defaults,
+        kind: "MoonShot",
+        vary_entry: true,
+        vary_exit: true,
+        locked: &locked,
+        grids: crate::ticks::search::test_grids::legacy(),
+        restarts: 2,
+        min_n: Some(1),
+        seed: Some(7),
+        train_frac: 1.0,
+        max_passes: 2,
+        keep_corridor: true,
+        risk: Default::default(),
+        screen_entry: false,
+        model: ModelSettings {
+            latency_ms: 0.0,
+            ..ModelSettings::default()
+        },
+    };
+    let held_out = cut(&deals, &params);
+    assert_eq!(held_out.nearer, vec![1, 2]);
+    let kept: Vec<i64> = held_out.kept.iter().map(|d| d.deal.report_uid).collect();
+    assert!(!kept.contains(&1) && !kept.contains(&2), "{kept:?}");
+    let free = SearchParams {
+        keep_corridor: false,
+        risk: Default::default(),
+        screen_entry: false,
+        ..params
+    };
+    let all_in = cut(&deals, &free);
+    assert!(all_in.nearer.is_empty());
+    assert_eq!(
+        all_in.kept.len() - held_out.kept.len(),
+        2,
+        "only the two nearer deals leave"
+    );
+    // A В1 edit that comes nearer than deals 3 and 4 ran does not drop them: the corridor cut
+    // reads the strategies as stored, and the edit is the search's corridor rule to judge.
+    // Read on the corridor cut alone — the closing cut before it does replay held edits.
+    let nearer_edit: HashMap<String, String> = [
+        ("MShotPrice".to_string(), "0.2".to_string()),
+        ("MShotPriceMin".to_string(), "0.1".to_string()),
+    ]
+    .into();
+    let edited = SearchParams {
+        held: &nearer_edit,
+        risk: Default::default(),
+        screen_entry: false,
+        ..params
+    };
+    let whole = Bases::of(&deals);
+    let (_, deps) = deps::dependents_of(&edited, &whole.owns);
+    let (_, _, nearer) =
+        nearer_at_base(deals.clone(), whole.of_deal.clone(), &whole, &edited, &deps);
+    assert_eq!(nearer, vec![1, 2]);
+}
+
+/// Four MoonShot deals under a strategy (`base`) that leaves the corridor at its defaults,
+/// 1 % / 0.5 %: deals 1 and 2 ran a far wider one, deals 3 and 4 that very one.
+fn nearer_and_kept_deals() -> Vec<PreparedDeal> {
+    let mut deals: Vec<PreparedDeal> = (1..=4).map(|uid| prepared(uid, 101.0)).collect();
+    for d in &mut deals {
+        d.deal.kind = "MoonShot".into();
+        let own = if d.deal.report_uid <= 2 {
+            corridor(100.0, 90.0, 0.0)
+        } else {
+            corridor(1.0, 0.5, 0.0)
+        };
+        d.deal.own_entry = Some(EntryParams::MoonShot(own));
+    }
+    deals
+}
+
+/// A strategy that already comes nearer than some trades ran no longer holds an Entry search
+/// hostage: those trades are out of its sample, so a point is refused only for the corridors of
+/// the deals it is scored on. Before, the two far-wide trades refused every grid point — no grid
+/// value reaches their 100 % — and the search answered `Corridor`.
+#[test]
+fn an_entry_search_is_not_held_hostage_by_trades_the_strategy_already_comes_nearer_than() {
+    let deals = nearer_and_kept_deals();
+    let held = HashMap::new();
+    let defaults = HashMap::new();
+    let locked = HashSet::new();
+    let params = SearchParams {
+        held: &held,
+        defaults: &defaults,
+        kind: "MoonShot",
+        vary_entry: true,
+        vary_exit: false,
+        locked: &locked,
+        grids: crate::ticks::search::test_grids::legacy(),
+        restarts: 2,
+        min_n: Some(1),
+        seed: Some(7),
+        train_frac: 1.0,
+        max_passes: 2,
+        keep_corridor: true,
+        risk: Default::default(),
+        screen_entry: false,
+        model: ModelSettings {
+            latency_ms: 0.0,
+            ..ModelSettings::default()
+        },
     };
     let result = suggest(&deals, &params, &SearchHandle::new());
     assert!(!matches!(result, Err(SearchMiss::Corridor)), "{result:?}");

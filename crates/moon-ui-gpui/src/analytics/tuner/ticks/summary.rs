@@ -560,6 +560,19 @@ impl SummaryModel {
             warnings
                 .push(t!("analytics.ticks.search_base_open", n = r.stats.left_open).to_string());
         }
+        // The deals whose strategy as it stands comes nearer the price than the trade did are
+        // out of the search's sample (`SearchStats::nearer_corridor`): said, never silent.
+        if let Some(r) = result
+            && r.stats.nearer_corridor > 0
+        {
+            warnings.push(
+                t!(
+                    "analytics.ticks.search_corridor_out",
+                    n = r.stats.nearer_corridor
+                )
+                .to_string(),
+            );
+        }
         let mut details = Vec::new();
         if let Some(r) = result {
             let stats = &r.stats;
@@ -571,6 +584,7 @@ impl SummaryModel {
                 ("analytics.ticks.sum.d_evals", stats.evaluations),
                 ("analytics.ticks.sum.d_entry_points", stats.entry_points),
                 ("analytics.ticks.sum.d_left_open", stats.left_open),
+                ("analytics.ticks.sum.d_corridor_out", stats.nearer_corridor),
             ] {
                 details.push((t!(key).to_string(), value.to_string()));
             }

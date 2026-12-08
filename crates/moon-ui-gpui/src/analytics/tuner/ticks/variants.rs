@@ -263,7 +263,10 @@ impl AnalyticsView {
             kind: kind.clone(),
             model,
             defaults: sorted_defaults,
+            keep_corridor: self.ticks.keep_corridor,
         };
+        // The columns cut the sample as the search does (`search::comparable`).
+        let keep_corridor = self.ticks.keep_corridor;
         let cached = self.ticks.cut_cache.clone().filter(|c| c.key == key);
         self.spawn_latest_db(
             &[ReadLane::TicksVariants],
@@ -300,15 +303,16 @@ impl AnalyticsView {
                     train_frac: 1.0,
                     max_passes: 1,
                     model,
-                    keep_corridor: false,
+                    keep_corridor,
                     risk: Default::default(),
                     screen_entry: false,
                 };
-                let (deals, base_open) = comparable(&deals, &base);
+                let (deals, base_open, base_nearer) = comparable(&deals, &base);
                 let cut = CutCache {
                     key,
                     kept: Arc::new(deals.iter().map(|d| d.deal.report_uid).collect()),
                     base_open,
+                    base_nearer,
                     fact: fact_stats(deals.iter().map(|d| &d.deal)),
                 };
                 let (score, money) =
@@ -328,6 +332,7 @@ impl AnalyticsView {
                         this.ticks.var_untraded = s.untraded;
                         this.ticks.set_fact = Some(s.cut.fact.clone());
                         this.ticks.base_open = s.cut.base_open;
+                        this.ticks.base_nearer = s.cut.base_nearer;
                         this.ticks.var_n = s.n;
                         this.ticks.cut_cache = Some(s.cut);
                         this.set_ticks_plan(s.plan);
@@ -685,8 +690,9 @@ impl AnalyticsView {
         let (grids, set_aside) = self.ticks_search_grids();
         // A floor over the slice the search fits on no point can keep: say so before a run that
         // can only come back empty. Counted on every replayable row: the search then drops the
-        // deals the strategies as they stand leave open (`closing::closable_at_base`), so a floor
-        // this lets through can still fail there, and the search says so itself.
+        // deals the strategies as they stand leave open (`closing::closable_at_base`) and, under
+        // the corridor switch, those they come nearer than (`nearer_at_base`), so a floor this
+        // lets through can still fail there, and the search says so itself.
         let closes: Vec<i64> = pending.iter().map(|d| d.deal.close_ms).collect();
         let train_n = train_len(&closes, train_frac);
         if let Some(n) = min_n.filter(|n| *n > train_n as i64) {
@@ -756,14 +762,20 @@ impl AnalyticsView {
                     screen_entry,
                 };
                 // The floor holds over the set the search scored: the deals the strategies as
-                // they stand leave open are cut from it first.
+                // they stand leave open, or place nearer the price than the trade did, are cut
+                // from it first.
                 let Suggested {
                     result,
                     candidate,
                     searched,
                 } = suggest_with_candidate(&deals, &params, &handle);
                 let result = result.and_then(|found| {
-                    sample_floor(deals.len().saturating_sub(found.stats.left_open))
+                    sample_floor(
+                        deals
+                            .len()
+                            .saturating_sub(found.stats.left_open)
+                            .saturating_sub(found.stats.nearer_corridor),
+                    )
                         .map(|()| found)
                 });
                 // A candidate is laid over В1 only beside a result the sample may be searched for.
