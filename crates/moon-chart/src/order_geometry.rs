@@ -1,6 +1,8 @@
 //! Order-line geometry: logical time_rel/price plus the orders style into the line, segment,
 //! marker and zone instances the GPU pass draws.
 
+use std::collections::HashMap;
+
 /// Moonbot: `ShowLightLines := T.RangeT > 0.02`, where RangeT is measured in Delphi days.
 const MB_TRACE_LIGHT_RANGE_MS: f32 = 0.02 * 86_400_000.0;
 /// MoonShot corridor fill opacity, independent from the order line alpha.
@@ -172,6 +174,16 @@ fn traced_kinds(s: &OrdersStyle) -> [(&LineStyle, LineKind); 7] {
     ]
 }
 
+/// Report stamps for a matched trade whose report can only draw one leg.
+pub struct PartialReportTrade {
+    /// Entry fill on the report's chart time axis.
+    pub entry_ms: f64,
+    /// Exit fill on the report's chart time axis.
+    pub close_ms: f64,
+    /// Whether the report draws the entry. Otherwise it draws the exit.
+    pub entry_drawn: bool,
+}
+
 /// Builds geometry for the market's selected orders: primary order lines, a separate trace history
 /// of their movement in `style.path` — server-sent or locally reconstructed, one style for both
 /// (unless `graphics.hide_order_move_history` hides it, along with the fallback-step knots that
@@ -189,8 +201,9 @@ fn traced_kinds(s: &OrdersStyle) -> [(&LineStyle, LineKind); 7] {
 ///
 /// Pass open orders first, followed by the capped closed ring, as returned by
 /// `OrderLineStore::market_draw_orders`. The caller may omit closed orders replaced by a report.
-/// `live_session` selects wire fill and close endpoints for retained session trades. Archived
-/// and core snapshot lines keep their own per-line lifetime bounds.
+/// Pass `Some(session_reports)` for session orders, which use wire endpoints until a report takes
+/// over. The map contains partial reports; the session supplies the missing leg at the report
+/// stamp. Archived and core snapshot orders keep their own per-line lifetime bounds.
 /// The four output buffers are cleared before drawing. A caller drawing a second set hands it buffers
 /// of its own and extends — the terminal's archived-lines pass does exactly that.
 ///
@@ -200,7 +213,7 @@ fn traced_kinds(s: &OrdersStyle) -> [(&LineStyle, LineKind); 7] {
 #[allow(clippy::too_many_arguments)]
 pub fn build_order_geometry(
     mut visible: Vec<&RetainedOrder>,
-    live_session: bool,
+    session_reports: Option<&HashMap<u64, PartialReportTrade>>,
     strategies: &[moon_core::feed::StrategyRow],
     schema: Option<&moon_core::feed::StrategySchemaModel>,
     style: &OrdersStyle,
@@ -258,13 +271,24 @@ pub fn build_order_geometry(
         let highlight_alpha_mul = if highlighted { 1.45 } else { 1.0 };
         let highlight_thickness_mul = if highlighted { 1.7 } else { 1.0 };
         let highlight_marker_mul = if highlighted { 1.25 } else { 1.0 };
-        let order_end = ord.closed_ms.unwrap_or(now_ms);
-        let terminal_session = live_session
-            && matches!(
-                ord.closed_reason,
-                Some(OrderCloseReason::Filled | OrderCloseReason::Cancel)
-            )
-            && ord.traded();
+        let report = session_reports
+            .and_then(|reports| reports.get(&ord.uid))
+            .filter(|_| closed);
+        let order_end = report
+            .map(|report| report.close_ms)
+            .or(ord.closed_ms)
+            .unwrap_or(now_ms);
+        let entry_fill = report
+            .map(|report| report.entry_ms)
+            .filter(|time| *time > 1.0)
+            .or(ord.entry_fill_ms);
+        let terminal_session = report.is_some()
+            || (session_reports.is_some()
+                && matches!(
+                    ord.closed_reason,
+                    Some(OrderCloseReason::Filled | OrderCloseReason::Cancel)
+                )
+                && ord.traded());
         // Cull by the time window (relative milliseconds). A line can begin BEFORE the order's own
         // `create_ms` — the core dated the order itself not at all and it fell back to the local
         // clock — so a right-side cull is confirmed against the true earliest time. That walk over
@@ -272,7 +296,7 @@ pub fn build_order_geometry(
         let start_rel = to_rel(ord.create_ms);
         let end_rel = to_rel(if terminal_session {
             // A local close fallback can precede a wire entry fill when the core leads.
-            order_end.max(ord.entry_fill_ms.unwrap_or(order_end))
+            order_end.max(entry_fill.unwrap_or(order_end))
         } else {
             order_end
         });
@@ -365,6 +389,9 @@ pub fn build_order_geometry(
             if closed && kind != LineKind::Buy && kind != LineKind::Sell {
                 continue;
             }
+            if report.is_some_and(|report| report.entry_drawn == (kind == LineKind::Buy)) {
+                continue;
+            }
             // A closed order's sell line is the pale stripe left behind after the exit filled: it
             // reads as a price the terminal is still tracking when nothing is tracking it any more.
             // Hidden by default, and only for CLOSED orders — a live order always keeps its exit.
@@ -397,7 +424,7 @@ pub fn build_order_geometry(
             // also what an order the core never dated a fill for gets, and that one keeps drawing
             // exactly as before rather than being marked at a guessed position.
             let fill_ms = if kind == LineKind::Buy {
-                ord.entry_fill_ms
+                entry_fill
             } else {
                 None
             };

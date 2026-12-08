@@ -698,7 +698,12 @@ impl ChartDataState {
                     } else {
                         (false, false)
                     };
-                if entry_lined && exit_lined {
+                let live = self.draws_live_market();
+                let show_entry = !entry_lined
+                    && (!live || super::archived_lines::usable_report_price(record.buy_price));
+                let show_exit = !exit_lined
+                    && (!live || super::archived_lines::usable_report_price(record.sell_price));
+                if !show_entry && !show_exit {
                     return None;
                 }
                 // Built in the same pass as the marks, so the two lists cannot fall out of step.
@@ -707,8 +712,8 @@ impl ChartDataState {
                     || trade_mark_with(record, &self.report_axis, true, true),
                     |source| source.marks[index],
                 );
-                mark.show_entry = !entry_lined;
-                mark.show_exit = !exit_lined;
+                mark.show_entry = show_entry;
+                mark.show_exit = show_exit;
                 Some(mark)
             })
             .collect::<Vec<_>>();

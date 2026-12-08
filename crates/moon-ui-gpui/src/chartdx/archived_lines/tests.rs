@@ -11,7 +11,43 @@ use moon_core::feed::{ArchivedLineKind, ArchivedOrderTrace};
 // Named imports, not `super::*`: the parent's parent glob-imports gpui, whose `test` attribute
 // would shadow the built-in one under a glob.
 use super::{archived_store, frozen_line_ends, frozen_store_drawn, line_ends, rank_wanted};
-use moon_core::session::order_lines::{LineKind, OrderLineStore};
+use moon_core::session::order_lines::{LineKind, OrderLineStore, RetainedOrder};
+
+/// Compose the same order-line primitives used by the chart's two passes.
+fn draw_lines(
+    orders: Vec<&RetainedOrder>,
+    reports: Option<&HashMap<u64, moon_chart::order_geometry::PartialReportTrade>>,
+    epoch: f64,
+    graphics: ChartGraphicsCfg,
+) -> Vec<moon_chart::layers::SegInstance> {
+    let mut segments = Vec::new();
+    moon_chart::build_order_geometry(
+        orders,
+        reports,
+        &[],
+        None,
+        &OrdersStyle::default(),
+        &ChartGraphicsCfg {
+            hide_entry_fill_arrow: true,
+            hide_closed_sell_line: false,
+            ..graphics
+        },
+        false,
+        1.0,
+        None,
+        None,
+        epoch,
+        epoch + 610_000.0,
+        -60_000.0,
+        620_000.0,
+        620_000.0,
+        &mut Vec::new(),
+        &mut Vec::new(),
+        &mut segments,
+        &mut Vec::new(),
+    );
+    segments
+}
 
 fn record(
     id: i64,
@@ -245,7 +281,7 @@ fn live_chart_draws_the_report_stamps_after_the_row_arrives() {
         assert_eq!(matched.entry_fill_ms, Some(epoch + 4_000.0));
         assert_eq!(matched.closed_ms, Some(epoch + 603_000.0));
 
-        data.set_trade_history(Rc::new(vec![report]));
+        data.set_trade_history(Rc::new(vec![report.clone()]));
         let visible = data.visible_order_lines(
             &mut engine.state.borrow_mut().panes[0],
             1,
@@ -262,32 +298,11 @@ fn live_chart_draws_the_report_stamps_after_the_row_arrives() {
         let archive = data
             .archived_store_for_pane(1, &market)
             .expect("report lines");
-        let mut segments = Vec::new();
-        let mut markers = Vec::new();
-        moon_chart::build_order_geometry(
+        let segments = draw_lines(
             archive.market_draw_orders(&market, usize::MAX),
-            false,
-            &[],
-            None,
-            &OrdersStyle::default(),
-            &ChartGraphicsCfg {
-                hide_entry_fill_arrow: true,
-                hide_closed_sell_line: false,
-                ..data.chart_graphics
-            },
-            false,
-            1.0,
-            None,
             None,
             epoch,
-            epoch + 610_000.0,
-            -60_000.0,
-            620_000.0,
-            620_000.0,
-            &mut Vec::new(),
-            &mut Vec::new(),
-            &mut segments,
-            &mut markers,
+            data.chart_graphics,
         );
         assert!(
             segments
@@ -299,6 +314,39 @@ fn live_chart_draws_the_report_stamps_after_the_row_arrives() {
                 .iter()
                 .any(|line| line.p0 == 1.1 && line.t1_rel == 600_456.0)
         );
+        let mut incomplete = report.clone();
+        incomplete.sell_price = 0.0;
+        data.set_trade_history(Rc::new(vec![incomplete]));
+        {
+            let mut state = engine.state.borrow_mut();
+            let pane = &mut state.panes[0];
+            let visible = data.visible_order_lines(pane, 1, &market, &live_store, 10);
+            let (_, matches) = pane.report_twins.as_ref().unwrap();
+            let session = visible
+                .into_iter()
+                .filter(|order| order.uid == matched_uid)
+                .collect();
+            let segments = draw_lines(session, Some(&matches.partial), epoch, data.chart_graphics);
+            assert_eq!(
+                segments.len(),
+                1,
+                "only the missing report exit comes from the session"
+            );
+            assert_eq!((segments[0].p0, segments[0].t1_rel), (1.1, 600_456.0));
+        }
+        let archive = data
+            .archived_store_for_pane(1, &market)
+            .expect("report entry");
+        let segments = draw_lines(
+            archive.market_draw_orders(&market, usize::MAX),
+            None,
+            epoch,
+            data.chart_graphics,
+        );
+        assert_eq!(segments.len(), 1);
+        assert_eq!((segments[0].p0, segments[0].t1_rel), (1.0, 123.0));
+
+        data.set_trade_history(Rc::new(vec![report]));
         drop(data);
 
         let span = (epoch - 20_000.0, epoch + 640_000.0);

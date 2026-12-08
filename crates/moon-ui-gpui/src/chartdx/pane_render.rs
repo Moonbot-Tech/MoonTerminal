@@ -430,8 +430,9 @@ pub(in crate::chartdx) struct PaneRender {
     pub(in crate::chartdx) archived_store:
         Option<Rc<moon_core::session::order_lines::OrderLineStore>>,
     pub(in crate::chartdx) archived_store_key: Option<(u64, u64)>,
-    /// Session orders replaced in the live pass, keyed by core, closed trades and graphics.
-    pub(in crate::chartdx) report_twins: Option<((u64, u64, u64), std::collections::HashSet<u64>)>,
+    /// Session trades matched to reports, keyed by core, closed trades, graphics and trace answers.
+    pub(in crate::chartdx) report_twins:
+        Option<((u64, u64, u64, u64), super::archived_lines::ReportTwins)>,
     /// Last `order_line_snapshots_rev` of this pane's core the userdata buffer was built with:
     /// the core's kept order lines ride the same buffer as the live orders.
     pub(in crate::chartdx) last_core_lines_rev: u64,

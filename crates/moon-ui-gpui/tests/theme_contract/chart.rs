@@ -1788,8 +1788,13 @@ fn strategy_colors_wake_both_order_geometry_cache_gates() {
     assert!(orders.contains("pr.last_order_strategies_rev = core_st.strategies_rev"));
     assert!(orders.contains("pr.last_order_schema_rev != core_st.schema_rev"));
     assert!(orders.contains("pr.last_order_schema_rev = core_st.schema_rev"));
-    assert!(orders.contains("core_st.schema.as_ref()"));
-    assert!(orders.contains("order_lines,\n                        &core_st.strategies,"));
+    let live_geometry = orders
+        .split_once("moon_chart::build_order_geometry(")
+        .and_then(|(_, tail)| tail.split_once(");"))
+        .map(|(call, _)| call)
+        .expect("live order geometry pass");
+    assert!(live_geometry.contains("&core_st.strategies,"));
+    assert!(live_geometry.contains("core_st.schema.as_ref(),"));
 }
 
 /// The bought/sold switch (`candle_volume_sides`, `VolumeStyle.m3.x`) splits the bottom band in

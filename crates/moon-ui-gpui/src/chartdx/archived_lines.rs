@@ -24,6 +24,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use moon_chart::order_geometry::PartialReportTrade;
 use moon_core::config::TradeHistoryStyle;
 use moon_core::db::ChartTradeRecord;
 use moon_core::feed::{ArchivedLineKind, ArchivedOrderTrace};
@@ -208,12 +209,14 @@ impl ChartDataState {
     ) -> Vec<&'a RetainedOrder> {
         let mut visible = store.market_draw_orders(market, max_closed);
         if !self.draws_live_market() || (self.orderbook_only && !self.draws_trade_lines()) {
+            pane.report_twins = None;
             return visible;
         }
         let key = (
             core,
             report_twins_signature(&visible),
             self.archived_graphics_bits(),
+            self.archived_lines_rev,
         );
         if pane
             .report_twins
@@ -228,11 +231,13 @@ impl ChartDataState {
                     core,
                     &self.chart_graphics,
                     &self.report_axis,
+                    &self.archived_lines,
                 ),
             ));
         }
         if let Some((_, replaced)) = &pane.report_twins {
-            visible.retain(|order| order.closed_ms.is_none() || !replaced.contains(&order.uid));
+            visible
+                .retain(|order| order.closed_ms.is_none() || !replaced.full.contains(&order.uid));
         }
         visible
     }
@@ -353,6 +358,19 @@ fn report_twins_signature(visible: &[&RetainedOrder]) -> u64 {
     hash.finish()
 }
 
+/// Which report copies are ready to take over the session's chart lines.
+#[derive(Default)]
+pub(super) struct ReportTwins {
+    full: HashSet<u64>,
+    pub(super) partial: HashMap<u64, PartialReportTrade>,
+}
+
+/// Whether a report action has a drawable price on the chart.
+pub(super) fn usable_report_price(price: f64) -> bool {
+    let price = price as f32;
+    price.is_finite() && price > 0.0
+}
+
 /// Matches visible session trades one-to-one with drawable rows from this pane's report.
 ///
 /// The report carries no session order UID. Compare both stamps where the wire supplied both,
@@ -363,7 +381,8 @@ fn report_twins(
     core: CoreId,
     graphics: &moon_core::config::ChartGraphicsCfg,
     axis: &moon_core::db::ReportAxis,
-) -> HashSet<u64> {
+    lines: &HashMap<i64, Arc<[ArchivedOrderTrace]>>,
+) -> ReportTwins {
     let mut orders: Vec<_> = visible
         .iter()
         .filter_map(|order| {
@@ -372,17 +391,33 @@ fn report_twins(
         })
         .collect();
     if orders.is_empty() {
-        return HashSet::new();
+        return ReportTwins::default();
     }
     orders.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
 
-    let mut matched = HashSet::new();
-    for record in records.iter().filter(|record| {
-        record.core_uid == core
-            && trade_kind_visible(graphics, record.emulator)
-            && record.sell_price.is_finite()
-            && record.sell_price > 0.0
-    }) {
+    let mut matched = ReportTwins::default();
+    for record in records
+        .iter()
+        .filter(|record| record.core_uid == core && trade_kind_visible(graphics, record.emulator))
+    {
+        let mut entry_drawn = usable_report_price(record.buy_price);
+        let mut exit_drawn = usable_report_price(record.sell_price);
+        if graphics.trade_history_style == TradeHistoryStyle::MoonbotLines
+            && let Some(traces) = record.report_uid.and_then(|uid| lines.get(&uid))
+        {
+            for trace in traces
+                .iter()
+                .filter(|trace| trace.own && !trace.points.is_empty())
+            {
+                match trace.kind {
+                    ArchivedLineKind::Entry => entry_drawn = true,
+                    ArchivedLineKind::Exit => exit_drawn = true,
+                }
+            }
+        }
+        if !entry_drawn && !exit_drawn {
+            continue;
+        }
         let (entry, close) = record_utc_ms(record, axis);
         let close = close as f64;
         let start = orders.partition_point(|(time, _)| *time < close - LIVE_TWIN_TOLERANCE_MS);
@@ -392,7 +427,8 @@ fn report_twins(
             .filter(|(_, order)| {
                 order.is_short == record.is_short
                     && order.emulator == record.emulator
-                    && !matched.contains(&order.uid)
+                    && !matched.full.contains(&order.uid)
+                    && !matched.partial.contains_key(&order.uid)
             })
             .filter_map(|(time, order)| {
                 let entry_distance = order.entry_fill_ms.map(|fill| (fill - entry as f64).abs());
@@ -411,8 +447,19 @@ fn report_twins(
                     .then_with(|| a.2.cmp(&b.2))
             });
         if let Some((_, _, uid)) = closest {
-            matched.insert(uid);
-            if matched.len() == orders.len() {
+            if entry_drawn && exit_drawn {
+                matched.full.insert(uid);
+            } else {
+                matched.partial.insert(
+                    uid,
+                    PartialReportTrade {
+                        entry_ms: entry as f64,
+                        close_ms: close,
+                        entry_drawn,
+                    },
+                );
+            }
+            if matched.full.len() + matched.partial.len() == orders.len() {
                 break;
             }
         }

@@ -410,9 +410,15 @@ impl ChartDataState {
                         order_lines,
                         orders_style.max_closed_orders as usize,
                     );
+                    let no_partial_reports = std::collections::HashMap::new();
+                    let session_reports = (!frozen).then(|| {
+                        pr.report_twins
+                            .as_ref()
+                            .map_or(&no_partial_reports, |(_, twins)| &twins.partial)
+                    });
                     moon_chart::build_order_geometry(
                         visible,
-                        !frozen,
+                        session_reports,
                         &core_st.strategies,
                         core_st.schema.as_ref(),
                         orders_style,
@@ -453,7 +459,7 @@ impl ChartDataState {
                         // pass's buffers would erase every live order just drawn.
                         moon_chart::build_order_geometry(
                             archived.market_draw_orders(&pane.market, usize::MAX),
-                            false,
+                            None,
                             &core_st.strategies,
                             core_st.schema.as_ref(),
                             &self.orders,
@@ -512,7 +518,7 @@ impl ChartDataState {
                         // and `build_order_geometry` clears what it is handed.
                         moon_chart::build_order_geometry(
                             core_lines.market_draw_orders(&pane.market, usize::MAX),
-                            false,
+                            None,
                             &core_st.strategies,
                             core_st.schema.as_ref(),
                             &self.orders,

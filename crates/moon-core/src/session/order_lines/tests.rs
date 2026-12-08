@@ -893,6 +893,47 @@ fn terminal_order_replaces_the_receipt_fallback_when_the_wire_close_arrives() {
     assert_eq!(store.market_draw_orders("BTCUSDT", 10).len(), 1);
 }
 
+/// An explicit close after the missing-order backstop must activate terminal wire endpoints.
+#[test]
+fn terminal_row_supersedes_an_inferred_close() {
+    let now = now_unix_ms();
+    for wire_close in [0.0, now + 5_000.0] {
+        let mut store = OrderLineStore::default();
+        let mut row = filled_order(77, now);
+        row.entry_fill_time_ms = now + 4_000.0;
+        assert!(store.update(std::slice::from_ref(&row), 0));
+        store.orders.get_mut(&77).unwrap().last_seen_ms -= CLOSE_GRACE_MS + 1.0;
+        assert!(store.update(&[], 0));
+        let inferred = store.order_state(77).unwrap();
+        assert_eq!(
+            inferred.closed_reason,
+            Some(OrderCloseReason::BackstopMissing)
+        );
+        let inferred_end = store.orders[&77].closed_ms.unwrap();
+
+        row.job_is_done = true;
+        row.exit_close_time_ms = wire_close;
+        let before_terminal = now_unix_ms();
+        assert!(store.update(std::slice::from_ref(&row), 0));
+        let after_terminal = now_unix_ms();
+        let explicit = store.order_state(77).unwrap();
+        assert_eq!(explicit.closed_reason, Some(OrderCloseReason::Filled));
+        assert_eq!(explicit.closed_rev, inferred.closed_rev);
+        assert_eq!(store.market_draw_orders("BTCUSDT", 10).len(), 1);
+        assert_eq!(
+            store.orders[&77].entry_fill_ms,
+            Some(row.entry_fill_time_ms)
+        );
+        let explicit_end = store.orders[&77].closed_ms.unwrap();
+        assert!(explicit_end > inferred_end);
+        if wire_close > 0.0 {
+            assert_eq!(explicit_end, wire_close);
+        } else {
+            assert!((before_terminal..=after_terminal).contains(&explicit_end));
+        }
+    }
+}
+
 #[test]
 fn missing_order_does_not_close_without_terminal_status_or_backstop_grace() {
     let mut store = OrderLineStore::default();

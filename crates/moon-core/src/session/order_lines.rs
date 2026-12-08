@@ -845,11 +845,19 @@ impl OrderLineStore {
                     close_now.push(r.uid);
                     closed_this_update.push(r.uid);
                     changed = true;
-                } else if wire_close.is_some() && order.closed_ms != wire_close {
-                    // A later terminal row can supply the missing date or a corrected one.
-                    // Keep the original close observation and ring position.
-                    order.closed_ms = wire_close;
-                    changed = true;
+                } else {
+                    // A terminal row supersedes an inferred close while preserving the original
+                    // observation revision and ring position.
+                    let inferred = order.closed_reason == Some(OrderCloseReason::BackstopMissing);
+                    if inferred {
+                        order.closed_reason = Some(explicit_close_reason(r));
+                        changed = true;
+                    }
+                    let new_close = wire_close.or_else(|| inferred.then_some(now_ms));
+                    if new_close.is_some() && order.closed_ms != new_close {
+                        order.closed_ms = new_close;
+                        changed = true;
+                    }
                 }
             }
             let index_open = became_open && order.closed_ms.is_none();
