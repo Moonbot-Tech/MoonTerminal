@@ -186,8 +186,16 @@ impl Render for CoreStatusView {
                     // cores alone; an empty selection reads the memoized counts.
                     let (selected, all_n, behind_n) =
                         frame_cache::selection_counts(&model, self.core_selection.iter());
+                    let selected_ids: std::collections::HashSet<_> =
+                        self.core_selection.iter().copied().collect();
+                    let latest = updates_pane::latest_facts::latest_facts(
+                        model.latest.release.clone(),
+                        &model.latest.builds,
+                        &selected_ids,
+                    );
                     let weak = cx.entity().downgrade();
                     updates_pane::updates_pane(
+                        &latest,
                         &model.shares,
                         behind_n,
                         selected,

@@ -44,6 +44,8 @@ fn core(id: CoreId) -> CoreStatusRow {
         server_version: None,
         server_version_suffix: None,
         version_behind: None,
+        prepared_release_version: None,
+        newest_is_prepared: false,
         update: None,
         restarting: false,
         moon_streamer: Default::default(),

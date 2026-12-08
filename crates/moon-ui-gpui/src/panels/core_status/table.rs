@@ -1356,7 +1356,7 @@ fn name_hover(r: &CoreStatusRow, diag: Option<&Diagnosis>, column_keys: &[&str])
 }
 
 /// The MoonBot build cell, carrying [`super::presentation::notice_color`] when this core is
-/// behind the fleet's newest reported build, with the hover naming both builds. No warning
+/// behind the fleet's newest running or prepared build, with the hover naming both builds. No warning
 /// treatment beyond the colour: no triangle, no icon column, same as the by-IP tree's
 /// `version_slot`.
 ///
@@ -1449,6 +1449,8 @@ fn version_hover_cell(
                 r.server_version,
                 r.server_version_suffix.as_deref(),
                 newest,
+                r.prepared_release_version,
+                r.newest_is_prepared,
             )))
         })
 }

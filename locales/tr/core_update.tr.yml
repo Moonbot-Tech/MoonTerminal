@@ -68,7 +68,8 @@ core_update.notice.none: "Kuyruğa hiçbir şey eklenmedi: %{reasons}."
 core_update.notice.partial: "Kuyruğa alınan: %{n}; atlanan: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Tümünü yayın sürümüne güncelle"
-core_update.fleet.behind_none: "Burada görünen en yeni sürüme göre daha eski sürüm bildiren çekirdek yok ve terminal Moonbot yayınlarını göremiyor."
+core_update.fleet.behind_none: "Hiçbir çekirdek, çekirdeklerinizden ve indirdikleri yayınlardan geride değil"
+core_update.fleet.behind_blocked: "Geride kalanlar zaten güncelleniyor, çevrimdışı veya seçili değil"
 core_update.fleet.selected: "Seçilenleri yayın sürümüne güncelle (%{n})"
 core_update.fleet.named: "Bir sürüme…"
 core_update.confirm.title: "Çekirdekleri güncelle"
@@ -82,7 +83,7 @@ core_update.confirm.servers_many: "%{n} sunucudaki"
 core_update.confirm.q_release: "%{servers} %{cores} yayın sürümüne güncellensin mi?"
 core_update.confirm.q_named: "%{servers} %{cores} aşağıda yazılan sürüme güncellensin mi?"
 core_update.confirm.lanes: "Güncellemeler sunucular arasında paralel gider — sunucu başına aynı anda en fazla bir çekirdek."
-core_update.confirm.release_what: "Her çekirdek kendi yayın paketini indirir — bu sayfadaki en yeni sürümü ya da bir test sürümünü değil."
+core_update.confirm.release_what: "Her çekirdek kendi yayınını kurar — indirilmiş olanı veya kendisinin indireceğini; bu sayfadaki en yeni derlemeyi veya test derlemesini değil."
 # --- Row context menu: the ordinary release update, and the named beta/test build one level
 # deeper (a free-text prompt -- MoonProto has no list of available builds to offer) ---
 core_update.menu.release: "Yayın sürümüne güncelle"

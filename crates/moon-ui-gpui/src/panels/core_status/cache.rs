@@ -495,7 +495,7 @@ impl CoreStatusView {
     ///
     /// Args:
     ///     b: Backend snapshot containing config, sessions, market identity, and the warning engine.
-    ///     fleet_newest: The newest MoonBot build currently reported anywhere in the fleet, from the
+    ///     fleet_newest: The newest running or prepared MoonBot build reported anywhere in the fleet, from the
     ///         STORE rather than these (possibly scoped) rows.
     ///     api_axis_on: Whether the user has the ApiExpiry warning axis enabled. A user who switched
     ///         it off asked not to be told about API keys; the notice band respects that.
@@ -509,6 +509,7 @@ impl CoreStatusView {
         api_axis_on: bool,
     ) -> Vec<CoreStatusRow> {
         let store = b.session.store();
+        let newest_is_prepared = b.session.fleet_prepared_release_version() == fleet_newest;
         // One clock reading for the whole snapshot: a per-row `now` could classify two cores
         // against different days in the same frame.
         let now_ms = moon_core::util::now_unix_ms_i64();
@@ -586,6 +587,10 @@ impl CoreStatusView {
                 server_version_suffix,
                 // number only: a build letter never makes a core behind (user decision)
                 version_behind: model::version_behind_of(server_version, fleet_newest),
+                prepared_release_version: core
+                    .and_then(|core| core.runtime_state)
+                    .and_then(|state| state.prepared_release_version),
+                newest_is_prepared,
                 update: b.session.core_update_phase(id).cloned(),
                 restarting: core.is_some_and(|core| core.restart.is_some()),
                 moon_streamer: core.map(|core| core.moon_streamer).unwrap_or_default(),

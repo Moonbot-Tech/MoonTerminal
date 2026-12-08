@@ -838,6 +838,35 @@ fn a_build_letter_does_not_put_a_core_behind() {
     assert_eq!(manager.fleet_newest_version(), Some(771));
 }
 
+/// Prepared releases join the fleet maximum: every running build below one is behind, including
+/// the core that downloaded it. Excluding that release would leave the badge and update plan blind
+/// to the package the Updates page is meant to surface.
+#[test]
+fn prepared_releases_join_the_fleet_newest_basis() {
+    let mut manager = manager();
+    insert_core(
+        &mut manager,
+        1,
+        release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 1)), 771, None),
+    );
+    insert_core(
+        &mut manager,
+        2,
+        release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 2)), 772, Some(774)),
+    );
+    insert_core(
+        &mut manager,
+        3,
+        release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 3)), 773, Some(0)),
+    );
+
+    assert_eq!(manager.fleet_newest_version(), Some(774));
+    assert_eq!(manager.fleet_prepared_release_version(), Some(774));
+    let mut behind = manager.cores_behind();
+    behind.sort_unstable();
+    assert_eq!(behind, vec![1, 2, 3]);
+}
+
 /// `core_updates.json` rows written before the letter fields still load, with those fields absent.
 #[test]
 fn an_old_core_update_record_deserializes_without_letter_fields() {

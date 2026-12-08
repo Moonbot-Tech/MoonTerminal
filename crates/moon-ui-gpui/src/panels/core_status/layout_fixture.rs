@@ -35,6 +35,26 @@ pub(super) fn install_dark(cx: &mut gpui::TestAppContext) {
     });
 }
 
+/// Install the light presentation theme at zoom 1 for surfaces whose contrast the user sees.
+///
+/// Args:
+///     cx: Test application context that owns the MoonUI theme.
+///
+/// Returns:
+///     Nothing; the light palette and warmed locale table are installed in place.
+pub(super) fn install_light(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(|cx| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.0,
+            ),
+            cx,
+        );
+    });
+}
+
 /// Leak a formatted debug id. `debug_bounds` only accepts a `'static` selector.
 pub(super) fn leak_selector(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
@@ -245,6 +265,8 @@ fn row(
         server_version: Some(770),
         server_version_suffix: None,
         version_behind,
+        prepared_release_version: None,
+        newest_is_prepared: false,
         update: None,
         restarting: false,
         moon_streamer: Default::default(),

@@ -21,6 +21,9 @@ use super::health::{self, HealthCounts, SegmentCounts, Verdict};
 use super::mode::UPDATE_LIST_LIMIT;
 use super::model::{CoreStatusRow, ServerKey, ServerStatusGroup};
 use super::updates_list::VersionShare;
+use super::updates_pane::latest_facts::{
+    self, ReleaseLine, TestAvailability, TestBuildModel, TestCore,
+};
 use super::{CoreStatusView, interactions, problems, servers_view, updates_list};
 use crate::Backend;
 
@@ -199,12 +202,22 @@ pub(super) struct UpdateCandidate {
     pub(super) core: CoreId,
     /// Server lane the update would run on.
     pub(super) lane: IpAddr,
-    /// Whether the core is behind the fleet's newest build.
+    /// Whether the core is behind the fleet's newest running or prepared build.
     pub(super) behind: bool,
+}
+
+/// Snapshot inputs of the optional Updates header; only its install scopes depend on selection.
+pub(super) struct LatestModel {
+    /// Highest own-newer prepared release across the whole fleet.
+    pub(super) release: Option<ReleaseLine>,
+    /// Distinct test builds offered to at least one visible core.
+    pub(super) builds: Vec<TestBuildModel>,
 }
 
 /// Everything the Updates arm draws apart from the selection-dependent counts.
 pub(super) struct UpdatesModel {
+    /// Release and test-build facts above the version distribution.
+    pub(super) latest: LatestModel,
     /// Visible cores mapped to whether a bulk update could enqueue them and whether they are
     /// behind: `None` when not offerable. Lets a selection count in O(selected).
     pub(super) visible: HashMap<CoreId, Option<bool>>,
@@ -752,6 +765,43 @@ impl CoreStatusView {
         for candidate in &candidates {
             visible.insert(candidate.core, Some(candidate.behind));
         }
+        let store = b.session.store();
+        let release = latest_facts::release_line(store.cores().map(|(_, core)| {
+            (
+                core.server_version,
+                core.runtime_state
+                    .and_then(|state| state.prepared_release_version),
+            )
+        }));
+        let test_cores: Vec<TestCore<'_>> = rows
+            .iter()
+            .map(|row| {
+                let data = store.core(row.id);
+                let availability = if matches!(visible.get(&row.id), Some(Some(_))) {
+                    TestAvailability::Available
+                } else if matches!(
+                    row.update,
+                    Some(CoreUpdatePhase::Queued { .. })
+                        | Some(CoreUpdatePhase::Sent { .. })
+                        | Some(CoreUpdatePhase::Waiting { .. })
+                ) {
+                    TestAvailability::Updating
+                } else {
+                    TestAvailability::Offline
+                };
+                TestCore {
+                    id: row.id,
+                    version: row.server_version,
+                    suffix: row.server_version_suffix.as_deref(),
+                    discovery: data.and_then(|core| core.core_test_build.as_ref()),
+                    availability,
+                }
+            })
+            .collect();
+        let latest = LatestModel {
+            release,
+            builds: latest_facts::fold_test_builds(&test_cores),
+        };
         let fleet = b.session.core_update_summary();
         let summary = super::render::campaign_summary(fleet.updating, fleet.queued, fleet.failed);
         let shares = updates_list::version_distribution(rows);
@@ -822,6 +872,7 @@ impl CoreStatusView {
             })
             .collect();
         UpdatesModel {
+            latest,
             visible,
             unselected_counts,
             summary,

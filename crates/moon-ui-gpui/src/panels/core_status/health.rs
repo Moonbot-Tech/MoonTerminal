@@ -20,7 +20,7 @@ pub(super) enum HealthFilter {
     Offline,
     /// Sustained above-baseline client-to-core ping.
     Ping,
-    /// Reported build is behind the newest build in the fleet.
+    /// Reported build is behind the newest running or prepared build in the fleet.
     Version,
     /// API key inside the warning horizon or the visual notice horizon.
     ApiExpiry,
