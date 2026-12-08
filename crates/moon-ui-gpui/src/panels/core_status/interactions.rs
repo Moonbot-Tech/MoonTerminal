@@ -814,83 +814,6 @@ impl CoreStatusView {
         }
     }
 
-    /// Resolve a footer plan, optionally replacing the ordinary all-cores gate with one advertised
-    /// test build's `offered_to` gate.
-    ///
-    /// Args:
-    ///     kind: Ordinary fleet action to use when `test_build` is absent.
-    ///     test_build: Full advertised build identity to revalidate, or `None` for an ordinary plan.
-    ///     visible: Core ids the current presentation may command.
-    ///     cx: Application context used to read current store and lane state.
-    ///
-    /// Returns:
-    ///     The exact cores and distinct lanes the confirmation may enqueue.
-    fn update_plan(
-        &self,
-        kind: FleetUpdateKind,
-        test_build: Option<&TestBuildLine>,
-        visible: &[CoreId],
-        cx: &App,
-    ) -> FleetUpdatePlan {
-        match test_build {
-            Some(build) => self.test_build_plan(build, visible, cx),
-            None => self.fleet_update_plan(kind == FleetUpdateKind::Behind, visible, cx),
-        }
-    }
-
-    /// Resolve exactly the cores one advertised test build can install on now.
-    ///
-    /// This repeats the header's publisher and lane gates at the moment of use, then applies the
-    /// same selection rule as the other fleet actions. Matching the numeric version and suffix as
-    /// well as the install name keeps two platforms' `MoonBot-N8` offers distinct.
-    ///
-    /// Args:
-    ///     build: Numeric version, suffix, and install name advertised by the clicked row.
-    ///     visible: Core ids the current presentation may command.
-    ///     cx: Application context used to read the backend.
-    ///
-    /// Returns:
-    ///     Offered, selected, currently free cores and their distinct update lanes.
-    fn test_build_plan(
-        &self,
-        build: &TestBuildLine,
-        visible: &[CoreId],
-        cx: &App,
-    ) -> FleetUpdatePlan {
-        let scope = self.selected_or_visible(visible);
-        let b = self.backend.read(cx);
-        let mut lanes: HashSet<IpAddr> = HashSet::new();
-        let mut cores: Vec<CoreId> = Vec::new();
-        for id in scope {
-            let Some(data) = b.session.store().core(id) else {
-                continue;
-            };
-            let offered = data
-                .core_test_build
-                .as_ref()
-                .and_then(|discovery| discovery.latest.as_ref())
-                .is_some_and(|latest| {
-                    latest.version == build.version
-                        && latest.suffix == build.suffix
-                        && latest.install_name == build.install_name
-                        && latest
-                            .offered_to(data.server_version, data.server_version_suffix.as_deref())
-                });
-            if !offered {
-                continue;
-            }
-            let Some(lane) = update_lane(b, id) else {
-                continue;
-            };
-            cores.push(id);
-            lanes.insert(lane);
-        }
-        FleetUpdatePlan {
-            cores: Rc::from(cores),
-            lanes: lanes.len(),
-        }
-    }
-
     /// Use exactly the scope printed on a test-build button when its confirmation opens.
     ///
     /// Newly eligible cores never join the clicked action. The Yes handler still revalidates this
@@ -1408,7 +1331,6 @@ impl CoreStatusView {
                 let confirm_view = view.clone();
                 let confirm_cores = confirmed.clone();
                 let confirm_input = input.clone();
-                let confirm_test_build = test_build.clone();
                 let field = input.clone();
                 let offer_backend = backend.clone();
                 let offer_cores = confirmed.clone();
@@ -1559,9 +1481,8 @@ impl CoreStatusView {
                                         // intersection can only ever SHRINK what was confirmed.
                                         let still: Vec<CoreId> = confirm_view
                                             .read(cx)
-                                            .update_plan(
-                                                kind,
-                                                confirm_test_build.as_ref(),
+                                            .fleet_update_plan(
+                                                kind == FleetUpdateKind::Behind,
                                                 &confirm_view.read(cx).visible_cores(cx),
                                                 cx,
                                             )

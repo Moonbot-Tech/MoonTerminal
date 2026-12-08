@@ -203,6 +203,7 @@ impl Render for CoreStatusView {
                         behind_n == 0,
                         &model.summary,
                         model.lags,
+                        model.behind_any,
                         model.live_rows.clone(),
                         model.history.clone(),
                         model.history_newest.clone(),

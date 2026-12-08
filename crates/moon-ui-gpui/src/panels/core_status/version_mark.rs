@@ -32,7 +32,7 @@ pub(super) const CELL_GAP_W: f32 = 4.0;
 /// absent letter still occupies [`LETTER_SLOT`] so the digits on the next row do not slide.
 ///
 /// Args:
-///     parts: Number text and optional letter from `build_parts` or `group_build_parts`.
+///     parts: Number text and optional letter from `build_parts`.
 ///     p: Active Moon palette. The badge reads it directly so a behind-coloured parent cannot
 ///         repaint the tag.
 ///     app: Application context for the number's tier size and the badge's density tokens.

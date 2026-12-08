@@ -9,7 +9,7 @@ use rust_i18n::t;
 
 pub(super) use crate::display_text::plural_key;
 
-use super::model::{ApiKeyState, GroupVersion};
+use super::model::ApiKeyState;
 use crate::backend::core_warn::LatencySeverity;
 use crate::conn_diag::fault_short;
 
@@ -267,33 +267,6 @@ pub(super) fn build_parts(version: Option<u32>, suffix: Option<&str>) -> BuildPa
 ///     missing suffix both yield `None`.
 pub(super) fn build_key(version: u32, suffix: Option<&str>) -> (u32, Option<String>) {
     (version, build_parts(Some(version), suffix).tag)
-}
-
-/// Split a server row's rolled-up build the same way [`build_parts`] splits one core.
-///
-/// `Mixed` is an ellipsis rather than a number or a dash: it carries exactly one instruction to the
-/// user — expand the group — and neither a number nor a blank would. The glyph lives here rather
-/// than in the dictionaries, per `locales/README.md`, the same reason `∞` lives in
-/// [`api_expiry_text`]. A mixed or absent group has no letter to agree on, so it gets no tag.
-///
-/// Args:
-///     version: The group's agreement state.
-///
-/// Returns:
-///     The agreed number plus its letter when every core agreed on one, otherwise the ellipsis
-///     or the unavailable marker and no tag.
-pub(super) fn group_build_parts(version: &GroupVersion) -> BuildParts {
-    match version {
-        GroupVersion::Uniform { number, suffix } => build_parts(Some(*number), suffix.as_deref()),
-        GroupVersion::Mixed => BuildParts {
-            number: "\u{2026}".to_string(),
-            tag: None,
-        },
-        GroupVersion::Absent => BuildParts {
-            number: "-".to_string(),
-            tag: None,
-        },
-    }
 }
 
 /// Format one core's reported MoonBot build as the single string a hover names.

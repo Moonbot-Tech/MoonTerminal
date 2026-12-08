@@ -198,3 +198,35 @@ fn latest_header_fits_320px_in_every_locale(cx: &mut gpui::TestAppContext) {
         }
     }
 }
+
+/// A long offer list must scroll within a bounded header instead of pushing the distribution and
+/// fleet controls outside the panel. The cap is asserted in production pixels at zoom 1.
+#[gpui::test]
+fn latest_header_caps_tall_offer_lists(cx: &mut gpui::TestAppContext) {
+    layout_fixture::install_light(cx);
+    let facts = LatestFacts {
+        release: None,
+        tests: (0..12)
+            .map(|index| TestBuildLine {
+                version: 774,
+                suffix: format!("N{index}"),
+                display: format!("7.74 N{index}"),
+                install_name: format!("MoonBot-N{index}"),
+                cores: Rc::from([index as u64 + 1]),
+                disabled: None,
+            })
+            .collect(),
+    };
+    let mut visual = layout_fixture::open(cx, 320.0, 260.0, move |_, _| LatestProbe { facts });
+    layout_fixture::draw(&mut visual);
+    let probe = visual.debug_bounds("cs-latest-probe").expect("probe");
+    let header = visual.debug_bounds("cs-latest").expect("header");
+    assert!(
+        layout_fixture::height_of(header) <= 104.5,
+        "header exceeded its scroll cap: {header:?}"
+    );
+    assert!(
+        layout_fixture::inside(header, probe),
+        "bounded header left its probe: {header:?} / {probe:?}"
+    );
+}

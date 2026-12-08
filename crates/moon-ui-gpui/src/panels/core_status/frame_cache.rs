@@ -226,6 +226,8 @@ pub(super) struct UpdatesModel {
     pub(super) summary: String,
     pub(super) shares: Vec<VersionShare>,
     pub(super) lags: bool,
+    /// Whether any core in the whole fleet is behind, including cores outside this panel's scope.
+    pub(super) behind_any: bool,
     pub(super) newest: String,
     pub(super) live_rows: Rc<Vec<CoreStatusRow>>,
     pub(super) history: Rc<Vec<CoreUpdateRecord>>,
@@ -807,6 +809,7 @@ impl CoreStatusView {
         let summary = super::render::campaign_summary(fleet.updating, fleet.queued, fleet.failed);
         let shares = updates_list::version_distribution(rows);
         let lags = interactions::behind_in_scope(rows) > 0;
+        let behind_any = !behind.is_empty();
         let newest = shares
             .iter()
             .find(|share| share.newest)
@@ -879,6 +882,7 @@ impl CoreStatusView {
             summary,
             shares,
             lags,
+            behind_any,
             newest,
             live_rows: Rc::new(live_rows),
             history_newest: Rc::new(history_newest(&history)),

@@ -312,6 +312,7 @@ fn selection_counts_match_the_visible_walk() {
         summary: String::new(),
         shares: Vec::new(),
         lags: false,
+        behind_any: false,
         newest: String::new(),
         live_rows: Rc::new(Vec::new()),
         history: Rc::new(Vec::new()),

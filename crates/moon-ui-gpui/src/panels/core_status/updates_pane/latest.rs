@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, h_flex, v_flex};
+use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, MoonScrollableElement, h_flex, v_flex};
 use rust_i18n::t;
 
 use super::latest_facts::{LatestFacts, ReleaseLine, TestBuildLine, TestDisabled};
@@ -13,6 +13,9 @@ use crate::panels::core_status::presentation;
 
 /// Callback that opens the existing named-update dialog for one test-build line.
 pub(super) type InstallTest = Rc<dyn Fn(TestBuildLine, &mut Window, &mut App)>;
+
+/// Maximum visible header height: a release plus three rows; longer offer lists scroll in place.
+const LATEST_MAX_H: f32 = 104.0;
 
 /// Draw the optional header, or nothing when neither source has a line to show.
 ///
@@ -39,6 +42,8 @@ pub(super) fn latest_header(
             .w_full()
             .min_w_0()
             .flex_none()
+            .max_h(design::ui_px(cx, LATEST_MAX_H))
+            .overflow_y_scrollbar()
             .gap(design::ui_px(cx, 4.0))
             .pb(design::ui_px(cx, 10.0))
             .border_b_1()
@@ -77,15 +82,15 @@ fn latest_row(
 ) -> AnyElement {
     let label_selector = format!("{selector}-label");
     h_flex()
-        .debug_selector(move || selector.clone().into())
+        .debug_selector(move || selector.clone())
         .w_full()
         .min_w_0()
         .min_h(design::ui_px(cx, 26.0))
-        .items_center()
+        .items_start()
         .gap(design::ui_px(cx, 8.0))
         .child(
             div()
-                .debug_selector(move || label_selector.clone().into())
+                .debug_selector(move || label_selector.clone())
                 .w(design::ui_px(cx, 64.0))
                 .flex_none()
                 .font_family(design::ui_font())
@@ -173,7 +178,7 @@ fn test_row(
 ) -> impl IntoElement {
     let value_selector = format!("cs-latest-test-{index}-value");
     let value = div()
-        .debug_selector(move || value_selector.clone().into())
+        .debug_selector(move || value_selector.clone())
         .flex_1()
         .min_w_0()
         .font_family(design::mono())
@@ -197,7 +202,7 @@ fn test_row(
     .on_click(move |_, window, app| install(line.clone(), window, app))
     .render();
     let action = div()
-        .debug_selector(move || button_selector.clone().into())
+        .debug_selector(move || button_selector.clone())
         .flex_none()
         .child(button)
         .into_any_element();

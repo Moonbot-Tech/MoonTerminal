@@ -73,6 +73,7 @@ pub(super) fn updates_blocks(lagging: bool, live: bool, history: bool) -> Update
 ///     behind_empty: The behind plan has no eligible core.
 ///     summary: Joined campaign counters, or empty when none are running.
 ///     lags: Any scoped core has `version_behind`. History alone does not count.
+///     behind_any: Any fleet core is behind, including cores outside this panel's scope.
 ///     live_rows: In-flight queue rows.
 ///     history: Closed records, newest first.
 ///     history_newest: Per history row, whether it is its core's newest record.
@@ -98,6 +99,7 @@ pub(super) fn updates_pane(
     behind_empty: bool,
     summary: &str,
     lags: bool,
+    behind_any: bool,
     live_rows: Rc<Vec<CoreStatusRow>>,
     history: Rc<Vec<CoreUpdateRecord>>,
     history_newest: Rc<Vec<bool>>,
@@ -173,7 +175,7 @@ pub(super) fn updates_pane(
             selected,
             all_empty,
             behind_empty,
-            lags,
+            behind_any,
             summary,
             weak,
             p,
