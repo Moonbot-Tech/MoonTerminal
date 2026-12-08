@@ -301,20 +301,8 @@ impl Server {
             .lock()
             .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
             .check(&who, Scope::Read, &[], auth::now())?;
-        // The new readers parse their arguments with serde, which refuses `50.0` for an integer
-        // field the schema admitted; read such a value as `optional_number` does.
         let mut arguments = arguments;
-        if name == super::recorded_archive::TOOL || name == super::chart::TOOL {
-            integral_args(
-                &mut arguments,
-                &["figure_index", "offset", "limit", "from_ms", "to_ms"],
-            );
-        }
-        for conditions in ["filter", "variant"] {
-            if let Some(conditions) = arguments.get_mut(conditions) {
-                integral_args(conditions, &["hold_ms_min", "hold_ms_max"]);
-            }
-        }
+        integral_tool_args(tool, &mut arguments);
         if name == super::recorded_archive::TOOL {
             let core = moon_core::automation::ids::parse(&arguments["core"])?;
             let selection = super::recorded_archive::Selection::parse(&arguments)?;
@@ -756,20 +744,65 @@ pub(super) fn number(value: &Value, key: &str, default: u64) -> u64 {
 /// Rewrite the named members of `object` that arrived as integer-valued floats (`50.0`, which
 /// JSON Schema counts as an integer) into JSON integers, so a serde-typed reader sees the integer
 /// the schema admitted instead of refusing it. Anything else is left for the reader to judge.
+/// `invoke` reaches every such member through [`integral_tool_args`]; tests name them directly.
+#[cfg(test)]
 pub(super) fn integral_args(object: &mut Value, keys: &[&str]) {
     for key in keys {
-        let Some(value) = object.get_mut(*key) else {
-            continue;
-        };
-        if value.is_i64() || value.is_u64() {
-            continue;
+        if let Some(value) = object.get_mut(*key) {
+            integral_value(value);
         }
-        // 2^53: past it a float no longer names one integer exactly.
-        if let Some(whole) = value
-            .as_f64()
-            .filter(|v| v.fract() == 0.0 && v.abs() <= 9_007_199_254_740_992.0)
-        {
-            *value = json!(whole as i64);
+    }
+}
+
+/// An integer-valued float (`50.0`, which JSON Schema counts as an integer) becomes the JSON
+/// integer; anything else is left for the reader to judge.
+fn integral_value(value: &mut Value) {
+    if value.is_i64() || value.is_u64() {
+        return;
+    }
+    // 2^53: past it a float no longer names one integer exactly.
+    if let Some(whole) = value
+        .as_f64()
+        .filter(|v| v.fract() == 0.0 && v.abs() <= 9_007_199_254_740_992.0)
+    {
+        *value = json!(whole as i64);
+    }
+}
+
+/// Besides [`REPORT_TOOLS`], the tools whose readers parse their arguments with serde, which
+/// refuses `50.0` for an integer field the schema admitted.
+const SERDE_READERS: &[&str] = &[
+    "strategy_versions",
+    super::history::TOOL,
+    super::recorded_archive::TOOL,
+    super::chart::TOOL,
+];
+
+/// Hand a serde reader every member its tool's schema types `integer` (nested objects and array
+/// items included) as that integer, as `optional_number` reads one, so a new field cannot be
+/// missed. Other tools read through `number`/`optional_number` and are left untouched.
+pub(super) fn integral_tool_args(tool: &Tool, arguments: &mut Value) {
+    let name = tool.name.as_ref();
+    if REPORT_TOOLS.contains(&name) || SERDE_READERS.contains(&name) {
+        integral_by_schema(&Value::Object((*tool.input_schema).clone()), arguments);
+    }
+}
+
+/// Rewrite an integer-valued float wherever `schema` says `integer`; see [`integral_value`].
+fn integral_by_schema(schema: &Value, value: &mut Value) {
+    if schema["type"] == "integer" {
+        integral_value(value);
+    } else if let (Some(properties), Some(object)) =
+        (schema["properties"].as_object(), value.as_object_mut())
+    {
+        for (key, member) in object.iter_mut() {
+            if let Some(member_schema) = properties.get(key) {
+                integral_by_schema(member_schema, member);
+            }
+        }
+    } else if let Some(array) = value.as_array_mut() {
+        for item in array {
+            integral_by_schema(&schema["items"], item);
         }
     }
 }
