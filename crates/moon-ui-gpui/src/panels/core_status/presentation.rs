@@ -9,7 +9,7 @@ use rust_i18n::t;
 
 pub(super) use crate::display_text::plural_key;
 
-use super::model::ApiKeyState;
+use super::model::{ApiKeyState, GroupVersion};
 use crate::backend::core_warn::LatencySeverity;
 use crate::conn_diag::fault_short;
 
@@ -267,6 +267,27 @@ pub(super) fn build_parts(version: Option<u32>, suffix: Option<&str>) -> BuildPa
 ///     missing suffix both yield `None`.
 pub(super) fn build_key(version: u32, suffix: Option<&str>) -> (u32, Option<String>) {
     (version, build_parts(Some(version), suffix).tag)
+}
+
+/// Split a server row's rolled-up build the same way [`build_parts`] splits one core.
+///
+/// Args:
+///     version: The server's agreement state.
+///
+/// Returns:
+///     The uniform build's number and letter; mixed and absent states carry no letter.
+pub(super) fn group_build_parts(version: &GroupVersion) -> BuildParts {
+    match version {
+        GroupVersion::Uniform { number, suffix } => build_parts(Some(*number), suffix.as_deref()),
+        GroupVersion::Mixed => BuildParts {
+            number: "\u{2026}".to_string(),
+            tag: None,
+        },
+        GroupVersion::Absent => BuildParts {
+            number: "-".to_string(),
+            tag: None,
+        },
+    }
 }
 
 /// Format one core's reported MoonBot build as the single string a hover names.

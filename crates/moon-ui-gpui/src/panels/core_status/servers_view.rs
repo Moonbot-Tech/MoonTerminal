@@ -22,11 +22,11 @@ use crate::design;
 use super::CoreStatusView;
 use super::chart::paint_series;
 use super::ip_cell::{ip_cell, ip_text};
-use super::model::{GroupVersion, ServerKey, ServerStatusGroup};
+use super::model::{ServerKey, ServerStatusGroup};
 use super::ordering::natural_cmp;
 use super::presentation::{
-    LoadLevel, card_attention_color, cpu_level, cpu_load, free_mem_level, memory_free,
-    status_level, version_behind_tooltip,
+    BuildParts, LoadLevel, card_attention_color, cpu_level, cpu_load, free_mem_level,
+    group_build_parts, memory_free, status_level, version_behind_tooltip,
 };
 use super::update_menu;
 
@@ -244,16 +244,17 @@ pub(super) fn ordered_server_grid(
 ///
 /// Args:
 ///     group: Aggregated uniform build and its member cores' prepared-release facts.
+///     parts: The same split build the server card binds for presentation.
 ///
 /// Returns:
 ///     The same own/other prepared or running-build hover as a Flat version cell, or `None` when
 ///     the group has no single reported build behind the fleet basis.
-pub(super) fn server_version_tooltip(group: &ServerStatusGroup) -> Option<String> {
+pub(super) fn server_version_tooltip(
+    group: &ServerStatusGroup,
+    parts: &BuildParts,
+) -> Option<String> {
     let (have, newest) = group.version_behind?;
-    let suffix = match &group.version {
-        GroupVersion::Uniform { suffix, .. } => suffix.as_deref(),
-        GroupVersion::Mixed | GroupVersion::Absent => None,
-    };
+    let suffix = parts.tag.as_deref();
     let prepared = group
         .cores
         .iter()
@@ -310,7 +311,8 @@ fn server_card(
     let marked = group.has_warn() || selected;
     let cpu_text = cpu_load(group.system_cpu_percent, group.logical_cpu_count);
     let ram_text = memory_free(group.process_memory_mb, group.free_physical_memory_mb);
-    let version_tooltip = server_version_tooltip(group);
+    let version_parts = group_build_parts(&group.version);
+    let version_tooltip = server_version_tooltip(group, &version_parts);
     let cpu_color = bar_color(cpu_level(group.system_cpu_percent), p);
     let ram_color = bar_color(free_mem_level(group.free_physical_memory_mb), p);
     let rename_view = weak_view.clone();

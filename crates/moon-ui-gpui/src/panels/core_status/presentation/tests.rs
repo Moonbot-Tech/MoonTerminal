@@ -5,10 +5,10 @@
 
 use super::{
     BuildParts, LoadLevel, api_expiry_level, api_expiry_text, api_expiry_tooltip, build_parts,
-    cpu_level, free_mem_level, sent_text, status_level, update_tooltip, version_behind_tooltip,
-    version_text,
+    cpu_level, free_mem_level, group_build_parts, sent_text, status_level, update_tooltip,
+    version_behind_tooltip, version_text,
 };
-use crate::panels::core_status::model::ApiKeyState;
+use crate::panels::core_status::model::{ApiKeyState, GroupVersion};
 use moon_core::feed::ConnStatus;
 use moon_core::feed::CoreUpdateStage;
 use moon_core::feed::UpdateTarget;
@@ -291,6 +291,48 @@ fn build_parts_keeps_the_number_and_lifts_only_a_real_letter() {
     }
     assert_eq!(
         build_parts(None, Some("R3")),
+        BuildParts {
+            number: "-".to_string(),
+            tag: None,
+        }
+    );
+}
+
+/// Tagging a collapsed server that does not agree would claim one core's letter for the
+/// whole machine. Only a uniform named build wears the tag; mixed and absent stay unmarked.
+#[test]
+fn group_build_parts_tags_only_an_agreed_letter() {
+    assert_eq!(
+        group_build_parts(&GroupVersion::Uniform {
+            number: 771,
+            suffix: Some("R3".to_string()),
+        }),
+        BuildParts {
+            number: "7.71".to_string(),
+            tag: Some("R3".to_string()),
+        }
+    );
+    for suffix in [Some(String::new()), None] {
+        assert_eq!(
+            group_build_parts(&GroupVersion::Uniform {
+                number: 771,
+                suffix,
+            }),
+            BuildParts {
+                number: "7.71".to_string(),
+                tag: None,
+            }
+        );
+    }
+    assert_eq!(
+        group_build_parts(&GroupVersion::Mixed),
+        BuildParts {
+            number: "\u{2026}".to_string(),
+            tag: None,
+        }
+    );
+    assert_eq!(
+        group_build_parts(&GroupVersion::Absent),
         BuildParts {
             number: "-".to_string(),
             tag: None,

@@ -13,7 +13,7 @@ use moon_ui::v_flex;
 
 use super::super::CoreStatusView;
 use super::super::layout_fixture::{self, LOCALES, WIDTHS};
-use super::super::presentation::{cpu_load, memory_free};
+use super::super::presentation::{cpu_load, group_build_parts, memory_free};
 use super::{card_core_order, card_order, ordered_server_grid, server_version_tooltip};
 use crate::backend::core_warn::LatencySeverity;
 use crate::controls::row_selection::RowSelection;
@@ -131,7 +131,7 @@ fn server_tooltip_names_the_other_cores_prepared_release() {
     group.cores[0].fleet_prepared_version = Some(774);
 
     assert_eq!(
-        server_version_tooltip(&group).as_deref(),
+        server_version_tooltip(&group, &group_build_parts(&group.version)).as_deref(),
         Some("Outdated build: 7.73 N6. Your other cores have already downloaded release 7.74")
     );
 }
