@@ -295,3 +295,36 @@ fn strike_detect_survives_overlay_only_on_strikes() {
     // Neither comment is a hook's: the bare depth carries no per-cent sign.
     assert_eq!(by_uid(21).hook_depth_pct, None);
 }
+
+/// The leverage overlay reads `lev` off the raw rows keyed by `(core_uid, reportuid)`: a source
+/// without the column leaves every deal without leverage, a zero `lev` reads as none, and another
+/// core's row under the same report uid never lends a deal its leverage.
+#[test]
+fn the_leverage_overlay_reads_lev_by_core_and_report_uid() {
+    let conn = replica();
+    let (q, src) = tuner_source_on(&conn, &scope()).expect("source");
+    let mut read = read_on(&conn, &q, &src).expect("read");
+    let uids: Vec<i64> = read.deals.iter().map(|d| d.report_uid).collect();
+    assert_eq!(uids, vec![12, 11], "BEN closes before ACE");
+
+    // The fixture has no `lev` column: nothing to read, nothing filled.
+    overlay_leverage(&conn, &q, &mut read.deals).expect("overlay without lev");
+    assert!(read.deals.iter().all(|d| d.leverage.is_none()));
+
+    // ACE ran at 5x, BEN at a zero `lev`; a row of core 9 reuses BEN's report uid at 3x.
+    conn.execute_batch(
+        "ALTER TABLE orders_rep ADD COLUMN lev REAL;
+         UPDATE orders_rep SET lev = 5.0 WHERE reportuid = 11;
+         UPDATE orders_rep SET lev = 0.0 WHERE reportuid = 12;
+         INSERT INTO orders_rep (reportuid, core_uid, strategyid, coin, buydate, closedate,
+                                 buydatems, closedatems, lev)
+            VALUES (12, 9, 42, 'BEN', 150, 180, 150000, 180000, 3.0);",
+    )
+    .expect("add lev");
+    overlay_leverage(&conn, &q, &mut read.deals).expect("overlay with lev");
+    assert_eq!(
+        read.deals[0].leverage, None,
+        "a zero lev and another core's row"
+    );
+    assert_eq!(read.deals[1].leverage, Some(5.0));
+}
