@@ -1,5 +1,6 @@
 //! Storage and recording primitives for market history.
 
+pub mod candles;
 pub mod clock;
 pub mod disk;
 pub mod hooks;
