@@ -4,17 +4,18 @@ use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 
 use moon_report_model::quote::coin_m_rules::{
-    CoreIdentity, DenominationRow, Fact, NumericFact, evaluate_denomination,
+    CoreIdentity, DenominationRow, Fact, NumericFact, TextFact, evaluate_denomination,
 };
 
 use super::*;
 
 /// Preserve missing columns, NULL values and known SQLite text independently.
-fn text(cell: ValueRef<'_>, present: bool) -> Fact<&str> {
+fn text(cell: ValueRef<'_>, present: bool) -> Fact<TextFact<'_>> {
     match cell {
         _ if !present => Fact::Missing,
         ValueRef::Null => Fact::Null,
-        ValueRef::Text(bytes) => std::str::from_utf8(bytes).map_or(Fact::Invalid, Fact::Value),
+        ValueRef::Text(bytes) => Fact::Value(TextFact::Text(bytes)),
+        ValueRef::Blob(bytes) => Fact::Value(TextFact::Blob(bytes)),
         _ => Fact::Invalid,
     }
 }
@@ -164,6 +165,10 @@ fn coin_m_price_and_liquidation_eligibility_follow_sql() {
             (-7, 1711700027, NULL, 'ETH_RP', NULL, 20, 2, 1),
             (-7, 1711700027, NULL, 'ETH', NULL, 20, 2, 1),
             (-7.0, 1711700027, 'LIQUIDATION', 'ETH_RP', NULL, 20, 2, 1),
+            (-7, 1711700027, CAST('liquidation' AS BLOB), 'BTC_RP', NULL, 20, 2, 1),
+            (-7, 1711700027, CAST('LIQUIDATION' AS BLOB), 'BTC_RP', NULL, 20, 2, 1),
+            (-7, 1711700027, 'LIQUIDATION', 'BTC_RP', X'', 20, 2, 1),
+            (-7, 1711700027, 'Sell Price', X'FF5F525000', X'FF5553442D00', 20, 2, 1),
             (-7.5, 1711700027, 'LIQUIDATION', 'ETH_RP', NULL, 20, 2, 1);
          CREATE TABLE legacy (core_uid, basecurrency, coin TEXT, sellreason TEXT, spentbtc REAL);
          INSERT INTO legacy VALUES (-7, 1, 'ETH_RP', 'LIQUIDATION', 2);

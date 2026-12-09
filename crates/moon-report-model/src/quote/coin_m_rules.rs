@@ -82,8 +82,8 @@ impl ContractShape {
     }
 
     /// Match the exact, case-sensitive contract suffix used by SQLite's GLOB.
-    fn matches(self, coin: &str) -> bool {
-        let coin = sqlite_pattern_text(coin).as_bytes();
+    fn matches(self, coin: &[u8]) -> bool {
+        let coin = sqlite_pattern_text(coin);
         match self {
             Self::Perpetual => coin.ends_with(b"_RP"),
             Self::Dated => coin
@@ -200,17 +200,40 @@ pub struct CoreIdentity {
     pub integer_storage: bool,
 }
 
+/// Byte strings used by SQLite text functions, with storage retained for direct equality.
+#[derive(Clone, Copy)]
+pub enum TextFact<'a> {
+    /// A cell stored as SQL TEXT.
+    Text(&'a [u8]),
+    /// A cell stored as SQL BLOB.
+    Blob(&'a [u8]),
+}
+
+impl<'a> TextFact<'a> {
+    /// SQLite's built-in text and pattern functions read both storage classes as bytes.
+    fn bytes(self) -> &'a [u8] {
+        match self {
+            Self::Text(bytes) | Self::Blob(bytes) => bytes,
+        }
+    }
+
+    /// Direct comparison against a text literal requires TEXT storage.
+    fn equals_text(self, expected: &[u8]) -> bool {
+        matches!(self, Self::Text(bytes) if bytes == expected)
+    }
+}
+
 /// Typed source facts for evaluating one report row's denomination.
 #[derive(Default)]
 pub struct DenominationRow<'a> {
     /// Persisted quote ordinal, accepted only from integer storage.
     pub quote: Fact<i64>,
     /// Market-bearing report filename.
-    pub filename: Fact<&'a str>,
+    pub filename: Fact<TextFact<'a>>,
     /// Raw market contract spelling.
-    pub coin: Fact<&'a str>,
+    pub coin: Fact<TextFact<'a>>,
     /// Raw sell reason.
-    pub sell_reason: Fact<&'a str>,
+    pub sell_reason: Fact<TextFact<'a>>,
     /// Core membership key, when the row has one.
     pub core: Option<CoreIdentity>,
     /// Close time on the same axis as the stored liquidation era.
@@ -245,13 +268,23 @@ impl Denomination {
 
 /// Evaluate the denomination and volume guards using row facts and proven core membership.
 pub fn evaluate_denomination(row: &DenominationRow<'_>, cores: &CoinMCores) -> Denomination {
-    let contract = row.coin.value().is_some_and(has_contract_shape);
+    let contract = row
+        .coin
+        .value()
+        .is_some_and(|coin| has_contract_shape(coin.bytes()));
     let known_core = row.core.is_some_and(|core| cores.contains(&core.id));
-    let nameless = matches!(row.filename, Fact::Null | Fact::Value(""));
+    let nameless = matches!(row.filename, Fact::Null)
+        || row
+            .filename
+            .value()
+            .is_some_and(|name| name.equals_text(b""));
     let restore_liquidation = contract
         && known_core
         && nameless
-        && matches!(row.sell_reason, Fact::Value("LIQUIDATION"))
+        && row
+            .sell_reason
+            .value()
+            .is_some_and(|reason| reason.equals_text(b"LIQUIDATION"))
         && row.closed_at.at_least(LIQUIDATION_ERA_SWITCH);
     let liquidation_price = if restore_liquidation {
         row.buy_price.positive_multiplier()
@@ -263,7 +296,7 @@ pub fn evaluate_denomination(row: &DenominationRow<'_>, cores: &CoinMCores) -> D
     let direct = |rule: &DenominationRule| {
         row.filename
             .value()
-            .is_some_and(|filename| matches_marker(filename, rule.excluded_markers))
+            .is_some_and(|filename| matches_marker(filename.bytes(), rule.excluded_markers))
     };
     let market_ordinal = DENOMINATION_RULES
         .iter()
@@ -272,15 +305,16 @@ pub fn evaluate_denomination(row: &DenominationRow<'_>, cores: &CoinMCores) -> D
                 && row.coin.present()
                 && raw == Some(i64::from(rule.labeled.ordinal()))
                 && (rule.market_markers.is_empty()
-                    || row
-                        .filename
-                        .value()
-                        .is_some_and(|filename| matches_marker(filename, rule.market_markers)))
+                    || row.filename.value().is_some_and(|filename| {
+                        matches_marker(filename.bytes(), rule.market_markers)
+                    }))
                 && (rule.excluded_markers.is_empty()
                     || (!matches!(row.filename, Fact::Null) && !direct(rule)))
                 && (rule.contract_shapes.is_empty()
                     || row.coin.value().is_some_and(|coin| {
-                        rule.contract_shapes.iter().any(|shape| shape.matches(coin))
+                        rule.contract_shapes
+                            .iter()
+                            .any(|shape| shape.matches(coin.bytes()))
                     }))
         })
         .map(|rule| i64::from(rule.denominated.ordinal()));
@@ -307,7 +341,7 @@ pub fn evaluate_denomination(row: &DenominationRow<'_>, cores: &CoinMCores) -> D
     let unpriceable_liquidation = match row.sell_reason {
         Fact::Missing | Fact::Invalid => Some(false),
         Fact::Null => None,
-        Fact::Value(reason) => Some(reason.eq_ignore_ascii_case("LIQUIDATION")),
+        Fact::Value(reason) => Some(reason.bytes().eq_ignore_ascii_case(b"LIQUIDATION")),
     };
     let unpriceable_liquidation = match (unpriceable_liquidation, row.coin) {
         (Some(false), _) => Some(false),
@@ -326,7 +360,7 @@ pub fn evaluate_denomination(row: &DenominationRow<'_>, cores: &CoinMCores) -> D
 }
 
 /// Whether any known COIN-M family recognizes the raw contract suffix.
-fn has_contract_shape(coin: &str) -> bool {
+fn has_contract_shape(coin: &[u8]) -> bool {
     DENOMINATION_RULES
         .iter()
         .flat_map(|rule| rule.contract_shapes)
@@ -334,8 +368,8 @@ fn has_contract_shape(coin: &str) -> bool {
 }
 
 /// Match one unanchored ASCII marker with the same case folding as SQLite LIKE.
-fn matches_marker(filename: &str, markers: &[&str]) -> bool {
-    let bytes = sqlite_pattern_text(filename).as_bytes();
+fn matches_marker(filename: &[u8], markers: &[&str]) -> bool {
+    let bytes = sqlite_pattern_text(filename);
     markers.iter().any(|marker| {
         marker.is_empty()
             || bytes
@@ -345,6 +379,6 @@ fn matches_marker(filename: &str, markers: &[&str]) -> bool {
 }
 
 /// SQLite's LIKE and GLOB pattern functions stop at the first embedded NUL.
-fn sqlite_pattern_text(text: &str) -> &str {
-    text.split_once('\0').map_or(text, |(prefix, _)| prefix)
+fn sqlite_pattern_text(text: &[u8]) -> &[u8] {
+    text.split(|&byte| byte == 0).next().unwrap_or_default()
 }
