@@ -146,5 +146,8 @@ fn frozen_clock_is_scoped() {
         assert_eq!(super::now_unix_ms_i64(), 12_346);
     }
     assert_eq!(super::now(), outer);
-    assert_eq!(std::thread::spawn(super::frozen_clock).join().unwrap(), None);
+    assert_eq!(
+        std::thread::spawn(super::frozen_clock).join().unwrap(),
+        None
+    );
 }

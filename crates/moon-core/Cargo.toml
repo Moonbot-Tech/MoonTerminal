@@ -134,6 +134,11 @@ libc = "0.2"
 
 [dev-dependencies]
 moon-tape-model = { path = "../moon-tape-model", features = ["test-support"] }
+tempfile = "3"
+
+[[test]]
+name = "market_store_golden"
+required-features = ["test-support"]
 
 [lints]
 workspace = true
