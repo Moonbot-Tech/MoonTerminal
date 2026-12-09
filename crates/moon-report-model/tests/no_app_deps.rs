@@ -1,8 +1,9 @@
 //! Guard the trade-report model's independence from application and I/O dependencies.
 
-/// Check dependency names and aliases, including target-specific dependency declarations.
+/// Allow only the model's current runtime dependencies and reject app dependencies in any section.
 #[test]
 fn no_app_deps() {
+    const PERMITTED_DEPENDENCIES: &[&str] = &["chrono-tz"];
     let manifest: toml::Table =
         toml::from_str(include_str!("../Cargo.toml")).expect("valid crate manifest");
     let targets = manifest
@@ -26,6 +27,13 @@ fn no_app_deps() {
                     !forbidden(name.as_str()) && !forbidden(package),
                     "forbidden report model dependency: {name} ({package})"
                 );
+                if kind == "dependencies" {
+                    assert!(
+                        PERMITTED_DEPENDENCIES.contains(&name.as_str())
+                            && PERMITTED_DEPENDENCIES.contains(&package),
+                        "unlisted report model dependency: {name} ({package})"
+                    );
+                }
             }
         }
     }
