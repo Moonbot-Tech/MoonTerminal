@@ -18,7 +18,7 @@
 //!   clips a new span to the gaps it actually fills.
 //! - A tile's ticks are RAW — the prints as the source answered them, before `fit_ticks` thins
 //!   them — because the volume band is summed from every print, and the thinning is a
-//!   per-window decision (`worker::TICK_BUDGET` against the union served), not a property of
+//!   per-window decision (`fetch::paging::TICK_BUDGET` against the union served), not a property of
 //!   the data.
 //! - An EMPTY tile is a real answer: the source was asked and held no print there. It costs no
 //!   ticks, and it is what turns "no trades" into an answer a later window inherits.
@@ -264,7 +264,8 @@ impl TickTileStore {
     }
 
     /// Whether `[from_ms, to_ms]` is covered whole, with no gap of any width.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn covers(&self, key: &TileKey, from_ms: i64, to_ms: i64) -> bool {
         from_ms <= to_ms && self.gaps(key, from_ms, to_ms).is_empty()
     }
@@ -273,7 +274,8 @@ impl TickTileStore {
     ///
     /// Answers whatever is held, covered or not: the caller decides coverage through
     /// [`Self::coverage_runs`] or [`Self::covers`] first, and this only collects.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn read(&self, key: &TileKey, from_ms: i64, to_ms: i64) -> Vec<Tick> {
         self.read_by_source(key, from_ms, to_ms)
             .into_iter()
