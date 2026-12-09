@@ -19,7 +19,7 @@ desktop = ["dep:keyring"]
 # not enable MoonProto diagnostics; see tests/moonproto_feature_guard.rs.
 moonproto-diagnostics = ["moonproto/diagnostics"]
 # Opt-in frozen clock and market store fixtures for integration tests.
-test-support = []
+test-support = ["moon-market-record/test-support"]
 
 [dependencies]
 moon-market-record = { path = "../moon-market-record" }
@@ -134,6 +134,7 @@ windows-sys = { version = "0.61", features = [
 libc = "0.2"
 
 [dev-dependencies]
+moon-market-record = { path = "../moon-market-record", features = ["test-support"] }
 moon-tape-model = { path = "../moon-tape-model", features = ["test-support"] }
 tempfile = "3"
 

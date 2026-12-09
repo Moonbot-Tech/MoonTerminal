@@ -2,3 +2,4 @@
 
 #[doc(hidden)]
 pub mod varint;
+pub mod clock;
