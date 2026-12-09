@@ -2,6 +2,7 @@
 
 use crate::Backend;
 use gpui::Context;
+use moon_core::db::CoreNamesExt;
 use moon_core::db::valuation::ValuationMode;
 use moon_core::session::CoreId;
 use moon_core::session::core_order::CoreOrder;

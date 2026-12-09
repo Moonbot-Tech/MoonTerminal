@@ -507,28 +507,45 @@ pub fn query_mini_trades(
     )
 }
 
-impl ReportFilter {
+/// SQLite-backed single-trade projections for the Mini App.
+pub trait ReportFilterExt {
     /// Read one exact displayed trade identity through the normal report projection and valuation.
     /// The caller must constrain this filter to the authorized core before calling.
-    pub fn mini_trade_table(&self, conn: &Connection, rec_id: i64) -> ReadResult<ReportTable> {
-        self.mini_trade_table_by(conn, RowKey::Display(rec_id))
-    }
+    fn mini_trade_table(&self, conn: &Connection, rec_id: i64) -> ReadResult<ReportTable>;
 
     /// Read one trade by the recorder's `newrecid`, for a typed-replica row whose displayed `id`
     /// is `0` or absent (a station replica). Legacy sources carry no `newrecid` and are skipped.
     /// The caller must constrain this filter to the authorized core before calling.
-    pub fn mini_trade_table_by_recorder(
+    fn mini_trade_table_by_recorder(
         &self,
         conn: &Connection,
         new_rec_id: i64,
-    ) -> ReadResult<ReportTable> {
-        self.mini_trade_table_by(conn, RowKey::Recorder(new_rec_id))
-    }
+    ) -> ReadResult<ReportTable>;
 
     /// Find a closing order before LIMIT, preserving the existing one-second entry tolerance.
     /// The caller must constrain the authorized core and exact coin. Missing timestamps fail
     /// closed; the per-row axis predicate also rejects closes preceding the requested entry.
-    pub fn mini_trade_table_by_entry(
+    fn mini_trade_table_by_entry(
+        &self,
+        conn: &Connection,
+        entry_ms: i64,
+    ) -> ReadResult<ReportTable>;
+}
+
+impl ReportFilterExt for ReportFilter {
+    fn mini_trade_table(&self, conn: &Connection, rec_id: i64) -> ReadResult<ReportTable> {
+        mini_trade_table_by(self, conn, RowKey::Display(rec_id))
+    }
+
+    fn mini_trade_table_by_recorder(
+        &self,
+        conn: &Connection,
+        new_rec_id: i64,
+    ) -> ReadResult<ReportTable> {
+        mini_trade_table_by(self, conn, RowKey::Recorder(new_rec_id))
+    }
+
+    fn mini_trade_table_by_entry(
         &self,
         conn: &Connection,
         entry_ms: i64,
@@ -556,25 +573,29 @@ impl ReportFilter {
             },
         )
         .map_err(|error| read_fail("Mini App closing identity", error))?;
-        self.mini_trade_table_by(conn, RowKey::Entry(entry_ms))
+        mini_trade_table_by(self, conn, RowKey::Entry(entry_ms))
     }
+}
 
-    /// Shared projection of the two exact Mini App trade reads.
-    fn mini_trade_table_by(&self, conn: &Connection, key: RowKey) -> ReadResult<ReportTable> {
-        let mut cols = display_columns(conn)?;
-        cols.extend(
-            [
-                MINI_ENTRY_VOLUME_RATE_COLUMN,
-                "reportuid",
-                "newrecid",
-                "sellreason",
-                "buydatems",
-                "closedatems",
-            ]
-            .map(str::to_owned),
-        );
-        query_projected_reports(conn, self, "closedate", true, 1, (cols, Some(key)))
-    }
+/// Shared projection of the three exact Mini App trade reads.
+fn mini_trade_table_by(
+    filter: &ReportFilter,
+    conn: &Connection,
+    key: RowKey,
+) -> ReadResult<ReportTable> {
+    let mut cols = display_columns(conn)?;
+    cols.extend(
+        [
+            MINI_ENTRY_VOLUME_RATE_COLUMN,
+            "reportuid",
+            "newrecid",
+            "sellreason",
+            "buydatems",
+            "closedatems",
+        ]
+        .map(str::to_owned),
+    );
+    query_projected_reports(conn, filter, "closedate", true, 1, (cols, Some(key)))
 }
 
 /// Exact identity of one report row for a single-row read.

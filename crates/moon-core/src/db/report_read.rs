@@ -9,7 +9,6 @@ use crate::strategy_query::StrategyQuery;
 
 use super::read_fail::read_fail;
 use super::rep;
-use super::report_axis::ReportStamp;
 use super::sql_sum::{SumColumn, SumZero};
 use super::valuation::ValuationMode;
 use super::{
@@ -28,11 +27,12 @@ pub use catalog::{
 
 /// types items for report reads.
 mod types;
-use types::*;
-pub use types::{
-    ChartTradeHistory, ChartTradeRecord, PeriodBasis, ProfitMetric, ReportFilter, ReportStrategy,
-    ReportStrategyKey, ReportTable, ReportTotals, RowScope, SideFilter, report_coin_is_exact,
+pub use moon_report_model::report::{
+    ChartTradeRecord, PeriodBasis, ProfitMetric, ReportFilter, ReportStrategy, ReportStrategyKey,
+    ReportTotals, RowScope, SideFilter, TotalsSlice, open_rows_for_bound, report_coin_is_exact,
 };
+use types::*;
+pub use types::{ChartTradeHistory, ReportTable};
 
 /// select items for report reads.
 mod select;
@@ -41,7 +41,6 @@ use select::*;
 
 /// scope items for report reads.
 mod scope;
-pub use scope::open_rows_for_bound;
 pub(crate) use scope::*;
 
 /// strategy mask items for report reads.
@@ -56,7 +55,7 @@ pub use sums::{StrategyPurgeRows, query_report_wins, query_totals, strategy_purg
 /// passes items for report reads.
 mod passes;
 use passes::*;
-pub use passes::{query_mini_trades, query_notify_trades, query_reports};
+pub use passes::{ReportFilterExt, query_mini_trades, query_notify_trades, query_reports};
 
 /// One streamed pass over closed trades, for aggregates that must not hold rows.
 mod stream;
@@ -74,7 +73,7 @@ pub(crate) use inventory::*;
 pub use inventory::{distinct_cores, distinct_strategies, max_core_uid, rows_by_core};
 
 mod totals;
-pub use totals::{TotalsSlice, query_totals_sliced};
+pub use totals::query_totals_sliced;
 
 #[cfg(test)]
 mod tests;

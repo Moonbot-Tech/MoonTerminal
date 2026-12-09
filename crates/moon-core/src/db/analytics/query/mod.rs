@@ -1,5 +1,6 @@
 //! Selection filters and the unified report source (`Query`, `unified_from`).
 
+use crate::db::CoreNamesExt;
 use rusqlite::Connection;
 use rusqlite::types::Value;
 

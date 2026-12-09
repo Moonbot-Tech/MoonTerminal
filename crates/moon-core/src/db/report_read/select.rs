@@ -1,5 +1,7 @@
 //! select items for report reads.
 
+use crate::db::CoreNamesExt;
+
 use super::*;
 
 /// Build the runtime display-column list from the typed and legacy schemas.

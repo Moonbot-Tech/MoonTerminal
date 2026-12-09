@@ -1,5 +1,6 @@
 //! The Mini App's reads: report, trades, strategies, core status and its balances, open orders.
 
+use moon_core::db::CoreNamesExt;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;

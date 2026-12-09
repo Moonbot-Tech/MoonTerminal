@@ -13,6 +13,7 @@
 //! time a core is seen, and an event older than [`MAX_AGE_MS`] when the batch goes is dropped —
 //! after a restart, or after every switch in the file was off a while, nothing old floods in.
 
+use moon_core::db::CoreNamesExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

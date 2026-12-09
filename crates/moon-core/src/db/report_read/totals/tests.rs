@@ -3,7 +3,7 @@
 use rusqlite::Connection;
 
 use super::super::{ReportFilter, RowScope, query_totals};
-use super::{TotalsSlice, query_totals_sliced};
+use super::{TotalsSlice, query_totals_sliced, slice_filter};
 
 /// Day length the fixture's windows are cut on.
 const DAY: i64 = 86_400;
@@ -237,7 +237,7 @@ fn every_slice_equals_its_own_totals_read() {
         let sliced = query_totals_sliced(&conn, &base, &slices).expect("sliced read");
         assert_eq!(sliced.len(), slices.len());
         for (slice, totals) in slices.iter().zip(&sliced) {
-            let own = query_totals(&conn, &slice.filter(&base)).expect("own read");
+            let own = query_totals(&conn, &slice_filter(slice, &base)).expect("own read");
             assert!(own.quotes.orders > 0, "the fixture must populate {slice:?}");
             assert_eq!(
                 format!("{totals:?}"),
@@ -282,7 +282,7 @@ fn unrepresentable_values_and_shapes_fall_back_to_per_slice_reads() {
         }
         let sliced = query_totals_sliced(&conn, &base, &slices).expect("sliced read");
         for (slice, totals) in slices.iter().zip(&sliced) {
-            let own = query_totals(&conn, &slice.filter(&base)).expect("own read");
+            let own = query_totals(&conn, &slice_filter(slice, &base)).expect("own read");
             assert_eq!(
                 format!("{totals:?}"),
                 format!("{own:?}"),
@@ -320,7 +320,7 @@ fn slices_outside_the_base_are_not_clipped() {
     assert!(!super::one_pass_serves(&base, &slices));
     let sliced = query_totals_sliced(&conn, &base, &slices).expect("sliced read");
     for (slice, totals) in slices.iter().zip(&sliced) {
-        let own = query_totals(&conn, &slice.filter(&base)).expect("own read");
+        let own = query_totals(&conn, &slice_filter(slice, &base)).expect("own read");
         assert!(own.quotes.orders > 0);
         assert_eq!(format!("{totals:?}"), format!("{own:?}"));
     }
@@ -428,7 +428,7 @@ fn former_sliced_attempt(
     // Same gate as the grouped read: only an empty core list has no cardinality of its own.
     let count_cores: Vec<bool> = slices
         .iter()
-        .map(|slice| slice.filter(base).core_uids.is_empty())
+        .map(|slice| slice_filter(slice, base).core_uids.is_empty())
         .collect();
     let mut counted_cores: Vec<HashSet<i64>> = vec![HashSet::new(); plans.len()];
     for (source, pass) in passes.iter().enumerate() {

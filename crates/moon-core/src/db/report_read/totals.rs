@@ -19,9 +19,9 @@ use super::super::report_axis::ReportAxis;
 use super::super::sql_sum::{GroupKey, SqliteSum, SumColumn};
 use super::{
     CLOSEDATE, PeriodBasis, QuoteBreakdown, ReadResult, ReadSource, ReportFilter, ReportTotals,
-    RowScope, StrategyMeta, ValuationMode, build_where, entry_spend_sql, profit_column, read_fail,
-    read_sources_res, report_strategy_meta, source_partition, traded_volume_sql,
-    with_valuation_fallback,
+    RowScope, StrategyMeta, TotalsSlice, ValuationMode, build_where, entry_spend_sql,
+    profit_column, read_fail, read_sources_res, report_strategy_meta, source_partition,
+    traded_volume_sql, with_valuation_fallback,
 };
 
 /// The closed-row totals statement of one physical source, in its two shapes.
@@ -321,30 +321,16 @@ fn get<T: FromSql>(values: &[Value], index: usize) -> rusqlite::Result<T> {
     })
 }
 
-/// One slice of a totals read: the base filter narrowed to some cores and some period.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TotalsSlice {
-    /// Cores the slice covers, as [`ReportFilter::core_uids`] states them; `None` keeps the base
-    /// filter's own scope.
-    pub core_uids: Option<Vec<u64>>,
-    /// Lower bound, true-UTC seconds, inclusive.
-    pub date_from: Option<i64>,
-    /// Upper bound, true-UTC seconds, inclusive.
-    pub date_to: Option<i64>,
-}
-
-impl TotalsSlice {
-    /// The complete filter this slice stands for.
-    fn filter(&self, base: &ReportFilter) -> ReportFilter {
-        ReportFilter {
-            core_uids: self
-                .core_uids
-                .clone()
-                .unwrap_or_else(|| base.core_uids.clone()),
-            date_from: self.date_from,
-            date_to: self.date_to,
-            ..base.clone()
-        }
+/// The complete filter this slice stands for.
+fn slice_filter(slice: &TotalsSlice, base: &ReportFilter) -> ReportFilter {
+    ReportFilter {
+        core_uids: slice
+            .core_uids
+            .clone()
+            .unwrap_or_else(|| base.core_uids.clone()),
+        date_from: slice.date_from,
+        date_to: slice.date_to,
+        ..base.clone()
     }
 }
 
@@ -395,14 +381,14 @@ pub fn query_totals_sliced(
                 .zip(slices)
                 .map(|(totals, slice)| match totals {
                     Some(totals) => Ok(totals),
-                    None => super::query_totals(conn, &slice.filter(base)),
+                    None => super::query_totals(conn, &slice_filter(slice, base)),
                 })
                 .collect();
         }
     }
     slices
         .iter()
-        .map(|slice| super::query_totals(conn, &slice.filter(base)))
+        .map(|slice| super::query_totals(conn, &slice_filter(slice, base)))
         .collect()
 }
 
@@ -473,7 +459,7 @@ fn sliced_attempt(
     // Same gate as the grouped read: only an empty core list has no cardinality of its own.
     let count_cores: Vec<bool> = slices
         .iter()
-        .map(|slice| slice.filter(base).core_uids.is_empty())
+        .map(|slice| slice_filter(slice, base).core_uids.is_empty())
         .collect();
     let mut counted_cores: Vec<HashSet<i64>> = vec![HashSet::new(); slices.len()];
     for (source, pass) in passes.iter().enumerate() {
