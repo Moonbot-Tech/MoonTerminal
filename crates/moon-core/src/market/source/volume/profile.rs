@@ -205,23 +205,37 @@ impl PriceProfile {
 
     /// Materialize sorted bins only after an advance; unchanged rows keep their old revision.
     fn publish(&mut self, row_width: f64) {
-        let mut rows: Vec<PriceProfileRow> = self
-            .bins
-            .totals(self.mini_tape.first(), self.trade_tape.first())
-            .filter(|(_, (buy, sell))| *buy > 0.0 || *sell > 0.0)
-            .map(|(id, (buy, sell))| PriceProfileRow {
-                price_lo: (id as f64 * row_width) as f32,
-                price_hi: ((id + 1) as f64 * row_width) as f32,
-                buy_quote: buy as f32,
-                sell_quote: sell as f32,
-            })
-            .collect();
-        rows.sort_by(|a, b| a.price_lo.total_cmp(&b.price_lo));
+        let rows = rows_from_bins(
+            self.bins
+                .totals(self.mini_tape.first(), self.trade_tape.first()),
+            row_width,
+        );
         if rows != self.rows {
             self.rows = rows;
             self.revision = self.revision.wrapping_add(1).max(1);
         }
     }
+}
+
+/// Turn summed bins into published rows: empty bins dropped, the rest sorted by price.
+///
+/// The live profile and the bench's synthetic one both publish through this, so the two can
+/// never disagree on which bins show or in what order.
+fn rows_from_bins(
+    bins: impl Iterator<Item = (i64, (f64, f64))>,
+    row_width: f64,
+) -> Vec<PriceProfileRow> {
+    let mut rows: Vec<PriceProfileRow> = bins
+        .filter(|(_, (buy, sell))| *buy > 0.0 || *sell > 0.0)
+        .map(|(id, (buy, sell))| PriceProfileRow {
+            price_lo: (id as f64 * row_width) as f32,
+            price_hi: ((id + 1) as f64 * row_width) as f32,
+            buy_quote: buy as f32,
+            sell_quote: sell as f32,
+        })
+        .collect();
+    rows.sort_by(|a, b| a.price_lo.total_cmp(&b.price_lo));
+    rows
 }
 
 /// The row a price falls in.
@@ -336,18 +350,7 @@ pub fn synthetic_profile(
             },
         );
     }
-    let mut rows: Vec<PriceProfileRow> = bins
-        .into_iter()
-        .filter(|(_, (buy, sell))| *buy > 0.0 || *sell > 0.0)
-        .map(|(id, (buy, sell))| PriceProfileRow {
-            price_lo: (id as f64 * row_width) as f32,
-            price_hi: ((id + 1) as f64 * row_width) as f32,
-            buy_quote: buy as f32,
-            sell_quote: sell as f32,
-        })
-        .collect();
-    rows.sort_by(|a, b| a.price_lo.total_cmp(&b.price_lo));
-    rows
+    rows_from_bins(bins.into_iter(), row_width)
 }
 
 #[cfg(test)]
