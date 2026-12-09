@@ -1,0 +1,90 @@
+scope | limit | value
+Binance/Spot | kline | BinanceSpot, host=data-api.binance.vision, rows=1000, weight=2, depth_bars=None
+Binance/Spot | trade | BinanceSpotAggTrades, host=data-api.binance.vision, rows=1000, weight=4, interval_ms=100, query_ms=None, retention_ms=None
+Binance/Spot | archive | BinanceSpotDaily, host=data.binance.vision, interval_ms=1000, publish_lag_ms=129600000, format=ZipCsv, linear_only=false
+Binance/Futures | kline | BinanceUsdM, host=fapi.binance.com, rows=1500, weight=10, depth_bars=None
+Binance/Futures | trade | BinanceUsdMAggTrades, host=fapi.binance.com, rows=1000, weight=20, interval_ms=670, query_ms=Some(3600000), retention_ms=Some(172800000)
+Binance/Futures | archive | BinanceUmDaily, host=data.binance.vision, interval_ms=1000, publish_lag_ms=129600000, format=ZipCsv, linear_only=false
+Binance/Quarterly | kline | BinanceCoinM, host=dapi.binance.com, rows=1500, weight=10, depth_bars=None
+Binance/Quarterly | trade | BinanceCoinMAggTrades, host=dapi.binance.com, rows=1000, weight=20, interval_ms=670, query_ms=Some(3600000), retention_ms=Some(172800000)
+Binance/Quarterly | archive | BinanceCmDaily, host=data.binance.vision, interval_ms=1000, publish_lag_ms=129600000, format=ZipCsv, linear_only=false
+Bybit/Spot | kline | Bybit, host=api.bybit.com, rows=1000, weight=0, depth_bars=None
+Bybit/Spot | trade | None
+Bybit/Spot | archive | None
+Bybit/Futures | kline | Bybit, host=api.bybit.com, rows=1000, weight=0, depth_bars=None
+Bybit/Futures | trade | None
+Bybit/Futures | archive | BybitTradingDaily, host=public.bybit.com, interval_ms=1000, publish_lag_ms=129600000, format=GzCsv, linear_only=true
+Htx/Spot | kline | None
+Htx/Spot | trade | None
+Htx/Spot | archive | None
+Gate/Spot | kline | GateSpot, host=api.gateio.ws, rows=1000, weight=0, depth_bars=Some(10000)
+Gate/Spot | trade | GateSpotTrades, host=api.gateio.ws, rows=1000, weight=0, interval_ms=100, query_ms=None, retention_ms=Some(2505600000)
+Gate/Spot | archive | None
+Gate/Futures | kline | GateFutures, host=api.gateio.ws, rows=2000, weight=0, depth_bars=Some(10000)
+Gate/Futures | trade | GateFuturesTrades, host=api.gateio.ws, rows=1000, weight=0, interval_ms=350, query_ms=None, retention_ms=Some(15465600000)
+Gate/Futures | archive | None
+BitGet/Spot | kline | BitgetSpot, host=api.bitget.com, rows=200, weight=0, depth_bars=None
+BitGet/Spot | trade | BitgetSpotFills, host=api.bitget.com, rows=1000, weight=0, interval_ms=100, query_ms=Some(604800000), retention_ms=Some(7689600000)
+BitGet/Spot | archive | None
+BitGet/Futures | kline | BitgetFutures, host=api.bitget.com, rows=200, weight=0, depth_bars=None
+BitGet/Futures | trade | BitgetMixFills, host=api.bitget.com, rows=1000, weight=0, interval_ms=100, query_ms=Some(604800000), retention_ms=Some(7689600000)
+BitGet/Futures | archive | None
+Hyperliquid/Spot | kline | Hyperliquid, host=api.hyperliquid.xyz, rows=500, weight=0, depth_bars=Some(5000)
+Hyperliquid/Spot | trade | None
+Hyperliquid/Spot | archive | None
+Hyperliquid/Futures | kline | Hyperliquid, host=api.hyperliquid.xyz, rows=500, weight=0, depth_bars=Some(5000)
+Hyperliquid/Futures | trade | None
+Hyperliquid/Futures | archive | None
+Okx/Spot | kline | OkxSpot, host=www.okx.com, rows=300, weight=0, depth_bars=None
+Okx/Spot | trade | OkxHistoryTrades, host=www.okx.com, rows=100, weight=0, interval_ms=100, query_ms=None, retention_ms=Some(7603200000)
+Okx/Spot | archive | None
+Okx/Futures | kline | OkxSwap, host=www.okx.com, rows=300, weight=0, depth_bars=None
+Okx/Futures | trade | OkxHistoryTrades, host=www.okx.com, rows=100, weight=0, interval_ms=100, query_ms=None, retention_ms=Some(7603200000)
+Okx/Futures | archive | None
+route | RETENTION_SAFETY_MS | 3_600_000
+route | HOUR_MS | 3_600_000
+route | DAY_MS | 24*HOUR_MS
+route | HOUR_MS | 3_600_000
+route | DAY_MS | 24*HOUR_MS
+gate | MIN_INTERVAL | Duration::from_millis(100)
+gate | RETRY_MIN_S | 30
+gate | RETRY_MAX_S | 600
+gate | WEIGHT_SHARE_PERCENT | 75
+gate | WEIGHT_WINDOW | Duration::from_secs(60)
+gate | MAX_ATTEMPTS | 5
+rest | REQUEST_TIMEOUT | Duration::from_secs(15)
+archive | EXTRACT_HEADROOM | 4
+archive | DAY_MS | 86_400_000
+archive | HOUR_MS | 3_600_000
+archive | CHECK_EVERY | 64*1024*1024
+fill | RECENT_5M_DAYS | 14
+fill | RECENT_GUARD_MS | 2*3_600_000
+fill | MAX_ATTEMPTS | 3
+fill | RETRY_AFTER | Duration::from_secs(120)
+fill | JOB_DEADLINE | Duration::from_secs(60)
+fill | MAX_QUEUED | 64
+fill | DEPTH_MARGIN_BARS | 10
+paging | TICK_SLICE_MS | 10*MINUTE_MS
+paging | TICK_BUDGET | 98_000
+paging | TRADE_PAGE_BUDGET | 240
+host_worker | BAR_MS | 60_000
+host_worker | MAX_GAP_BARS | 3
+host_worker | JOB_DEADLINE | Duration::from_secs(45)
+host_worker | TRADE_DEADLINE | Duration::from_secs(180)
+host_worker | OUTCOME_CACHE_LEN | 8
+host_worker | OUTCOME_CACHE_MAX_TICKS | 4*TICK_BUDGET
+host_worker | TICK_PAGE_BUDGET | 60
+host_worker | CAPTURE_SETTLE_SLACK | Duration::from_secs(5)
+window | MINUTE_MS | 60_000
+window | LEAD_FLOOR_MS | 6*60*MINUTE_MS
+window | TRAIL_FLOOR_MS | 2*60*MINUTE_MS
+window | MAX_SPAN_MS | 7*24*60*MINUTE_MS
+window | CONTEXT_FRACTION | 0.5
+window | MODEL_PAD_MS | 30_000
+window | KEEP_RAW_MS | 30_000
+window | MAX_TRADE_MARGIN_S | 7200
+host_replay | THIN_LADDER_MS | [1_000,2_000,5_000,10_000,15_000,30_000,60_000,120_000,300_000,]
+route | futures_kline_weight tiers | match rows { 0..=99 => 1, 100..=499 => 2, 500..=1_000 => 5, _ => 10, }
+gate | Binance IP limits | match host { "fapi.binance.com" | "dapi.binance.com" => Some(2_400), "data-api.binance.vision" => Some(6_000), _ => None, }
+gate | refusal steps | match previous { None => RETRY_MIN_S, Some(prev) => match prev.saturating_mul(2) { n if n > RETRY_MAX_S => RETRY_MAX_S, n if n < RETRY_MIN_S => RETRY_MIN_S, n => n, }, }
+archive | missing-day cutoff | let end = day .and_hms_opt(0, 0, 0) .expect("UTC midnight") .and_utc() .timestamp_millis() .saturating_add(86_400_000); if now_ms.saturating_sub(end) > route.publish_lag_ms() + 7 * 86_400_000 { ArchiveError::UnknownSymbol } else { ArchiveError::NotPublished }
