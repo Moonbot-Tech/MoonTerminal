@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::feed::types::core_settings::tests::wire_default as base;
+use crate::model::tests::wire_default as base;
 
 /// Sections the table covers, as `(field prefix, struct name)` — the two spellings the source and
 /// the keys use for one area.
@@ -331,7 +331,7 @@ fn probe_finds_the_fields_a_setter_writes() {
     // for the same reason.
     let found = bases.fields_written_by(&|c| {
         c.gestures
-            .set_move_gesture(crate::feed::MoveRow::OpenPrimary, false, 9)
+            .set_move_gesture(crate::MoveRow::OpenPrimary, false, 9)
     });
     assert_eq!(
         found,

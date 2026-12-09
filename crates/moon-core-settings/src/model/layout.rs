@@ -35,7 +35,7 @@ pub struct CoreStratButtons {
 /// One platform-level hotkey action the core assigns a single key to, decoupled from moonproto so
 /// this crate never carries a pre-built localized label: `moon-core` cannot localize
 /// (`rust_i18n::i18n!` is declared once in `moon-ui-gpui/src/main.rs`), so a hotkey action reaches
-/// the UI as this enum and is captioned there, the same discipline [`crate::feed::ConnFaultKind`]
+/// the UI as this enum and is captioned there, the same discipline `ConnFaultKind`
 /// follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoreHotkeyAction {
@@ -73,8 +73,8 @@ impl CoreHotkeyAction {
     ///
     /// The enum has no iterator of its own, and the alternative is what the tree already had: a
     /// second transcription of these twenty-seven names wherever one is needed, kept in step by
-    /// hand. Same reason [`crate::config::MouseGestureBinding::ALL`] and
-    /// [`crate::config::MoveKind::ALL`] exist.
+    /// hand. Same reason `MouseGestureBinding::ALL` and
+    /// `MoveKind::ALL` exist.
     pub const ALL: [Self; 27] = [
         Self::CancelBuy,
         Self::PanicSell,
@@ -161,7 +161,7 @@ pub struct ManualSettings {
 /// came back" rather than "the same real number".
 impl PartialEq for ManualSettings {
     fn eq(&self, other: &Self) -> bool {
-        // Destructured for the reason [`crate::feed::GeneralSettings`]'s is. This was the last impl in the file
+        // Destructured for the reason [`crate::GeneralSettings`]'s is. This was the last impl in the file
         // still comparing through `self.`, which is the one shape where a new field can go missing
         // without the compiler saying so.
         let Self {

@@ -3,7 +3,7 @@
 use super::{CoreConfig, FieldMask};
 
 /// Trust classification for a core's manual-config projection, mirroring
-/// [`crate::session::store::BalanceState`] (same `has_value()`/`is_current()`/`code()` contracts,
+/// `BalanceState` (same `has_value()`/`is_current()`/`code()` contracts,
 /// same reason for `code()`) but without an `Unpriced` arm: a shared config carries no derived
 /// valuation that pricing could invalidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,30 +47,30 @@ impl CoreConfigState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoreConfigArea {
     AutoBuy,
-    /// The marked-markets list — see [`crate::feed::CoreConfig::fav_markets`].
+    /// The marked-markets list — see [`crate::CoreConfig::fav_markets`].
     FavMarkets,
     Special,
     Telegram,
     AutoStart,
     BtcBlink,
     General,
-    /// The Hotkeys page's mouse-gesture block — see [`crate::feed::GestureSettings`].
+    /// The Hotkeys page's mouse-gesture block — see [`crate::GestureSettings`].
     Gestures,
     Interface,
     Leverage,
     Manual,
-    /// The part of the General page only the expert window draws — see [`crate::feed::OrderRulesSettings`].
+    /// The part of the General page only the expert window draws — see [`crate::OrderRulesSettings`].
     OrderRules,
     Signals,
-    /// Moonbot's own appearance beyond its Interface page — see [`crate::feed::ViewSettings`].
+    /// Moonbot's own appearance beyond its Interface page — see [`crate::ViewSettings`].
     View,
 }
 
 /// What a shared-config echo disagreed with the terminal about, restricted to the fields THIS edit
 /// actually asked to change — never the whole projection; see `feed::live::shared_config`'s module
-/// doc and [`crate::feed::live::FieldMask`]. `moon-core` cannot localize (`rust_i18n::i18n!` is
+/// doc and [`crate::FieldMask`]. `moon-core` cannot localize (`rust_i18n::i18n!` is
 /// declared once in `moon-ui-gpui/src/main.rs`), so this reaches the UI as typed data and is
-/// captioned there, the same discipline [`crate::feed::ConnFaultKind`] and [`crate::feed::CoreHotkeyAction`]
+/// captioned there, the same discipline `ConnFaultKind` and [`crate::CoreHotkeyAction`]
 /// follow.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoreConfigRejection {
@@ -79,7 +79,7 @@ pub enum CoreConfigRejection {
 }
 
 /// Phase of a core-config edit that has not yet reached a terminal outcome, mirroring
-/// [`crate::feed::StrategyEditPhase`]'s shape: a resolution is a one-time fact carried by
+/// `StrategyEditPhase`'s shape: a resolution is a one-time fact carried by
 /// [`CoreConfigEditEvent::Resolved`], never a phase a retained row sits in, so `Confirmed` is not a
 /// variant here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,8 +105,8 @@ pub enum CoreConfigEditResult {
 
 /// One core-config edit's retained state, for the toolbar and popup's per-cell notices.
 ///
-/// Boxed everywhere it travels through [`crate::feed::FeedMsg`]: [`crate::feed::ManualSettings`] alone makes
-/// [`crate::feed::CoreConfig`] the largest field among this crate's other message payloads, and embedding it
+/// Boxed everywhere it travels through `FeedMsg`: [`crate::ManualSettings`] alone makes
+/// [`crate::CoreConfig`] the largest field among the feed's message payloads, and embedding it
 /// unboxed here would make it `FeedMsg`'s own largest arm.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoreConfigEditRow {
@@ -132,7 +132,7 @@ pub struct CoreConfigEditRow {
     pub mismatches: Option<CoreConfigRejection>,
 }
 
-/// Core-config edit lifecycle event, published alongside [`crate::feed::FeedMsg::CoreConfig`] so
+/// Core-config edit lifecycle event, published alongside `FeedMsg::CoreConfig` so
 /// the UI can show a submitted-but-unconfirmed edit and its eventual verdict.
 #[derive(Debug, Clone)]
 pub enum CoreConfigEditEvent {

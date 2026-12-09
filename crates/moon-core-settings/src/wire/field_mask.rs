@@ -1,6 +1,6 @@
 //! Caller-owned areas permitted in one shared-configuration edit.
 
-use super::*;
+use crate::model::{CoreConfig, CoreConfigArea, CoreConfigRejection};
 
 /// Which areas of [`CoreConfig`] one queued edit actually asked to change, set by the CALLER at
 /// enqueue time — the one moment the user's intent is known. Never derived by comparison: a
@@ -26,7 +26,7 @@ pub struct FieldMask {
     pub(super) interface: bool,
     /// The rows of Moonbot's General page the COMPACT popup does not draw — the one place the
     /// "an area is a page" rule splits a page in two, because the rule it serves is that a surface
-    /// writes only what it drew. See `feed::OrderRulesSettings`.
+    /// writes only what it drew. See [`crate::OrderRulesSettings`].
     pub(super) order_rules: bool,
     pub(super) leverage: bool,
     /// The `signals` section's two price-approach alerts. The FIRST field the terminal writes
@@ -110,7 +110,7 @@ impl FieldMask {
     }
 
     /// Name the `general` section: the exits, the risk limits and the blacklist's delta filter.
-    /// The blacklist itself rides the compact channel; see [`super::wire_writers::apply_general`].
+    /// The blacklist itself rides the compact channel; see `apply_general`.
     pub const fn with_general(mut self) -> Self {
         self.general = true;
         self
@@ -161,7 +161,7 @@ impl FieldMask {
     ///
     /// Not a predicate about the mask alone, unlike its `writes_*` neighbours: it takes two
     /// configurations and answers about THEM.
-    pub(crate) fn agrees_within(self, a: &CoreConfig, b: &CoreConfig) -> bool {
+    pub fn agrees_within(self, a: &CoreConfig, b: &CoreConfig) -> bool {
         rejection_within_mask(a, b, self).is_none()
     }
 
@@ -170,7 +170,7 @@ impl FieldMask {
     /// A send's mask is the UNION of everything queued, so it NARROWS as entries leave — a batch
     /// whose head is confirmed re-sends the rest under a smaller mask. That is still the same work
     /// in flight, which is why the store asks for containment rather than equality.
-    pub(crate) fn contains(self, other: Self) -> bool {
+    pub fn contains(self, other: Self) -> bool {
         self.union(other) == self
     }
 
@@ -200,7 +200,7 @@ impl FieldMask {
         self
     }
 
-    /// Name Moonbot's own appearance beyond its Interface page — see `feed::ViewSettings`.
+    /// Name Moonbot's own appearance beyond its Interface page — see [`crate::ViewSettings`].
     pub const fn with_view(mut self) -> Self {
         self.view = true;
         self
@@ -213,7 +213,7 @@ impl FieldMask {
     }
 
     /// Every area either mask names.
-    pub(crate) fn union(self, other: Self) -> Self {
+    pub fn union(self, other: Self) -> Self {
         Self {
             auto_buy: self.auto_buy || other.auto_buy,
             auto_start: self.auto_start || other.auto_start,
@@ -230,4 +230,82 @@ impl FieldMask {
             view: self.view || other.view,
         }
     }
+}
+
+/// What the echo disagreed with the terminal about, restricted to the fields `touched` actually
+/// names — never the whole projection, so a concurrent core-side change to an untouched field
+/// cannot read as this edit's rejection. `None` means every touched field matches, which is also
+/// what CONFIRMS a write and what tells the queue an edit needs no send at all: the three questions
+/// are one comparison, and they were not always asked the same way.
+pub fn rejection_within_mask(
+    expected: &CoreConfig,
+    actual: &CoreConfig,
+    touched: FieldMask,
+) -> Option<CoreConfigRejection> {
+    // Destructured rather than read through `touched.`: a bit added to the mask must then be
+    // NAMED here or the pattern does not compile (E0027). That is the half worth having — leaving
+    // a named bit unused is only a warning, so the pattern makes the omission impossible to miss
+    // rather than impossible to make. It matters more than it reads: this function is now also
+    // what decides an edit is already satisfied, so a bit with no arm would make every edit naming
+    // it drop without ever being sent.
+    let FieldMask {
+        auto_buy,
+        auto_start,
+        btc_blink,
+        general,
+        gestures,
+        interface,
+        order_rules,
+        leverage,
+        signals,
+        special,
+        telegram,
+        ignore_strat_sell_price,
+        view,
+    } = touched;
+    let mut areas = Vec::new();
+    if auto_buy && expected.auto_buy != actual.auto_buy {
+        areas.push(CoreConfigArea::AutoBuy);
+    }
+    if auto_start && expected.auto_start != actual.auto_start {
+        areas.push(CoreConfigArea::AutoStart);
+    }
+    if btc_blink && expected.btc_blink != actual.btc_blink {
+        areas.push(CoreConfigArea::BtcBlink);
+    }
+    if general && expected.general != actual.general {
+        areas.push(CoreConfigArea::General);
+    }
+    if gestures && expected.gestures != actual.gestures {
+        areas.push(CoreConfigArea::Gestures);
+    }
+    if interface && expected.interface != actual.interface {
+        areas.push(CoreConfigArea::Interface);
+    }
+    // By effect rather than `!=`: see `OrderRulesSettings::agrees_in_effect` for the one field
+    // where a core that sent nothing and a core that sent `false` behave alike.
+    if order_rules && !expected.order_rules.agrees_in_effect(&actual.order_rules) {
+        areas.push(CoreConfigArea::OrderRules);
+    }
+    if leverage && expected.leverage != actual.leverage {
+        areas.push(CoreConfigArea::Leverage);
+    }
+    if signals && expected.signals != actual.signals {
+        areas.push(CoreConfigArea::Signals);
+    }
+    if special && expected.special != actual.special {
+        areas.push(CoreConfigArea::Special);
+    }
+    if telegram && expected.telegram != actual.telegram {
+        areas.push(CoreConfigArea::Telegram);
+    }
+    if ignore_strat_sell_price
+        && expected.manual.ignore_strat_sell_price != actual.manual.ignore_strat_sell_price
+    {
+        areas.push(CoreConfigArea::Manual);
+    }
+    if view && expected.view != actual.view {
+        areas.push(CoreConfigArea::View);
+    }
+    (!areas.is_empty()).then_some(CoreConfigRejection::Areas(areas))
 }

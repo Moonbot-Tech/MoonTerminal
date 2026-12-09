@@ -4434,6 +4434,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "moon-core-settings",
  "moon-tape-model",
  "moonproto",
  "rayon",
@@ -4454,6 +4455,14 @@ dependencies = [
  "windows-sys 0.61.2",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "moon-core-settings"
+version = "0.1.0"
+dependencies = [
+ "moonproto",
+ "toml 0.8.23",
 ]
 
 [[package]]

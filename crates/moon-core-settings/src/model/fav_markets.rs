@@ -11,7 +11,7 @@
 
 /// Markets named by one `trading.fav_markets` string, in the order the core lists them.
 ///
-/// Through [`crate::symbol::split_coin_list`], which owns the separator set for every list field a
+/// Through [`crate::split_coin_list`], which owns the separator set for every list field a
 /// core writes: this one is comma-separated in practice, but deciding that here would be a second
 /// answer to a question the terminal already answers once — and a list a trader typed with spaces
 /// or semicolons would read back as one long market that matches nothing.
@@ -22,7 +22,7 @@
 /// Returns:
 ///     The markets, without empties.
 pub fn fav_markets_list(text: &str) -> Vec<&str> {
-    crate::symbol::split_coin_list(text).collect()
+    crate::split_coin_list(text).collect()
 }
 
 /// Whether that list names this market.
@@ -39,7 +39,7 @@ pub fn fav_markets_list(text: &str) -> Vec<&str> {
 pub fn fav_markets_has(text: &str, market: &str) -> bool {
     // Streamed rather than collected: this is asked once per chart pane per frame, and a list
     // built only to be searched is an allocation on the render path.
-    crate::symbol::split_coin_list(text).any(|held| held.eq_ignore_ascii_case(market))
+    crate::split_coin_list(text).any(|held| held.eq_ignore_ascii_case(market))
 }
 
 /// Put this market in the list, or take it out — an ABSOLUTE state, never a toggle.

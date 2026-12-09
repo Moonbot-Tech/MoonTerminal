@@ -2,7 +2,7 @@
 
 /// Moonbot's "Специальные" page: the engine's own switches, its logging and its screenshot rules.
 ///
-/// An area is a PAGE — see [`crate::feed::InterfaceSettings`]. This one is `trading` with its
+/// An area is a PAGE — see [`crate::InterfaceSettings`]. This one is `trading` with its
 /// `send_shots_config`, `orders_control` and `moonbot_config` sub-records, plus the one field of
 /// `auto_start_2` Moonbot draws on this page.
 ///
@@ -10,13 +10,13 @@
 /// disabled where they are not here. The reasons are stated on the page itself, row by row; the
 /// ones that concern this block are: the Remote block carries a bot token and a UDP password, which
 /// safe-share excludes outright; and a few rows have no wire field at all. The iceberg pair is not
-/// here either, but it is not disabled: it stays in [`crate::feed::GeneralSettings`] — one wire field
+/// here either, but it is not disabled: it stays in [`crate::GeneralSettings`] — one wire field
 /// belongs to one area — and the page draws it live from there.
 ///
 /// The hang watchdog is not here at all (#1173). Its four safe-share fields —
 /// `orders_control.sign_orders`, `h_pos_report`, `h_pos_auto_sell` and
 /// `trading.h_pos_black_list_text` — are the core's observer settings, which
-/// [`crate::feed::CoreWatchdogState`] carries and the observer API writes; projecting them here too
+/// `CoreWatchdogState` carries and the observer API writes; projecting them here too
 /// would give the terminal two writers for one value.
 #[derive(Debug, Clone)]
 pub struct SpecialSettings {
@@ -48,7 +48,7 @@ pub struct SpecialSettings {
     /// `trading.auto_lower_lev`: drop the leverage when the venue refuses the level asked for.
     ///
     /// Moonbot calls the row "Auto Leverage"; this is the only unclaimed leverage flag in the
-    /// section, the rest of them being the `auto_manage_lev` block [`crate::feed::LeverageSettings`] owns.
+    /// section, the rest of them being the `auto_manage_lev` block [`crate::LeverageSettings`] owns.
     pub auto_lower_lev: bool,
     /// `trading.use_websocket_api`: place orders over the socket rather than REST.
     pub use_websocket_api: bool,
@@ -115,7 +115,7 @@ pub struct SpecialSettings {
     /// Moonbot's "Быстрые IOC (платно)". The priority fee is burned from staked HYPE.
     ///
     /// A TAIL field of the `trading` section, like
-    /// [`crate::feed::OrderRulesSettings::deltas_by_trades`]: a core built before it sends a shorter
+    /// [`crate::OrderRulesSettings::deltas_by_trades`]: a core built before it sends a shorter
     /// block and moonproto fills `false`, so ticking it there never echoes and the write exhausts its
     /// retries. Left untouched it costs nothing — the value sent is the value read.
     pub use_hl_fast_ioc: bool,
@@ -161,12 +161,12 @@ pub struct SpecialSettings {
     pub price_scale: i32,
 }
 
-/// Hand-written for the reason [`crate::feed::ManualSettings`]'s is: three of these come off the wire as `f64`,
+/// Hand-written for the reason [`crate::ManualSettings`]'s is: three of these come off the wire as `f64`,
 /// and a core holding a non-finite one must still compare equal to itself, or
 /// `feed::live::shared_config::edit_satisfied` is false for any mask naming this area, forever.
 impl PartialEq for SpecialSettings {
     fn eq(&self, other: &Self) -> bool {
-        // Destructured for the reason [`crate::feed::GeneralSettings`]'s is.
+        // Destructured for the reason [`crate::GeneralSettings`]'s is.
         let Self {
             log_level,
             auto_delete_logs,
@@ -254,7 +254,7 @@ impl PartialEq for SpecialSettings {
 
 /// Moonbot's "Телеграм" page: which channels a signal may come from, and the rules over them.
 ///
-/// An area is a PAGE — see [`crate::feed::InterfaceSettings`]. This one is `signals`, the
+/// An area is a PAGE — see [`crate::InterfaceSettings`]. This one is `signals`, the
 /// `trading` fields this page draws (the cloud blacklist and the Trust Management commands) and two
 /// of `trading.moonbot_config`, and it does not overlap [`AutoBuySettings`]: that page owns how a
 /// message is PARSED, this one owns where messages come from and what the core sends.
@@ -322,7 +322,7 @@ pub struct TelegramSettings {
 /// `f64`, and a core holding a non-finite one must still compare equal to itself.
 impl PartialEq for TelegramSettings {
     fn eq(&self, other: &Self) -> bool {
-        // Destructured for the reason [`crate::feed::GeneralSettings`]'s is.
+        // Destructured for the reason [`crate::GeneralSettings`]'s is.
         let Self {
             pump_channel,
             pump_channels,
@@ -360,16 +360,16 @@ impl PartialEq for TelegramSettings {
 
 /// Moonbot's "АвтоПокупка" page: where a buy signal may come from, and which messages count.
 ///
-/// An area is a PAGE, not a wire section — see [`crate::feed::InterfaceSettings`] for why. This one reads from
+/// An area is a PAGE, not a wire section — see [`crate::InterfaceSettings`] for why. This one reads from
 /// `signals`, from its `signal_config` sub-record, and from two fields of `trading`, which is exactly
 /// how Moonbot's own page is put together.
 ///
-/// It deliberately does NOT overlap [`crate::feed::SignalsSettings`]: that block is the two price-approach alert
+/// It deliberately does NOT overlap [`crate::SignalsSettings`]: that block is the two price-approach alert
 /// sounds, which the compact popup draws and this page does not. One wire field belongs to one
 /// area, or a write from either surface would put the other's frozen copy back.
 ///
 /// The three-button "search mode" is two wire flags per source, and the UI writes both together —
-/// the shape [`crate::feed::LeverageSettings`] uses for isolated-versus-cross, and for the same reason: Moonbot's
+/// the shape [`crate::LeverageSettings`] uses for isolated-versus-cross, and for the same reason: Moonbot's
 /// own control is exclusive, so a packet carrying half the choice would leave the core in a state
 /// that dialog cannot show. The wire's factory default sets both flags at once, which is a value
 /// that dialog normalises rather than one its user can reach; the page therefore stages nothing on

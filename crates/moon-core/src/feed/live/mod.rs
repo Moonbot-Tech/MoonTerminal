@@ -124,15 +124,15 @@ use deadline::CoalescedDeadline;
 pub(in crate::feed) use default_settings::default_core_settings;
 pub(crate) use dirty::market_dirty_from_events;
 pub(in crate::feed) use market_role::MarketRoleState;
-pub use shared_config::FieldMask;
-pub(in crate::feed) use shared_config::SharedConfigSequence;
+pub use moon_core_settings::FieldMask;
 /// The only way to build a [`crate::feed::CoreConfig`] — it deliberately has no `Default` — which
 /// the session store's own tests need to drive its edit-row rules with.
 ///
 /// Behind `cfg(test)` because nothing in a shipping build has any business making a projection:
 /// the wire makes them and the UI reads them.
 #[cfg(test)]
-pub(crate) use shared_config::core_config_from_proto;
+pub(crate) use moon_core_settings::core_config_from_proto;
+pub(in crate::feed) use shared_config::SharedConfigSequence;
 use startup_watchdog::{StartupStalled, StartupWatchdog};
 
 /// Combines the snapshot with the last event turn, replaying only earlier turns separately.

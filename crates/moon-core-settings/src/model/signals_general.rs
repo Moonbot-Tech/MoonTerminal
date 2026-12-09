@@ -305,7 +305,7 @@ impl PartialEq for BtcBlinkSettings {
 /// keeps `trailing_stop` and `panic_if_vol_drop` beside their levels, which is what lets a disabled
 /// rule remember the level it was disabled at.
 ///
-/// The rest of that page is [`crate::feed::OrderRulesSettings`], a SEPARATE area for one reason: the compact
+/// The rest of that page is [`crate::OrderRulesSettings`], a SEPARATE area for one reason: the compact
 /// popup does not draw those rows, and a surface may write only what it drew.
 #[derive(Debug, Clone)]
 pub struct GeneralSettings {
@@ -333,7 +333,7 @@ pub struct GeneralSettings {
     pub exclude_blacklisted_from_deltas: bool,
 }
 
-/// Hand-written for the reason [`crate::feed::SpecialSettings`]'s is: `take_profit_pct` comes off the wire as
+/// Hand-written for the reason [`crate::SpecialSettings`]'s is: `take_profit_pct` comes off the wire as
 /// `f64`, and a core holding a non-finite one must still compare equal to itself, or
 /// `feed::live::shared_config::edit_satisfied` is false for it forever and every OK on that core
 /// burns its whole retry budget.

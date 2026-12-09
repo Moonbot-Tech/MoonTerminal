@@ -65,26 +65,13 @@ pub fn coin_of_market_on(market: &str, ex: Exchange) -> &str {
 
 /// A strategy coin list (`"ANC, GALA"` / `"mith,tribe"`) as DISTINCT match keys.
 ///
-/// The separator set and the key both live here so the terminal's coin table, its
-/// counters and the per-strategy column cannot each decide for themselves what a list
-/// contains — they already have to agree on the number they print.
+/// The terminal's coin table, its counters and the per-strategy column share splitting
+/// and match-key folding so their counts agree.
 pub fn parse_coin_list(text: &str) -> std::collections::HashSet<String> {
     split_coin_list(text).map(coin_match_key).collect()
 }
 
-/// The list's entries AS WRITTEN — same splitting as [`parse_coin_list`], without the fold.
-///
-/// Matching a coin needs the folded token; REPRODUCING the field needs the original text.
-/// `BTC, BTC_0626, BTC_0925` are three entries that all match the coin `BTC`, so anything
-/// that presents the folded form as the field's value silently drops two of them.
-pub fn split_coin_list(text: &str) -> impl Iterator<Item = &str> {
-    // Brackets and quotes count as separators too: the field is plain text in the strategy,
-    // but a core that ever spells it as a JSON array would otherwise yield tokens like
-    // `["BTC` that match no coin and inflate every count built on this.
-    text.split([',', ';', ' ', '\n', '\r', '\t', '[', ']', '"', '\''])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
+pub use moon_core_settings::split_coin_list;
 
 /// The separator the strategy itself uses, reused verbatim.
 ///

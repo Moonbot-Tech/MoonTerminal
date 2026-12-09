@@ -4,7 +4,7 @@
 //! after `Ready`, so reading costs no extra request. Writing sends one COMPLETE snapshot, which
 //! makes the same serialization problem the compact settings channel has: a second write built on a
 //! stale base silently reverts the first. This module solves it the same way
-//! [`super::client_settings::ClientSettingsSequence`] does — every write is rebuilt from the freshly
+//! `ClientSettingsSequence` does — every write is rebuilt from the freshly
 //! retained snapshot, and the next one waits for the core's echo.
 //!
 //! Adding a settings tab means adding its fields to [`CoreConfig`] and to `apply_core_config`;
@@ -20,24 +20,16 @@ use moonproto::MoonClient;
 use moonproto::shared_config::SharedConfig;
 
 use crate::feed::{
-    AutoBuySettings, AutoStartSettings, BtcBlinkSettings, CoreConfig, CoreConfigArea,
-    CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult, CoreConfigEditRow,
-    CoreConfigRejection, CoreHotkeyAction, CoreHotkeyLayout, CoreStratButtons, GeneralSettings,
-    GestureSettings, InterfaceSettings, LeverageSettings, ManualSettings, OrderRulesSettings,
-    SignalsSettings, SpecialSettings, TelegramSettings, ViewSettings, day_fraction_to_minutes,
-    minutes_to_day_fraction,
+    CoreConfig, CoreConfigArea, CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult,
+    CoreConfigEditRow, CoreConfigRejection,
 };
 
 mod automation;
-mod field_mask;
-mod from_proto;
 mod satisfaction;
-mod wire_writers;
 
-pub use field_mask::FieldMask;
-pub(crate) use from_proto::core_config_from_proto;
-use satisfaction::{edit_satisfied, rejection_within_mask};
-pub(super) use wire_writers::apply_core_config;
+pub(super) use moon_core_settings::core_config_from_proto;
+use moon_core_settings::{FieldMask, apply_core_config, rejection_within_mask};
+use satisfaction::edit_satisfied;
 
 /// Sends of one edit that may go unconfirmed before it is dropped.
 ///

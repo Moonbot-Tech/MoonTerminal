@@ -105,13 +105,13 @@ pub struct InterfaceSettings {
     ///
     /// Named after the wire like everything else here, and the wire's own doc warns that the name
     /// is historical: it is a connectivity alert, not a signal sound. It sits in THIS block rather
-    /// than in [`crate::feed::SignalsSettings`] beside the wire fields it neighbours, because an area is a PAGE:
+    /// than in [`crate::SignalsSettings`] beside the wire fields it neighbours, because an area is a PAGE:
     /// Moonbot draws this switch on the Interface page and the compact popup draws it nowhere, so
     /// leaving it in the signals block would have let that popup's OK write its own frozen copy of
     /// a control it never showed.
     pub play_signal_sound: bool,
     /// `signals.signal_sound`: WHICH sound `play_signal_sound` plays, as a 1-based ordinal into
-    /// Moonbot's sound list like the two price-approach sounds in [`crate::feed::SignalsSettings`].
+    /// Moonbot's sound list like the two price-approach sounds in [`crate::SignalsSettings`].
     ///
     /// The wire doc files this one under "incoming signal notifications", and that reading was
     /// what kept the picker beside the switch dead for a while. It is the switch's own sound: the
@@ -202,14 +202,14 @@ pub struct InterfaceSettings {
     pub hide_cashback_info: bool,
 }
 
-/// Hand-written for the same reason [`crate::feed::ManualSettings`]'s is: the two spreads are `f64` read off the
+/// Hand-written for the same reason [`crate::ManualSettings`]'s is: the two spreads are `f64` read off the
 /// wire, and a core holding a non-finite one must still compare equal to ITSELF. Under a derived
 /// `PartialEq` it would not — IEEE says `NaN != NaN` — and
 /// `feed::live::shared_config::edit_satisfied` would then be permanently false for that core, so
 /// every OK on it would burn all three attempts and give up.
 impl PartialEq for InterfaceSettings {
     fn eq(&self, other: &Self) -> bool {
-        // Destructured for the reason [`crate::feed::GeneralSettings`]'s is.
+        // Destructured for the reason [`crate::GeneralSettings`]'s is.
         let Self {
             buy_on_enter,
             dbl_click_panic_sell,
