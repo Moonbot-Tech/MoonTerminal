@@ -7,6 +7,8 @@ use rusqlite::Connection;
 use super::current_rate_sql;
 use crate::db::valuation::{CurrentRate, CurrentRates, FRESHNESS_MS};
 
+mod golden;
+
 /// Wall clock the fixtures treat as "now".
 const NOW_MS: i64 = 1_800_000_000_000;
 

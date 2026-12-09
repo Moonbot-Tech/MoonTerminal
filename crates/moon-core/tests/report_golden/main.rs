@@ -1,9 +1,11 @@
 //! Report outputs frozen on the pre-extraction revision fb09b3148.
 
 mod healthy;
+#[path = "../../src/db/test_support/valued_golden.rs"]
+mod valued;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use moon_core::automation::reports::{self, Scope};
@@ -34,26 +36,52 @@ fn seed_healthy_replica() -> ReplicaRoot {
         std::env::temp_dir().join(format!("moon-report-golden-{}-{nonce}", std::process::id()));
     fs::create_dir(&path).expect("create isolated replica root");
     let root = ReplicaRoot(path);
+    // The data-directory override is process-global. Keep one test in this binary.
     assert!(paths::set_data_dir_override(root.0.clone()));
     let conn = Connection::open(paths::reports_db_path()).expect("open healthy replica fixture");
-    conn.execute_batch(
-        "CREATE TABLE orders_rep (
-             core_uid INTEGER NOT NULL, core_name TEXT NOT NULL, newrecid INTEGER NOT NULL,
-             closedate INTEGER, buydate INTEGER, profitbtc REAL, spentbtc REAL,
-             coin TEXT, strategyid INTEGER, isshort INTEGER, emulator INTEGER, deleted INTEGER,
-             basecurrency INTEGER, PRIMARY KEY (core_uid, newrecid)
-         );",
-    )
-    .expect("create healthy replica fixture");
-    for (i, (close, profit, coin)) in healthy::TRADES.into_iter().enumerate() {
-        conn.execute(
-            "INSERT INTO orders_rep VALUES (1, 'CORE-A', ?1, ?2, ?2 - 300, ?3, 100.0,
-                                            ?4, 7, 0, 0, 0, 1)",
-            params![i as i64 + 1, close, profit, coin],
-        )
-        .expect("insert healthy replica trade");
-    }
+    valued::seed_report(&conn, &healthy::TRADES);
+    seed_historical_rates();
     root
+}
+
+/// Seed the persisted SQLite reader contract with independent identity and non-identity rates.
+fn seed_historical_rates() {
+    let conn = Connection::open(paths::valuation_db_path()).expect("open valuation fixture");
+    conn.execute_batch(include_str!("valuation.sql"))
+        .expect("create valuation fixture tables");
+    let algorithm = db::valuation::ALGORITHM_VERSION;
+    for (i, (close, profit, _)) in healthy::TRADES.into_iter().enumerate() {
+        let (quote, rate, provider, symbol) = if i < 2 {
+            (1, 1.0, "identity", "USDT")
+        } else {
+            (8, 2.0, "fixture", "USDCUSDT")
+        };
+        let minute = close.div_euclid(60) * 60;
+        conn.execute(
+            "INSERT INTO rates (
+                algorithm_version, quote_ordinal, minute_utc, resolved_minute_utc, rate_usdt,
+                price_basis, provider, symbol, orientation, candle_open_ms, candle_close_ms, leg1_rate
+             ) VALUES (?1, ?2, ?3, ?3, ?4, 0, ?5, ?6, ?7, ?3 * 1000, ?3 * 1000 + 59999, ?4)",
+            params![algorithm, quote, minute, rate, provider, symbol, if quote == 1 { 2 } else { 0 }],
+        ).expect("seed persisted identity or historical rate");
+        conn.execute(
+            "INSERT INTO trade_values VALUES (
+                0, 1, ?1, ?2, ?3, ?4, ?5, 100.0, ?6, ?7, ?8, ?9, ?6 * 1000 + 60000
+            )",
+            params![
+                i as i64 + 1,
+                algorithm,
+                close,
+                quote,
+                profit,
+                minute,
+                rate,
+                profit * rate,
+                100.0 * rate
+            ],
+        )
+        .expect("seed prepared trade valuation");
+    }
 }
 
 /// Run the exact chart-history filter from the reader's existing regression.
@@ -68,21 +96,6 @@ fn chart_output() -> db::ChartTradeHistory {
     };
     query_chart_trade_history(&conn, 7, &["btcusdt".to_string()], Some(&filter), 10)
         .expect("read chart history")
-}
-
-/// Record output only in the explicit baseline-generation mode, otherwise compare exact text.
-fn check_golden(name: &str, actual: &str) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/report_golden/golden")
-        .join(name);
-    if std::env::var("MOON_REPORT_WRITE_GOLDENS").as_deref() == Ok("1") {
-        fs::create_dir_all(path.parent().unwrap()).expect("create golden directory");
-        fs::write(path, actual).expect("write baseline golden file");
-    } else {
-        let expected = fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-        assert_eq!(actual, expected.replace("\r\n", "\n"), "{name}");
-    }
 }
 
 /// Keep the Report, Analytics and automation outputs pinned to the same fixture inputs.
@@ -110,7 +123,21 @@ fn report_outputs_match_pre_extraction_baseline() {
         .expect("read report totals")
     };
     assert_eq!(totals.quotes.orders, 4);
-    check_golden(
+    let coverage = totals
+        .quotes
+        .valuation
+        .as_ref()
+        .expect("historical coverage");
+    assert_eq!(coverage.valued_orders, 4);
+    assert_eq!(
+        coverage
+            .usdt
+            .as_ref()
+            .expect("historical USDT total")
+            .profit,
+        14.0
+    );
+    valued::check_golden(
         "report.txt",
         &format!("{totals:#?}\n{:#?}\n", chart_output()),
     );
@@ -120,11 +147,13 @@ fn report_outputs_match_pre_extraction_baseline() {
         to,
         axis,
         cores: vec![1],
+        prefer_usdt: true,
         ..Default::default()
     })
     .expect("read Analytics summary");
-    assert_eq!(summary.data().expect("comparable summary").cur.n, 4);
-    check_golden("analytics.txt", &format!("{summary:#?}\n"));
+    let stats = &summary.data().expect("comparable summary").cur;
+    assert_eq!((stats.n, stats.profit), (4, 14.0));
+    valued::check_golden("analytics.txt", &format!("{summary:#?}\n"));
 
     let scope = Scope {
         cores: vec![1],
@@ -143,6 +172,8 @@ fn report_outputs_match_pre_extraction_baseline() {
     )
     .expect("render automation aggregate");
     assert_eq!(aggregate["totals"]["trades"], 4);
+    assert_eq!(aggregate["totals"]["unvalued"], 0);
+    assert_eq!(aggregate["totals"]["profit_usdt_sum"].as_f64(), Some(14.0));
     let rows = reports::run(
         "reports_query",
         &scope,
@@ -156,5 +187,6 @@ fn report_outputs_match_pre_extraction_baseline() {
     assert_eq!(rows["rows"].as_array().expect("automation rows").len(), 4);
     let rendered = serde_json::to_string_pretty(&json!({"aggregate": aggregate, "query": rows}))
         .expect("encode automation answers");
-    check_golden("automation.json", &format!("{rendered}\n"));
+    valued::check_golden("automation.json", &format!("{rendered}\n"));
+    valued::finish_goldens();
 }

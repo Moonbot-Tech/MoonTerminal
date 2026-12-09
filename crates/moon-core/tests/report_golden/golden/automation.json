@@ -14,8 +14,7 @@
       "funding_rows": 0,
       "trades": 4,
       "trades_missing_native_outcome": 0,
-      "unvalued": 4,
-      "unvalued_means": "no USDT rate: left out of USDT sums, never read as zero; drawdown is withheld while any trade (not Funding) is unvalued",
+      "unvalued": 0,
       "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
       "window_utc_ms": [
         1779843600000,
@@ -27,23 +26,23 @@
     "next_offset": 2,
     "rows": [
       [
-        "BTCUSDT",
+        "ETHUSDC",
         2,
-        0.0,
-        2
+        8.0,
+        0
       ],
       [
-        "ETHUSDT",
+        "BTCUSDT",
         2,
-        0.0,
-        2
+        6.0,
+        0
       ]
     ],
     "total_groups": 2,
     "totals": {
-      "profit_usdt_sum": 0.0,
+      "profit_usdt_sum": 14.0,
       "trades": 4,
-      "unvalued": 4
+      "unvalued": 0
     }
   },
   "query": {
@@ -62,8 +61,7 @@
       "funding_rows": 0,
       "trades": 4,
       "trades_missing_native_outcome": 0,
-      "unvalued": 4,
-      "unvalued_means": "no USDT rate: left out of USDT sums, never read as zero; drawdown is withheld while any trade (not Funding) is unvalued",
+      "unvalued": 0,
       "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
       "window_utc_ms": [
         1779843600000,
@@ -79,28 +77,28 @@
         "BTCUSDT",
         1779930000000,
         10.0,
-        null
+        10.0
       ],
       [
         "1",
         "BTCUSDT",
         1779930060000,
         -4.0,
-        null
+        -4.0
       ],
       [
         "1",
-        "ETHUSDT",
+        "ETHUSDC",
         1779930120000,
         6.0,
-        null
+        12.0
       ],
       [
         "1",
-        "ETHUSDT",
+        "ETHUSDC",
         1779930180000,
         -2.0,
-        null
+        -4.0
       ]
     ],
     "total_rows": 4
