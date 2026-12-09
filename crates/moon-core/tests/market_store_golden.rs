@@ -26,14 +26,14 @@ fn market_store_matches_the_unmoved_base() -> anyhow::Result<()> {
     let snapshot = format!("{digest}\n{dump}");
     if std::env::var("MOON_GOLDEN_BLESS").as_deref() == Ok("1") {
         fs::write(GOLDEN, snapshot)?;
-    } else {
-        let expected = fs::read_to_string(GOLDEN)?;
-        assert_eq!(expected.lines().next(), Some(digest.as_str()), "{dump}");
-        assert_eq!(
-            expected, snapshot,
-            "checked-in dump disagrees with its digest"
-        );
+        anyhow::bail!("Golden snapshot written. Re-run without MOON_GOLDEN_BLESS.");
     }
+    let expected = fs::read_to_string(GOLDEN)?;
+    assert_eq!(expected.lines().next(), Some(digest.as_str()), "{dump}");
+    assert_eq!(
+        expected, snapshot,
+        "checked-in dump disagrees with its digest"
+    );
     Ok(())
 }
 
