@@ -1180,3 +1180,38 @@ fn standalone_cap_reserves_extraction_space() {
     assert!(storage.room_for(100));
     assert!(!storage.room_for(101));
 }
+
+/// Keep the old host path shape and sweep only leftovers inside the owned archive directory.
+#[test]
+fn archive_fill_preserves_caller_files_outside_its_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join("unrelated.db");
+    let file = std::fs::File::create(&old).unwrap();
+    file.set_modified(std::time::SystemTime::now() - Duration::from_secs(7200))
+        .unwrap();
+    drop(file);
+    let unrelated_partial = root.path().join("backup.part");
+    std::fs::write(&unrelated_partial, b"unrelated").unwrap();
+    let directory = archive_dir(root.path());
+    assert_eq!(directory, root.path().join("tape_archive"));
+    std::fs::create_dir(&directory).unwrap();
+    let stale_partial = directory.join("archive.part");
+    std::fs::write(&stale_partial, b"archive leftover").unwrap();
+
+    let route = ArchiveRoute::BinanceUmDaily;
+    let bytes = body(route);
+    let (result, _) = fill_counted_with_cancel(
+        route,
+        "SYNOWNEDDIR",
+        &Coverage::one((1000, 2000)),
+        &ReplayGate::new(),
+        ArchiveStorage::bounded(root.path(), bytes.len() as u64 * 4),
+        None,
+        |_| Ok(response(bytes.clone())),
+    );
+
+    assert_eq!(result.unwrap().ticks.len(), 2);
+    assert!(old.is_file());
+    assert_eq!(std::fs::read(unrelated_partial).unwrap(), b"unrelated");
+    assert!(!stale_partial.exists());
+}

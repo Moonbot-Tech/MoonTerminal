@@ -217,7 +217,12 @@ fn download_lock(host: &'static str) -> Arc<Mutex<()>> {
         .clone()
 }
 
-/// Filesystem, reserve and transfer allowance for one archive walk.
+/// Resolve the recorder-owned archive directory below the caller's data directory.
+pub fn archive_dir(root: &Path) -> PathBuf {
+    root.join(day_cache::ARCHIVE_DIRECTORY)
+}
+
+/// Parent data directory, reserve and transfer allowance for one archive walk.
 pub struct ArchiveStorage<'a> {
     root: &'a Path,
     reserve: Option<&'a dyn ArchiveReserve>,
@@ -347,13 +352,14 @@ fn fill_counted_with_cancel(
     let bytes = Arc::new(AtomicU64::new(0));
     let now_ms = crate::clock::now_unix_ms_i64();
     let pending = publication_pending(route, spans, now_ms);
+    let root = archive_dir(storage.root);
     let result = fill_at(
         route,
         market,
         spans,
         gate,
         ArchiveRun {
-            root: storage.root,
+            root: &root,
             days: utc_days_at(spans, now_ms, route.publish_lag_ms()),
             now: Instant::now,
             cancel,

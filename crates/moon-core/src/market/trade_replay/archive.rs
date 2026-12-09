@@ -36,7 +36,7 @@ pub fn set_disk_guard(guard: DiskGuard) {
 
 /// Locate temporary archive storage beneath the configured data root.
 pub fn day_dir() -> PathBuf {
-    crate::config::paths::data_dir().join("tape_archive")
+    archive::archive_dir(&crate::config::paths::data_dir())
 }
 
 /// Reserve storage for extraction and tape filing using the host's guard.
@@ -59,7 +59,7 @@ pub fn fill(
     spans: &Coverage,
     gate: &ReplayGate,
 ) -> Result<ArchiveFill, ArchiveError> {
-    let root = day_dir();
+    let root = crate::config::paths::data_dir();
     archive::fill(
         route,
         market,
@@ -77,7 +77,7 @@ pub(super) fn fill_cancellable(
     gate: &ReplayGate,
     cancel: &AtomicBool,
 ) -> Result<ArchiveFill, ArchiveError> {
-    let root = day_dir();
+    let root = crate::config::paths::data_dir();
     archive::fill_cancellable(
         route,
         market,
@@ -96,7 +96,7 @@ pub(crate) fn fill_counted(
     gate: &ReplayGate,
     budget: u64,
 ) -> (Result<ArchiveFill, ArchiveError>, u64) {
-    let root = day_dir();
+    let root = crate::config::paths::data_dir();
     archive::fill_counted(
         route,
         market,
