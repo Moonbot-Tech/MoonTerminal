@@ -590,6 +590,7 @@ pub(super) fn detects(market: &str, strategy: &str, now: f64) -> Vec<DetectRow> 
     ]
     .into_iter()
     .map(|(msg, kind, minutes)| DetectRow {
+        native: None,
         seq: 0,
         market: market.to_string(),
         time_ms: now - minutes * 60_000.0,

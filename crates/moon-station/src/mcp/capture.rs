@@ -5,15 +5,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use moon_core::config::AppConfig;
-use moon_core::session::SessionManager;
+use moon_core::session::{SessionManager, store::CoreStore};
 use moon_core::station_api::mcp::Scope;
 use serde_json::{Value, json};
 
-use super::{Shared, auth};
+use super::{Caller, Shared, auth};
 
 /// One diagnostic window, with absolute log cursors and an explicit reason when collection ends.
 struct Capture {
-    who: auth::Principal,
+    who: Caller,
     cores: Vec<u64>,
     started_ms: i64,
     deadline: Instant,
@@ -37,8 +37,9 @@ impl Captures {
     /// Start from current cursors: earlier retained lines are not misrepresented as this observation.
     pub fn start(
         &mut self,
-        session: &SessionManager,
-        who: auth::Principal,
+        store: &CoreStore,
+        shared: &Shared,
+        who: Caller,
         cores: Vec<u64>,
         seconds: u64,
     ) -> Result<Value> {
@@ -47,6 +48,7 @@ impl Captures {
             "capture duration must be 5..120 seconds"
         );
         ensure!(!cores.is_empty() && cores.len() <= 16, "select 1..16 cores");
+        who.check(shared, Scope::Read, &cores)?;
         ensure!(
             self.captures.len() < 32
                 && self.captures.values().filter(|c| c.ended.is_none()).count() < 8,
@@ -55,7 +57,7 @@ impl Captures {
         let cursors: BTreeMap<_, _> = cores
             .iter()
             .map(|id| {
-                let core = session.store().core(*id).context("core unavailable")?;
+                let core = store.core(*id).context("core unavailable")?;
                 Ok((*id, (core.log_seq, core.conn_epoch)))
             })
             .collect::<Result<_>>()?;
@@ -79,27 +81,53 @@ impl Captures {
         );
         Ok(
             json!({"capture_id":id,"status":"collecting","started_ms":started_ms,"duration_seconds":seconds,
-            "subscription":"requested; receipt of lines is the evidence of delivery","verbosity_changed":false,"history_available":false}),
+            "subscription":"requested; receipt of lines is the evidence of delivery","verbosity_changed":false,"history_available":false,
+            "read":{"tool":"logs_get","arguments":{"capture_id":id}},
+            "stop":{"tool":"logs_stop","arguments":{"capture_id":id}}}),
         )
     }
 
-    /// Collect only newly received lines inside the requested interval, recording ring loss/reconnects.
+    /// Collect new lines and keep the shared subscription until the last consumer ends.
     pub fn tick(&mut self, session: &SessionManager, cfg: &AppConfig, shared: &Shared) {
+        let wanted = self.collect(session.store(), cfg, shared);
+        for core in session.sessions() {
+            let Some(data) = session.store().core(core.id) else {
+                continue;
+            };
+            let base = cfg
+                .servers
+                .iter()
+                .find(|s| s.id == core.id)
+                .is_some_and(|s| s.feed.log_delivery);
+            let desired = (data.conn_epoch, base || wanted.contains(&core.id));
+            if self.subscriptions.get(&core.id) == Some(&desired) {
+                continue;
+            }
+            if session.automation_logs(core.id, desired.1).is_ok() {
+                self.subscriptions.insert(core.id, desired);
+            }
+        }
+        self.subscriptions
+            .retain(|id, _| session.sessions().iter().any(|s| s.id == *id));
+    }
+
+    /// Collect only newly received lines inside the requested interval, recording ring loss/reconnects.
+    fn collect(&mut self, store: &CoreStore, cfg: &AppConfig, shared: &Shared) -> BTreeSet<u64> {
         let clock = Instant::now();
         self.captures
             .retain(|_, capture| clock < capture.retain_until);
         for capture in self.captures.values_mut().filter(|c| c.ended.is_none()) {
-            let authorized = shared.auth.lock().ok().is_some_and(|auth| {
-                auth.check(&capture.who, Scope::Read, &capture.cores, auth::now())
-                    .is_ok()
-            });
-            if !authorized {
+            if capture
+                .who
+                .check(shared, Scope::Read, &capture.cores)
+                .is_err()
+            {
                 capture.ended = Some("authorization_expired_or_revoked".into());
                 capture.end_ms = capture.end_ms.min(auth::now());
                 continue;
             }
             for id in &capture.cores {
-                let Some(core) = session.store().core(*id) else {
+                let Some(core) = store.core(*id) else {
                     capture.gaps.insert(*id);
                     continue;
                 };
@@ -136,55 +164,31 @@ impl Captures {
                 capture.end_ms = capture.end_ms.min(auth::now());
             }
         }
-        let wanted: BTreeSet<_> = self
-            .captures
+        self.captures
             .values()
             .filter(|c| c.ended.is_none())
             .flat_map(|c| c.cores.iter().copied())
-            .collect();
-        for core in session.sessions() {
-            let Some(data) = session.store().core(core.id) else {
-                continue;
-            };
-            let base = cfg
-                .servers
-                .iter()
-                .find(|s| s.id == core.id)
-                .is_some_and(|s| s.feed.log_delivery);
-            let desired = (data.conn_epoch, base || wanted.contains(&core.id));
-            if self.subscriptions.get(&core.id) == Some(&desired) {
-                continue;
-            }
-            if session.automation_logs(core.id, desired.1).is_ok() {
-                self.subscriptions.insert(core.id, desired);
-            }
-        }
-        self.subscriptions
-            .retain(|id, _| session.sessions().iter().any(|s| s.id == *id));
+            .collect()
     }
 
     /// Read or stop only the caller's own observation; shared access to a bot is not shared custody.
     pub fn get(
         &mut self,
         id: &str,
-        who: &auth::Principal,
+        who: &Caller,
         read: Read<'_>,
         stop: bool,
         shared: &Shared,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Vec<u64>)> {
         let capture = self
             .captures
             .get_mut(id)
             .context("unknown or expired capture; observations do not survive Station restart")?;
         ensure!(
-            capture.who.grant_id == who.grant_id,
-            "capture belongs to another authorization"
+            capture.who.identity() == who.identity(),
+            auth::Denied("capture belongs to another authorization".into())
         );
-        shared
-            .auth
-            .lock()
-            .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
-            .check(who, Scope::Read, &capture.cores, auth::now())?;
+        who.check(shared, Scope::Read, &capture.cores)?;
         if stop && capture.ended.is_none() {
             capture.ended = Some("stopped_by_client".into());
             capture.end_ms = auth::now();
@@ -216,7 +220,9 @@ impl Captures {
                 .collect();
             answer["distinct_lines"] = json!(groups.len());
             answer["offset"] = json!(read.offset);
-            answer["next_offset"] = json!(read.offset + page.len());
+            let next_offset = read.offset + page.len();
+            answer["next_offset"] = json!(next_offset);
+            answer["has_more"] = json!(next_offset < groups.len());
             answer["groups"] = json!(page);
         } else {
             let rows: Vec<_> = selected
@@ -225,18 +231,20 @@ impl Captures {
                 .take(read.lines.clamp(1, 100))
                 .collect();
             answer["offset"] = json!(read.offset);
-            answer["next_offset"] = json!(read.offset + rows.len());
+            let next_offset = read.offset + rows.len();
+            answer["next_offset"] = json!(next_offset);
+            answer["has_more"] = json!(next_offset < selected.len());
             answer["lines"] = json!(
                 rows.iter()
                     .map(|row| compact(row, capture.cores.len() > 1))
                     .collect::<Vec<_>>()
             );
         }
-        Ok(answer)
+        Ok((answer, capture.cores.clone()))
     }
 }
 
-/// Most distinct lines one summary page holds; the rest is reached by `next_offset`. A summary is
+/// Most distinct lines one summary page holds. A summary is
 /// read to see what a log is busy with, which the first page answers.
 const SUMMARY_PAGE: usize = 20;
 /// Characters of a sample a summary keeps; the full line is one `contains` away.

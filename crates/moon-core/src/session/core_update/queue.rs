@@ -33,10 +33,13 @@ pub(super) struct AttemptMeta {
     /// Letter paired with [`Self::from`]. The phase re-snapshots this at send; the value here
     /// only covers an attempt closed before `Sent`.
     pub(super) from_suffix: Option<String>,
-    /// `CoreData::report_traces_epoch` at SEND time. That counter advances only on
-    /// `FeedMsg::RunStateForgotten` -- a DIFFERENT MoonBot process answers the connection -- so a
-    /// value past this snapshot is the one proof this attempt's core process actually restarted,
-    /// as opposed to an ordinary network reconnect to the same process. See [`verified_outcome`].
+    /// `CoreData::report_traces_epoch` at SEND time. That counter advances on
+    /// `FeedMsg::CoreProcessRestarted` -- a DIFFERENT MoonBot process answers the connection -- and
+    /// on `FeedMsg::RunStateForgotten`, which the core's own market switch sends; never on an
+    /// ordinary network reconnect to the same process. An update does not switch the market, so a
+    /// value past this snapshot is taken as the proof this attempt's core process restarted; a
+    /// market switch made by hand during the attempt would read as one too. See
+    /// [`verified_outcome`].
     pub(super) restarts0: u64,
 }
 

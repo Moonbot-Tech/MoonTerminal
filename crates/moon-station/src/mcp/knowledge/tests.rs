@@ -387,3 +387,77 @@ fn archive_contract_qualifies_matching_pinned_guide_excerpt() {
     );
     assert!(snapshot.read(path, 2, 1).unwrap()["station_archive_contract"].is_null());
 }
+
+/// A stale Guide claim carries the same qualification on every path that returns the claim.
+#[test]
+fn absent_fields_qualification_follows_the_returned_guide_claim() {
+    let path = "reference/station-mcp-guide.md";
+    let stale = "A name in `absent_fields` was not sent by the core: it equals the schema default, or it is not a field of this kind.";
+    let corrected = "A name in `absent_fields` was omitted by the core. Check field_status for applicability and origin.";
+    let long_line = format!("absent_fields {} {stale}", "x".repeat(800));
+    let mut snapshot = Snapshot {
+        revision: "a".repeat(40),
+        documents: BTreeMap::from([
+            (
+                path.into(),
+                format!(
+                    "# Guide\n## Strategies\n{stale}\nstrategy_versions at_ms\n## Orders\n{long_line}"
+                ),
+            ),
+            ("reference/other.md".into(), stale.into()),
+        ]),
+        ..Default::default()
+    };
+    let field = "station_absent_fields_contract";
+    let direct = snapshot.read(path, 3, 1).unwrap();
+    let notice = direct[field].as_str().unwrap();
+    assert!(notice.contains("Check field_status for applicability and origin"));
+    assert!(notice.contains("live schema default is a candidate"));
+    assert!(notice.contains("Keep the value unknown"));
+    assert!(notice.contains("cannot establish an effective worker value"));
+    assert_eq!(direct["text"], stale);
+    assert_eq!(direct["next_line"], 4);
+    let context = snapshot.context("Strategies");
+    assert_eq!(context[field], notice);
+    assert!(context["station_archive_contract"].is_string());
+    let compact = snapshot.context_reference("Strategies");
+    assert!(compact.get(field).is_none());
+    let args = &compact["next"]["arguments"];
+    assert_eq!(compact["next"]["tool"], "knowledge_read");
+    let followed = snapshot
+        .read(
+            args["path"].as_str().unwrap(),
+            args["first_line"].as_u64().unwrap() as usize,
+            args["lines"].as_u64().unwrap() as usize,
+        )
+        .unwrap();
+    assert_eq!(followed[field], notice);
+    assert_eq!(followed["text"], context["text"]);
+    assert_eq!(followed["next_line"], context["next_line"]);
+    let hits = snapshot.search("absent_fields").unwrap();
+    let hits = hits["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 3);
+    let mut qualified = hits.iter().filter(|hit| hit.get(field).is_some());
+    let hit = qualified.next().unwrap();
+    assert_eq!(hit["excerpt"], stale);
+    assert_eq!(hit["url"], direct["url"]);
+    assert_eq!(hit[field], notice);
+    assert!(qualified.next().is_none());
+
+    snapshot.revision = "b".repeat(40);
+    snapshot.documents.insert(
+        path.into(),
+        format!("# Guide\n## Strategies\n{corrected}\nstrategy_versions at_ms"),
+    );
+    let context = snapshot.context("Strategies");
+    assert!(context.get(field).is_none());
+    assert!(context["station_archive_contract"].is_string());
+    let hits = snapshot.search("absent_fields").unwrap();
+    assert!(
+        hits["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|hit| hit.get(field).is_none())
+    );
+}

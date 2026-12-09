@@ -500,3 +500,25 @@ fn a_run_that_never_worked_is_recognisable_through_its_cause() {
         "a run that reached Ready is not marked"
     );
 }
+#[test]
+fn only_an_operational_station_reinitializes_strategy_evidence_on_link_loss() {
+    for boundary in [
+        LifecycleEvent::Reconnecting,
+        LifecycleEvent::ServerRestart,
+        LifecycleEvent::Disconnected,
+        LifecycleEvent::Connected { fresh: false },
+    ] {
+        assert!(StrategyReconnect::default().reinitialize(true, &boundary));
+        let mut startup = StrategyReconnect::default();
+        assert!(!startup.reinitialize(false, &boundary));
+        assert!(!startup.reinitialize(false, &LifecycleEvent::Connecting));
+        assert!(startup.reinitialize(false, &LifecycleEvent::Ready));
+    }
+    for event in [
+        LifecycleEvent::Connected { fresh: true },
+        LifecycleEvent::Connecting,
+        LifecycleEvent::Ready,
+    ] {
+        assert!(!StrategyReconnect::default().reinitialize(false, &event));
+    }
+}

@@ -158,3 +158,23 @@ fn list_items_split_on_every_strategy_separator() {
     );
     assert_eq!(list_items("Comment", "anc gala, btc").len(), 2);
 }
+
+#[test]
+fn a_repeat_preview_separates_omitted_false_zero_and_observed_changes() {
+    let before =
+        json!({"id":"7","kind":23,"checked":false,"path":"","fields":{"IgnoreSession":false}});
+    let mut after = before.clone();
+    after["fields"]["AutoBuy"] = json!(false);
+    after["fields"]["OrderSize"] = json!(0.0);
+    let raw = json!({"strategies":[{"id":"7","unchanged":false,"before":before,"after":after}]});
+    let result = client_view(&edit(&[7]), &raw, false);
+    let row = &result["strategies"][0];
+    assert_eq!(row["changes"], json!({}));
+    assert_eq!(row["requested_but_omitted"]["AutoBuy"]["requested"], false);
+    assert_eq!(row["requested_but_omitted"]["OrderSize"]["requested"], 0.0);
+    assert_eq!(
+        row["observed_diff"],
+        "none_observed_with_unverified_requests"
+    );
+    assert!(row["requested_but_omitted"]["OrderSize"]["effective"].is_null());
+}

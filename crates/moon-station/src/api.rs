@@ -186,10 +186,18 @@ pub fn write_frame(w: &mut impl Write, value: &impl Serialize) -> anyhow::Result
 
 /// Read one frame written by [`write_frame`]; a length over [`MAX_FRAME`] is refused unread.
 pub fn read_frame<T: DeserializeOwned>(r: &mut impl Read) -> anyhow::Result<T> {
+    read_frame_with_limit(r, MAX_FRAME)
+}
+
+/// Read the same frame format with a caller-specific payload cap.
+pub(crate) fn read_frame_with_limit<T: DeserializeOwned>(
+    r: &mut impl Read,
+    limit: usize,
+) -> anyhow::Result<T> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len)?;
     let len = u32::from_be_bytes(len) as usize;
-    anyhow::ensure!(len <= MAX_FRAME, "a frame of {len} bytes");
+    anyhow::ensure!(len <= limit, "a frame of {len} bytes");
     let mut body = vec![0u8; len];
     r.read_exact(&mut body)?;
     Ok(serde_json::from_slice(&body)?)

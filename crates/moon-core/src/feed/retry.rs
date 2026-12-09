@@ -73,7 +73,13 @@ pub(super) fn run_with_delay(
         }
         let can_retry = retry_can_help(&e);
         let wait = jittered(backoff);
-        if can_retry {
+        let requalifying = e.downcast_ref::<live::RequalifyStrategies>().is_some();
+        if requalifying {
+            log::info!(
+                "live backend {}: {e}; reconnect delay {wait:?}",
+                server.name
+            );
+        } else if can_retry {
             log::error!(
                 "live backend {} failed: {e:#}; planned reconnect delay {:?}",
                 server.name,
@@ -87,9 +93,10 @@ pub(super) fn run_with_delay(
         }
         // Preserve the whole error chain for the UI's typed-fault fallback, without a localized
         // reconnect suffix: the UI derives retry state from the lifecycle status.
-        if tx
-            .send(FeedMsg::Status(ConnStatus::Failed(format!("{e:#}"))))
-            .is_err()
+        if !requalifying
+            && tx
+                .send(FeedMsg::Status(ConnStatus::Failed(format!("{e:#}"))))
+                .is_err()
         {
             break;
         }

@@ -59,7 +59,7 @@ fn create_refuses_a_name_another_strategy_on_the_core_carries() {
         path: String::new(),
         fields: Default::default(),
     };
-    let error = refusal(transform(&mut full, &empty_schema(), &action, None));
+    let error = refusal(transform(&mut full, &empty_schema(), &action, None, true));
     assert!(error.contains("already used"), "{error}");
     assert_eq!(full.len(), 1, "a refused create must not land in the set");
 }
@@ -85,13 +85,123 @@ fn edit(parts: Vec<StrategyFieldEdit>) -> Action {
     }
 }
 
+#[cfg(feature = "moonproto-diagnostics")]
+fn drops_schema() -> StrategySchema {
+    let kind = "DropsDetection";
+    let mut bytes = vec![1, 1, StrategyKind::DROPS.ordinal(), kind.len() as u8];
+    bytes.extend_from_slice(kind.as_bytes());
+    let fields = [
+        ("StrategyName", 5, None),
+        ("SignalType", 5, Some(kind)),
+        ("EmulatorMode", 1, None),
+        ("TriggerKey", 2, None),
+    ];
+    bytes.extend_from_slice(&(fields.len() as u16).to_le_bytes());
+    for (name, wire_type, choice) in fields {
+        bytes.push(name.len() as u8);
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.extend_from_slice(&[wire_type, if choice.is_some() { 0x12 } else { 0 }, 1]);
+        if let Some(choice) = choice {
+            bytes.extend_from_slice(&(choice.len() as u16).to_le_bytes());
+            bytes.extend_from_slice(choice.as_bytes());
+        }
+    }
+    StrategySchema::parse_plain(&bytes).expect("valid SDK fixture schema")
+}
+
+#[cfg(feature = "moonproto-diagnostics")]
+#[test]
+fn trigger_key_create_preview_checks_domain_and_sdk_int32_type() {
+    let schema = drops_schema();
+    let create = |key| Action::StrategyCreate {
+        strategy_kind: StrategyKind::DROPS.ordinal(),
+        name: "Trigger key fixture".into(),
+        path: String::new(),
+        fields: [
+            ("EmulatorMode".into(), json!(true)),
+            ("TriggerKey".into(), key),
+        ]
+        .into(),
+    };
+
+    for (input, key) in [
+        (json!(0), 0),
+        (json!(1), 1),
+        (json!(200), 200),
+        (json!(201), 201),
+        (json!(202), 202),
+        (json!(202.0), 202),
+        (json!(-f64::EPSILON), 0),
+    ] {
+        let preview = transform(&mut vec![], &schema, &create(input), None, true).unwrap();
+        assert_eq!(preview["after"]["fields"]["TriggerKey"], key);
+    }
+
+    for (key, message) in [
+        (json!(-1), "between 0 and 202"),
+        (json!(203), "between 0 and 202"),
+        (json!(3.5), "cannot be represented as Int32"),
+        (
+            json!(i64::from(i32::MAX) + 1),
+            "cannot be represented as Int32",
+        ),
+        (json!("2"), "expected number"),
+    ] {
+        let mut full = vec![];
+        let error = refusal(transform(&mut full, &schema, &create(key), None, true));
+        assert!(error.contains(message), "{error}");
+        assert!(full.is_empty());
+    }
+}
+
+#[cfg(feature = "moonproto-diagnostics")]
+#[test]
+fn trigger_key_edit_preserves_saved_value_and_refuses_new_invalid_value_atomically() {
+    let schema = drops_schema();
+    let mut legacy = named(1, StrategyKind::DROPS, "Legacy");
+    legacy.fields.insert("TriggerKey", FieldValue::Int32(203));
+    let mut full = vec![legacy, named(2, StrategyKind::DROPS, "Other")];
+
+    for fields in [
+        vec![("EmulatorMode", json!(true))],
+        vec![("EmulatorMode", json!(true)), ("TriggerKey", json!(203))],
+    ] {
+        let action = edit(vec![part(1, &fields)]);
+        let preview = transform(&mut full.clone(), &schema, &action, None, true).unwrap();
+        assert_eq!(
+            preview["strategies"][0]["after"]["fields"]["TriggerKey"],
+            203
+        );
+    }
+    let corrected = edit(vec![part(1, &[("TriggerKey", json!(202))])]);
+    let preview = transform(&mut full.clone(), &schema, &corrected, None, true).unwrap();
+    assert_eq!(
+        preview["strategies"][0]["after"]["fields"]["TriggerKey"],
+        202
+    );
+
+    let before = full.clone();
+    let invalid = edit(vec![
+        part(1, &[("TriggerKey", json!(202))]),
+        part(2, &[("TriggerKey", json!(203))]),
+    ]);
+    let error = refusal(transform(&mut full.clone(), &schema, &invalid, None, true));
+    assert!(
+        error.contains("strategy 2") && error.contains("between 0 and 202"),
+        "{error}"
+    );
+    let error = apply(&mut full, Some(&schema), &invalid, &json!({}), 1, true).unwrap_err();
+    assert!(error.to_string().contains("nothing was sent"), "{error}");
+    assert_eq!(full, before);
+}
+
 /// Renaming through an edit of `StrategyName` is the second way to the same duplicate.
 #[test]
 fn edit_refuses_renaming_into_a_taken_name() {
     let mut full = core_with_manual();
     full.push(named(2, StrategyKind::MOON_HOOK, "Fast - hook"));
     let action = edit(vec![part(2, &[("StrategyName", json!("Fast - 1"))])]);
-    let error = refusal(transform(&mut full, &empty_schema(), &action, None));
+    let error = refusal(transform(&mut full, &empty_schema(), &action, None, true));
     assert!(error.contains("already used"), "{error}");
 }
 
@@ -106,7 +216,14 @@ fn a_refused_entry_names_its_strategy_and_sends_nothing() {
         part(2, &[("StrategyName", json!("Fast - 1"))]),
         part(1, &[]),
     ]);
-    let error = match apply(&mut full, Some(&empty_schema()), &action, &json!({}), 1) {
+    let error = match apply(
+        &mut full,
+        Some(&empty_schema()),
+        &action,
+        &json!({}),
+        1,
+        true,
+    ) {
         Ok(_) => panic!("expected a refusal"),
         // `to_string`, as the Station and the feed pass the error on: the cause must survive it.
         Err(error) => error.to_string(),
@@ -125,6 +242,7 @@ fn a_strategy_listed_twice_is_refused() {
         &empty_schema(),
         &edit(vec![part(1, &[]), part(1, &[])]),
         None,
+        true,
     ));
     assert!(error.contains("listed twice"), "{error}");
 }
@@ -133,10 +251,22 @@ fn a_strategy_listed_twice_is_refused() {
 #[test]
 fn a_batch_is_bounded_on_both_sides() {
     let mut full = core_with_manual();
-    let empty = refusal(transform(&mut full, &empty_schema(), &edit(vec![]), None));
+    let empty = refusal(transform(
+        &mut full,
+        &empty_schema(),
+        &edit(vec![]),
+        None,
+        true,
+    ));
     assert!(empty.contains("1..500"), "{empty}");
     let many = (0..=MAX_BATCH as u64).map(|id| part(id, &[])).collect();
-    let error = refusal(transform(&mut full, &empty_schema(), &edit(many), None));
+    let error = refusal(transform(
+        &mut full,
+        &empty_schema(),
+        &edit(many),
+        None,
+        true,
+    ));
     assert!(error.contains("1..500"), "{error}");
 }
 
@@ -259,18 +389,28 @@ fn selected_values_keep_saved_defaults_unknown_and_applicability_separate() {
 /// A successful saved-value read must survive a core that has not supplied its schema yet.
 #[test]
 fn selected_read_without_schema_preserves_values_and_leaves_absence_unknown() {
-    let mut row = json!({"fields":{"StopLoss":-1.5,"SellPrice":0.3}});
+    let mut row = json!({"fields":{"StopLoss":0.0,"AutoBuy":false,"SellPrice":0.3}});
     select_fields(
         &mut row,
-        &["stoploss".into(), "EmulatorMode".into()],
+        &[
+            "stoploss".into(),
+            "AUTOBUY".into(),
+            "AutoBuy".into(),
+            "EmulatorMode".into(),
+        ],
         |_| None,
     );
-    assert_eq!(row["fields"], json!({"StopLoss":-1.5}));
-    assert_eq!(
-        row["field_status"]["stoploss"]["value_origin"],
-        "saved_core_snapshot"
-    );
-    assert!(row["field_status"]["stoploss"]["applicable"].is_null());
+    assert_eq!(row["fields"], json!({"StopLoss":0.0,"AutoBuy":false}));
+    for field in ["StopLoss", "AutoBuy"] {
+        assert_eq!(
+            row["field_status"][field]["value_origin"],
+            "saved_core_snapshot"
+        );
+        assert!(row["field_status"][field]["applicable"].is_null());
+        assert!(row["field_status"][field]["effective"].is_null());
+    }
+    assert_eq!(row["field_status"].as_object().unwrap().len(), 3);
+    assert_eq!(row["absent_fields"], json!(["EmulatorMode"]));
     assert_eq!(
         row["field_status"]["EmulatorMode"]["unknown_reason"],
         "schema_unavailable"
@@ -368,13 +508,13 @@ fn null_default_projection_stays_unknown_while_saved_null_is_preserved() {
 
 #[test]
 fn strategy_page_distinguishes_full_final_page_next_and_stale_id() {
-    let page = |count, offset| strategy_page(0..count, false, offset, |n| json!(n)).unwrap();
+    let page = |count, offset| strategy_page(0..count, false, offset, true, |n| json!(n)).unwrap();
     assert_eq!(page(50, 0)["has_more"], false);
     assert_eq!(page(51, 0)["has_more"], true);
     assert_eq!(page(51, 50)["strategies"], json!([50]));
     assert_eq!(page(50, 50)["next_offset"], 50);
     assert_eq!(page(50, 51)["has_more"], false);
-    let stale = strategy_page(0..0, true, 0, |n| json!(n)).unwrap_err();
+    let stale = strategy_page(0..0, true, 0, true, |n| json!(n)).unwrap_err();
     assert!(stale.to_string().contains("same core"));
 }
 
@@ -414,4 +554,27 @@ fn retained_membership_or_stopped_engine_after_reconnect_is_unknown() {
         super::annotate_runtime(&mut row, members, Some(false), 4, true, true);
         assert_eq!(row["active"], members.is_some_and(|ids| ids.contains(&4)));
     }
+}
+
+#[test]
+fn retained_snapshot_presence_cannot_admit_a_same_or_changed_edit() {
+    for checked in [true, false] {
+        let action: Action = serde_json::from_value(json!({
+            "kind":"strategy_edit","edits":[{"id":"7","checked":checked}]
+        }))
+        .unwrap();
+        assert!(
+            super::super::require_strategy_edit_base(&action, false)
+                .unwrap_err()
+                .to_string()
+                .contains("saved strategy state is unverified")
+        );
+        assert!(super::super::require_strategy_edit_base(&action, true).is_ok());
+    }
+    let missing = strategy_page(0..0, true, 0, false, |n| json!(n)).unwrap_err();
+    assert!(
+        missing
+            .to_string()
+            .contains("current saved state is unknown")
+    );
 }

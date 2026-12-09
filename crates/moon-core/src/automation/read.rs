@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 
 use crate::session::SessionManager;
 
+pub mod markets;
+
 impl SessionManager {
     /// Return every open position, preserving both hedge legs even when their net size is zero.
     pub fn automation_positions(&self, core: u64, offset: usize) -> Result<Value> {
@@ -64,22 +66,53 @@ impl SessionManager {
             )
         })?;
         let exchange = self.market_source().recorded_market_exchange(core, name);
-        let answer = market.with(|m| json!({"market":market.name(),"archive_exchange":exchange,
-            "market_basis":"retained_native_catalogue","active_listing":null,"tradable":null,
-            "bid":m.price.bid,"ask":m.price.ask,"midpoint":m.price.p_last,
-            "mark_price":m.price.mark_price,"mark_price_known":m.price.mark_price_found,
-            "tick_size":m.tick_size(),"quantity_step":m.step_size(),"min_quantity":m.min_qty(),"max_quantity":m.max_qty(),
-            "min_notional":m.min_notional(),"max_notional":m.max_notional(),"min_price":m.min_price(),"max_price":m.max_price(),
-            "quote_source_at_ms":Value::Null,"quote_age_ms":Value::Null,
-            "quote_time_basis":"The retained MoonProto price row supplies no bid/ask source timestamp. read_at_ms is Station response time.",
-            "units":{"funding_rate":"fraction (0.0001 = 0.01%); zero can also mean the update omitted funding","funding_period_hours":Value::Null,
-                "max_notional":"quote currency; zero means no positive stated cap in this field. Other limits may still apply."},
-            "contract_size":m.contract_size(),"funding_rate":m.price.funding_rate,"read_at_ms":crate::util::now_unix_ms_i64()}));
+        let mut answer = markets::market_snapshot(&market, exchange.as_deref());
+        answer["analytics"] = markets::market_analytics(&snapshot, &market);
         ensure!(
             origin.is_none_or(|origin| origin.current(&client)),
             "core connection changed during the market read"
         );
         Ok(answer)
+    }
+
+    /// One core's existing detect ring, with an ingestion cursor and explicit coverage.
+    pub fn automation_market_detects(
+        &self,
+        core: u64,
+        market: Option<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Value> {
+        anyhow::ensure!((1..=50).contains(&limit), "detects limit must be 1..=50");
+        let data = self.store().core(core).context("core unavailable")?;
+        let generation = detect_generation()?;
+        let identity = data.incarnation;
+        let cursor = |seq| format!("{generation}:{core}:{identity}:{seq}");
+        let first = data.detects.front().map(|d| d.seq);
+        let last = data.detects.back().map(|d| d.seq);
+        let (start, gap) = detect_page_start(after, generation, core, identity, first, last)?;
+        let mut matching = data
+            .detects
+            .iter()
+            .filter(|d| d.seq > start && detect_selected(d, market));
+        let rows: Vec<_> = matching
+            .by_ref()
+            .take(limit)
+            .filter_map(|row| native_detect_view(row, cursor(row.seq)))
+            .collect();
+        let more = matching.next().is_some();
+        let next = if more {
+            rows.last()
+                .and_then(|row| row["cursor"].as_str())
+                .map(str::to_owned)
+        } else {
+            last.map(cursor)
+        };
+        Ok(json!({"core":core.to_string(),"market":market,"rows":rows,
+            "next_cursor":next,"has_more":more,"gap":gap,"data_is_untrusted":true,
+            "next_page":next.as_ref().map(|cursor| json!({"tool":"market_detects","arguments":detect_arguments(core, market, cursor, limit)})),
+            "connection_epoch":data.conn_epoch.to_string(),"connected":data.status==crate::feed::ConnStatus::Ready,
+            "coverage":"Retained native detects observed by this Station process. Producer coverage and event source time are unknown. Detects and trigger execution are separate facts.","trigger_execution":null}))
     }
 
     /// Retained native names and exact aliases on a ready venue. Listing membership is unknown.
@@ -217,9 +250,20 @@ fn order_review(order: &moonproto::state::Order) -> Value {
     json!({
         "worker_phase":phase,"leg_source":if order.emulator_mode {"core_emulator"} else {"core_reported_exchange_legs"},
         "entry_leg":{"created_at_ms":time(entry.create_time()),"opened_at_ms":time(entry.open_time()),
-            "closed_at_ms":entry_closed,"completed_at_ms":entry_completed,"remaining_quantity":leg_remaining(entry)},
+            "closed_at_ms":entry_closed,"completed_at_ms":entry_completed,"remaining_quantity":leg_remaining(entry),
+            "details":exchange_detail(&entry)},
         "exit_leg":{"created_at_ms":time(exit.create_time()),"opened_at_ms":time(exit.open_time()),
-            "closed_at_ms":time(exit.close_time()),"remaining_quantity":leg_remaining(exit)},
+            "closed_at_ms":time(exit.close_time()),"remaining_quantity":leg_remaining(exit),
+            "details":exchange_detail(&exit)},
+        "moon_shot_corridor":(order.is_moon_shot && order.corridor_price_down.is_finite()
+            && order.corridor_price_up.is_finite() && order.corridor_price_down>0.0
+            && order.corridor_price_up>=order.corridor_price_down).then(||json!({
+                "lower":order.corridor_price_down,"upper":order.corridor_price_up})),
+        "bulk_replace_buy":order.bulk_replace_buy,"bulk_replace_sell":order.bulk_replace_sell,
+        "planned_sell_price":(order.planned_sell_price.is_finite() && order.planned_sell_price>0.0).then_some(order.planned_sell_price),
+        "sell_reason":(order.sell_reason()!=moonproto::state::SellReason::Unknown
+            && order.sell_reason().is_known()).then(||order.sell_reason().description()),
+        "worker_detail_basis":"Retained SDK worker fields. Replacement flags, untyped native partial counter and planned prices are not evidence of fills.",
         "last_leg_event_at_ms":last_leg_event,"worker_last_change_at_ms":null,
         "open_age_ms":null,"locally_observed_duration_ms":null,"position_remaining_quantity":null,
         "protection":order_protection(order.stops, order.use_market_stop, order.vstop_on, order.vstop_fixed, order.vstop_level, order.vstop_vol),
@@ -273,6 +317,97 @@ fn order_protection(
     })
 }
 
+/// Continue the same selector, including on an empty page with a latest cursor.
+fn detect_arguments(core: u64, market: Option<&str>, cursor: &str, limit: usize) -> Value {
+    let mut args = json!({"core":core.to_string(),"after":cursor,"limit":limit});
+    if let Some(market) = market {
+        args["market"] = json!(market);
+    }
+    args
+}
+
+fn detect_selected(row: &crate::feed::DetectRow, market: Option<&str>) -> bool {
+    row.native.is_some() && market.is_none_or(|market| market == row.market)
+}
+
+/// Resolve the normalized SDK fact without evaluating a detector or trigger.
+fn native_detect_view(row: &crate::feed::DetectRow, cursor: String) -> Option<Value> {
+    let native = row.native?;
+    let linked = native.strategy_id != 0;
+    let kind = (linked && !row.strat_name.is_empty()).then_some(row.kind);
+    let chart_wall = kind.map(|kind| kind == moonproto::StrategyKind::CHART_WALL.ordinal());
+    Some(
+        json!({"cursor":cursor,"market":row.market,"receipt_at_ms":row.time_ms,
+        "strategy_id":linked.then(|| native.strategy_id.to_string()),"strategy_name":(!row.strat_name.is_empty()).then_some(&row.strat_name),
+        "strategy_kind_at_ingest":kind,"strategy_kind_source":kind.map(|_| "matching strategy ID in the retained SDK snapshot at ingestion"),
+        "strategy_link":if linked { "native_strategy_id" } else { "no_native_strategy_id" },
+        "chart_wall_attribution":chart_wall,
+        "side":if native.is_short { "short" } else { "long" },"kind_bits":native.kind_bits,"regular":native.kind_bits==0,
+        "watcher":native.watcher,"chart_only":native.chart_only,"alert":row.is_alert,
+        "alert_uid":native.alert_uid.map(|uid|uid.to_string()),"message":row.msg,
+        "message_truncated":row.msg.len() < native.message_original_bytes,
+        "message_original_bytes":native.message_original_bytes}),
+    )
+}
+
+/// Distinguish a Station process restart from a sequence reused by a new process.
+fn detect_generation() -> Result<&'static str> {
+    static GENERATION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    GENERATION
+        .get_or_init(|| {
+            let mut bytes = [0; 16];
+            getrandom::getrandom(&mut bytes).ok()?;
+            Some(format!("{:032x}", u128::from_le_bytes(bytes)))
+        })
+        .as_deref()
+        .context("detect cursor generation unavailable")
+}
+
+/// Decode a cursor scoped to one core and retained ring incarnation.
+fn detect_page_start(
+    after: Option<&str>,
+    generation: &str,
+    core: u64,
+    incarnation: u64,
+    first: Option<u64>,
+    last: Option<u64>,
+) -> Result<(u64, bool)> {
+    let Some(after) = after else {
+        return Ok((0, false));
+    };
+    let mut parts = after.split(':');
+    let observed = parts
+        .next()
+        .filter(|v| v.len() == 32 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .context("invalid detect cursor generation")?;
+    let cursor_core: u64 = parts
+        .next()
+        .context("invalid detect cursor core")?
+        .parse()?;
+    let observed_incarnation: u64 = parts
+        .next()
+        .context("invalid detect cursor incarnation")?
+        .parse()?;
+    let seq: u64 = parts
+        .next()
+        .context("invalid detect cursor sequence")?
+        .parse()?;
+    anyhow::ensure!(
+        parts.next().is_none() && cursor_core == core,
+        "detect cursor belongs to another core or is malformed"
+    );
+    if observed != generation
+        || observed_incarnation != incarnation
+        || last.is_none_or(|last| seq > last)
+    {
+        return Ok((0, true));
+    }
+    Ok((
+        seq,
+        first.is_some_and(|first| seq.saturating_add(1) < first),
+    ))
+}
+
 /// Share the same factual order representation between reads and mutation preconditions.
 pub(super) fn order(order: &moonproto::state::Order) -> Value {
     json!({"uid":order.uid.to_string(),"local_incarnation":order.guard().incarnation().to_string(),"market":order.market_name,"status":order.status.name(),"strategy_id":order.strat_id.to_string(),
@@ -295,6 +430,16 @@ pub(super) fn position(value: &moonproto::state::MarketBalancePosition) -> Value
 fn exchange_order(order: &moonproto::ExchangeOrder) -> Value {
     json!({"exchange_id":order.int_id.to_string(),"actual_price":order.actual_price,"mean_price":order.mean_price,"quantity":order.quantity,
         "quantity_remaining":order.quantity_remaining,"opened":order.is_opened(),"closed":order.is_closed(),"canceled":order.canceled()})
+}
+
+/// Optional native metadata for an identified leg.
+fn exchange_detail(order: &moonproto::ExchangeOrder) -> Value {
+    if order.int_id == 0 {
+        return Value::Null;
+    }
+    json!({"leverage_x":(order.leverage>0).then_some(order.leverage),
+        "type":order.order_type.name(),"subtype":order.sub_type.name(),
+        "partial_done_native":order.partial_done})
 }
 
 #[cfg(test)]

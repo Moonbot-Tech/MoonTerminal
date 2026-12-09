@@ -84,7 +84,11 @@ fn an_unvalued_funding_row_is_counted_not_summed() {
     funding.profit_usdt = None;
     let stats = of([Trade::sample(1, 7, "ACE", 1, 2.0), funding].iter());
     assert_eq!(stats.value("unvalued"), Some(1.0));
-    assert_eq!(stats.value("funding_usdt"), Some(0.0));
+    assert_eq!(stats.value("funding_usdt"), None);
+    assert_eq!(
+        stats.usdt_coverage().unwrap()["funding_profit"],
+        json!({"observed_rows":0,"missing_rows":1})
+    );
     assert_eq!(
         stats.value("max_drawdown_usdt"),
         Some(0.0),
@@ -123,5 +127,63 @@ fn issue54_finite_ninety_nine_is_distinct_from_zero_gross_loss() {
         "undefined_zero_over_zero"
     );
     assert_eq!(of([&missing]).value("losses"), None);
-    assert!(of([&missing]).native.is_empty());
+    assert_eq!(of([&missing]).output("native_profit"), json!({}));
+}
+
+#[test]
+fn unconverted_usdc_stays_visible_in_native_totals_and_drawdown() {
+    let mut hl = Trade::sample(81, 1, "DOGE", 1000, -0.01254138);
+    hl.currency = Some("USDC");
+    hl.profit_usdt = None;
+    hl.volume_usdt = None;
+    hl.volume_native = Some(10.45115);
+    let only = of([&hl]);
+    for metric in [
+        "profit_usdt_sum",
+        "gross_win_usdt",
+        "gross_loss_usdt",
+        "profit_factor",
+        "volume_usdt",
+    ] {
+        assert_eq!(only.output(metric), Value::Null, "{metric}");
+    }
+    assert_eq!(only.profit_factor_state(), "unavailable");
+    assert_eq!(only.output("native_profit"), json!({"USDC":-0.01254138}));
+    let observed = only.output("native_totals");
+    assert_eq!(observed["USDC"]["closed_trade_drawdown"], 0.01254138);
+    assert_eq!(observed["USDC"]["entry_volume"], 10.45115);
+    let usdt = Trade::sample(79, 1, "DOGE", 2000, 3.0);
+    let mixed = of([&hl, &usdt]);
+    assert_eq!(mixed.output("profit_usdt_sum"), 3.0);
+    assert_eq!(mixed.output("unvalued"), 1);
+    assert_eq!(mixed.output("native_totals")["USDT"]["profit_sum"], 3.0);
+    assert_eq!(mixed.output("max_drawdown_usdt"), Value::Null);
+    assert_eq!(mixed.profit_factor_state(), "partial_valued_trades");
+    assert_eq!(
+        mixed.usdt_coverage().unwrap()["entry_volume"],
+        json!({"observed_rows":1,"missing_rows":1})
+    );
+}
+
+#[test]
+fn observed_zero_and_volume_only_valuation_stay_numeric() {
+    let zero = Trade::sample(1, 7, "ACE", 1, 0.0);
+    let mut volume_only = zero.clone();
+    volume_only.profit_usdt = None;
+    volume_only.volume_usdt = Some(0.0);
+    let full = of([&zero]);
+    assert_eq!(full.value("gross_win_usdt"), Some(0.0));
+    assert_eq!(full.value("gross_loss_usdt"), Some(0.0));
+    assert!(full.usdt_coverage().is_none());
+    let partial = of([&volume_only]);
+    assert_eq!(partial.value("volume_usdt"), Some(0.0));
+    assert_eq!(partial.value("profit_usdt_sum"), None);
+    assert_eq!(
+        partial.usdt_coverage().unwrap()["entry_volume"],
+        json!({"observed_rows":1,"missing_rows":0})
+    );
+
+    let mut funding_zero = zero;
+    funding_zero.reason = Reason::Funding;
+    assert_eq!(of([&funding_zero]).value("funding_usdt"), Some(0.0));
 }

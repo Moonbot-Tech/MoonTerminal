@@ -302,16 +302,12 @@ pub enum FeedMsg {
     /// Core report profit counters sent on `ProfitStateUpdated`, shown beside the AutoStart loss
     /// caps and reset through [`CoreCmd::ResetProfit`].
     ProfitState(ProfitState),
-    /// Forget everything known about the core's run state: a DIFFERENT MoonBot process now answers
-    /// on this connection (`LifecycleEvent::ServerRestart`, a changed `PeerAppToken`), or the core
-    /// switched its market and stopped its strategies (`LifecycleEvent::MarketChanged`).
-    ///
-    /// On a restart MoonProto keeps its own retained settings/strategy state — it clears only news
-    /// and session profits — so the values behind it describe the process that just went away; on
-    /// a market change it starts from an empty snapshot, and the core stopped its strategies.
-    /// Either way the core has to speak for itself again, the same reason the store drops
-    /// `server_version`.
+    /// Forget the retained run state after a market change stopped the core's strategies.
     RunStateForgotten,
+    /// A different MoonBot process now answers on the retained client
+    /// (`LifecycleEvent::ServerRestart`, a changed `PeerAppToken`).
+    /// Forget the old run state and retire current links on operation receipts.
+    CoreProcessRestarted,
     /// The exchange identity this client published may no longer describe the core, and only a
     /// fresh client can learn the new one (#734).
     ///
@@ -338,6 +334,11 @@ pub enum FeedMsg {
     /// "active" and "stopped" describe the process now answering, not a retained earlier one.
     /// Read only by station automation; `None` withdraws the proof.
     StrategyRuntimeObserved(Option<crate::automation::ConnectionOrigin>),
+    /// The SDK applied a full saved-strategy snapshot on this connection. Used by Station reads.
+    StrategySnapshotObserved {
+        saved: Option<crate::automation::ConnectionOrigin>,
+        schema: Option<crate::automation::ConnectionOrigin>,
+    },
     /// Core account hedge mode for dual-side positions, sent on `HedgeModeUpdated`.
     HedgeMode(bool),
     /// Exchange API-key expiration for this core, sent on a successful

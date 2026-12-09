@@ -1,27 +1,106 @@
 //! Station-owner tool state: previews, receipts, diagnostic leases and a bounded event journal.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::sync::mpsc;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use moon_core::automation::{Action, Authorization, Receipt, SentRevision, Submission};
+use moon_core::automation::{
+    Action, Authorization, Receipt, SentRevision, StrategyMatch, Submission,
+    markets::{MarketCatalogueQuery, MarketProbeKind},
+};
 use moon_core::config::AppConfig;
-use moon_core::session::SessionManager;
+use moon_core::session::{
+    SessionManager,
+    store::{CoreData, CoreStore},
+};
 use moon_core::station_api::mcp::{AuditEntry, Scope};
 use serde_json::{Value, json};
 
 use super::{
-    Shared, auth,
+    Caller, OwnerReply, Shared, auth,
     capture::Captures,
+    market_diagnostics::Diagnostics,
     tools::{number, optional_number, string},
 };
 
+/// Operation handles belong to the authenticated caller, never to the transport address or
+/// a caller-supplied identity. The two transports have disjoint identity namespaces.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ActionIdentity {
+    Mcp(String),
+    #[cfg(target_os = "linux")]
+    Unix(u32),
+}
+
+/// A transport-verified actor with a live scope check and an admission journal.
+pub(crate) trait ActionAccess: Send + Sync {
+    /// Exact authenticated identity in this transport namespace.
+    fn identity(&self) -> ActionIdentity;
+    /// Recheck current authority before dispatch.
+    fn check(&self, scope: Scope, core: u64) -> Result<()>;
+    /// Record admission before dispatch.
+    fn audit(&self, entry: AuditEntry) -> Result<()>;
+    /// Record the latest observed outcome in the caller’s private journal.
+    fn audit_outcome(&self, operation: &str, outcome: &str) -> Result<()>;
+    /// Recover a historical result under the same caller’s current permissions.
+    fn operation_receipt(&self, _id: &str) -> Result<Option<AuditEntry>> {
+        Ok(None)
+    }
+}
+
+/// Keep the same live grant and audit checks for existing MCP callers.
+struct McpAccess {
+    auth: Arc<Mutex<auth::Auth>>,
+    who: auth::Principal,
+}
+
+impl ActionAccess for McpAccess {
+    fn operation_receipt(&self, id: &str) -> Result<Option<AuditEntry>> {
+        Ok(self
+            .auth
+            .lock()
+            .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
+            .operation_receipt(&self.who, id, auth::now())?
+            .cloned())
+    }
+
+    fn identity(&self) -> ActionIdentity {
+        ActionIdentity::Mcp(self.who.grant_id.clone())
+    }
+
+    fn check(&self, scope: Scope, core: u64) -> Result<()> {
+        self.auth
+            .lock()
+            .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
+            .check(&self.who, scope, &[core], auth::now())?;
+        Ok(())
+    }
+
+    /// Record admission in the existing MCP authorization store under the grant ID.
+    fn audit(&self, mut entry: AuditEntry) -> Result<()> {
+        entry.grant_id.clone_from(&self.who.grant_id);
+        self.auth
+            .lock()
+            .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
+            .audit(entry)
+    }
+
+    /// Update the existing MCP journal after the owner observes the result.
+    fn audit_outcome(&self, operation: &str, outcome: &str) -> Result<()> {
+        self.auth
+            .lock()
+            .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
+            .audit_outcome(operation, outcome)
+    }
+}
+
 /// One preview is also its idempotency key; applying it twice cannot submit twice.
 struct Operation {
-    who: auth::Principal,
+    who: Arc<dyn ActionAccess>,
     core: u64,
     epoch: u64,
+    incarnation: u64,
     origin: Option<moon_core::automation::ConnectionOrigin>,
     action: Action,
     expected: Value,
@@ -39,24 +118,83 @@ struct Operation {
 
 /// Most adjusted strategies one result details; the rest are listed by id only.
 const MAX_ADJUSTED_DETAILS: usize = 50;
+const MAX_SAVED_DETAILS: usize = 8;
 
 impl Operation {
+    /// A process restart can reuse the retained row, while an ordinary reconnect can
+    /// change the connection epoch without replacing the process.
+    fn same_incarnation(&self, core: Option<&CoreData>) -> bool {
+        core.is_some_and(|core| core.operation_incarnation() == self.incarnation)
+    }
+
+    /// Whether a Station result still waits for feed admission or saved-edit evidence.
+    fn awaiting_evidence(&self) -> bool {
+        self.receipt.is_some()
+            || self.admission.is_some()
+            || (self.result["status"] == "submitted" && !self.sent.is_empty())
+    }
+
+    /// Present old completed receipts as history, leaving unresolved operations unknown.
+    fn visible_result(&self, same_incarnation: bool) -> Value {
+        if same_incarnation {
+            return self.result.clone();
+        }
+        let reason = "core incarnation changed before the operation receipt was observed; do not retry automatically";
+        let mut result = if !self.awaiting_evidence() {
+            self.result.clone()
+        } else if self.result["status"] == "submitted" && !self.sent.is_empty() {
+            self.resolved(Some(reason))
+        } else {
+            json!({"status":"unknown","execution_confirmed":false,"reason":reason})
+        };
+        suppress_current_links(&mut result);
+        result
+    }
+
+    /// Attach live core state only to a receipt from the current retained core incarnation.
+    fn receipt_view(
+        &self,
+        id: &str,
+        same_incarnation: bool,
+        core_state: impl FnOnce() -> Value,
+    ) -> Value {
+        json!({"operation_id":id,"core":self.core.to_string(),"receipt_source":"station_memory",
+            "result":self.visible_result(same_incarnation),"same_core_incarnation":same_incarnation,
+            "core_state":same_incarnation.then(core_state),
+            "instruction":"Compare current core state when present. A historical receipt can describe a previous core with this ID. A receipt alone is not proof of execution. Never automatically retry unknown trading outcomes."})
+    }
+
+    /// Drop unresolved channels from a removed incarnation without consuming a late reply.
+    fn retire_pending(&mut self) -> Option<Value> {
+        if !self.awaiting_evidence() {
+            return None;
+        }
+        let result = self.visible_result(false);
+        self.receipt = None;
+        self.admission = None;
+        self.sent.clear();
+        Some(result)
+    }
+
     /// A matching strategy event proves the saved values; a timeout never resubmits an edit.
     ///
     /// Each sent strategy resolves on its own as the core answers it. A new result is returned
     /// once every one has an answer, or the wait ran out, so a batch reports once rather than a
     /// strategy at a time.
-    fn strategy_resolution(&mut self, session: &SessionManager) -> Option<Value> {
+    fn strategy_resolution(
+        &mut self,
+        data: &CoreData,
+        mut lookup: impl FnMut(&SentRevision, &Value) -> Option<Value>,
+    ) -> Option<Value> {
         if self.result["status"] != "submitted" || self.sent.is_empty() {
             return None;
         }
-        let data = session.store().core(self.core)?;
-        if data.conn_epoch != self.epoch {
+        if !self.same_incarnation(Some(data)) || data.conn_epoch != self.epoch {
             return Some(self.resolved(Some("core reconnected before resolution")));
         }
         for sent in &self.sent {
             if !self.outcomes.contains_key(&sent.id) {
-                if let Some(found) = session.automation_strategy_resolution(self.core, sent) {
+                if let Some(found) = lookup(sent, &self.expected[sent.id.to_string()]) {
                     self.outcomes.insert(sent.id, found);
                 }
             }
@@ -69,6 +207,72 @@ impl Operation {
                 "No matching strategy resolution before timeout; read actual values before another edit.",
             ))
         })
+    }
+
+    /// Current agreement is independent of the operation's SDK disposition and saved echo.
+    fn current_saved_observation(&self, session: &SessionManager) -> Option<Value> {
+        if self.sent.is_empty()
+            || !session.store().core(self.core).is_some_and(|core| {
+                self.same_incarnation(Some(core)) && core.conn_epoch == self.epoch
+            })
+        {
+            return None;
+        }
+        let observations = self.sent.iter().take(MAX_SAVED_DETAILS).map(|sent| {
+            let id = sent.id.to_string();
+            let request = &self.expected[&id];
+            let names = moon_core::automation::strategy_request_field_names(request);
+            let observation = session.automation_saved_observation(self.core, sent.id, request);
+            let mut observed = json!({"id":id,
+                "source":observation.as_ref().map(|_| "current_saved_core_snapshot"),
+                "coverage":if observation.is_some() { "observed" } else { "unknown" },
+                "observation":observation,
+                "causal_confirmation":null,
+                "strategy_read":{"tool":"strategy_read","arguments":{"core":self.core.to_string(),"strategy_id":id}}});
+            if !names.is_empty() && names.len() <= 64 {
+                observed["strategy_read"]["arguments"]["fields"] = json!(names);
+            }
+            observed
+        }).collect::<Vec<_>>();
+        let checkbox_observed = observations.iter().any(|row| {
+            row["observation"]["attributes"]["checked"]["status"] == "equal"
+                && row["observation"]["pending_edit"] == false
+        });
+        let mut view = json!({"connection_epoch":self.epoch,"strategies":observations,
+            "details_omitted":self.sent.len().saturating_sub(MAX_SAVED_DETAILS)});
+        if checkbox_observed && self.who.check(Scope::Trading, self.core).is_ok() {
+            view["reconcile_preview"] = start_continuation(self.core);
+        }
+        Some(view)
+    }
+
+    fn current_trading_observation(
+        &self,
+        data: &CoreData,
+        observe_strategy_engine: impl FnOnce() -> Option<bool>,
+    ) -> Option<Value> {
+        let Action::Trading { running } = self.action else {
+            return None;
+        };
+        if !self.submitted || !self.same_incarnation(Some(data)) {
+            return None;
+        }
+        let ready = data.status == moon_core::feed::ConnStatus::Ready;
+        let trading = if ready && data.strategies_running_confirmed {
+            data.strategies_running
+        } else {
+            observe_strategy_engine()
+        };
+        let started = data
+            .runtime_state
+            .filter(|_| ready && data.runtime_state_confirmed)
+            .map(|state| state.is_started);
+        Some(trading_observation(
+            running,
+            data.conn_epoch,
+            trading,
+            started,
+        ))
     }
 
     /// This operation's final strategy result; see [`strategy_result`].
@@ -143,6 +347,8 @@ fn strategy_result(
 ) -> Value {
     let mut by_status: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut adjusted = Vec::new();
+    let mut saved_echo = Vec::new();
+    let mut complete = true;
     for sent in sent {
         let found = outcomes.get(&sent.id);
         let status = found
@@ -152,6 +358,13 @@ fn strategy_result(
             .entry(status)
             .or_default()
             .push(sent.id.to_string());
+        let echo = found.and_then(|found| found.get("echo"));
+        complete &= echo.is_some_and(|echo| echo["requested_state_observed"] == true);
+        if saved_echo.len() < MAX_SAVED_DETAILS {
+            saved_echo.push(json!({"id":sent.id.to_string(),
+                "sent_revision":{"version":sent.version,"last_date":sent.last_date.to_string()},
+                "observation":echo}));
+        }
         if let Some(kept) = found.and_then(|found| found.get("kept_by_core")) {
             adjusted.push(json!({"id":sent.id.to_string(),"kept_by_core":kept}));
         }
@@ -160,8 +373,11 @@ fn strategy_result(
         .into_iter()
         .find(|status| by_status.contains_key(status))
         .unwrap_or("unknown");
-    let mut result = json!({"status":status,"execution_confirmed":status == "confirmed",
-        "confirmation_scope":"saved strategy values","runtime_membership":"read strategy_list on this core; a saved edit does not stop or start a running strategy","strategies":by_status});
+    let mut result = json!({"status":status,"execution_confirmed":status == "confirmed" && complete,
+        "confirmation_scope":"status is SDK revision disposition. Full saved confirmation requires observed agreement for every explicitly requested attribute. Runtime and order effects require separate evidence.",
+        "runtime_membership":"read strategy_list on this core; saved checkbox edits reconcile at explicit Start",
+        "strategies":by_status,"saved_echo":{"source":"SDK strategy resolution snapshot","strategies":saved_echo,
+        "details_omitted":sent.len().saturating_sub(MAX_SAVED_DETAILS)}});
     if !adjusted.is_empty() {
         result["adjusted_details_omitted"] =
             json!(adjusted.len().saturating_sub(MAX_ADJUSTED_DETAILS));
@@ -174,19 +390,55 @@ fn strategy_result(
     result
 }
 
-/// Events are scoped on read; only a grant's own operation events are visible to that grant.
+fn trading_observation(
+    running: bool,
+    epoch: u64,
+    trading: Option<bool>,
+    started: Option<bool>,
+) -> Value {
+    json!({"connection_epoch":epoch,"requested_running":running,"trading":trading,
+        "runtime_started":started,"requested_state_observed":trading.map(|value| value == running),
+        "causal_confirmation":null})
+}
+
+/// Keep historical result evidence while dropping current navigation and state.
+fn suppress_current_links(result: &mut Value) {
+    if let Some(fields) = result.as_object_mut() {
+        fields.remove("runtime_read");
+        fields.remove("runtime_membership");
+    }
+}
+
+/// Core state is shared by readable core; operation outcomes are private to the actor.
 struct Event {
     seq: u64,
     core: u64,
-    grant: Option<String>,
+    actor: Option<ActionIdentity>,
+    receipt_incarnation: Option<u64>,
     data: Value,
+}
+
+impl Event {
+    fn view(&self, core: Option<&CoreData>) -> Value {
+        let mut data = self.data.clone();
+        if let Some(incarnation) = self.receipt_incarnation {
+            let same = core.is_some_and(|core| core.operation_incarnation() == incarnation);
+            data["same_core_incarnation"] = json!(same);
+            if !same {
+                suppress_current_links(&mut data["result"]);
+            }
+        }
+        json!({"cursor":self.seq,"core":self.core.to_string(),"event":data})
+    }
 }
 
 /// Mutable state lives alongside the existing SessionManager owner, not on HTTP workers.
 #[derive(Default)]
-pub(super) struct Owner {
+pub(crate) struct Owner {
+    pub(super) books: super::book_observation::Books,
     operations: BTreeMap<String, Operation>,
     captures: Captures,
+    diagnostics: Diagnostics,
     states: BTreeMap<u64, Value>,
     events: VecDeque<Event>,
     sequence: u64,
@@ -194,31 +446,53 @@ pub(super) struct Owner {
 
 impl Owner {
     /// Maintain bounded leases and collect receipts; no polling of heavy snapshots is performed here.
-    pub fn tick(&mut self, session: &SessionManager, cfg: &AppConfig, shared: &Shared) {
+    pub(super) fn tick(&mut self, session: &SessionManager, cfg: &AppConfig, shared: &Shared) {
         self.captures.tick(session, cfg, shared);
+        self.tick_operations(session);
+        self.tick_states(session);
+    }
+
+    /// The local socket and MCP observe the same in-flight operations after each owner drain.
+    fn tick_operations(&mut self, session: &SessionManager) {
         self.operations
             .retain(|_, operation| Instant::now() < operation.retain_until);
         let mut events = Vec::new();
         for (id, operation) in &mut self.operations {
-            let Some(result) = operation
-                .take_receipt()
-                .or_else(|| operation.strategy_resolution(session))
-            else {
-                continue;
+            let core = operation.core;
+            let current = session
+                .store()
+                .core(core)
+                .filter(|data| operation.same_incarnation(Some(data)));
+            let evidence = if let Some(data) = current {
+                operation.take_receipt().or_else(|| {
+                    operation.strategy_resolution(data, |sent, expected| {
+                        session.automation_strategy_resolution(core, sent, expected)
+                    })
+                })
+            } else {
+                operation.retire_pending()
             };
+            let Some(result) = evidence else { continue };
             operation.result = result.clone();
             events.push((
                 operation.core,
-                Some(operation.who.grant_id.clone()),
+                operation.who.identity(),
+                operation.incarnation,
                 json!({"kind":"operation_receipt","operation_id":id,"result":result}),
             ));
-            if let Ok(mut auth) = shared.auth.lock() {
-                let outcome = result["status"].as_str().unwrap_or("unknown");
-                if let Err(e) = auth.audit_outcome(id, outcome) {
-                    log::error!("MCP audit receipt could not be saved: {e}");
-                }
+            let outcome = result["status"].as_str().unwrap_or("unknown");
+            if let Err(e) = operation.who.audit_outcome(id, outcome) {
+                log::error!("operation audit receipt could not be saved: {e}");
             }
         }
+        for (core, actor, incarnation, data) in events {
+            self.event(core, Some(actor), Some(incarnation), data);
+        }
+    }
+
+    /// Record core-state changes for authorized event readers.
+    fn tick_states(&mut self, session: &SessionManager) {
+        let mut events = Vec::new();
         for core in session.sessions() {
             let Some(data) = session.store().core(core.id) else {
                 continue;
@@ -227,28 +501,31 @@ impl Owner {
                 "runtime_started":data.runtime_state.map(|s| s.is_started),"autodetect":data.runtime_state.map(|s| s.auto_detect_active)});
             if self.states.get(&core.id) != Some(&state) {
                 self.states.insert(core.id, state.clone());
-                events.push((
-                    core.id,
-                    None,
-                    json!({"kind":"core_state_changed","state":state}),
-                ));
+                events.push((core.id, json!({"kind":"core_state_changed","state":state})));
             }
         }
         self.states
             .retain(|id, _| session.sessions().iter().any(|s| s.id == *id));
-        for (core, grant, data) in events {
-            self.event(core, grant, data);
+        for (core, data) in events {
+            self.event(core, None, None, data);
         }
     }
 
     /// Append one event on change, retaining only the latest 512 and an absolute sequence cursor.
-    fn event(&mut self, core: u64, grant: Option<String>, mut data: Value) {
+    fn event(
+        &mut self,
+        core: u64,
+        actor: Option<ActionIdentity>,
+        receipt_incarnation: Option<u64>,
+        mut data: Value,
+    ) {
         self.sequence = self.sequence.saturating_add(1);
         data["at_ms"] = json!(auth::now());
         self.events.push_back(Event {
             seq: self.sequence,
             core,
-            grant,
+            actor,
+            receipt_incarnation,
             data,
         });
         while self.events.len() > 512 {
@@ -256,28 +533,59 @@ impl Owner {
         }
     }
 
+    fn read_events(
+        &self,
+        after: u64,
+        actor: &ActionIdentity,
+        can_read: impl Fn(u64) -> bool,
+        store: &CoreStore,
+    ) -> (Value, Vec<u64>) {
+        let visible: Vec<_> = self
+            .events
+            .iter()
+            .filter(|e| {
+                e.seq > after && can_read(e.core) && e.actor.as_ref().is_none_or(|id| id == actor)
+            })
+            .take(100)
+            .collect();
+        let cursor = visible.last().map_or(self.sequence, |event| event.seq);
+        let cores: BTreeSet<_> = visible.iter().map(|event| event.core).collect();
+        let events: Vec<_> = visible
+            .iter()
+            .map(|event| event.view(store.core(event.core)))
+            .collect();
+        (
+            json!({"events":events,"next_cursor":cursor,"gap":after > self.sequence || self.events.front().is_some_and(|first| after>0 && after.saturating_add(1)<first.seq),
+            "delivery":"poll while connected; the AI host must schedule observation and notifications"}),
+            cores.into_iter().collect(),
+        )
+    }
+
     /// Dispatch only named, bounded semantic tools; all core selections are checked before reading.
-    pub fn call(
+    pub(super) fn call(
         &mut self,
         session: &SessionManager,
         cfg: &AppConfig,
         shared: &Shared,
-        who: &auth::Principal,
+        who: &Caller,
         name: &str,
         args: Value,
-    ) -> Result<Value> {
-        let grant = shared
-            .auth
-            .lock()
-            .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
-            .check(who, Scope::Read, &[], auth::now())?;
+    ) -> Result<OwnerReply> {
+        let access = who.access(shared, Scope::Read, &[])?;
+        let scopes = |id| {
+            access
+                .iter()
+                .find(|entry| entry.core == id)
+                .map(|entry| &entry.scopes)
+        };
         let core = args
             .get("core")
             .map(moon_core::automation::ids::parse)
             .transpose()?;
         if let Some(core) = core {
-            authorize(shared, who, Scope::Read, &[core])?;
+            who.check(shared, Scope::Read, &[core])?;
         }
+        let mut reply_scope: Vec<_> = core.into_iter().collect();
         let require_core = || core.context("core must be a stable core ID");
         let mut result = match name {
             "station_overview" => {
@@ -285,7 +593,8 @@ impl Owner {
                     .servers
                     .iter()
                     .filter_map(|server| {
-                        let scopes = grant.scopes_on(server.id)?;
+                        let scopes = scopes(server.id)?;
+                        reply_scope.push(server.id);
                         let mut state = brief(&core_status(session, server.id));
                         state["name"] = json!(server.name);
                         state["permissions"] = json!(scopes);
@@ -345,7 +654,15 @@ impl Owner {
                         answer
                     };
                     answer["knowledge"] = knowledge.metadata();
-                    return Ok(answer);
+                    attach_start_preview(
+                        &mut answer,
+                        core,
+                        who.check(shared, Scope::Trading, &[core]).is_ok(),
+                    );
+                    return Ok(OwnerReply::ScopedValue {
+                        cores: reply_scope,
+                        value: answer,
+                    });
                 }
                 if fields.is_empty() {
                     session.automation_strategies(core, Some(id), 0)?
@@ -353,15 +670,101 @@ impl Owner {
                     session.automation_strategy_read(core, id, &fields)?
                 }
             }
-            "strategy_schema" => session.automation_schema_selected(
-                require_core()?,
-                optional_number(&args, "strategy_kind").map(|v| v as u8),
-                args.get("field").and_then(Value::as_str),
-                args.get("field_prefix").and_then(Value::as_str),
-                number(&args, "offset", 0) as usize,
-            )?,
+            "strategy_schema" => {
+                let core = require_core()?;
+                let kind = optional_number(&args, "strategy_kind").map(|v| v as u8);
+                let mut schema = if let Some(view) = args["view"].as_str() {
+                    ensure!(
+                        ["field", "field_prefix", "offset", "compact"]
+                            .iter()
+                            .all(|key| args.get(key).is_none()),
+                        "view is mutually exclusive with field, field_prefix, offset and compact"
+                    );
+                    let fields: Vec<String> = serde_json::from_value(
+                        args.get("fields").cloned().unwrap_or_else(|| json!([])),
+                    )?;
+                    session.automation_schema_view(
+                        core,
+                        view,
+                        kind,
+                        args["strategy_kind_name"].as_str(),
+                        &fields,
+                    )?
+                } else {
+                    ensure!(args.get("fields").is_none(), "fields requires view=kind");
+                    session.automation_schema_selected(
+                        core,
+                        kind,
+                        args["field"].as_str(),
+                        args["field_prefix"].as_str(),
+                        number(&args, "offset", 0) as usize,
+                    )?
+                };
+                if schema.get("unavailable_count").is_some() {
+                    schema["unavailable_read"] = json!({"tool":"strategy_schema",
+                        "arguments":{"core":core.to_string(),"view":"unavailable"}});
+                }
+                schema
+            }
             "market_read" => {
-                session.automation_market(require_core()?, string(&args, "market")?)?
+                let core = require_core()?;
+                let mut value = session.automation_market(core, string(&args, "market")?)?;
+                value["engine_status_read"] = json!({"tool":"core_state","arguments":{"core":core.to_string(),"section":"status"}});
+                value
+            }
+            "market_catalogue" => {
+                let core = require_core()?;
+                let mut query = args.clone();
+                query
+                    .as_object_mut()
+                    .context("catalogue arguments required")?
+                    .remove("core");
+                session.automation_market_catalogue(
+                    core,
+                    serde_json::from_value::<MarketCatalogueQuery>(query)?,
+                )?
+            }
+            "market_book" => session.automation_market_book(
+                require_core()?,
+                string(&args, "market")?,
+                number(&args, "depth", 5) as usize,
+                string(&args, "kind")? == "spot",
+            )?,
+            "market_detects" => session.automation_market_detects(
+                require_core()?,
+                args["market"].as_str(),
+                args["after"].as_str(),
+                number(&args, "limit", 25) as usize,
+            )?,
+            "market_stats_refresh" | "market_chart_text" => {
+                let core = require_core()?;
+                let caller = who.identity();
+                if let Some(id) = args["request_id"].as_str() {
+                    let value = self.diagnostics.poll(&caller, core, name, id, |scope| {
+                        session.automation_market_probe_current(core, scope)
+                    })?;
+                    return Ok(OwnerReply::ScopedValue {
+                        cores: reply_scope,
+                        value,
+                    });
+                }
+                let (tool, market) = if name == "market_stats_refresh" {
+                    ("market_stats_refresh", None)
+                } else {
+                    ("market_chart_text", Some(string(&args, "market")?))
+                };
+                let value = self
+                    .diagnostics
+                    .start(&caller, core, tool, market, |deadline| {
+                        let probe = market.map_or(MarketProbeKind::Stats, |market| {
+                            MarketProbeKind::ChartText(market.to_owned())
+                        });
+                        session.automation_market_probe(core, probe, deadline)
+                    })?;
+                return Ok(OwnerReply::ScopedValue {
+                    cores: reply_scope,
+                    value,
+                });
             }
             "settings_read" => {
                 let core = require_core()?;
@@ -378,135 +781,55 @@ impl Owner {
                 }
                 answer
             }
-            "action_preview" => {
-                let core = require_core()?;
-                let action: Action = serde_json::from_value(
-                    args.get("action").cloned().context("action required")?,
-                )?;
-                authorize(shared, who, action.scope(), &[core])?;
-                if self.operations.len() >= 256 {
-                    let retired = self
-                        .operations
-                        .iter()
-                        .filter(|(_, operation)| {
-                            operation.submitted
-                                && operation.receipt.is_none()
-                                && operation.admission.is_none()
-                                && !(operation.result["status"] == "submitted"
-                                    && !operation.sent.is_empty())
-                        })
-                        .min_by_key(|(_, operation)| operation.retain_until)
-                        .map(|(id, _)| id.clone());
-                    if let Some(retired) = retired {
-                        self.operations.remove(&retired);
-                    }
-                }
-                ensure!(
-                    self.operations.len() < 256,
-                    "too many active operations or previews; wait for their results or expiry"
-                );
-                let (preview, origin) = session.automation_preview(core, &action)?;
-                // The budget bounds what the client reads; the retained preview stays whole.
-                let view = super::edit_view::client_view(
-                    &action,
-                    &preview,
-                    args.get("full_lists").and_then(Value::as_bool) == Some(true),
-                );
-                ensure!(
-                    serde_json::to_vec(&view)?.len() <= 128 * 1024,
-                    "preview exceeds the response budget; edit fewer strategies or fields at once, or leave full_lists off"
-                );
-                let epoch = session
-                    .store()
-                    .core(core)
-                    .context("core unavailable")?
-                    .conn_epoch;
-                let id = auth::random()?;
-                self.operations.insert(
-                    id.clone(),
-                    Operation {
+            "action_preview" | "action_apply" | "operation_get" => {
+                let actor: Arc<dyn ActionAccess> = match who {
+                    Caller::Mcp(who) => Arc::new(McpAccess {
+                        auth: shared.auth.clone(),
                         who: who.clone(),
-                        core,
-                        epoch,
-                        origin,
-                        action,
-                        expected: preview.clone(),
-                        expires: Instant::now() + Duration::from_secs(120),
-                        retain_until: Instant::now() + Duration::from_secs(120),
-                        submitted: false,
-                        receipt: None,
-                        admission: None,
-                        result: json!({"status":"preview"}),
-                        sent: Vec::new(),
-                        outcomes: BTreeMap::new(),
-                    },
-                );
-                json!({"preview_id":id,"core":core.to_string(),"expires_in_seconds":120,"preview":view,"submitted":false})
-            }
-            "action_apply" => self.apply(session, shared, who, string(&args, "preview_id")?)?,
-            "operation_get" => {
-                let id = string(&args, "operation_id")?;
-                let Some(operation) = self
-                    .operations
-                    .get(id)
-                    .filter(|op| op.who.grant_id == who.grant_id)
-                else {
-                    let auth = shared
-                        .auth
-                        .lock()
-                        .map_err(|_| anyhow::anyhow!("authorization unavailable"))?;
-                    let receipt = auth.operation_receipt(who, id, auth::now())?;
-                    return Ok(match receipt {
-                        Some(receipt) => retained_operation_receipt(id, receipt),
-                        None => {
-                            json!({"operation_id":id, "receipt_source":"unavailable", "result":{"status":"unknown"},
-                            "instruction":"No visible retained receipt. The shared audit retains the latest 256 entries; older entries and historical records without an operation ID cannot be recovered here. Absence does not prove a command was not sent. Never automatically resend."})
-                        }
-                    });
+                    }),
+                    #[cfg(target_os = "linux")]
+                    Caller::Local(binding) => binding.clone(),
                 };
-                authorize(shared, who, Scope::Read, &[operation.core])?;
-                // No strategy is attached: a whole one is about 9 KB and a batch names hundreds.
-                // The result names each strategy's outcome; strategy_read reads the values.
-                json!({"operation_id":id,"core":operation.core.to_string(),"result":operation.result,"receipt_source":"station_memory",
-                    "core_state":core_status(session,operation.core),"instruction":"Compare the observed core state with the requested effect. A receipt alone is not proof of execution. Do not automatically retry unknown trading outcomes. To check a strategy's saved values, call strategy_read naming the fields."})
+                let (value, cores) = self.action(session, actor, core, name, &args)?;
+                reply_scope = cores;
+                value
             }
             "logs_start" => {
                 let cores = cores(&args)?;
-                authorize(shared, who, Scope::Read, &cores)?;
-                self.captures
-                    .start(session, who.clone(), cores, number(&args, "seconds", 30))?
+                reply_scope = cores.clone();
+                self.captures.start(
+                    session.store(),
+                    shared,
+                    who.clone(),
+                    cores,
+                    number(&args, "seconds", 30),
+                )?
             }
-            "logs_get" | "logs_stop" => self.captures.get(
-                string(&args, "capture_id")?,
-                who,
-                super::capture::Read {
-                    offset: number(&args, "offset", 0) as usize,
-                    lines: number(&args, "lines", 60) as usize,
-                    contains: args.get("contains").and_then(Value::as_str),
-                    summary: args.get("summary").and_then(Value::as_bool) == Some(true),
-                },
-                name == "logs_stop",
-                shared,
-            )?,
+            "logs_get" | "logs_stop" => {
+                let (value, cores) = self.captures.get(
+                    string(&args, "capture_id")?,
+                    who,
+                    super::capture::Read {
+                        offset: number(&args, "offset", 0) as usize,
+                        lines: number(&args, "lines", 60) as usize,
+                        contains: args.get("contains").and_then(Value::as_str),
+                        summary: args.get("summary").and_then(Value::as_bool) == Some(true),
+                    },
+                    name == "logs_stop",
+                    shared,
+                )?;
+                reply_scope = cores;
+                value
+            }
             "events_read" => {
-                let after = number(&args, "after", 0);
-                let events: Vec<_> = self
-                    .events
-                    .iter()
-                    .filter(|e| {
-                        e.seq > after
-                            && grant.scopes_on(e.core).is_some()
-                            && e.grant.as_ref().is_none_or(|id| *id == who.grant_id)
-                    })
-                    .take(100)
-                    .map(|e| json!({"cursor":e.seq,"core":e.core.to_string(),"event":e.data}))
-                    .collect();
-                let cursor = events
-                    .last()
-                    .and_then(|e| e["cursor"].as_u64())
-                    .unwrap_or(self.sequence);
-                json!({"events":events,"next_cursor":cursor,"gap":after > self.sequence || self.events.front().is_some_and(|first| after>0 && after.saturating_add(1)<first.seq),
-                    "delivery":"poll while connected; the AI host must schedule observation and notifications"})
+                let (value, cores) = self.read_events(
+                    number(&args, "after", 0),
+                    &who.identity(),
+                    |core| scopes(core).is_some_and(|scopes| scopes.contains(&Scope::Read)),
+                    session.store(),
+                );
+                reply_scope = cores;
+                value
             }
             // `market_candles` asks only this of the owner — the core's exchange and which of the
             // named markets it lists; the read and any exchange fetch run off this thread.
@@ -545,8 +868,8 @@ impl Owner {
                 json!({"exchange":venue})
             }
             super::tools::REPORT_SCOPE => {
-                let cores = readable(cfg, &grant, &args["filter"]["cores"])?;
-                authorize(shared, who, Scope::Read, &cores)?;
+                let cores = readable(cfg, |id| scopes(id).is_some(), &args["filter"]["cores"])?;
+                who.check(shared, Scope::Read, &cores)?;
                 let names: Vec<Value> = cores
                     .iter()
                     .filter_map(|id| session.store().core(*id).map(|core| (*id, core)))
@@ -574,34 +897,46 @@ impl Owner {
                             .collect(),
                     );
                 }
+                reply_scope = cores;
                 answer
             }
             "strategy_compare" => {
-                let cores = readable(cfg, &grant, &args["cores"])?;
-                authorize(shared, who, Scope::Read, &cores)?;
-                let found: Vec<(String, BTreeMap<String, String>)> = cores
-                    .iter()
-                    .filter_map(|id| session.store().core(*id).map(|core| (*id, core)))
-                    .flat_map(|(id, core)| {
-                        core.strategies
-                            .iter()
-                            .filter(|s| {
-                                s.name.eq_ignore_ascii_case(
-                                    string(&args, "strategy_name").unwrap_or_default(),
-                                )
-                            })
-                            .map(|s| (format!("{id}:{}", s.id), s.fields.iter().cloned().collect()))
-                            .collect::<Vec<_>>()
-                    })
-                    .collect();
-                compare(
-                    string(&args, "strategy_name")?,
-                    &found,
+                let mut cores = readable(cfg, |id| scopes(id).is_some(), &args["cores"])?;
+                if args["cores"].as_array().is_none_or(Vec::is_empty) {
+                    // A configured core can be absent from the session config, for example when
+                    // its credential is unavailable. Its grant still merits a coverage result.
+                    for entry in &access {
+                        if entry.scopes.contains(&Scope::Read) && !cores.contains(&entry.core) {
+                            cores.push(entry.core);
+                        }
+                    }
+                }
+                who.check(shared, Scope::Read, &cores)?;
+                let strategy_name = string(&args, "strategy_name")?;
+                reply_scope = cores;
+                let sources = reply_scope.iter().copied().map(|id| {
+                    let retained = session.store().core(id);
+                    (
+                        id,
+                        session.automation_strategy_matches(id, strategy_name),
+                        retained,
+                    )
+                });
+                compare_cores(
+                    strategy_name,
+                    sources,
                     args.get("full_lists").and_then(Value::as_bool) == Some(true),
-                )?
+                )
             }
             _ => bail!("unknown owner tool"),
         };
+        if let Some(core) = core.filter(|_| name == "strategy_read") {
+            attach_start_preview(
+                &mut result,
+                core,
+                who.check(shared, Scope::Trading, &[core]).is_ok(),
+            );
+        }
         if let Ok(knowledge) = shared.knowledge.read() {
             result["knowledge"] = knowledge.metadata();
             // The guide's section rides only where an edit is being prepared. Elsewhere it repeated
@@ -621,73 +956,200 @@ impl Owner {
                 result["task_context"] = knowledge.context("Commands");
             }
         }
-        Ok(result)
+        Ok(OwnerReply::ScopedValue {
+            cores: reply_scope,
+            value: result,
+        })
+    }
+
+    /// The same preview, submission and receipt contract is used by both Station adapters.
+    fn action(
+        &mut self,
+        session: &SessionManager,
+        who: Arc<dyn ActionAccess>,
+        core: Option<u64>,
+        name: &str,
+        args: &Value,
+    ) -> Result<(Value, Vec<u64>)> {
+        Ok(match name {
+            "action_preview" => {
+                let core = core.context("core must be a stable core ID")?;
+                let action: Action = serde_json::from_value(
+                    args.get("action").cloned().context("action required")?,
+                )?;
+                who.check(action.scope(), core)?;
+                if self.operations.len() >= 256 {
+                    let retired = self
+                        .operations
+                        .iter()
+                        .filter(|(_, operation)| {
+                            operation.submitted && !operation.awaiting_evidence()
+                        })
+                        .min_by_key(|(_, operation)| operation.retain_until)
+                        .map(|(id, _)| id.clone());
+                    if let Some(retired) = retired {
+                        self.operations.remove(&retired);
+                    }
+                }
+                ensure!(
+                    self.operations.len() < 256,
+                    "too many active operations or previews; wait for their results or expiry"
+                );
+                let (preview, origin) = session.automation_preview(core, &action)?;
+                // The budget bounds what the client reads; the retained preview stays whole.
+                let view = super::edit_view::client_view(
+                    &action,
+                    &preview,
+                    args.get("full_lists").and_then(Value::as_bool) == Some(true),
+                );
+                ensure!(
+                    serde_json::to_vec(&view)?.len() <= 128 * 1024,
+                    "preview exceeds the response budget; edit fewer strategies or fields at once, or leave full_lists off"
+                );
+                let core_data = session.store().core(core).context("core unavailable")?;
+                let id = auth::random()?;
+                self.operations.insert(
+                    id.clone(),
+                    Operation {
+                        who,
+                        core,
+                        epoch: core_data.conn_epoch,
+                        incarnation: core_data.operation_incarnation(),
+                        origin,
+                        action,
+                        expected: preview.clone(),
+                        expires: Instant::now() + Duration::from_secs(120),
+                        retain_until: Instant::now() + Duration::from_secs(120),
+                        submitted: false,
+                        receipt: None,
+                        admission: None,
+                        result: json!({"status":"preview"}),
+                        sent: Vec::new(),
+                        outcomes: BTreeMap::new(),
+                    },
+                );
+                (
+                    json!({"preview_id":id,"core":core.to_string(),"expires_in_seconds":120,"preview":view,"submitted":false}),
+                    vec![core],
+                )
+            }
+            "action_apply" => {
+                let id = string(args, "preview_id")?;
+                let core = self
+                    .operations
+                    .get(id)
+                    .context("preview not found or expired")?
+                    .core;
+                let value = self.apply(
+                    who,
+                    id,
+                    |core| {
+                        session
+                            .store()
+                            .core(core)
+                            .map(|data| (data.conn_epoch, data.operation_incarnation()))
+                    },
+                    |core, submission| session.automation_submit(core, submission),
+                )?;
+                (value, vec![core])
+            }
+            "operation_get" => {
+                let id = string(args, "operation_id")?;
+                let Some(operation) = self
+                    .operations
+                    .get(id)
+                    .filter(|op| op.who.identity() == who.identity())
+                else {
+                    return Ok(match who.operation_receipt(id)? {
+                        Some(receipt) => (retained_operation_receipt(id, &receipt), receipt.cores),
+                        None => (
+                            json!({"operation_id":id,"receipt_source":"unavailable","result":{"status":"unknown"},
+                            "instruction":"No visible retained receipt. The audit retains the latest 256 entries; older entries and historical records without an operation ID cannot be recovered here. Absence does not prove a command was not sent. Never automatically resend."}),
+                            Vec::new(),
+                        ),
+                    });
+                };
+                who.check(Scope::Read, operation.core)?;
+                // No strategy is attached: a whole one is about 9 KB and a batch names hundreds.
+                // The result names each strategy's outcome; strategy_read reads the values.
+                let data = session.store().core(operation.core);
+                let same_incarnation = operation.same_incarnation(data);
+                let mut receipt = operation.receipt_view(id, same_incarnation, || {
+                    core_status(session, operation.core)
+                });
+                if let Some(observation) = operation.current_saved_observation(session) {
+                    receipt["result"]["saved_observation"] = observation;
+                }
+                if let Some(observation) = data.and_then(|data| {
+                    operation.current_trading_observation(data, || {
+                        session.automation_strategy_engine_observed(operation.core)
+                    })
+                }) {
+                    receipt["result"]["runtime_observation"] = observation;
+                }
+                (receipt, vec![operation.core])
+            }
+            _ => bail!("unknown action operation"),
+        })
     }
 
     /// One admitted preview produces one operation. Repeated calls return its existing receipt.
     fn apply(
         &mut self,
-        session: &SessionManager,
-        shared: &Shared,
-        who: &auth::Principal,
+        who: Arc<dyn ActionAccess>,
         id: &str,
+        current_binding: impl FnOnce(u64) -> Option<(u64, u64)>,
+        submit: impl FnOnce(u64, Submission) -> Result<()>,
     ) -> Result<Value> {
         let operation = self
             .operations
             .get_mut(id)
             .context("preview not found or expired")?;
         ensure!(
-            operation.who.grant_id == who.grant_id,
-            "preview belongs to another authorization"
+            operation.who.identity() == who.identity(),
+            auth::Denied("preview belongs to another authorization".into())
         );
-        authorize(shared, who, operation.action.scope(), &[operation.core])?;
+        who.check(operation.action.scope(), operation.core)?;
+        let current = current_binding(operation.core);
+        let same_incarnation =
+            current.is_some_and(|(_, incarnation)| incarnation == operation.incarnation);
         if operation.submitted {
-            return Ok(json!({"operation_id":id,"result":operation.result,"reused":true}));
+            return Ok(
+                json!({"operation_id":id,"result":operation.visible_result(same_incarnation),
+                "same_core_incarnation":same_incarnation,"reused":true}),
+            );
         }
         ensure!(
             Instant::now() < operation.expires,
             "preview expired; read state and preview again"
         );
         ensure!(
-            session
-                .store()
-                .core(operation.core)
-                .is_some_and(|c| c.conn_epoch == operation.epoch),
-            "core reconnected since preview"
+            current == Some((operation.epoch, operation.incarnation)),
+            "core incarnation or connection changed since preview"
         );
-        // `None` for a preview taken unbound, on a core with no connection proof: the feed admits
-        // it only for an action that is not per-venue trading (`Submission::admitted`).
+        // Unbound previews only reach execution for actions which do not require a venue proof.
         let origin = operation.origin.clone();
-        let auth = shared.auth.clone();
         let principal = who.clone();
         let core = operation.core;
         let scope = operation.action.scope();
-        let authorization = Authorization(std::sync::Arc::new(move || {
-            auth.lock()
-                .ok()
-                .is_some_and(|auth| auth.check(&principal, scope, &[core], auth::now()).is_ok())
-        }));
+        let authorization = Authorization(Arc::new(move || principal.check(scope, core).is_ok()));
         let summary =
             moon_core::automation::journal::summarize(&operation.action, &operation.expected);
-        shared
-            .auth
-            .lock()
-            .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
-            .audit(AuditEntry {
-                at_ms: auth::now(),
-                grant_id: who.grant_id.clone(),
-                action: operation.action.name().into(),
-                cores: vec![core],
-                outcome: "admitted".into(),
-                operation: id.to_owned(),
-                client_name: String::new(),
-                subject: summary.subject,
-                changes: summary.changes,
-                changes_omitted: summary.omitted,
-                strategies: summary.strategies,
-            })?;
+        who.audit(AuditEntry {
+            at_ms: auth::now(),
+            grant_id: String::new(),
+            action: operation.action.name().into(),
+            cores: vec![core],
+            outcome: "admitted".into(),
+            operation: id.to_owned(),
+            client_name: String::new(),
+            subject: summary.subject,
+            changes: summary.changes,
+            changes_omitted: summary.omitted,
+            strategies: summary.strategies,
+        })?;
         let (reply, receipt) = mpsc::sync_channel(2);
-        let submitted = session.automation_submit(
+        let submitted = submit(
             core,
             Submission {
                 origin,
@@ -700,10 +1162,8 @@ impl Owner {
         );
         if let Err(error) = submitted {
             // Nothing reached the core: "admitted" would stay in the journal forever otherwise.
-            if let Ok(mut auth) = shared.auth.lock() {
-                if let Err(e) = auth.audit_outcome(id, "rejected_before_dispatch") {
-                    log::error!("MCP audit receipt could not be saved: {e}");
-                }
+            if let Err(e) = who.audit_outcome(id, "rejected_before_dispatch") {
+                log::error!("operation audit receipt could not be saved: {e}");
             }
             operation.result =
                 json!({"status":"rejected_before_dispatch","execution_confirmed":false});
@@ -712,7 +1172,8 @@ impl Owner {
         operation.submitted = true;
         // The submission carries its own copy for the feed's recheck; nothing reads this one
         // again, and a batch's whole snapshots would otherwise stay for the 24-hour retention.
-        operation.expected = Value::Null;
+        operation.expected =
+            moon_core::automation::strategy_requested(&operation.action, &operation.expected);
         // Retained receipts no longer need to pin the connection's SDK identity snapshot.
         operation.origin = None;
         operation.expires = Instant::now() + Duration::from_secs(120);
@@ -729,9 +1190,16 @@ pub(super) fn retained_operation_receipt(id: &str, entry: &AuditEntry) -> Value 
         "status":entry.outcome,
         "dispatch_evidence":if entry.outcome == "rejected_before_dispatch" { "not_dispatched" } else { "unknown" },
     });
+    if matches!(entry.action.as_str(), "strategy_edit" | "strategy_create") {
+        result["requested_field_coverage"] = Value::Null;
+        result["current_saved_state"] = Value::Null;
+        result["effective"] = Value::Null;
+    }
     match (entry.outcome.as_str(), entry.action.as_str()) {
         ("confirmed", "strategy_edit" | "strategy_create") => {
-            result["confirmation_scope"] = json!("saved strategy values observed");
+            result["confirmation_scope"] = json!(
+                "recorded SDK revision disposition; requested-field coverage was not retained"
+            );
         }
         ("confirmed", "settings_patch") => {
             result["confirmation_scope"] =
@@ -745,7 +1213,7 @@ pub(super) fn retained_operation_receipt(id: &str, entry: &AuditEntry) -> Value 
         _ => {}
     }
     json!({"operation_id":id,"cores":entry.cores.iter().map(u64::to_string).collect::<Vec<_>>(),
-        "receipt_source":"bounded_station_audit","at_ms":entry.at_ms,"action":entry.action,"result":result,
+        "receipt_source":"bounded_station_audit","same_core_incarnation":null,"at_ms":entry.at_ms,"action":entry.action,"result":result,
         "instruction":"Only the retained Station outcome. Saved-state observations do not establish acknowledgement of the request, a transaction, or execution. No request-to-server order UID correlation or per-item detail is recoverable from this audit. Never automatically resend."})
 }
 
@@ -765,21 +1233,6 @@ pub(super) fn cores(args: &Value) -> Result<Vec<u64>> {
     cores.sort_unstable();
     cores.dedup();
     Ok(cores)
-}
-
-/// Recheck capability without retaining the mutex over a core operation.
-pub(super) fn authorize(
-    shared: &Shared,
-    who: &auth::Principal,
-    scope: Scope,
-    cores: &[u64],
-) -> Result<()> {
-    shared
-        .auth
-        .lock()
-        .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
-        .check(who, scope, cores, auth::now())?;
-    Ok(())
 }
 
 /// Compact core facts with unknowns kept as null and retained disconnected state labelled stale.
@@ -814,11 +1267,7 @@ fn sync_observation(core: Option<&moon_core::session::store::CoreData>) -> Value
 /// Errors:
 ///     A value that is not a decimal core id. A named core outside the grant is refused later by
 ///     the authorization check, never dropped quietly.
-fn readable(
-    cfg: &AppConfig,
-    grant: &moon_core::station_api::mcp::GrantInfo,
-    named: &Value,
-) -> Result<Vec<u64>> {
+fn readable(cfg: &AppConfig, can_read: impl Fn(u64) -> bool, named: &Value) -> Result<Vec<u64>> {
     let named: Vec<u64> = named
         .as_array()
         .into_iter()
@@ -833,11 +1282,49 @@ fn readable(
         cfg.servers
             .iter()
             .map(|server| server.id)
-            .filter(|id| grant.scopes_on(*id).is_some())
+            .filter(|id| can_read(*id))
             .collect()
     } else {
         named
     })
+}
+
+fn compare_cores<'a>(
+    strategy_name: &str,
+    cores: impl IntoIterator<Item = (u64, Result<Vec<StrategyMatch>>, Option<&'a CoreData>)>,
+    full_lists: bool,
+) -> Value {
+    let mut found = Vec::new();
+    let mut coverage = serde_json::Map::new();
+    for (core, current, retained) in cores {
+        let observation = match current {
+            Ok(rows) => {
+                let count = rows.len();
+                found.extend(
+                    rows.into_iter()
+                        .map(|row| (format!("{core}:{}", row.id), row.fields)),
+                );
+                json!({"status":if count == 0 {"missing"} else {"matched"},
+                    "source":"ActiveLib saved strategy snapshot","matches":count})
+            }
+            Err(reason) => compare_unavailable(retained, &reason.to_string()),
+        };
+        coverage.insert(core.to_string(), observation);
+    }
+    let mut answer = compare(strategy_name, &found, full_lists);
+    answer["coverage"] = Value::Object(coverage);
+    answer
+}
+
+/// Retained rows are useful coverage evidence, but are left out of the comparison.
+fn compare_unavailable(core: Option<&CoreData>, reason: &str) -> Value {
+    if let Some(core) = core.filter(|data| data.strategies_rev != 0 || !data.strategies.is_empty())
+    {
+        json!({"status":"stale","source":"Station retained strategy view","reason":reason,
+            "retained_rows":core.strategies.len()})
+    } else {
+        json!({"status":"unavailable","reason":reason})
+    }
 }
 
 /// The fields that differ between same-named live strategies.
@@ -849,18 +1336,7 @@ fn readable(
 ///     name: The strategy name asked for.
 ///     found: Each strategy as `core:id` and its fields as the core formats them.
 ///     full_lists: Return long values whole.
-///
-/// Errors:
-///     No live strategy of that name on the cores.
-fn compare(
-    name: &str,
-    found: &[(String, BTreeMap<String, String>)],
-    full_lists: bool,
-) -> Result<Value> {
-    ensure!(
-        !found.is_empty(),
-        "no live strategy named {name} on the authorized cores"
-    );
+fn compare(name: &str, found: &[(String, BTreeMap<String, String>)], full_lists: bool) -> Value {
     const LONG: usize = super::edit_view::LONG_VALUE;
     let fields: std::collections::BTreeSet<&String> =
         found.iter().flat_map(|(_, fields)| fields.keys()).collect();
@@ -900,14 +1376,14 @@ fn compare(
             .collect();
         differing.insert(field.clone(), per.into());
     }
-    Ok(json!({
+    json!({
         "strategy_name": name,
         "strategies": found.iter().map(|(label, _)| label).collect::<Vec<_>>(),
         "differing_fields": differing,
         "same_fields": same,
         "null_means": "absent from the saved snapshot; use strategy_read with fields for applicability and schema-default candidates. Effective value remains unconfirmed",
         "values_are_data": true,
-    }))
+    })
 }
 
 /// The overview row of one core: what decides which core to look at, and only the departures from
@@ -939,7 +1415,78 @@ fn brief(full: &Value) -> Value {
 }
 
 /// Add maintained parameter meaning only to exact matches; compactness is an explicit opt-in.
+fn start_continuation(core: u64) -> Value {
+    json!({"tool":"action_preview","arguments":{"core":core.to_string(),"action":{"kind":"trading","running":true}}})
+}
+
+fn attach_start_preview(result: &mut Value, core: u64, permitted: bool) {
+    if permitted
+        && result["saved_coverage"] == "current_full_snapshot_observed"
+        && result["strategies"][0].get("watcher_lifecycle").is_some()
+    {
+        result["strategies"][0]["watcher_lifecycle"]["reconcile_preview"] =
+            start_continuation(core);
+    }
+}
+
 fn schema_context(result: &mut Value, args: &Value, knowledge: &super::knowledge::Snapshot) {
+    if let Some(view) = args["view"].as_str() {
+        let Some(core) = args["core"].as_str() else {
+            return;
+        };
+        if view == "kind" {
+            for section in ["fields", "detector_fields"] {
+                if let Some(fields) = result[section].as_array_mut() {
+                    for field in fields {
+                        field["parameter_reference"] = field["name"]
+                            .as_str()
+                            .map(|name| knowledge.parameter(name))
+                            .unwrap_or_default();
+                    }
+                }
+            }
+            let id = result["kind"]["id"].clone();
+            let read_fields = |fields: &Value| {
+                json!({"tool":"strategy_schema","arguments":{"core":core,"view":"kind",
+                    "strategy_kind":id,"fields":fields}})
+            };
+            if let Some(groups) = result["common_fields"].as_object_mut() {
+                for fields in groups.values_mut() {
+                    if fields.as_array().is_some_and(|fields| !fields.is_empty()) {
+                        *fields = read_fields(fields);
+                    }
+                }
+            }
+            if let Some(sections) = result.get_mut("sections").and_then(Value::as_array_mut) {
+                for section in sections {
+                    if let Some(batches) =
+                        section.get_mut("fields_read").and_then(Value::as_array_mut)
+                    {
+                        for fields in batches {
+                            *fields = read_fields(fields);
+                        }
+                    }
+                }
+            }
+            if result.get("trigger_prerequisites").is_some() {
+                result["trigger_prerequisites"]["status_read"] =
+                    json!({"tool":"core_state","arguments":{"core":core,"section":"status"}});
+                result["trigger_prerequisites"]["problems_read"] =
+                    json!({"tool":"core_state","arguments":{"core":core,"section":"problems"}});
+                result["trigger_prerequisites"]["global_emulator_read"] =
+                    json!({"tool":"core_state","arguments":{"core":core,"section":"settings"}});
+            }
+        } else if let Some(kinds) = result["kinds"].as_array_mut() {
+            for kind in kinds {
+                kind["detail"] = json!({"tool":"strategy_schema","arguments":{"core":core,"view":"kind","strategy_kind":kind["id"]}});
+            }
+        }
+        if result["offer_coverage"]["status"] == "unknown" {
+            result["status_read"] =
+                json!({"tool":"core_state","arguments":{"core":core,"section":"status"}});
+        }
+        return;
+    }
     if args["compact"].as_bool() == Some(true) {
         if let Some(object) = result.as_object_mut() {
             object.remove("kinds");
@@ -1031,9 +1578,11 @@ fn state(
         );
         return session.automation_order_review(id, uid);
     }
+    if section == "status" {
+        return Ok(core_status(session, id));
+    }
     let core = session.store().core(id).context("core unavailable")?;
     match section {
-        "status" => Ok(core_status(session, id)),
         "problems" => Ok(problems(
             &core.problems,
             core.status == moon_core::feed::ConnStatus::Ready,

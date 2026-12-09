@@ -239,6 +239,7 @@ pub(super) fn detect_item(
 /// One already-qualified detection; production ingestion applies eligibility before selection.
 pub(super) fn detect_row(index: usize, time_ms: f64) -> moon_core::feed::DetectRow {
     moon_core::feed::DetectRow {
+        native: None,
         seq: index as u64,
         market: format!("XALPHA{index}"),
         time_ms,

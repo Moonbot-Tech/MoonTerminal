@@ -63,6 +63,7 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "currency",
     "profit_native",
     "volume_usdt",
+    "volume_native",
 ];
 
 /// Only these physical columns can be selected in addition to the normal report.
@@ -159,7 +160,11 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
     };
     for key in &sort {
         if !fields.contains(&key.by) && !DEFAULT_FIELDS.contains(&key.by.as_str()) {
-            bail!("sort key {} must be one of the returned fields", key.by);
+            bail!(
+                "unknown sort key {:?}. Use a default report field ({}) or a field selected in `fields`.",
+                key.by,
+                DEFAULT_FIELDS.join(", ")
+            );
         }
     }
     order(&mut trades, &sort, &want, &epochs);
@@ -170,7 +175,7 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
         let row = Value::Array(
             fields
                 .iter()
-                .map(|f| cell(trade, f, &want, &epochs))
+                .map(|f| display_cell(trade, f, &want, &epochs))
                 .collect(),
         );
         size += row.to_string().len() + 1;
@@ -291,7 +296,16 @@ fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
-/// One trade's value in one column.
+/// Round presentation values after ordering and selecting the page.
+fn display_cell(trade: &Trade, field: &str, want: &Want, epochs: &HashMap<u64, i32>) -> Value {
+    let value = cell(trade, field, want, epochs);
+    match (field, value.as_f64()) {
+        ("profit_pct" | "profit_usdt", Some(number)) => json!(round(number, 2)),
+        _ => value,
+    }
+}
+
+/// One trade's value in one column at the precision used for sorting.
 fn cell(trade: &Trade, field: &str, want: &Want, epochs: &HashMap<u64, i32>) -> Value {
     use rusqlite::types::Value as Sql;
     if let Some((_, column)) = SOURCE_FIELDS.iter().find(|(name, _)| *name == field) {
@@ -348,10 +362,11 @@ fn cell(trade: &Trade, field: &str, want: &Want, epochs: &HashMap<u64, i32>) -> 
         }
         "buyprice" => json!(trade.buy_price),
         "sellprice" => json!(trade.sell_price),
-        "profit_pct" => json!(trade.profit_pct.map(|v| round(v, 2))),
-        "profit_usdt" => json!(trade.profit_usdt.map(|v| round(v, 2))),
+        "profit_pct" => json!(trade.profit_pct),
+        "profit_usdt" => json!(trade.profit_usdt),
         "profit_native" => json!(trade.profit_native),
         "volume_usdt" => json!(trade.volume_usdt.map(|v| round(v, 2))),
+        "volume_native" => json!(trade.volume_native),
         "currency" => json!(trade.currency),
         "market" => json!(trade.market.as_deref()),
         "reason" => json!(trade.reason.name()),

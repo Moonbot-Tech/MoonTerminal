@@ -10,7 +10,7 @@ use moon_core::session::SessionManager;
 use moon_core::station_api::mcp::Scope;
 use serde_json::{Value, json};
 
-use super::{Shared, auth, bridge::authorize, tools::CoreReadsBusy};
+use super::{Caller, Shared, tools::CoreReadsBusy};
 
 /// The core-owned counterpart to the observer's strategy_versions archive.
 pub(super) const TOOL: &str = "strategy_edit_history";
@@ -38,12 +38,12 @@ enum State {
 pub(super) fn request(
     session: &SessionManager,
     shared: &Shared,
-    who: &auth::Principal,
+    who: &Caller,
     args: Value,
 ) -> Result<Read> {
     let args: CoreInterval = serde_json::from_value(args)?;
     let core = args.core.parse()?;
-    authorize(shared, who, Scope::Read, &[core])?;
+    who.check(shared, Scope::Read, &[core])?;
     ensure!(
         args.from_ms >= 0
             && args.to_ms > args.from_ms

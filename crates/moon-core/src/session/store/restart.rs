@@ -6,7 +6,7 @@
 //! an install (`session::core_update`, phase `Waiting`): the link dropped after the request
 //! left, and the core is operational again with its startup finished.
 //!
-//! The replacement-process signal (`FeedMsg::RunStateForgotten`) is deliberately NOT required:
+//! The replacement-process signal (`FeedMsg::CoreProcessRestarted`) is deliberately NOT required:
 //! moonproto warns that a full reconnect can discard the old process token before it sees the new
 //! one, so a restarted core does not always announce itself as a different process.
 
