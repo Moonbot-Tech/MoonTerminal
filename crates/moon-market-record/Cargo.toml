@@ -5,9 +5,10 @@ edition = "2021"
 publish = false
 
 [features]
-test-support = []
+test-support = ["dep:anyhow"]
 
 [dependencies]
+anyhow = { version = "1", optional = true }
 moon-tape-model = { path = "../moon-tape-model" }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }

@@ -91,7 +91,7 @@ fn kline_open_keeps_v1_rows_and_repairs_v2_rows() -> anyhow::Result<()> {
     fs::copy(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/fixtures/kline-repair/klines.sqlite"
+            "/../moon-market-record/tests/data/kline-repair/klines.sqlite"
         ),
         &path,
     )?;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::market::candles::{ChartCandle, estimate_quote_volume};
+use crate::candles::{ChartCandle, estimate_quote_volume};
 
 /// The real pre-repair cache slice: chunks cut byte for byte on 2026-11-25 from a live
 /// `klines.sqlite` written by v0.69.2 — Bybit BTCUSDT and OKX BTC-USDT-SWAP 5-minute days that
@@ -8,7 +8,7 @@ use crate::market::candles::{ChartCandle, estimate_quote_volume};
 /// 221's 5-minute and ring days, plus two legacy v1 rows.
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/fixtures/kline-repair/klines.sqlite"
+    "/tests/data/kline-repair/klines.sqlite"
 );
 
 /// A private copy of [`FIXTURE`], opened the way the cache opens its file, removed on drop.
@@ -29,7 +29,7 @@ impl Copy {
         ));
         std::fs::copy(FIXTURE, &path).expect("fixture copy");
         let conn = Connection::open(&path).expect("open copy");
-        super::super::init_schema(&conn).expect("schema of an opening build");
+        super::super::cache::init_schema(&conn).expect("schema of an opening build");
         Self {
             path,
             conn: Some(conn),
@@ -54,13 +54,13 @@ impl Drop for Copy {
 
 /// Every row of one key, as the cache reads it.
 fn rows(conn: &Connection, exchange: &str, market: &str, kind: u32) -> Vec<ChartCandle> {
-    super::super::read_rows(
+    super::super::cache::read_rows(
         conn,
         exchange,
         market,
         kind,
         0,
-        40_000 * super::super::DAY_MS,
+        40_000 * super::super::cache::DAY_MS,
     )
     .expect("read")
 }
@@ -203,7 +203,7 @@ fn the_repair_applies_once() {
     let conn = copy.conn();
     assert!(apply(conn).expect("repair").is_some());
     let fixed = blobs(conn);
-    super::super::init_schema(conn).expect("an older build opening the file");
+    super::super::cache::init_schema(conn).expect("an older build opening the file");
     assert_eq!(apply(conn).expect("second open"), None);
     assert_eq!(blobs(conn), fixed);
 }
@@ -242,7 +242,7 @@ fn each_kind_gets_the_action_its_producers_allow() {
 }
 
 /// How long the repair takes on a whole real cache, which it rewrites in place: run by hand on a
-/// COPY, `MOON_KLINE_REPAIR_BENCH=<copy of klines.sqlite> cargo test -p moon-core --target
+/// COPY, `MOON_KLINE_REPAIR_BENCH=<copy of klines.sqlite> cargo test -p moon-market-record --target
 /// x86_64-pc-windows-msvc -- --ignored repair_timing`. Its length decides whether the first open's
 /// readers may wait for it.
 #[test]
@@ -252,7 +252,7 @@ fn repair_timing_on_a_real_cache() {
         return;
     };
     let conn = Connection::open(&path).expect("open the copy");
-    super::super::init_schema(&conn).expect("schema");
+    super::super::cache::init_schema(&conn).expect("schema");
     let started = std::time::Instant::now();
     let report = apply(&conn).expect("repair");
     println!(

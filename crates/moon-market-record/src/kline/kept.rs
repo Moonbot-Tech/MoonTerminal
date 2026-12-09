@@ -2,7 +2,7 @@
 //!
 //! A trade window draws its trade on the venue's one-minute bars, and the cache is where those
 //! bars outlive the venue: Hyperliquid serves only its last 5 000 one-minute bars (about three and
-//! a half days), while kind 1 is kept 30 days ([`super::retention_days`]). Past that a trade window
+//! a half days), while kind 1 is kept 30 days ([`super::cache::retention_days`]). Past that a trade window
 //! opened on the trade has no bars left anywhere. So the days its window touches are kept for as
 //! long as the report knows the trade.
 //!

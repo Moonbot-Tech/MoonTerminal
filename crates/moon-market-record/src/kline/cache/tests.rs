@@ -1,5 +1,5 @@
 use super::*;
-use crate::market::candles::estimate_quote_volume;
+use crate::candles::estimate_quote_volume;
 
 /// Owns an isolated synthetic fixture; retries cleanup while cache workers close their files.
 struct BenchDir(std::path::PathBuf);
@@ -584,7 +584,7 @@ fn the_merge_trace_stays_below_the_default_filter() {
 /// Coalesced and direct batch writes must share the same trace and commit helpers.
 #[test]
 fn both_write_paths_share_batch_trace_and_announce_helpers() {
-    let source = include_str!("../kline_cache.rs");
+    let source = include_str!("../cache.rs");
     let message = "kline cache: first rows {}/{}/kind{}: {}";
     let at = source
         .find(message)

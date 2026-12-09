@@ -5,6 +5,7 @@ pub mod clock;
 pub mod disk;
 pub mod hooks;
 pub mod ids;
+pub mod kline;
 pub mod sqlite;
 pub mod symbol;
 #[doc(hidden)]

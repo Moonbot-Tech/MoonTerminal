@@ -49,8 +49,8 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{RING_5M_KIND, ROW_BYTES_V2};
-use crate::market::candles::split_wire_volume;
+use super::cache::{RING_5M_KIND, ROW_BYTES_V2};
+use crate::candles::split_wire_volume;
 
 /// This repair's row in the `repairs` table.
 const NAME: &str = "2026-11-25 core candle volume is quote";
@@ -153,7 +153,7 @@ pub(super) fn apply_once(conn: &Connection) -> bool {
     match apply(conn) {
         Ok(Some(report)) => {
             log::info!(
-                "kline cache repair '{NAME}': deleted {} chunks of kinds 1/5, rewrote {} chunks, {} ms",
+                target: "moon_core::market::kline_cache::repair", "kline cache repair '{NAME}': deleted {} chunks of kinds 1/5, rewrote {} chunks, {} ms",
                 report.deleted_chunks,
                 report.rewritten_chunks,
                 started.elapsed().as_millis()
@@ -163,7 +163,7 @@ pub(super) fn apply_once(conn: &Connection) -> bool {
         Ok(None) => true,
         Err(e) => {
             log::warn!(
-                "kline cache repair '{NAME}' failed; the cache is read-only this session and the repair is retried on the next open: {e}"
+                target: "moon_core::market::kline_cache::repair", "kline cache repair '{NAME}' failed; the cache is read-only this session and the repair is retried on the next open: {e}"
             );
             false
         }
@@ -232,7 +232,7 @@ pub(super) fn apply(conn: &Connection) -> rusqlite::Result<Option<Report>> {
     }
     tx.execute(
         "INSERT INTO repairs(name, applied_ms) VALUES(?1, ?2)",
-        params![NAME, super::now_unix_ms()],
+        params![NAME, crate::clock::now_unix_ms_i64()],
     )?;
     tx.commit()?;
     Ok(Some(report))

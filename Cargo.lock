@@ -4799,6 +4799,7 @@ dependencies = [
 name = "moon-market-record"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "libc",
  "log",
  "moon-tape-model",

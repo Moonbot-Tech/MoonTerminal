@@ -786,7 +786,7 @@ pub fn report_recovery_finalized_path(snapshot: &Path) -> PathBuf {
 
 /// SQLite database for the local kline cache (see `market::kline_cache`), separate from reports.
 pub fn klines_db_path() -> PathBuf {
-    db_dir().join("klines.sqlite")
+    db_dir().join(moon_market_record::kline::cache::FILE_NAME)
 }
 
 /// SQLite database of persisted trade prints for replays (see `market::trade_replay::trade_cache`).

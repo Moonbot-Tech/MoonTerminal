@@ -246,7 +246,7 @@ pub const fn venue(code: u8) -> Option<Venue> {
 /// for their whole retention, and a new venue is promoted by measurement, like the rows above.
 ///
 /// Rows written while a code still returned `false` are repaired once, on the cache's first open
-/// by a build carrying this table (`moon_core::market::kline_cache::repair`).
+/// by a build carrying this table (`crate::kline::repair`).
 ///
 /// Args:
 ///     code: Platform ordinal reported by a core, from `ServerInfo::exchange_code`.
