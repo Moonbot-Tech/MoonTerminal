@@ -6,6 +6,8 @@ use super::{
 };
 use crate::feed::{AutoStartSettings, CoreConfig, CoreConfigEditEvent, CoreConfigEditResult};
 
+mod pin;
+
 /// Core id these tests plan against. Only ever reaches the log line naming the core, so its value
 /// is arbitrary; the planner's decisions do not read it.
 const TEST_CORE: u64 = 1;
