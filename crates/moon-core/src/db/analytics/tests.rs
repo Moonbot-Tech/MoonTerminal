@@ -1896,7 +1896,7 @@ fn summary_keeps_funding_out_of_every_trade_figure_in_both_periods() {
         calendar::calendar_period_from(&conn, &current, Some(&q(day - 86_400, day)), false)
             .expect("calendar reads");
     let calendar = calendar.data().expect("calendar is comparable");
-    let mut month = calendar::CellTotals::default();
+    let mut month = CellTotals::default();
     for cell in &calendar.current {
         month.merge(&cell.totals);
     }

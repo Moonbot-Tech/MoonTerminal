@@ -3,7 +3,7 @@
 /// Allow only approved runtime and build dependencies and reject app dependencies in any section.
 #[test]
 fn no_app_deps() {
-    const PERMITTED_DEPENDENCIES: &[&str] = &["chrono-tz", "serde"];
+    const PERMITTED_DEPENDENCIES: &[&str] = &["chrono-tz", "moon-tape-model", "serde"];
     let manifest: toml::Table =
         toml::from_str(include_str!("../Cargo.toml")).expect("valid crate manifest");
     let targets = manifest

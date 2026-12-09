@@ -18,7 +18,7 @@ use super::hook::parse_hook_detect;
 use super::scope::{is_service_row, is_tunable, sold_more_than_bought};
 use super::strike::{KIND_MOONSTRIKE, parse_strike_detect};
 use super::{Deal, Deltas, Sizing};
-use crate::db::analytics::Query;
+use crate::db::analytics::{Query, QueryReadExt};
 use crate::db::read_fail::read_fail_on;
 use crate::db::tuner::strategy_kinds;
 use crate::db::{ReadFail, ReadResult};

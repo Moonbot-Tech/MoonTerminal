@@ -9,6 +9,7 @@ test-fixtures = []
 
 [dependencies]
 chrono-tz = "0.10"
+moon-tape-model = { path = "../moon-tape-model" }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

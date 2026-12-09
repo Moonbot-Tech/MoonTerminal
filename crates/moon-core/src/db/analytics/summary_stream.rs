@@ -5,16 +5,21 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 
+use moon_report_model::analytics::summary_fold::{
+    CoreAccumulator, FoldRow, GroupAccumulator, RawGroup, finish_cores, flatten_strategies,
+    push_groups,
+};
+use moon_report_model::report::row::Cell;
 use rusqlite::{Connection, types::Value};
 
 use super::calendar::NOT_A_TRADE;
-use super::groups::group_quote_scope;
 use super::strategy_meta::{StrategyMetadata, SummaryMetadata, read_metadata};
 use super::{CoreSeries, DayPoint, GroupStat, PeriodStats, Query, TopTrade};
+use crate::db::ReadResult;
 use crate::db::metrics::profit_factor;
 use crate::db::read_fail::{read_fail, read_fail_on};
 use crate::db::report_axis::{MAX_OFFSET_SECS, MIN_OFFSET_SECS};
-use crate::db::{QuoteScope, ReadResult};
+use crate::db::report_cell::report_cell;
 
 /// Maximum true-UTC span read by one current-period Summary statement.
 const QUERY_WINDOW_SECS: i64 = 7 * 86_400;
@@ -39,131 +44,6 @@ pub(super) struct SummaryParts {
     pub(super) best_hour: Option<(u32, f64, i64)>,
 }
 
-/// Raw-money fields accumulated independently of the active Analytics lens.
-#[derive(Clone, Debug, Default)]
-struct RawGroup {
-    profit: f64,
-    spent: f64,
-    positive_spent: i64,
-    quote_min: Option<i64>,
-    quote_max: Option<i64>,
-    quote_integral: i64,
-    rows: i64,
-}
-
-impl RawGroup {
-    /// Add one raw-money row using SQLite's aggregate NULL and type rules.
-    ///
-    /// Args:
-    ///     profit: Raw quote-currency profit, or SQL NULL.
-    ///     spent: Raw entry spend, or SQL NULL.
-    ///     quote: SQLite value carrying the report quote ordinal and storage class.
-    fn push(&mut self, profit: Option<f64>, spent: Option<f64>, quote: &Value) {
-        self.rows += 1;
-        self.profit += profit.unwrap_or(0.0);
-        if let Some(spent) = spent.filter(|spent| *spent > 0.0) {
-            self.spent += spent;
-            self.positive_spent += 1;
-        }
-        if let Value::Integer(ordinal) = quote {
-            self.quote_integral += 1;
-            self.quote_min = Some(self.quote_min.map_or(*ordinal, |value| value.min(*ordinal)));
-            self.quote_max = Some(self.quote_max.map_or(*ordinal, |value| value.max(*ordinal)));
-        }
-    }
-
-    /// Return SQLite-compatible average positive spend for this group.
-    ///
-    /// Returns:
-    ///     Average over positive spend values, or zero when no positive value exists.
-    fn avg_order(&self) -> f64 {
-        if self.positive_spent == 0 {
-            0.0
-        } else {
-            self.spent / self.positive_spent as f64
-        }
-    }
-
-    /// Classify the group's raw quote identity from its row metadata.
-    ///
-    /// Returns:
-    ///     Empty, single, mixed, or unknown quote scope.
-    fn quote(&self) -> QuoteScope {
-        group_quote_scope(
-            self.quote_min,
-            self.quote_max,
-            self.quote_integral,
-            self.rows,
-        )
-    }
-}
-
-/// Active-lens metrics shared by strategy and coin Summary groups.
-#[derive(Clone, Debug, Default)]
-struct GroupAccumulator {
-    /// Whether any row, Funding included, reached this group yet. The strategy-identity check
-    /// needs "first row", which `n` no longer answers once Funding rows stay out of it.
-    seen: bool,
-    /// Trades, Funding rows excluded.
-    n: i64,
-    /// Active-lens profit, Funding money included.
-    profit: f64,
-    wins: i64,
-    win_sum: f64,
-    loss_sum: f64,
-    best: Option<f64>,
-    worst: Option<f64>,
-    core_name: Option<String>,
-    cores: HashSet<i64>,
-    strategy_id: Option<i64>,
-    strategy_core: Option<i64>,
-    raw: RawGroup,
-}
-
-impl GroupAccumulator {
-    /// Add one active-lens row while preserving SQL aggregate semantics.
-    ///
-    /// A Funding row ([`NOT_A_TRADE`]) is money without a trade: it adds to the group's profit,
-    /// raw profit and quote identity, and to nothing that counts or ranks trades — not `n`, the
-    /// wins, the profit-factor sums, best/worst, nor the spend behind the average order (the
-    /// funded position is not an order the group placed).
-    ///
-    /// Args:
-    ///     row: Chronological report row to aggregate.
-    ///     include_raw: Whether raw-money fields belong to this pass instead of a neutral source.
-    fn push(&mut self, row: &TradeRow, include_raw: bool) {
-        self.seen = true;
-        let profit = row.pnl.unwrap_or(0.0);
-        self.profit += profit;
-        if let Some(name) = &row.core_name {
-            if self.core_name.as_ref().is_none_or(|current| name > current) {
-                self.core_name = Some(name.clone());
-            }
-        }
-        if let Some(core_uid) = row.core_uid {
-            self.cores.insert(core_uid);
-        }
-        if include_raw {
-            let spent = if row.is_trade { row.spent } else { None };
-            self.raw.push(row.raw_profit, spent, &row.basecurrency);
-        }
-        if !row.is_trade {
-            return;
-        }
-        self.n += 1;
-        if profit > 0.0 {
-            self.wins += 1;
-            self.win_sum += profit;
-        } else {
-            self.loss_sum -= profit;
-        }
-        if let Some(value) = row.pnl {
-            self.best = Some(self.best.map_or(value, |best| best.max(value)));
-            self.worst = Some(self.worst.map_or(value, |worst| worst.min(value)));
-        }
-    }
-}
-
 /// One chronological active-lens row projected by the unified source.
 #[derive(Clone, Debug)]
 struct TradeRow {
@@ -184,22 +64,9 @@ struct TradeRow {
     short_key: i64,
     raw_profit: Option<f64>,
     spent: Option<f64>,
-    basecurrency: Value,
+    basecurrency: Cell,
     /// False for a Funding row ([`NOT_A_TRADE`]): money that is not a trade.
     is_trade: bool,
-}
-
-/// Core-local bucket accumulation before the dense Summary grid is known.
-#[derive(Clone, Debug, Default)]
-struct CoreAccumulator {
-    name: String,
-    buckets: HashMap<i64, (f64, i64)>,
-    /// Count of strictly profitable trades for the core.
-    wins: i64,
-    /// Sum of strictly positive trade profits.
-    win_sum: f64,
-    /// Absolute sum of non-positive trade profits.
-    loss_sum: f64,
 }
 
 /// Intermediate current-period state filled by one chronological row stream.
@@ -327,21 +194,11 @@ impl Accumulator {
             self.hours[hour].1 += 1;
         }
 
-        let core = self.cores.entry(core_uid).or_default();
-        if core.name.is_empty() {
-            core.name = row.core_name.clone().unwrap_or_default();
-        }
-        let core_bucket = core.buckets.entry(bucket_start).or_default();
-        core_bucket.0 += profit;
-        core_bucket.1 += trades;
-        if row.is_trade {
-            if profit > 0.0 {
-                core.wins += 1;
-                core.win_sum += profit;
-            } else {
-                core.loss_sum -= profit;
-            }
-        }
+        let fold = row.fold_row();
+        self.cores
+            .entry(core_uid)
+            .or_default()
+            .push(&fold, bucket_start);
 
         let (strategy_text, core_uid) = match (&row.strategy_text, row.core_uid) {
             (Some(strategy_text), Some(core_uid)) => (strategy_text, core_uid),
@@ -353,30 +210,14 @@ impl Accumulator {
                 ));
             }
         };
-        let groups = self.strategies.entry(core_uid).or_default();
-        let push_strategy = |strategy: &mut GroupAccumulator| {
-            if !strategy.seen {
-                strategy.strategy_id = row.strategy_id;
-                strategy.strategy_core = row.core_uid;
-            } else if strategy.strategy_id != row.strategy_id {
-                strategy.strategy_id = None;
-            }
-            strategy.push(&row, include_inline_raw);
-        };
-        if let Some(strategy) = groups.get_mut(strategy_text.as_str()) {
-            push_strategy(strategy);
-        } else {
-            let mut strategy = GroupAccumulator::default();
-            push_strategy(&mut strategy);
-            groups.insert(strategy_text.clone(), strategy);
-        }
-        if let Some(coin) = self.coins.get_mut(row.coin.as_str()) {
-            coin.push(&row, include_inline_raw);
-        } else {
-            let mut coin = GroupAccumulator::default();
-            coin.push(&row, include_inline_raw);
-            self.coins.insert(row.coin.clone(), coin);
-        }
+        push_groups(
+            &mut self.strategies,
+            &mut self.coins,
+            core_uid,
+            strategy_text,
+            &fold,
+            include_inline_raw,
+        );
         if row.is_trade && row.pnl.is_some() {
             push_top_row(&mut self.best_rows, &row, true);
             push_top_row(&mut self.worst_rows, &row, false);
@@ -449,6 +290,21 @@ impl Accumulator {
 }
 
 impl TradeRow {
+    /// Borrow the facts needed by the pure Summary folds.
+    fn fold_row(&self) -> FoldRow<'_> {
+        FoldRow {
+            pnl: self.pnl,
+            core_uid: self.core_uid,
+            core_name: self.core_name.as_deref(),
+            coin: &self.coin,
+            strategy_id: self.strategy_id,
+            raw_profit: self.raw_profit,
+            spent: self.spent,
+            basecurrency: &self.basecurrency,
+            is_trade: self.is_trade,
+        }
+    }
+
     /// Map one row of [`current_stream_sql`] into its typed form.
     ///
     /// Args:
@@ -473,7 +329,7 @@ impl TradeRow {
             short_key,
             raw_profit: row.get(9)?,
             spent: row.get(10)?,
-            basecurrency: row.get(11)?,
+            basecurrency: report_cell(row.get(11)?),
             is_trade: row.get(14)?,
         })
     }
@@ -555,28 +411,26 @@ fn sql_num_cmp(left: Option<f64>, right: Option<f64>) -> std::cmp::Ordering {
 ///
 /// Returns:
 ///     The order of the two values under the former SQL tail terms.
-fn sql_value_cmp(left: &Value, right: &Value) -> std::cmp::Ordering {
+fn sql_value_cmp(left: &Cell, right: &Cell) -> std::cmp::Ordering {
     /// Rank of the value's `typeof` name in text order: blob, integer, null, real, text.
-    fn rank(value: &Value) -> u8 {
+    fn rank(value: &Cell) -> u8 {
         match value {
-            Value::Blob(_) => 0,
-            Value::Integer(_) => 1,
-            Value::Null => 2,
-            Value::Real(_) => 3,
-            Value::Text(_) => 4,
+            Cell::Blob(_) => 0,
+            Cell::Int(_) => 1,
+            Cell::Null => 2,
+            Cell::Real(_) => 3,
+            Cell::Text(_) => 4,
         }
     }
     rank(left)
         .cmp(&rank(right))
         .then_with(|| match (left, right) {
-            (Value::Integer(left), Value::Integer(right)) => {
-                left.to_string().cmp(&right.to_string())
-            }
-            (Value::Real(left), Value::Real(right)) => {
+            (Cell::Int(left), Cell::Int(right)) => left.to_string().cmp(&right.to_string()),
+            (Cell::Real(left), Cell::Real(right)) => {
                 left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
             }
-            (Value::Text(left), Value::Text(right)) => left.cmp(right),
-            (Value::Blob(left), Value::Blob(right)) => left.cmp(right),
+            (Cell::Text(left), Cell::Text(right)) => left.cmp(right),
+            (Cell::Blob(left), Cell::Blob(right)) => left.cmp(right),
             _ => std::cmp::Ordering::Equal,
         })
 }
@@ -950,7 +804,7 @@ fn read_raw_groups(
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<f64>>(3)?,
                 row.get::<_, Option<f64>>(4)?,
-                row.get::<_, Value>(5)?,
+                report_cell(row.get::<_, Value>(5)?),
             ))
         })
         .map_err(|error| read_fail_on(conn, CTX, error))?;
@@ -972,54 +826,6 @@ fn read_raw_groups(
     Ok((flatten_strategies(strategies), coins))
 }
 
-/// Build display identities once per strategy group instead of allocating one per trade.
-fn flatten_strategies<T>(groups: HashMap<i64, HashMap<String, T>>) -> HashMap<String, T> {
-    groups
-        .into_iter()
-        .flat_map(|(core, groups)| {
-            groups
-                .into_iter()
-                .map(move |(strategy, group)| (format!("{strategy}@{core}"), group))
-        })
-        .collect()
-}
-
-/// Align each core's sparse buckets to the already-filled Summary time grid.
-///
-/// Args:
-///     cores: Sparse per-core bucket aggregates.
-///     days: Dense Summary grid defining output bucket order.
-///
-/// Returns:
-///     Per-core dense series ordered by descending total profit.
-fn finish_cores(cores: &HashMap<u64, CoreAccumulator>, days: &[DayPoint]) -> Vec<CoreSeries> {
-    let mut output = cores
-        .iter()
-        .map(|(uid, core)| {
-            let mut per_bucket = Vec::with_capacity(days.len());
-            let mut per_bucket_trades = Vec::with_capacity(days.len());
-            for day in days {
-                let (profit, trades) = core.buckets.get(&day.start).copied().unwrap_or_default();
-                per_bucket.push(profit);
-                per_bucket_trades.push(trades);
-            }
-            CoreSeries {
-                uid: *uid,
-                name: core.name.clone(),
-                total: per_bucket.iter().sum(),
-                trades: per_bucket_trades.iter().sum(),
-                wins: core.wins,
-                win_sum: core.win_sum,
-                loss_sum: core.loss_sum,
-                per_bucket,
-                per_bucket_trades,
-            }
-        })
-        .collect::<Vec<_>>();
-    output.sort_by(|left, right| right.total.total_cmp(&left.total));
-    output
-}
-
 /// Finalize strategy or coin aggregates with raw-money and metadata enrichments.
 ///
 /// Args:
@@ -1039,12 +845,7 @@ fn finish_groups(
     let mut output = groups
         .into_iter()
         .map(|(key, group)| {
-            let raw = raw
-                .and_then(|raw| raw.get(&key))
-                .cloned()
-                .unwrap_or_else(|| group.raw.clone());
-            let quote = raw.quote();
-            let comparable = matches!(quote, QuoteScope::Single(_));
+            let raw = raw.and_then(|raw| raw.get(&key));
             let display_key = key;
             let pair = group.strategy_id.zip(group.strategy_core);
             let details = pair.and_then(|pair| metadata.and_then(|all| all.get(&pair)));
@@ -1068,31 +869,17 @@ fn finish_groups(
                 },
                 name_is_id,
                 kind: details.map(|item| item.kind.clone()).unwrap_or_default(),
-                core: group.core_name.unwrap_or_default(),
-                cores_n: group.cores.len() as i64,
                 alive: if by_strategy {
                     metadata.map(|_| details.map_or(0, |item| item.alive))
                 } else {
                     None
                 },
-                n: group.n,
-                profit: group.profit,
-                raw_profit: if comparable { raw.profit } else { f64::NAN },
-                avg_order: if comparable {
-                    raw.avg_order()
-                } else {
-                    f64::NAN
-                },
-                quote,
-                wins: group.wins,
-                pf: profit_factor(group.win_sum, group.loss_sum),
-                best: group.best.unwrap_or(0.0),
-                worst: group.worst.unwrap_or(0.0),
                 lastedit: details
                     .map(|item| item.lastedit.clone())
                     .unwrap_or_default(),
                 bl: details.map_or(0, StrategyMetadata::blacklist_count),
                 wl: details.map_or(0, StrategyMetadata::whitelist_count),
+                ..group.into_stat(raw)
             }
         })
         .collect::<Vec<_>>();
