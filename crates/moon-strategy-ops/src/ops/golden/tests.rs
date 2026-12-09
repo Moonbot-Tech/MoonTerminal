@@ -1,15 +1,13 @@
 //! Recorded strategy payloads with deterministic time and neutral fixture data.
 
-use std::path::Path;
-
-use moonproto::{
-    FieldValue, MoonTime, StrategyFields, StrategyKind, StrategySchema, StrategySnapshot,
-};
+use moonproto::{FieldValue, MoonTime, StrategyKind, StrategySchema, StrategySnapshot};
 
 use crate::{
     placement::PlacementGuard,
-    plan::NewStrategySpec,
-    recording::RecordingCore,
+    recording::{
+        RecordingCore,
+        golden::{core, fields, golden, row, spec},
+    },
     view::{OpenEdit, StrategyState},
 };
 
@@ -23,60 +21,6 @@ const NOW: u64 = 100;
 const CORE: u64 = 1;
 
 type Placement = (u64, String);
-
-/// Record a core with a published list and no versioned folder tree by default.
-fn core(rows: Vec<StrategySnapshot>) -> RecordingCore {
-    RecordingCore::new(StrategyState {
-        confirmed: rows,
-        last_modified: 10,
-        ..StrategyState::default()
-    })
-}
-
-/// Use a fixed confirmed revision and a typed name so field payloads remain readable.
-fn row(id: u64, name: &str, path: &str) -> StrategySnapshot {
-    let mut fields = StrategyFields::new();
-    fields.insert("StrategyName", FieldValue::String(name.into()));
-    StrategySnapshot::new(
-        id,
-        12,
-        50,
-        false,
-        StrategyKind::from_ordinal(0),
-        path,
-        fields,
-    )
-}
-
-/// Build the textual field changes an edit, restore or paste would queue.
-fn fields(values: &[(&str, &str)]) -> Vec<(String, String)> {
-    values
-        .iter()
-        .map(|(key, value)| ((*key).into(), (*value).into()))
-        .collect()
-}
-
-/// Build a paste row with its original core-qualified anchor, if any.
-fn spec(name: &str, insert_after: Option<(u64, u64)>) -> NewStrategySpec {
-    NewStrategySpec {
-        kind_ordinal: 0,
-        folder_path: "dir/a".into(),
-        fields: fields(&[("StrategyName", name)]),
-        insert_after,
-    }
-}
-
-/// Compare each recorded argument with the same checked-in wire oracle.
-fn golden(name: &str, core: RecordingCore) {
-    let calls = core.into_calls();
-    let actual = format!("{calls:#?}\n");
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/golden")
-        .join(format!("{name}.txt"));
-    let expected = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-    assert_eq!(actual, expected, "strategy commands for {name}");
-}
 
 /// Separate sends would lose an edit, and a field-only SignalType edit would leave the old kind.
 #[test]
@@ -124,7 +68,6 @@ fn paste_local_and_foreign_anchors() {
             spec("delta", Some((2, 10))),
             spec("epsilon", Some((CORE, 10))),
         ],
-        "CORE_A",
     );
     golden("paste_local_and_foreign_anchors", core);
 }
@@ -136,14 +79,7 @@ fn first_paste_on_empty_core() {
     let mut moonshot = spec("alpha", None);
     moonshot.kind_ordinal = StrategyKind::MOON_SHOT.ordinal();
     moonshot.fields.push(("TriggerKeyBuy".into(), "7".into()));
-    let _ = create::create_batch(
-        &core,
-        CORE,
-        &mut PlacementGuard::new(),
-        NOW,
-        &[moonshot],
-        "CORE_A",
-    );
+    let _ = create::create_batch(&core, CORE, &mut PlacementGuard::new(), NOW, &[moonshot]);
     golden("first_paste_on_empty_core", core);
 }
 
@@ -162,8 +98,8 @@ fn restore() {
                 folder_path: "dir/a",
                 fields: &fields(&[("StrategyName", "beta")]),
             },
-            "CORE_A"
         )
+        .sync
         .queued()
     );
     golden("restore", core);
@@ -435,13 +371,18 @@ fn schema_paste() {
     let mut paste = spec("gamma", None);
     paste.kind_ordinal = 6;
     paste.fields.extend(fields(&[("Amount", "8")]));
-    let _ = create::create_batch(
-        &core,
-        CORE,
-        &mut PlacementGuard::new(),
-        NOW,
-        &[paste],
-        "CORE_A",
+    let outcome = create::create_batch(&core, CORE, &mut PlacementGuard::new(), NOW, &[paste]);
+    let [refusal] = outcome.refusals.as_slice() else {
+        panic!("expected omitted fields for the one pasted strategy");
+    };
+    assert_eq!(refusal.id, 21);
+    assert_eq!(
+        refusal
+            .fields
+            .iter()
+            .map(|field| (field.name.as_str(), field.value.as_str()))
+            .collect::<Vec<_>>(),
+        [("StrategyName", "gamma"), ("Amount", "8")]
     );
     golden("schema_paste", core);
 }

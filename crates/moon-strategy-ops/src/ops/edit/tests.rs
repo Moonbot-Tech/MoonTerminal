@@ -57,3 +57,17 @@ fn a_refused_field_leaves_the_strategy_untouched() {
         ],
     );
 }
+
+/// Missing IDs are reported even when there are no edits to submit.
+#[test]
+fn reports_a_missing_requested_id() {
+    let core = RecordingCore::new(StrategyState::default());
+    let edits = [(42, vec![("StrategyName".into(), "XALPHA".into())])];
+    let outcome = edit_fields(&core, &mut PlacementGuard::new(), 100, &edits, false);
+    assert!(matches!(
+        outcome.refusals.as_slice(),
+        [EditRefusal::Missing { id: 42 }]
+    ));
+    assert!(outcome.edited_ids.is_empty());
+    assert!(core.into_calls().is_empty());
+}

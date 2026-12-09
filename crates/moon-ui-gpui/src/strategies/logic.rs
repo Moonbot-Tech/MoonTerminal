@@ -14,10 +14,9 @@ use moon_core::venue::CoreVenue;
 
 use super::filter::PreparedFilter;
 use super::rules::{Rules, Values};
-use super::tree::ops;
 use super::{Key, StrategiesView};
 use crate::Backend;
-use moon_core::feed::strategy_path::path_segments;
+use moon_strategy_ops::path::{path_segments, path_starts_with};
 
 /// Return whether one core belongs to the singleton's effective Strategies scope.
 ///
@@ -1162,7 +1161,7 @@ pub(super) fn subtree_check_targets(
     // swallowing `"testing"`. Filtering before the map keeps one pass and one allocation for a
     // click that can cover a whole account.
     rows.iter()
-        .filter(|row| ops::path_starts_with(&row.folder_path, path) && filter.matches(row))
+        .filter(|row| path_starts_with(&row.folder_path, path) && filter.matches(row))
         .map(|row| (row.id, row.checked))
         .collect()
 }
@@ -1214,7 +1213,7 @@ pub(super) fn subtree_folder_paths(
 ) -> Vec<String> {
     let mut out = std::collections::BTreeSet::new();
     for row in rows {
-        if !ops::path_starts_with(&row.folder_path, path) || !filter.matches(row) {
+        if !path_starts_with(&row.folder_path, path) || !filter.matches(row) {
             continue;
         }
         let segments: Vec<&str> = path_segments(&row.folder_path).collect();

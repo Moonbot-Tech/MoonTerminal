@@ -62,6 +62,14 @@ impl<'a> StrategyView<'a> {
         }
     }
 
+    /// Read the core-acknowledged checkbox value, independent of any locally staged change.
+    pub fn confirmed_checked(self, id: u64) -> Option<bool> {
+        match self.source {
+            Source::Live(strats) => strats.get(id).map(|row| row.prev_checked),
+            Source::Owned(_) => self.snapshot(id).map(|row| row.checked),
+        }
+    }
+
     /// Read confirmed rows in core order.
     pub fn confirmed(self) -> impl Iterator<Item = &'a StrategySnapshot> {
         let (live, owned) = match self.source {
@@ -90,7 +98,7 @@ impl<'a> StrategyView<'a> {
             )
     }
 
-    /// Read the confirmed folder tree in core order.
+    /// Read the confirmed folder tree. MoonProto iterates its folder map in unspecified order.
     pub fn folders(self) -> impl Iterator<Item = &'a str> {
         let (live, owned) = match self.source {
             Source::Live(strats) => (Some(strats), None),

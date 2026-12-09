@@ -118,11 +118,13 @@ fn activity(
     engine: Option<bool>,
     id: u64,
 ) -> (Option<bool>, &'static str) {
-    let active = moon_strategy_ops::ops::delete::strategy_is_active(members, engine, id);
-    let source = match members {
-        Some(_) => "active_strategy_ids",
-        None if active == Some(false) => "global_engine_stopped",
-        None => "membership_unavailable",
+    use moon_strategy_ops::ops::delete::{ActivitySource, strategy_is_active};
+
+    let (active, evidence) = strategy_is_active(members, engine, id);
+    let source = match evidence {
+        ActivitySource::Members => "active_strategy_ids",
+        ActivitySource::EngineStopped => "global_engine_stopped",
+        ActivitySource::Unknown => "membership_unavailable",
     };
     (active, source)
 }

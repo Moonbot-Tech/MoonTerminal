@@ -1,5 +1,6 @@
 use super::*;
 use moon_core::feed::{SchemaField, SchemaFieldUi, SchemaKind, SchemaSection, StrategyRow};
+use moon_strategy_ops::plan::paste_plan;
 
 fn row(id: u64, name: &str, path: &str, checked: bool) -> StrategyRow {
     StrategyRow {

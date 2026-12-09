@@ -27,7 +27,11 @@ fn restore_carries_the_confirmed_format_revision() {
         folder_path: "",
         fields: &[],
     };
-    assert!(restore(&core, &mut PlacementGuard::new(), 100, request, "CORE_A").queued());
+    assert!(
+        restore(&core, &mut PlacementGuard::new(), 100, request)
+            .sync
+            .queued()
+    );
     let calls = core.into_calls();
     let [WireCall::Sync { rows }] = calls.as_slice() else {
         panic!("expected one full-list submission")

@@ -123,6 +123,7 @@ pub fn move_strategies(
         .flatten()
     });
     let folders = planned.as_ref().map(|(desired, _)| desired.clone());
+    // Rebuild reads the current rows separately from the versioned folder base.
     // Change `path` and increment `last_date` for the selected strategies in one sync.
     let sync = rebuild_sync(
         wire,

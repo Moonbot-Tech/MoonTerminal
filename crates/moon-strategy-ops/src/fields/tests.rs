@@ -248,12 +248,11 @@ fn pasted_sample_sends_only_schema_fields_in_schema_spelling() {
         // Present in the schema and in the paste, but hidden from this kind.
         known("MaxPing", StrategyFieldType::Int32, None, &[99]),
     ];
-    let fields = fields_from_known(
-        &schema,
-        StrategyKind::DROPS,
-        &pairs,
-        "CORE_A",
-        "create strategy 1",
+    let (fields, omitted) = convert_fields(Some(&schema), StrategyKind::DROPS, &pairs);
+    assert!(
+        omitted
+            .iter()
+            .any(|field| field.name == "Active" && field.reason == FieldOmission::Service)
     );
     assert!(
         fields.get("Active").is_none(),
@@ -286,25 +285,17 @@ fn pasted_sample_sends_only_schema_fields_in_schema_spelling() {
     assert!(fields.get("OrderSize").is_none());
     assert_eq!(fields.get("DropsMaxTime"), Some(&FieldValue::Int32(90)));
 
-    let mixed = fields_from_known(
-        &schema,
+    let (mixed, _) = convert_fields(
+        Some(&schema),
         StrategyKind::DROPS,
         &[("BuyPrice".into(), "0.2".into())],
-        "CORE_A",
-        "create strategy 2",
     );
     assert_eq!(mixed.get("buyPrice"), Some(&FieldValue::Double(0.2)));
     assert!(mixed.get("BuyPrice").is_none());
 
     // No schema yet: there is no list to filter against, and dropping every key would create a
     // strategy of defaults.
-    let untyped = fields_from_text(
-        None,
-        StrategyKind::DROPS,
-        &pairs,
-        "CORE_A",
-        "create strategy 3",
-    );
+    let (untyped, _) = fields_from_text(None, StrategyKind::DROPS, &pairs);
     assert!(untyped.get("Active").is_some());
 }
 

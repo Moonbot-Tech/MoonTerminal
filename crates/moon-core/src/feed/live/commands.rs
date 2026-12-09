@@ -17,6 +17,7 @@ use crate::feed::{
     NewStrategySpec, UpdateTarget, order_edit, trade,
 };
 use crate::util::now_unix_ms as now_ms;
+use moon_strategy_ops::fields::{FieldOmission, OmittedField};
 use moon_strategy_ops::ops::{
     self,
     checked::CheckedFailure,
@@ -181,7 +182,7 @@ fn handle_strategies_action(
     }
 }
 
-/// Report field refusals and return only the IDs accepted by the wire.
+/// Report field refusals and mark only the edits accepted by the wire.
 fn handle_edit_fields(
     wire: &impl StrategyWire,
     server_id: u64,
@@ -189,11 +190,13 @@ fn handle_edit_fields(
     now: u64,
     edits: &StrategyFieldEdits,
     apply_to_orders: bool,
-) -> Vec<u64> {
+    local_strat_edits: &mut LocalStratEdits,
+) {
     let outcome = ops::edit::edit_fields(wire, strategy_placements, now, edits, apply_to_orders);
     for refusal in outcome.refusals {
         let label = crate::feed::core_label(server_id);
         match refusal {
+            EditRefusal::Missing { .. } => {}
             EditRefusal::AbsentFields { id, names } => log::warn!(
                 "core {label} edit strategy {id}: not sent, the core's schema has no such field for this kind: {}",
                 names.join(", ")
@@ -204,7 +207,9 @@ fn handle_edit_fields(
         }
     }
     log_sync(server_id, "edit", outcome.sync);
-    outcome.edited_ids
+    for id in outcome.edited_ids {
+        local_strat_edits.mark(id);
+    }
 }
 
 /// Wrap a refused delete so the user command can emit its Engine-action report.
@@ -220,15 +225,10 @@ fn handle_create(
     now: u64,
     specs: &[NewStrategySpec],
 ) {
-    // The drain's mark_all cannot be narrowed to IDs that do not exist yet.
-    let outcome = ops::create::create_batch(
-        wire,
-        server_id,
-        strategy_placements,
-        now,
-        specs,
-        crate::feed::core_label(server_id),
-    );
+    let outcome = ops::create::create_batch(wire, server_id, strategy_placements, now, specs);
+    for refusal in outcome.refusals {
+        log_omitted_fields(server_id, "create", refusal.id, &refusal.fields);
+    }
     log_sync(server_id, "create", outcome.sync);
 }
 
@@ -240,16 +240,49 @@ fn handle_restore(
     now: u64,
     restore: RestoreStrategy<'_>,
 ) -> bool {
-    let outcome = ops::create::restore(
-        wire,
-        strategy_placements,
-        now,
-        restore,
-        crate::feed::core_label(server_id),
-    );
-    let queued = outcome.queued();
-    log_sync(server_id, "restore", outcome);
+    let id = restore.id;
+    let outcome = ops::create::restore(wire, strategy_placements, now, restore);
+    log_omitted_fields(server_id, "restore", id, &outcome.refusals);
+    let queued = outcome.sync.queued();
+    log_sync(server_id, "restore", outcome.sync);
     queued
+}
+
+/// Keep conversion diagnostics at the core boundary with the historical levels and wording.
+fn log_omitted_fields(server_id: u64, operation: &str, id: u64, fields: &[OmittedField]) {
+    if fields.is_empty() {
+        return;
+    }
+    let label = crate::feed::core_label(server_id);
+    let mut dropped = Vec::new();
+    let mut service = Vec::new();
+    for OmittedField {
+        name,
+        value,
+        reason,
+    } in fields
+    {
+        match reason {
+            FieldOmission::Absent => dropped.push(name.as_str()),
+            FieldOmission::Service => service.push(name.as_str()),
+            FieldOmission::InvalidValue if !value.trim().is_empty() => log::warn!(
+                "core {label} {operation} strategy {id}: field {name} omitted, {value:?} is not a value of its type"
+            ),
+            FieldOmission::InvalidValue => {}
+        }
+    }
+    if !dropped.is_empty() {
+        log::info!(
+            "core {label} {operation} strategy {id}: dropped fields the schema does not show: {}",
+            dropped.join(", ")
+        );
+    }
+    if !service.is_empty() {
+        log::debug!(
+            "core {label} {operation} strategy {id}: dropped Moonbot service fields: {}",
+            service.join(", ")
+        );
+    }
 }
 
 /// Report any omitted folder rebase and the row submission result.
@@ -385,16 +418,15 @@ pub(super) fn drain_commands(
                 edits,
                 apply_to_orders,
             }) => {
-                for id in handle_edit_fields(
+                handle_edit_fields(
                     client,
                     server.id,
                     strategy_placements,
                     now_ms() as u64,
                     &edits,
                     apply_to_orders,
-                ) {
-                    local_strat_edits.mark(id);
-                }
+                    local_strat_edits,
+                );
             }
             Ok(CoreCmd::DeleteStrategy { id }) => match handle_delete(client, id) {
                 Ok(()) => log::info!(

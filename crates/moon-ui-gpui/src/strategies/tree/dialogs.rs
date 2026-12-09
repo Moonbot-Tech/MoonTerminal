@@ -8,6 +8,10 @@ use super::ops;
 use super::ui::{TreeNote, TreeOp};
 use anyhow::Result;
 use moon_core::feed::strategy_path;
+use moon_strategy_ops::{
+    names::STRATEGY_NAME_FIELD,
+    plan::{rename_folder, rows_under},
+};
 use moon_ui::{MoonListItem, MoonNotification, MoonText, MoonWindowExt as _};
 use rust_i18n::t;
 
@@ -1480,7 +1484,7 @@ impl StrategiesView {
     ) {
         let store = self.backend.read(cx).session.store();
         let Some(cd) = store.core(core) else { return };
-        let under = ops::rows_under(&cd.strategies, &path);
+        let under = rows_under(&cd.strategies, &path);
         if let Some(block) = ops::delete_block(&under) {
             // Same rule as a strategy selection, and said out loud for the same reason.
             TreeNote::DeleteBlocked {
@@ -1625,10 +1629,7 @@ impl StrategiesView {
         }
         self.backend.read(cx).session.edit_strategies(
             core,
-            vec![(
-                id,
-                vec![(ops::STRATEGY_NAME_FIELD.to_string(), name.clone())],
-            )],
+            vec![(id, vec![(STRATEGY_NAME_FIELD.to_string(), name.clone())])],
         )?;
         self.pending_notes
             .push(TreeNote::RenameSent { old, new: name });
@@ -1661,7 +1662,7 @@ impl StrategiesView {
             let Some(cd) = store.core(core) else {
                 return Ok(());
             };
-            ops::rename_folder(&cd.strategies, old_path, new_name)
+            rename_folder(&cd.strategies, old_path, new_name)
         };
         // The subtree that moved travels WITH the rows, because rewriting their paths leaves the
         // old folder behind on a core that keeps folders of its own. A folder holding no strategy
@@ -1765,7 +1766,7 @@ impl StrategiesView {
             let Some(cd) = store.core(core) else {
                 return Ok(());
             };
-            let current_targets = folder_targets(&ops::rows_under(&cd.strategies, path));
+            let current_targets = folder_targets(&rows_under(&cd.strategies, path));
             // Two shapes, and which one applies is decided by what the folder HOLDS, not only by
             // what the core can do. Omission from the desired tree removes a folder and nothing
             // else — the core keeps any folder a strategy still occupies, and moonproto re-adds

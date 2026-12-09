@@ -7,6 +7,8 @@ use crate::view::StrategyView;
 /// Read strategy state and submit the same operations exposed by the MoonProto handle.
 pub trait StrategyWire {
     /// Read one published strategy view without copying rows, pending edits, folders, or schema.
+    ///
+    /// The callback must not call back into this wire while the view is borrowed.
     fn with_view<T>(&self, read: impl FnOnce(StrategyView<'_>) -> T) -> Option<T>;
 
     /// Queue deletion of a strategy or folder.

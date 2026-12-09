@@ -5,7 +5,7 @@ use super::super::*;
 use super::ops;
 use super::ui::{ContextMenu, MenuTarget};
 use moon_core::feed::strategy_path;
-use moon_strategy_ops::plan::MoveStep;
+use moon_strategy_ops::plan::{MoveStep, rows_under};
 use moon_ui::{MoonContextMenuWindowExt as _, MoonWindowExt as _};
 use rust_i18n::t;
 
@@ -343,7 +343,7 @@ impl StrategiesView {
                     let store = self.backend.read(cx).session.store();
                     store
                         .core(core)
-                        .map(|cd| ops::delete_block(&ops::rows_under(&cd.strategies, path)))
+                        .map(|cd| ops::delete_block(&rows_under(&cd.strategies, path)))
                         .unwrap_or(None)
                 };
                 let delete_entry = folder_delete_entry(

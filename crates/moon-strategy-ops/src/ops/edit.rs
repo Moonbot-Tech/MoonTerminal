@@ -16,6 +16,9 @@ pub type StrategyFieldEdits = [(u64, Vec<(String, String)>)];
 /// One refusal encountered while preparing an individual strategy's edits.
 #[derive(Debug)]
 pub enum EditRefusal {
+    Missing {
+        id: u64,
+    },
     AbsentFields {
         id: u64,
         names: Vec<String>,
@@ -64,6 +67,12 @@ pub fn edit_fields(
         apply_to_orders,
         |full, schema| {
             let mut edited = 0usize;
+            refusals.extend(
+                edits
+                    .iter()
+                    .filter(|(id, _)| !full.iter().any(|row| row.strategy_id == *id))
+                    .map(|(id, _)| EditRefusal::Missing { id: *id }),
+            );
             for sc in full.iter_mut() {
                 let Some((_, changes)) = edits.iter().find(|(id, _)| *id == sc.strategy_id) else {
                     continue;

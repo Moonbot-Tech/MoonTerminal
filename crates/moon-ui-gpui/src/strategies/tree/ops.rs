@@ -6,21 +6,21 @@
 //! Most folder operations edit the `folder_path` prefix of a row set; cores and the window can also
 //! hold explicitly empty folders, which bulk cleanup deletes without touching any row. That prefix
 //! arrives as ONE flat, unescaped string, so where its segment boundaries fall is decided in exactly
-//! one place — [`path_segments`] in `moon_core::feed::strategy_path`. Nothing else in the window may
+//! one place — [`path_segments`] in `moon_strategy_ops::path`. Nothing else in the window may
 //! split a `folder_path` by hand.
 
 use std::collections::HashSet;
 
-use moon_core::feed::strategy_path::{join_path, path_segments, split_path, starts_with};
-use moon_core::feed::{NewStrategySpec, SchemaKind, StrategyRow};
+use moon_core::feed::{SchemaKind, StrategyRow};
 use moon_core::session::CoreId;
-pub use moon_strategy_ops::names::STRATEGY_NAME_FIELD;
-use moon_strategy_ops::names::set_field;
-pub use moon_strategy_ops::path::path_starts_with;
+use moon_strategy_ops::names::{STRATEGY_NAME_FIELD, set_field};
+use moon_strategy_ops::path::{
+    join_path, path_segments, path_starts_with, split_path, starts_with,
+};
+pub use moon_strategy_ops::plan::CopyItem as ClipItem;
 use moon_strategy_ops::plan::copy_item_is_hidden as clip_item_is_hidden;
-pub use moon_strategy_ops::plan::{
-    CopyItem as ClipItem, copy_folder, copy_rows, move_folder, move_to, paste_plan, rename_folder,
-    reorder_folder_step, reorder_step, rows_under,
+use moon_strategy_ops::plan::{
+    NewStrategySpec, copy_folder, copy_rows, move_folder, move_to, rows_under,
 };
 
 pub(in crate::strategies) mod moonbot_text;
@@ -1004,7 +1004,7 @@ pub fn move_to_folder_plan(
 
 /// Whether a strategy name is already used on this core, ignoring the strategy being renamed.
 ///
-/// Names are global per core (see [`paste_plan`]), so the check spans every folder. Exact match,
+/// Names are global per core (see [`moon_strategy_ops::plan::paste_plan`]), so the check spans every folder. Exact match,
 /// the same rule [`moon_strategy_ops::names::unique_name`] encodes: the core distinguishes names that differ only in case,
 /// and folding them here would refuse a rename the core would have accepted.
 pub fn name_taken(rows: &[StrategyRow], own_id: u64, name: &str) -> bool {

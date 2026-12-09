@@ -153,7 +153,13 @@ fn tg_sources() -> Vec<(PathBuf, String)> {
 #[test]
 fn the_station_crate_never_touches_moonproto_directly() {
     for (path, code) in station_sources().into_iter().chain(tg_sources()) {
-        for forbidden in ["moonproto", "MoonClient", "subscribe_all_trades", "FeedCmd"] {
+        for forbidden in [
+            "moonproto",
+            "MoonClient",
+            "subscribe_all_trades",
+            "FeedCmd",
+            "moon_strategy_ops",
+        ] {
             assert!(
                 !names(&code, forbidden),
                 "{} names `{forbidden}`: the station reaches a core only through moon-core's \

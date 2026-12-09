@@ -1,11 +1,9 @@
 //! Create and restore snapshots with the destination core's format and placement.
 
-use std::fmt::Display;
-
-use moonproto::{StrategyKind, StrategySnapshot};
+use moonproto::{StrategyKind, StrategySchema, StrategySnapshot};
 
 use crate::{
-    fields::fields_from_text,
+    fields::{OmittedField, fields_from_text},
     placement::{PlacementGuard, anchor_on_core, plan_insert_positions},
     plan::NewStrategySpec,
     stamp::revision_stamp,
@@ -27,8 +25,12 @@ pub struct RestoreStrategy<'a> {
 pub enum CreateItem {
     /// The wire accepted the new row with this ID.
     Queued(u64),
-    /// The batch could not be queued, with the tentative ID when one was assigned.
-    Refused(Option<u64>),
+    /// The wire refused the submission with this tentative ID.
+    Rejected(u64),
+    /// The destination strategy view was unavailable.
+    StateUnavailable,
+    /// The build had no changes to send.
+    NothingToSend,
 }
 
 /// Queue result and one outcome per specification in request order.
@@ -37,6 +39,22 @@ pub enum CreateItem {
 pub struct CreateOutcome {
     pub sync: SyncOutcome,
     pub items: Vec<CreateItem>,
+    pub refusals: Vec<CreateRefusal>,
+}
+
+/// Omitted fields associated with their tentative or historical strategy ID.
+#[derive(Debug)]
+pub struct CreateRefusal {
+    pub id: u64,
+    pub fields: Vec<OmittedField>,
+}
+
+/// The restore submission and any omitted fields.
+#[derive(Debug)]
+#[must_use]
+pub struct RestoreOutcome {
+    pub sync: SyncOutcome,
+    pub refusals: Vec<OmittedField>,
 }
 
 /// Place the new snapshots relative to anchors on the destination core.
@@ -46,12 +64,13 @@ pub fn create_batch(
     strategy_placements: &mut PlacementGuard,
     now: u64,
     specs: &[NewStrategySpec],
-    label: impl Display,
 ) -> CreateOutcome {
     // Add new snapshots to the complete set. The id is max + 1 for the TARGET core,
     // which is safe for cross-core paste. Parse fields from strings according to the
     // schema type, as `fv_from_str` does for edits, with `existing=None`.
     let mut assigned = Vec::with_capacity(specs.len());
+    let mut refusals = Vec::new();
+    let mut had_view = false;
     let sync = rebuild_sync(
         wire,
         strategy_placements,
@@ -59,40 +78,12 @@ pub fn create_batch(
         None,
         false,
         |full, schema| {
-            let next_id = full.iter().map(|s| s.strategy_id).max().unwrap_or(0) + 1;
-            let ver = revision_stamp(full);
-            // Plan the whole batch before insertion because each insertion shifts every
-            // later position; id assignment still scans the complete vector.
-            let ids: Vec<u64> = full.iter().map(|s| s.strategy_id).collect();
-            // The drain knows the destination core authoritatively, so it is the safe
-            // boundary for rejecting a foreign placement anchor.
-            let anchors: Vec<Option<u64>> = specs
-                .iter()
-                .map(|spec| anchor_on_core(spec.insert_after, server_id))
-                .collect();
-            let positions = plan_insert_positions(&ids, &anchors);
-            for (offset, (spec, at)) in specs.iter().zip(positions).enumerate() {
-                let id = next_id + offset as u64;
-                assigned.push(id);
-                let fields = fields_from_text(
-                    schema,
-                    StrategyKind::from_ordinal(spec.kind_ordinal),
-                    &spec.fields,
-                    &label,
-                    &format!("create strategy {id}"),
-                );
-                full.insert(
-                    at,
-                    StrategySnapshot::new(
-                        id,
-                        ver,
-                        now,
-                        false,
-                        StrategyKind::from_ordinal(spec.kind_ordinal),
-                        spec.folder_path.clone(),
-                        fields,
-                    ),
-                );
+            had_view = true;
+            for inserted in insert_specs(full, schema, server_id, now, specs) {
+                assigned.push(inserted.id);
+                if !inserted.fields.is_empty() {
+                    refusals.push(inserted);
+                }
             }
             specs.len()
         },
@@ -100,10 +91,64 @@ pub fn create_batch(
     let items = (0..specs.len())
         .map(|index| match assigned.get(index).copied() {
             Some(id) if sync.queued() => CreateItem::Queued(id),
-            tentative => CreateItem::Refused(tentative),
+            Some(id) => CreateItem::Rejected(id),
+            None if had_view => CreateItem::NothingToSend,
+            None => CreateItem::StateUnavailable,
         })
         .collect();
-    CreateOutcome { sync, items }
+    CreateOutcome {
+        sync,
+        items,
+        refusals,
+    }
+}
+
+/// Insert the planned rows and return their IDs and omitted fields in request order.
+pub(crate) fn insert_specs(
+    full: &mut Vec<StrategySnapshot>,
+    schema: Option<&StrategySchema>,
+    server_id: u64,
+    now: u64,
+    specs: &[NewStrategySpec],
+) -> Vec<CreateRefusal> {
+    let mut inserted = Vec::with_capacity(specs.len());
+    let next_id = full.iter().map(|s| s.strategy_id).max().unwrap_or(0) + 1;
+    let ver = revision_stamp(full);
+    // Plan the whole batch before insertion because each insertion shifts every
+    // later position; id assignment still scans the complete vector.
+    let ids: Vec<u64> = full.iter().map(|s| s.strategy_id).collect();
+    // The drain knows the destination core authoritatively, so it is the safe
+    // boundary for rejecting a foreign placement anchor.
+    let anchors: Vec<Option<u64>> = specs
+        .iter()
+        .map(|spec| anchor_on_core(spec.insert_after, server_id))
+        .collect();
+    let positions = plan_insert_positions(&ids, &anchors);
+    for (offset, (spec, at)) in specs.iter().zip(positions).enumerate() {
+        let id = next_id + offset as u64;
+        let (fields, omitted) = fields_from_text(
+            schema,
+            StrategyKind::from_ordinal(spec.kind_ordinal),
+            &spec.fields,
+        );
+        inserted.push(CreateRefusal {
+            id,
+            fields: omitted,
+        });
+        full.insert(
+            at,
+            StrategySnapshot::new(
+                id,
+                ver,
+                now,
+                false,
+                StrategyKind::from_ordinal(spec.kind_ordinal),
+                spec.folder_path.clone(),
+                fields,
+            ),
+        );
+    }
+    inserted
 }
 
 /// Restore a missing snapshot under its historical ID and keep it unchecked.
@@ -112,15 +157,15 @@ pub fn restore(
     strategy_placements: &mut PlacementGuard,
     now: u64,
     restore: RestoreStrategy<'_>,
-    label: impl Display,
-) -> SyncOutcome {
+) -> RestoreOutcome {
     let RestoreStrategy {
         id,
         kind_ordinal,
         folder_path,
         fields,
     } = restore;
-    rebuild_sync(
+    let mut refusals = Vec::new();
+    let sync = rebuild_sync(
         wire,
         strategy_placements,
         // No folder tree: these edit rows, never the set of folders.
@@ -131,13 +176,9 @@ pub fn restore(
             if full.iter().any(|s| s.strategy_id == id) {
                 return 0;
             }
-            let f = fields_from_text(
-                schema,
-                StrategyKind::from_ordinal(kind_ordinal),
-                fields,
-                label,
-                &format!("restore strategy {id}"),
-            );
+            let (f, omitted) =
+                fields_from_text(schema, StrategyKind::from_ordinal(kind_ordinal), fields);
+            refusals = omitted;
             full.push(StrategySnapshot::new(
                 id,
                 revision_stamp(full),
@@ -149,7 +190,8 @@ pub fn restore(
             ));
             1
         },
-    )
+    );
+    RestoreOutcome { sync, refusals }
 }
 
 #[cfg(test)]

@@ -37,3 +37,13 @@ fn a_queued_move_blocks_delete_on_the_old_placement() {
         [WireCall::Sync { .. }]
     ));
 }
+/// Unsorted authoritative membership still prevents a running strategy from being deleted.
+#[test]
+fn finds_an_active_strategy_in_unsorted_membership() {
+    use super::{ActivitySource, strategy_is_active};
+
+    assert_eq!(
+        strategy_is_active(Some(&[30, 20, 10]), Some(true), 10),
+        (Some(true), ActivitySource::Members)
+    );
+}

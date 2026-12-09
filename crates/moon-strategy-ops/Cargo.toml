@@ -9,7 +9,6 @@ test-support = []
 
 [dependencies]
 anyhow = "1"
-log = "0.4"
 moonproto = { git = "https://github.com/Moonbot-Tech/MoonProtoBeta" }
 
 [lints]

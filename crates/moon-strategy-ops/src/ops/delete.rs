@@ -29,14 +29,39 @@ impl std::fmt::Display for DeleteRefused {
 
 impl std::error::Error for DeleteRefused {}
 
-/// Resolve activity from the authoritative membership when available, or a confirmed engine stop.
-pub fn strategy_is_active(members: Option<&[u64]>, engine: Option<bool>, id: u64) -> Option<bool> {
+/// The evidence used to resolve strategy activity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivitySource {
+    Members,
+    EngineStopped,
+    Unknown,
+}
+
+/// Resolve activity and identify its evidence.
+pub fn strategy_is_active(
+    members: Option<&[u64]>,
+    engine: Option<bool>,
+    id: u64,
+) -> (Option<bool>, ActivitySource) {
     match members {
-        Some(ids) => Some(ids.binary_search(&id).is_ok()),
-        None if engine == Some(false) => Some(false),
-        None => None,
+        Some(ids) => (Some(ids.contains(&id)), ActivitySource::Members),
+        None if engine == Some(false) => (Some(false), ActivitySource::EngineStopped),
+        None => (None, ActivitySource::Unknown),
     }
 }
+
+/// The core has yet to confirm both deletion preconditions.
+#[derive(Debug)]
+pub struct NotDeletable;
+
+impl std::fmt::Display for NotDeletable {
+    /// State what the core must confirm before a deletion can be sent.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the core must confirm the strategy is stopped and unchecked before deletion")
+    }
+}
+
+impl std::error::Error for NotDeletable {}
 
 /// Require a confirmed unchecked row and proof that it is stopped.
 pub fn require_deletable(
@@ -44,12 +69,10 @@ pub fn require_deletable(
     members: Option<&[u64]>,
     engine: Option<bool>,
     id: u64,
-) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        row.is_some_and(|s| !s.checked) && strategy_is_active(members, engine, id) == Some(false),
-        "the core must confirm the strategy is stopped and unchecked before deletion"
-    );
-    Ok(())
+) -> Result<(), NotDeletable> {
+    (row.is_some_and(|s| !s.checked) && strategy_is_active(members, engine, id).0 == Some(false))
+        .then_some(())
+        .ok_or(NotDeletable)
 }
 
 /// Check a confirmed row and return its name for any subsequent submission error.

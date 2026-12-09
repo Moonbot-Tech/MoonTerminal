@@ -611,7 +611,7 @@ impl AnalyticsView {
         let now_ms = moon_core::util::now_unix_ms_i64();
         let mut plans: Vec<(
             moon_core::session::CoreId,
-            moon_core::feed::NewStrategySpec,
+            moon_strategy_ops::plan::NewStrategySpec,
             String,
         )> = Vec::new();
         let mut formula_stale = false;
@@ -657,7 +657,7 @@ impl AnalyticsView {
             );
             plans.push((
                 cid,
-                moon_core::feed::NewStrategySpec {
+                moon_strategy_ops::plan::NewStrategySpec {
                     kind_ordinal: row.kind_ordinal,
                     // An empty path sends the copy to the core root; see this function's docstring.
                     folder_path: String::new(),

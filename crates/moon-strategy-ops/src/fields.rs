@@ -1,7 +1,5 @@
 //! Typed strategy field conversion and schema policy.
 
-use std::fmt::Display;
-
 use moonproto::{
     FieldValue, StrategyFieldType, StrategyFields, StrategyKind, StrategySchema, StrategySnapshot,
 };
@@ -214,101 +212,72 @@ fn paste_slot<'a>(known: &'a [KnownStrategyField], key: &str) -> Option<&'a Know
 ///     schema: Live strategy schema, or `None` before the core has sent one.
 ///     kind: Kind of the strategy being created or restored.
 ///     pairs: Incoming `name=text` fields, in paste order.
-///     label: Core label used in the log.
-///     what: Short phrase naming the strategy, already including the verb (`create strategy 4`).
 ///
 /// Returns:
-///     Fields safe to put on the snapshot. Never includes a name the schema does not show for
-///     `kind` when `schema` is `Some`.
+///     Fields safe to put on the snapshot and the original pairs omitted during conversion.
 pub fn fields_from_text(
     schema: Option<&StrategySchema>,
     kind: StrategyKind,
     pairs: &[(String, String)],
-    label: impl Display,
-    what: &str,
-) -> StrategyFields {
-    match schema {
-        Some(schema) => fields_from_known(&known_fields(schema), kind, pairs, label, what),
-        None => fields_from_untyped(pairs, label, what),
-    }
+) -> (StrategyFields, Vec<OmittedField>) {
+    let known = schema.map(known_fields);
+    convert_fields(known.as_deref(), kind, pairs)
 }
 
-/// Pass pairs through when no schema can say which names exist.
-fn fields_from_untyped(
-    pairs: &[(String, String)],
-    label: impl Display,
-    what: &str,
-) -> StrategyFields {
-    let mut fields = StrategyFields::new();
-    for (name, val) in pairs {
-        match fv_from_str(None, None, val) {
-            Some(value) => {
-                fields.insert(name.as_str(), value);
-            }
-            None if !val.trim().is_empty() => log::warn!(
-                "core {} {what}: field {name} omitted, {val:?} is not a value of its type",
-                label
-            ),
-            None => {}
-        }
-    }
-    fields
-}
-
-/// Keep the pairs a visible schema field answers to, under that field's own spelling.
-fn fields_from_known(
-    known: &[KnownStrategyField],
+/// Convert incoming pairs against the projected schema fields, preserving omitted input.
+fn convert_fields(
+    known: Option<&[KnownStrategyField]>,
     kind: StrategyKind,
     pairs: &[(String, String)],
-    label: impl Display,
-    what: &str,
-) -> StrategyFields {
+) -> (StrategyFields, Vec<OmittedField>) {
     let mut fields = StrategyFields::new();
-    let mut taken: Vec<String> = Vec::new();
-    let mut dropped: Vec<String> = Vec::new();
-    let mut service: Vec<String> = Vec::new();
-    for (name, val) in pairs {
-        let Some(slot) =
-            paste_slot(known, name).filter(|slot| slot.visible_ordinals.contains(&kind.ordinal()))
-        else {
-            if moonbot_service_key(name) {
-                service.push(name.clone());
-            } else {
-                dropped.push(name.clone());
+    let mut omitted = Vec::new();
+    for pair in pairs {
+        let (name, value) = pair;
+        let slot = known
+            .and_then(|known| paste_slot(known, name))
+            .filter(|slot| slot.visible_ordinals.contains(&kind.ordinal()));
+        let result = match (known.is_some(), slot) {
+            (true, None) if moonbot_service_key(name) => Err(FieldOmission::Service),
+            (true, None) => Err(FieldOmission::Absent),
+            (_, Some(slot)) if fields.get(slot.name.as_str()).is_some() => {
+                Err(FieldOmission::Absent)
             }
-            continue;
+            (_, Some(slot)) => fv_from_str(None, Some(slot.type_id), value)
+                .map(|value| (slot.name.as_str(), value))
+                .ok_or(FieldOmission::InvalidValue),
+            (false, None) => fv_from_str(None, None, value)
+                .map(|value| (name.as_str(), value))
+                .ok_or(FieldOmission::InvalidValue),
         };
-        if taken.iter().any(|seen| seen == &slot.name) {
-            dropped.push(name.clone());
-            continue;
-        }
-        match fv_from_str(None, Some(slot.type_id), val) {
-            Some(value) => {
-                taken.push(slot.name.clone());
-                fields.insert(slot.name.as_str(), value);
+        match result {
+            Ok((name, value)) => {
+                fields.insert(name, value);
             }
-            None if !val.trim().is_empty() => log::warn!(
-                "core {} {what}: field {name} omitted, {val:?} is not a value of its type",
-                label
-            ),
-            None => {}
+            Err(reason) => omitted.push(OmittedField {
+                name: name.clone(),
+                value: value.clone(),
+                reason,
+            }),
         }
     }
-    if !dropped.is_empty() {
-        log::info!(
-            "core {} {what}: dropped fields the schema does not show: {}",
-            label,
-            dropped.join(", ")
-        );
-    }
-    if !service.is_empty() {
-        log::debug!(
-            "core {} {what}: dropped Moonbot service fields: {}",
-            label,
-            service.join(", ")
-        );
-    }
-    fields
+    (fields, omitted)
+}
+
+/// Why an incoming field was left out of the strategy snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldOmission {
+    Absent,
+    Service,
+    InvalidValue,
+}
+
+/// An omitted pair, preserving the caller's spelling and value.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OmittedField {
+    pub name: String,
+    pub value: String,
+    pub reason: FieldOmission,
 }
 
 /// The edits of one strategy the core can store, under the schema's own spelling.

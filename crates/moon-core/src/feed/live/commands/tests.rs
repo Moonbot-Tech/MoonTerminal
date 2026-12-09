@@ -58,7 +58,7 @@ fn edit_refresh_flag_reaches_the_single_flagged_sync() {
     );
     let dispatch: String = edit.split_whitespace().collect();
     assert!(dispatch.contains("handle_edit_fields("));
-    assert!(dispatch.contains("&edits,apply_to_orders,"));
+    assert!(dispatch.contains("&edits,apply_to_orders,local_strat_edits,"));
     let wrapper = command_arm(SRC, "fn handle_edit_fields(", "fn handle_delete(");
     let code: String = wrapper.split_whitespace().collect();
     assert!(
@@ -153,30 +153,6 @@ fn conditional_folder_handler_requires_a_snapshot_and_unchanged_placements() {
     assert!(body.replace(",)", ")").contains(
         "handle_delete_empty_folder(client,strategy_placements,&path,expected_placements)"
     ));
-}
-
-/// Only strategies this command actually changed may be claimed as locally edited.
-///
-/// Plausible edit this catches: marking up front "because we are about to edit them" — a refused
-/// edit changes nothing, while `strat_db` spends the next 30 s attributing any genuinely external
-/// change to this terminal.
-#[test]
-fn only_an_applied_edit_claims_local_origin() {
-    let arm = command_arm(
-        SRC,
-        "CoreCmd::EditStrategyFields",
-        "CoreCmd::DeleteStrategy",
-    );
-    let mark = arm
-        .find("local_strat_edits.mark(")
-        .expect("the arm must still claim local origin for what it edits");
-    let rebuild = arm
-        .find("handle_edit_fields(")
-        .expect("the arm delegates the rebuild of the full set");
-    assert!(
-        mark > rebuild,
-        "the claim must follow the rebuild that decides what was actually edited"
-    );
 }
 
 /// Automation create stamps the core format instead of MoonProto's editor format.

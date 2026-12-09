@@ -9,6 +9,8 @@ use crate::{
     wire::StrategyWire,
 };
 
+pub mod golden;
+
 /// One wire invocation and its complete payload, in golden output order.
 #[derive(Debug)]
 pub enum WireCall {
@@ -43,8 +45,10 @@ pub struct RecordingCore {
     state: RefCell<StrategyState>,
     echo: RefCell<EchoState>,
     calls: RefCell<Vec<WireCall>>,
-    echo_deletes: bool,
+    echo_snapshot: bool,
     fail_sync: bool,
+    fail_checks: bool,
+    fail_deletes: bool,
 }
 
 /// How much of the recorded stream the fixture has confirmed.
@@ -61,14 +65,28 @@ impl RecordingCore {
             state: RefCell::new(state),
             echo: RefCell::default(),
             calls: RefCell::new(Vec::new()),
-            echo_deletes: false,
+            echo_snapshot: false,
             fail_sync: false,
+            fail_checks: false,
+            fail_deletes: false,
         }
     }
 
-    /// Have strategy deletes update the next view for the snapshot carry confirmation.
-    pub fn with_delete_echo(mut self) -> Self {
-        self.echo_deletes = true;
+    /// Echo queued snapshot carry commands at the next read, keeping extras until deleted.
+    pub fn with_snapshot_echo(mut self) -> Self {
+        self.echo_snapshot = true;
+        self
+    }
+
+    /// Refuse each staged checkbox change while recording its ID.
+    pub fn rejecting_checks(mut self) -> Self {
+        self.fail_checks = true;
+        self
+    }
+
+    /// Refuse each delete while recording its ID.
+    pub fn rejecting_deletes(mut self) -> Self {
+        self.fail_deletes = true;
         self
     }
 
@@ -105,10 +123,10 @@ impl RecordingCore {
                 WireCall::Sync { rows } | WireCall::SyncApplyToOrders { rows }
                     if !self.fail_sync =>
                 {
-                    confirm_rows(&mut state, rows);
+                    confirm_rows(&mut state, rows, self.echo_snapshot);
                 }
                 WireCall::SyncWithFolders { rows, paths } if !self.fail_sync => {
-                    confirm_rows(&mut state, rows);
+                    confirm_rows(&mut state, rows, self.echo_snapshot);
                     confirm_folders(&mut state, paths);
                 }
                 WireCall::SyncFolders { paths } if !self.fail_sync => {
@@ -117,7 +135,7 @@ impl RecordingCore {
                 WireCall::SetChecked {
                     strategy_id,
                     checked,
-                } => {
+                } if !self.fail_checks => {
                     echo.checks.insert(*strategy_id, *checked);
                 }
                 WireCall::SendCheckedDelta | WireCall::Start | WireCall::Stop => {
@@ -136,11 +154,11 @@ impl RecordingCore {
                 WireCall::Delete {
                     strategy_id: 0,
                     folder_path,
-                } => {
+                } if !self.fail_deletes => {
                     state.folders = crate::folders::without(&state.folders, folder_path);
                     state.folders_last_modified = state.folders_last_modified.saturating_add(1);
                 }
-                WireCall::Delete { strategy_id, .. } => {
+                WireCall::Delete { strategy_id, .. } if !self.fail_deletes => {
                     state
                         .confirmed
                         .retain(|row| row.strategy_id != *strategy_id);
@@ -161,6 +179,9 @@ impl RecordingCore {
 impl StrategyWire for RecordingCore {
     /// Read the fixture's current confirmed state.
     fn with_view<T>(&self, read: impl FnOnce(StrategyView<'_>) -> T) -> Option<T> {
+        if self.echo_snapshot {
+            self.echo();
+        }
         Some(read(StrategyView::from_state(&self.state.borrow())))
     }
 
@@ -174,11 +195,8 @@ impl StrategyWire for RecordingCore {
             strategy_id,
             folder_path: folder_path.into(),
         });
-        if self.echo_deletes && strategy_id != 0 {
-            self.state
-                .borrow_mut()
-                .confirmed
-                .retain(|row| row.strategy_id != strategy_id);
+        if self.fail_deletes {
+            return Err(MoonClientError::StateUnavailable("fixture rejected delete"));
         }
         Ok(())
     }
@@ -226,6 +244,9 @@ impl StrategyWire for RecordingCore {
             strategy_id,
             checked,
         });
+        if self.fail_checks {
+            return Err(MoonClientError::StateUnavailable("fixture rejected check"));
+        }
         Ok(())
     }
 
@@ -249,8 +270,26 @@ impl StrategyWire for RecordingCore {
 }
 
 /// Confirm the submitted list and advance its cursor once.
-fn confirm_rows(state: &mut StrategyState, rows: &[StrategySnapshot]) {
-    state.confirmed = rows.to_vec();
+fn confirm_rows(state: &mut StrategyState, rows: &[StrategySnapshot], snapshot_carry: bool) {
+    let mut confirmed = rows.to_vec();
+    if snapshot_carry {
+        let previous: HashMap<_, _> = state
+            .confirmed
+            .iter()
+            .map(|row| (row.strategy_id, row.checked))
+            .collect();
+        let wanted: std::collections::HashSet<_> = rows.iter().map(|row| row.strategy_id).collect();
+        for row in &mut confirmed {
+            row.checked = previous.get(&row.strategy_id).copied().unwrap_or_default();
+        }
+        confirmed.extend(
+            state
+                .confirmed
+                .drain(..)
+                .filter(|row| !wanted.contains(&row.strategy_id)),
+        );
+    }
+    state.confirmed = confirmed;
     state.open_edits.clear();
     state.last_modified = state.last_modified.saturating_add(1);
 }
