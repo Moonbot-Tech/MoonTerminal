@@ -232,6 +232,7 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
     let mut columns: Vec<&str> = args.group_by.iter().map(|g| g.name()).collect();
     columns.extend(metrics.iter().map(String::as_str));
     let mut rows = Vec::new();
+    let mut row_usdt_coverage = Vec::new();
     let mut size = 0;
     for (key, stats) in kept.iter().skip(args.offset).take(limit) {
         let mut row: Vec<Value> = key
@@ -241,11 +242,18 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
             .collect();
         row.extend(metrics.iter().map(|m| stats.output(m)));
         let row = Value::Array(row);
+        let valuation = stats
+            .usdt_coverage()
+            .map(|counts| json!([rows.len(), counts]));
         size += row.to_string().len() + 1;
+        size += valuation
+            .as_ref()
+            .map_or(0, |row| row.to_string().len() + 1);
         if size > ANSWER_BUDGET && !rows.is_empty() {
             break;
         }
         rows.push(row);
+        row_usdt_coverage.extend(valuation);
     }
     let next = args.offset + rows.len();
     let totals = stats::of(&loaded.trades);
@@ -257,7 +265,16 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
         "next_offset": next,
         "totals": metrics.iter().map(|m| (m.clone(), totals.output(m))).collect::<serde_json::Map<_, _>>(),
         "coverage": coverage(&loaded, &totals),
+        "native_totals": totals.output("native_totals"),
+        "native_totals_source":"Report row settlement currency and native profit; entry volume is the qualified Report quantity times price projection. Drawdown uses only closed trades in source order. No currency conversion in these totals.",
     });
+    if !row_usdt_coverage.is_empty() {
+        answer["row_usdt_coverage"] = json!({
+            "columns":["row_index_in_page","counts"],
+            "rows":row_usdt_coverage,
+            "basis":"USDT numeric subtotals use the observed rows. Each entry describes an incomplete row in this page."
+        });
+    }
     if metrics.iter().any(|metric| metric == "profit_factor") {
         answer["profit_factor_state"] = json!({
             "rows": kept.iter().skip(args.offset).take(next - args.offset).map(|(_, s)| s.profit_factor_state()).collect::<Vec<_>>(),
@@ -284,13 +301,15 @@ pub(super) fn window_coverage(loaded: &Loaded, totals: &Stats, from: i64, to: i6
         "unvalued": totals.unvalued + totals.funding_unvalued,
         "funding_rows": totals.funding_rows,
         "trades_missing_native_outcome":totals.unknown_native_outcomes,
+        "rows_missing_native_currency":totals.unknown_currency_rows,
         "window_utc_ms": [from, to],
         "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
         "emulator_filter":"The standard exclusion drops rows marked emulator; absent historical flags can pass this filter. Request emulator in reports_query to verify each row.",
     });
-    if totals.unvalued + totals.funding_unvalued > 0 {
+    if let Some(counts) = totals.usdt_coverage() {
+        coverage["usdt"] = counts;
         coverage["unvalued_means"] = json!(
-            "no USDT rate: left out of USDT sums, never read as zero; drawdown is withheld while any trade (not Funding) is unvalued"
+            "USDT figures with missing observations describe the observed subtotal. A sum with only missing observations is null. USDT drawdown is unknown if any closed trade lacks valuation. See native_totals for original units."
         );
     }
     if !loaded.cores_without_clock_offset.is_empty() {

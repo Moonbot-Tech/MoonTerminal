@@ -60,6 +60,8 @@ mod auto_update;
 mod cores;
 mod heap;
 mod host;
+#[cfg(target_os = "linux")]
+mod local_agent;
 mod mcp;
 mod pull;
 mod release;
@@ -113,6 +115,10 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("ctl") {
         return api::ctl(std::env::args().skip(2));
     }
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some("agent") {
+        std::process::exit(local_agent::cli(std::env::args().skip(2))?);
+    }
     // The root updater's download: no log, no data root — one release found, fetched, checked.
     if std::env::args().nth(1).as_deref() == Some("release-fetch") {
         return release::fetch(std::env::args().skip(2));
@@ -159,8 +165,10 @@ fn main() -> anyhow::Result<()> {
     // needs the account's orders, strategies and run state, as the Mini App does.
     let profile = station.profile(tg::control_shown(&data_root));
     // Like the profile, chosen once: a changed `[telegram]` takes effect on the next start.
-    let mini_app = station.mini_app_open();
+    let detects = station.reads_detects();
     let mcp_config = station.mcp.clone();
+    #[cfg(target_os = "linux")]
+    let local_agent_config = station.local_agent;
     let telegram = station.telegram;
     let auto_update = auto_update::AutoUpdate::start(
         station.auto_update,
@@ -172,9 +180,9 @@ fn main() -> anyhow::Result<()> {
     let mut core_uid_high_water = station.core_uid_high_water;
     let mut cfg = station.config;
     // `load` gave the cores the feed of `station.toml` alone; the menu may ask for more.
-    cores::set_feed(&mut cfg, profile, mini_app);
+    cores::set_feed(&mut cfg, profile, detects);
     log_cores(&cfg);
-    log::info!("profile: {profile:?} detects: {mini_app}");
+    log::info!("profile: {profile:?} detects: {detects}");
 
     // Before any core is spawned: every feed reads it when its client is built.
     moon_core::feed::station::enable(profile);
@@ -229,6 +237,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     let mut groups = groups_of(&cfg);
+    let mut agent_owner = mcp::Owner::default();
     let mut mcp =
         mcp_config
             .as_ref()
@@ -239,6 +248,19 @@ fn main() -> anyhow::Result<()> {
                     None
                 }
             });
+    #[cfg(target_os = "linux")]
+    let local_agent = local_agent_config.clone().and_then(|config| {
+        let runtime_socket = api_socket(&data_root);
+        let runtime = runtime_socket.parent().unwrap_or(&data_root);
+        let tools = mcp::LocalTools::new(mcp.as_ref());
+        match local_agent::LocalAgent::start(config, runtime, tools.client()) {
+            Ok(agent) => Some((agent, tools)),
+            Err(e) => {
+                log::error!("local agent not started: {e:#}");
+                None
+            }
+        }
+    });
     // The load `status` reports is kept from the start, whether or not anyone asks.
     let mut host = host::HostWatch::start(process_started, data_root.clone());
     let mut last_diag = Instant::now();
@@ -247,6 +269,8 @@ fn main() -> anyhow::Result<()> {
     loop {
         if signals.stop_requested() {
             log::info!("stopping");
+            #[cfg(target_os = "linux")]
+            drop(local_agent);
             drop(mcp.take());
             // The bot's long poll winds down while the tape recorder files its last writes; the
             // join comes after, so neither waits on the other.
@@ -273,6 +297,15 @@ fn main() -> anyhow::Result<()> {
                     listed = reloaded.listed;
                     auto_update.set(reloaded.auto_update);
                     auto_update.set_terminal(reloaded.terminal_version);
+                    #[cfg(target_os = "linux")]
+                    if reloaded.local_agent != local_agent_config {
+                        if let Some((agent, _)) = &local_agent {
+                            agent.check_reload(reloaded.local_agent.as_ref());
+                        }
+                        log::warn!(
+                            "[local_agent] changed: restart the station to apply the new binding"
+                        );
+                    }
                     if reloaded.mcp != mcp_config {
                         log::warn!(
                             "[mcp] changed: restart the station to apply its listener, OpenAI tunnel and feed profile"
@@ -286,7 +319,7 @@ fn main() -> anyhow::Result<()> {
                     let mut reloaded = reloaded.config;
                     // The process runs the profile it started with; the bot keeps its pairing
                     // and the terminal's core groups.
-                    cores::set_feed(&mut reloaded, profile, mini_app);
+                    cores::set_feed(&mut reloaded, profile, detects);
                     tg::keep_across_reload(&cfg, &mut reloaded);
                     session.reconcile(&reloaded, Some(&reports.tx));
                     session.map_cores_to_themselves();
@@ -318,7 +351,11 @@ fn main() -> anyhow::Result<()> {
         }
         let bot_took = bot_started.elapsed();
         if let Some(mcp) = &mut mcp {
-            mcp.tick(&session, &cfg);
+            mcp.tick(&session, &cfg, &mut agent_owner);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some((_, tools)) = &local_agent {
+            tools.tick(&session, &cfg, &mut agent_owner);
         }
         let station = StationNow {
             session: &session,

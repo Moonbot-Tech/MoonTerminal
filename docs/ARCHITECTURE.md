@@ -1199,7 +1199,8 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   (`newest_per_market`, then `feed_admits`), newest first, at most `moon_app::detects::FEED_SEATS`
   of them, the panel's own seat count — and a card's market opens the live coin chart
   (`POST /api/coin/ticks`), which takes any market of a visible core. A station reads detects
-  only while it serves the Mini App (`moon-station/src/cores.rs`, `MINI_APP_FEED`); figure-alert
+  only while it serves the Mini App or an AI interface (`market_detects`) reads them
+  (`moon-station/src/cores.rs`, `Station::reads_detects`, `DETECTS_FEED`); figure-alert
   firings arrive as detects, so chart alerts stay off.
   Known differences from the desktop panel, by design rather than bugs: the route keeps no state
   and recomputes every poll from the rings, while the panel keeps the cards it already built — so
@@ -1552,7 +1553,12 @@ HTTP workers never own a SessionManager or raw MoonClient. A bounded queue trans
 reads and commands to the Station owner. Only `mcp/bridge.rs` reaches the `automation_*` session
 API, besides the two ticket readers `mcp/chart.rs` (`automation_report_chart`) and
 `mcp/history.rs` (`automation_strategy_history`), and only `mcp/capture.rs` controls log delivery;
-source-contract tests keep that boundary.
+source-contract tests keep that boundary. Market stats and chart text start in the bridge and use
+the existing Station feed command/event owner. The receipt helper holds a bounded scoped channel
+and opaque connection evidence. Stats retain one in-flight SDK request through silence or a
+same-client reconnect. A typed late completion drains its quarantine, and ordinary SDK client
+replacement discards it. Chart diagnostics lease the regular chart-text selector, then restore its
+latest coordinator intent. Catalogue, detect, depth and market history reads project retained data.
 Trading and strategy writes enter the existing per-core feed queue. A preview is validated
 again there. Applying a retained preview twice cannot dispatch twice; an expired/evicted ID is
 rejected. All 64-bit core/strategy/order identities cross MCP as decimal strings.

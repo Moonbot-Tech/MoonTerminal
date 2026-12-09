@@ -187,7 +187,7 @@ pub(super) fn alert_params(s: &StrategySnapshot, schema: Option<&StrategySchema>
 }
 
 /// Formats a strategy field value for read-only display in badges.
-pub(super) fn fmt_field(v: &FieldValue) -> String {
+pub(crate) fn fmt_field(v: &FieldValue) -> String {
     match v {
         FieldValue::Bool(b) => if *b { "Yes" } else { "No" }.to_string(),
         FieldValue::Int32(n) => n.to_string(),
@@ -877,7 +877,7 @@ pub(super) fn strat_db_dump(
 /// arrives with no `StrategyName` at all; an explicitly emptied name arrives as `""`. Both are the
 /// same thing to a reader, so both take the identifier fallback — a strategy always has an id, and
 /// a blank label in a table or on a detect card names nothing.
-pub(super) fn strat_display_name(s: &StrategySnapshot) -> String {
+pub(crate) fn strat_display_name(s: &StrategySnapshot) -> String {
     s.strategy_name()
         .filter(|n| !n.trim().is_empty())
         .map(str::to_string)

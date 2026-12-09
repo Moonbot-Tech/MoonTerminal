@@ -233,6 +233,13 @@ impl SessionManager {
             .map_err(|_| anyhow!("канал команд ядра {core} закрыт: {action}"))
     }
 
+    pub(crate) fn core_command_wake(&self, core: CoreId) -> Option<std::sync::mpsc::Sender<()>> {
+        self.sessions
+            .iter()
+            .find(|session| session.id == core)
+            .map(|session| session.handle.cmd_tx.wake_sender())
+    }
+
     /// Send a strategy action from the Strategies window through the per-core command channel.
     /// This first synchronizes the changed checkboxes in `checks`, then starts or stops the
     /// checked strategies according to `start_stop`. An empty action is a no-op.

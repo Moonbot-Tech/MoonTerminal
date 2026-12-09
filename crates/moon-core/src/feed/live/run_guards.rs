@@ -48,6 +48,40 @@ pub(super) fn reconnect_is_operational(fresh: bool, init_completed: bool) -> boo
     !fresh && init_completed
 }
 
+/// A lost Station connection needs the SDK's one-time strategy initialization on a fresh client.
+#[derive(Default)]
+pub(super) struct StrategyReconnect {
+    init_interrupted: bool,
+}
+
+impl StrategyReconnect {
+    pub(super) fn reinitialize(&mut self, init_completed: bool, event: &LifecycleEvent) -> bool {
+        let boundary = matches!(
+            event,
+            LifecycleEvent::Reconnecting
+                | LifecycleEvent::ServerRestart
+                | LifecycleEvent::Disconnected
+                | LifecycleEvent::Connected { fresh: false }
+        );
+        // Init can buffer domain packets across a reconnect. Let the SDK and its normal watchdog
+        // finish the attempt, but never qualify that mixed startup's schema or saved snapshot.
+        self.init_interrupted |= boundary && !init_completed;
+        (boundary && init_completed)
+            || (self.init_interrupted && matches!(event, LifecycleEvent::Ready))
+    }
+}
+
+#[derive(Debug)]
+pub(in crate::feed) struct RequalifyStrategies;
+
+impl std::fmt::Display for RequalifyStrategies {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("reinitializing strategy evidence after connection loss")
+    }
+}
+
+impl std::error::Error for RequalifyStrategies {}
+
 /// Marker attached to every `run` failure from an attempt that never became operational.
 ///
 /// [`crate::feed::spawn`]'s reconnect loop resets its backoff for a connection that lasted long

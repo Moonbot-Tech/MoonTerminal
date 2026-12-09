@@ -2,6 +2,20 @@
 
 use super::*;
 
+#[test]
+fn observed_start_state_preserves_unknown_and_independent_agreement() {
+    let unknown = trading_observation(true, 1, None, Some(true));
+    assert_eq!(unknown["runtime_started"], true);
+    assert!(unknown["requested_state_observed"].is_null());
+    let observed = trading_observation(true, 1, Some(true), Some(true));
+    assert_eq!(observed["requested_state_observed"], true);
+    assert!(observed["causal_confirmation"].is_null());
+    assert_eq!(
+        trading_observation(true, 2, Some(false), None)["requested_state_observed"],
+        false
+    );
+}
+
 /// Regression target: the overview repeating every core's full status, 9.5 KB for 28 cores read
 /// first in every conversation.
 #[test]
@@ -119,7 +133,17 @@ fn a_batch_reports_its_worst_outcome_and_names_every_strategy() {
     assert_eq!(result["strategies"]["unknown"], json!(["3"]));
     assert_eq!(result["adjusted"][0]["id"], "2");
     assert_eq!(result["reason"], "timeout");
-    let all = BTreeMap::from([(1, json!({"status":"confirmed"}))]);
+    let absent = BTreeMap::from([(
+        1,
+        json!({"status":"confirmed","echo":{"requested_state_observed":false}}),
+    )]);
+    let receipt = strategy_result(&[sent(1)], &absent, None);
+    assert_eq!(receipt["status"], "confirmed");
+    assert_eq!(receipt["execution_confirmed"], false);
+    let all = BTreeMap::from([(
+        1,
+        json!({"status":"confirmed","echo":{"requested_state_observed":true}}),
+    )]);
     let confirmed = strategy_result(&[sent(1)], &all, None);
     assert_eq!(confirmed["status"], "confirmed");
     assert_eq!(confirmed["execution_confirmed"], true);
@@ -155,7 +179,7 @@ fn a_space_separated_list_is_compared_coin_by_coin() {
         ("1:7".to_string(), strategy(format!("ANC GALA {rest}"))),
         ("2:7".to_string(), strategy(format!("ANC {rest}"))),
     ];
-    let answer = compare("Night", &found, false).expect("two live strategies");
+    let answer = compare("Night", &found, false);
     let list = &answer["differing_fields"]["CoinsBlackList"];
     assert_eq!(list["1:7"]["items"], 42);
     assert_eq!(list["2:7"]["items"], 41);
@@ -174,7 +198,7 @@ fn a_long_comment_is_compared_as_its_whole_text() {
         ("1:7".to_string(), strategy(first)),
         ("2:7".to_string(), strategy(second)),
     ];
-    let answer = compare("Night", &found, false).expect("two live strategies");
+    let answer = compare("Night", &found, false);
     let comment = &answer["differing_fields"]["Comment"];
     assert_eq!(comment["2:7"]["items"], 1);
     assert_eq!(
@@ -247,4 +271,602 @@ fn schema_context_keeps_legacy_full_and_explicit_compact_reads() {
         prefix.get("parameter_reference").is_none(),
         "do not multiply references across discovery pages"
     );
+}
+
+#[test]
+fn schema_kind_context_turns_section_batches_into_exact_field_reads() {
+    let knowledge = super::super::knowledge::Snapshot::default();
+    let mut schema = json!({"kind":{"id":23},
+        "common_fields":{"order":["EmulatorMode"],"trigger":[]},
+        "sections":[{"section":"Watcher","fields":2,"fields_read":[["WatchMinVolume"],["WatchPriceDeviation"]]}]});
+    let args = json!({"core":"81","view":"kind","strategy_kind":23});
+    schema_context(&mut schema, &args, &knowledge);
+    let expected_read = |field| {
+        json!({"tool":"strategy_schema","arguments":{
+        "core":"81","view":"kind","strategy_kind":23,"fields":[field]}})
+    };
+    assert_eq!(
+        schema["common_fields"]["order"],
+        expected_read("EmulatorMode")
+    );
+    assert_eq!(schema["common_fields"]["trigger"], json!([]));
+    assert_eq!(schema["sections"][0]["fields"], 2);
+    assert_eq!(
+        schema["sections"][0]["fields_read"],
+        json!([
+            expected_read("WatchMinVolume"),
+            expected_read("WatchPriceDeviation")
+        ])
+    );
+
+    let mut selected = json!({"kind":{"id":23},"fields":[{"name":"WatchMinVolume"}]});
+    let selected_args = expected_read("WatchMinVolume")["arguments"].clone();
+    schema_context(&mut selected, &selected_args, &knowledge);
+    assert!(selected.get("sections").is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn schema_emulator_prerequisite_queues_a_read_of_the_same_cores_settings() {
+    use super::super::LocalClient;
+    use crate::local_agent::Binding;
+
+    let knowledge = super::super::knowledge::Snapshot::default();
+    for core in [79, 81] {
+        let mut schema = json!({"kind":{"id":23},"trigger_prerequisites":{
+            "requires":"Autotrading or global EmulatorMode","effective":null,
+            "evidence":"A strategy EmulatorMode value does not establish the global prerequisite."
+        }});
+        let evidence = schema["trigger_prerequisites"]["evidence"].clone();
+        let core_id = core.to_string();
+        schema_context(
+            &mut schema,
+            &json!({"core":core_id,"view":"kind","strategy_kind":23}),
+            &knowledge,
+        );
+        let prerequisites = &schema["trigger_prerequisites"];
+        assert_eq!(prerequisites["evidence"], evidence);
+        assert_eq!(prerequisites["effective"], Value::Null);
+
+        let continuation = &prerequisites["global_emulator_read"];
+        let name = continuation["tool"].as_str().unwrap().to_owned();
+        let arguments = continuation["arguments"].clone();
+        let (shared, calls) =
+            Shared::channel(String::new(), auth::Auth::inactive(), Default::default());
+        let auth = Binding::read_fixture(core, 1000);
+        let client = LocalClient(shared.clone());
+        let read = tokio::spawn(async move { client.invoke(auth, name, arguments).await });
+        let call = tokio::task::spawn_blocking(move || calls.recv_timeout(Duration::from_secs(2)))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(call.name, "core_state");
+        assert_eq!(call.arguments, json!({"core":core_id,"section":"settings"}));
+        assert!(call.read_only);
+        assert!(call.who.check(&shared, Scope::Read, &[core]).is_ok());
+        let settings = json!({"stale":false,"manual_trading":{"emulator":core == 79}});
+        assert!(
+            call.reply
+                .send(Ok(OwnerReply::for_core(core, settings.clone())))
+                .is_ok()
+        );
+        assert_eq!(read.await.unwrap().unwrap(), settings);
+    }
+}
+
+/// Exercise the shared operation lifecycle with a synthetic Unix identity and feed submission.
+#[cfg(target_os = "linux")]
+mod local_actions {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Revocable fixture binding with an audit history visible to the test.
+    struct Access {
+        uid: u32,
+        allowed: AtomicBool,
+        audit: Mutex<Vec<String>>,
+    }
+
+    impl Access {
+        /// Create a fresh binding so tests can substitute the caller's identity.
+        fn for_uid(uid: u32) -> Arc<Self> {
+            Arc::new(Self {
+                uid,
+                allowed: AtomicBool::new(true),
+                audit: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl ActionAccess for Access {
+        /// Use the same Unix identity namespace as the native adapter.
+        fn identity(&self) -> ActionIdentity {
+            ActionIdentity::Unix(self.uid)
+        }
+
+        /// Restrict the fixture to core 79 and allow the test to revoke access after enqueue.
+        fn check(&self, scope: Scope, core: u64) -> Result<()> {
+            ensure!(core == 79 && matches!(scope, Scope::Read | Scope::Trading));
+            ensure!(self.allowed.load(Ordering::Acquire), "revoked");
+            Ok(())
+        }
+
+        /// Expose the admission mark to the fixture feed at handoff.
+        fn audit(&self, entry: AuditEntry) -> Result<()> {
+            self.audit.lock().unwrap().push(entry.outcome);
+            Ok(())
+        }
+
+        /// Capture outcome updates without opening a journal file.
+        fn audit_outcome(&self, _op: &str, outcome: &str) -> Result<()> {
+            self.audit.lock().unwrap().push(outcome.into());
+            Ok(())
+        }
+    }
+
+    /// Seed a retained preview with known identity, epoch and revision without connecting a core.
+    fn preview(owner: &mut Owner, who: Arc<dyn ActionAccess>, expires: Instant) {
+        owner.operations.insert(
+            "fixture-preview".into(),
+            Operation {
+                who,
+                core: 79,
+                epoch: 5,
+                incarnation: 11,
+                origin: None,
+                action: Action::OrderCancel { uid: 234 },
+                expected: json!({"revision":"fixture-r7","uid":"234"}),
+                expires,
+                retain_until: Instant::now() + Duration::from_secs(60),
+                submitted: false,
+                receipt: None,
+                admission: None,
+                result: json!({"status":"preview"}),
+                sent: Vec::new(),
+                outcomes: BTreeMap::new(),
+            },
+        );
+    }
+
+    /// Only one submission carries the preview revision, and revocation and receipt loss stay visible.
+    #[test]
+    fn one_apply_retains_revision_checks_live_binding_and_records_unknown() {
+        let mut owner = Owner::default();
+        let who = Access::for_uid(997);
+        let id = "fixture-preview";
+        preview(
+            &mut owner,
+            who.clone(),
+            Instant::now() + Duration::from_secs(30),
+        );
+        let mut queued = None;
+        let reply = owner
+            .apply(
+                who.clone(),
+                id,
+                |_| Some((5, 11)),
+                |core, submission| {
+                    assert_eq!(core, 79);
+                    assert_eq!(&*who.audit.lock().unwrap(), &["admitted"]);
+                    queued = Some(submission);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(reply["result"]["status"], "queued_in_station");
+        assert_eq!(reply["reused"], false);
+        let submission = queued.unwrap();
+        assert_eq!(
+            submission.expected,
+            json!({"revision":"fixture-r7","uid":"234"})
+        );
+        assert!((submission.authorization.0)());
+
+        let replay = owner
+            .apply(
+                who.clone(),
+                id,
+                |_| Some((5, 11)),
+                |_, _| panic!("a known preview ID must never dispatch twice"),
+            )
+            .unwrap();
+        assert_eq!(replay["operation_id"], reply["operation_id"]);
+        assert_eq!(replay["reused"], true);
+
+        // A grant can be revoked while the feed has the admitted submission queued.
+        who.allowed.store(false, Ordering::Release);
+        assert!(!(submission.authorization.0)());
+        drop(submission);
+        let operation = owner.operations.get_mut(id).unwrap();
+        let lost = operation.take_receipt().unwrap();
+        assert_eq!(lost["status"], "unknown");
+        assert!(lost["reason"].as_str().unwrap().contains("do not retry"));
+    }
+
+    /// Each failed admission guard leaves the feed and journal untouched.
+    #[test]
+    fn foreign_identity_stale_epoch_and_expiry_never_dispatch() {
+        let mut owner = Owner::default();
+        let who = Access::for_uid(997);
+        let id = "fixture-preview";
+        preview(
+            &mut owner,
+            who.clone(),
+            Instant::now() + Duration::from_secs(30),
+        );
+        let unexpected = |_, _| panic!("unadmitted preview must never dispatch");
+        let err = owner
+            .apply(Access::for_uid(998), id, |_| Some((5, 11)), unexpected)
+            .unwrap_err();
+        assert!(err.to_string().contains("another authorization"));
+        let err = owner
+            .apply(who.clone(), id, |_| Some((6, 11)), unexpected)
+            .unwrap_err();
+        assert!(err.to_string().contains("connection changed"));
+        let err = owner
+            .apply(who.clone(), id, |_| Some((5, 12)), unexpected)
+            .unwrap_err();
+        assert!(err.to_string().contains("incarnation"));
+        owner.operations.get_mut(id).unwrap().expires = Instant::now();
+        let err = owner
+            .apply(who.clone(), id, |_| Some((5, 11)), unexpected)
+            .unwrap_err();
+        assert!(err.to_string().contains("expired"));
+        assert!(who.audit.lock().unwrap().is_empty());
+    }
+
+    /// A reused core ID and epoch cannot make an old feed reply or completed receipt current.
+    #[test]
+    fn recreated_core_at_epoch_zero_preserves_only_completed_historical_evidence() {
+        let now = Instant::now();
+        let mut store = moon_core::session::CoreStore::default();
+        let core = 79;
+        store.ensure(core);
+        let old = store.core(core).unwrap();
+        let mut owner = Owner::default();
+        preview(
+            &mut owner,
+            Access::for_uid(997),
+            now + Duration::from_secs(30),
+        );
+        let operation = owner.operations.get_mut("fixture-preview").unwrap();
+        operation.epoch = old.conn_epoch;
+        operation.incarnation = old.operation_incarnation();
+        operation.submitted = true;
+        operation.result = json!({"status":"queued_in_station"});
+        let (send, receipt) = mpsc::sync_channel(2);
+        operation.receipt = Some(receipt);
+        send.send(Ok(Receipt {
+            value: json!({"status":"submitted"}),
+            admission: None,
+            sent: Vec::new(),
+        }))
+        .unwrap();
+        assert!(operation.same_incarnation(store.core(core)));
+        store.remove(core);
+        store.ensure(core);
+        let recreated = store.core(core).unwrap();
+        assert_eq!(operation.epoch, recreated.conn_epoch);
+        let current = operation.same_incarnation(Some(recreated));
+        assert!(!current);
+
+        let pending =
+            operation.receipt_view("fixture-preview", current, || panic!("stale core state"));
+        assert_eq!(pending["result"]["status"], "unknown");
+        assert!(pending["core_state"].is_null());
+        let retired = operation.retire_pending().unwrap();
+        assert_eq!(retired["status"], "unknown");
+        assert!(operation.take_receipt().is_none());
+
+        operation.result =
+            json!({"status":"confirmed","confirmation_scope":"saved strategy values"});
+        let historical =
+            operation.receipt_view("fixture-preview", current, || panic!("stale core state"));
+        assert_eq!(historical["result"]["status"], "confirmed");
+        assert_eq!(historical["same_core_incarnation"], false);
+        assert!(historical["core_state"].is_null());
+        assert!(operation.retire_pending().is_none());
+    }
+
+    #[test]
+    fn pending_strategy_receipt_cannot_resolve_from_the_next_connection() {
+        let mut store = moon_core::session::CoreStore::default();
+        store.ensure(79);
+        let core = store.core_mut(79).unwrap();
+        core.apply(moon_core::feed::FeedMsg::Status(
+            moon_core::feed::ConnStatus::Ready,
+        ));
+        let mut owner = Owner::default();
+        preview(
+            &mut owner,
+            Access::for_uid(997),
+            Instant::now() + Duration::from_secs(30),
+        );
+        let operation = owner.operations.get_mut("fixture-preview").unwrap();
+        operation.incarnation = core.operation_incarnation();
+        operation.epoch = core.conn_epoch;
+        operation.submitted = true;
+        operation.result = json!({"status":"submitted"});
+        operation.sent.push(SentRevision {
+            id: 8,
+            version: 12,
+            last_date: 42,
+        });
+        operation.expected = json!({"8":{"attributes":{"checked":true}}});
+        let no_echo = operation.strategy_resolution(core, |sent, expected| {
+            assert_eq!(sent.id, 8);
+            assert_eq!(expected["attributes"]["checked"], true);
+            None
+        });
+        assert!(no_echo.is_none());
+
+        core.apply(moon_core::feed::FeedMsg::Status(
+            moon_core::feed::ConnStatus::Disconnected,
+        ));
+        core.apply(moon_core::feed::FeedMsg::Status(
+            moon_core::feed::ConnStatus::Ready,
+        ));
+        assert_eq!(core.conn_epoch, operation.epoch + 1);
+        let result = operation
+            .strategy_resolution(core, |_, _| panic!("next epoch cannot resolve revision"))
+            .unwrap();
+        assert_eq!(result["status"], "unknown");
+        assert_eq!(result["execution_confirmed"], false);
+        assert_eq!(result["strategies"]["unknown"], json!(["8"]));
+    }
+
+    /// Observed per-strategy results survive a core removal while unresolved peers stay unknown.
+    #[test]
+    fn recreated_core_preserves_partial_batch_evidence() {
+        let now = Instant::now();
+        let mut store = moon_core::session::CoreStore::default();
+        store.ensure(79);
+        let mut owner = Owner::default();
+        preview(
+            &mut owner,
+            Access::for_uid(997),
+            now + Duration::from_secs(30),
+        );
+        let operation = owner.operations.get_mut("fixture-preview").unwrap();
+        operation.incarnation = store.core(79).unwrap().operation_incarnation();
+        operation.submitted = true;
+        operation.result = json!({"status":"submitted"});
+        operation.sent = (1..=4)
+            .map(|id| SentRevision {
+                id,
+                version: 12,
+                last_date: 42,
+            })
+            .collect();
+        operation.outcomes.insert(1, json!({"status":"confirmed"}));
+        operation.outcomes.insert(
+            2,
+            json!({"status":"adjusted","kept_by_core":{"SellPrice":2.5}}),
+        );
+        operation.outcomes.insert(3, json!({"status":"superseded"}));
+
+        store.remove(79);
+        store.ensure(79);
+        let current = operation.same_incarnation(store.core(79));
+        assert!(!current);
+        for result in [
+            operation.visible_result(current),
+            operation.retire_pending().unwrap(),
+        ] {
+            assert_eq!(result["status"], "unknown");
+            assert_eq!(
+                result["strategies"],
+                json!({
+                    "confirmed":["1"],"adjusted":["2"],"superseded":["3"],"unknown":["4"]
+                })
+            );
+            assert_eq!(result["adjusted"][0]["kept_by_core"]["SellPrice"], 2.5);
+            assert!(result.get("runtime_read").is_none());
+            assert!(result.get("runtime_membership").is_none());
+        }
+    }
+
+    #[test]
+    fn operation_receipts_distinguish_reconnect_from_process_restart() {
+        use moon_core::feed::{ConnStatus, FeedMsg};
+
+        let mut store = CoreStore::default();
+        store.ensure(79);
+        let core = store.core_mut(79).unwrap();
+        core.apply(FeedMsg::Status(ConnStatus::Ready));
+        let row_incarnation = core.incarnation();
+        let mut owner = Owner::default();
+        let who = Access::for_uid(997);
+        let id = "fixture-preview";
+        preview(
+            &mut owner,
+            who.clone(),
+            Instant::now() + Duration::from_secs(30),
+        );
+        let operation = owner.operations.get_mut(id).unwrap();
+        operation.incarnation = core.operation_incarnation();
+        operation.epoch = core.conn_epoch;
+        operation.action = Action::Trading { running: true };
+        operation.submitted = true;
+        operation.result = json!({"status":"submitted","execution_confirmed":false,
+            "runtime_read":{"tool":"strategy_list"}});
+
+        // A normal link loss changes the connection epoch and keeps the same receipt incarnation.
+        core.apply(FeedMsg::Status(ConnStatus::Disconnected));
+        core.apply(FeedMsg::Status(ConnStatus::Ready));
+        core.apply(FeedMsg::StrategiesRunning(true, None));
+        assert_ne!(core.conn_epoch, operation.epoch);
+        let same = operation.same_incarnation(Some(core));
+        assert!(same);
+        let live = operation.receipt_view(id, same, || json!({"connection_epoch":core.conn_epoch}));
+        assert_eq!(live["core_state"]["connection_epoch"], core.conn_epoch);
+        let observed = operation
+            .current_trading_observation(core, || panic!("ready state is already confirmed"))
+            .unwrap();
+        assert_eq!(observed["connection_epoch"], core.conn_epoch);
+        assert_eq!(observed["requested_state_observed"], true);
+        assert!(observed["causal_confirmation"].is_null());
+
+        // The connection departure alone cannot tell whether the process restarted.
+        core.apply(FeedMsg::Status(ConnStatus::Disconnected));
+        assert!(operation.same_incarnation(Some(core)));
+        let epoch = core.conn_epoch;
+        core.apply(FeedMsg::CoreProcessRestarted);
+        assert_eq!(core.incarnation(), row_incarnation);
+        assert_eq!(core.conn_epoch, epoch);
+        let same = operation.same_incarnation(Some(core));
+        assert!(!same);
+        core.apply(FeedMsg::Status(ConnStatus::Ready));
+        core.apply(FeedMsg::StrategiesRunning(true, None));
+        let historical = operation.receipt_view(id, same, || panic!("replacement core state"));
+        assert_eq!(historical["same_core_incarnation"], false);
+        assert!(historical["core_state"].is_null());
+        assert_eq!(historical["result"]["status"], "submitted");
+        assert_eq!(historical["result"]["execution_confirmed"], false);
+        assert!(historical["result"].get("runtime_read").is_none());
+        assert!(
+            operation
+                .current_trading_observation(core, || panic!("replacement engine observation"))
+                .is_none()
+        );
+        let replay = owner
+            .apply(
+                who,
+                id,
+                |_| Some((core.conn_epoch, core.operation_incarnation())),
+                |_, _| panic!("reused operation must never dispatch"),
+            )
+            .unwrap();
+        assert_eq!(replay["operation_id"], id);
+        assert_eq!(replay["reused"], true);
+        assert_eq!(replay["same_core_incarnation"], false);
+        assert_eq!(replay["result"], historical["result"]);
+    }
+}
+
+/// Replayed receipt facts survive removal, while live links follow the original incarnation.
+#[test]
+fn operation_event_pages_observe_scope_and_current_incarnation() {
+    let mut store = CoreStore::default();
+    store.ensure(79);
+    let initial = store.core(79).unwrap().operation_incarnation();
+    let mut owner = Owner::default();
+    let mine = ActionIdentity::Mcp("mine".into());
+    for _ in 0..100 {
+        owner.event(79, None, None, json!({"kind":"core_state_changed"}));
+    }
+    owner.event(79, Some(ActionIdentity::Mcp("other".into())), Some(initial),
+        json!({"kind":"operation_receipt","operation_id":"foreign","result":{"status":"confirmed"}}));
+    owner.event(
+        79,
+        Some(mine.clone()),
+        Some(initial),
+        json!({"kind":"operation_receipt","operation_id":"operation","result":{"status":"confirmed",
+            "strategies":{"confirmed":["9"]},"runtime_read":{"tool":"strategy_list"},
+            "runtime_membership":{"active":["9"]}}}),
+    );
+    let (main, scoped) = owner.read_events(0, &mine, |core| core == 79, &store);
+    assert_eq!(scoped, vec![79]);
+    assert_eq!(main["events"].as_array().unwrap().len(), 100);
+    assert_eq!(main["next_cursor"], 100);
+    assert_eq!(main["gap"], false);
+    let second = |store: &CoreStore| owner.read_events(100, &mine, |core| core == 79, store).0;
+    let read = second(&store);
+    assert_eq!(read["events"].as_array().unwrap().len(), 1);
+    assert_eq!(read["next_cursor"], 102);
+    let live = &read["events"][0]["event"];
+    assert_eq!(live["operation_id"], "operation");
+    assert_eq!(live["same_core_incarnation"], true);
+    assert_eq!(live["result"]["runtime_read"]["tool"], "strategy_list");
+    assert!(
+        owner.read_events(100, &mine, |_| false, &store).0["events"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let historical = |store: &CoreStore| {
+        let read = second(store);
+        let receipt = &read["events"][0]["event"];
+        assert_eq!(receipt["same_core_incarnation"], false);
+        assert_eq!(receipt["result"]["status"], "confirmed");
+        assert_eq!(receipt["result"]["strategies"]["confirmed"], json!(["9"]));
+        assert!(receipt["result"].get("runtime_read").is_none());
+        assert!(receipt["result"].get("runtime_membership").is_none());
+    };
+    store
+        .core_mut(79)
+        .unwrap()
+        .apply(moon_core::feed::FeedMsg::CoreProcessRestarted);
+    historical(&store);
+    store.remove(79);
+    historical(&store);
+    store.ensure(79);
+    assert_ne!(store.core(79).unwrap().operation_incarnation(), initial);
+    historical(&store);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn operation_events_are_bound_to_the_actor_and_readable_core() {
+    let mut store = CoreStore::default();
+    store.ensure(79);
+    store.ensure(81);
+    let peer = ActionIdentity::Unix(997);
+    let grant = ActionIdentity::Mcp("unix:997".into());
+    let mut owner = Owner::default();
+    for (core, actor, id) in [
+        (79, peer.clone(), "own"),
+        (81, peer.clone(), "out-of-scope"),
+        (79, ActionIdentity::Unix(998), "other-peer"),
+        (79, grant.clone(), "mcp"),
+    ] {
+        owner.event(core, Some(actor), None, json!({"operation_id":id}));
+    }
+    for (actor, id) in [(&peer, "own"), (&grant, "mcp")] {
+        let (visible, scoped) = owner.read_events(0, actor, |core| core == 79, &store);
+        assert_eq!(scoped, vec![79]);
+        assert_eq!(visible["events"].as_array().unwrap().len(), 1);
+        assert_eq!(visible["events"][0]["event"]["operation_id"], id);
+    }
+}
+
+/// Compare matching strategies and distinguish current no-match from unavailable retained data.
+#[test]
+fn compare_reports_mixed_saved_snapshot_coverage() {
+    let mut retained = CoreData::new();
+    retained.apply(moon_core::feed::FeedMsg::Strategies(vec![]));
+    let current = |id, size| {
+        Ok(vec![StrategyMatch {
+            id,
+            fields: BTreeMap::from([("OrderSize".into(), String::from(size))]),
+        }])
+    };
+    let down = || anyhow::anyhow!("core is not connected");
+    let result = compare_cores(
+        "Night",
+        [
+            (79, current(7, "7"), None),
+            (81, Ok(vec![]), None),
+            (82, Err(down()), Some(&retained)),
+            (83, Err(down()), None),
+            (84, current(17, "8"), None),
+        ],
+        false,
+    );
+    assert_eq!(result["coverage"]["79"]["status"], "matched");
+    assert_eq!(result["coverage"]["81"]["status"], "missing");
+    assert_eq!(result["coverage"]["82"]["status"], "stale");
+    assert_eq!(result["coverage"]["82"]["retained_rows"], 0);
+    assert_eq!(result["coverage"]["83"]["status"], "unavailable");
+    assert_eq!(result["strategies"], json!(["79:7", "84:17"]));
+    assert_eq!(
+        result["differing_fields"]["OrderSize"],
+        json!({"79:7":"7","84:17":"8"})
+    );
+
+    let empty = compare_cores("Night", [(79, Err(down()), None)], false);
+    assert_eq!(empty["strategies"], json!([]));
+    assert_eq!(empty["differing_fields"], json!({}));
+    assert_eq!(empty["coverage"]["79"]["status"], "unavailable");
 }

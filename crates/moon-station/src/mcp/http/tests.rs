@@ -5,6 +5,9 @@ use axum::body::{Body, to_bytes};
 use std::sync::{Mutex, mpsc};
 use tower::ServiceExt;
 
+#[path = "../../../tests/support/strategy_preview.rs"]
+mod strategy_preview;
+
 /// Isolated application state with no core connections and no external knowledge downloads.
 struct Fixture {
     shared: Arc<Shared>,
@@ -179,7 +182,7 @@ async fn oauth_consent_unlocks_mcp_and_revocation_blocks_it_again() {
                 code: code.into(),
                 access: vec![moon_core::station_api::mcp::CoreAccess {
                     core: 7,
-                    scopes: vec![Scope::Read, Scope::Trading],
+                    scopes: vec![Scope::Read, Scope::Strategies],
                 }],
             },
             &[7],
@@ -218,7 +221,7 @@ async fn oauth_consent_unlocks_mcp_and_revocation_blocks_it_again() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let tokens: Value = serde_json::from_str(&body).expect("tokens");
-    assert_eq!(tokens["scope"], "read trading");
+    assert_eq!(tokens["scope"], "read strategies");
     let bearer = format!(
         "Bearer {}",
         tokens["access_token"].as_str().expect("access")
@@ -244,6 +247,78 @@ async fn oauth_consent_unlocks_mcp_and_revocation_blocks_it_again() {
         body.contains("action_preview") && body.contains("logs_start"),
         "{body}"
     );
+    for extra in [0, 1] {
+        let mut query =
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}).to_string();
+        let bytes = super::super::REQUEST_ENVELOPE_BYTES + extra;
+        query.push_str(&" ".repeat(bytes - query.len()));
+        let (status, _, body) = f.request("POST", "/mcp", query, &headers).await;
+        if extra == 0 {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body.contains("logs_start"), "{body}");
+        } else {
+            assert!(!status.is_success(), "over-budget request: {body}");
+        }
+    }
+    // Even the compact JSON-RPC envelope exceeds the old raw limit for this valid batch.
+    let cap = super::super::TOOL_ARGUMENT_BYTES;
+    for size in [65_460, cap] {
+        let preview = strategy_preview::at_size("7", size);
+        let request = json!({"jsonrpc":"2.0","id":3,"method":"tools/call",
+            "params":{"name":"action_preview","arguments":preview}});
+        assert!(request.to_string().len() > cap);
+        let request = serde_json::to_string_pretty(&request).unwrap();
+        let handle_one_call = async {
+            let call = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    match f.calls.try_recv() {
+                        Ok(call) => break call,
+                        Err(mpsc::TryRecvError::Empty) => tokio::task::yield_now().await,
+                        Err(error) => panic!("owner queue: {error}"),
+                    }
+                }
+            })
+            .await
+            .expect("valid preview reaches owner");
+            assert_eq!(call.name, "action_preview");
+            assert_eq!(call.arguments, preview);
+            assert!(
+                call.reply
+                    .send(Err(anyhow::anyhow!("core is not connected")))
+                    .is_ok()
+            );
+        };
+        let ((status, _, body), ()) = tokio::join!(
+            f.request("POST", "/mcp", request, &headers),
+            handle_one_call
+        );
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("core is not connected"), "{body}");
+    }
+
+    for (name, arguments) in [
+        ("action_preview", strategy_preview::at_size("7", cap + 1)),
+        (
+            "action_apply",
+            json!({"preview_id":"original", "extra":"Q".repeat(cap)}),
+        ),
+    ] {
+        let request = json!({"jsonrpc":"2.0","id":3,"method":"tools/call",
+            "params":{"name":name,"arguments":arguments}});
+        let (status, _, body) = f
+            .request("POST", "/mcp", request.to_string(), &headers)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            body.contains("INVALID_ARGUMENTS") && body.contains("65536 bytes of compact JSON"),
+            "{body}"
+        );
+        assert!(
+            !body.contains("operation_id") && !body.contains("outcome is unknown"),
+            "{body}"
+        );
+        assert!(matches!(f.calls.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
     // Cross-field selections are enforced by invoke before the owner can receive a read.
     for (name, arguments) in [
         (
@@ -264,6 +339,19 @@ async fn oauth_consent_unlocks_mcp_and_revocation_blocks_it_again() {
         ),
     ] {
         let request = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+        let (status, _, body) = f
+            .request("POST", "/mcp", request.to_string(), &headers)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("invalid tool arguments"), "{body}");
+        assert!(matches!(f.calls.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
+    for arguments in [
+        json!({"core":"7","source":"traces","report_uid":"33","limit":1}),
+        json!({"core":"7","source":"tape","market":"BTCUSDT","from_ms":1,"to_ms":2,"view":"states"}),
+    ] {
+        let request = json!({"jsonrpc":"2.0","id":4,"method":"tools/call",
+            "params":{"name":"recorded_archive","arguments":arguments}});
         let (status, _, body) = f
             .request("POST", "/mcp", request.to_string(), &headers)
             .await;
@@ -313,6 +401,14 @@ async fn registration_omits_secret_fields_for_public_clients() {
     assert_eq!(public["token_endpoint_auth_method"], "none");
     assert!(public["client_id"].is_string(), "{body}");
 
+    let mut oversized = register("none");
+    oversized.push_str(&" ".repeat(64 * 1024 + 1 - oversized.len()));
+    assert_eq!(
+        f.request("POST", "/oauth/register", oversized, &headers)
+            .await
+            .0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
     let (status, _, body) = f
         .request(
             "POST",

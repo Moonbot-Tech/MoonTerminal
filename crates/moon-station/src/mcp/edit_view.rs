@@ -29,7 +29,23 @@ const LIST_ITEMS: usize = 20;
 ///     left out because they already hold the values. Any other action's preview unchanged.
 pub(super) fn client_view(action: &Action, preview: &Value, full_lists: bool) -> Value {
     if !matches!(action, Action::StrategyEdit { .. }) {
-        return preview.clone();
+        let mut view = preview.clone();
+        if let Some(membership) = view.get_mut("start_membership") {
+            for key in [
+                "checked_ids",
+                "active_ids",
+                "expected_enter_ids",
+                "expected_leave_ids",
+                "pending_edit_ids",
+            ] {
+                if let Some(ids) = membership[key].as_array_mut() {
+                    let count = ids.len();
+                    ids.truncate(200);
+                    membership[format!("{key}_count")] = json!(count);
+                }
+            }
+        }
+        return view;
     }
     let mut changed = Vec::new();
     let mut unchanged = Vec::new();
@@ -39,12 +55,43 @@ pub(super) fn client_view(action: &Action, preview: &Value, full_lists: bool) ->
             unchanged.push(json!({"id":strategy["id"],"name":name}));
             continue;
         }
-        changed.push(json!({"id":strategy["id"],"name":name,
-            "changes":differences(&strategy["before"], &strategy["after"], full_lists)}));
+        let before = &strategy["before"];
+        let after = &strategy["after"];
+        let mut changes = differences(before, after, full_lists);
+        let mut omitted = Map::new();
+        let absent: Vec<_> = changes
+            .keys()
+            .filter(|name| {
+                before["fields"].get(*name).is_none() && after["fields"].get(*name).is_some()
+            })
+            .cloned()
+            .collect();
+        for name in absent {
+            if let Some(pair) = changes.remove(&name) {
+                omitted.insert(
+                    name,
+                    json!({"requested":pair["after"],
+                    "saved":"omitted_unverified","saved_before":"absent","effective":null}),
+                );
+            }
+        }
+        let mut row = json!({"id":strategy["id"],"name":name,"changes":changes});
+        if !omitted.is_empty() {
+            row["requested_but_omitted"] = json!(omitted);
+            row["observed_diff"] = json!(if changes.is_empty() {
+                "none_observed_with_unverified_requests"
+            } else {
+                "present"
+            });
+        }
+        if !strategy["kind_offer"].is_null() {
+            row["kind_offer"] = strategy["kind_offer"].clone();
+        }
+        changed.push(row);
     }
-    let mut view = json!({"strategies_changed":changed.len(),"strategies":changed,
+    let mut view = json!({"strategies_changed":changed.len(),"strategies_to_submit":changed.len(),"strategies":changed,
         "apply_to_orders":preview["apply_to_orders"],"limits":preview["limits"],
-        "snapshots":"The Station keeps each strategy's whole snapshot and compares it again at apply: any of them changing refuses the whole edit. Read a strategy with strategy_read naming its fields."});
+        "snapshots":"Apply rechecks each whole saved snapshot. requested_but_omitted lists requested fields absent from the saved base. Read named fields with strategy_read to verify saved evidence before deciding on another edit."});
     if !unchanged.is_empty() {
         view["unchanged"] = json!(unchanged);
         view["unchanged_means"] =

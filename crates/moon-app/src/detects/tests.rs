@@ -18,6 +18,7 @@ fn detect_row(index: usize, time_ms: f64) -> DetectRow {
         is_short: false,
         msg: String::new(),
         strat_name: "UNIT_01".to_string(),
+        native: None,
     }
 }
 

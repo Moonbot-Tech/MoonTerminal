@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 
 use super::{Action, SentRevision, StrategyFieldEdit};
 
+pub(super) mod evidence;
+pub(super) mod schema_view;
+
 /// Preserve every numeric bit; 64-bit integers use strings to survive JavaScript MCP clients.
 fn value(field: &FieldValue) -> Value {
     match field {
@@ -43,6 +46,7 @@ pub(super) fn schema_selected(
     name: Option<&str>,
     prefix: Option<&str>,
     offset: usize,
+    schema_proof: Option<&super::ConnectionOrigin>,
 ) -> Result<Value> {
     ensure!(
         name.is_none() || prefix.is_none(),
@@ -71,13 +75,12 @@ pub(super) fn schema_selected(
         })
     });
     answer["format_version"] = json!(schema.format_version);
-    answer["kinds"] = json!(
-        schema
-            .kinds
-            .iter()
-            .map(|k| json!({"id":k.ordinal(),"name":k.name}))
-            .collect::<Vec<_>>()
-    );
+    answer["schema_revision"] = json!(snapshot.strats().strategy_schema_revision().to_string());
+    let schema_current = schema_proof.is_some_and(|origin| origin.matches(client, &snapshot));
+    answer["kinds"] = schema_view::kind_list(schema, "offered", schema_current);
+    answer["offer_coverage"] = schema_view::offer_coverage(schema, schema_current);
+    schema_view::add_unavailable_count(&mut answer, schema, schema_current);
+    answer["kinds_scope"] = json!("offered from the live SignalType picklist");
     Ok(answer)
 }
 
@@ -137,7 +140,7 @@ fn activity(
 /// Whether the snapshot's runtime state may be reported as current: a runtime packet was seen on
 /// the connection proof `snapshot` still belongs to, or the core reports no exchange code, so no
 /// proof can ever exist and its retained state is read as before proofs did.
-fn runtime_current(
+pub(super) fn runtime_current(
     client: &MoonClient,
     snapshot: &moonproto::MoonStateSnapshot,
     observed: Option<&super::ConnectionOrigin>,
@@ -146,8 +149,40 @@ fn runtime_current(
         || observed.is_some_and(|origin| origin.matches(client, snapshot))
 }
 
+/// The current schema can qualify an omitted field's applicability and default candidate.
+pub(super) fn qualified_schema<'a>(
+    client: &MoonClient,
+    snapshot: &'a moonproto::MoonStateSnapshot,
+    proof: Option<&super::ConnectionOrigin>,
+) -> Option<&'a StrategySchema> {
+    snapshot
+        .strats()
+        .strategy_schema()
+        .filter(|_| proof.is_some_and(|origin| origin.matches(client, snapshot)))
+}
+
+pub(super) fn missing_saved_strategy(current: bool) -> &'static str {
+    if current {
+        "strategy not found in the current snapshot; refresh strategy_list on the same core before selecting an id"
+    } else {
+        "strategy absent from the retained snapshot; current saved state is unknown"
+    }
+}
+
+fn saved_coverage(
+    client: &MoonClient,
+    snapshot: &moonproto::MoonStateSnapshot,
+    proof: Option<&super::ConnectionOrigin>,
+) -> &'static str {
+    if proof.is_some_and(|origin| origin.matches(client, snapshot)) {
+        "current_full_snapshot_observed"
+    } else {
+        "retained_unverified"
+    }
+}
+
 /// Attach the independently observed runtime state to a saved strategy row.
-fn annotate_runtime(
+pub(super) fn annotate_runtime(
     row: &mut Value,
     members: Option<&[u64]>,
     engine: Option<bool>,
@@ -165,6 +200,15 @@ fn annotate_runtime(
     row["pending_edit"] = json!(pending_edit);
 }
 
+pub(super) fn annotate_lifecycle(row: &mut Value, kind: StrategyKind) {
+    if kind == StrategyKind::WATCHER {
+        row["watcher_lifecycle"] = json!({"subscription":null,"ack":null,
+            "ack_status":"unknown","source":"no scoped Watcher subscription ACK in the SDK strategy state",
+            "reconciliation":"explicit_trading_start",
+            "reconcile":"Trading Start reconciles the saved Watcher checkbox with the live subscription. Observe subscription or release independently."});
+    }
+}
+
 /// Recheck live execution and selection at submission; older cores do not guard active deletion.
 pub(crate) fn require_deletable(state: &moonproto::state::StratsState, id: u64) -> Result<()> {
     ensure!(
@@ -180,19 +224,23 @@ pub(super) fn read(
     client: &MoonClient,
     id: Option<u64>,
     offset: usize,
-    observed: Option<&super::ConnectionOrigin>,
+    proof: super::StrategyProofs<'_>,
 ) -> Result<Value> {
     let snapshot = client.snapshot().context("no live snapshot")?;
     let schema = snapshot.strats().strategy_schema();
-    let current = runtime_current(client, &snapshot, observed);
+    let current = runtime_current(client, &snapshot, proof.runtime);
     let members = snapshot.strats().active_strategy_ids();
     let engine = snapshot.strats().strategies_running();
-    strategy_page(
+    let saved_current = proof
+        .saved
+        .is_some_and(|origin| origin.matches(client, &snapshot));
+    let mut result = strategy_page(
         snapshot
             .strategy_snapshots()
             .filter(|s| id.is_none_or(|id| s.strategy_id == id)),
         id.is_some(),
         offset,
+        saved_current,
         |s| {
             let mut result = if id.is_some() {
                 row(s)
@@ -216,9 +264,12 @@ pub(super) fn read(
                 snapshot.strategy_edit(s.strategy_id).is_some(),
                 current,
             );
+            annotate_lifecycle(&mut result, s.kind());
             result
         },
-    )
+    )?;
+    result["saved_coverage"] = json!(saved_coverage(client, &snapshot, proof.saved));
+    Ok(result)
 }
 
 /// Look ahead once for lists, including full 50-row final pages. Retain the legacy numeric offset.
@@ -226,6 +277,7 @@ fn strategy_page<T>(
     rows: impl Iterator<Item = T>,
     single: bool,
     offset: usize,
+    saved_current: bool,
     project: impl FnMut(T) -> Value,
 ) -> Result<Value> {
     let mut rows = rows.skip(offset);
@@ -236,7 +288,7 @@ fn strategy_page<T>(
         .collect();
     ensure!(
         !single || !strategies.is_empty(),
-        "strategy not found in the current snapshot; refresh strategy_list on the same core before selecting an id"
+        missing_saved_strategy(saved_current)
     );
     let mut answer = json!({"source":"ActiveLib core snapshot","next_offset":offset.saturating_add(strategies.len()),"strategies":strategies});
     if !single {
@@ -250,16 +302,19 @@ pub(super) fn read_selected(
     client: &MoonClient,
     id: u64,
     names: &[String],
-    observed: Option<&super::ConnectionOrigin>,
+    proof: super::StrategyProofs<'_>,
 ) -> Result<Value> {
     let snapshot = client.snapshot().context("no live snapshot")?;
+    let saved_current = proof
+        .saved
+        .is_some_and(|origin| origin.matches(client, &snapshot));
     let strategy = snapshot
         .strategy_snapshots()
         .find(|s| s.strategy_id == id)
-        .context("strategy not found in the current snapshot; refresh strategy_list on the same core before selecting an id")?;
-    let schema = snapshot.strats().strategy_schema();
+        .with_context(|| missing_saved_strategy(saved_current))?;
+    let schema = qualified_schema(client, &snapshot, proof.schema);
     let mut result = row(strategy);
-    let current = runtime_current(client, &snapshot, observed);
+    let current = runtime_current(client, &snapshot, proof.runtime);
     annotate_runtime(
         &mut result,
         snapshot.strats().active_strategy_ids().as_deref(),
@@ -268,6 +323,7 @@ pub(super) fn read_selected(
         snapshot.strategy_edit(id).is_some(),
         current,
     );
+    annotate_lifecycle(&mut result, strategy.kind());
     select_fields(&mut result, names, |name| {
         schema.map(|schema| {
             schema
@@ -283,7 +339,9 @@ pub(super) fn read_selected(
         })
     });
     Ok(
-        json!({"source":"ActiveLib core snapshot","next_offset":1,"strategies":[result],
+        json!({"source":"ActiveLib core snapshot","saved_coverage":saved_coverage(client, &snapshot, proof.saved),
+        "schema_coverage":if schema.is_some() { "current" } else { "unverified" },
+        "next_offset":1,"strategies":[result],
         "identity_semantics":{"version":"strategy format version, not a content revision",
         "last_date":"core strategy revision stamp, not an immutable content hash or fill acknowledgement"}}),
     )
@@ -306,19 +364,20 @@ fn select_fields(
         .filter(|name| !fields.keys().any(|field| field.eq_ignore_ascii_case(name)))
         .collect();
     for name in names {
+        let saved_name = fields.keys().find(|field| field.eq_ignore_ascii_case(name));
+        let key = saved_name.unwrap_or(name);
         if status
             .keys()
-            .any(|previous: &String| previous.eq_ignore_ascii_case(name))
+            .any(|previous: &String| previous.eq_ignore_ascii_case(key))
         {
             continue;
         }
-        let saved = fields.keys().any(|field| field.eq_ignore_ascii_case(name));
-        let schema = lookup(name);
+        let schema = lookup(key);
         let applicable = schema
             .as_ref()
             .and_then(|field| field.as_ref().map(|(visible, _)| *visible));
-        let mut state = json!({"applicable":applicable});
-        if saved {
+        let mut state = json!({"applicable":applicable,"effective":null});
+        if saved_name.is_some() {
             state["value_origin"] = json!("saved_core_snapshot");
             if applicable == Some(false) {
                 state["schema_discrepancy"] =
@@ -344,7 +403,7 @@ fn select_fields(
                 }
             }
         }
-        status.insert(name.clone(), state);
+        status.insert(key.clone(), state);
     }
     if !absent.is_empty() {
         strategy["absent_fields"] = json!(absent);
@@ -359,8 +418,18 @@ fn select_fields(
 }
 
 /// A preview refuses to compete with an existing local edit of the same strategy.
-pub(super) fn preview(client: &MoonClient, action: &Action) -> Result<Value> {
+pub(super) fn preview(
+    client: &MoonClient,
+    action: &Action,
+    proof: super::StrategyProofs<'_>,
+) -> Result<Value> {
     let snapshot = client.snapshot().context("no live snapshot")?;
+    super::require_strategy_edit_base(
+        action,
+        proof
+            .saved
+            .is_some_and(|origin| origin.matches(client, &snapshot)),
+    )?;
     let schema = snapshot
         .strats()
         .strategy_schema()
@@ -392,7 +461,15 @@ pub(super) fn preview(client: &MoonClient, action: &Action) -> Result<Value> {
         _ => {}
     }
     let mut full = snapshot.strategy_snapshot_vec();
-    transform(&mut full, schema, action, None)
+    transform(
+        &mut full,
+        schema,
+        action,
+        None,
+        proof
+            .schema
+            .is_some_and(|origin| origin.matches(client, &snapshot)),
+    )
 }
 
 /// Rebuild on the effective full set (including pending edits), checking the complete preview first.
@@ -406,11 +483,12 @@ pub(crate) fn apply(
     action: &Action,
     expected: &Value,
     now: u64,
+    schema_current: bool,
 ) -> Result<(Value, Vec<SentRevision>)> {
     let schema = schema.context("strategy schema unavailable")?;
     // Work on a copy until every field validates and the previous snapshot still matches.
     let mut next = full.clone();
-    let preview = transform(&mut next, schema, action, Some(now))?;
+    let preview = transform(&mut next, schema, action, Some(now), schema_current)?;
     let sent_ids: Vec<u64> = match action {
         // Every listed strategy's whole before AND after, unchanged ones included: one of them
         // moving during the preview's lifetime refuses the batch.
@@ -423,7 +501,9 @@ pub(crate) fn apply(
         }
         _ => {
             ensure!(
-                preview["before"] == expected["before"] && preview["after"] == expected["after"],
+                preview["before"] == expected["before"]
+                    && preview["after"] == expected["after"]
+                    && preview["kind_offer"] == expected["kind_offer"],
                 "strategy changed since preview; read and preview again"
             );
             match action {
@@ -505,7 +585,8 @@ fn edit_one(
     full: &[StrategySnapshot],
     schema: &StrategySchema,
     edit: &StrategyFieldEdit,
-) -> Result<(Value, StrategySnapshot)> {
+    schema_current: bool,
+) -> Result<(Value, StrategySnapshot, Option<Value>)> {
     let StrategyFieldEdit {
         id,
         fields,
@@ -525,6 +606,7 @@ fn edit_one(
         }
     }
     let mut base = old.clone();
+    let mut offer = None;
     if let Some(signal) = fields.get("SignalType") {
         let name = signal.as_str().context("SignalType must be a string")?;
         let kind = schema
@@ -533,6 +615,9 @@ fn edit_one(
             .find(|k| k.name == name)
             .context("unknown strategy kind")?
             .kind();
+        if kind != old.kind() {
+            offer = Some(schema_view::pick_kind(schema, kind, schema_current)?);
+        }
         base = StrategySnapshot::new(
             base.strategy_id,
             base.strategy_ver,
@@ -544,7 +629,7 @@ fn edit_one(
         );
     }
     let mut editor = StrategyEditor::from_snapshot(schema, &base)?;
-    edit_fields(&mut editor, schema, fields)?;
+    edit_fields(&mut editor, schema, fields, schema_current)?;
     if let Some(checked) = checked {
         editor.set_checked(*checked);
     }
@@ -552,7 +637,7 @@ fn edit_one(
         validate_path(path)?;
         editor.set_path(path.clone());
     }
-    Ok((row(old), editor.into_snapshot()))
+    Ok((row(old), editor.into_snapshot(), offer))
 }
 
 /// Put one changed snapshot into the set, stamped for the wire when this is the submission.
@@ -578,8 +663,9 @@ fn transform(
     schema: &StrategySchema,
     action: &Action,
     now: Option<u64>,
+    schema_current: bool,
 ) -> Result<Value> {
-    let (before, changed) = match action {
+    let (before, changed, offer) = match action {
         Action::StrategyEdit {
             edits,
             apply_to_orders,
@@ -590,12 +676,13 @@ fn transform(
                 // Any entry failing fails the batch; the id says which, and nothing is sent.
                 // The cause goes into the one message: callers pass errors on with `to_string`,
                 // which would drop it if it sat in an anyhow context chain.
-                let (before, changed) = edit_one(full, schema, edit).map_err(|cause| {
-                    anyhow::anyhow!(
-                        "strategy {}: {cause:#}; edit refused, nothing was sent",
-                        edit.id
-                    )
-                })?;
+                let (before, changed, offer) = edit_one(full, schema, edit, schema_current)
+                    .map_err(|cause| {
+                        anyhow::anyhow!(
+                            "strategy {}: {cause:#}; edit refused, nothing was sent",
+                            edit.id
+                        )
+                    })?;
                 let after = row(&changed);
                 let unchanged = same_content(&before, &after);
                 if !unchanged {
@@ -604,7 +691,7 @@ fn transform(
                 }
                 strategies.push(
                     json!({"id":edit.id.to_string(),"before":before,"after":after,
-                    "unchanged":unchanged}),
+                    "unchanged":unchanged,"kind_offer":offer}),
                 );
             }
             ensure!(
@@ -638,12 +725,25 @@ fn transform(
                 .checked_add(1)
                 .context("strategy ID exhausted")?;
             let kind = StrategyKind::from_ordinal(*strategy_kind);
-            let mut editor = StrategyEditor::new(schema, id, kind, path.clone())?;
-            edit_fields(&mut editor, schema, fields)?;
-            editor.set_string("StrategyName", name.clone())?;
+            let offer = schema_view::pick_kind(schema, kind, schema_current)?;
             let kind_name = schema
                 .kind_name_for_strategy_kind(kind)
                 .context("unknown strategy kind")?;
+            ensure!(
+                fields
+                    .get("SignalType")
+                    .is_none_or(|value| value.as_str() == Some(kind_name)),
+                "strategy_kind and SignalType select different kinds"
+            );
+            ensure!(
+                fields
+                    .get("StrategyName")
+                    .is_none_or(|value| value.as_str() == Some(name)),
+                "name and StrategyName select different names"
+            );
+            let mut editor = StrategyEditor::new(schema, id, kind, path.clone())?;
+            edit_fields(&mut editor, schema, fields, schema_current)?;
+            editor.set_string("StrategyName", name.clone())?;
             editor.set_string("SignalType", kind_name)?;
             editor.set_checked(false);
             let mut made = editor.into_snapshot();
@@ -652,7 +752,7 @@ fn transform(
             // The editor stamps format 1, which the core would convert as an old strategy file —
             // a MoonShot would lose its TriggerKeyBuy (#1286). Stamped like every other create.
             made.strategy_ver = crate::feed::live::revision_stamp(full);
-            (json!({"next_id":id.to_string()}), made)
+            (json!({"next_id":id.to_string()}), made, offer)
         }
         Action::StrategyDelete { id } => {
             let old = full
@@ -670,7 +770,9 @@ fn transform(
     let after = row(&changed);
     let id = changed.strategy_id;
     replace(full, changed, now);
-    Ok(json!({"before":before,"after":after,"id":id.to_string(),"limits":LIMITS}))
+    Ok(
+        json!({"before":before,"after":after,"id":id.to_string(),"limits":LIMITS,"kind_offer":offer}),
+    )
 }
 
 /// Refuse a strategy name another strategy on this core already carries.
@@ -715,10 +817,12 @@ fn validate_path(path: &str) -> Result<()> {
 }
 
 /// Let ActiveLib validate existence, kind visibility, exact type and numeric representation.
+/// The public TriggerKey domain is narrower than its live Int32 field type.
 fn edit_fields(
     editor: &mut StrategyEditor<'_>,
     schema: &StrategySchema,
     fields: &std::collections::BTreeMap<String, Value>,
+    schema_current: bool,
 ) -> Result<()> {
     ensure!(fields.len() <= 256, "too many fields in one edit");
     for (name, input) in fields {
@@ -732,6 +836,13 @@ fn edit_fields(
             StrategyFieldType::String => {
                 let text = input.as_str().context("expected string")?;
                 ensure!(text.len() <= 16_384, "strategy string too long");
+                if schema_current {
+                    schema_view::check_static_choice(
+                        field,
+                        text,
+                        editor.snapshot().fields.get(name),
+                    )?;
+                }
                 editor.set_string(name, text)?;
             }
             StrategyFieldType::Int64 => {
@@ -749,6 +860,19 @@ fn edit_fields(
                     input.as_u64().context("expected exact UInt64")?
                 };
                 editor.set_value(name, FieldValue::UInt64(integer))?;
+            }
+            StrategyFieldType::Int32 if name == "TriggerKey" => {
+                let saved = match editor.snapshot().fields.get(name) {
+                    Some(FieldValue::Int32(saved)) => Some(f64::from(*saved)),
+                    _ => None,
+                };
+                editor.set_number(name, input.as_f64().context("expected number")?)?;
+                let key = editor.number(name)?;
+                // Preserve an explicitly retained legacy value when editing other fields.
+                ensure!(
+                    (0.0..=202.0).contains(&key) || saved == Some(key),
+                    "TriggerKey must be between 0 and 202 inclusive (0 turns it off)"
+                );
             }
             _ => editor.set_number(name, input.as_f64().context("expected number")?)?,
         }

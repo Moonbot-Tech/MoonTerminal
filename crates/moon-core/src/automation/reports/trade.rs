@@ -46,6 +46,8 @@ pub struct Trade {
     pub profit_pct: Option<f64>,
     /// Entry notional in USDT, under the Report's volume rules.
     pub volume_usdt: Option<f64>,
+    /// Reconstructed entry notional in native settlement currency where Report supports it.
+    pub volume_native: Option<f64>,
     pub reason: Reason,
     /// Current name, resolved through the live list, the archive, the row, then `#id`.
     pub name: Arc<str>,
@@ -113,6 +115,7 @@ impl Trade {
             profit_usdt: Some(profit),
             profit_pct: Some(profit),
             volume_usdt: Some(100.0),
+            volume_native: Some(100.0),
             reason: Reason::SellPrice,
             name: Arc::from(format!("#{sid}").as_str()),
             name_at_trade: None,
@@ -343,13 +346,9 @@ impl Builder<'_> {
         let open = int(1).filter(|s| *s > 0);
         let close_stamp = crate::db::ReportStamp::resolve(close, int(18));
         let open_stamp = open.map(|s| crate::db::ReportStamp::resolve(s, int(17)));
-        let (open_ms, close_ms) = match open_stamp {
-            Some(buy) => {
-                let (start, end) = self.axis.stamp_pair_to_utc_ms(buy, close_stamp, core);
-                (Some(start), end)
-            }
-            None => (None, self.axis.stamp_to_utc_ms(close_stamp, core)),
-        };
+        // Research windows and hold use each recorded endpoint at its own precision.
+        let open_ms = open_stamp.map(|stamp| self.axis.stamp_to_utc_ms(stamp, core));
+        let close_ms = self.axis.stamp_to_utc_ms(close_stamp, core);
         let precision = |stamp| match stamp {
             crate::db::ReportStamp::Seconds(_) => 1000,
             crate::db::ReportStamp::Millis(_) => 1,
@@ -401,6 +400,7 @@ impl Builder<'_> {
             profit_usdt: num(9),
             profit_pct: num(10),
             volume_usdt: volume,
+            volume_native: num(15),
             reason,
             name: self.intern(&name),
             name_at_trade: at_trade.map(|n| self.intern(&n)),

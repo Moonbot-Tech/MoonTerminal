@@ -209,6 +209,7 @@ fn the_station_calls_only_its_share_of_the_session() {
     let mcp_capture = workspace().join("crates/moon-station/src/mcp/capture.rs");
     let mcp_chart = workspace().join("crates/moon-station/src/mcp/chart.rs");
     let mcp_history = workspace().join("crates/moon-station/src/mcp/history.rs");
+    let mcp_book = workspace().join("crates/moon-station/src/mcp/book_observation.rs");
     for (path, code) in station_sources() {
         let mut allowed: BTreeSet<String> = SESSION_CALLS.iter().map(|s| s.to_string()).collect();
         if path == tg_host {
@@ -226,15 +227,28 @@ fn the_station_calls_only_its_share_of_the_session() {
                     "automation_compact",
                     "market_source",
                     "automation_market",
+                    // Station probes only use the authorized owner bridge. A diagnostics receipt
+                    // holder polls its receiver and never receives a SessionManager.
+                    "automation_market_book",
+                    "automation_market_catalogue",
+                    "automation_market_detects",
+                    "automation_market_probe",
+                    "automation_market_probe_current",
                     "automation_order_review",
                     "automation_orders_page",
                     "automation_positions",
                     "automation_preview",
                     "automation_report_market_catalog",
                     "automation_schema_selected",
+                    "automation_schema_view",
+                    "automation_saved_observation",
                     "automation_settings_view",
                     "automation_strategies",
                     "automation_strategy_field_names",
+                    // A submitted operation may read current, proof-qualified engine state;
+                    // this accessor exposes no client or command path beyond the scoped bridge.
+                    "automation_strategy_engine_observed",
+                    "automation_strategy_matches",
                     "automation_strategy_read",
                     "automation_strategy_resolution",
                     "automation_submit",
@@ -247,6 +261,11 @@ fn the_station_calls_only_its_share_of_the_session() {
                 BTreeSet::from(["recorded_market_exchange".to_string()]),
                 "the archive bridge uses the market source only to resolve the exact core's venue"
             );
+        }
+        if path == mcp_book {
+            // A bounded agent book lease uses the existing feed and holds no SessionManager on the wait.
+            allowed
+                .extend(["automation_observe_book", "automation_book_current"].map(str::to_string));
         }
         if path == mcp_history {
             // Read saved edits from this core with the caller's scoped read grant, after the
