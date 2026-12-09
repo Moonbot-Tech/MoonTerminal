@@ -7,6 +7,7 @@
 use crate::t;
 use chrono_tz::Tz;
 use moon_core::config::telegram_layout::{CardField, CardLayout};
+use moon_core::db::QuoteTotalDisplay;
 use moon_core::feed::order_math::MONEY_DECIMALS;
 use moon_core::util::{display_time, fmt};
 

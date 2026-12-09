@@ -4,7 +4,7 @@
 use super::*;
 use crate::controls::coin_menu::ReportRowMenu;
 use crate::controls::{CoinMenuCtx, CoinMenuOrigin};
-use moon_core::db::{QuoteCurrency, ReportAxis};
+use moon_core::db::{QuoteCurrency, ReportAxis, ValueDecode};
 use rust_i18n::t;
 
 /// Report column that is redundant when a group-owned Auto workspace selects one core.

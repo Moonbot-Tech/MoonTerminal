@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use rusqlite::types::Value;
 
 use super::super::report_axis::{ReportAxis, ReportAxisLoad};
-use super::super::valuation::ValuationMode;
+use super::super::valuation::{CoverageAggregateRow, ValuationMode};
 use super::super::{ProfitMetric, QuoteBreakdown, ReadFail, ReadResult, SideFilter};
 
 mod mask;

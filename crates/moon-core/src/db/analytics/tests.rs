@@ -5,6 +5,7 @@ mod real_data;
 use super::super::test_support::{
     build_replica, build_replica_multi_core, corrupt_leaf_page, remove_db, spread_rows, temp_db,
 };
+use super::super::valuation::CoverageAggregateRow;
 use super::super::{QuoteCurrency, SideFilter};
 use super::*;
 

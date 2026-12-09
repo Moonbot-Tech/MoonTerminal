@@ -19,7 +19,7 @@ use moon_core::config::CoreGroup;
 use moon_core::db::analytics::UndatedCloses;
 use moon_core::db::integrity::Integrity;
 use moon_core::db::report_recovery::RecoveryNotice;
-use moon_core::db::{ProfitMetric, ReadFail, SideFilter};
+use moon_core::db::{ProfitMetric, QuoteTotalDisplay, ReadFail, SideFilter};
 
 use crate::workspace::query_core_ids;
 

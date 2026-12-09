@@ -7,7 +7,7 @@
 //! money. The two are never added: a ruble amount has no exchange rate here to add it with.
 
 use super::{EntrySpend, QuoteBreakdown, QuoteCurrency, TradedVolume};
-use crate::db::valuation::CoverageAggregate;
+use crate::valuation::coverage::CoverageAggregate;
 
 /// The per-source, per-quote groups a breakdown was folded from.
 ///

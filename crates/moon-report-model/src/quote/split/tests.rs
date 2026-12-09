@@ -1,5 +1,5 @@
 use super::*;
-use crate::db::ValuationCoverage;
+use crate::quote::ValuationCoverage;
 
 const USDT: i64 = 1;
 const USDC: i64 = 8;

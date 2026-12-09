@@ -1,6 +1,7 @@
 //! chart items for report reads.
 
 use super::*;
+use crate::db::ValueDecode;
 
 /// Chart trade history needs `strat` for name masks and liquidation attribution
 /// and never references the `valuation` schema, so it does not pay for it.
