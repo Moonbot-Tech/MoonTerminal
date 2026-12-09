@@ -41,7 +41,6 @@ pub(super) fn paths(
         ArchiveFormat::GzCsv => "csv.gz",
     };
     let directory = root.join(route_name);
-    check_directory(&directory).map_err(super::transient)?;
     let file = directory.join(format!("{market}-{day}.{extension}"));
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let part = file.with_file_name(format!(
@@ -130,19 +129,6 @@ impl Drop for Cleanup {
     }
 }
 
-/// Accept a normal directory or an absent entry so cleanup cannot cross a directory symlink.
-fn check_directory(path: &Path) -> std::io::Result<()> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "archive path is not a directory",
-        )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
 /// Sweep leftovers once per root before any new downloads for that root begin.
 pub(super) fn sweep_once(root: &Path) -> std::io::Result<()> {
     static ROOTS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
@@ -150,7 +136,6 @@ pub(super) fn sweep_once(root: &Path) -> std::io::Result<()> {
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    check_directory(root)?;
     if roots.contains(root) {
         return Ok(());
     }
@@ -159,7 +144,7 @@ pub(super) fn sweep_once(root: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Delete partials and archives older than one hour without following directory symlinks.
+/// Delete partials and archives older than one hour, skipping symlinked entries in the walk.
 fn sweep(root: &Path) -> std::io::Result<()> {
     sweep_with_remove(root, &|path| std::fs::remove_file(path))
 }

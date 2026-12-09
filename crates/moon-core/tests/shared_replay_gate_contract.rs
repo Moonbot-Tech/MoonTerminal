@@ -107,7 +107,8 @@ fn production_never_constructs_an_independent_replay_gate() {
                 let source = code(&path);
                 assert!(
                     !source.contains("ReplayGate::new(")
-                        && !source.contains("ReplayGate::default("),
+                        && !source.contains("ReplayGate::default(")
+                        && !source.contains("ReplayGate{"),
                     "{} independently constructs a replay gate",
                     path.display()
                 );
