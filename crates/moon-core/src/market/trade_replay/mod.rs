@@ -29,18 +29,18 @@
 //!   sentence: `moon-core` has no `rust_i18n` and must not decide the user's wording.
 
 pub mod archive;
+pub use moon_market_record::fetch::gate;
+pub(crate) use moon_market_record::fetch::kline_walk;
 pub use moon_tape_model::coverage;
-pub mod gate;
-pub(crate) mod kline_walk;
 mod read_ticks;
+pub use moon_market_record::fetch::rest;
 pub use read_ticks::ReplayTickWindow;
-pub mod rest;
 pub mod saved_chart;
 mod settings;
 mod span_volume;
 pub(crate) mod tick_tiles;
 pub mod trade_cache;
-pub mod venue_caps;
+pub use moon_market_record::fetch::venue_caps;
 pub mod worker;
 
 use crate::feed::types::Tick;
@@ -48,8 +48,8 @@ use crate::market::candles::ChartCandle;
 use crate::market::{CandleReadParams, ChartHistoryBuffers, ChartHistoryRead};
 use crate::venue::{Brand, Venue};
 pub use coverage::Coverage;
-pub(crate) use moon_market_record::fetch::paging::TickPlan;
 pub use moon_market_record::fetch::paging::{ReplayIntent, page_spans, time_slices};
+pub(crate) use moon_market_record::fetch::paging::{TickPlan, tick_plan};
 use moon_tape_model::window::{KEEP_RAW_MS, replay_window_with};
 pub use moon_tape_model::window::{MODEL_PAD_MS, ReplayWindow};
 pub use settings::{
@@ -274,29 +274,6 @@ pub fn replay_window_ms(open_ms: i64, close_ms: i64, margin_ms: i64) -> Option<R
 ///     is zero, which no route reports and which would otherwise loop forever.
 pub fn pages(window: ReplayWindow, bar_ms: i64, max_rows: usize) -> Vec<(i64, i64)> {
     page_spans(window.from_ms, window.to_ms, bar_ms, max_rows)
-}
-
-/// Split one window into requests no larger than a trade route's documented query span.
-/// Plan tick tiles using the venue's query cap and paging order.
-pub(crate) fn tick_plan(
-    window: ReplayWindow,
-    route: venue_caps::TradeRoute,
-    earliest_ms: Option<i64>,
-    intent: ReplayIntent,
-) -> TickPlan {
-    let backward = matches!(
-        route,
-        venue_caps::TradeRoute::OkxHistoryTrades
-            | venue_caps::TradeRoute::BitgetSpotFills
-            | venue_caps::TradeRoute::BitgetMixFills
-    );
-    moon_market_record::fetch::paging::tick_plan(
-        window,
-        route.max_query_ms(),
-        backward,
-        earliest_ms,
-        intent,
-    )
 }
 
 /// Thin a tick run down to a render/remember budget, coarsening only as far as needed.

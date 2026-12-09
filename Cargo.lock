@@ -4800,6 +4800,7 @@ name = "moon-market-record"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "libc",
  "log",
  "moon-tape-model",
@@ -4808,6 +4809,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml 0.8.23",
+ "ureq",
 ]
 
 [[package]]

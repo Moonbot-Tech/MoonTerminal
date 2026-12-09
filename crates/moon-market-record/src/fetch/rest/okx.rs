@@ -6,9 +6,9 @@
 use serde_json::Value;
 
 use super::{FetchError, TradeCursor, TradePage, cell_f32, cell_i64, split_no_fill};
-use crate::feed::types::{Side, Tick};
-use crate::market::candles::ChartCandle;
-use crate::market::trade_replay::venue_caps::{KlineRoute, TradeRoute};
+use crate::candles::ChartCandle;
+use crate::fetch::venue_caps::{KlineRoute, TradeRoute};
+use moon_tape_model::tape::{Side, Tick};
 
 /// Positional index of the cell holding BASE-asset volume on a SPOT row.
 pub(super) const SPOT_VOLUME_CELL: usize = 5;

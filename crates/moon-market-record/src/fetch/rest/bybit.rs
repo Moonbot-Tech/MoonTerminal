@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use super::{FetchError, cell_f32, cell_i64};
-use crate::market::candles::ChartCandle;
-use crate::market::trade_replay::venue_caps::KlineRoute;
+use crate::candles::ChartCandle;
+use crate::fetch::venue_caps::KlineRoute;
 
 /// Positional index of the cell holding QUOTE-asset turnover, on `spot` and `linear` rows.
 ///
@@ -16,7 +16,7 @@ pub(super) const TURNOVER_CELL: usize = 6;
 
 /// Positional index of the cell holding QUOTE-asset turnover on an `inverse` row — the mirror
 /// image of [`TURNOVER_CELL`]. A REAL figure, not an estimate: `inverse` never needs
-/// [`crate::market::candles::estimate_quote_volume`].
+/// [`crate::candles::estimate_quote_volume`].
 pub(super) const INVERSE_TURNOVER_CELL: usize = 5;
 
 /// Return the quote-turnover cell for a Bybit product category.

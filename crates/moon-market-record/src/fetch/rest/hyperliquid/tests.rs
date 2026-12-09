@@ -34,7 +34,7 @@ fn hyperliquid_estimates_quote_turnover_from_the_recorded_ohlc_and_base_volume()
     };
     assert_eq!(
         bars[0].quote_volume,
-        crate::market::candles::estimate_quote_volume(
+        crate::candles::estimate_quote_volume(
             value("v"),
             value("o"),
             value("h"),

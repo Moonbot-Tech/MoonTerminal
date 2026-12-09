@@ -1,5 +1,6 @@
 //! Bounded trade-page walks and interrupted coverage.
 
+use super::venue_caps::TradeRoute;
 use moon_tape_model::coverage::Coverage;
 use moon_tape_model::tape::Tick;
 use moon_tape_model::window::{MINUTE_MS, MODEL_PAD_MS, ReplayWindow};
@@ -107,17 +108,18 @@ pub fn page_spans(from_ms: i64, to_ms: i64, bar_ms: i64, max_rows: usize) -> Vec
     out
 }
 
+/// Split a replay window into requests no larger than a route's documented query span.
 ///
-/// The frozen shape the host replay route and every `<venue>::fetch_trades` build against:
+/// The frozen shape [`TradeRoute`] and every `<venue>::fetch_trades` build against:
 /// `None` answers one slice covering the whole window; `Some(span)` tiles the window into
 /// requests of at most `span` ms with no gap and no overlap, the same tiling discipline the host window pager
 /// uses for the kline pager, just keyed on a request's time SPAN rather than its row count —
-/// several trade routes (the host replay route) cap a request's window
+/// several trade routes ([`TradeRoute`]) cap a request's window
 /// rather than its row count.
 ///
 /// A non-positive span returns no slices: unlike the host window pager, which derives its step from a
 /// `bar_ms * max_rows` product that route constants keep positive, a caller here supplies the
-/// span directly. the host replay route represents an unbounded route
+/// span directly. [`TradeRoute`] represents an unbounded route
 /// as `None`, so every `Some` value remains a finite vendor-imposed request window.
 ///
 /// Args:
@@ -172,8 +174,7 @@ pub struct TickPlan {
 ///
 /// Args:
 ///     window: The trade and its candle context.
-///     max_query_ms: The venue query cap.
-///     backward: Whether the route pages backward.
+///     route: Determines the query cap and paging direction.
 ///     earliest_ms: Optional retention boundary, applied before splitting the trade and margins.
 ///     intent: Which margin goes first on a forward route — see [`ReplayIntent`].
 ///
@@ -181,12 +182,11 @@ pub struct TickPlan {
 ///     Non-overlapping tiles in fetch order, with the protected trade prefix counted separately.
 pub fn tick_plan(
     window: ReplayWindow,
-    max_query_ms: Option<i64>,
-    backward: bool,
+    route: TradeRoute,
     earliest_ms: Option<i64>,
     intent: ReplayIntent,
 ) -> TickPlan {
-    let span = match max_query_ms {
+    let span = match route.max_query_ms() {
         Some(cap) if cap > 0 => TICK_SLICE_MS.min(cap),
         _ => TICK_SLICE_MS,
     };
@@ -208,6 +208,10 @@ pub fn tick_plan(
         None => from,
     };
 
+    let backward = matches!(
+        route,
+        TradeRoute::OkxHistoryTrades | TradeRoute::BitgetSpotFills | TradeRoute::BitgetMixFills
+    );
     let tiles = |from_ms, to_ms, reverse| {
         let mut slices = time_slices(
             ReplayWindow {
@@ -481,7 +485,7 @@ pub trait TickObserver {
 ///   whichever reason actually stopped it.
 ///
 /// Args:
-///     host: The venue endpoint host used by the shared gate.
+///     route: Which venue endpoint this stage answers.
 ///     plan: The window's own [`tick_plan`] output — tiles in fetch-priority order, with the
 ///         first [`TickPlan::focus_len`] of them being the trade's own focus.
 ///     tick_budget: Ceiling on the total ticks collected before a non-focus tile is skipped.
@@ -494,7 +498,7 @@ pub trait TickObserver {
 /// Returns:
 ///     The harvest, or the reason nothing was collected.
 pub fn paginate_ticks<F, O>(
-    host: &'static str,
+    route: TradeRoute,
     plan: &TickPlan,
     tick_budget: usize,
     page_budget: usize,
@@ -507,6 +511,7 @@ where
     F: FnMut(i64, i64, Option<TradeCursor>) -> Result<TradePage, FetchError>,
     O: TickObserver,
 {
+    let host = route.host();
     if plan.slices.is_empty() {
         return TickVerdict::Abandoned(TickAbandon::Empty);
     }

@@ -1,7 +1,7 @@
 //! One paged walk over a venue's public kline endpoint, under the shared host gate.
 //!
 //! Two callers page klines from the same public endpoints: the trade window
-//! ([`super::worker`]) and the chart's history top-up ([`crate::market::kline_fill`]). Both must
+//! (the host replay worker) and the chart's history top-up (the kline fill worker). Both must
 //! obey the same page protocol against [`ReplayGate`] — a fresh claim before every later page, the
 //! weighted pace before every send, each response's headers absorbed, and the host's refusal
 //! history cleared only once the venue has answered — because the gate's budget is the user's ONE
@@ -17,7 +17,7 @@ use std::time::Instant;
 use super::gate::{self, NoticeEffect, ReplayGate, absorb_notice};
 use super::rest;
 use super::venue_caps::KlineRoute;
-use crate::market::candles::ChartCandle;
+use crate::candles::ChartCandle;
 
 /// What one walk fetched and how it ended.
 ///
@@ -26,18 +26,18 @@ use crate::market::candles::ChartCandle;
 /// (the trade window) ignores them on every ending but [`WalkEnd::Done`] and
 /// [`WalkEnd::Cancelled`].
 #[derive(Debug)]
-pub(crate) struct KlineWalk {
+pub struct KlineWalk {
     /// Bars of every answered page, in page order (each page ascending).
-    pub(crate) rows: Vec<ChartCandle>,
+    pub rows: Vec<ChartCandle>,
     /// How many leading spans answered; the next one is where a retry would start.
-    pub(crate) answered: usize,
+    pub answered: usize,
     /// Why the walk stopped.
-    pub(crate) end: WalkEnd,
+    pub end: WalkEnd,
 }
 
 /// Why a walk stopped.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum WalkEnd {
+pub enum WalkEnd {
     /// Every span answered.
     Done,
     /// The caller's cancel flag stopped it before the last span.
@@ -73,7 +73,7 @@ pub(crate) enum WalkEnd {
 /// Returns:
 ///     The rows fetched and the walk's ending, see [`KlineWalk`].
 #[allow(clippy::too_many_arguments)] // every argument is one part of the walk; a struct would only rename them
-pub(crate) fn walk_klines(
+pub fn walk_klines(
     agent: &ureq::Agent,
     gate: &ReplayGate,
     route: KlineRoute,
@@ -142,7 +142,7 @@ pub(crate) fn walk_klines(
                 }
                 Err(rest::FetchError::Throttled { diagnostic, .. }) => {
                     let _ = absorb_notice(gate, host);
-                    log::warn!("[x] klines {diagnostic} on {host}");
+                    log::warn!(target: "moon_core::market::trade_replay::kline_walk", "[x] klines {diagnostic} on {host}");
                     WalkEnd::RateLimited
                 }
                 Err(rest::FetchError::Transient(diagnostic)) => {

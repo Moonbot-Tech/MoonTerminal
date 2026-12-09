@@ -5,7 +5,8 @@ use serde_json::json;
 /// Equal entry/exit stamps must form a real HTTP window without losing the boundary print.
 #[test]
 fn collapsed_fill_slice_builds_outward_bounds_on_both_routes() {
-    use crate::market::trade_replay::{ReplayIntent, ReplayWindow, tick_plan};
+    use crate::fetch::paging::{ReplayIntent, tick_plan};
+    use moon_tape_model::window::ReplayWindow;
     use std::io::{Read, Write};
     let agent = ureq::Agent::new_with_defaults();
     for route in [TradeRoute::BitgetSpotFills, TradeRoute::BitgetMixFills] {

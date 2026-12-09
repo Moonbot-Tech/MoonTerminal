@@ -36,8 +36,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use super::paging::{TickAbandon, TickVerdict};
 use super::rest;
-use super::worker::{TickAbandon, TickVerdict};
 
 /// Return the single gate shared by replay, archive and station catch-up callers.
 pub fn shared() -> &'static ReplayGate {
@@ -77,7 +77,7 @@ pub(crate) fn absorb_response_notice(
         }
     }
     if let Some(used) = notice.used_weight_1m {
-        let unix_ms = crate::util::time::now_unix_ms_i64();
+        let unix_ms = crate::clock::now_unix_ms_i64();
         if unix_ms > 0 && gate.note_used_weight(host, used, now, (unix_ms as u64) / 1_000) {
             return match throttled {
                 true => NoticeEffect::Throttled,
@@ -92,7 +92,8 @@ pub(crate) fn absorb_response_notice(
 }
 
 /// Absorb each page's headers and prevent a header refusal from acquiring a second curve wait.
-pub(crate) fn absorb_page(
+#[doc(hidden)]
+pub fn absorb_page(
     gate: &ReplayGate,
     host: &'static str,
     page: Result<rest::TradePage, rest::FetchError>,
@@ -117,7 +118,8 @@ pub(crate) fn absorb_page(
 
 /// Settle only the venue's verdict; return whether the walk was host-limited.
 /// Caller stops and budgets do not clear a refusal recorded by another lane.
-pub(crate) fn settle_verdict(
+#[doc(hidden)]
+pub fn settle_verdict(
     gate: &ReplayGate,
     host: &'static str,
     verdict: &TickVerdict,
@@ -794,7 +796,7 @@ impl ReplayGate {
             return false;
         }
         log::warn!(
-            "[x] binance weight {used}/{limit} on {host}; pausing {delay_s}s until the next UTC minute"
+            target: "moon_core::market::trade_replay::gate", "[x] binance weight {used}/{limit} on {host}; pausing {delay_s}s until the next UTC minute"
         );
         claims.insert(host, merged);
         true

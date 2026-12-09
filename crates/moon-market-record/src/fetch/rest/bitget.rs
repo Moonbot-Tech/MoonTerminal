@@ -5,7 +5,7 @@
 //! **The endpoint is `history-candles`, never the plain `candles`.** Measured: the plain endpoint
 //! answers HTTP 200 with an EMPTY `data` array once the window is older than roughly a month,
 //! rather than refusing. That is an empty-but-successful answer, which
-//! [`crate::market::trade_replay::worker`] would then remember as this window's authoritative
+//! the host replay worker would then remember as this window's authoritative
 //! verdict — the single worst outcome available here, because it is indistinguishable from a
 //! market that genuinely did not trade. The URL is fixed in [`KlineRoute::url`] and this comment
 //! is why.
@@ -19,9 +19,9 @@
 use serde_json::Value;
 
 use super::{FetchError, TradeCursor, TradePage, cell_f32, cell_i64, split_no_fill};
-use crate::feed::types::{Side, Tick};
-use crate::market::candles::ChartCandle;
-use crate::market::trade_replay::venue_caps::{KlineRoute, TradeRoute};
+use crate::candles::ChartCandle;
+use crate::fetch::venue_caps::{KlineRoute, TradeRoute};
+use moon_tape_model::tape::{Side, Tick};
 
 /// BitGet's `granularity` token for a bar of `kind_min` minutes on one of its two markets.
 ///

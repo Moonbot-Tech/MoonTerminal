@@ -6,9 +6,9 @@
 use serde_json::Value;
 
 use super::{FetchError, TradeCursor, TradePage, cell_f32, split_no_fill};
-use crate::feed::types::{Side, Tick};
-use crate::market::candles::{ChartCandle, estimate_quote_volume};
-use crate::market::trade_replay::venue_caps::{KlineRoute, TradeRoute};
+use crate::candles::{ChartCandle, estimate_quote_volume};
+use crate::fetch::venue_caps::{KlineRoute, TradeRoute};
+use moon_tape_model::tape::{Side, Tick};
 
 /// Positional index of the cell holding QUOTE-asset turnover on a spot or USD-M row.
 ///
@@ -19,7 +19,7 @@ pub(super) const QUOTE_VOLUME_CELL: usize = 7;
 ///
 /// COIN-M's own index 5 (`volume`) is a CONTRACT count, not a currency amount at all — the
 /// dapi contract multiplier lives on a different endpoint — so it cannot feed
-/// [`crate::market::candles::estimate_quote_volume`], which needs a base-currency quantity.
+/// [`crate::candles::estimate_quote_volume`], which needs a base-currency quantity.
 /// Index 7 (`quoteAssetVolume` on spot/USD-M) is instead the BASE-asset amount on COIN-M —
 /// verified against a recorded COIN-M response — which is exactly what that estimator wants.
 pub(super) const COIN_M_BASE_VOLUME_CELL: usize = 7;
@@ -32,7 +32,7 @@ pub(super) enum QuoteSource {
     /// Read this cell directly as quote-asset turnover.
     Cell(usize),
     /// This cell is a BASE-currency quantity; estimate turnover from it via
-    /// [`crate::market::candles::estimate_quote_volume`].
+    /// [`crate::candles::estimate_quote_volume`].
     EstimateFromBase(usize),
 }
 

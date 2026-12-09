@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::market::trade_replay::venue_caps::{KlineRoute, TradeRoute};
+use crate::fetch::venue_caps::{KlineRoute, TradeRoute};
 
 /// A per-caller replacement would let catch-up and replay evade each other's refusal budget.
 #[test]
@@ -482,18 +482,9 @@ fn the_pace_keeps_agg_trades_and_klines_under_1800_a_minute() {
     let kline_weight = KlineRoute::BinanceUsdM.request_weight();
     assert_eq!(trade_weight, 20);
     assert_eq!(kline_weight, 10);
-    assert_eq!(
-        crate::market::trade_replay::venue_caps::futures_kline_weight(1_500),
-        10
-    );
-    assert_eq!(
-        crate::market::trade_replay::venue_caps::futures_kline_weight(1_000),
-        5
-    );
-    assert_eq!(
-        crate::market::trade_replay::venue_caps::futures_kline_weight(100),
-        2
-    );
+    assert_eq!(crate::fetch::venue_caps::futures_kline_weight(1_500), 10);
+    assert_eq!(crate::fetch::venue_caps::futures_kline_weight(1_000), 5);
+    assert_eq!(crate::fetch::venue_caps::futures_kline_weight(100), 2);
     // Spot's documented weights at the default 100 ms floor already sit under 75% of 6 000,
     // which is why that host joins the same ledger without a longer floor.
     let spot_budget = weight_budget(binance_weight_limit("data-api.binance.vision").unwrap());

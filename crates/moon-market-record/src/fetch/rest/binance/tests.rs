@@ -22,15 +22,15 @@ fn full_boundary_pages_continue_until_exit_siblings_are_exhausted() {
 fn expired_range_does_not_refuse_gate() {
     let error = classify(400, &serde_json::json!({"code": -4166})).unwrap_err();
     assert_eq!(error, FetchError::OutOfRetention);
-    let gate = crate::market::trade_replay::gate::ReplayGate::new();
+    let gate = crate::fetch::gate::ReplayGate::new();
     let host = TradeRoute::BinanceUsdMAggTrades.host();
     publish_empty_notice();
-    let page = crate::market::trade_replay::gate::absorb_page(&gate, host, Err(error));
+    let page = crate::fetch::gate::absorb_page(&gate, host, Err(error));
     assert_eq!(page.unwrap_err(), FetchError::OutOfRetention);
-    let verdict = crate::market::trade_replay::worker::TickVerdict::Abandoned(
-        crate::market::trade_replay::worker::TickAbandon::OutOfRetention,
+    let verdict = crate::fetch::paging::TickVerdict::Abandoned(
+        crate::fetch::paging::TickAbandon::OutOfRetention,
     );
-    assert!(!crate::market::trade_replay::gate::settle_verdict(
+    assert!(!crate::fetch::gate::settle_verdict(
         &gate,
         host,
         &verdict,
@@ -41,7 +41,5 @@ fn expired_range_does_not_refuse_gate() {
 
 /// Clear thread-local response headers before a synthetic classifier/gate walk.
 fn publish_empty_notice() {
-    crate::market::trade_replay::rest::publish_exchange_notice(
-        crate::market::trade_replay::rest::ExchangeNotice::default(),
-    );
+    crate::fetch::rest::publish_exchange_notice(crate::fetch::rest::ExchangeNotice::default());
 }

@@ -2,8 +2,8 @@
 
 use super::*;
 
-#[cfg(doc)]
-pub(super) use moon_market_record::fetch::paging::TRADE_PAGE_BUDGET;
+#[doc(hidden)]
+pub use moon_market_record::fetch::paging::TRADE_PAGE_BUDGET;
 pub(crate) use moon_market_record::fetch::paging::{
     TICK_BUDGET, TickAbandon, TickHarvest, TickObserver, TickVerdict,
 };

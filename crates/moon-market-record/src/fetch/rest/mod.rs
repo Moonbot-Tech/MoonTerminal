@@ -39,8 +39,8 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::venue_caps::{KlineRoute, TradeRoute};
-use crate::market::candles::ChartCandle;
-pub use moon_market_record::fetch::paging::{FetchError, TradeCursor, TradePage};
+use crate::candles::ChartCandle;
+pub use crate::fetch::paging::{FetchError, TradeCursor, TradePage};
 
 /// Bounded lifetime of one HTTP request.
 ///
@@ -85,7 +85,8 @@ pub fn exchange_notice() -> ExchangeNotice {
 }
 
 /// Publish a response notice on this thread for callers sharing the gate's page protocol.
-pub(crate) fn publish_exchange_notice(notice: ExchangeNotice) {
+#[doc(hidden)]
+pub fn publish_exchange_notice(notice: ExchangeNotice) {
     EXCHANGE_NOTICE.with(|cell| cell.set(notice));
 }
 

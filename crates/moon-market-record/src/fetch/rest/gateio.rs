@@ -11,9 +11,9 @@
 use serde_json::Value;
 
 use super::{FetchError, TradeCursor, TradePage, cell_f32, cell_i64, cell_number, split_no_fill};
-use crate::feed::types::{Side, Tick};
-use crate::market::candles::ChartCandle;
-use crate::market::trade_replay::venue_caps::{KlineRoute, TradeRoute};
+use crate::candles::ChartCandle;
+use crate::fetch::venue_caps::{KlineRoute, TradeRoute};
+use moon_tape_model::tape::{Side, Tick};
 
 /// Milliseconds per second, for Gate's second-resolution window and timestamps.
 const MS_PER_S: i64 = 1_000;
@@ -130,7 +130,7 @@ pub(super) fn classify(status: u16, body: &Value) -> Result<(), FetchError> {
 /// can notice, which is why the order is written out here rather than left to the reader.
 ///
 /// Index 7 is Gate's own "this window has closed" flag, as the string `"true"` or `"false"`. A
-/// still-forming bar is dropped: [`crate::market::trade_replay::worker`] merges these rows into
+/// still-forming bar is dropped: the host replay worker merges these rows into
 /// the kline cache the live recorder shares, and a half-formed minute filed there would be read
 /// back as final long after it stopped being true.
 ///
@@ -243,7 +243,7 @@ const SPOT_PAGE_ROW_CAP: usize = 100_000;
 /// to the order — but the walk's EXHAUSTIVENESS does lean on the MEASURED newest-first order
 /// (2026-09-21, see `venue_caps.rs`): a page's oldest row is the walk's next edge only when
 /// the page held everything newer, and `walked_part` (`worker.rs`) claims an interrupted walk
-/// covered from that edge up on the same ground. [`super::super::worker::serve_ticks`] sorts the complete tick vector once
+/// covered from that edge up on the same ground. the host `serve_ticks` stage sorts the complete tick vector once
 /// every page of a stage is in.
 ///
 /// Args:
@@ -317,7 +317,7 @@ pub(super) fn fetch_trades(
 /// `to` as "prints up to `to`.000", so `to=…954` does not return a print at `…954.306` while
 /// `to=…955` does (probed 2026-09-21 on both routes). A truncated `to` would leave the tail of
 /// every slice's last second unasked while the walk marks the slice covered. The widening is
-/// harmless: [`super::super::worker::paginate_ticks`] clips every page back to the slice.
+/// harmless: [`crate::fetch::paging::paginate_ticks`] clips every page back to the slice.
 ///
 /// Args:
 ///     from_ms: First millisecond of the slice, inclusive.

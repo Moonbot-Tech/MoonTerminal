@@ -9,6 +9,8 @@ test-support = ["dep:anyhow"]
 
 [dependencies]
 anyhow = { version = "1", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+ureq = { version = "3", features = ["json"] }
 moon-tape-model = { path = "../moon-tape-model" }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }

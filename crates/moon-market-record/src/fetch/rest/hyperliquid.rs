@@ -3,7 +3,7 @@
 //! The one route here that is a POST with a JSON body rather than a GET with a query string. That
 //! costs the surrounding abstraction nothing — a [`KlineRoute`] has always been a request SHAPE
 //! rather than a URL, and the REST layer already branches per shape — and it is not new ground in
-//! this crate either: [`crate::db::valuation`] posts to this same host the same way.
+//! this crate either: the host valuation reader posts to this same host the same way.
 //!
 //! There is no market-name translation to do. The core reports Hyperliquid markets in
 //! Hyperliquid's own spelling already (`crate::symbol::Exchange::Hyperliquid`: a bare `BTC`, a
@@ -14,8 +14,8 @@
 use serde_json::Value;
 
 use super::{FetchError, cell_f32, cell_i64};
-use crate::market::candles::ChartCandle;
-use crate::market::trade_replay::venue_caps::KlineRoute;
+use crate::candles::ChartCandle;
+use crate::fetch::venue_caps::KlineRoute;
 
 /// Hyperliquid's `interval` token for a bar of `kind_min` minutes.
 ///
@@ -95,14 +95,14 @@ pub(super) fn fetch(
 /// and no field that separates them, so this classifier does not pretend to tell them apart.
 ///
 /// Calling both transient is the direction that cannot do damage to the DATA.
-/// [`crate::market::trade_replay::worker`] caches nothing on a transient failure, so no wrong
+/// the host replay worker caches nothing on a transient failure, so no wrong
 /// answer is ever remembered. The opposite choice — reading every 500 as an unknown symbol —
 /// would hand a permanent verdict to a market that was merely unreachable for a moment.
 ///
 /// # What that choice costs, stated in full
 ///
 /// It is not free, and the cost is not confined to the market that provoked it. Only the
-/// `UnknownSymbol` arm of [`crate::market::trade_replay::worker`] clears a host's refusal history
+/// `UnknownSymbol` arm of the host replay worker clears a host's refusal history
 /// before returning; a transient failure returns without clearing. Since this classifier can
 /// never produce `UnknownSymbol`, no Hyperliquid FAILURE ever clears the host — so a delisted or
 /// renamed market, reopened a few times, walks `api.hyperliquid.xyz` up the backoff curve to its
@@ -136,12 +136,12 @@ pub(super) fn classify(status: u16) -> Result<(), FetchError> {
 /// close time, `o`/`h`/`l`/`c` the prices as STRINGS, `v` base-asset volume as a string, and `n`
 /// the trade count. `v` is genuinely base volume, so unlike Gate futures and OKX swaps there is no
 /// contract unit to reconcile here. `candleSnapshot` carries no turnover figure at all, so
-/// [`ChartCandle::quote_volume`] is filled from [`crate::market::candles::estimate_quote_volume`].
+/// [`ChartCandle::quote_volume`] is filled from [`crate::candles::estimate_quote_volume`].
 ///
 /// The envelope carries no "this bar has closed" FLAG, so unlike Gate spot and OKX this parser
 /// filters nothing here. It does carry `T`, the bar's scheduled close time, which a clock could be
 /// compared against — but that comparison belongs to
-/// [`crate::market::trade_replay::worker`], which drops an unfinished bar for every venue at once
+/// the host replay worker, which drops an unfinished bar for every venue at once
 /// off the bar's own open time. Two of these venues send neither a flag nor a close time, so a
 /// per-venue filter could not have covered them anyway, and a clock read inside a parser is what
 /// would stop the recorded fixtures beside this module from being a complete test of it.
@@ -178,7 +178,7 @@ fn parse_row(row: &Value) -> Option<ChartCandle> {
         low,
         close,
         volume,
-        quote_volume: crate::market::candles::estimate_quote_volume(volume, open, high, low, close),
+        quote_volume: crate::candles::estimate_quote_volume(volume, open, high, low, close),
     })
 }
 

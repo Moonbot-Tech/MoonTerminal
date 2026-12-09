@@ -16,7 +16,7 @@
 //!   here was read off the vendor's own documentation.
 //! - **A venue with no route degrades HONESTLY.** The window says which venue it cannot reach and
 //!   offers no retry, because retrying cannot help. That is a supported outcome, not a failure —
-//!   see [`super::TradeReplayEmpty::NoEndpoint`].
+//!   see the host `TradeReplayEmpty::NoEndpoint`.
 //!
 //! Coverage is deliberately staged. This module ships the routes for Binance (spot, USD-M,
 //! COIN-M), Bybit (spot, futures), Gate (spot, futures), BitGet (spot, futures), OKX (spot, swap)
@@ -28,7 +28,7 @@
 //! can answer for is the most recent `size` minutes counted from NOW. Appending `from`/`to`
 //! anyway returns HTTP 200 and a byte-identical body, which means a caller cannot even tell that
 //! its window was discarded — the exact shape of failure this module's first rule exists to
-//! forbid. A wrong answer here would not stay local either: [`super::worker`] merges fetched rows
+//! forbid. A wrong answer here would not stay local either: the host replay worker merges fetched rows
 //! into the kline cache the LIVE recorder shares, so recent bars filed as last Tuesday's history
 //! would be read back by every other consumer of that table. [`None`] is the honest answer.
 //!
@@ -68,7 +68,7 @@
 //! # Coarser bars
 //!
 //! Every route above also serves the chart's coarser kinds — 5, 30, 60, 240 and 1440 minutes — for
-//! the chart's history top-up ([`crate::market::kline_fill`]). Each vendor module maps a kind to
+//! the chart's history top-up (the kline fill worker). Each vendor module maps a kind to
 //! its own token in `bar_token`. All of them were MEASURED against the live endpoints on
 //! 2026-11-29 on BTC, 60 days back:
 //!
@@ -173,7 +173,7 @@ pub enum KlineRoute {
     ///
     /// `history-candles`, never the plain `candles`: that one answers HTTP 200 with an EMPTY
     /// `data` array once the window is older than roughly a month, and an empty-but-successful
-    /// answer is precisely what [`super::worker`] would then remember as this window's verdict.
+    /// answer is precisely what the host replay worker would then remember as this window's verdict.
     BitgetSpot,
     /// `GET https://api.bitget.com/api/v2/mix/market/history-candles` — USDT-margined perpetuals.
     ///
@@ -253,10 +253,10 @@ impl KlineRoute {
     /// OKX, which does not refuse an over-large `limit` — it silently serves fewer rows, so an
     /// optimistic number there is exactly the truncation this doc comment warns about.
     ///
-    /// The nominal [`replay context budget`](super::replay_window_ms) is seven days, or
+    /// The nominal replay context budget is seven days, or
     /// 10_080 one-minute bars. Against these caps that is 6 requests for Gate futures, 11 for Gate
     /// spot, 21 for Hyperliquid, 34 for OKX and 51 for BitGet. Only the last is close enough to
-    /// [`super::worker::JOB_DEADLINE`] to reach it on a slow day, and the honest outcome there is
+    /// the host job deadline to reach it on a slow day, and the honest outcome there is
     /// a retryable failure rather than a short chart, so no per-venue span cap is imposed.
     ///
     /// Returns:
@@ -498,7 +498,7 @@ impl TradeRoute {
     /// How far back the endpoint answers according to documented or measured limits, or
     /// [`None`] when no finite limit is known.
     ///
-    /// Evaluated by [`super::worker::inside_retention`] BEFORE any request is spent, so an
+    /// Evaluated by the host retention check BEFORE any request is spent, so an
     /// out-of-retention window costs zero.
     ///
     /// Returns:
