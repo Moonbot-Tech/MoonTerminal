@@ -19,7 +19,7 @@ mod screener;
 mod source;
 pub mod tape_recorder;
 pub mod trade_replay;
-mod varint;
+use moon_market_record::varint;
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
