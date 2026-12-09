@@ -4434,6 +4434,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "moon-core",
  "moon-market-record",
  "moon-tape-model",
  "moonproto",

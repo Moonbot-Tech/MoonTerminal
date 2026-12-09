@@ -134,6 +134,8 @@ windows-sys = { version = "0.61", features = [
 libc = "0.2"
 
 [dev-dependencies]
+# Enable the golden integration targets during ordinary test and nextest runs.
+moon-core = { path = ".", features = ["test-support"] }
 moon-market-record = { path = "../moon-market-record", features = ["test-support"] }
 moon-tape-model = { path = "../moon-tape-model", features = ["test-support"] }
 tempfile = "3"
