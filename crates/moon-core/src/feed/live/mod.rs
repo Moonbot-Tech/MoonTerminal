@@ -41,7 +41,7 @@ mod commands;
 mod compact_expand;
 // The format a new strategy is sent in; the automation create stamps through it too.
 pub(crate) use commands::revision_stamp;
-pub(crate) use commands::wire;
+pub(crate) use moon_strategy_ops::wire;
 mod convert;
 mod deadline;
 mod default_settings;

@@ -32,7 +32,9 @@ pub use moon_strategy_ops::fields::{
     field_text_is_valid, strat_kind_name, strategy_kind_is_hidden,
 };
 pub use moon_strategy_ops::plan::NewStrategySpec;
-pub use moon_strategy_ops::{folders as folder_tree, path as strategy_path};
+pub use moon_strategy_ops::{
+    folders as folder_tree, order as strategy_order, path as strategy_path,
+};
 pub use news::{NewsItem, NewsSnapshot};
 pub use order_gate::FeedRx;
 pub use report_traces::{ArchivedLineKind, ArchivedOrderTrace, ReportTracesOutcome};

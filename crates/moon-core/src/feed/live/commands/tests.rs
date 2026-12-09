@@ -59,46 +59,11 @@ fn edit_refresh_flag_reaches_the_single_flagged_sync() {
     let dispatch: String = edit.split_whitespace().collect();
     assert!(dispatch.contains("handle_edit_fields("));
     assert!(dispatch.contains("&edits,apply_to_orders,"));
-    let edit = command_arm(SRC, "fn handle_edit_fields(", "fn handle_delete(");
-    let call = edit.split_once("let queued = rebuild_sync(").unwrap().1;
-    let call: String = call.split_whitespace().collect();
-    assert!(call.contains("None,apply_to_orders,|full,schema|"));
-    assert_eq!(edit.matches("rebuild_sync(").count(), 1);
-    let rebuild = command_arm(SRC, "fn rebuild_sync(", "type StrategyFieldEdits");
-    let flagged = command_arm(rebuild, "None if apply_to_orders =>", "None =>");
-    assert!(flagged.contains(".sync_local_strategies_and_apply_to_orders(full)"));
-    assert!(!flagged.contains(".sync_local_strategies(full)"));
-    assert_eq!(
-        rebuild
-            .matches(".sync_local_strategies_and_apply_to_orders(full)")
-            .count(),
-        1
-    );
-    assert!(rebuild.contains(".sync_local_strategies_with_folders(full, paths)"));
-}
-
-/// The handler must actually USE the planner.
-///
-/// Plausible edit this catches: changing the `CreateStrategies` arm to `full.push(...)` leaves
-/// every planner assertion above green while placing every copy at the bottom of the core.
-#[test]
-fn the_create_handler_places_rather_than_appends() {
-    // Restore legitimately appends because a restored strategy has no source to sit beside.
-    let start = SRC
-        .find("fn handle_create(")
-        .expect("the create arm must exist");
-    let end = SRC[start..]
-        .find("fn handle_restore(")
-        .map(|i| start + i)
-        .expect("the restore arm follows it");
-    let arm = &SRC[start..end];
+    let wrapper = command_arm(SRC, "fn handle_edit_fields(", "fn handle_delete(");
+    let code: String = wrapper.split_whitespace().collect();
     assert!(
-        arm.contains("plan_insert_positions("),
-        "the CreateStrategies arm must plan positions"
-    );
-    assert!(
-        !arm.contains("full.push("),
-        "a created strategy must be placed with `full.insert`, never appended"
+        code.replace(",)", ")")
+            .contains("ops::edit::edit_fields(wire,strategy_placements,now,edits,apply_to_orders)")
     );
 }
 
@@ -113,44 +78,6 @@ fn command_arm<'a>(code: &'a str, start_marker: &str, end_marker: &str) -> &'a s
     &code[start..end]
 }
 
-/// Assert that one arm checks the combined live/queued shadow before its sole delete call.
-fn assert_shadow_guarded_delete(arm: &str, delete_call: &str) {
-    let guard = arm
-        .find("if strategy_placements.allows_snapshot(")
-        .expect("the arm must use the live-plus-queued placement guard");
-    let delete = arm
-        .find(delete_call)
-        .expect("the guarded branch must issue its destructive command");
-
-    assert!(
-        guard < delete,
-        "the live-plus-queued placement guard must precede deletion"
-    );
-    assert_eq!(
-        arm.matches(delete_call).count(),
-        1,
-        "the arm must contain no second unconditional delete"
-    );
-}
-
-/// `feed/live/commands.rs:rebuild_sync`: omitting the centralized shadow update after queue
-/// acceptance would make a queued move/create invisible to both conditional handlers.
-#[test]
-fn every_full_list_sync_updates_the_placement_shadow() {
-    let body = command_arm(SRC, "fn rebuild_sync(", "type StrategyFieldEdits");
-    let queued = body
-        .find("wire.sync_local_strategies(full)")
-        .expect("the rebuild path must queue its full list");
-    let shadow = body
-        .find("strategy_placements.note_queued_sync(placements,")
-        .expect("accepted full-list syncs must update the synchronous shadow");
-
-    assert!(
-        queued < shadow,
-        "queue acceptance must precede shadow adoption"
-    );
-}
-
 /// A delete that did not leave reaches the toast queue as the failure it is, with the guard's
 /// refusal told apart from a failed send.
 ///
@@ -161,11 +88,11 @@ fn every_full_list_sync_updates_the_placement_shadow() {
 fn a_delete_not_sent_reports_one_failed_engine_action() {
     let (data, rx) = std::sync::mpsc::channel();
     let tx = crate::feed::FeedTx::new(data, None);
-    super::DeleteNotSent {
+    super::DeleteNotSent(super::DeleteRefused {
         name: "UNIT_07".into(),
         stop_first: true,
         error: "guard text".into(),
-    }
+    })
     .report(&tx);
     let Ok(crate::feed::FeedMsg::EngineActions(results)) = rx.try_recv() else {
         panic!("the failure must be queued as Engine-action results");
@@ -214,61 +141,18 @@ fn only_the_users_delete_arm_reports_a_delete_not_sent() {
     }
 }
 
-/// `feed/live/commands.rs:DeleteStrategyIfUnchanged`: bypassing its exact snapshot comparison would
-/// delete a moved target and make Analytics clean the folder captured before that move.
-#[test]
-fn conditional_strategy_handler_requires_an_unchanged_snapshot() {
-    let code: String = SRC
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let arm = command_arm(
-        &code,
-        "fn handle_delete_if_unchanged(",
-        "fn handle_delete_folder(",
-    );
-
-    assert_shadow_guarded_delete(arm, "delete_stopped_strategy(wire, id)");
-}
-
-/// `feed/live/commands.rs:DeleteEmptyFolder`: bypassing its exact snapshot comparison would send an
-/// unconditional folder-wide delete after stale UI evidence and could remove a new strategy.
+/// The empty-folder adapter must forward the captured placements to the guarded operation.
 #[test]
 fn conditional_folder_handler_requires_a_snapshot_and_unchanged_placements() {
-    let code: String = SRC
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let arm = command_arm(&code, "fn handle_delete_empty_folder(", "fn handle_create(");
-
-    assert_shadow_guarded_delete(arm, "wire.delete(0, path)");
-}
-
-/// A field the conversion refused must leave the strategy alone, and a strategy that kept every
-/// one of its old values must not re-enter the batch.
-///
-/// Plausible edit this catches: restoring the old `sc.fields.insert(name, fv_from_str(..))` shape
-/// with any fallback value — the whole point of `fv_from_str` returning an `Option` is that there
-/// is no honest value to insert, and a fallback is what sent a silent zero to the core. And
-/// without the `applied == 0` guard a fully refused edit still stamps a new `last_date` and
-/// re-syncs every strategy of the core for nothing.
-#[test]
-fn a_refused_field_leaves_the_strategy_untouched() {
-    let arm = command_arm(SRC, "fn handle_edit_fields(", "fn handle_delete(");
-    assert!(
-        arm.contains("let Some(value) = fv_from_str(existing.as_ref(), stype, val) else"),
-        "a refused conversion must skip the field, not substitute one"
+    let arm = command_arm(
+        SRC,
+        "Ok(CoreCmd::DeleteEmptyFolder",
+        "Ok(CoreCmd::CreateStrategies",
     );
-    assert!(
-        arm.contains("if applied == 0 {"),
-        "a strategy whose every field was refused must not claim a new revision"
-    );
-    assert!(
-        !arm.contains("fv_from_str(existing.as_ref(), stype, val).unwrap"),
-        "no fallback value may be substituted for a refused conversion"
-    );
+    let body: String = arm.split_whitespace().collect();
+    assert!(body.replace(",)", ")").contains(
+        "handle_delete_empty_folder(client,strategy_placements,&path,expected_placements)"
+    ));
 }
 
 /// Only strategies this command actually changed may be claimed as locally edited.
@@ -295,25 +179,12 @@ fn only_an_applied_edit_claims_local_origin() {
     );
 }
 
-/// Every creation site sends the revision stamp — the paste/create batch, the restore of a deleted
-/// strategy, and the automation create, which used to send moonproto's editor format 1 (#1286).
+/// Automation create stamps the core format instead of MoonProto's editor format.
 #[test]
-fn every_creation_site_sends_the_revision_stamp() {
-    let create = command_arm(SRC, "fn handle_create(", "fn handle_restore(");
-    let restore = command_arm(SRC, "fn handle_restore(", "fn handle_move(");
-    // The automation create builds its snapshot through moonproto's editor, which stamps format 1.
+fn automation_creation_sends_the_revision_stamp() {
     let automation = include_str!("../../../automation/strategies.rs");
-    let automation = command_arm(automation, "StrategyEditor::new(", "Action::StrategyDelete");
-    for (name, arm) in [
-        ("create", create),
-        ("restore", restore),
-        ("automation create", automation),
-    ] {
-        assert!(
-            arm.contains("revision_stamp(full)"),
-            "{name} arm lost the stamp"
-        );
-    }
+    let creation = command_arm(automation, "StrategyEditor::new(", "Action::StrategyDelete");
+    assert!(creation.contains("revision_stamp(full)"));
 }
 
 /// Unchanged requests stay suppressed until 30 seconds; client replacement, new demand and failed

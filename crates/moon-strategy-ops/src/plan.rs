@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::fields::strategy_kind_is_hidden;
+use crate::fields::{hidden_kind_name, strategy_kind_is_hidden};
 use crate::names::{STRATEGY_NAME_FIELD, set_field, unique_name};
 use crate::path::{join_path, path_segments, path_starts_with, split_path, starts_with};
 
@@ -88,16 +88,21 @@ fn clip_with_base<R: CopyRow>(rows: &[&R], base: &[String]) -> Vec<CopyItem> {
         .map(|r| {
             let path = split_path(r.path());
             let rel = path.get(base.len()..).unwrap_or(&[]).to_vec();
-            CopyItem {
-                kind_ordinal: r.kind_ordinal(),
-                kind: r.kind_name().to_owned(),
-                name: r.name().to_owned(),
-                rel_path: rel,
-                fields: r.fields().to_vec(),
-                src: None,
-            }
+            clip_item(*r, rel, None)
         })
         .collect()
+}
+
+/// Project the fields common to flat and folder clipboard entries.
+fn clip_item(row: &impl CopyRow, rel_path: Vec<String>, src: Option<(u64, u64)>) -> CopyItem {
+    CopyItem {
+        kind_ordinal: row.kind_ordinal(),
+        kind: row.kind_name().to_owned(),
+        name: row.name().to_owned(),
+        rel_path,
+        fields: row.fields().to_vec(),
+        src,
+    }
 }
 
 /// Copies selected strategies flat, with an empty `rel_path` for every item.
@@ -108,14 +113,7 @@ fn clip_with_base<R: CopyRow>(rows: &[&R], base: &[String]) -> Vec<CopyItem> {
 /// a foreign anchor at the destination drain.
 pub fn copy_rows<R: CopyRow>(rows: &[(u64, &R)]) -> Vec<CopyItem> {
     rows.iter()
-        .map(|(core, r)| CopyItem {
-            kind_ordinal: r.kind_ordinal(),
-            kind: r.kind_name().to_owned(),
-            name: r.name().to_owned(),
-            rel_path: Vec::new(),
-            fields: r.fields().to_vec(),
-            src: Some((*core, r.id())),
-        })
+        .map(|(core, r)| clip_item(*r, Vec::new(), Some((*core, r.id()))))
         .collect()
 }
 
@@ -378,16 +376,12 @@ pub fn reorder_folder_step<R: PlacedRow>(
 
 /// Whether clipboard data identifies the hidden kind by ordinal, display name, or `SignalType`.
 pub fn copy_item_is_hidden(item: &CopyItem) -> bool {
-    let hidden_name = |value: &str| {
-        let value = value.trim();
-        value.eq_ignore_ascii_case("ChartWall") || value.eq_ignore_ascii_case("Chart Wall")
-    };
     strategy_kind_is_hidden(item.kind_ordinal)
-        || hidden_name(&item.kind)
+        || hidden_kind_name(&item.kind)
         || item
             .fields
             .iter()
-            .any(|(name, value)| name.eq_ignore_ascii_case("SignalType") && hidden_name(value))
+            .any(|(name, value)| name.eq_ignore_ascii_case("SignalType") && hidden_kind_name(value))
 }
 
 #[cfg(test)]

@@ -118,11 +118,13 @@ fn activity(
     engine: Option<bool>,
     id: u64,
 ) -> (Option<bool>, &'static str) {
-    match members {
-        Some(ids) => (Some(ids.binary_search(&id).is_ok()), "active_strategy_ids"),
-        None if engine == Some(false) => (Some(false), "global_engine_stopped"),
-        None => (None, "membership_unavailable"),
-    }
+    let active = moon_strategy_ops::ops::delete::strategy_is_active(members, engine, id);
+    let source = match members {
+        Some(_) => "active_strategy_ids",
+        None if active == Some(false) => "global_engine_stopped",
+        None => "membership_unavailable",
+    };
+    (active, source)
 }
 
 /// Whether the snapshot's runtime state may be reported as current: a runtime packet was seen on
@@ -156,19 +158,7 @@ fn annotate_runtime(
     row["pending_edit"] = json!(pending_edit);
 }
 
-/// Recheck live execution and selection at submission; older cores do not guard active deletion.
-pub(crate) fn require_deletable(
-    row: Option<&StrategySnapshot>,
-    members: Option<&[u64]>,
-    engine: Option<bool>,
-    id: u64,
-) -> Result<()> {
-    ensure!(
-        row.is_some_and(|s| !s.checked) && activity(members, engine, id).0 == Some(false),
-        "the core must confirm the strategy is stopped and unchecked before deletion"
-    );
-    Ok(())
-}
+pub(crate) use moon_strategy_ops::ops::delete::require_deletable;
 
 /// Read retained core state; unresolved local desired values are not passed off as applied values.
 pub(super) fn read(
@@ -375,7 +365,7 @@ pub(super) fn preview(client: &MoonClient, action: &Action) -> Result<Value> {
         }
         Action::StrategyDelete { id } => {
             let strats = snapshot.strats();
-            require_deletable(
+            super::require_deletable(
                 strats.snapshot(*id),
                 strats.active_strategy_ids().as_deref(),
                 strats.strategies_running(),

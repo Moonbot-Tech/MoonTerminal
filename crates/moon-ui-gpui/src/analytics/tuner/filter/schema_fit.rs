@@ -6,7 +6,7 @@
 //! fit fills `Lev` / `dMark` like every other row, and before this filter the save sent them
 //! anyway: the core could not store them, the whole strategy came back `Adjusted` (#1160), and
 //! writing them had already cleared `IgnoreBase` — a real change on a strategy that has nothing
-//! for it to switch on. The feed drops such a name too (`feed::strategies::storable_edits`); this
+//! for it to switch on. The feed drops such a name too (`moon_strategy_ops::fields::storable_edits`); this
 //! side also takes back the ignore flags the dropped bounds alone had cleared, which the feed
 //! cannot tell from a flag the user asked for.
 

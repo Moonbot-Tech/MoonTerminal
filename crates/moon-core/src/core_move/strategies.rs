@@ -21,7 +21,8 @@ use moonproto::{
     ConnectConfig, InitConfig, InitialStrategies, MoonClient, StrategySnapshot, TransportMode,
 };
 
-use crate::feed::live::wire::{StrategyView, StrategyWire};
+use crate::feed::live::wire::StrategyWire;
+use moon_strategy_ops::view::StrategyView;
 
 /// How often a wait below looks at the client's state again.
 const POLL: Duration = Duration::from_millis(200);
@@ -74,9 +75,9 @@ pub fn client_config(
 pub fn read_set(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<StrategySet> {
     let client = connect(cfg, timeout)?;
     let set = wait_for(&client, timeout, "the core's strategy list", |strats| {
-        (strats.last_modified != 0).then_some(StrategySet {
-            strategies: strats.confirmed,
-            folders: strats.folders,
+        (strats.last_modified() != 0).then(|| StrategySet {
+            strategies: strats.confirmed().cloned().collect(),
+            folders: strats.folders().map(str::to_owned).collect(),
         })
     });
     let _ = client.disconnect();
@@ -106,14 +107,14 @@ pub(crate) fn write_on(
     // itself — sends no list on connect at all (measured on a 7.72 core). Give a versioned list a
     // moment to arrive, then go on either way.
     let _ = wait_for(wire, SETTLE, "the new core's strategy list", |strats| {
-        (strats.last_modified != 0 || strats.last_server_epoch != 0).then_some(())
+        (strats.last_modified() != 0 || strats.last_server_epoch() != 0).then_some(())
     });
     let wanted: HashSet<u64> = set.strategies.iter().map(|s| s.strategy_id).collect();
     // The folder tree can be sent only to a core that versions one; without it every row still
     // carries its folder in `path`, and only folders holding no strategy are left out.
     let has_folder_tree = wire
-        .view()
-        .is_some_and(|strats| strats.folders_last_modified != 0);
+        .with_view(|strats| strats.folders_last_modified() != 0)
+        .unwrap_or(false);
     if has_folder_tree {
         wire.sync_local_strategies_with_folders(set.strategies.clone(), set.folders.clone())?;
     } else {
@@ -133,8 +134,7 @@ pub(crate) fn write_on(
         "the new core to confirm the strategies as sent",
         |strats| {
             let confirmed: HashMap<_, _> = strats
-                .confirmed
-                .iter()
+                .confirmed()
                 .map(|row| (row.strategy_id, row))
                 .collect();
             set.strategies
@@ -148,11 +148,9 @@ pub(crate) fn write_on(
         },
     )?;
     let extra: Vec<u64> = wire
-        .view()
-        .map(|strats| {
+        .with_view(|strats| {
             strats
-                .confirmed
-                .into_iter()
+                .confirmed()
                 .map(|s| s.strategy_id)
                 .filter(|id| !wanted.contains(id))
                 .collect()
@@ -177,8 +175,7 @@ pub(crate) fn write_on(
         "the new core to delete its own strategies",
         |strats| {
             (!strats
-                .confirmed
-                .iter()
+                .confirmed()
                 .any(|row| extra.contains(&row.strategy_id)))
             .then_some(())
         },
@@ -206,14 +203,12 @@ fn wait_for<T>(
     wire: &impl StrategyWire,
     timeout: Duration,
     what: &str,
-    mut ready: impl FnMut(StrategyView) -> Option<T>,
+    mut ready: impl FnMut(StrategyView<'_>) -> Option<T>,
 ) -> anyhow::Result<T> {
     let deadline = Instant::now() + timeout;
     loop {
-        if let Some(strats) = wire.view() {
-            if let Some(value) = ready(strats) {
-                return Ok(value);
-            }
+        if let Some(value) = wire.with_view(&mut ready).flatten() {
+            return Ok(value);
         }
         anyhow::ensure!(
             Instant::now() < deadline,

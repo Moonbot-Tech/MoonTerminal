@@ -89,13 +89,6 @@ pub struct PlacementGuard {
     queued_folders: Option<QueuedFolders>,
 }
 
-/// The strategy sequence the last accepted sync carried, and the confirmed order it was built on.
-///
-/// Kept because `strats.snapshots()` is the CORE-CONFIRMED order and moonproto rewrites it only
-/// from the core's own Full echo. Between a reorder and that echo, every other strategy command —
-/// a checkbox, a field edit, a move — rebuilds the outgoing list from the confirmed order and would
-/// hand the core back the arrangement the operator had just replaced. So the queued sequence is
-/// applied to every outgoing list until the core has answered.
 /// The folder tree the last accepted folder edit carried, and the confirmed tree it was built on.
 ///
 /// The same shape as [`QueuedOrder`] and for the same reason: `folder_paths()` is what the CORE has
@@ -109,7 +102,10 @@ struct QueuedFolders {
     base_modified: i64,
 }
 
-/// The sequence last sent and the confirmed order version it was based on.
+/// The strategy sequence the last accepted sync carried, and the confirmed order it was built on.
+///
+/// MoonProto changes the confirmed order on the core's own Full echo. Apply the queued sequence
+/// to each outgoing list until then so an intervening edit cannot send back the previous order.
 struct QueuedOrder {
     /// Strategy ids in the order last sent.
     ids: Vec<u64>,
@@ -235,8 +231,14 @@ impl PlacementGuard {
 
 /// Capture strategy IDs and raw paths for a placement guard.
 pub fn snapshot_strategy_placements(rows: &[StrategySnapshot]) -> Vec<(u64, String)> {
-    rows.iter()
-        .map(|row| (row.strategy_id, row.path.to_string()))
+    iter_strategy_placements(rows.iter())
+}
+
+/// Capture the placements of borrowed rows without collecting the rows themselves.
+pub(crate) fn iter_strategy_placements<'a>(
+    rows: impl Iterator<Item = &'a StrategySnapshot>,
+) -> Vec<(u64, String)> {
+    rows.map(|row| (row.strategy_id, row.path.to_string()))
         .collect()
 }
 

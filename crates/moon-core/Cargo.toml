@@ -136,6 +136,7 @@ windows-sys = { version = "0.61", features = [
 libc = "0.2"
 
 [dev-dependencies]
+moon-strategy-ops = { path = "../moon-strategy-ops", features = ["test-support"] }
 moon-tape-model = { path = "../moon-tape-model", features = ["test-support"] }
 
 [lints]

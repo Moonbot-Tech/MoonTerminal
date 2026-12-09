@@ -526,8 +526,7 @@ fn displayed_field(row: &StrategyRow, fields: &[(String, String)], f: &SchemaFie
     if moon_core::feed::strategy_kind_is_hidden(row.kind_ordinal)
         && f.name.eq_ignore_ascii_case("SignalType")
     {
-        let hidden_name = value.trim().eq_ignore_ascii_case("ChartWall")
-            || value.trim().eq_ignore_ascii_case("Chart Wall");
+        let hidden_name = moon_strategy_ops::fields::hidden_kind_name(&value);
         if hidden_name || value == resolved_field(&row.fields, f) {
             return "Unknown".to_string();
         }

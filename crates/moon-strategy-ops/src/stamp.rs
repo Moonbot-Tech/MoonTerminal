@@ -21,7 +21,7 @@ use moonproto::StrategySnapshot;
 /// `TriggerKeyBuy` to 0 on the first strategy pasted onto an empty core (#1286).
 ///
 /// Every path that creates a strategy on a core stamps it here: the paste/copy batch and the
-/// restore in this drain, and the automation create (`crate::automation::strategies`).
+/// restore, and the desktop's automation create.
 pub fn revision_stamp(full: &[StrategySnapshot]) -> i32 {
     full.iter()
         .map(|s| s.strategy_ver)

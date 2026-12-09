@@ -93,7 +93,7 @@ pub fn resequence<T>(items: &mut Vec<T>, rank_of: impl Fn(&T) -> Option<usize>) 
 ///
 /// Built as one rebuilding pass rather than a sequence of `remove`/`insert` calls. That is not a
 /// matter of cost: every removal shifts every later index, so a plan expressed in positions goes
-/// stale the moment two destinations interleave — which `ops::move_folder` and `ops::rename_folder`
+/// stale the moment two destinations interleave — which `plan::move_folder` and `plan::rename_folder`
 /// both produce — and the rows then land one slot early, splitting the very runs this repairs.
 /// Positions here are only ever read from the ORIGINAL list, and each row is emitted exactly once.
 ///

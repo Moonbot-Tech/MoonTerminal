@@ -1,18 +1,17 @@
 //! In-memory recorder for the strategy command goldens.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::HashMap};
 
 use moonproto::{MoonClientError, StrategySnapshot};
 
-use super::{StrategyView, StrategyWire};
+use crate::{
+    view::{StrategyState, StrategyView},
+    wire::StrategyWire,
+};
 
 /// One wire invocation and its complete payload, in golden output order.
 #[derive(Debug)]
-#[expect(
-    dead_code,
-    reason = "Golden comparisons consume payloads through derived Debug."
-)]
-pub(super) enum WireCall {
+pub enum WireCall {
     Delete {
         strategy_id: u64,
         folder_path: String,
@@ -40,18 +39,27 @@ pub(super) enum WireCall {
 }
 
 /// Records submissions against a fixture rather than a live core.
-pub(super) struct RecordingCore {
-    view: RefCell<StrategyView>,
+pub struct RecordingCore {
+    state: RefCell<StrategyState>,
+    echo: RefCell<EchoState>,
     calls: RefCell<Vec<WireCall>>,
     echo_deletes: bool,
     fail_sync: bool,
 }
 
+/// How much of the recorded stream the fixture has confirmed.
+#[derive(Default)]
+struct EchoState {
+    next_call: usize,
+    checks: HashMap<u64, bool>,
+}
+
 impl RecordingCore {
     /// Start with confirmed fixture state and no submissions.
-    pub(super) fn new(view: StrategyView) -> Self {
+    pub fn new(state: StrategyState) -> Self {
         Self {
-            view: RefCell::new(view),
+            state: RefCell::new(state),
+            echo: RefCell::default(),
             calls: RefCell::new(Vec::new()),
             echo_deletes: false,
             fail_sync: false,
@@ -59,13 +67,13 @@ impl RecordingCore {
     }
 
     /// Have strategy deletes update the next view for the snapshot carry confirmation.
-    pub(super) fn with_delete_echo(mut self) -> Self {
+    pub fn with_delete_echo(mut self) -> Self {
         self.echo_deletes = true;
         self
     }
 
     /// Record synchronization attempts but refuse them before they reach the queue.
-    pub(super) fn rejecting_sync(mut self) -> Self {
+    pub fn rejecting_sync(mut self) -> Self {
         self.fail_sync = true;
         self
     }
@@ -78,16 +86,82 @@ impl RecordingCore {
         Ok(())
     }
 
+    /// Apply accepted submissions since the last echo to the confirmed fixture state.
+    ///
+    /// ```
+    /// use moon_strategy_ops::{recording::RecordingCore, view::StrategyState, wire::StrategyWire};
+    ///
+    /// let core = RecordingCore::new(StrategyState::default());
+    /// core.sync_local_folders(vec!["dir/a".into()]).unwrap();
+    /// core.echo();
+    /// assert_eq!(core.with_view(|view| view.folders().count()), Some(1));
+    /// ```
+    pub fn echo(&self) {
+        let calls = self.calls.borrow();
+        let mut state = self.state.borrow_mut();
+        let mut echo = self.echo.borrow_mut();
+        for call in &calls[echo.next_call..] {
+            match call {
+                WireCall::Sync { rows } | WireCall::SyncApplyToOrders { rows }
+                    if !self.fail_sync =>
+                {
+                    confirm_rows(&mut state, rows);
+                }
+                WireCall::SyncWithFolders { rows, paths } if !self.fail_sync => {
+                    confirm_rows(&mut state, rows);
+                    confirm_folders(&mut state, paths);
+                }
+                WireCall::SyncFolders { paths } if !self.fail_sync => {
+                    confirm_folders(&mut state, paths);
+                }
+                WireCall::SetChecked {
+                    strategy_id,
+                    checked,
+                } => {
+                    echo.checks.insert(*strategy_id, *checked);
+                }
+                WireCall::SendCheckedDelta | WireCall::Start | WireCall::Stop => {
+                    for row in &mut state.confirmed {
+                        if let Some(checked) = echo.checks.get(&row.strategy_id) {
+                            row.checked = *checked;
+                        }
+                    }
+                    echo.checks.clear();
+                    match call {
+                        WireCall::Start => state.strategies_running = Some(true),
+                        WireCall::Stop => state.strategies_running = Some(false),
+                        _ => {}
+                    }
+                }
+                WireCall::Delete {
+                    strategy_id: 0,
+                    folder_path,
+                } => {
+                    state.folders = crate::folders::without(&state.folders, folder_path);
+                    state.folders_last_modified = state.folders_last_modified.saturating_add(1);
+                }
+                WireCall::Delete { strategy_id, .. } => {
+                    state
+                        .confirmed
+                        .retain(|row| row.strategy_id != *strategy_id);
+                    state.open_edits.remove(strategy_id);
+                }
+                _ => {}
+            }
+        }
+        echo.next_call = calls.len();
+    }
+
     /// Return the recorded submissions in call order.
-    pub(super) fn into_calls(self) -> Vec<WireCall> {
+    pub fn into_calls(self) -> Vec<WireCall> {
         self.calls.into_inner()
     }
 }
 
 impl StrategyWire for RecordingCore {
     /// Read the fixture's current confirmed state.
-    fn view(&self) -> Option<StrategyView> {
-        Some(self.view.borrow().clone())
+    fn with_view<T>(&self, read: impl FnOnce(StrategyView<'_>) -> T) -> Option<T> {
+        Some(read(StrategyView::from_state(&self.state.borrow())))
     }
 
     /// Queue deletion of a strategy or folder.
@@ -101,7 +175,7 @@ impl StrategyWire for RecordingCore {
             folder_path: folder_path.into(),
         });
         if self.echo_deletes && strategy_id != 0 {
-            self.view
+            self.state
                 .borrow_mut()
                 .confirmed
                 .retain(|row| row.strategy_id != strategy_id);
@@ -173,3 +247,19 @@ impl StrategyWire for RecordingCore {
         Ok(())
     }
 }
+
+/// Confirm the submitted list and advance its cursor once.
+fn confirm_rows(state: &mut StrategyState, rows: &[StrategySnapshot]) {
+    state.confirmed = rows.to_vec();
+    state.open_edits.clear();
+    state.last_modified = state.last_modified.saturating_add(1);
+}
+
+/// Confirm the submitted folder tree and advance its independent cursor once.
+fn confirm_folders(state: &mut StrategyState, paths: &[String]) {
+    state.folders = paths.to_vec();
+    state.folders_last_modified = state.folders_last_modified.saturating_add(1);
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,68 +1,13 @@
-//! Strategy state and command surface shared by the live drain and snapshot carry.
+//! Strategy state access and the MoonProto submission surface.
 
-use std::{collections::HashMap, sync::Arc};
+use moonproto::{MoonClient, MoonClientError, StrategySnapshot};
 
-use moonproto::state::StratsState;
-use moonproto::{MoonClient, MoonClientError, MoonTime, StrategySchema, StrategySnapshot};
-
-/// The parts of one published strategy snapshot used to plan a submission.
-#[derive(Clone, Default)]
-pub(crate) struct StrategyView {
-    pub(crate) confirmed: Vec<StrategySnapshot>,
-    pub(crate) open_edits: HashMap<u64, OpenEdit>,
-    pub(crate) folders: Vec<String>,
-    pub(crate) last_modified: u64,
-    pub(crate) folders_last_modified: i64,
-    pub(crate) last_server_epoch: u64,
-    pub(crate) schema: Option<StrategySchema>,
-    pub(crate) active_strategy_ids: Option<Arc<[u64]>>,
-    pub(crate) strategies_running: Option<bool>,
-}
-
-/// An unresolved edit indexed by strategy ID, including edits that have timed out.
-#[derive(Clone)]
-pub(crate) struct OpenEdit {
-    pub(crate) submitted_at: MoonTime,
-    pub(crate) desired: StrategySnapshot,
-}
-
-impl StrategyView {
-    /// Capture the planning view without mixing revisions from different snapshots.
-    pub(crate) fn from_strats(strats: &StratsState) -> Self {
-        Self {
-            confirmed: strats.snapshots().cloned().collect(),
-            open_edits: strats
-                .strategy_edits()
-                .map(|(id, edit)| {
-                    (
-                        id,
-                        OpenEdit {
-                            submitted_at: edit.submitted_at(),
-                            desired: edit.desired().clone(),
-                        },
-                    )
-                })
-                .collect(),
-            folders: strats.folder_paths().map(str::to_owned).collect(),
-            last_modified: strats.last_modified(),
-            folders_last_modified: strats.folders_last_modified(),
-            last_server_epoch: strats.last_server_epoch,
-            schema: strats.strategy_schema().cloned(),
-            active_strategy_ids: strats.active_strategy_ids(),
-            strategies_running: strats.strategies_running(),
-        }
-    }
-
-    /// Find a confirmed strategy by the core-assigned ID.
-    pub(crate) fn snapshot(&self, id: u64) -> Option<&StrategySnapshot> {
-        self.confirmed.iter().find(|row| row.strategy_id == id)
-    }
-}
+use crate::view::StrategyView;
 
 /// Read strategy state and submit the same operations exposed by the MoonProto handle.
-pub(crate) trait StrategyWire {
-    /// Capture the current strategy state, if the client has published a snapshot.
-    fn view(&self) -> Option<StrategyView>;
+pub trait StrategyWire {
+    /// Read one published strategy view without copying rows, pending edits, folders, or schema.
+    fn with_view<T>(&self, read: impl FnOnce(StrategyView<'_>) -> T) -> Option<T>;
 
     /// Queue deletion of a strategy or folder.
     fn delete(
@@ -104,9 +49,10 @@ pub(crate) trait StrategyWire {
 }
 
 impl StrategyWire for MoonClient {
-    /// Capture the current strategy state from a single client snapshot.
-    fn view(&self) -> Option<StrategyView> {
-        Some(StrategyView::from_strats(self.snapshot()?.strats()))
+    /// Keep the published snapshot alive for the duration of the read.
+    fn with_view<T>(&self, read: impl FnOnce(StrategyView<'_>) -> T) -> Option<T> {
+        self.snapshot()
+            .map(|snap| read(StrategyView::from_strats(snap.strats())))
     }
 
     /// Queue deletion of a strategy or folder.

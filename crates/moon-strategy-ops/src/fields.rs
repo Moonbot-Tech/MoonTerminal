@@ -10,7 +10,7 @@ use moonproto::{
 ///
 /// Answers THROUGH [`fv_from_str`] on purpose, so the panel marks a field rejected by the same
 /// rule the sender applies instead of a copy of it that can drift. `type_name` is the name
-/// the terminal schema field carries, so the UI needs no protocol type
+/// a projected schema field carries, so the UI needs no protocol type
 /// of its own. An unknown type name, like `String`, accepts anything.
 ///
 /// One case still parts them: the sender prefers the type of the value the CORE last sent for that
@@ -49,10 +49,8 @@ const FIELD_TYPES: [StrategyFieldType; 9] = [
 /// The numeric text behind a UI field: trimmed, with a decimal COMMA rewritten as a dot.
 ///
 /// A Russian keyboard produces "0,5" for half a percent, and `parse` accepts only the dot. This
-/// follows the rule every other typed-number path in the terminal already uses
-/// (`order_edit::parse_num`, `analytics::tuner::parse_num`, `settings::general`,
-/// `shell::core_settings::draft`), deliberately: the same text must not mean one number in the
-/// order dialog and another here. A comma reads as the DECIMAL separator, so "1,000" is one, not a
+/// follows the terminal's decimal input convention so the same text means the same number in
+/// the order dialog and here. A comma reads as the decimal separator, so "1,000" is one, not a
 /// thousand — the forms where that is genuinely ambiguous ("1,000.5", "1,2,3") end up unparsable
 /// and are refused.
 fn num_text(s: &str) -> std::borrow::Cow<'_, str> {
@@ -408,6 +406,12 @@ pub fn strat_id_name(strategy_id: u64) -> String {
 /// The ordinal remains in schemas and saved snapshots; this gates only creation, paste, and filters.
 pub fn strategy_kind_is_hidden(ordinal: u8) -> bool {
     ordinal == moonproto::StrategyKind::CHART_WALL.ordinal()
+}
+
+/// Whether a strategy kind name denotes the internal-only Chart Wall kind.
+pub fn hidden_kind_name(value: &str) -> bool {
+    let value = value.trim();
+    value.eq_ignore_ascii_case("ChartWall") || value.eq_ignore_ascii_case("Chart Wall")
 }
 
 /// Returns the Moonbot strategy type (kind) for a `StrategyKind` ordinal.
