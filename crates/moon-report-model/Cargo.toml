@@ -6,9 +6,6 @@ publish = false
 
 [dependencies]
 chrono-tz = "0.10"
-unicode-casefold = "0.2"
-serde = { version = "1", features = ["derive"] }
-moon-tape-model = { path = "../moon-tape-model" }
 
 [dev-dependencies]
 toml = "0.8"

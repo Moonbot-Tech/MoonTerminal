@@ -4846,10 +4846,7 @@ name = "moon-report-model"
 version = "0.1.0"
 dependencies = [
  "chrono-tz",
- "moon-tape-model",
- "serde",
  "toml 0.8.23",
- "unicode-casefold",
 ]
 
 [[package]]
