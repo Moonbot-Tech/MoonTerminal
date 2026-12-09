@@ -10,6 +10,8 @@
 //! contract, including rejection of placeholders and sentinels, without
 //! enabling MoonProto diagnostics in production.
 
+pub mod coin_m_rules;
+
 use std::collections::BTreeMap;
 
 mod split;

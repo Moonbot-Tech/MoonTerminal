@@ -19,17 +19,11 @@ use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use moon_report_model::basis::BasisProbe;
 use rusqlite::Connection;
 
 use super::super::ReadResult;
 use super::super::read_fail::read_fail_on;
-
-/// How close `spentbtc × leverage` must sit to the notional to count as a margin row.
-///
-/// Wide on purpose: the two candidates differ by the leverage factor (5× at the least), so any
-/// tolerance below that separates them completely, while a tight one would reject the fee already
-/// baked into `spentbtc` and the rounding of a small position.
-const MATCH_TOLERANCE: f64 = 0.02;
 
 /// How long a probe result is trusted before the next reader re-measures.
 ///
@@ -119,33 +113,26 @@ fn probe(conn: &Connection) -> ReadResult<HashSet<u64>> {
             ""
         };
         let sql = format!(
-            "SELECT core_uid,
-                    SUM(CASE WHEN abs(spentbtc * lev / (boughtq * buyprice) - 1) < {tol}
-                             THEN 1 ELSE 0 END),
-                    COUNT(*)
+            "SELECT core_uid, abs(spentbtc * lev / (boughtq * buyprice) - 1)
                FROM {table}
               WHERE closedate > 0 AND lev > 1 AND boughtq > 0 AND buyprice > 0 AND spentbtc > 0
-                    {funding} {deleted}
-              GROUP BY core_uid",
-            tol = MATCH_TOLERANCE,
+                    {funding} {deleted}",
             table = src.table,
         );
         let mut stmt = conn.prepare(&sql).map_err(|e| read_fail_on(conn, CTX, e))?;
+        // SQLite retains the source's coercion and integer-division rules when projecting the
+        // distance. Counting the rows and deciding the per-source majority are model code.
         let rows = stmt
             .query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                ))
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<f64>>(1)?))
             })
             .map_err(|e| read_fail_on(conn, CTX, e))?;
+        let mut vote = BasisProbe::default();
         for row in rows {
-            let (core_uid, margin_like, total) = row.map_err(|e| read_fail_on(conn, CTX, e))?;
-            if margin_like * 2 > total {
-                out.insert(core_uid as u64);
-            }
+            let (core_uid, distance) = row.map_err(|e| read_fail_on(conn, CTX, e))?;
+            vote.observe(core_uid, distance);
         }
+        out.extend(vote.margin_cores());
     }
     Ok(out)
 }

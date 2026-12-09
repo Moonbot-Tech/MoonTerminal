@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod denomination;
+
 /// Every persisted MoonBot quote ordinal keeps its exact ticker identity.
 ///
 /// Reordering or mistyping any arm in `QuoteCurrency::from_report_ordinal` must fail this
@@ -203,14 +205,13 @@ fn a_row_moves_only_when_the_market_spelling_and_the_contract_shape_agree() {
 #[test]
 fn a_rule_with_an_empty_fact_list_still_builds_preparable_sql() {
     let rule = DenominationRule {
-        market_markers: &["%USD-%"],
+        market_markers: &["USD-"],
         excluded_markers: &[],
         contract_shapes: &[],
         labeled: QuoteCurrency::usdt(),
         denominated: QuoteCurrency::btc(),
     };
-    let guard = rule
-        .guard_sql("r", &columns(&["basecurrency", "fname", "coin"]))
+    let guard = guard_sql(&rule, "r", &columns(&["basecurrency", "fname", "coin"]))
         .expect("a source carrying both facts evidences the rule");
     assert!(!guard.contains("()"), "empty parentheses in SQL: {guard}");
 
@@ -363,6 +364,7 @@ fn settled_and_quote(
             legacy: false,
         }],
     );
+    denomination::check(&conn, "orders_rep", &cols);
     let sql = format!(
         "SELECT ({}), ({}) FROM orders_rep r ORDER BY r.id",
         settled_amount_expr("r", &cols, "spentbtc"),

@@ -134,3 +134,82 @@ fn factor_uses_row_leverage_and_floors_it() {
     assert!(sql.contains("o.core_uid IN (5)"), "{sql}");
     assert!(sql.contains("MAX(COALESCE(o.lev, 1), 1)"), "{sql}");
 }
+
+/// Match the original SQL's source-local vote and its notional expression on the replica fixture.
+#[test]
+fn rust_basis_vote_and_notional_match_sql() {
+    use moon_report_model::basis::traded_notional;
+
+    let conn = seed(&[
+        margin_row(-7, 5),
+        margin_row(-7, 10),
+        notional_row(-7, 5),
+        margin_row(4, 10),
+        notional_row(4, 10),
+        margin_row(5, 5),
+        (5, 100.0, 2.0, 25, 100.0, "Funding"),
+        (5, 100.0, 2.0, 25, 100.0, "Funding"),
+    ]);
+    conn.execute_batch(
+        "UPDATE orders_rep SET deleted=1 WHERE core_uid=4 AND spentbtc<100;
+         INSERT INTO orders_rep VALUES (5, 0, 100, 2, 20, 200, 'Sell Price', 0);
+         INSERT INTO orders_rep VALUES (5, 1700000000, 100, 2, 1, 200, 'Sell Price', 0);
+         INSERT INTO orders_rep VALUES (5, 1700000000, 0, 2, 20, 200, 'Sell Price', 0);
+         INSERT INTO orders_rep VALUES (5, 1700000000, 100, 2, NULL, 200, 'Sell Price', 0);
+         CREATE TABLE closed_sell_reports (
+             core_uid INTEGER, closedate INTEGER, boughtq INTEGER, buyprice INTEGER,
+             lev INTEGER, spentbtc INTEGER
+         );
+         INSERT INTO closed_sell_reports VALUES
+             (-7, 1700000000, 100, 2, 5, 200),
+             (-7, 1700000000, 100, 2, 5, 200),
+             (6, 1700000000, 100, 2, 5, 50);",
+    )
+    .unwrap();
+    // The integer-affinity legacy row divides 250 by 200 as integers. Neither casting it to
+    // real nor summing votes across sources would produce the original set.
+    let mut expected = HashSet::new();
+    for (table, extra) in [
+        (
+            "orders_rep",
+            "AND COALESCE(sellreason,'') <> 'Funding' AND COALESCE(deleted,0) = 0",
+        ),
+        ("closed_sell_reports", ""),
+    ] {
+        let sql = format!(
+            "SELECT core_uid FROM {table}
+             WHERE closedate > 0 AND lev > 1 AND boughtq > 0 AND buyprice > 0 AND spentbtc > 0
+                   {extra}
+             GROUP BY core_uid
+             HAVING SUM(CASE WHEN abs(spentbtc * lev / (boughtq * buyprice) - 1) < 0.02
+                             THEN 1 ELSE 0 END) * 2 > COUNT(*)",
+        );
+        let mut stmt = conn.prepare(&sql).unwrap();
+        expected.extend(
+            stmt.query_map([], |row| row.get::<_, i64>(0))
+                .unwrap()
+                .map(|id| id.unwrap() as u64),
+        );
+    }
+    assert_eq!(expected, HashSet::from([-7_i64 as u64, 5, 6]));
+    let actual = probe(&conn).unwrap();
+    assert_eq!(actual, expected);
+
+    let factor = notional_factor_expr("o", &actual);
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT o.core_uid, o.spentbtc, o.lev, o.spentbtc * {factor} FROM orders_rep o",
+        ))
+        .unwrap();
+    let mut rows = stmt.query([]).unwrap();
+    while let Some(row) = rows.next().unwrap() {
+        let core = row.get::<_, i64>(0).unwrap();
+        let spent = row.get::<_, f64>(1).unwrap();
+        let leverage = row.get::<_, Option<f64>>(2).unwrap();
+        let sql = row.get::<_, f64>(3).unwrap();
+        assert_eq!(
+            traded_notional(spent, leverage, actual.contains(&(core as u64))),
+            sql
+        );
+    }
+}

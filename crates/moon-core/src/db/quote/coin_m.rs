@@ -24,10 +24,11 @@
 //! so a proven core is never examined a second time.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use moon_report_model::quote::coin_m_rules::CoinMCores;
 use rusqlite::Connection;
 
 use super::super::ReadSource;
@@ -53,7 +54,7 @@ struct Knowledge {
     /// cannot acquire a core after the sweep and one pass answers for the session.
     legacy_swept: bool,
     /// Cores proven to own COIN-M rows.
-    coin_m: BTreeSet<i64>,
+    coin_m: CoinMCores,
     /// Last replacement of each core's replica, including cores not currently proven COIN-M.
     /// Keep this for the process: an old WAL may outlive a wipe and a later proof of the same UID.
     forget_revisions: BTreeMap<i64, u64>,
@@ -116,7 +117,7 @@ fn shared_test() -> bool {
 /// Lazy proof for one batch: discover its sources first, then keep every money builder on it.
 struct PinnedKnowledge {
     revision: Option<u64>,
-    cores: Option<BTreeSet<i64>>,
+    cores: Option<CoinMCores>,
 }
 
 thread_local! {
@@ -354,7 +355,7 @@ pub(in crate::db) fn reexamine_core(core: u64) {
 ///
 /// Returns:
 ///     The proven set, empty until [`learn`] finds one.
-pub(super) fn cores() -> BTreeSet<i64> {
+pub(super) fn cores() -> CoinMCores {
     if let Some(cores) = PINNED.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -626,13 +627,8 @@ fn cores_present(conn: &Connection, table: &str, bounded: bool) -> Option<Vec<Co
 ///
 /// Returns:
 ///     The owning cores, or `None` when any statement failed.
-fn sweep(
-    conn: &Connection,
-    table: &str,
-    predicates: &[String],
-    scope: &str,
-) -> Option<BTreeSet<i64>> {
-    let mut out = BTreeSet::new();
+fn sweep(conn: &Connection, table: &str, predicates: &[String], scope: &str) -> Option<CoinMCores> {
+    let mut out = CoinMCores::new();
     for guard in predicates {
         // The scope is built from i64 ids read back from this same column, never from user text,
         // so interpolating it cannot inject anything.

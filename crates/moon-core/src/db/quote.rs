@@ -4,6 +4,10 @@ use rusqlite::types::Value;
 
 use crate::util::fmt::{self, DeltaSign};
 
+use moon_report_model::quote::coin_m_rules::{
+    DENOMINATION_RULES, DenominationRule, LIQUIDATION_ERA_SWITCH,
+};
+
 pub(in crate::db) mod coin_m;
 
 pub use moon_report_model::quote::{
@@ -26,138 +30,75 @@ pub(crate) fn report_ordinal_from_value(value: &Value) -> Option<i64> {
     }
 }
 
-/// One market family whose report money is denominated in a currency the core does not label it
-/// with.
+/// Build the positive predicate proving this rule's explicitly excluded direct market.
 ///
-/// A rule fires on THREE facts at once — the market spelling in `fname`, the exact ordinal the core
-/// wrote, and nothing else — so it can only ever move rows it was written for. Adding a venue with
-/// the same habit is one entry in [`DENOMINATION_RULES`]; no SQL builder changes with it.
-struct DenominationRule {
-    /// SQL `LIKE` patterns for the market spelling in `fname`, any one of which may match.
-    ///
-    /// Deliberately NOT anchored to the `_` that separates `fname`'s `<source>_<market>_<stamp>`
-    /// segments: measured on the replica, 1 476 COIN-M rows spell the market with its last letter
-    /// rotated to the front — `Pump_TUSD-DO_0329_…` for market `USD-DOT_0329`, `Pump_BUSD-BN_0630_…`
-    /// for `USD-BNB_0630` — and an anchor drops every one of them. [`Self::excluded_markers`] and
-    /// the contract shape carry the precision the anchor would have.
-    market_markers: &'static [&'static str],
-    /// SQL `LIKE` patterns that VETO the rule, whatever else matched.
-    ///
-    /// `fname`'s first segment is a user-named strategy, so a strategy called `USD-hedge` satisfies
-    /// an unanchored marker on a USD-M core. Its market segment still spells the quote in full
-    /// (`USDT-ETH_0927`), and a COIN-M row never does — including the rotated spellings, where
-    /// `TUSD-` and `BUSD-` contain no `USDT-`. So this veto separates the one collision the
-    /// contract shape cannot: a USD-M DATED contract, whose coin has the same shape.
-    excluded_markers: &'static [&'static str],
-    /// SQL `GLOB` patterns for the contract shape in `coin`, any one of which may match.
-    ///
-    /// The second independent fact. Neither alone is proof — a USD-M core trades the same
-    /// `ETH_0926` shape, and a strategy name can contain anything — but a row moves only when the
-    /// market spelling and the contract shape agree and no veto fires.
-    contract_shapes: &'static [&'static str],
-    /// Ordinal the core writes for such a row.
-    labeled: QuoteCurrency,
-    /// Ordinal the row's money is actually in.
-    denominated: QuoteCurrency,
+/// Args:
+///     alias: Report source alias the row is selected through.
+///     columns: Columns the source actually carries.
+///
+/// Returns:
+///     An OR of the rule-owned veto markers, or `None` when the row cannot carry that proof.
+fn excluded_market_sql(
+    rule: &DenominationRule,
+    alias: &str,
+    columns: &std::collections::HashSet<String>,
+) -> Option<String> {
+    (columns.contains("fname") && !rule.excluded_markers.is_empty()).then(|| {
+        rule.excluded_markers
+            .iter()
+            .map(|marker| format!("{alias}.fname LIKE '%{marker}%'"))
+            .collect::<Vec<_>>()
+            .join(" OR ")
+    })
 }
 
-impl DenominationRule {
-    /// Build the positive predicate proving this rule's explicitly excluded direct market.
-    ///
-    /// Args:
-    ///     alias: Report source alias the row is selected through.
-    ///     columns: Columns the source actually carries.
-    ///
-    /// Returns:
-    ///     An OR of the rule-owned veto markers, or `None` when the row cannot carry that proof.
-    fn excluded_market_sql(
-        &self,
-        alias: &str,
-        columns: &std::collections::HashSet<String>,
-    ) -> Option<String> {
-        (columns.contains("fname") && !self.excluded_markers.is_empty()).then(|| {
-            self.excluded_markers
-                .iter()
-                .map(|marker| format!("{alias}.fname LIKE '{marker}'"))
-                .collect::<Vec<_>>()
-                .join(" OR ")
-        })
+/// Build this rule's guard over one source, or `None` when the source cannot evidence it.
+///
+/// Args:
+///     alias: Report source alias the row is selected through.
+///     columns: Columns the source actually carries.
+///
+/// Returns:
+///     A predicate naming only columns the source has, or `None` to skip the rule entirely.
+fn guard_sql(
+    rule: &DenominationRule,
+    alias: &str,
+    columns: &std::collections::HashSet<String>,
+) -> Option<String> {
+    // A source missing either fact cannot prove the rule, so every row keeps its persisted
+    // identity — the answer this module gave before any rule existed.
+    if !columns.contains("fname") || !columns.contains("coin") {
+        return None;
     }
-
-    /// Build this rule's guard over one source, or `None` when the source cannot evidence it.
-    ///
-    /// Args:
-    ///     alias: Report source alias the row is selected through.
-    ///     columns: Columns the source actually carries.
-    ///
-    /// Returns:
-    ///     A predicate naming only columns the source has, or `None` to skip the rule entirely.
-    fn guard_sql(
-        &self,
-        alias: &str,
-        columns: &std::collections::HashSet<String>,
-    ) -> Option<String> {
-        // A source missing either fact cannot prove the rule, so every row keeps its persisted
-        // identity — the answer this module gave before any rule existed.
-        if !columns.contains("fname") || !columns.contains("coin") {
-            return None;
+    // An empty list collapses to the neutral `1`, never to `()`: a rule that states no veto —
+    // or no shape — is a legitimate rule, and joining nothing into parentheses would produce
+    // SQL that fails to prepare, taking every money query down with it.
+    let joined = |parts: Vec<String>, separator: &str| {
+        if parts.is_empty() {
+            "1".to_string()
+        } else {
+            format!("({})", parts.join(separator))
         }
-        // An empty list collapses to the neutral `1`, never to `()`: a rule that states no veto —
-        // or no shape — is a legitimate rule, and joining nothing into parentheses would produce
-        // SQL that fails to prepare, taking every money query down with it.
-        let joined = |parts: Vec<String>, separator: &str| {
-            if parts.is_empty() {
-                "1".to_string()
-            } else {
-                format!("({})", parts.join(separator))
-            }
-        };
-        let markers = joined(
-            self.market_markers
-                .iter()
-                .map(|marker| format!("{alias}.fname LIKE '{marker}'"))
-                .collect(),
-            " OR ",
-        );
-        let vetoes = self
-            .excluded_market_sql(alias, columns)
-            .map(|matches| format!("NOT ({matches})"))
-            .unwrap_or_else(|| "1".to_string());
-        let shapes = joined(
-            self.contract_shapes
-                .iter()
-                .map(|shape| format!("{alias}.coin GLOB '{shape}'"))
-                .collect(),
-            " OR ",
-        );
-        Some(format!("{markers} AND {vetoes} AND {shapes}"))
-    }
+    };
+    let markers = joined(
+        rule.market_markers
+            .iter()
+            .map(|marker| format!("{alias}.fname LIKE '%{marker}%'"))
+            .collect(),
+        " OR ",
+    );
+    let vetoes = excluded_market_sql(rule, alias, columns)
+        .map(|matches| format!("NOT ({matches})"))
+        .unwrap_or_else(|| "1".to_string());
+    let shapes = joined(
+        rule.contract_shapes
+            .iter()
+            .map(|shape| format!("{alias}.coin GLOB '{}'", shape.glob()))
+            .collect(),
+        " OR ",
+    );
+    Some(format!("{markers} AND {vetoes} AND {shapes}"))
 }
-
-/// Every known label-versus-denomination mismatch, applied in order.
-///
-/// Binance COIN-M (`QBinance`, the cores reporting `Binance Quarterly`) writes its markets as
-/// `USD-<COIN>` — `Pump_USD-UNI_RP_…`, `BinanceQ_USD-ETH_0926_…` — while a USD-M core writes the
-/// very same dated contract as `USDT-<COIN>` (`Pump_USDT-ETH_0927_…`). The `coin` column keeps only
-/// the contract part, `ETH_0926` on both, so the spelling in `fname` is the ONE per-row fact that
-/// separates them; measured on the live replica, the marker selects every row of the three COIN-M
-/// cores and no row of any other.
-///
-/// Those rows quote in USD but settle in the base coin, and MoonBot normalizes the settled amount
-/// to BTC before storing it: `notional / spentbtc` holds the BTC price of its period for every one
-/// of them (median 65k in 2024, 106k in 2025, 67k in 2026), and MoonBot's own report converts them
-/// with the BTC rate. Left uncorrected, a −0.00041380 BTC trade values as −0.0004 USDT instead of
-/// −26.33.
-///
-/// Measured against the live replica: the three facts together select 13 381 rows — every row of
-/// the three COIN-M cores that carries a filename, and not one row of the other twenty cores.
-const DENOMINATION_RULES: &[DenominationRule] = &[DenominationRule {
-    market_markers: &["%USD-%"],
-    excluded_markers: &["%USDT-%"],
-    contract_shapes: &["*_RP", "*_[0-9][0-9][0-9][0-9]"],
-    labeled: QuoteCurrency::usdt(),
-    denominated: QuoteCurrency::btc(),
-}];
 
 /// Learn which cores own COIN-M rows, from the sources a reader just opened.
 ///
@@ -176,17 +117,10 @@ pub(in crate::db) fn learn_coin_m_cores(
     coin_m::learn(conn, sources, |src| {
         DENOMINATION_RULES
             .iter()
-            .filter_map(|rule| rule.guard_sql("d", &src.cols))
+            .filter_map(|rule| guard_sql(rule, "d", &src.cols))
             .collect()
     });
 }
-
-/// Instant separating the two ways the core has written a COIN-M liquidation.
-///
-/// Measured on the live replica: the last row of the old shape closed 2023-08-31 14:33, the first
-/// of the new one 2024-03-29 08:13, and no liquidation exists in the 211 days between them. The
-/// boundary is therefore placed inside that empty gap, where no row can be misclassified by it.
-const LIQUIDATION_ERA_SWITCH: i64 = 1_704_067_200; // 2024-01-01 00:00 UTC
 
 /// Recognize a COIN-M liquidation, which the core books without a market name.
 ///
@@ -249,7 +183,7 @@ fn contract_shape_sql(alias: &str) -> String {
     let shapes = DENOMINATION_RULES
         .iter()
         .flat_map(|rule| rule.contract_shapes)
-        .map(|shape| format!("{alias}.coin GLOB '{shape}'"))
+        .map(|shape| format!("{alias}.coin GLOB '{}'", shape.glob()))
         .collect::<Vec<_>>();
     if shapes.is_empty() {
         "0".to_string()
@@ -388,9 +322,8 @@ pub(crate) fn prices_share_money_quote_expr(
     let ambiguous_labels = DENOMINATION_RULES
         .iter()
         .map(|rule| {
-            let direct = rule
-                .excluded_market_sql(alias, columns)
-                .unwrap_or_else(|| "0".to_string());
+            let direct =
+                excluded_market_sql(rule, alias, columns).unwrap_or_else(|| "0".to_string());
             format!(
                 "(typeof({alias}.basecurrency)='integer'
                   AND {alias}.basecurrency={}
@@ -441,7 +374,7 @@ pub(crate) fn effective_ordinal_expr(
     let mut arms = DENOMINATION_RULES
         .iter()
         .filter_map(|rule| {
-            let guard = rule.guard_sql(alias, columns)?;
+            let guard = guard_sql(rule, alias, columns)?;
             Some(format!(
                 " WHEN ({trusted}) = {labeled} AND {guard} THEN {denominated}",
                 labeled = rule.labeled.ordinal(),
