@@ -25,7 +25,8 @@ pub(crate) use health::FaultCause;
 pub use health::{FailureKind, StageHealth, ValuationFault, ValuationStage, ValuationStatus};
 pub use moon_report_model::valuation::current::ValuationMode;
 pub(crate) use moon_report_model::valuation::current::{CurrentRate, CurrentRates, FRESHNESS_MS};
-pub(crate) use provider::{HttpSpotRateSource, SpotRateSource};
+pub(crate) use moon_report_model::valuation::source::SpotRateSource;
+pub(crate) use provider::HttpSpotRateSource;
 pub use worker::{ValuationHandle, spawn_worker};
 
 use std::path::{Path, PathBuf};

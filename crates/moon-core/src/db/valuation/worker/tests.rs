@@ -1,5 +1,7 @@
 //! Valuation worker invalidation regression tests.
 
+use moon_report_model::valuation::source::SpotCandle;
+
 use super::*;
 use crate::db::valuation::{RateOrientation, RatePriceBasis, ResolvedRate, trade_source_from_code};
 
@@ -670,7 +672,7 @@ impl SpotRateSource for NoNetwork {
         _symbol: &str,
         _start_minute_utc: i64,
         _end_minute_utc: i64,
-    ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+    ) -> Result<Vec<SpotCandle>, FetchFailure> {
         panic!("invalidation events must not request market data")
     }
 }
@@ -695,7 +697,7 @@ impl SpotRateSource for MissingSource {
         _symbol: &str,
         _start_minute_utc: i64,
         _end_minute_utc: i64,
-    ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+    ) -> Result<Vec<SpotCandle>, FetchFailure> {
         Err(FetchFailure::Missing)
     }
 }
@@ -1914,13 +1916,13 @@ impl SpotRateSource for DenseSource {
         symbol: &str,
         start: i64,
         end: i64,
-    ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+    ) -> Result<Vec<SpotCandle>, FetchFailure> {
         if symbol != "USDCUSDT" {
             return Err(FetchFailure::Missing);
         }
         Ok((start..=end)
             .step_by(60)
-            .map(|minute| super::super::provider::SpotCandle {
+            .map(|minute| SpotCandle {
                 open_ms: minute * 1000,
                 close_ms: minute * 1000 + 59_999,
                 open: 1.001,
@@ -1998,7 +2000,7 @@ impl SpotRateSource for CountingSource {
         symbol: &str,
         start_minute_utc: i64,
         end_minute_utc: i64,
-    ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+    ) -> Result<Vec<SpotCandle>, FetchFailure> {
         self.calls.lock().expect("call log").push((
             provider,
             symbol.to_string(),
@@ -2013,7 +2015,7 @@ impl SpotRateSource for CountingSource {
             return Err(FetchFailure::Missing);
         }
         match self.prices.get(symbol) {
-            Some(&close) => Ok(vec![super::super::provider::SpotCandle {
+            Some(&close) => Ok(vec![SpotCandle {
                 open_ms: candle_minute * 1000,
                 close_ms: candle_minute * 1000 + 59_999,
                 open: close,
@@ -2631,7 +2633,7 @@ fn current_failures_leave_healthy_currencies_eligible_for_every_refresh() {
             symbol: &str,
             start: i64,
             end: i64,
-        ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+        ) -> Result<Vec<SpotCandle>, FetchFailure> {
             if symbol.contains("ETH") {
                 return Err(if self.outage {
                     FetchFailure::Unavailable("offline".into())
@@ -2641,7 +2643,7 @@ fn current_failures_leave_healthy_currencies_eligible_for_every_refresh() {
             }
             assert!(symbol.contains("BTC"));
             assert!(start <= end);
-            Ok(vec![super::super::provider::SpotCandle {
+            Ok(vec![SpotCandle {
                 open_ms: end * 1000,
                 close_ms: end * 1000 + 59_999,
                 open: 60_000.0,
@@ -2959,7 +2961,7 @@ fn provider_batch_prefetch_precedes_the_write_transaction() {
             symbol: &str,
             start: i64,
             end: i64,
-        ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+        ) -> Result<Vec<SpotCandle>, FetchFailure> {
             EVENTS.with_borrow_mut(|events| events.push("provider"));
             if self.calls.fetch_add(1, Ordering::Relaxed) == 0
                 || start == end
@@ -2969,7 +2971,7 @@ fn provider_batch_prefetch_precedes_the_write_transaction() {
             }
             Ok((start..=end)
                 .step_by(60)
-                .map(|minute| super::super::provider::SpotCandle {
+                .map(|minute| SpotCandle {
                     open_ms: minute * 1_000,
                     close_ms: minute * 1_000 + 59_999,
                     open: 1.001,

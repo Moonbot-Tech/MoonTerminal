@@ -3,3 +3,4 @@
 pub mod coverage;
 pub mod current;
 pub mod rates;
+pub mod source;

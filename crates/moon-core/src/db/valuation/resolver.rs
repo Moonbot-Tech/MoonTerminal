@@ -2,19 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use super::provider::{FetchFailure, SpotCandle, SpotRateSource, validated_market_rate};
+use moon_report_model::valuation::source::{
+    FetchFailure, HYPERLIQUID_GENUINE_TICKERS, SpotCandle, SpotRateSource, validated_market_rate,
+};
+
 use super::{RateOrientation, RatePriceBasis, ResolvedRate, identity_rate};
 use crate::db::QuoteCurrency;
 
 #[cfg(test)]
 mod tests;
-
-/// Hyperliquid spot tokens that genuinely are the asset their ticker names.
-///
-/// Hyperliquid spot token names are permissionless, so ticker equality is not currency
-/// identity: a token named RUB or EUR there is not the fiat currency. `isCanonical` cannot
-/// filter this because USDH, the reason Hyperliquid is routed at all, is non-canonical.
-pub(super) const HYPERLIQUID_GENUINE_TICKERS: [&str; 3] = ["USDC", "USDE", "USDH"];
 
 /// Decide whether a Hyperliquid spot market may serve one conversion leg.
 ///
