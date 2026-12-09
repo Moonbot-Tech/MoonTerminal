@@ -50,13 +50,7 @@ pub(super) const FLUSH_MS: i64 = 30_000;
 /// never answered on a stream that never came back — before the rest of it is given up as lost.
 pub(super) const GIVE_UP_MS: i64 = 120_000;
 
-/// One trade: the core that holds it and its report row. Thirty cores trading one coin open
-/// thirty trades of one key within the same seconds, so stamps cannot tell them apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TradeId {
-    pub core: u64,
-    pub rec_id: i64,
-}
+pub(super) use moon_market_record::ids::TradeId;
 
 /// One trade of a key, with the settings in force when its window was last shaped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

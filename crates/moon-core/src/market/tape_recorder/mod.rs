@@ -82,7 +82,7 @@ use std::time::{Duration, Instant};
 
 use donor::{Donor, Reply};
 pub use peek::{RecorderSpan, TapeMiss, TradeTape, market_tape, trade_tape};
-pub use plan::TradeId;
+pub use moon_market_record::ids::TradeId;
 use plan::{Filing, KeyTask, QUIET_TAIL_MS};
 pub(crate) use retention::phase_name as retention_phase;
 

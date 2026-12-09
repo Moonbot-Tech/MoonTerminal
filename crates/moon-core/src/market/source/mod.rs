@@ -5,8 +5,7 @@ mod archive;
 mod catalog_lookup;
 mod compact_catalog;
 pub(crate) use archive::ARCHIVE_WAIT;
-/// How far back a core's chart archive serves trade prints.
-pub const CORE_ARCHIVE_RETENTION_MS: i64 = 48 * 3_600_000;
+pub use moon_market_record::ids::CORE_ARCHIVE_RETENTION_MS;
 mod history;
 mod open_path;
 pub use catalog_lookup::CatalogLookup;

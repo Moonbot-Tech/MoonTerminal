@@ -8,3 +8,4 @@ pub mod sqlite;
 pub mod symbol;
 pub mod venue;
 pub mod wire;
+pub mod ids;

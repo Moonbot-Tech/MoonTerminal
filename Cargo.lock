@@ -4800,6 +4800,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "log",
+ "moon-tape-model",
  "rusqlite",
  "serde",
  "serde_json",

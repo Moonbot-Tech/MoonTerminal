@@ -52,28 +52,7 @@ fn fnv1a32(bytes: &[u8]) -> u32 {
     hash
 }
 
-/// Retained LastPrice or MarkPrice line point with time already converted to Unix milliseconds.
-#[derive(Debug, Clone, Copy)]
-pub struct PricePoint {
-    pub time_ms: f64,
-    pub price: f32,
-}
-
-impl PricePoint {
-    /// A break in the line at `time_ms`: nothing is drawn to it or from it
-    /// ([`crate::data::price_line::PRICE_LINE_GAP`]).
-    pub fn gap(time_ms: f64) -> Self {
-        Self {
-            time_ms,
-            price: crate::data::price_line::PRICE_LINE_GAP,
-        }
-    }
-
-    /// Whether this point is a [`PricePoint::gap`] rather than a price.
-    pub fn is_gap(&self) -> bool {
-        self.price == crate::data::price_line::PRICE_LINE_GAP
-    }
-}
+pub use moon_market_record::ids::PricePoint;
 
 /// Order-book level.
 #[derive(Debug, Clone, Copy)]

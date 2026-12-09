@@ -14,16 +14,13 @@
 //! Both tables are clipped atomically ([`super`]'s "Layout"); cut pieces are written packed.
 //! Compaction after the delete releases their unused disk pages separately.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::super::coverage::Coverage;
 use super::{Table, codec};
 use crate::feed::types::Tick;
 
-/// What to keep, per `(exchange_key, market)` as the file spells them; a key absent from the
-/// map keeps nothing of that market.
-pub type KeepMap = HashMap<(String, String), Coverage>;
+pub use moon_market_record::ids::KeepMap;
 
 /// Compaction policy after a committed retention delete.
 #[derive(Clone, Copy, Debug)]
