@@ -303,11 +303,16 @@ fn bench_body() {
 #[test]
 fn selection_counts_match_the_visible_walk() {
     let model = UpdatesModel {
+        latest: LatestModel {
+            release: None,
+            builds: Vec::new(),
+        },
         visible: HashMap::from([(1, Some(true)), (2, Some(false)), (3, None)]),
         unselected_counts: (2, 1),
         summary: String::new(),
         shares: Vec::new(),
         lags: false,
+        behind_any: false,
         newest: String::new(),
         live_rows: Rc::new(Vec::new()),
         history: Rc::new(Vec::new()),

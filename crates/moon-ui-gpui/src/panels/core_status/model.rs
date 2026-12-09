@@ -79,10 +79,14 @@ pub(super) struct CoreStatusRow {
     /// named build. Empty is never folded into `None`. [`Self::version_behind`] reads the number
     /// only: a build letter never makes a core behind (user decision).
     pub(super) server_version_suffix: Option<String>,
-    /// The newest build seen across the whole fleet, when THIS core is behind it; `None` when it is
+    /// The newest running or prepared build across the fleet when THIS core is behind it; `None` when it is
     /// current, or when it reported nothing (an absence is never an age claim -- see
     /// `server_version`).
     pub(super) version_behind: Option<u32>,
+    /// Release package this core's own updater has prepared; zero and absence carry no release fact.
+    pub(super) prepared_release_version: Option<u32>,
+    /// Highest confirmed prepared release anywhere in the fleet, for release-aware tooltip text.
+    pub(super) fleet_prepared_version: Option<u32>,
     /// This core's current update-queue phase, or `None` if it has never been enqueued.
     pub(super) update: Option<CoreUpdatePhase>,
     /// A process restart this terminal asked for is under way (`CoreData::restart`): from the
@@ -271,7 +275,7 @@ pub(super) fn group_version(cores: &[CoreStatusRow]) -> GroupVersion {
 ///
 /// Args:
 ///     have: This core's reported build number, or `None` when it reported nothing.
-///     fleet_newest: The newest number reported anywhere in the fleet.
+///     fleet_newest: The newest running or prepared number reported anywhere in the fleet.
 ///
 /// Returns:
 ///     The fleet's newest number when `have` is strictly below it, else `None`.
@@ -402,7 +406,7 @@ impl ServerStatusGroup {
 ///
 /// Args:
 ///     rows: Ordered core snapshots in the current panel scope.
-///     fleet_newest: The newest MoonBot build currently reported anywhere in the fleet, from the
+///     fleet_newest: The newest running or prepared MoonBot build reported anywhere in the fleet, from the
 ///         STORE rather than these (possibly scoped) rows, so a group's behind-ness never depends
 ///         on which tab is open.
 ///
@@ -476,7 +480,7 @@ pub(super) fn ordered_flat_rows(rows: &[CoreStatusRow]) -> Vec<CoreStatusRow> {
 ///
 /// Args:
 ///     group: Partially built group whose `cores` collection is complete.
-///     fleet_newest: The newest MoonBot build currently reported anywhere in the fleet.
+///     fleet_newest: The newest running or prepared MoonBot build reported anywhere in the fleet.
 ///
 /// Returns:
 ///     Nothing; summary fields are updated in place.

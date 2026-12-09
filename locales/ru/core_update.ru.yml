@@ -68,7 +68,8 @@ core_update.notice.none: "Ничего не поставлено в очеред
 core_update.notice.partial: "В очередь поставлено: %{n}; пропущено: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Обновить все до релиза"
-core_update.fleet.behind_none: "Ни одно ядро не отстаёт от самой новой версии, видимой здесь, а релизы Moonbot терминалу не видны."
+core_update.fleet.behind_none: "Ни одно ядро не отстаёт от ваших ядер и скачанных ими релизов"
+core_update.fleet.behind_blocked: "Отстающие уже обновляются, не на связи или не выбраны"
 core_update.fleet.selected: "Обновить выбранные до релиза (%{n})"
 core_update.fleet.named: "До версии…"
 core_update.confirm.title: "Обновление ядер"
@@ -82,7 +83,7 @@ core_update.confirm.servers_many: "на %{n} серверах"
 core_update.confirm.q_release: "Обновить %{cores} %{servers} до релиза?"
 core_update.confirm.q_named: "Обновить %{cores} %{servers} до сборки, указанной ниже?"
 core_update.confirm.lanes: "Обновления идут параллельно по серверам — не более одного ядра одновременно на каждом."
-core_update.confirm.release_what: "Ядро скачает свой релизный пакет — не самую новую сборку на этой странице и не тестовую."
+core_update.confirm.release_what: "Каждое ядро поставит свой релиз — скачанный или скачает сам; не самую новую сборку на этой странице и не тестовую."
 # --- Row context menu: the ordinary release update, and the named beta/test build one level
 # deeper (a free-text prompt -- MoonProto has no list of available builds to offer) ---
 core_update.menu.release: "Обновить до релиза"

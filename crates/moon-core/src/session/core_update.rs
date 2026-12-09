@@ -247,7 +247,7 @@ impl SessionManager {
         summary
     }
 
-    /// Every core whose reported build is older than the newest build anywhere in the fleet.
+    /// Every core whose running build is older than the newest running or prepared build in the fleet.
     ///
     /// Number only — a build letter never makes a core behind (user decision).
     ///
@@ -267,18 +267,46 @@ impl SessionManager {
             .collect()
     }
 
-    /// The newest MoonBot build reported anywhere in the fleet, from the STORE and never from a
-    /// scoped row set.
+    /// The newest running or prepared MoonBot build reported anywhere in the fleet, from the STORE
+    /// and never from a scoped row set.
     ///
     /// A panel scoped to a subset of the fleet must not compute a lower maximum and silently flag
     /// nothing, and two Core Status panels with different scopes must not disagree about which
     /// cores are stale -- so this is the one comparison basis, computed once, that both the queue
-    /// and every panel read. The terminal has no release feed and never learns what "latest"
-    /// actually is; this is only the newest build MoonBot itself has reported running anywhere.
+    /// and every panel read. A prepared package counts because it is a concrete build a core has
+    /// already downloaded; `Some(0)` and `None` remain unknown and add nothing.
     pub fn fleet_newest_version(&self) -> Option<u32> {
         self.store
             .cores()
-            .filter_map(|(_, core)| core.server_version)
+            .filter_map(|(_, core)| {
+                [
+                    core.server_version,
+                    core.runtime_state
+                        .filter(|_| core.runtime_state_confirmed)
+                        .and_then(|state| state.prepared_release_version)
+                        .filter(|version| *version > 0),
+                ]
+                .into_iter()
+                .flatten()
+                .max()
+            })
+            .max()
+    }
+
+    /// The highest nonzero prepared release reported by any core, for tooltip provenance only.
+    ///
+    /// This is not a second behind basis: [`Self::fleet_newest_version`] remains the single maximum
+    /// used for every lag decision. Comparing this value with that basis tells the UI whether it can
+    /// truthfully say that another core downloaded the release rather than merely runs it.
+    pub fn fleet_prepared_release_version(&self) -> Option<u32> {
+        self.store
+            .cores()
+            .filter_map(|(_, core)| {
+                core.runtime_state
+                    .filter(|_| core.runtime_state_confirmed)
+                    .and_then(|state| state.prepared_release_version)
+            })
+            .filter(|version| *version > 0)
             .max()
     }
 
