@@ -199,6 +199,9 @@ impl EntrySpend {
     ///     ordinal folds into a [`QuoteSpend`] bucket; an UNKNOWN one still contributes to
     ///     [`Self::counted_orders`] but to no bucket. Such a row can carry no per-quote rate, so it
     ///     can never be valued either, and [`Self::unified`] fails closed on it by construction.
+    ///
+    /// For moon-core's report reader.
+    #[doc(hidden)]
     pub fn from_groups(
         groups: impl IntoIterator<Item = (Option<i64>, i64, f64, f64, i64, f64, f64)>,
     ) -> Self {
@@ -350,6 +353,9 @@ impl TradedVolume {
     /// Returns:
     ///     Per-quote native subtotals with their own reconstruction counts, plus independently
     ///     complete unified USDT coverage.
+    ///
+    /// For moon-core's report reader.
+    #[doc(hidden)]
     pub fn from_groups(
         groups: impl IntoIterator<Item = (Option<i64>, i64, i64, f64, i64, f64)>,
     ) -> Self {
@@ -572,6 +578,9 @@ impl QuoteBreakdown {
     ///
     /// Returns:
     ///     This profit breakdown carrying the supplied traded volume.
+    ///
+    /// For moon-core's report reader.
+    #[doc(hidden)]
     pub fn with_traded_volume(mut self, volume: TradedVolume) -> Self {
         self.traded_volume = volume;
         self
@@ -584,6 +593,9 @@ impl QuoteBreakdown {
     ///
     /// Returns:
     ///     This profit breakdown carrying the supplied entry spend.
+    ///
+    /// For moon-core's report reader.
+    #[doc(hidden)]
     pub fn with_entry_spend(mut self, spend: EntrySpend) -> Self {
         self.entry_spend = spend;
         self
