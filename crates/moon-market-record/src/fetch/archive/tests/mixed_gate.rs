@@ -58,6 +58,20 @@ fn assert_wait(gate: &ReplayGate, host: &'static str, expected: u32) {
     );
 }
 
+/// Release the mixed-path refusal even if an assertion stops the test early.
+struct ClearSharedRefusal {
+    gate: &'static ReplayGate,
+    host: &'static str,
+}
+
+impl Drop for ClearSharedRefusal {
+    /// Clear the failed fixture request when the shared gate is no longer needed here.
+    fn drop(&mut self) {
+        self.gate
+            .clear(self.host, Instant::now() + Duration::from_secs(1));
+    }
+}
+
 /// Three in-flight paths spend the same refusal history, even though the built-in routes use
 /// distinct archive and REST hosts. Subsequent admissions see the full mixed-path wait.
 #[test]
@@ -67,6 +81,7 @@ fn shared_gate_backoff_counts_archive_trade_and_kline_refusals() {
     let kline = KlineRoute::BinanceUsdM;
     let trade = TradeRoute::BinanceUsdMAggTrades;
     let host = archive.host();
+    let _refusal_cleanup = ClearSharedRefusal { gate, host };
     assert_eq!(trade.host(), kline.host());
     assert_ne!(host, kline.host());
     let root = root();
@@ -199,7 +214,6 @@ fn shared_gate_backoff_counts_archive_trade_and_kline_refusals() {
     );
     assert_eq!(later.answered, 1);
     assert!(matches!(later.end, WalkEnd::RateLimited));
-    gate.clear(host, Instant::now() + Duration::from_secs(1));
 }
 
 /// The standalone transfer cannot bypass its explicit cap via a known-size body.

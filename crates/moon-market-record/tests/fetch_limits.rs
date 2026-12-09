@@ -53,38 +53,70 @@ fn venue_limits(out: &mut String) {
     }
 }
 
-/// Read the private constant initializers without making them production API.
-fn constants(source: &str) -> impl Iterator<Item = (&str, String)> {
-    source.lines().filter_map(|line| {
-        let (prefix, declaration) = line.trim().split_once("const ")?;
-        if !prefix.is_empty() && prefix != "pub " && !prefix.starts_with("pub(") {
-            return None;
-        }
-        let (name, value) = declaration.split_once(':')?;
-        if !name
-            .bytes()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
-        {
-            return None;
-        }
-        let (_, value) = value.split_once('=')?;
-        let normalized = value
-            .strip_suffix(';')?
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect();
-        Some((name, normalized))
-    })
+/// Find the start of each named constant, excluding const functions and anonymous blocks.
+fn declarations(source: &str) -> impl Iterator<Item = &str> {
+    source
+        .match_indices("const ")
+        .filter_map(|(offset, token)| {
+            let prefix = source[..offset]
+                .rsplit_once('\n')
+                .map_or(&source[..offset], |(_, line)| line)
+                .trim();
+            if !prefix.is_empty()
+                && prefix != "pub"
+                && !(prefix.starts_with("pub(") && prefix.ends_with(')'))
+            {
+                return None;
+            }
+            let tail = &source[offset + token.len()..];
+            let first = tail
+                .split(|c: char| c.is_whitespace() || c == ':')
+                .find(|word| !word.is_empty())?;
+            (first != "fn" && first != "{" && first != "unsafe" && first != "async").then_some(tail)
+        })
 }
 
-/// Read one multiline constant's expression, including helpers shared with the host.
-fn expression(source: &str, name: &str) -> String {
-    let (_, declaration) = source
-        .split_once(&format!("const {name}:"))
-        .unwrap_or_else(|| panic!("missing {name}"));
-    let (_, expression) = declaration.split_once('=').unwrap();
-    let (value, _) = expression.split_once(';').unwrap();
-    value.chars().filter(|c| !c.is_whitespace()).collect()
+/// Read a constant expression through its outer terminator, including multiline arrays.
+fn initializer(declaration: &str) -> Option<(&str, String)> {
+    let (name, declaration) = declaration.split_once(':')?;
+    let (_, value) = declaration.split_once('=')?;
+    let mut depth = 0usize;
+    let mut quote = false;
+    let mut escaped = false;
+    let mut normalized = String::new();
+    for c in value.chars() {
+        if quote {
+            normalized.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                quote = false;
+            }
+            continue;
+        }
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.checked_sub(1)?,
+            '"' => quote = true,
+            ';' if depth == 0 => return Some((name.trim(), normalized)),
+            _ => {}
+        }
+        if !c.is_whitespace() {
+            normalized.push(c);
+        }
+    }
+    None
+}
+
+/// Require a parsed row for every named constant before filtering for the limits table.
+fn constants<'a>(scope: &str, source: &'a str) -> Vec<(&'a str, String)> {
+    let count = declarations(source).count();
+    let rows: Vec<_> = declarations(source).filter_map(initializer).collect();
+    assert!(count > 0, "expected limits in {scope}");
+    assert_eq!(rows.len(), count, "unparsed constant in {scope}");
+    rows
 }
 
 /// Capture the private step table of a limit whose public routes only use some of its entries.
@@ -118,19 +150,15 @@ fn limits() -> String {
         ("paging", include_str!("../src/fetch/paging.rs")),
         ("host_worker", HOST_WORKER),
         ("window", WINDOW),
+        ("host_replay", HOST_REPLAY),
     ] {
-        let rows: Vec<_> = constants(source).collect();
-        assert!(!rows.is_empty(), "expected limits in {scope}");
-        for (name, val) in rows {
-            writeln!(out, "{scope} | {name} | {val}").unwrap();
+        for (name, val) in constants(scope, source) {
+            // The host replay file also holds FNV constants unrelated to paging.
+            if scope != "host_replay" || name == "THIN_LADDER_MS" {
+                writeln!(out, "{scope} | {name} | {val}").unwrap();
+            }
         }
     }
-    writeln!(
-        out,
-        "host_replay | THIN_LADDER_MS | {}",
-        expression(HOST_REPLAY, "THIN_LADDER_MS")
-    )
-    .unwrap();
     writeln!(
         out,
         "route | futures_kline_weight tiers | {}",
@@ -162,4 +190,21 @@ fn limits() -> String {
 #[test]
 fn limits_match_the_base_snapshot() {
     assert_eq!(limits(), include_str!("data/fetch_limits.txt"));
+}
+
+/// A multiline budget and a nested semicolon must both survive the snapshot inventory.
+#[test]
+fn multiline_constants_are_counted_and_parsed() {
+    let source = r#"
+const ROWS: [usize; 3] =
+    [2; 3];
+pub(crate) const WINDOW: u64 =
+    60 * 1_000;
+pub const fn unrelated() {}
+static ANONYMOUS: usize = const { 1 };
+"#;
+    assert_eq!(
+        constants("fixture", source),
+        [("ROWS", "[2;3]".into()), ("WINDOW", "60*1_000".into())]
+    );
 }
