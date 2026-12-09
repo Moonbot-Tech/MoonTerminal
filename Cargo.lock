@@ -4434,6 +4434,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "moon-market-record",
  "moon-tape-model",
  "moonproto",
  "rayon",
@@ -4791,6 +4792,15 @@ dependencies = [
  "serde_json",
  "serde_urlencoded",
  "url",
+]
+
+[[package]]
+name = "moon-market-record"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
+ "toml 0.8.23",
 ]
 
 [[package]]
