@@ -18,6 +18,8 @@ desktop = ["dep:keyring"]
 # Explicit debug/test bridge for the terminal debug button. Default builds must
 # not enable MoonProto diagnostics; see tests/moonproto_feature_guard.rs.
 moonproto-diagnostics = ["moonproto/diagnostics"]
+# Opt-in frozen clock and market store fixtures for integration tests.
+test-support = []
 
 [dependencies]
 moon-tape-model = { path = "../moon-tape-model" }

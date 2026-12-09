@@ -134,3 +134,17 @@ fn the_local_offset_is_a_plausible_zone_offset() {
     // Cached and uncached must agree, or a caption would flicker between two answers.
     assert_eq!(offset, local_utc_offset_ms());
 }
+/// Frozen reads use one timestamp and restore their enclosing clock when dropped.
+#[test]
+fn frozen_clock_is_scoped() {
+    let outer = std::time::UNIX_EPOCH + std::time::Duration::from_millis(12_345);
+    let inner = outer + std::time::Duration::from_millis(1);
+    let _outer = super::freeze_clock(Some(outer));
+    assert_eq!(super::now_unix_ms_i64(), 12_345);
+    {
+        let _inner = super::freeze_clock(Some(inner));
+        assert_eq!(super::now_unix_ms_i64(), 12_346);
+    }
+    assert_eq!(super::now(), outer);
+    assert_eq!(std::thread::spawn(super::frozen_clock).join().unwrap(), None);
+}

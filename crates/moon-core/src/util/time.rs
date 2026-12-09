@@ -14,6 +14,36 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// moment rather than whenever it happens to be started.
 static CLOCK_SHIFT_MS: AtomicI64 = AtomicI64::new(0);
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// Fixture time scoped to its caller and explicitly inherited by its writer threads.
+    static FROZEN_CLOCK: std::cell::Cell<Option<SystemTime>> = const { std::cell::Cell::new(None) };
+}
+
+/// Read the fixture time to pass to a writer before starting its thread.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn frozen_clock() -> Option<SystemTime> {
+    FROZEN_CLOCK.get()
+}
+
+/// Restores the previous fixture scope on the same thread, including on unwind.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) struct FrozenClock(Option<SystemTime>, std::marker::PhantomData<*const ()>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for FrozenClock {
+    /// Reinstates the prior reading on the same thread.
+    fn drop(&mut self) {
+        FROZEN_CLOCK.set(self.0);
+    }
+}
+
+/// Freeze wall-clock reads on the current thread until the returned guard is dropped.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn freeze_clock(clock: Option<SystemTime>) -> FrozenClock {
+    FrozenClock(FROZEN_CLOCK.replace(clock), std::marker::PhantomData)
+}
+
 /// Start the application's clock at `at_ms` (Unix milliseconds) and let it run from there.
 ///
 /// For the UI capture build: its pictures describe a recorded month of trades, and against the
@@ -44,6 +74,10 @@ pub fn pin_clock(at_ms: i64) {
 /// each other (how long the Strategies window was closed, the Assets render cadence), a file's age,
 /// a random seed, a key's expiry from a live core, and the moment a licence was accepted.
 pub fn now() -> SystemTime {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(clock) = frozen_clock() {
+        return clock;
+    }
     shifted(SystemTime::now(), CLOCK_SHIFT_MS.load(Ordering::Relaxed))
 }
 
