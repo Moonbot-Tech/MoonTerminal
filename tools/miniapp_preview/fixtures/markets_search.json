@@ -1,0 +1,16 @@
+{
+  "futures_core": {
+    "core": 2001,
+    "markets": [
+      { "market": "XBETAUSDT", "coin": "XBETA", "quote": "USDT", "futures": true },
+      { "market": "XBETAUSDC", "coin": "XBETA", "quote": "USDC", "futures": true }
+    ]
+  },
+  "spot_core": {
+    "core": 1001,
+    "markets": [
+      { "market": "XBETAUSDT", "coin": "XBETA", "quote": "USDT", "futures": false },
+      { "market": "XBETABTC", "coin": "XBETA", "quote": "BTC", "futures": false }
+    ]
+  }
+}

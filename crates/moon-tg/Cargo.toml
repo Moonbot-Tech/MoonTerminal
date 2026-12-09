@@ -10,6 +10,9 @@ publish = false
 # keyring and, on Linux, D-Bus into its static musl build. The terminal still gets `desktop`
 # through its own dependency on moon-core; feature unification only ever adds.
 moon-core = { path = "../moon-core", default-features = false }
+# The Detects feed's admission rule (`moon_app::detects`): the Mini App's feed applies the very
+# function the terminal's panel does. moon-app also takes moon-core without `desktop`.
+moon-app = { path = "../moon-app" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 chrono-tz = "0.10"
 log = "0.4"

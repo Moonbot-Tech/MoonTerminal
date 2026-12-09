@@ -428,7 +428,7 @@ pub(super) fn command_hit(armed: Option<bool>) -> CommandResultDto {
     CommandResultDto {
         ok: true,
         armed,
-        error: None,
+        ..Default::default()
     }
 }
 
@@ -442,8 +442,8 @@ pub(super) fn command_hit(armed: Option<bool>) -> CommandResultDto {
 pub(super) fn command_miss(error: CommandErrorDto) -> CommandResultDto {
     CommandResultDto {
         ok: false,
-        armed: None,
         error: Some(error),
+        ..Default::default()
     }
 }
 

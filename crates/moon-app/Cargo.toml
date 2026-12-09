@@ -2,7 +2,7 @@
 name = "moon-app"
 version = "0.1.0"
 edition = "2024"
-description = "GUI-free application rules of MoonTerminal, for the desktop terminal and, later, the station."
+description = "GUI-free application rules of MoonTerminal, for the desktop terminal and the station."
 publish = false
 
 # No GPUI, no MoonUI, ever: `tests/boundary.rs` fails on either. That absence is what lets a host

@@ -51,7 +51,8 @@
 //! `[telegram]` runs the bot, its token the systemd credential `telegram-token` (written by
 //! `moon-remote telegram`). `mini_app` also opens the Mini App — and with it switches the station
 //! to its account profile (`feed::station::Profile::Account`): orders, balances, strategies and
-//! the core's health reach it, as the Mini App's tabs need. Without `[telegram]`, or with the Mini
+//! the core's health reach it, as the Mini App's tabs need, and the core's detects for its Detects
+//! feed — those only while the Mini App itself is open, not for Control or `[mcp]` alone. Without `[telegram]`, or with the Mini
 //! App off, the station stays light unless `[mcp]` enables the independent AI account feed.
 //! The zone and the language are the bot's; the chats paired
 //! with it, its menu and the zone the terminal pushes from its header clock are the station's own
@@ -248,6 +249,15 @@ impl Station {
             _ => Profile::Reports,
         }
     }
+
+    /// Whether the Mini App is open: `[telegram] mini_app = true` and a token for the bot that
+    /// serves it. Only then does the station read the core's detects, for the Mini App's Detects
+    /// feed; the bot's Control section and the AI service show none.
+    pub fn mini_app_open(&self) -> bool {
+        self.telegram
+            .as_ref()
+            .is_some_and(|telegram| telegram.mini_app && telegram.token.is_some())
+    }
 }
 
 /// One `[[core]]`.
@@ -285,7 +295,7 @@ const STATION_FEED: FeedFlags = FeedFlags {
     log_delivery: false,
 };
 
-/// What the Mini App's station reads besides: the account its tabs show — orders, balances,
+/// What the account station reads besides: the account its tabs show — orders, balances,
 /// strategies. Still no log, detects, chart alerts or `arb`.
 const ACCOUNT_FEED: FeedFlags = FeedFlags {
     orders: true,
@@ -294,10 +304,28 @@ const ACCOUNT_FEED: FeedFlags = FeedFlags {
     ..STATION_FEED
 };
 
-/// Give every core the feed of `profile`.
-pub fn set_feed(config: &mut AppConfig, profile: Profile) {
+/// What the station serving the Mini App reads besides: the core's detects, for the Detects feed.
+///
+/// `detects` alone carries drawn-figure alert firings too: the core sends them as detects, and the
+/// feed takes every detect in when `detects` is on. `alerts` stays off — it is the chart-alert
+/// OBJECTS (a snapshot request on every connect, each upsert logged in full), which nothing on the
+/// station draws and the station's event filter drops anyway.
+const MINI_APP_FEED: FeedFlags = FeedFlags {
+    detects: true,
+    ..ACCOUNT_FEED
+};
+
+/// Give every core the feed of `profile`, plus the detects when the Mini App is open.
+///
+/// Args:
+///     config: The configuration whose cores get the feed.
+///     profile: The profile the station runs.
+///     mini_app: [`Station::mini_app_open`] — only an account station that serves the Mini App
+///         reads detects; one opened for Control or the AI service alone does not.
+pub fn set_feed(config: &mut AppConfig, profile: Profile, mini_app: bool) {
     let feed = match profile {
         Profile::Reports => STATION_FEED,
+        Profile::Account if mini_app => MINI_APP_FEED,
         Profile::Account => ACCOUNT_FEED,
     };
     for server in &mut config.servers {
@@ -431,7 +459,8 @@ fn from_station_file(text: &str, creds: Option<&Path>) -> anyhow::Result<Station
     };
     // What `station.toml` alone asks for; the station's start adds the bot's menu (`profile`).
     let profile = station.profile(false);
-    set_feed(&mut station.config, profile);
+    let mini_app = station.mini_app_open();
+    set_feed(&mut station.config, profile, mini_app);
     Ok(station)
 }
 

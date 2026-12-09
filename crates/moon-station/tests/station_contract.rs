@@ -298,16 +298,96 @@ const TG_READ_CALLS: [&str; 6] = [
 /// the chat's Control section alike: the terminal's own session calls, from the shared command
 /// module `control.rs` alone. Trading and AutoDetect go through `dispatch_run`, which keeps them
 /// away from a core that is not connected; the raw senders are crate-private.
-const TG_TRADE_CALLS: [&str; 8] = [
+///
+/// The Mini App chart's manual trading (2026-12-08) adds the terminal chart's own order calls,
+/// each sent only to a connected core the owner sees (`control::trading_core`):
+/// - `place_order` — one manual limit order, sized and priced by `moon_app::manual_trading`;
+/// - `move_order` / `move_order_stop_price` — one line of one own order, as the chart's drag;
+/// - `move_orders_to_price` — the chart's Take (Moonbot's Move TP / Move Open);
+/// - `join_sells` / `split_order_for_market` — the chart's Join and Split on one market;
+/// - `set_leverage` — one futures market's leverage, within the venue's bounds.
+///
+/// The stop pin those orders wait for is sent by `moon_app::manual_trading::StopDesk`
+/// (`update_order_stops`) — the host's desk (`TgHost::stop_desk`): the terminal's own where it
+/// hosts the bot, the bot's on the station — which the scanner below cannot see into; the views
+/// and the desk calls are confined to `control.rs` by
+/// [`the_bot_builds_trading_views_only_in_the_owner_commands`].
+const TG_TRADE_CALLS: [&str; 15] = [
     "apply_strategies",
     "cancel_market_buys",
     "cancel_order",
     "dispatch_run",
+    "join_sells",
+    "move_order",
+    "move_order_stop_price",
+    "move_orders_to_price",
+    "place_order",
+    "set_leverage",
     "set_temp_ban",
+    "split_order_for_market",
     "turn_order_panic_sell",
     "write_core_blacklist",
     "write_strategy_blacklist",
 ];
+
+/// Breakage guarded: the bot reaching `moon_app::manual_trading`'s session-holding views —
+/// which send orders, stops and settings edits from inside `moon-app`, where the scanner above
+/// does not look — anywhere but the shared owner commands.
+#[test]
+fn the_bot_builds_trading_views_only_in_the_owner_commands() {
+    let src = workspace().join("crates/moon-tg/src");
+    let commands = src.join("control.rs");
+    // Where the desk is only NAMED, never used to send: the trait's signature, the bot's own desk
+    // the station lends, and the crate's re-export for hosts.
+    let declared = [
+        src.join("host.rs"),
+        src.join("state.rs"),
+        src.join("lib.rs"),
+    ];
+    let mut views = false;
+    let mut desk_calls = false;
+    for (path, code) in tg_sources() {
+        // Test fixtures lend a desk to drive the routes; they ship nowhere.
+        let fixture = path.components().any(|c| c.as_os_str() == "tests")
+            || path
+                .file_name()
+                .is_some_and(|name| name == "tests.rs" || name == "test_host.rs");
+        if fixture {
+            continue;
+        }
+        for view in ["ManualView", "ManualEdit"] {
+            if names(&code, view) {
+                assert!(
+                    path == commands,
+                    "{} names `{view}`: the manual-trading views are built in control.rs alone",
+                    path.display()
+                );
+                views = true;
+            }
+        }
+        if names(&code, "StopDesk") {
+            assert!(
+                path == commands || declared.contains(&path),
+                "{} names `StopDesk`: the stop desk is lent by the host and used in control.rs alone",
+                path.display()
+            );
+        }
+        // The trait's own default `tick_stop_desk` ticks the desk it lends; nothing else in the
+        // bot reaches the desk but the owner commands.
+        if code.contains(".stop_desk()") || code.contains(".tick_stop_desk()") {
+            assert!(
+                path == commands || path == src.join("host.rs"),
+                "{} reaches the host's stop desk: its orders' stops are queued from control.rs alone",
+                path.display()
+            );
+            desk_calls |= path == commands;
+        }
+    }
+    assert!(
+        views && desk_calls,
+        "the scanner lost sight of the trading views"
+    );
+}
 
 /// Breakage guarded: a command to a core reaching the station from anywhere in the bot but the
 /// shared owner commands — a chat report that trades, a read that switches a core off — or a
@@ -365,6 +445,15 @@ fn the_tape_recorder_holds_only_a_station_link() {
             );
         }
         links += code.matches("StationLink").count();
+        // A book is subscribed in one place, which keeps it to the watched pairs and lets it go
+        // with the lease.
+        if code.contains(".subscribe_orderbook(") {
+            assert!(
+                path.ends_with("donor.rs") && code.contains("fn watch_books("),
+                "{} subscribes an order book outside `Donor::watch_books`",
+                path.display()
+            );
+        }
     }
     assert!(
         links > 0,
@@ -419,7 +508,17 @@ const LINK_CLIENT_CALLS: [&str; 5] = [
     "snapshot_versioned",
     "streams",
 ];
-const LINK_STREAM_CALLS: [&str; 2] = ["subscribe_trades_for", "unsubscribe_all_trades"];
+///
+/// The order-book pair (2026-12-09): the Mini App's chart shows the order book of the market it
+/// holds (MOBILE.md §5.6, §13). The recorder subscribes it on the pair's donor only for a pair a
+/// chart's lease watches, and lets it go when the lease lapses (`tape_recorder::donor`,
+/// `Donor::watch_books`) — one book per watched pair, at most eight, never every market.
+const LINK_STREAM_CALLS: [&str; 4] = [
+    "subscribe_orderbook",
+    "subscribe_trades_for",
+    "unsubscribe_all_trades",
+    "unsubscribe_orderbook",
+];
 const LINK_HISTORY_CALLS: [&str; 1] = ["request_chart"];
 
 /// Breakage guarded: `StationLink` widening past the station's mode — a trading call, a
@@ -532,4 +631,52 @@ fn each_station_profile_keeps_its_own_events_alone() {
         ),
         "the Mini App's station adds the account its tabs show — nothing else"
     );
+}
+
+/// Breakage guarded: a second `KlineCache::open` of `klines.sqlite` in the station — a second
+/// connection and a second worker merging the same day chunks beside the first — or a candle read
+/// that asks a core (`request_coin_card*`, which spends the core's exchange weight and moves the
+/// one timeframe it holds). The station's AI tool `market_candles` and the Mini App's minute
+/// history share ONE lazily opened handle, `mcp::candle_cache`, and fill it from the venue's
+/// public REST through `kline_fill` only.
+#[test]
+fn the_station_opens_its_candle_store_once_and_never_asks_a_core_for_candles() {
+    let openers: Vec<String> = station_sources()
+        .into_iter()
+        .chain(tg_sources())
+        .filter(|(_, code)| code.contains("KlineCache::open"))
+        .map(|(path, code)| {
+            format!(
+                "{} x{}",
+                path.display(),
+                code.matches("KlineCache::open").count()
+            )
+        })
+        .collect();
+    assert_eq!(
+        openers.len(),
+        1,
+        "one opener of klines.sqlite, found {openers:?}"
+    );
+    assert!(
+        openers[0]
+            .replace('\\', "/")
+            .ends_with("crates/moon-station/src/mcp/mod.rs x1"),
+        "the one opener is `mcp::candle_cache`, found {openers:?}"
+    );
+    // The station lends that handle to the Mini App: without the override the trait's default
+    // (`None`) leaves a fresh pair's minute history starting at its recorder lease.
+    let tg = code(&workspace().join("crates/moon-station/src/tg.rs"));
+    assert!(
+        tg.contains("fn candle_cache(&self) -> Option<moon_tg::CandleCacheOpener>")
+            && tg.contains("Some(Box::new(crate::mcp::candle_cache))"),
+        "the station's TgHost must lend `mcp::candle_cache` to the Mini App's minute history"
+    );
+    for (path, code) in station_sources().into_iter().chain(tg_sources()) {
+        assert!(
+            !code.contains("request_coin_card"),
+            "{} asks a core for candles: the station's candles come from the venue's REST",
+            path.display()
+        );
+    }
 }

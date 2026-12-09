@@ -21,7 +21,7 @@
 //! It values every report in USDT (`db::valuation`), whatever its profile. With `[telegram]` in
 //! `station.toml` it also runs the bot (`tg.rs`, over `moon-tg`), and with the Mini App on, the
 //! account the Mini App shows: orders, balances, strategies and the cores' health
-//! (`feed::station::Profile::Account`).
+//! (`feed::station::Profile::Account`), and the cores' detects for its Detects feed.
 //! The independent `[mcp]` service also selects Account and exposes scoped AI tools through
 //! loopback HTTP behind HTTPS; its owner consent stays on the private control API.
 //!
@@ -158,6 +158,8 @@ fn main() -> anyhow::Result<()> {
     // The bot's menu, as the terminal last delivered it, says whether Control is shown: that
     // needs the account's orders, strategies and run state, as the Mini App does.
     let profile = station.profile(tg::control_shown(&data_root));
+    // Like the profile, chosen once: a changed `[telegram]` takes effect on the next start.
+    let mini_app = station.mini_app_open();
     let mcp_config = station.mcp.clone();
     let telegram = station.telegram;
     let auto_update = auto_update::AutoUpdate::start(
@@ -170,9 +172,9 @@ fn main() -> anyhow::Result<()> {
     let mut core_uid_high_water = station.core_uid_high_water;
     let mut cfg = station.config;
     // `load` gave the cores the feed of `station.toml` alone; the menu may ask for more.
-    cores::set_feed(&mut cfg, profile);
+    cores::set_feed(&mut cfg, profile, mini_app);
     log_cores(&cfg);
-    log::info!("profile: {profile:?}");
+    log::info!("profile: {profile:?} detects: {mini_app}");
 
     // Before any core is spawned: every feed reads it when its client is built.
     moon_core::feed::station::enable(profile);
@@ -284,7 +286,7 @@ fn main() -> anyhow::Result<()> {
                     let mut reloaded = reloaded.config;
                     // The process runs the profile it started with; the bot keeps its pairing
                     // and the terminal's core groups.
-                    cores::set_feed(&mut reloaded, profile);
+                    cores::set_feed(&mut reloaded, profile, mini_app);
                     tg::keep_across_reload(&cfg, &mut reloaded);
                     session.reconcile(&reloaded, Some(&reports.tx));
                     session.map_cores_to_themselves();

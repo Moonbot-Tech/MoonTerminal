@@ -314,6 +314,10 @@ telegram.mini_chart_span_5: es pt zh
 telegram.mini_chart_stop: es tr pt
 telegram.mini_chart_take: es tr pt
 telegram.mini_coin_mode_ticks: es pt
+telegram.mini_chart_mode_cursor: es pt
+telegram.mini_coin_ping: es tr pt vi
+telegram.mini_picker_exchange: es
+telegram.mini_settings_chart_grid_normal: es tr pt
 telegram.mini_cores_total: es pt
 telegram.mini_cpu: es tr pt vi zh
 telegram.mini_online: pt vi
@@ -657,3 +661,10 @@ workspace.mode.auto: ru es uk tr pt vi zh
 workspace.mode.classic: ru es uk tr pt vi zh
 # Moon Streamer is the name of Moonbot's trade-stream module, written in Latin in every language.
 moon_streamer.title: ru es uk tr pt vi zh
+# Mini App chart presets: Take and Stop loss are the trading words Spanish and Portuguese
+# traders use, as strat.label.TakeProfit and strat.label.StopLoss already keep them.
+telegram.mini_trade_stop: es pt
+telegram.mini_trade_take: es pt
+# Take is the name of Moonbot's chart button for moving a position's exit, kept Latin in every
+# language like Cancel Buy and Panic Sell beside it (locales/README.md).
+telegram.mini_trade_take_btn: ru es uk tr pt vi zh

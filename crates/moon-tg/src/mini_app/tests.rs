@@ -1,6 +1,6 @@
 //! Unit regressions for Mini App targeting, ordering and safe entry-notional display.
 
-mod scale;
+pub(super) mod scale;
 
 /// Old chart jobs must release their transferred slots without accepting a stale response or
 /// releasing the new service's still-running reader when completions interleave.
@@ -53,6 +53,8 @@ fn coin_chart_two_core_overlays_exclude_other_markets_and_venues() {
     alpha.pending = false;
     alpha.filled = true;
     alpha.take_profit = Some(120.0);
+    // The exit line is the exit order's own price, as the terminal's Sell line.
+    alpha.sell_price = 120.0;
     alpha.stop_loss = Some(90.0);
     store.core_mut(1).unwrap().orders.push(alpha.clone());
     let mut pending = alpha.clone();
@@ -90,9 +92,53 @@ fn coin_chart_two_core_overlays_exclude_other_markets_and_venues() {
     let source =
         moon_core::market::MarketDataSource::new(moon_core::market::MarketStore::shared(0.0));
     let mut dto = CoinTicksDto::default();
+    // A viewer's chart carries no order uid: only the owner may move an order by it.
+    let mut viewer = CoinTicksDto::default();
+    use super::charts::LineControl;
+    let owner = LineControl {
+        manage: true,
+        online: true,
+    };
+    let viewing = LineControl {
+        manage: false,
+        online: true,
+    };
+    let offline = LineControl {
+        manage: true,
+        online: false,
+    };
+    let mut cut_off = CoinTicksDto::default();
     for (id, name, row) in snapshot.orders {
-        super::charts::coin_overlays(&source, id, &name, &row, 110.0, &mut dto);
+        super::charts::coin_overlays(&source, id, &name, &row, 110.0, owner, &mut dto);
+        super::charts::coin_overlays(&source, id, &name, &row, 110.0, viewing, &mut viewer);
+        super::charts::coin_overlays(&source, id, &name, &row, 110.0, offline, &mut cut_off);
     }
+    assert!(!viewer.levels.is_empty());
+    assert!(
+        viewer
+            .levels
+            .iter()
+            .all(|level| level.uid.is_none() && !level.movable)
+    );
+    assert!(
+        cut_off.levels.iter().all(|level| !level.movable),
+        "a core not connected"
+    );
+    assert!(dto.levels.iter().all(|level| level.uid.is_some()));
+    // Core 1's order is filled with a take and a stop: its take and stop move, its entry is
+    // history. Core 2's is a pending entry, not filled at all: its entry moves.
+    assert_eq!(
+        dto.levels
+            .iter()
+            .map(|level| (level.core.as_str(), level.kind, level.movable))
+            .collect::<Vec<_>>(),
+        vec![
+            ("1", LevelKindDto::Take, true),
+            ("1", LevelKindDto::Entry, false),
+            ("1", LevelKindDto::Stop, true),
+            ("2", LevelKindDto::Buy, true)
+        ]
+    );
     let mut frozen = CoinTicksDto::default();
     for (id, name) in [(1, "CORE_A"), (2, "CORE_B")] {
         for row in &store.core(id).unwrap().orders {
@@ -124,6 +170,8 @@ fn coin_chart_two_core_overlays_exclude_other_markets_and_venues() {
 }
 
 /// Frozen pre-projection overlay mapping catches omitted levels, quantity gates and quote fields.
+/// The level kinds come from `live_levels` as they are (a pending entry is already `Buy` there,
+/// pinned by `a_pending_entry_is_the_buy_level_until_it_fills`).
 fn frozen_coin_overlays(
     source: &moon_core::market::MarketDataSource,
     core: u64,
@@ -137,16 +185,23 @@ fn frozen_coin_overlays(
         super::charts::live_levels(row)
             .into_iter()
             .map(|level| CoinLevelDto {
-                kind: if row.pending && level.kind == LevelKindDto::Entry {
-                    LevelKindDto::Buy
-                } else {
-                    level.kind
-                },
+                kind: level.kind,
                 price: level.price,
                 core: core.to_string(),
                 core_name: name.to_string(),
                 is_short: row.is_short,
                 pending: row.pending,
+                uid: Some(row.uid.to_string()),
+                movable: crate::control::line_open(
+                    row.filled,
+                    row.fill_pct,
+                    row.stop_loss.is_some(),
+                    match level.kind {
+                        LevelKindDto::Take => moon_core::telegram::web::dto::OrderLineDto::Take,
+                        LevelKindDto::Stop => moon_core::telegram::web::dto::OrderLineDto::Stop,
+                        _ => moon_core::telegram::web::dto::OrderLineDto::Buy,
+                    },
+                ) && level.kind != LevelKindDto::TrailTake,
             }),
     );
     let volume = source
@@ -166,8 +221,8 @@ fn frozen_coin_overlays(
         is_short: row.is_short,
         pending: row.pending,
         entry: row.buy_price,
-        take: row.take_profit,
-        stop: row.stop_loss,
+        take: super::charts::drawn_take(row),
+        stop: super::charts::drawn_stop(row),
         strategy: row.strat_name.clone(),
         volume_usd: volume,
         pnl_pct,
@@ -1158,6 +1213,7 @@ fn chart_live_cursor_freshness_levels_and_mark_are_independent() {
     row.coin = "XALPHA".into();
     row.filled = true;
     row.fill_pct = 100.0;
+    row.sell_price = 120.0;
     row.take_profit = Some(120.0);
     row.stop_loss = Some(90.0);
     assert_eq!(
@@ -3171,4 +3227,224 @@ fn notification_saves_preserve_the_chat_report_view() {
     );
     super::settings::commit_settings(&mut file, 42, Default::default(), 100, chrono_tz::UTC);
     assert_eq!(file.chats[&42].report_view, Some(ReportView::Groups));
+}
+
+/// A stop belongs to a position: an order still waiting for its fill shows no stop level, a filled
+/// one does — the terminal's chart draws the stop from the fill on (`go(filled, stop_loss)`).
+///
+/// Mutation: drop the fill gate. A strategy's pending buy then shows a stop line beside an entry
+/// nobody holds, which is what the phone showed on Gate CENT.
+#[test]
+fn a_pending_order_shows_no_stop_level() {
+    use moon_core::telegram::web::dto::LevelKindDto;
+    let mut pending = resting_order(100.0, 110.0);
+    pending.filled = false;
+    pending.stop_loss = Some(95.0);
+    let kinds = |row: &moon_core::feed::OrderRow| {
+        super::charts::live_levels(row)
+            .into_iter()
+            .map(|level| level.kind)
+            .collect::<Vec<_>>()
+    };
+    assert!(!kinds(&pending).contains(&LevelKindDto::Stop));
+    let mut filled = pending.clone();
+    filled.filled = true;
+    assert!(kinds(&filled).contains(&LevelKindDto::Stop));
+}
+
+/// The live order sheet draws an entry held by a pending buy condition with the terminal's pending
+/// pen, so `live_levels` names it `Buy`, and `Entry` once it has filled, at the same price either way.
+///
+/// Mutation: send `Entry` for a pending row again. The sheet then draws the pending order's entry
+/// as a solid, filled line, where the terminal dashes it.
+#[test]
+fn a_pending_entry_is_the_buy_level_until_it_fills() {
+    use moon_core::telegram::web::dto::LevelKindDto;
+    let entry = |row: &moon_core::feed::OrderRow| {
+        super::charts::live_levels(row)
+            .into_iter()
+            .find(|level| matches!(level.kind, LevelKindDto::Buy | LevelKindDto::Entry))
+            .map(|level| (level.kind, level.price))
+    };
+    let mut row = resting_order(100.0, 110.0);
+    row.pending = true;
+    row.filled = false;
+    assert_eq!(entry(&row), Some((LevelKindDto::Buy, 100.0)));
+    row.pending = false;
+    row.filled = true;
+    row.fill_pct = 100.0;
+    assert_eq!(entry(&row), Some((LevelKindDto::Entry, 100.0)));
+    // A filled entry is never drawn as pending, even while the flag still lags behind.
+    row.pending = true;
+    assert_eq!(entry(&row), Some((LevelKindDto::Entry, 100.0)));
+}
+
+/// A liquidation print names the POSITION it closed: a sell liquidation order closes a long, a
+/// buy one a short; its price and quantity are the print's own `f32` as shortest decimals.
+#[test]
+fn a_liquidation_names_the_position_it_closed() {
+    use moon_core::feed::{Side, Tick};
+    let print = |side| Tick {
+        time_ms: 1_700_000_000_123.0,
+        price: 0.002481,
+        qty: 1234.5,
+        side,
+    };
+    let long = super::charts::liquidation_dto(&print(Side::Sell));
+    assert_eq!(
+        (long.t_ms, long.price.as_str(), long.qty, long.side),
+        (1_700_000_000_123, "0.002481", 1234.5, "long")
+    );
+    assert_eq!(
+        super::charts::liquidation_dto(&print(Side::Buy)).side,
+        "short"
+    );
+}
+
+/// End to end over a running session and a synthetic core: the market a chart holds gets its
+/// order book into the chart's read, best first and at most `BOOK_DEPTH` a side, and once the
+/// hold is released the store lets the market go after its linger and the chart's read has no
+/// book.
+///
+/// The hold here is the one the terminal host's lease turns into (`Backend::lease_mini_chart`:
+/// the pair in both open-market lists of `SessionManager::set_open`); the station's recorder
+/// path needs a real core's donor and is not driven here.
+/// `cargo test -p moon-tg chart_book_live -- --ignored --nocapture`.
+#[test]
+#[ignore = "drives a synthetic core"]
+fn chart_book_live_over_a_synthetic_core() {
+    use std::time::{Duration, Instant};
+
+    use crate::mini_app::tests::scale::ScaleHost;
+
+    let server = moon_core::config::ServerConfig {
+        id: 1,
+        uid: 1,
+        name: "Synthetic 1".into(),
+        active: true,
+        feed: Default::default(),
+        key: moon_core::config::Secret::new(""),
+        endpoint_override: String::new(),
+        endpoint_to_station: false,
+        group: "Synthetic".into(),
+        market: "SYNTH0".into(),
+        color: [0, 0, 0],
+        synthetic: true,
+        chart_bundle: String::new(),
+        default_alert_strategy: 0,
+        own_trade_config: false,
+        strat_slots: None,
+        manual_strategy: None,
+        trade: None,
+        transport: None,
+        workspace_membership: Default::default(),
+        total_mode: Default::default(),
+    };
+    let (wake, wakes) = moon_core::feed::feed_wake_pair();
+    let mut host = ScaleHost::with_servers(vec![server], Some(wake));
+    let market = "SYNTH0".to_string();
+    let held = vec![(1, market.clone())];
+    let source = host.session.market_source();
+    assert!(
+        super::charts::chart_book(&source, 1, &market).is_none(),
+        "no book before the market is held"
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let book = loop {
+        host.session.set_open(&held, &held);
+        host.session.drain();
+        if let Some(book) = super::charts::chart_book(&source, 1, &market) {
+            break book;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no book while the market is held"
+        );
+        let _ = wakes.recv();
+        wakes.clear();
+    };
+    println!(
+        "[live] held book: {} bids, {} asks, best bid {:?}, best ask {:?}, at_ms {}",
+        book.bids.len(),
+        book.asks.len(),
+        book.bids.first(),
+        book.asks.first(),
+        book.at_ms
+    );
+    let depth = moon_core::telegram::web::dto::BOOK_DEPTH;
+    assert!(book.bids.len() <= depth && book.asks.len() <= depth);
+    assert!(!book.bids.is_empty() && !book.asks.is_empty());
+    let price = |level: &(String, f64)| level.0.parse::<f64>().expect("a decimal price");
+    assert!(
+        price(&book.bids[0]) < price(&book.asks[0]),
+        "best bid under best ask"
+    );
+    assert!(book.bids.windows(2).all(|w| price(&w[0]) > price(&w[1])));
+    assert!(book.asks.windows(2).all(|w| price(&w[0]) < price(&w[1])));
+
+    // Released: past the five-second linger the market leaves the store, and the read with it.
+    let released = Instant::now();
+    let deadline = released + Duration::from_secs(20);
+    while super::charts::chart_book(&source, 1, &market).is_some() {
+        assert!(Instant::now() < deadline, "the book outlived the hold");
+        host.session.set_open(&[], &[]);
+        host.session.drain();
+        let _ = wakes.recv();
+        wakes.clear();
+    }
+    println!(
+        "[live] released: no book after {} ms",
+        released.elapsed().as_millis()
+    );
+}
+
+/// The exit follows the terminal's chart: its level is the exit order's own price (the Sell line,
+/// `g(filled, sell_price)`) once the entry has filled, whatever trailing does — for the level, the
+/// position card and the live take distance alike — and it is movable, as `/api/chart/move`
+/// takes it. Trailing's target is a separate mark, drawn only while trailing is on, never movable.
+///
+/// Mutation: draw the exit from `take_profit` again, or gate it on trailing. A normal position
+/// then shows no exit at all, or a line that is not the price a drag moves.
+#[test]
+fn the_exit_level_is_the_exit_orders_price() {
+    use moon_core::telegram::web::dto::{LevelKindDto, OrderLineDto};
+    let level = |row: &moon_core::feed::OrderRow, kind| {
+        super::charts::live_levels(row)
+            .into_iter()
+            .find(|level| level.kind == kind)
+            .map(|level| level.price)
+    };
+    let mut row = resting_order(100.0, 110.0);
+    row.sell_price = 103.0;
+    row.take_profit = Some(105.0);
+    row.ts_on = true;
+    row.filled = false;
+    assert_eq!(
+        level(&row, LevelKindDto::Take),
+        None,
+        "a pending entry has no exit"
+    );
+    assert_eq!(level(&row, LevelKindDto::TrailTake), None);
+    row.filled = true;
+    row.ts_on = false;
+    assert_eq!(
+        level(&row, LevelKindDto::Take),
+        Some(103.0),
+        "the exit order's price"
+    );
+    assert_eq!(
+        level(&row, LevelKindDto::TrailTake),
+        None,
+        "trailing off: no target"
+    );
+    row.ts_on = true;
+    assert_eq!(level(&row, LevelKindDto::Take), Some(103.0));
+    assert_eq!(level(&row, LevelKindDto::TrailTake), Some(105.0));
+    // The drawn exit is the one the move route takes.
+    assert!(crate::control::line_open(
+        row.filled,
+        row.fill_pct,
+        super::charts::drawn_stop(&row).is_some(),
+        OrderLineDto::Take
+    ));
 }

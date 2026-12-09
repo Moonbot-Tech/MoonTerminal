@@ -275,6 +275,14 @@ impl TgHost for TickHost {
         panic!("notify tick test must not toggle panic")
     }
 
+    /// This fixture has no sessions, so no stop desk.
+    fn stop_desk(&mut self) -> moon_app::manual_trading::StopDesk<'_> {
+        panic!("no stop desk")
+    }
+
+    /// No desk to tick.
+    fn tick_stop_desk(&mut self) {}
+
     /// Reconnects are outside this fixture.
     fn request_reconnect(&mut self, _core: u64) {
         panic!("notify tick test must not reconnect")

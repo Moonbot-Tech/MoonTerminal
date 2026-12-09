@@ -27,7 +27,9 @@
 //! the Mini App shows and commands, taken the terminal's way — orders, balances and their repairs,
 //! strategies with their version archive (`strategies.sqlite`, exchanged with terminals by
 //! `strat_db::sync`), the core's health and run state (the Ready-time requests), the Assets
-//! publications with the periodic price refresh they are priced by.
+//! publications with the periodic price refresh they are priced by, and — while the Mini App
+//! itself is open, not for Control or `[mcp]` alone — the core's detects for its Detects feed
+//! (`feed.detects`, set by `moon-station`).
 //! Still off: the full-size rings, the core's own Telegram, the API-key poll, transfer assets,
 //! trade sounds and the kline recorder — nothing the Mini App shows.
 //!
@@ -124,8 +126,11 @@ pub fn with_application(config: moonproto::ClientConfig) -> moonproto::ClientCon
 /// by the core's timezone read from the Ping (`feed::live::ping_clock`). Only a core older than
 /// the log subscription still sends it.
 ///
-/// `Detect` stays for the bot alone: with `feed.detects` off no detect reaches the store, and
-/// only one whose strategy has `ReportToTelegram` leaves the feed, as a Telegram event.
+/// `Detect` stays for two readers. With `feed.detects` off — the light station, and an account
+/// station opened for Control or `[mcp]` alone — no detect reaches the store, and only one whose
+/// strategy has `ReportToTelegram` leaves the feed, as a Telegram event for the bot. With it on —
+/// the station serving the Mini App — the store keeps them too, for the Mini App's Detects feed
+/// (`POST /api/detects`).
 pub fn keeps_reports(event: &Event) -> bool {
     matches!(
         event,

@@ -1,10 +1,10 @@
 //! `moon-app` must never link the window stack — GPUI or MoonUI, under any spelling.
 //!
 //! That absence is the crate's whole reason to exist: the station is a headless Linux server that
-//! will call these rules to serve the Telegram Mini App, and it cannot carry a window toolkit. A
-//! single convenient `use` of a GPUI type here would compile fine for the terminal and break the
-//! station only on the day it starts depending on this crate. So the boundary is checked on every
-//! test run, by reading the crate's own manifest as TOML and its sources as text.
+//! calls these rules, through `moon-tg`'s Mini App routes, and it cannot carry a window toolkit. A
+//! single convenient `use` of a GPUI type here would compile fine for the terminal and break only
+//! the station's static musl build, which a Windows run never compiles. So the boundary is checked
+//! on every test run, by reading the crate's own manifest as TOML and its sources as text.
 
 use std::fs;
 use std::path::{Path, PathBuf};

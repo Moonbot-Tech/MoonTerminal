@@ -1,0 +1,59 @@
+/* The ON / OFF pill.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+.strategy-row .cmd,
+.core-detail .cmd {
+    min-height: 44px;
+}
+
+/* ON / OFF pill: the app's one on/off look (strategies, core detail switches). */
+.pill {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    min-width: 64px;
+    min-height: 32px;
+    padding: 0 var(--sp-3-5);
+    border: 1.5px solid var(--line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--sub);
+    font-family: var(--font-mono);
+    font-size: var(--fs-small);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+}
+
+/* A tappable pill keeps a 44px target around its visible shape. */
+button.pill {
+    min-height: 44px;
+    cursor: pointer;
+}
+
+/* ON reads from its own tokens: the dark palette's --pos is too faint for a label on a card. */
+.pill.on {
+    border-color: var(--pill-on);
+    color: var(--pill-on);
+    background-color: var(--pill-on-fill);
+}
+
+.pill.off {
+    border-color: var(--line);
+    color: var(--hint);
+}
+
+.pill.pending {
+    border-style: dashed;
+    opacity: .55;
+}
+
+.pill.unknown {
+    border-style: dashed;
+    color: var(--hint);
+}
+
+button.pill:disabled {
+    cursor: default;
+}

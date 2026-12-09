@@ -85,6 +85,11 @@ impl TgHost for ProbeHost {
     fn toggle_panic_sell(&mut self, _: u64, _: String) -> bool {
         panic!("unexpected control")
     }
+    /// The bot's own desk, as on the station.
+    fn stop_desk(&mut self) -> moon_app::manual_trading::StopDesk<'_> {
+        self.state.stop_desk(&self.session)
+    }
+
     /// Reports never reconnect a core.
     fn request_reconnect(&mut self, _: u64) {
         panic!("unexpected reconnect")

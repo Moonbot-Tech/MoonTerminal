@@ -2,14 +2,15 @@
 // checks entry-volume rendering and the owner commands the page sends. No core, no bot, no network.
 //
 //   node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>]
+//       [--viewports 360x780,820x1180]
 //
 // Exits non-zero when an interaction check fails or the page throws.
 
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
-import { CHART_ORDER, CHART_TRADE, COIN, TRADE_TICK_COUNT, coinCoreLevelPrices, coinFeed, liveFeed, tradeTicks } from "./tick_fixtures.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { CHART_ORDER, CHART_TRADE, COIN, COIN_PRICE, HISTORY_FAR_PRICE, TRADE_TICK_COUNT, coinBook, coinCoreLevelPrices, coinFeed, coinHistory, liveFeed, tradeTicks } from "./tick_fixtures.mjs";
 
 const require = createRequire(import.meta.url);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -17,6 +18,20 @@ const ROOT = path.resolve(HERE, "..", "..");
 const WEB = path.join(ROOT, "crates", "moon-core", "src", "telegram", "web");
 const LOCALES = path.join(ROOT, "locales");
 const FIXTURES = path.join(HERE, "fixtures");
+// The host's own table of the page's files (`js!("…")` / `css!("…")` in assets.rs): the preview
+// serves exactly these, so a module the host would not serve fails here too.
+const SERVED = (() => {
+    const table = fs.readFileSync(path.join(WEB, "assets.rs"), "utf8");
+    const out = new Map();
+    for (const m of table.matchAll(/\b(js|css)!\("([^"]+)"\)/g)) out.set("/" + m[2], m[1] === "js" ? "text/javascript" : "text/css");
+    if (!out.has("/js/app.js")) throw new Error("assets.rs lists no /js/app.js");
+    return out;
+})();
+// /theme.css is rendered by moon-core (telegram/web/theme.rs); a Rust test pins this copy to it.
+const THEME_SNAPSHOT = path.join(HERE, "theme.snapshot.css");
+// What index.html's __MODULE_PRELOADS__ becomes on the host (assets.rs module_preloads).
+const MODULE_PRELOADS = [...SERVED].filter(([, type]) => type === "text/javascript")
+    .map(([p]) => `    <link rel="modulepreload" href="${p}">\n`).join("");
 
 /**
  * Read output folder, label locale, and optional screen name from the process arguments.
@@ -26,7 +41,7 @@ const FIXTURES = path.join(HERE, "fixtures");
  * @throws {Error} If an argument is unrecognized or output path resolution fails.
  */
 function args() {
-    const out = { out: path.join(HERE, "out"), locale: "ru", only: null };
+    const out = { out: path.join(HERE, "out"), locale: "ru", only: null, viewports: null };
     const argv = process.argv.slice(2);
     for (let i = 0; i < argv.length; i++) {
         const key = argv[i];
@@ -34,13 +49,26 @@ function args() {
         if (key === "--out") out.out = path.resolve(value);
         else if (key === "--locale") out.locale = value;
         else if (key === "--only") out.only = value;
+        else if (key === "--viewports") out.viewports = parseViewports(value);
         else if (key === "--help" || key === "-h") {
-            console.log("usage: node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>]");
+            console.log("usage: node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>] [--viewports WxH,WxH]");
             process.exit(0);
         } else throw new Error(`unknown argument ${key}`);
         i++;
     }
     return out;
+}
+
+/**
+ * Parse `360x780,820x1180` into viewports that replace the default set for screens without
+ * their own. A malformed entry is an error, so a typo never silently shoots the defaults.
+ */
+function parseViewports(text) {
+    return String(text || "").split(",").map((part) => {
+        const m = /^(\d+)x(\d+)$/.exec(part.trim());
+        if (!m) throw new Error(`bad viewport ${part}; expected WIDTHxHEIGHT`);
+        return { width: +m[1], height: +m[2] };
+    });
 }
 
 // playwright-core and js-yaml from the tool's own node_modules.
@@ -116,9 +144,12 @@ const THEMES = ["light", "dark"];
 const OK = { ok: true, armed: null, error: null };
 
 // One page with a stubbed Telegram.WebApp and every request answered from `api`.
-async function openPage(browser, html, viewport, theme, api, log) {
-    const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+async function openPage(browser, html, viewport, theme, api, log, contextOpts = {}) {
+    const { clock, beforeGoto, ...newContextOpts } = contextOpts;
+    const context = await browser.newContext({ viewport, deviceScaleFactor: 2, ...newContextOpts });
     const page = await context.newPage();
+    // A fake clock that still runs at real speed until a check fast-forwards it.
+    if (clock) await page.clock.install();
     page.on("pageerror", (error) => log.errors.push(String(error)));
     page.on("console", (msg) => {
         if (msg.type() === "error") log.errors.push(msg.text());
@@ -161,10 +192,16 @@ async function openPage(browser, html, viewport, theme, api, log) {
         const url = new URL(request.url());
         if (url.hostname === "telegram.org") return route.fulfill({ body: "", contentType: "text/javascript" });
         if (url.pathname === "/") return route.fulfill({ body: html, contentType: "text/html" });
-        if (url.pathname === "/app.css") return route.fulfill({ path: path.join(WEB, "app.css"), contentType: "text/css" });
-        if (url.pathname === "/app.js") return route.fulfill({ path: path.join(WEB, "app.js"), contentType: "text/javascript" });
+        if (url.pathname === "/theme.css") {
+            log.assets.add(url.pathname);
+            return route.fulfill({ path: THEME_SNAPSHOT, contentType: "text/css" });
+        }
+        if (SERVED.has(url.pathname)) {
+            log.assets.add(url.pathname);
+            return route.fulfill({ path: path.join(WEB, url.pathname), contentType: SERVED.get(url.pathname) });
+        }
         const raw = request.postData() || "";
-        log.sent.push({ path: url.pathname, raw });
+        log.sent.push({ path: url.pathname, raw, at: Date.now() });
         const handler = api[url.pathname];
         if (!handler) return route.fulfill({ status: 404, body: "" });
         const reply = typeof handler === "function" ? handler(raw) : { body: handler };
@@ -175,6 +212,8 @@ async function openPage(browser, html, viewport, theme, api, log) {
             contentType: "application/json",
         });
     });
+    // A WebSocket route patches the page's WebSocket from an init script, so it goes in first.
+    if (beforeGoto) await beforeGoto(page);
     await page.goto("http://miniapp.preview/");
     return { page, context };
 }
@@ -183,6 +222,7 @@ async function openPage(browser, html, viewport, theme, api, log) {
 // A save on this page echoes into the next read so a later visit is not a stale draft.
 function defaultApi() {
     let notifySaved = null;
+    const detectsStart = Date.now();
     return {
         "/api/session": { ok: true },
         "/api/report": (raw) => {
@@ -199,6 +239,21 @@ function defaultApi() {
         "/api/trade/ticks": () => ({ body: tradeTicks("ok") }),
         "/api/order/ticks": liveFeed(),
         "/api/notify": () => ({ body: notifySaved || fixture("notify") }),
+        "/api/detects": (raw) => ({ body: detectsReply(raw, detectsStart) }),
+        "/api/chart/market": (raw) => ({ body: chartMarketReply(raw) }),
+        "/api/markets/search": (raw) => ({ body: searchReply(raw) }),
+        "/api/chart/order": (raw) => {
+            let posted = {};
+            try { posted = JSON.parse(raw || "{}"); } catch { posted = {}; }
+            return { body: fixture(posted.side === "buy" ? "chart_buy_sent" : "chart_order_sent") };
+        },
+        "/api/chart/intent": { state: "absent", result: null },
+        "/api/chart/move": OK,
+        "/api/chart/take": OK,
+        "/api/chart/cancel_buys": OK,
+        "/api/chart/join": OK,
+        "/api/chart/split": OK,
+        "/api/chart/leverage": OK,
         "/api/notify/save": (raw) => {
             let posted = {};
             try { posted = JSON.parse(raw || "{}"); } catch { posted = {}; }
@@ -218,9 +273,52 @@ function defaultApi() {
     };
 }
 
+// One AddToChart detect, sent only to a page that asked for them.
+const ATC_DETECT = {
+    core: "1002", core_name: "BinF1", seq: 18, market: "XRPUSDT", coin: "XRP",
+    time_ms: 1765199990000, ttl_ms: 90000, strat_name: "Chart marks", kind: 4, kind_label: "AddToChart",
+    is_short: false, is_alert: false, add_to_chart: 1, text: "",
+};
+
+/**
+ * The detects fixture as a station answers it: the fixture's `now_ms` is pinned to `start` (the
+ * page's opening), `now_ms` is the real now, and a card whose lifetime has run out by then is
+ * left out, so the fixture's cards age and expire as live ones do. `extra` rows join the list.
+ */
+function detectsReply(raw, start, extra = []) {
+    let posted = {};
+    try { posted = JSON.parse(raw || "{}"); } catch { posted = {}; }
+    const base = fixture("detects");
+    const shift = start - base.now_ms;
+    const now = Date.now();
+    const rows = [...extra, ...base.detects, ...(posted.show_add_to_chart === true ? [ATC_DETECT] : [])]
+        .map((d) => ({ ...d, time_ms: d.time_ms + shift }))
+        .filter((d) => d.time_ms + d.ttl_ms > now)
+        .sort((a, b) => b.time_ms - a.time_ms);
+    return { run: base.run, now_ms: now, detects: rows };
+}
+
+/** /api/chart/market: the coin feed's market is a futures one with a position, any other spot. */
+function chartMarketReply(raw) {
+    let posted = {};
+    try { posted = JSON.parse(raw || "{}"); } catch { posted = {}; }
+    const base = fixture(posted.core === COIN.core ? "chart_market_futures" : "chart_market_spot");
+    return { ...base, core: String(posted.core), market: posted.market };
+}
+
+/** /api/markets/search: the fixture's markets whose coin starts with the query. */
+function searchReply(raw) {
+    let posted = {};
+    try { posted = JSON.parse(raw || "{}"); } catch { posted = {}; }
+    const query = String(posted.query || "").toUpperCase();
+    const all = fixture("markets_search");
+    const list = posted.core === all.futures_core.core ? all.futures_core.markets : all.spot_core.markets;
+    return { markets: list.filter((m) => query && m.coin.startsWith(query)) };
+}
+
 const settle = (page) => page.waitForTimeout(350);
 const nav = async (page, tab) => {
-    await page.click(`#app-nav button[data-tab="${tab}"]`);
+    await page.click(`#app-nav button[data-tab="${tab}"], .app-header button[data-tab="${tab}"]`);
     await settle(page);
 };
 /** Enter the notification category so legacy form checks still test the same controls. */
@@ -235,18 +333,21 @@ const openFirstGroup = async (page, tab) => {
     await settle(page);
 };
 
-// The bar is five buttons, in this order, and the removed Balances tab stays gone.
+// The bar is five buttons, in this order, Report and Settings sit in the header, and the removed
+// Balances tab stays gone.
 async function assertNav(page) {
     const state = await page.evaluate(() => {
         const buttons = [...document.querySelectorAll("#app-nav button")];
+        const header = [...document.querySelectorAll(".app-header button[data-tab]")];
         return {
             tabs: buttons.map((node) => node.getAttribute("data-tab")),
+            header: header.map((node) => node.getAttribute("data-tab")),
             stray: !!document.querySelector('[data-tab="balances"]'),
         };
     });
-    const wanted = "report,cores,deals,strategies,settings";
-    if (state.tabs.join(",") !== wanted || state.stray) {
-        throw new Error(`nav must be five buttons ${wanted} and no balances tab: ${JSON.stringify(state)}`);
+    const wanted = "cores,deals,detects,strategies,chart";
+    if (state.tabs.join(",") !== wanted || state.header.join(",") !== "report,settings" || state.stray) {
+        throw new Error(`nav must be ${wanted}, header report,settings, no balances tab: ${JSON.stringify(state)}`);
     }
 }
 
@@ -415,14 +516,16 @@ const openChartOrder = async (p) => {
 };
 const chartDrawn = (p) => p.waitForSelector("#sheet .chart-wrap[data-ticks]");
 const chartBox = async (p, title) => {
-    await p.waitForSelector("#sheet .chart-state-title");
-    const text = await p.locator("#sheet .chart-state-title").innerText();
+    // An open sheet's chart, else the Chart tab's.
+    const root = (await p.$("#sheet:not([hidden]) .chart-area")) ? "#sheet" : "#coin-view";
+    await p.waitForSelector(`${root} .chart-state-title`);
+    const text = await p.locator(`${root} .chart-state-title`).innerText();
     if (text !== title) throw new Error(`chart state must read ${JSON.stringify(title)}, got ${JSON.stringify(text)}`);
 };
 // The chart's own drawn boxes: time labels and axis tags never intersect, nor leave the canvas.
 // `minTags`: the level and price tags the chart must draw; a closed trade draws none.
 const axisOverlaps = (p, minTags = 2) => p.evaluate((minTags) => {
-    const cv = document.querySelector("#sheet canvas");
+    const cv = (document.querySelector("#sheet:not([hidden]) canvas") || document.querySelector("#coin-view canvas"));
     const box = cv.getBoundingClientRect();
     const drawn = cv.drawnBoxes;
     const errors = [];
@@ -439,23 +542,69 @@ const axisOverlaps = (p, minTags = 2) => p.evaluate((minTags) => {
     }
     return errors;
 }, minTags).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
-// The live chart's default vertical window: 10 % of the reference price, widened only as far as
-// an order line or a print in view needs, and every order line inside it.
+// The live chart's vertical window under the terminal's order-line cap (moon-chart view.rs
+// `admit_order_band`, restated here from the source, not read from the page): the prints and
+// fills in view first, the order lines admitted only up to half their span beyond them, never less
+// than 0.5 % of their middle. Every admitted line is inside the window; a line past the cap is
+// off the plot and drawn as an edge mark with its price. `off`: lines that must be past it. The
+// sheets keep their 10 % of the price, widened only as far as the admitted span needs; the Chart
+// tab's live "A" is that span around the last print, ×1.20, held until it moves 15 %.
 const LIVE_SHARE = 0.10;
-const liveScaleProblems = (p, ref, lines) => p.evaluate(({ ref, lines, share }) => {
-    const wrap = document.querySelector("#sheet .chart-wrap");
+const liveScaleProblems = (p, ref, lines, off = []) => p.evaluate(({ ref, lines, off, share }) => {
+    const wrap = (document.querySelector("#sheet:not([hidden]) .chart-wrap") || document.querySelector("#coin-view .chart-wrap"));
+    const sheet = !!document.querySelector("#sheet:not([hidden]) .chart-wrap");
+    const drawn = wrap.querySelector("canvas").drawnBoxes || {};
     const lo = +wrap.getAttribute("data-lo");
     const hi = +wrap.getAttribute("data-hi");
     const errors = [];
     if (!(hi > lo)) return [`no price window: ${lo}..${hi}`];
     const width = hi - lo;
-    const need = Math.max(share * ref, (Math.max(ref, ...lines) - Math.min(ref, ...lines)) * 1.12);
+    // The Chart tab's fit counts the fills in view as window data, the sheet's does not.
+    const prints = drawn.prints || null;
+    const fills = sheet ? null : drawn.fills || null;
+    const data = prints && fills ? { lo: Math.min(prints.lo, fills.lo), hi: Math.max(prints.hi, fills.hi) } : prints || fills;
+    let band = data;
+    if (lines.length) {
+        const olo = Math.min(...lines);
+        const ohi = Math.max(...lines);
+        if (!data) band = { lo: olo, hi: ohi };
+        else {
+            const slack = Math.max((data.hi - data.lo) * 0.5, Math.abs((data.lo + data.hi) / 2) * 0.005);
+            band = { lo: Math.min(data.lo, Math.max(olo, data.lo - slack)), hi: Math.max(data.hi, Math.min(ohi, data.hi + slack)) };
+        }
+    }
+    const marks = drawn.edgeMarks || [];
+    const marked = (price) => marks.some((m) => Math.abs(m.price - price) < 1e-9);
+    // Inside, give or take the live centre's 10 % buffer.
+    const slackIn = width * 0.05;
+    for (const price of lines) {
+        const admitted = !band || (price >= band.lo - 1e-9 && price <= band.hi + 1e-9);
+        const inside = price >= lo && price <= hi;
+        if (admitted && (price < lo - slackIn || price > hi + slackIn)) errors.push(`admitted line ${price} is outside ${lo}..${hi}`);
+        if (!inside && !marked(price)) errors.push(`off-plot line ${price} has no edge mark`);
+    }
+    for (const price of off) {
+        if (price >= lo && price <= hi) errors.push(`far line ${price} stretched the window ${lo}..${hi}`);
+        if (!marked(price)) errors.push(`far line ${price} has no edge mark: ${JSON.stringify(marks)}`);
+    }
+    const span = band ? { lo: Math.min(band.lo, ref), hi: Math.max(band.hi, ref) } : { lo: ref, hi: ref };
+    if (!sheet) {
+        if (ref < lo || ref > hi) errors.push(`the price ${ref} is outside ${lo}..${hi}`);
+        if (wrap.getAttribute("data-follow") === "1" && band) {
+            const cap = Math.max(ref - span.lo, span.hi - ref, ref * 0.0005) * 2 * 1.2 * 1.15;
+            if (width > cap * 1.001) errors.push(`live "A" window ${width} is wider than the order-line cap ${cap}`);
+        }
+        if (width > ref * 0.5) errors.push(`an auto-fitted window ${width} is far wider than its data`);
+        return errors;
+    }
+    const need = Math.max(share * ref, (span.hi - span.lo) * 1.12);
     if (width < share * ref * 0.999) errors.push(`window ${width} is narrower than ${share * 100}% of ${ref}`);
     if (width > need * 1.2) errors.push(`window ${width} is wider than the ${need} it needs`);
-    for (const price of [ref, ...lines]) if (price < lo || price > hi) errors.push(`${price} is outside ${lo}..${hi}`);
+    if (ref < lo || ref > hi) errors.push(`the price ${ref} is outside ${lo}..${hi}`);
     return errors;
-}, { ref, lines, share: LIVE_SHARE }).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
-// A far take profit, 30 % above the price: the window must widen to hold it.
+}, { ref, lines, off, share: LIVE_SHARE }).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
+// A far take profit, 30 % above the price: past the order-line cap once prints are in view, so
+// it is drawn off the plot as an edge mark; before the first print it is all there is to fit.
 const FAR_TAKE = 3.15;
 const farTakeFeed = (opts) => {
     const feed = liveFeed(opts);
@@ -502,9 +651,31 @@ const glyphProblems = (p, rowSel) => p.evaluate((rowSel) => {
     }
     return errors;
 }, rowSel).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
-const refOf = (p) => p.evaluate(() => +document.querySelector("#sheet .chart-wrap").getAttribute("data-ref"));
+const refOf = (p) => p.evaluate(() => +(document.querySelector("#sheet:not([hidden]) .chart-wrap") || document.querySelector("#coin-view .chart-wrap")).getAttribute("data-ref"));
 // Coin chart: the order row's coin opens every core's view of that market.
 const COIN_ORDER = { ...CHART_ORDER, coin: COIN.coin, market: COIN.market, core: COIN.core };
+/**
+ * Wrap a coin feed so the tab's own core (`COIN.core`) holds nothing on the coin until
+ * `handler.placed` is set; from then on it holds one manual pending buy with no strategy, as an
+ * order placed from the chart arrives. The other cores answer as `feed` does.
+ */
+function ownOrderLater(feed) {
+    const own = String(COIN.core);
+    const entry = +(COIN_PRICE * 0.994).toFixed(6);
+    const handler = (raw) => {
+        const reply = feed(raw);
+        const body = reply.body;
+        body.positions = (body.positions || []).filter((p) => p.core !== own);
+        body.levels = (body.levels || []).filter((l) => l.core !== own);
+        if (handler.placed) {
+            body.positions = [{ core: own, core_name: "CORE_A", is_short: false, pending: true, entry, take: null, stop: null, strategy: "", volume_usd: 50, pnl_pct: null }, ...body.positions];
+            body.levels.push({ core: own, core_name: "CORE_A", is_short: false, pending: true, uid: "70010", kind: "buy", price: entry, movable: true });
+        }
+        return reply;
+    };
+    handler.placed = false;
+    return handler;
+}
 const coinApi = (feed) => ({
     "/api/orders": { orders: [COIN_ORDER], can_control: true },
     "/api/order/ticks": liveFeed(),
@@ -527,9 +698,9 @@ const coinStrategies = () => {
 const openCoinFromOrder = async (p) => {
     await nav(p, "deals"); await p.click('[data-seg="orders"]'); await openFirstGroup(p, "orders");
     await p.click('section[data-tab="orders"] .order-row .coin-btn');
-    await p.waitForSelector("#sheet.coin-sheet");
+    await p.waitForSelector("#coin-view");
 };
-const coinDrawn = (p) => p.waitForSelector("#sheet .chart-wrap[data-ticks]");
+const coinDrawn = (p) => p.waitForSelector("#coin-view .chart-wrap[data-ticks]");
 // A coin button is a real button, at least 44 px tall, in the accent colour.
 const coinButtonProblems = (p, selector) => p.evaluate((selector) => {
     const nodes = [...document.querySelectorAll(selector)];
@@ -544,7 +715,7 @@ const coinButtonProblems = (p, selector) => p.evaluate((selector) => {
 }, selector).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
 // Every level label and axis tag the coin chart draws stays on the canvas and apart.
 const labelOverlaps = (p, lines) => p.evaluate((lines) => {
-    const cv = document.querySelector("#sheet canvas");
+    const cv = (document.querySelector("#sheet:not([hidden]) canvas") || document.querySelector("#coin-view canvas"));
     const box = cv.getBoundingClientRect();
     const drawn = cv.drawnBoxes;
     if (!drawn || !drawn.labels) return ["coin chart exposes no label boxes"];
@@ -565,7 +736,7 @@ const labelOverlaps = (p, lines) => p.evaluate((lines) => {
 // sell down with the apex on the price, the body 12 px long and 9 px wide, entry and exit joined
 // by one dashed connector. `deals`: how many complete deals the frame must show.
 const dealMarkProblems = (p, deals) => p.evaluate((deals) => {
-    const drawn = document.querySelector("#sheet canvas").drawnBoxes;
+    const drawn = (document.querySelector("#sheet:not([hidden]) canvas") || document.querySelector("#coin-view canvas")).drawnBoxes;
     const errors = [];
     if (!drawn || !drawn.arrows) return ["chart exposes no arrow boxes"];
     if (drawn.arrows.length !== deals * 2) errors.push(`expected ${deals * 2} arrows, got ${drawn.arrows.length}`);
@@ -584,7 +755,7 @@ const dealMarkProblems = (p, deals) => p.evaluate((deals) => {
 }, deals).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
 // Only the picked core's order lines are drawn: `lines` labels and level tags, plus the price tag.
 const pickedLines = (p, lines) => p.evaluate((lines) => {
-    const drawn = document.querySelector("#sheet canvas").drawnBoxes;
+    const drawn = (document.querySelector("#sheet:not([hidden]) canvas") || document.querySelector("#coin-view canvas")).drawnBoxes;
     const errors = [];
     if (drawn.labels.length !== lines) errors.push(`expected ${lines} level labels, got ${drawn.labels.length}`);
     if (drawn.tags.length !== lines + 1) errors.push(`expected ${lines} level tags and the price tag, got ${drawn.tags.length}`);
@@ -644,6 +815,20 @@ const CHART_SCREENS = [
         await liveScaleProblems(p, 2.4185, [2.439, 2.4185, 2.392]);
         await axisOverlaps(p);
     } },
+    // An order still waiting for its fill: its entry is the pending buy line, dashed in the legend
+    // as on the plot, never the solid filled entry.
+    { name: "chart-live-pending", api: () => chartOrders(liveFeed({ pending: true })), run: async (p, t) => {
+        await openChartOrder(p);
+        await p.waitForSelector("#sheet .chart-wrap canvas");
+        await p.waitForFunction(() => !document.querySelector("#sheet .chart-legend").hidden, null, { timeout: 5000 });
+        const swatches = await p.evaluate(() => [...document.querySelectorAll("#sheet .chart-legend span")].map((s) => {
+            const i = s.querySelector("i");
+            return { text: s.textContent, style: i && !i.classList.contains("dot") ? getComputedStyle(i).borderTopStyle : "" };
+        }));
+        const buy = swatches.find((s) => s.text === t.mini_chart_buy_order);
+        if (!buy || buy.style !== "dashed") throw new Error(`a pending entry shows as the dashed buy order: ${JSON.stringify(swatches)}`);
+        if (swatches.some((s) => s.text === t.mini_chart_entry)) throw new Error(`a pending order draws no filled entry: ${JSON.stringify(swatches)}`);
+    } },
     { name: "chart-live-waiting-far-take", api: () => chartOrders(farTakeFeed({ mode: "quiet" })), run: async (p, t) => {
         await openChartOrder(p); await chartBox(p, t.mini_chart_live_no_tape);
         await liveScaleProblems(p, 2.4185, [FAR_TAKE, 2.4185, 2.392]);
@@ -655,7 +840,8 @@ const CHART_SCREENS = [
     } },
     { name: "chart-live-far-take", api: () => chartOrders(farTakeFeed()), run: async (p) => {
         await openChartOrder(p); await chartDrawn(p); await settle(p);
-        await liveScaleProblems(p, await refOf(p), [FAR_TAKE, 2.4185, 2.392]);
+        // Past the cap: off the plot, an edge mark at the top with its price.
+        await liveScaleProblems(p, await refOf(p), [FAR_TAKE, 2.4185, 2.392], [FAR_TAKE]);
     } },
     { name: "trades-long-core-name", api: LONG_TRADES, run: async (p) => {
         await nav(p, "deals"); await p.click('[data-seg="trades"]');
@@ -708,7 +894,7 @@ const CHART_SCREENS = [
     }, run: async (p) => {
         await openChartOrder(p); await chartDrawn(p); await settle(p);
         const problems = await p.evaluate(() => {
-            const cv = document.querySelector("#sheet canvas");
+            const cv = (document.querySelector("#sheet:not([hidden]) canvas") || document.querySelector("#coin-view canvas"));
             const W = cv.getBoundingClientRect().width;
             const frame = cv.previewFrame;
             const errors = [];
@@ -744,33 +930,34 @@ const CHART_SCREENS = [
     } },
     { name: "coin-sheet-ticks", api: () => coinApi(coinFeed()), run: async (p, t) => {
         await openCoinFromOrder(p); await coinDrawn(p); await settle(p);
-        if (!(await p.locator("#sheet .live-tag").innerText()).includes(t.mini_chart_live)) throw new Error("coin sheet must show the live tag");
-        if (await p.locator("#sheet .coin-core-row").count() !== 6) throw new Error("coin sheet must list all six cores");
-        // Nothing picked: no order lines, the scale follows the price, the deals are drawn.
-        await liveScaleProblems(p, await refOf(p), []);
-        await pickedLines(p, 0);
+        if (!(await p.locator("#coin-view .live-tag").innerText()).includes(t.mini_chart_live)) throw new Error("coin sheet must show the live tag");
+        if (await p.locator("#coin-view .coin-core-row").count() !== 6) throw new Error("coin sheet must list all six cores");
+        // The tab's own core is picked from the start: its three lines, the scale holds them.
+        await liveScaleProblems(p, await refOf(p), coinCoreLevelPrices(COIN.core));
+        await pickedLines(p, 3);
         await dealMarkProblems(p, 2);
     } },
     { name: "coin-sheet-1m", api: () => coinApi(coinFeed()), run: async (p) => {
         await openCoinFromOrder(p); await coinDrawn(p);
-        await p.click('#sheet .coin-modes [data-range="1m"]');
-        await p.waitForFunction(() => document.querySelector('#sheet .coin-modes [data-range="1m"]').classList.contains("on")
-            && +(document.querySelector("#sheet .chart-wrap") || {}).getAttribute?.("data-span") > 3600000, null, { timeout: 5000 });
+        await p.click('#coin-view .coin-modes [data-range="1m"]');
+        await p.waitForFunction(() => document.querySelector('#coin-view .coin-modes [data-range="1m"]').classList.contains("on")
+            && +(document.querySelector("#coin-view .chart-wrap") || {}).getAttribute?.("data-span") > 3600000, null, { timeout: 5000 });
         await settle(p);
-        await pickedLines(p, 0);
+        await pickedLines(p, 3);
     } },
     { name: "coin-many-cores", api: () => coinApi(coinFeed()), run: async (p) => {
         await openCoinFromOrder(p); await coinDrawn(p); await settle(p);
-        await pickedLines(p, 0);
-        // A tap on a core card highlights that core and draws its lines alone.
-        await p.click('#sheet .coin-core-row[data-core="2004"]'); await settle(p);
+        await pickedLines(p, 3);
+        await openCores(p);
+        // A tap on another core card highlights that core and draws its lines alone.
+        await p.click('#coin-view .coin-core-row[data-core="2004"]'); await settle(p);
         await labelOverlaps(p, 3);
         await pickedLines(p, 3);
         await liveScaleProblems(p, await refOf(p), coinCoreLevelPrices(2004));
-        const hl = await p.locator("#sheet .coin-core-row.hl").count();
-        if (hl !== 1 || !(await p.$('#sheet .coin-core-row.hl[data-core="2004"]'))) throw new Error(`exactly CORE_D must be highlighted, got ${hl}`);
+        const hl = await p.locator("#coin-view .coin-core-row.hl").count();
+        if (hl !== 1 || !(await p.$('#coin-view .coin-core-row.hl[data-core="2004"]'))) throw new Error(`exactly CORE_D must be highlighted, got ${hl}`);
         // Polls patch the cards in place, so keyboard focus and the highlight survive them.
-        await p.focus('#sheet .coin-core-row[data-core="2004"]');
+        await p.focus('#coin-view .coin-core-row[data-core="2004"]');
         await p.waitForTimeout(2500);
         const kept = await p.evaluate(() => {
             const a = document.activeElement;
@@ -779,53 +966,1044 @@ const CHART_SCREENS = [
         if (!kept) throw new Error(`focus or highlight lost across polls`);
         await pickedLines(p, 3);
         // A second tap lets go of the core and its lines.
-        await p.click('#sheet .coin-core-row[data-core="2004"]'); await settle(p);
+        await p.click('#coin-view .coin-core-row[data-core="2004"]'); await settle(p);
         await pickedLines(p, 0);
-        await p.click('#sheet .coin-core-row[data-core="2004"]'); await settle(p);
-        await p.locator("#sheet .coin-cards").scrollIntoViewIfNeeded();
+        await p.click('#coin-view .coin-core-row[data-core="2004"]'); await settle(p);
+        await p.locator("#coin-view .coin-cards").scrollIntoViewIfNeeded();
     } },
     // One core picked: its lines, labels and tags alone, the frame kept on the chart.
     { name: "coin-picked-core", api: () => coinApi(coinFeed()), run: async (p) => {
         await openCoinFromOrder(p); await coinDrawn(p); await settle(p);
-        await p.click('#sheet .coin-core-row[data-core="2004"]'); await settle(p);
+        await openCores(p);
+        await p.click('#coin-view .coin-core-row[data-core="2004"]'); await settle(p);
         await labelOverlaps(p, 3);
         await pickedLines(p, 3);
         await dealMarkProblems(p, 2);
-        await p.locator("#sheet .chart-wrap").scrollIntoViewIfNeeded();
+        await p.locator("#coin-view .chart-wrap").scrollIntoViewIfNeeded();
     } },
     { name: "coin-not-watching", api: () => coinApi(coinFeed({ mode: "no_tape" })), run: async (p, t) => {
         await openCoinFromOrder(p);
-        await p.waitForSelector("#sheet .coin-watch-note:not([hidden])");
-        const text = await p.locator("#sheet .coin-watch-note").innerText();
+        await p.waitForSelector("#coin-view .coin-watch-note:not([hidden])");
+        const text = await p.locator("#coin-view .coin-watch-note").innerText();
         if (!text.includes(t.mini_coin_watch_title.replace("{coin}", COIN_ORDER.coin))) throw new Error(`watch note reads ${JSON.stringify(text)}`);
-        if (!await p.$("#sheet .chart-wrap canvas")) throw new Error("an unwatched coin must still draw the chart");
-        await liveScaleProblems(p, await refOf(p), []);
+        if (!await p.$("#coin-view .chart-wrap canvas")) throw new Error("an unwatched coin must still draw the chart");
+        await liveScaleProblems(p, await refOf(p), coinCoreLevelPrices(COIN.core));
     } },
     { name: "coin-empty", api: () => coinApi(coinFeed({ mode: "empty" })), run: async (p, t) => {
         await openCoinFromOrder(p); await coinDrawn(p);
-        await p.waitForSelector("#sheet .coin-empty");
-        if (!(await p.locator("#sheet .coin-empty").innerText()).includes(t.mini_coin_empty)) throw new Error("empty coin must say no open orders");
+        await openCores(p);
+        await p.waitForSelector("#coin-view .coin-empty");
+        if (!(await p.locator("#coin-view .coin-empty").innerText()).includes(t.mini_coin_empty)) throw new Error("empty coin must say no open orders");
     } },
     { name: "coin-error", api: () => coinApi(() => ({ status: 404, body: {} })), run: async (p, t) => {
         await openCoinFromOrder(p); await chartBox(p, t.mini_chart_error);
-        if (!await p.$("#sheet .chart-retry")) throw new Error("a failed coin chart must offer retry");
+        if (!await p.$("#coin-view .chart-retry")) throw new Error("a failed coin chart must offer retry");
+    } },
+].map((screen) => ({ ...screen, viewports: CHART_VIEWPORTS }));
+
+// Chart tab screens: the bottom bar, the market tabs, the presets panel, the trade buttons, the
+// picker and the stop editor, at a phone and a tablet width.
+const TRADE_VIEWPORTS = [{ width: 360, height: 780 }, { width: 390, height: 844 }, { width: 820, height: 1180 }];
+
+/** Open the panel of cores holding the market (it covers the chart's lower part). */
+const openCores = async (p) => {
+    await p.click('[data-trade="cores"]');
+    await p.waitForSelector(".coin-drawer:not([hidden])");
+};
+const closeCores = async (p) => {
+    await p.click('[data-trade="cores"]');
+    await p.waitForSelector(".coin-drawer[hidden]", { state: "attached" });
+};
+
+/**
+ * The Chart tab is one phone screen: the page does not scroll, the chart takes at least 62 % of a
+ * phone's height, the top bar and the market strip are two chip rows at most, the chart owns its
+ * touches, and the side buttons keep to the plot's left 62 px.
+ */
+async function assertChartFits(page) {
+    const s = await page.evaluate(() => {
+        const wrap = document.querySelector("#coin-view .chart-wrap");
+        const cv = document.querySelector("#coin-view canvas");
+        const bar = document.querySelector('section[data-tab="chart"] .trade-panel');
+        const strip = document.querySelector('section[data-tab="chart"] .market-tabs');
+        const chip = [...document.querySelectorAll(".trade-panel .preset-chip, .trade-panel .bar-chip")].find((c) => !c.hidden);
+        const cvBox = cv.getBoundingClientRect();
+        const side = [...document.querySelectorAll(".trade-side .side-btn")].filter((b) => !b.hidden);
+        return {
+            vh: innerHeight,
+            vw: innerWidth,
+            scroll: document.scrollingElement.scrollHeight,
+            canvasH: cvBox.height,
+            barH: bar.getBoundingClientRect().height,
+            stripH: strip.hidden ? 0 : strip.getBoundingClientRect().height,
+            chipH: chip ? chip.getBoundingClientRect().height : 28,
+            touch: getComputedStyle(wrap).touchAction,
+            sideRight: side.length ? Math.max(...side.map((b) => b.getBoundingClientRect().right - cvBox.left)) : 0,
+        };
+    });
+    const bad = [];
+    if (s.scroll > s.vh + 1) bad.push(`the page scrolls (${s.scroll} > ${s.vh})`);
+    if (s.vw < 600 && s.canvasH < 0.62 * s.vh) bad.push(`the chart is ${Math.round(s.canvasH)} px of ${s.vh}`);
+    if (s.barH + s.stripH > 2 * s.chipH + 24) bad.push(`top bar ${s.barH} + strip ${s.stripH} is more than two chip rows (${s.chipH})`);
+    if (s.touch !== "none") bad.push(`the chart's touch-action is ${s.touch}`);
+    if (s.sideRight > 62) bad.push(`side buttons reach ${Math.round(s.sideRight)} px into the plot`);
+    if (bad.length) throw new Error(`the Chart tab must fit one screen: ${bad.join("; ")}`);
+}
+
+/**
+ * Nothing covers what the chart says: the notes (position, "not watched", hints) stay off the
+ * plot, and neither they nor the trade buttons sit over a line's label or an axis tag.
+ */
+async function assertNoOverlays(page) {
+    const bad = await page.evaluate(() => {
+        const cv = document.querySelector("#coin-view canvas");
+        const c = cv.getBoundingClientRect();
+        const d = cv.drawnBoxes || {};
+        const onPage = (b) => ({ x: c.left + b.x, y: c.top + b.y, w: b.w, h: b.h });
+        const drawn = [...(d.labels || []).map((b) => ["label", onPage(b)]), ...(d.tags || []).map((b) => ["axis tag", onPage(b)])];
+        const rect = (n) => { const r = n.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+        const shown = (n) => !n.hidden && !!n.offsetParent && n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().height > 0;
+        const notes = [...document.querySelectorAll(".chart-notes > :not(.chart-notes-list), .chart-notes-list > *")].filter(shown).map((n) => [`note .${n.className.split(" ").join(".")}`, rect(n)]);
+        const buttons = [...document.querySelectorAll(".trade-stage .trade-btn, .trade-stage .plot-btn")].filter(shown).map((n) => [`button ${n.getAttribute("data-trade") || n.className}`, rect(n)]);
+        const hit = (a, b) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
+        const out = [];
+        const plot = { x: c.left, y: c.top, w: c.width, h: c.height };
+        for (const [na, a] of notes) {
+            if (hit(a, plot)) out.push(`${na} covers the plot`);
+            for (const [nb, b] of buttons) if (hit(a, b)) out.push(`${na} over ${nb}`);
+        }
+        for (const [na, a] of drawn) for (const [nb, b] of buttons) if (hit(a, b)) out.push(`${na} under ${nb}`);
+        return out;
+    });
+    if (bad.length) throw new Error(`nothing may cover the chart's labels, axis tags or buttons: ${bad.join("; ")}`);
+}
+
+/** The top bar: one row, every control inside the screen, nothing over anything. */
+async function assertTopBar(page) {
+    const bar = await page.evaluate(() => {
+        const scroll = document.querySelector(".trade-panel .bar-scroll");
+        // Every control on the row: the chips, and each inline control (stop, fine take) as one box.
+        const chips = [...document.querySelectorAll(".trade-panel button, .trade-panel span.bar-market, .trade-panel .bar-inline")]
+            .filter((b) => !b.hidden && b.offsetParent && !(b.tagName === "BUTTON" && b.closest(".bar-inline")));
+        const boxes = chips.map((b) => b.getBoundingClientRect());
+        let overlap = 0;
+        for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i];
+            const c = boxes[j];
+            if (a.left < c.right - 0.5 && c.left < a.right - 0.5 && a.top < c.bottom - 0.5 && c.top < a.bottom - 0.5) overlap += 1;
+        }
+        return {
+            overlap,
+            rows: new Set(boxes.map((b) => Math.round(b.top))).size,
+            overflow: scroll ? scroll.scrollWidth - scroll.clientWidth : 0,
+            left: Math.min(...boxes.map((b) => b.left)),
+            right: Math.max(...boxes.map((b) => b.right)),
+            width: document.documentElement.clientWidth,
+            scrollX: window.scrollX,
+            fit: scroll ? scroll.getAttribute("data-fit") : null,
+            extras: scroll ? +scroll.getAttribute("data-extras") : 0,
+            stopChip: (() => { const c = document.querySelector('.trade-panel [data-trade="stop"]'); return !!c && !c.hidden; })(),
+            scaleChip: (() => { const c = document.querySelector('.trade-panel [data-trade="scale"]'); return !!c && !c.hidden; })(),
+            panel: (() => { const r = document.querySelector(".trade-panel").getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; })(),
+            section: (() => { const r = document.querySelector('section[data-tab="chart"]').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; })(),
+            first: chips.slice(0, 3).map((b) => `${b.className}:${Math.round(b.getBoundingClientRect().left)}`),
+            // Each group's frame: shown with something in it, hidden whole when folded, holding its
+            // controls inside its border, clear of every other frame and of the screen's edges.
+            frames: (() => {
+                const shown = (n) => !n.hidden && !!n.offsetParent && n.getBoundingClientRect().width > 0;
+                const all = [...document.querySelectorAll(".trade-panel .bar-frame")];
+                const visible = all.filter(shown);
+                const bad = [];
+                for (const f of all) {
+                    const kids = [...f.children].filter(shown);
+                    const name = f.getAttribute("data-frame");
+                    if (shown(f) && !kids.length) bad.push(`${name}: an empty frame`);
+                    const r = f.getBoundingClientRect();
+                    for (const k of kids) {
+                        const c = k.getBoundingClientRect();
+                        if (c.left < r.left - 0.5 || c.right > r.right + 0.5 || c.top < r.top - 0.5 || c.bottom > r.bottom + 0.5) bad.push(`${name}: ${k.className} sticks out of its frame`);
+                    }
+                    if (shown(f) && (r.left < -0.5 || r.right > document.documentElement.clientWidth + 0.5)) bad.push(`${name}: off the screen`);
+                }
+                for (let i = 0; i < visible.length; i++) for (let j = i + 1; j < visible.length; j++) {
+                    const a = visible[i].getBoundingClientRect();
+                    const c = visible[j].getBoundingClientRect();
+                    if (a.left < c.right - 0.5 && c.left < a.right - 0.5 && a.top < c.bottom - 0.5 && c.top < a.bottom - 0.5) bad.push(`${visible[i].getAttribute("data-frame")} over ${visible[j].getAttribute("data-frame")}`);
+                }
+                return { shown: visible.map((f) => f.getAttribute("data-frame")), bad };
+            })(),
+        };
+    });
+    if (bar.overlap || bar.rows !== 1 || bar.overflow > 1 || bar.left < 0 || bar.right > bar.width + 0.5 || bar.scrollX || bar.frames.bad.length) {
+        throw new Error(`the top bar must be one row inside the screen with nothing over anything: ${JSON.stringify(bar)}`);
+    }
+    // A trading bar frames each of its groups: sizes, takes, S with the mode, the cores at least.
+    if (bar.fit !== null && !["sizes", "takes", "stop-mode", "cores"].every((f) => bar.frames.shown.includes(f))) {
+        throw new Error(`every group of the bar sits in its frame: ${JSON.stringify(bar.frames)}`);
+    }
+    // Priority: no inline control while a preset is folded away; whatever is folded keeps its chip.
+    if (bar.fit !== null && bar.extras > 0 && bar.fit !== "6,6") throw new Error(`inline controls before all twelve presets: ${JSON.stringify(bar)}`);
+    if (bar.fit !== null && bar.stopChip !== (bar.extras < 2)) throw new Error(`the stop chip must stand in exactly while the stop or the fine take is folded: ${JSON.stringify(bar)}`);
+    if (bar.fit !== null && bar.scaleChip !== (bar.extras < 3)) throw new Error(`the scale chip must stand in exactly while the scale steps are folded: ${JSON.stringify(bar)}`);
+    return bar;
+}
+
+/** A drag on the chart pans it: the live edge lets go and LIVE comes up. Real touches (the page
+ * never scrolls, no tab swipe, no pull-to-refresh) are driven in tradeInteractions. */
+async function assertChartPans(page) {
+    const box = await page.locator("#coin-view .chart-wrap").boundingBox();
+    const y = box.y + box.height * 0.45;
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 11, box.x + box.width * 0.5, y);
+    for (const dx of [20, 60, 120]) await pointerAt(page, "#coin-view canvas", "pointermove", 11, box.x + box.width * 0.5 + dx, y + 8);
+    await pointerAt(page, "#coin-view canvas", "pointerup", 11, box.x + box.width * 0.5 + 120, y + 8);
+    await page.waitForTimeout(250);
+    const state = await page.evaluate(() => ({
+        follow: document.querySelector("#coin-view .chart-wrap").getAttribute("data-follow"),
+        live: !document.querySelector(".plot-live").hidden,
+    }));
+    if (state.follow !== "0" || !state.live) throw new Error(`a drag must pan the chart and bring up LIVE: ${JSON.stringify(state)}`);
+}
+// `ready`: wait until the market read armed the trade buttons (an older host never does).
+const openChartTab = async (p, ready = true) => {
+    await openCoinFromOrder(p);
+    await coinDrawn(p);
+    await p.waitForSelector(ready ? '.trade-stage [data-trade="long"]:not([disabled])' : "#coin-view .chart-wrap[data-ticks]");
+    if (!ready) await p.waitForTimeout(600);
+};
+/**
+ * A scripted host behind the Chart tab's live push channel (`GET /api/live`), installed on `page`
+ * before the chart opens. Each socket answers the page's first message with `ready` and then
+ * pushes one print every 100 ms from the page's cursor on, like a busy market. `host.mode`
+ * "refuse" closes every new socket with 1013 (busy) instead; `host.drop()` closes the open ones
+ * as a tunnel reconnect would.
+ */
+async function liveHost(page) {
+    const host = { sockets: [], hellos: [], mode: "live" };
+    let price = COIN_PRICE;
+    host.drop = () => host.sockets.filter((s) => s.open).forEach((s) => { s.open = false; clearInterval(s.timer); s.ws.close({ code: 1001, reason: "away" }); });
+    host.open = () => host.sockets.filter((s) => s.open).length;
+    await page.routeWebSocket(/\/api\/live$/, (ws) => {
+        const socket = { ws, open: true, timer: null, sent: [] };
+        host.sockets.push(socket);
+        ws.onClose(() => { socket.open = false; clearInterval(socket.timer); });
+        ws.onMessage((message) => {
+            let hello = {};
+            try { hello = JSON.parse(String(message)); } catch { hello = {}; }
+            host.hellos.push(hello);
+            (host.helloAt = host.helloAt || []).push(Date.now());
+            if (host.mode === "refuse") {
+                socket.open = false;
+                ws.close({ code: 1013, reason: "busy" });
+                return;
+            }
+            ws.send(JSON.stringify({ t: "ready", now_ms: Date.now() }));
+            socket.timer = setInterval(() => {
+                if (!socket.open) return;
+                const now = Date.now();
+                price = +(price + (Math.sin(now / 700) * 0.000004)).toFixed(6);
+                socket.sent.push(now);
+                ws.send(JSON.stringify({ t: "ticks", state: "live", now_ms: now, last_tick_ms: now, truncated: false, ticks: [[now, price, 900, now % 2]] }));
+            }, 100);
+        });
+    });
+    return host;
+}
+const streamState = (p) => p.getAttribute("#coin-view", "data-stream");
+// The tick chart's minute history: a fresh pair (two minutes of tape) and its history route.
+const historyApi = (opts) => ({ ...coinApi(coinFeed({ seedMs: 120000 })), "/api/coin/history": coinHistory(opts) });
+// The old-host screen's counting 404 handler, read back by its check.
+let oldHostHistory = null;
+const historyDrawn = (p) => p.waitForFunction(() => +(document.querySelector("#coin-view .chart-wrap") || {}).getAttribute?.("data-history") > 0, null, { timeout: 6000 });
+/** Wheel the chart out until its span stops growing (the history's two hours at most). */
+const zoomOutFully = async (p) => {
+    const box = await p.locator("#coin-view .chart-wrap").boundingBox();
+    await p.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.4);
+    for (let i = 0; i < 30; i++) await p.mouse.wheel(0, 120);
+    await settle(p);
+};
+/**
+ * The candles stop at the tape: none reaches past the first print, and the last one drawn is
+ * the minute holding that print, so neither an overlap nor a gap shows at the boundary.
+ */
+async function assertHistoryCut(page) {
+    const s = await page.evaluate(() => {
+        const cv = document.querySelector("#coin-view canvas");
+        const d = cv.drawnBoxes || {};
+        return { boxes: d.history || [], cut: d.historyCut };
+    });
+    if (!s.boxes.length) throw new Error("no history candle drawn");
+    if (s.cut == null) throw new Error("a tape is held, so the history must have a cut");
+    const past = s.boxes.filter((b) => b.x1 > s.cut + 0.5);
+    if (past.length) throw new Error(`${past.length} history candles reach past the first print at x ${s.cut}`);
+    const last = s.boxes[s.boxes.length - 1];
+    // The first held print's time, as the chart drew its cut.
+    const first = +(await page.getAttribute("#coin-view .chart-wrap", "data-first-tick"));
+    if (!(last.t <= first && first < last.t + 60000)) throw new Error(`the last candle (${last.t}) must hold the first print (${first})`);
+}
+const TRADE_SCREENS = [
+    { name: "chart-tab", api: () => coinApi(coinFeed({ book: true, marks: true, session: 3.27 })), run: async (p) => {
+        await openChartTab(p);
+        await p.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+        await p.click('[data-trade="takes"] .preset-chip:nth-child(2)');
+        await settle(p);
+        const fit = await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+        if (!fit) throw new Error("the Chart tab must not scroll sideways");
+        // Nothing stored: the terminal's static grid at normal brightness, its nine inner rows.
+        const grid = await p.getAttribute("#coin-view .chart-wrap", "data-grid");
+        if (grid !== "static:1:9") throw new Error(`the chart opens on the terminal's static grid: ${grid}`);
+        await assertChartFits(p);
+        await assertNoOverlays(p);
+        await assertTopBar(p);
+        const sides = await p.evaluate(() => ["short", "split", "take", "join", "long"].map((k) => !document.querySelector(`[data-trade="${k}"]`).hidden));
+        if (sides.join(",") !== "true,true,true,true,true") throw new Error(`futures with a position show Short, Split, Take, Join, Long: ${sides}`);
+    } },
+    { name: "chart-spot", api: () => ({ ...coinApi(coinFeed({ book: true })), "/api/chart/market": (raw) => ({ body: { ...fixture("chart_market_spot"), core: String(JSON.parse(raw).core), market: JSON.parse(raw).market } }) }), run: async (p) => {
+        await p.waitForTimeout(10);
+        await openCoinFromOrder(p);
+        await coinDrawn(p);
+        await p.waitForSelector('.trade-stage [data-trade="buy"]:not([disabled])');
+        await p.click('[data-trade="sizes"] .preset-chip:nth-child(2)');
+        await settle(p);
+        await assertChartFits(p);
+        await assertNoOverlays(p);
+        await assertTopBar(p);
+        const sides = await p.evaluate(() => ["short", "split", "take", "join", "long", "buy"].map((k) => !document.querySelector(`[data-trade="${k}"]`).hidden));
+        if (sides.join(",") !== "false,false,true,false,false,true") throw new Error(`spot without a position shows Buy and Take alone: ${sides}`);
+        await assertChartPans(p);
+    } },
+    // The header's Report (a page of text lines) and Settings (a toothed cog) icons, plain and
+    // with each one's pill on: crops of the header beside the full shot.
+    { name: "header-icons", run: async (p) => {
+        const theme = await p.evaluate(() => window.Telegram.WebApp.colorScheme);
+        const w = p.viewportSize().width;
+        const crop = async (name) => {
+            const box = await p.locator(".app-header").boundingBox();
+            await p.screenshot({ path: path.join(SHOTS_OUT, `header-${name}-${w}-${theme}.png`), clip: { x: box.x, y: box.y, width: box.width, height: box.height } });
+        };
+        const boxes = await p.evaluate(() => ["report", "settings"].map((t) => {
+            const b = document.querySelector(`.app-header [data-tab="${t}"]`);
+            const r = b.getBoundingClientRect();
+            const ref = document.getElementById("app-refresh").getBoundingClientRect();
+            return { t, label: b.getAttribute("aria-label") || b.title || "", w: r.width, h: r.height, refW: ref.width, refH: ref.height };
+        }));
+        for (const b of boxes) {
+            if (!b.label) throw new Error(`the ${b.t} header button must keep its label`);
+            if (Math.abs(b.w - b.refW) > 0.5 || Math.abs(b.h - b.refH) > 0.5) throw new Error(`the ${b.t} header button must keep the refresh button's hit area: ${JSON.stringify(b)}`);
+        }
+        await crop("plain");
+        await nav(p, "report");
+        await crop("report-on");
+        await nav(p, "settings");
+        await crop("settings-on");
+    } },
+    // The Chart tab on a host with the live channel: the tape streams over the socket.
+    { name: "live-chart", api: () => coinApi(coinFeed({ book: true, marks: true, session: 3.27, stream: true })), before: async (p) => { p.liveHost = await liveHost(p); }, run: async (p) => {
+        const host = p.liveHost;
+        await openChartTab(p);
+        await p.waitForFunction(() => document.querySelector("#coin-view").getAttribute("data-stream") === "live", null, { timeout: 5000 });
+        await p.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+        await p.waitForTimeout(1500);
+        if (!host.hellos.length) throw new Error("the live chart must open the socket");
+        await assertChartFits(p);
+        await assertNoOverlays(p);
+    } },
+    // The tab's own core holds nothing on the coin when the chart opens, the socket is up, and
+    // then an order is placed on it (a manual pending buy, no strategy): its line is drawn within
+    // one poll, with nothing picked by hand.
+    (() => {
+        let feed = null;
+        return { name: "chart-new-order", api: () => coinApi(feed = ownOrderLater(coinFeed({ book: true, stream: true }))), before: async (p) => { p.liveHost = await liveHost(p); }, run: async (p) => {
+            await openChartTab(p);
+            await p.waitForFunction(() => document.querySelector("#coin-view").getAttribute("data-stream") === "live", null, { timeout: 5000 });
+            await settle(p);
+            // Nothing of the own core yet, and no other core picked for it: no lines at all.
+            await pickedLines(p, 0);
+            feed.placed = true;
+            // One poll while the socket is up is STREAM_POLL_MS (2 s); the reply then redraws.
+            await p.waitForFunction(() => (document.querySelector("#coin-view canvas").drawnBoxes || { labels: [] }).labels.length > 0, null, { timeout: 2600 }).catch(() => {});
+            await pickedLines(p, 1);
+            await assertChartFits(p);
+            // Cancelled: the line goes with the order, within one poll too.
+            feed.placed = false;
+            await p.waitForFunction(() => (document.querySelector("#coin-view canvas").drawnBoxes || { labels: [1] }).labels.length === 0, null, { timeout: 2600 }).catch(() => {});
+            await pickedLines(p, 0);
+            // Placed again: the line is back, the tab's own core still the one drawn.
+            feed.placed = true;
+            await p.waitForFunction(() => (document.querySelector("#coin-view canvas").drawnBoxes || { labels: [] }).labels.length > 0, null, { timeout: 2600 }).catch(() => {});
+            await pickedLines(p, 1);
+            // Its card tapped off: the line stays off across the next reply (one poll is 2 s).
+            await openCores(p);
+            await p.click(`#coin-view .coin-core-row[data-core="${COIN.core}"]`);
+            await p.waitForTimeout(2600);
+            await pickedLines(p, 0);
+            // Cancelled and placed once more: the new order draws its line over that tap-off.
+            feed.placed = false;
+            await p.waitForTimeout(2600);
+            feed.placed = true;
+            await p.waitForFunction(() => (document.querySelector("#coin-view canvas").drawnBoxes || { labels: [] }).labels.length > 0, null, { timeout: 2600 }).catch(() => {});
+            await pickedLines(p, 1);
+            await closeCores(p);
+        } };
+    })(),
+    { name: "chart-tab-armed", api: () => coinApi(coinFeed()), run: async (p) => {
+        await openChartTab(p);
+        await p.click('[data-trade="sizes"] .preset-chip:nth-child(2)');
+        await pointerAt(p, '[data-trade="long"]', "pointerdown", 1);
+        await settle(p);
+        await assertChartFits(p);
+    } },
+    // Long held, the second finger on the book: the price line and its label before release.
+    { name: "book-chart", api: () => coinApi(coinFeed({ book: true, marks: true, session: 3.27 })), run: async (p) => {
+        await openChartTab(p);
+        await p.waitForFunction(() => !!(document.querySelector("#coin-view .chart-wrap") || {}).getAttribute?.("data-book-x"));
+        await p.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+        await settle(p);
+        const b = await p.locator("#coin-view .chart-wrap").boundingBox();
+        const bx = b.x + +(await p.getAttribute("#coin-view .chart-wrap", "data-book-x")) + 12;
+        await pointerAt(p, '[data-trade="long"]', "pointerdown", 1);
+        await pointerAt(p, "#coin-view canvas", "pointerdown", 2, bx, b.y + b.height * 0.42);
+        if (!(await p.getAttribute("#coin-view .chart-wrap", "data-preview"))) throw new Error("the price line must show while the finger is on the book");
+        await assertChartFits(p);
+        await assertNoOverlays(p);
+        await assertTopBar(p);
+    } },
+    // Cursor mode, the cursor on the book: thin lines, the book's size and the distance.
+    { name: "book-cursor", api: () => coinApi(coinFeed({ book: true })), run: async (p) => {
+        await p.evaluate(() => localStorage.setItem("mt_chart_view", JSON.stringify({ scale: 0, cursor: true, spotSingle: true })));
+        // The chart reads its preferences when the page loads.
+        await p.reload();
+        await p.waitForSelector("#app-nav:not([hidden])");
+        await openChartTab(p);
+        await p.waitForFunction(() => !!(document.querySelector("#coin-view .chart-wrap") || {}).getAttribute?.("data-book-x"));
+        // The tab slides in after a reload: measure and shoot only once it stands still.
+        await settle(p);
+        const b = await p.locator("#coin-view .chart-wrap").boundingBox();
+        await pointerAt(p, "#coin-view canvas", "pointerdown", 3, b.x + b.width * 0.4, b.y + b.height * 0.35);
+        await pointerAt(p, "#coin-view canvas", "pointermove", 3, b.x + b.width * 0.5, b.y + b.height * 0.36);
+        await pointerAt(p, "#coin-view canvas", "pointermove", 3, b.x + b.width * 0.55, b.y + b.height * 0.36);
+        await pointerAt(p, "#coin-view canvas", "pointerup", 3, b.x + b.width * 0.55, b.y + b.height * 0.36);
+        if (!(await p.getAttribute("#coin-view .chart-wrap", "data-cursor"))) throw new Error("cursor mode must draw the cursor");
+        await assertChartFits(p);
+        await assertNoOverlays(p);
+        await assertTopBar(p);
+    } },
+    // Settings → Chart, and the chart with a static bright grid on the light grey.
+    { name: "settings-chart", api: () => coinApi(coinFeed()), run: async (p) => {
+        await nav(p, "settings");
+        await p.click('[data-settings-category="chart"]');
+        await p.waitForSelector("[data-settings-chart]");
+    } },
+    { name: "chart-grid-light", api: () => coinApi(coinFeed({ book: true, marks: true })), run: async (p) => {
+        await p.evaluate(() => localStorage.setItem("mt_chart_layers", JSON.stringify({ gridStatic: true, gridLevel: 2, background: "light_gray" })));
+        // The chart reads its preferences when the page loads.
+        await p.reload();
+        await p.waitForSelector("#app-nav:not([hidden])");
+        await openChartTab(p);
+        await settle(p);
+        const grid = await p.getAttribute("#coin-view .chart-wrap", "data-grid");
+        if (!grid || !grid.startsWith("static:2:")) throw new Error(`a stored static bright grid must be drawn: ${grid}`);
+        await assertChartFits(p);
+        await assertNoOverlays(p);
+        await assertTopBar(p);
+    } },
+    // The one-time grid migration: layers stored without the version marker carry the old
+    // default's gridStatic:false and open on the fixed grid, stamped; a marked false stays dynamic.
+    { name: "chart-grid-dynamic", api: () => coinApi(coinFeed({ book: true })), run: async (p) => {
+        const load = async (stored) => {
+            await p.evaluate((v) => localStorage.setItem("mt_chart_layers", JSON.stringify(v)), stored);
+            await p.reload();
+            await p.waitForSelector("#app-nav:not([hidden])");
+            await openChartTab(p);
+            await settle(p);
+            return {
+                grid: await p.getAttribute("#coin-view .chart-wrap", "data-grid"),
+                stored: await p.evaluate(() => JSON.parse(localStorage.getItem("mt_chart_layers") || "{}")),
+            };
+        };
+        const legacy = await load({ gridStatic: false, gridLevel: 2, mark: false });
+        if (!legacy.grid || !legacy.grid.startsWith("static:2:")) throw new Error(`unmarked layers open on the fixed grid: ${JSON.stringify(legacy)}`);
+        if (legacy.stored.v !== 2 || legacy.stored.gridStatic !== true || legacy.stored.mark !== false) throw new Error(`the migration stamps the marker and keeps the rest: ${JSON.stringify(legacy.stored)}`);
+        const seeded = { v: 2, gridStatic: false, gridLevel: 1 };
+        const marked = await load(seeded);
+        if (!marked.grid || !marked.grid.startsWith("dynamic:1:")) throw new Error(`a marked dynamic grid stays dynamic: ${JSON.stringify(marked)}`);
+        if (JSON.stringify(marked.stored) !== JSON.stringify(seeded)) throw new Error(`a marked choice is never rewritten: ${JSON.stringify(marked.stored)}`);
+    } },
+    // The same migration through Telegram's CloudStorage: an unmarked cloud copy opens on the fixed
+    // grid and is stamped in both stores; a marked local choice beats an unmarked cloud copy.
+    { name: "chart-grid-cloud", api: () => coinApi(coinFeed({ book: true })), before: (p) => p.addInitScript(() => {
+        const seed = JSON.parse(sessionStorage.getItem("previewCloudSeed") || "{}");
+        window.previewCloud = seed;
+        const web = window.Telegram.WebApp;
+        web.isVersionAtLeast = () => true;
+        web.CloudStorage = {
+            getItem: (key, done) => setTimeout(() => done(null, window.previewCloud[key] || ""), 0),
+            setItem: (key, value, done) => { window.previewCloud[key] = value; if (done) setTimeout(() => done(null, true), 0); },
+            getItems: (keys, done) => setTimeout(() => done(null, Object.fromEntries(keys.map((k) => [k, window.previewCloud[k] || ""]))), 50),
+        };
+    }), run: async (p) => {
+        const load = async (cloud, local) => {
+            await p.evaluate(({ cloud, local }) => {
+                sessionStorage.setItem("previewCloudSeed", JSON.stringify({ mt_chart_layers: JSON.stringify(cloud) }));
+                if (local) localStorage.setItem("mt_chart_layers", JSON.stringify(local));
+                else localStorage.removeItem("mt_chart_layers");
+            }, { cloud, local });
+            await p.reload();
+            await p.waitForSelector("#app-nav:not([hidden])");
+            await openChartTab(p);
+            await p.waitForFunction(() => window.previewCloud && window.previewCloud.mt_chart_layers && JSON.parse(window.previewCloud.mt_chart_layers).v === 2, null, { timeout: 5000 });
+            await settle(p);
+            return {
+                grid: await p.getAttribute("#coin-view .chart-wrap", "data-grid"),
+                local: await p.evaluate(() => JSON.parse(localStorage.getItem("mt_chart_layers") || "{}")),
+                cloud: await p.evaluate(() => JSON.parse(window.previewCloud.mt_chart_layers || "{}")),
+            };
+        };
+        const legacy = await load({ gridStatic: false, gridLevel: 2 }, null);
+        if (!legacy.grid.startsWith("static:2:") || legacy.local.v !== 2 || !legacy.local.gridStatic || legacy.cloud.v !== 2 || !legacy.cloud.gridStatic) {
+            throw new Error(`an unmarked cloud copy opens on the fixed grid, stamped in both stores: ${JSON.stringify(legacy)}`);
+        }
+        const kept = await load({ gridStatic: false, gridLevel: 2 }, { v: 2, gridStatic: false, gridLevel: 3 });
+        if (!kept.grid.startsWith("dynamic:3:") || kept.local.gridStatic !== false || kept.cloud.gridStatic !== false || kept.cloud.gridLevel !== 3) {
+            throw new Error(`a marked local choice beats an unmarked cloud copy: ${JSON.stringify(kept)}`);
+        }
+    }, viewports: [{ width: 390, height: 844 }] },
+    // The terminal's static grid stands still while the live chart runs: the same row and column
+    // pixels 3 s apart, while the time captions moved with the tape. A frame at each end.
+    { name: "chart-grid-still", api: () => coinApi(coinFeed({ book: true })), run: async (p) => {
+        await openChartTab(p);
+        await settle(p);
+        const read = () => p.evaluate(() => {
+            const wrap = document.querySelector("#coin-view .chart-wrap");
+            const times = (document.querySelector("#coin-view canvas").drawnBoxes || {}).times || [];
+            return {
+                grid: wrap.getAttribute("data-grid"), ys: wrap.getAttribute("data-grid-y"), xs: wrap.getAttribute("data-grid-x"),
+                follow: wrap.getAttribute("data-follow"), times: times.map((b) => +b.x.toFixed(2)).join(","),
+                scheme: document.documentElement.getAttribute("data-scheme") || "auto",
+            };
+        });
+        const vp = p.viewportSize();
+        const first = await read();
+        await p.screenshot({ path: path.join(SHOTS_OUT, `chart-grid-still-t0-${vp.width}x${vp.height}-${first.scheme}.png`) });
+        await p.waitForTimeout(3000);
+        const later = await read();
+        await p.screenshot({ path: path.join(SHOTS_OUT, `chart-grid-still-t3-${vp.width}x${vp.height}-${later.scheme}.png`) });
+        if (first.grid !== "static:1:9" || first.ys.split(",").length !== 9 || first.xs.split(",").length !== 59) throw new Error(`the terminal's static grid, 9 rows and 59 columns: ${JSON.stringify(first)}`);
+        if (first.follow !== "1" || first.times === later.times) throw new Error(`the live chart must have run for 3 s: ${JSON.stringify({ first, later })}`);
+        if (first.ys !== later.ys || first.xs !== later.xs) throw new Error(`the static grid's lines must not move: ${JSON.stringify({ first, later })}`);
+    } },
+    { name: "chart-tab-empty", run: async (p, t) => {
+        await nav(p, "chart");
+        const text = await p.locator('section[data-tab="chart"]').innerText();
+        if (!text.includes(t.mini_chart_tab_empty)) throw new Error("an empty Chart tab must say how to open a market");
+    } },
+    { name: "chart-picker", api: () => coinApi(coinFeed()), run: async (p) => {
+        await nav(p, "chart");
+        await p.click("[data-market-pick]");
+        await p.waitForSelector("[data-picker-search]");
+        await p.fill("[data-picker-search]", "XB");
+        await p.waitForSelector("[data-picker-market]");
+        await settle(p);
+        const scroll = await p.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight + 1);
+        if (!scroll) throw new Error("the Chart tab must not scroll behind the picker");
+    } },
+    { name: "chart-stop", api: () => coinApi(coinFeed()), run: async (p) => {
+        await openChartTab(p);
+        await p.click('[data-trade="stop"]');
+        await p.click("[data-stop-on]");
+        await settle(p);
+    } },
+    { name: "chart-checking", api: () => ({ ...coinApi(coinFeed()), "/api/chart/order": () => ({ status: 504, body: {} }) }), run: async (p) => {
+        await openChartTab(p);
+        await p.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+        await pointerAt(p, '[data-trade="long"]', "pointerdown", 1);
+        const box = await p.locator("#coin-view .chart-wrap").boundingBox();
+        await pointerAt(p, "#coin-view canvas", "pointerdown", 2, box.x + box.width / 2, box.y + box.height * 0.3);
+        await pointerAt(p, "#coin-view canvas", "pointerup", 2, box.x + box.width / 2, box.y + box.height * 0.3);
+        await pointerAt(p, '[data-trade="long"]', "pointerup", 1);
+        await p.waitForSelector("[data-trade-checking]");
+        await settle(p);
+        await assertChartFits(p);
+    } },
+    { name: "chart-viewer", api: () => ({ ...coinApi(coinFeed()), "/api/chart/market": () => ({ status: 403, body: {} }) }), run: async (p) => {
+        await openChartTab(p, false);
+        await settle(p);
+        await assertChartFits(p);
+    } },
+    // A pair the host only just began to record: two minutes of tape, the minute history to its
+    // left at the tape's own window, "A" fitted to what is in view only.
+    { name: "chart-history", api: () => historyApi(), run: async (p) => {
+        await openChartTab(p);
+        await historyDrawn(p);
+        await settle(p);
+        await assertHistoryCut(p);
+        await assertChartFits(p);
+        await assertNoOverlays(p);
+        const hi = +(await p.getAttribute("#coin-view .chart-wrap", "data-hi"));
+        if (!(hi < HISTORY_FAR_PRICE * 0.97)) throw new Error(`"A" must fit what is in view, not the far history: hi ${hi}`);
+    } },
+    // Zoomed out over the history: two hours of candles, then the tape; the far minutes now in
+    // view join the fit.
+    { name: "chart-history-wide", api: () => historyApi(), run: async (p) => {
+        await openChartTab(p);
+        await historyDrawn(p);
+        await zoomOutFully(p);
+        const s = await p.evaluate(() => {
+            const w = document.querySelector("#coin-view .chart-wrap");
+            return { span: +w.getAttribute("data-span"), bars: +w.getAttribute("data-history"), hi: +w.getAttribute("data-hi") };
+        });
+        if (s.span < 3600000) throw new Error(`with history held the tape must zoom out past an hour, span ${s.span}`);
+        if (s.bars < 60) throw new Error(`an hour and more of minute candles must show, ${s.bars}`);
+        if (!(s.hi >= HISTORY_FAR_PRICE)) throw new Error(`history in view must join the fit: hi ${s.hi} < ${HISTORY_FAR_PRICE}`);
+        await assertHistoryCut(p);
+    } },
+    // The view as the terminal's chart moves it: a wheel or a pinch on the live edge scales time
+    // and leaves now, the newest print and its price where they stand; a slow drag stays live and
+    // a flick leaves; dragging back toward now pulls the chart onto the live edge again.
+    // A phone and a desktop window, where the wheel is the zoom.
+    { name: "chart-zoom", viewports: [{ width: 390, height: 844 }, { width: 1150, height: 720 }], api: () => coinApi(coinFeed({ book: true, marks: true })), run: async (p) => {
+        await openChartTab(p);
+        await settle(p);
+        // The own core's stop, 1.5 % under the price, is past the order-line cap of a 10-minute
+        // tape: the live "A" stays within the cap and the stop shows as its edge mark.
+        const own = coinCoreLevelPrices(COIN.core);
+        await liveScaleProblems(p, await refOf(p), own, [Math.min(...own)]);
+        await assertChartZoomKeepsLive(p);
+        await assertChartDragLive(p);
+    } },
+].map((screen) => ({ ...screen, viewports: screen.viewports || TRADE_VIEWPORTS }));
+
+/**
+ * Wheel and pinch on a live chart, each measured inside one task so no poll or glide moves the
+ * edge in between: the live edge stays put to a pixel, the newest print keeps its place within
+ * 2 px on one notch and its distance from the edge scales with the zoom, its price row within
+ * 2 px; the chart stays live.
+ */
+async function assertChartZoomKeepsLive(page) {
+    const r = await page.evaluate(() => {
+        const wrap = document.querySelector("#coin-view .chart-wrap");
+        const cv = wrap.querySelector("canvas");
+        const box = cv.getBoundingClientRect();
+        const plotW = +wrap.getAttribute("data-plot-w");
+        const at = () => {
+            const d = cv.drawnBoxes || {};
+            return { n: d.newest, e: d.edge, follow: wrap.getAttribute("data-follow"), span: +wrap.getAttribute("data-span") };
+        };
+        const wheel = (notches, fx) => cv.dispatchEvent(new WheelEvent("wheel", {
+            deltaY: -notches * 3, deltaMode: 1, clientX: box.left + plotW * fx, clientY: box.top + box.height * 0.4, bubbles: true, cancelable: true,
+        }));
+        const touch = (type, id, x) => cv.dispatchEvent(new PointerEvent(type, {
+            pointerId: id, pointerType: "touch", clientX: box.left + x, clientY: box.top + box.height * 0.4, bubbles: true, cancelable: true, isPrimary: id === 31,
+        }));
+        const out = { steps: [] };
+        out.steps.push({ name: "start", ...at() });
+        wheel(1, 0.4);
+        out.steps.push({ name: "wheel in", ...at() });
+        wheel(-1, 0.4);
+        out.steps.push({ name: "wheel out", ...at() });
+        wheel(3, 0.2);
+        out.steps.push({ name: "wheel in x8", ...at() });
+        wheel(-3, 0.7);
+        out.steps.push({ name: "wheel out x8", ...at() });
+        touch("pointerdown", 31, plotW * 0.35);
+        touch("pointerdown", 32, plotW * 0.35 + 60);
+        out.steps.push({ name: "pinch start", ...at() });
+        touch("pointermove", 32, plotW * 0.35 + 120);
+        out.steps.push({ name: "pinch in", ...at() });
+        touch("pointermove", 32, plotW * 0.35 + 60);
+        out.steps.push({ name: "pinch back", ...at() });
+        touch("pointerup", 32, plotW * 0.35 + 60);
+        touch("pointerup", 31, plotW * 0.35);
+        return out;
+    });
+    const s = r.steps;
+    const fail = (why) => { throw new Error(`${why}: ${JSON.stringify(s)}`); };
+    if (!s[0].n || s[0].e == null) fail("the live chart must draw its newest print and live edge");
+    for (const step of s) {
+        if (step.follow !== "1") fail(`${step.name} must keep the chart live`);
+        if (Math.abs(step.e - s[0].e) > 1) fail(`${step.name} moved the live edge`);
+        if (Math.abs(step.n.y - s[0].n.y) > 2) fail(`${step.name} moved the newest price's row`);
+    }
+    const ratio = (a, b) => a.span / b.span;
+    const pairs = [[1, 0], [2, 1], [3, 2], [4, 3], [6, 5], [7, 6]];
+    for (const [i, j] of pairs) {
+        const want = (s[j].e - s[j].n.x) * ratio(s[j], s[i]);
+        // Both ends snap to whole pixels of time, half a pixel each.
+        if (Math.abs((s[i].e - s[i].n.x) - want) > 1.5) fail(`${s[i].name}: the newest print must keep its time's place against now`);
+    }
+    for (const i of [1, 2, 6, 7]) if (Math.abs(s[i].n.x - s[i - 1].n.x) > 2) fail(`${s[i].name} moved the newest print`);
+    if (!(s[1].span < s[0].span && s[6].span < s[5].span)) fail("a wheel notch up and a spread pinch must zoom in");
+}
+
+/**
+ * One finger on a live chart: a slow sideways drag leaves time on the live edge, a flick takes it
+ * into the past, and dragging back toward now pulls it onto the live edge.
+ */
+async function assertChartDragLive(page) {
+    const r = await page.evaluate(async () => {
+        const wrap = document.querySelector("#coin-view .chart-wrap");
+        const cv = wrap.querySelector("canvas");
+        const box = cv.getBoundingClientRect();
+        const plotW = +wrap.getAttribute("data-plot-w");
+        const y = box.top + box.height * 0.45;
+        const touch = (type, x) => cv.dispatchEvent(new PointerEvent(type, {
+            pointerId: 41, pointerType: "touch", clientX: box.left + x, clientY: y, bubbles: true, cancelable: true, isPrimary: true,
+        }));
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+        const follow = () => wrap.getAttribute("data-follow");
+        const out = {};
+        const x0 = plotW * 0.3;
+        touch("pointerdown", x0);
+        for (let i = 1; i <= 8; i++) { touch("pointermove", x0 + i * 10); await wait(30); }
+        touch("pointerup", x0 + 80);
+        out.slow = follow();
+        await wait(400);
+        touch("pointerdown", x0);
+        for (const dx of [10, 70, 140]) touch("pointermove", x0 + dx);
+        touch("pointerup", x0 + 140);
+        out.flick = follow();
+        await wait(400);
+        touch("pointerdown", x0 + 140);
+        for (let i = 1; i <= 14; i++) { touch("pointermove", x0 + 140 - i * 10); await wait(20); }
+        touch("pointerup", x0);
+        out.back = follow();
+        return out;
+    });
+    if (r.slow !== "1") throw new Error(`a slow drag must leave time on the live edge: ${JSON.stringify(r)}`);
+    if (r.flick !== "0") throw new Error(`a flick must take the chart off the live edge: ${JSON.stringify(r)}`);
+    if (r.back !== "1") throw new Error(`dragging back to now must pull the chart onto the live edge: ${JSON.stringify(r)}`);
+}
+
+// The top bar at the widths a phone, a small tablet, a tablet and a stretched desktop window give
+// it: one row, the presets first, then the stop, the fine take and the scale steps as room allows.
+const TRADEBAR_VIEWPORTS = [{ width: 360, height: 780 }, { width: 390, height: 844 }, { width: 600, height: 900 }, { width: 820, height: 1180 }, { width: 1280, height: 800 }, { width: 1920, height: 1080 }];
+const TRADEBAR_SCREENS = [
+    { name: "tradebar", api: () => coinApi(coinFeed({ book: true })), run: async (p) => {
+        await openChartTab(p);
+        await p.click('[data-trade="sizes"] .preset-chip:nth-child(2)');
+        await settle(p);
+        const bar = await assertTopBar(p);
+        await assertNoOverlays(p);
+        const w = p.viewportSize().width;
+        if (w >= 1920 && bar.extras !== 3) throw new Error(`a 1920 px bar must show the scale steps inline too: ${JSON.stringify(bar)}`);
+        if (w >= 1280 && bar.extras < 2) throw new Error(`a 1280 px bar must show the stop and the fine take inline: ${JSON.stringify(bar)}`);
+        if (w >= 820 && bar.fit !== "6,6") throw new Error(`a ${w} px bar must hold all twelve presets: ${JSON.stringify(bar)}`);
+    } },
+    // Opened narrow, then stretched and narrowed again: the bar refits each time (it kept the narrow fit).
+    { name: "tradebar-resize", api: () => coinApi(coinFeed({ book: true })), run: async (p) => {
+        await openChartTab(p);
+        await settle(p);
+        const narrow = await assertTopBar(p);
+        await p.setViewportSize({ width: 1280, height: 800 });
+        await p.waitForFunction(() => +document.querySelector(".trade-panel .bar-scroll").getAttribute("data-extras") >= 2, null, { timeout: 3000 });
+        const wide = await assertTopBar(p);
+        if (wide.fit !== "6,6") throw new Error(`stretched, the bar must refit to all presets: ${JSON.stringify({ narrow, wide })}`);
+        await p.setViewportSize({ width: 360, height: 780 });
+        await p.waitForFunction(() => +document.querySelector(".trade-panel .bar-scroll").getAttribute("data-extras") === 0, null, { timeout: 3000 });
+        await assertTopBar(p);
+        await p.setViewportSize({ width: 1280, height: 800 });
+        await p.waitForFunction(() => +document.querySelector(".trade-panel .bar-scroll").getAttribute("data-extras") >= 2, null, { timeout: 3000 });
+    }, viewports: [{ width: 390, height: 844 }] },
+    // Opened at "A", then stretched off a step by the right mouse button (the pinch's own path,
+    // `onScale`) to 14.08 %: the chip shows it short and the bar refits, nothing clipped.
+    { name: "tradebar-scale", api: () => coinApi(coinFeed({ book: true })), run: async (p) => {
+        await openChartTab(p);
+        await settle(p);
+        await assertTopBar(p);
+        const chip = '.trade-panel [data-trade="scale"]';
+        const start = await p.textContent(chip);
+        if (start !== "A") throw new Error(`the scale opens fitted: ${start}`);
+        await p.click(chip);
+        await p.click('[data-scale="10"]');
+        await settle(p);
+        await p.evaluate(() => {
+            const cv = document.querySelector("#coin-view canvas");
+            const b = cv.getBoundingClientRect();
+            const x = b.left + b.width * 0.4;
+            const y = b.top + b.height * 0.3;
+            const fire = (type, cy) => cv.dispatchEvent(new PointerEvent(type, {
+                pointerId: 21, pointerType: "mouse", button: 2, buttons: 2, clientX: x, clientY: cy, bubbles: true, cancelable: true, isPrimary: true,
+            }));
+            // 10 % doubled every 160 px: 79 px is 14.08 %.
+            fire("pointerdown", y);
+            fire("pointermove", y + 79);
+            fire("pointerup", y + 79);
+        });
+        await settle(p);
+        await assertTopBar(p);
+        await assertNoOverlays(p);
+        const text = await p.textContent(chip);
+        if (text !== "14%") throw new Error(`a stretched scale reads short on its chip: ${text}`);
+    }, viewports: [{ width: 360, height: 780 }] },
+    // The fine take inline: moving it lets go of the preset, and the stop's switch turns it on.
+    { name: "tradebar-fine", api: () => coinApi(coinFeed({ book: true })), run: async (p) => {
+        await openChartTab(p);
+        await p.click('[data-trade="takes"] .preset-chip:nth-child(2)');
+        await settle(p);
+        await p.evaluate(() => {
+            const s = document.querySelector('[data-trade="tp-inline"] input');
+            s.value = "0.37";
+            s.dispatchEvent(new Event("input", { bubbles: true }));
+            s.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        await settle(p);
+        const state = await p.evaluate(() => ({
+            picked: document.querySelectorAll('[data-trade="takes"] .preset-chip.on').length,
+            tp: document.querySelector('[data-trade="tp-inline"] .bar-inline-value').textContent,
+            on: document.querySelector('[data-trade="tp-inline"]').classList.contains("on"),
+        }));
+        if (state.picked !== 0 || !state.tp.startsWith("0.37") || !state.on) throw new Error(`the fine take must replace the preset: ${JSON.stringify(state)}`);
+        await p.click('[data-trade="sl-inline"] .bar-inline-switch');
+        await settle(p);
+        if (!(await p.evaluate(() => document.querySelector('[data-trade="sl-inline"]').classList.contains("on")))) throw new Error("the inline stop switch must turn the stop on");
+        await assertTopBar(p);
+    }, viewports: [{ width: 1280, height: 800 }] },
+].map((screen) => ({ ...screen, viewports: screen.viewports || TRADEBAR_VIEWPORTS }));
+
+// The Chart tab by its height under the trade bar: a phone, two phones held sideways (the second
+// also a 1600x720 screen at DPR 2), a narrow and a wide Telegram Desktop window 720 px tall, a
+// tablet, and Telegram's half-height sheet.
+const ROWS_VIEWPORTS = [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 800, height: 360 }, { width: 400, height: 720 }, { width: 1150, height: 720 }, { width: 820, height: 1180 }, { width: 390, height: 560 }];
+// The page's CHART_ROWS_ASIDE_BELOW_PX and CHART_ROWS_ASIDE_MIN_W (js/tabs/chart/tab.js) and
+// CHART_VOL_MIN_CANVAS_H (js/chart/constants.js).
+const ROWS_ASIDE_BELOW_PX = 320;
+const ROWS_ASIDE_MIN_W = 628;
+const VOL_MIN_CANVAS_H = 340;
+
+/**
+ * The two rows over the chart stand where the tab's height puts them: on top with room, else in
+ * the panel right of the detects, with the trade bar on top either way. The core and its balance
+ * show in the price row; a short canvas draws no volume band; the side buttons never overlap.
+ */
+async function assertChartRows(page) {
+    const s = await page.evaluate(() => {
+        const section = document.querySelector('section[data-tab="chart"]');
+        const sec = section.getBoundingClientRect();
+        const bar = section.querySelector(".trade-panel").getBoundingClientRect();
+        const side = section.querySelector(".chart-side");
+        const tabs = section.querySelector(".market-tabs");
+        const hero = section.querySelector(".coin-hero");
+        const modes = section.querySelector(".coin-modes");
+        const cv = document.querySelector("#coin-view canvas").getBoundingClientRect();
+        const notes = document.querySelector("#coin-view .chart-notes").getBoundingClientRect();
+        const detects = section.querySelector(".chart-detects");
+        const dBox = detects && detects.offsetParent ? detects.getBoundingClientRect() : null;
+        const sBox = side.hidden ? null : side.getBoundingClientRect();
+        const core = section.querySelector(".chart-core");
+        const btns = [...section.querySelectorAll(".trade-side .side-btn")].filter((b) => !b.hidden && b.offsetParent).map((b) => b.getBoundingClientRect());
+        let overlap = 0;
+        for (let i = 0; i < btns.length; i++) for (let j = i + 1; j < btns.length; j++) {
+            const a = btns[i];
+            const b = btns[j];
+            if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) overlap += 1;
+        }
+        const coreBox = core && !core.hidden ? core.getBoundingClientRect() : null;
+        const heroBox = hero.getBoundingClientRect();
+        return {
+            rows: section.getAttribute("data-rows"),
+            room: Math.round(sec.height - bar.height),
+            width: Math.round(sec.width),
+            aside: !!sBox,
+            inSide: [side.contains(tabs), side.contains(hero), side.contains(modes)],
+            barTop: Math.round(bar.top - sec.top),
+            sideLeft: sBox && sBox.left,
+            sideRight: sBox && sBox.right,
+            secRight: sec.right,
+            detectsRight: dBox && dBox.right,
+            gap: Math.round(cv.top - bar.bottom - notes.height),
+            core: coreBox ? core.textContent : "",
+            coreClipped: coreBox ? coreBox.right > heroBox.right + 0.5 || core.querySelector(".chart-core-balance").getBoundingClientRect().right > heroBox.right + 0.5 : true,
+            vol: +document.querySelector("#coin-view .chart-wrap").getAttribute("data-vol"),
+            canvasH: Math.round(cv.height),
+            overlap,
+            buttons: btns.length,
+        };
+    });
+    const bad = [];
+    const aside = s.room < ROWS_ASIDE_BELOW_PX && s.width >= ROWS_ASIDE_MIN_W;
+    if (s.aside !== aside || s.rows !== (aside ? "aside" : "top")) bad.push(`${s.room} px under the bar, ${s.width} px wide, must put the rows ${aside ? "aside" : "on top"}`);
+    if (aside && s.inSide.some((x) => !x)) bad.push(`the market row, the price and the timeframes all go to the panel: ${s.inSide}`);
+    if (!aside && s.inSide.some((x) => x)) bad.push(`with room the rows stay on top: ${s.inSide}`);
+    if (s.barTop > 1) bad.push(`the trade bar stays on top (${s.barTop} px down)`);
+    if (aside && s.detectsRight != null && s.sideLeft < s.detectsRight - 0.5) bad.push("the panel stands right of the detects");
+    if (aside && Math.abs(s.sideRight - s.secRight) > 1) bad.push("the panel ends at the screen's right edge");
+    if (aside && s.gap > 4) bad.push(`aside, the chart starts right under the bar and the notes (${s.gap} px more)`);
+    if (!s.core.includes("BinF1") || !s.core.includes("1 234.50$")) bad.push(`the price row names the core and its balance: "${s.core}"`);
+    if (s.coreClipped) bad.push("the core's name and balance are cut off");
+    if ((s.canvasH < VOL_MIN_CANVAS_H) !== (s.vol === 0)) bad.push(`a ${s.canvasH} px canvas ${s.canvasH < VOL_MIN_CANVAS_H ? "draws no" : "keeps its"} volume band (${s.vol})`);
+    if (s.overlap) bad.push(`${s.overlap} side buttons overlap`);
+    if (bad.length) throw new Error(`the Chart tab's rows: ${bad.join("; ")} ${JSON.stringify(s)}`);
+    return s;
+}
+
+const ROWS_SCREENS = [
+    { name: "rows", api: () => coinApi(coinFeed({ book: true, marks: true, session: 3.27 })), run: async (p) => {
+        await openChartTab(p);
+        await settle(p);
+        await assertChartRows(p);
+        await assertNoOverlays(p);
+        await assertTopBar(p);
+        const fit = await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1 && document.scrollingElement.scrollHeight <= innerHeight + 1);
+        if (!fit) throw new Error("the Chart tab must not scroll");
+        // The book runs past the plot's edge or says where it ends.
+        const book = await p.evaluate(() => {
+            const w = document.querySelector("#coin-view .chart-wrap");
+            return { levels: w.getAttribute("data-book"), ends: w.getAttribute("data-book-ends") };
+        });
+        if (book.levels !== "60,60") throw new Error(`the whole fixture book is drawn: ${JSON.stringify(book)}`);
+    } },
+    // A turn: the rows follow the height both ways and the view keeps running.
+    { name: "rows-turn", api: () => coinApi(coinFeed({ book: true })), run: async (p) => {
+        await openChartTab(p);
+        await settle(p);
+        const first = await assertChartRows(p);
+        const vp = p.viewportSize();
+        await p.setViewportSize({ width: vp.height, height: vp.width });
+        await settle(p);
+        const turned = await assertChartRows(p);
+        await assertNoOverlays(p);
+        if (first.aside === turned.aside) throw new Error(`a turn must move the rows: ${JSON.stringify({ first, turned })}`);
+        await p.click('[data-range="1m"]');
+        await p.waitForFunction(() => +(document.querySelector("#coin-view .chart-wrap") || {}).getAttribute?.("data-span") > 3600000, null, { timeout: 5000 });
+        await p.setViewportSize(vp);
+        await settle(p);
+        await assertChartRows(p);
+    }, viewports: [{ width: 390, height: 844 }] },
+    // A Telegram Desktop window stretched wider at the same height: the rows stay on top.
+    { name: "rows-stretch", api: () => coinApi(coinFeed({ book: true })), run: async (p) => {
+        await openChartTab(p);
+        await settle(p);
+        const narrow = await assertChartRows(p);
+        await p.setViewportSize({ width: 1150, height: 720 });
+        await settle(p);
+        const wide = await assertChartRows(p);
+        await assertNoOverlays(p);
+        if (narrow.aside || wide.aside) throw new Error(`400x720 -> 1150x720 keeps the rows on top: ${JSON.stringify({ narrow, wide })}`);
+    }, viewports: [{ width: 400, height: 720 }] },
+].map((screen) => ({ ...screen, viewports: screen.viewports || ROWS_VIEWPORTS }));
+
+// Checks of the tick chart's minute history that need one phone width only.
+const HISTORY_SCREENS = [
+    // A host without the route answers 404: the chart is the tape alone and the page stops asking.
+    { name: "chart-history-old-host", api: () => {
+        const gone = () => { gone.calls += 1; return { status: 404, body: {} }; };
+        gone.calls = 0;
+        oldHostHistory = gone;
+        return { ...coinApi(coinFeed({ seedMs: 120000 })), "/api/coin/history": gone };
+    }, run: async (p) => {
+        await openChartTab(p);
+        await p.waitForTimeout(3000);
+        const bars = await p.getAttribute("#coin-view .chart-wrap", "data-history");
+        if (bars !== "0") throw new Error(`an old host draws no history, drew ${bars}`);
+        if (oldHostHistory.calls !== 1) throw new Error(`a 404 must stop the history reads, asked ${oldHostHistory.calls} times`);
+        if (+(await p.getAttribute("#coin-view .chart-wrap", "data-ticks")) <= 0) throw new Error("the tape must still draw");
+    } },
+    // The host still fetches minutes from the venue (`pending`): the page asks again within
+    // seconds and the fuller answer replaces the first.
+    { name: "chart-history-pending", api: () => historyApi({ pendingFirst: true }), run: async (p) => {
+        await openChartTab(p);
+        await historyDrawn(p);
+        await zoomOutFully(p);
+        await p.waitForFunction(() => +document.querySelector("#coin-view .chart-wrap").getAttribute("data-history") > 30, null, { timeout: 8000 });
+        await assertHistoryCut(p);
+    } },
+    // The 1m tab is unchanged: its own candles, no history layer on it.
+    { name: "chart-history-1m", api: () => historyApi(), run: async (p) => {
+        await openChartTab(p);
+        await historyDrawn(p);
+        await p.click('#coin-view .coin-modes [data-range="1m"]');
+        await p.waitForFunction(() => +(document.querySelector("#coin-view .chart-wrap") || {}).getAttribute?.("data-span") > 3600000, null, { timeout: 5000 });
+        await settle(p);
+        const bars = await p.getAttribute("#coin-view .chart-wrap", "data-history");
+        if (bars !== "0") throw new Error(`the 1m tab draws no history layer, drew ${bars}`);
     } },
 ].map((screen) => ({ ...screen, viewports: CHART_VIEWPORTS }));
 
 // Each screen starts from a fresh page; `api` overrides replace fixture routes.
 const SCREENS = [
     ...CHART_SCREENS,
+    ...TRADE_SCREENS,
+    ...HISTORY_SCREENS,
+    ...TRADEBAR_SCREENS,
+    ...ROWS_SCREENS,
+    { name: "detects", run: async (p) => {
+        await nav(p, "detects");
+        await p.waitForSelector(".detect-card");
+        await assertDetects(p);
+    } },
+    { name: "detects-fresh", api: () => {
+        let calls = 0;
+        const start = Date.now();
+        return { "/api/detects": (raw) => {
+            calls += 1;
+            // Arrives on the second poll, a second after the page opened.
+            const extra = calls > 1 ? [{ ...fixture("detects").detects[1], seq: 99, coin: "DOGE", market: "DOGEUSDT", time_ms: fixture("detects").now_ms + 1000 }] : [];
+            return { body: detectsReply(raw, start, extra) };
+        } };
+    }, run: async (p) => {
+        await nav(p, "detects");
+        await p.waitForSelector(".detect-card.fresh", { timeout: 5000 });
+        const top = await p.evaluate(() => document.querySelector(".detect-card").classList.contains("fresh"));
+        if (!top) throw new Error("a newly arrived detect must be first and flash once");
+    } },
+    { name: "detects-empty", api: { "/api/detects": () => ({ body: { run: "r", now_ms: Date.now(), detects: [] } }) }, run: async (p) => {
+        await nav(p, "detects");
+        await p.waitForSelector(".detect-empty");
+    } },
+    { name: "detects-missing", api: { "/api/detects": () => ({ status: 404, body: {} }) }, run: async (p, texts) => {
+        await nav(p, "detects");
+        await p.waitForTimeout(300);
+        const text = await p.locator('section[data-tab="detects"]').innerText();
+        if (!text.includes(texts.mini_detects_missing)) throw new Error("an old host must get the calm update note");
+        if (await p.locator('section[data-tab="detects"] .error').count()) throw new Error("a missing route is not an error box");
+    } },
+    { name: "detects-error", api: { "/api/detects": () => ({ status: 500, body: {} }) }, run: async (p) => {
+        await nav(p, "detects");
+        await p.waitForSelector('section[data-tab="detects"] .error .retry');
+    } },
+    { name: "detects-chart", api: { "/api/coin/ticks": coinFeed() }, run: async (p) => {
+        await nav(p, "detects");
+        await p.waitForSelector(".detect-card");
+        await p.click(".detect-card");
+        await p.waitForSelector("#coin-view");
+        await coinDrawn(p);
+        await settle(p); // the sheet's rise has finished before the shot
+    } },
+    { name: "settings-detects", run: async (p) => {
+        await nav(p, "settings");
+        await p.click('[data-settings-category="detects"]');
+        await p.waitForSelector('[data-settings="detects-atc"]');
+        if (await p.getAttribute('[data-settings="detects-atc"]', "aria-pressed") !== "false") {
+            throw new Error("AddToChart detects start hidden");
+        }
+        await p.click('[data-settings="detects-atc"]');
+        await settle(p);
+        if (await p.getAttribute('[data-settings="detects-atc"]', "aria-pressed") !== "true") {
+            throw new Error("the AddToChart switch must turn on");
+        }
+        await assertSettingsFit(p);
+        // The next Detects read asks for them, the AddToChart card shows, and nothing flashes.
+        await nav(p, "detects");
+        await p.waitForFunction(() => [...document.querySelectorAll(".detect-coin")].some((n) => n.textContent === "XRP"), null, { timeout: 4000 })
+            .catch(() => { throw new Error("with the switch on, the AddToChart detect must show"); });
+        if (await p.locator(".detect-card.fresh").count()) throw new Error("turning the filter on must not flash the list");
+        // Settings keeps the open category across tab changes; the switch is still on.
+        await nav(p, "settings");
+        await p.waitForSelector('[data-settings="detects-atc"]');
+        if (await p.getAttribute('[data-settings="detects-atc"]', "aria-pressed") !== "true") {
+            throw new Error("the AddToChart choice must survive a tab change");
+        }
+    } },
     { name: "settings-root", run: async (p) => {
         await nav(p, "settings");
-        if (await p.locator("[data-settings-category]").count() !== 1
+        if (await p.locator("[data-settings-category]").count() !== 3
             || await p.locator("[data-settings-card]").count() !== 0) {
-            throw new Error("Settings must open its single category list without notification cards");
+            throw new Error("Settings must open its category list (notifications, detects, chart) without notification cards");
         }
         await p.click('[data-settings-category="notifications"]');
         await p.reload();
         await p.waitForSelector("#app-nav:not([hidden])");
         await nav(p, "settings");
-        if (await p.locator("[data-settings-category]").count() !== 1) throw new Error("refresh must reset category navigation");
+        if (await p.locator("[data-settings-category]").count() !== 3) throw new Error("refresh must reset category navigation");
         await assertSettingsFit(p);
     } },
     { name: "settings-many-cores", api: {
@@ -856,7 +2034,7 @@ const SCREENS = [
             throw new Error("category back must retain the unsaved core draft");
         }
         await p.evaluate(() => window.previewBack());
-        if (await p.locator("[data-settings-category]").count() !== 1) throw new Error("Telegram back must return to list");
+        if (await p.locator("[data-settings-category]").count() !== 3) throw new Error("Telegram back must return to list");
         await p.click('[data-settings-category="notifications"]');
         await p.locator("[data-settings-search]").scrollIntoViewIfNeeded();
         await assertSettingsFit(p);
@@ -992,6 +2170,33 @@ const SCREENS = [
     { name: "session-denied", api: { "/api/session": () => ({ status: 403, body: {} }) }, ready: "#startup", run: async () => {} },
 ];
 
+// Detect cards: newest first, each tone and an alert distinct, ages shown, bars running, nothing
+// past the viewport.
+async function assertDetects(page) {
+    const state = await page.evaluate(() => {
+        const cards = [...document.querySelectorAll(".detect-card")];
+        return {
+            coins: cards.map((c) => c.querySelector(".detect-coin").textContent),
+            tones: cards.map((c) => (c.className.match(/detect-(long|short|alert)/) || [])[1]),
+            ages: cards.map((c) => c.querySelector(".detect-age").textContent),
+            bars: cards.map((c) => c.querySelector(".detect-life-bar").style.transform),
+            wide: document.documentElement.scrollWidth > window.innerWidth + 1,
+            small: cards.some((c) => c.getBoundingClientRect().height < 44),
+        };
+    });
+    const want = fixture("detects").detects.map((d) => d.coin);
+    if (state.coins.join(",") !== want.join(",")) throw new Error(`detects must be newest first: ${JSON.stringify(state)}`);
+    if (state.tones.join(",") !== "long,short,alert,long") throw new Error(`detect tones: ${JSON.stringify(state.tones)}`);
+    if (state.ages.some((a) => !a) || state.bars.some((b) => !/^scaleX\(0?\.\d+|^scaleX\(1/.test(b))) {
+        throw new Error(`every card shows its age and a lifetime bar: ${JSON.stringify(state)}`);
+    }
+    if (state.wide || state.small) throw new Error(`detect cards must fit the width and be tappable: ${JSON.stringify(state)}`);
+    // A kind whose badge the user switched off arrives with an empty label: no pill on that card.
+    const pills = await page.evaluate(() => [...document.querySelectorAll(".detect-card")].map((c) => !!c.querySelector(".detect-kind")));
+    const wantPills = fixture("detects").detects.map((d) => !!d.kind_label);
+    if (pills.join(",") !== wantPills.join(",")) throw new Error(`a card shows a kind pill only with a label: ${JSON.stringify(pills)}`);
+}
+
 // Check the actual rendered entry-volume contract, including omission of unavailable figures.
 async function volumeChecks(page, screen, texts) {
     if (screen === "trades-open-group-open") {
@@ -1023,33 +2228,40 @@ async function volumeChecks(page, screen, texts) {
 // Every screen at every viewport and theme; returns the files and unexpected page errors.
 async function shoot(browser, html, opts, texts) {
     const shots = [];
-    const log = { errors: [], sent: [] };
+    const log = { errors: [], sent: [], assets: new Set() };
     for (const screen of SCREENS) {
         if (opts.only && screen.name !== opts.only) continue;
-        for (const viewport of screen.viewports || VIEWPORTS) for (const theme of THEMES) {
+        for (const viewport of screen.viewports || opts.viewports || VIEWPORTS) for (const theme of THEMES) {
             // A function builds fresh routes per page, so a stateful feed starts over each time.
             const api = Object.assign(defaultApi(), (typeof screen.api === "function" ? screen.api() : screen.api) || {});
-            const { page, context } = await openPage(browser, html, viewport, theme, api, log);
+            const { page, context } = await openPage(browser, html, viewport, theme, api, log, screen.before ? { beforeGoto: screen.before } : {});
             await page.waitForSelector(screen.ready || "#app-nav:not([hidden])");
             await settle(page);
             await assertNav(page);
-            await screen.run(page, texts);
-            await volumeChecks(page, screen.name, texts);
             const file = path.join(opts.out, `${screen.name}-${viewport.width}x${viewport.height}-${theme}.png`);
+            try {
+                await screen.run(page, texts);
+                await volumeChecks(page, screen.name, texts);
+            } catch (error) {
+                // The frame that failed, for whoever reads the error.
+                await page.screenshot({ path: file.replace(/\.png$/, "-FAILED.png") }).catch(() => {});
+                throw error;
+            }
             await page.screenshot({ path: file });
             shots.push(file);
             await context.close();
         }
     }
-    // 500 and 403 are the error and denied screens. Unknown routes still answer 404.
-    return { shots, errors: log.errors.filter((e) => !/status of 500|status of 403|status of 404/.test(e)) };
+    // 500 and 403 are the error and denied screens, 504 the lost-reply (checking) screen. Unknown
+    // routes still answer 404.
+    return { shots, assets: log.assets, errors: log.errors.filter((e) => !/status of 500|status of 403|status of 404|status of 504/.test(e)) };
 }
 
 // Owner commands: the exact bytes the page sends, and the line it shows on a refusal.
 async function interactions(browser, html, texts) {
     const failures = [];
     const expect = (cond, what) => { if (!cond) failures.push(what); };
-    const log = { errors: [], sent: [] };
+    const log = { errors: [], sent: [], assets: new Set() };
     const strategies = fixture("strategies");
     const core = strategies.cores[0];
     const target = core.folders[0].strategies[0];
@@ -1134,7 +2346,7 @@ async function interactions(browser, html, texts) {
     await page.fill("[data-settings-search]", "Beta");
     await page.click('[data-settings-core="2"]');
     await page.evaluate(() => window.previewBack());
-    expect((await page.locator(".settings-category-summary").innerText()) === texts.mini_settings_summary_trades,
+    expect((await page.locator('[data-settings-category="notifications"] .settings-category-summary').innerText()) === texts.mini_settings_summary_trades,
         "category summary must reflect enabled trades in the retained draft");
     await page.click('[data-settings-category="notifications"]');
     await page.click("[data-settings-save]");
@@ -1151,11 +2363,1158 @@ async function interactions(browser, html, texts) {
     return failures;
 }
 
+/**
+ * One finger dragged over `selector` from `from` to `to` ([x, y] in page px) in `ms`, as touch
+ * events a phone sends. Dispatched on the element under the start point.
+ */
+async function touchDrag(page, selector, from, to, ms = 160, steps = 8) {
+    await page.evaluate(async ({ selector, from, to, ms, steps }) => {
+        const target = document.querySelector(selector);
+        if (!target) throw new Error(`no ${selector} to drag`);
+        const fire = (type, x, y) => {
+            const t = new Touch({ identifier: 7, target, clientX: x, clientY: y });
+            const live = type === "touchend" ? [] : [t];
+            target.dispatchEvent(new TouchEvent(type, {
+                bubbles: true, cancelable: true, touches: live, targetTouches: live, changedTouches: [t],
+            }));
+        };
+        fire("touchstart", from[0], from[1]);
+        for (let i = 1; i <= steps; i++) {
+            await new Promise((done) => setTimeout(done, ms / steps));
+            fire("touchmove", from[0] + (to[0] - from[0]) * i / steps, from[1] + (to[1] - from[1]) * i / steps);
+        }
+        fire("touchend", to[0], to[1]);
+    }, { selector, from, to, ms, steps });
+}
+
+const activeTab = (p) => p.evaluate(() => {
+    const b = document.querySelector("#app-nav button.active, .app-header button.active");
+    return b ? b.getAttribute("data-tab") : null;
+});
+const sentTo = (log, route) => log.sent.filter((s) => s.path === route);
+
+// Detects polling, lifetime and arrival, and the touch gestures: tab swipes, pull-to-refresh,
+// sheet drag-to-close and the chart's long press and double tap.
+async function gestureInteractions(browser, html, texts) {
+    const failures = [];
+    const expect = (cond, what) => { if (!cond) failures.push(what); };
+    const log = { errors: [], sent: [], assets: new Set() };
+    const viewport = { width: 360, height: 780 };
+    const open = async (api) => {
+        const opened = await openPage(browser, html, viewport, "dark", Object.assign(defaultApi(), api || {}), log, { hasTouch: true });
+        await opened.page.waitForSelector("#app-nav:not([hidden])");
+        await settle(opened.page);
+        return opened;
+    };
+
+    // The card about to run out leaves on the page's own clock: every later read is held back,
+    // so no reply can be what removes it.
+    let { page, context } = await open();
+    await nav(page, "detects");
+    await page.waitForSelector(".detect-card");
+    expect(await page.evaluate(() => [...document.querySelectorAll(".detect-coin")].some((n) => n.textContent === "SOL")),
+        "the card that runs out must be shown first");
+    await page.route("**/api/detects", (route) => new Promise((done) => setTimeout(() => done(route.abort()), 9000)));
+    await page.waitForFunction(() => ![...document.querySelectorAll(".detect-coin")].some((n) => n.textContent === "SOL"), null, { timeout: 7000 })
+        .catch(() => failures.push("a detect must leave when its lifetime runs out"));
+    expect(await page.locator(".detect-card").count() === 3, "only the run-out card may leave");
+    await context.close();
+
+    // A transient failure of the first read (busy channel, slow owner, dropped connection) shows
+    // the busy state and keeps the 2 s feed alive: the cards arrive without a tap on Retry. The
+    // faults below are served on purpose, so their console lines are not page errors.
+    const faultErrorsFrom = log.errors.length;
+    for (const fault of [{ status: 503 }, { status: 504 }, { abort: true }]) {
+        let tries = 0;
+        const begin = Date.now();
+        ({ page, context } = await open({ "/api/detects": (raw) => {
+            tries += 1;
+            if (tries === 1 && fault.status) return { status: fault.status, body: {} };
+            return { body: detectsReply(raw, begin) };
+        } }));
+        if (fault.abort) {
+            let dropped = false;
+            await page.route("**/api/detects", (route) => {
+                if (!dropped) { dropped = true; tries += 1; return route.abort(); }
+                return route.fallback();
+            });
+        }
+        await nav(page, "detects");
+        await page.waitForSelector('section[data-tab="detects"] .error', { timeout: 3000 })
+            .catch(() => failures.push(`detects ${fault.status || "network"}: the first failed read must show its state`));
+        const note = await page.locator('section[data-tab="detects"] .error > p').innerText().catch(() => "");
+        const wanted = fault.status ? texts.mini_error_busy : texts.mini_error_network;
+        expect(note === wanted, `detects ${fault.status || "network"}: the note must read "${wanted}", got "${note}"`);
+        expect(tries === 1, `detects ${fault.status || "network"}: the failed read must not retry in the queue (${tries} reads)`);
+        await page.waitForSelector(".detect-card", { timeout: 5000 })
+            .catch(() => failures.push(`detects ${fault.status || "network"}: a transient failure must keep polling until the feed answers`));
+        // Recovered: one poll every 2 s, not a second timer beside the first.
+        const settledAt = tries;
+        await page.waitForTimeout(4300);
+        expect(tries - settledAt >= 2 && tries - settledAt <= 3, `detects ${fault.status || "network"}: after recovery one 2 s poll (${tries - settledAt} reads in 4.3 s)`);
+        await context.close();
+    }
+    log.errors.splice(faultErrorsFrom).filter((e) => !/status of (503|504)|ERR_FAILED/.test(e)).forEach((e) => log.errors.push(e));
+
+    // An old card the station pushed out of its seats and later sent again is not news: it neither
+    // flashes nor buzzes when it comes back.
+    {
+        let reads = 0;
+        const begin = Date.now();
+        ({ page, context } = await open({ "/api/detects": (raw) => {
+            reads += 1;
+            const reply = detectsReply(raw, begin);
+            // The second read leaves XALPHA out (a newer card took its seat); the third returns it.
+            if (reads === 2) reply.detects = reply.detects.filter((d) => d.coin !== "XALPHA");
+            return { body: reply };
+        } }));
+        await page.evaluate(() => {
+            window.previewHaptics = [];
+            window.Telegram.WebApp.HapticFeedback = {
+                impactOccurred: (s) => window.previewHaptics.push("impact:" + s),
+                selectionChanged: () => {},
+                notificationOccurred: () => {},
+            };
+        });
+        await nav(page, "detects");
+        await page.waitForSelector(".detect-card");
+        await page.waitForFunction(() => ![...document.querySelectorAll(".detect-coin")].some((n) => n.textContent === "XALPHA"), null, { timeout: 4000 })
+            .catch(() => failures.push("the preview must push XALPHA out on the second read"));
+        await page.waitForFunction(() => [...document.querySelectorAll(".detect-coin")].some((n) => n.textContent === "XALPHA"), null, { timeout: 4000 })
+            .catch(() => failures.push("the preview must send XALPHA back on the third read"));
+        const back = await page.evaluate(() => ({
+            fresh: document.querySelectorAll(".detect-card.fresh").length,
+            buzz: window.previewHaptics.filter((h) => h === "impact:light").length,
+        }));
+        expect(back.fresh === 0 && back.buzz === 0, `a returning old card must not flash or buzz: ${JSON.stringify(back)}`);
+        await context.close();
+    }
+
+    // Detects poll every 2 s only while their tab and the page are shown, with the filter.
+    ({ page, context } = await open({ "/api/coin/ticks": coinFeed() }));
+    log.sent.length = 0;
+    await nav(page, "detects");
+    await page.waitForSelector(".detect-card");
+    await page.waitForTimeout(4300);
+    const polls = sentTo(log, "/api/detects");
+    expect(polls.length >= 3 && polls.length <= 4, `detects must poll every 2 s while shown: ${polls.length} reads in 4.6 s`);
+    expect(polls.every((s) => s.raw === '{"show_add_to_chart":false}'), `detects body: ${polls.map((s) => s.raw).join(" ")}`);
+    await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const hiddenAt = sentTo(log, "/api/detects").length;
+    await page.waitForTimeout(2600);
+    expect(sentTo(log, "/api/detects").length === hiddenAt, "a hidden page must not poll detects");
+    await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForTimeout(400);
+    expect(sentTo(log, "/api/detects").length > hiddenAt, "a page shown again must read detects again");
+    await nav(page, "cores");
+    const leftAt = sentTo(log, "/api/detects").length;
+    await page.waitForTimeout(2600);
+    expect(sentTo(log, "/api/detects").length === leftAt, "another tab must not poll detects");
+
+    await context.close();
+
+    // A new detect flashes once and buzzes; the first list does neither.
+    let calls = 0;
+    const start = Date.now();
+    ({ page, context } = await open({ "/api/detects": (raw) => {
+        calls += 1;
+        const extra = calls > 1 ? [{ ...fixture("detects").detects[1], seq: 77, coin: "NEWC", market: "NEWCUSDT", time_ms: fixture("detects").now_ms + 1000 }] : [];
+        return { body: detectsReply(raw, start, extra) };
+    } }));
+    await page.evaluate(() => {
+        window.previewHaptics = [];
+        window.Telegram.WebApp.HapticFeedback = {
+            impactOccurred: (s) => window.previewHaptics.push("impact:" + s),
+            selectionChanged: () => window.previewHaptics.push("selection"),
+            notificationOccurred: (k) => window.previewHaptics.push("note:" + k),
+        };
+    });
+    await nav(page, "detects");
+    await page.waitForSelector(".detect-card");
+    expect(!(await page.$(".detect-card.fresh")), "the first list must not flash");
+    await page.waitForSelector(".detect-card.fresh", { timeout: 5000 }).catch(() => failures.push("a new detect must flash"));
+    const buzz = await page.evaluate(() => window.previewHaptics.filter((h) => h === "impact:light").length);
+    expect(buzz === 1, `one light haptic for the new detect, got ${buzz}`);
+
+    // A tap opens that market's coin chart for the core that saw it.
+    await context.close();
+    ({ page, context } = await open({ "/api/coin/ticks": coinFeed() }));
+    await nav(page, "detects");
+    await page.waitForSelector(".detect-card");
+    log.sent.length = 0;
+    await page.click(".detect-card");
+    await page.waitForSelector("#coin-view");
+    const coin = sentTo(log, "/api/coin/ticks")[0];
+    expect(coin && coin.raw === '{"core":2001,"market":"XALPHAUSDT","tf":"ticks"}', `detect tap coin body ${coin && coin.raw}`);
+    await coinDrawn(page);
+
+    // Chart: a flick pans away from the live edge (a slow drag keeps time live, as the
+    // terminal's), a double tap comes back.
+    const box = await page.locator("#coin-view .chart-wrap").boundingBox();
+    const cx = box.x + box.width * 0.4;
+    const cy = box.y + box.height * 0.4;
+    await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + 180, cy, { steps: 6 }); await page.mouse.up();
+    await page.waitForTimeout(150);
+    expect(await page.getAttribute("#coin-view .chart-wrap", "data-follow") === "0", "a drag must leave the live edge");
+    await page.mouse.click(cx, cy); await page.waitForTimeout(80); await page.mouse.click(cx, cy);
+    await page.waitForTimeout(150);
+    expect(await page.getAttribute("#coin-view .chart-wrap", "data-follow") === "1", "a double tap must return to the live edge");
+    // A held press shows the crosshair readout and it follows the finger.
+    const tipAt = () => page.evaluate(() => {
+        const t = document.querySelector("#coin-view .chart-tip");
+        return t && !t.hidden ? t.style.left : null;
+    });
+    await page.mouse.click(box.x + box.width - 4, box.y + 4); // clear the double tap's state
+    await page.waitForTimeout(400);
+    await page.mouse.move(box.x + box.width * 0.3, cy); await page.mouse.down(); await page.waitForTimeout(600);
+    const held = await tipAt();
+    await page.mouse.move(box.x + box.width * 0.6, cy + 20, { steps: 4 });
+    const moved = await tipAt();
+    await page.mouse.up();
+    expect(await page.getAttribute("#coin-view .chart-wrap", "data-follow") === "1", "a long press must not pan");
+    expect(held != null && moved != null && held !== moved, `a long press must show the readout and it must follow the finger: ${held} -> ${moved}`);
+
+    // The sheet (an open order's): a short slow drag springs back, a long one closes it.
+    await nav(page, "deals"); await page.click('[data-seg="orders"]'); await openFirstGroup(page, "orders");
+    await page.click('section[data-tab="orders"] .order-row .order-flow');
+    await page.waitForSelector("#sheet .chart-area");
+    await settle(page);
+    await touchDrag(page, "#sheet .sheet-head", [180, 200], [180, 230], 400);
+    await page.waitForTimeout(250);
+    expect(!(await page.locator("#sheet").isHidden()), "a short drag must not close the sheet");
+    await touchDrag(page, "#sheet .sheet-head", [180, 200], [180, 380], 200);
+    await page.waitForTimeout(250);
+    expect(await page.locator("#sheet").isHidden(), "dragging the sheet down must close it");
+    await context.close();
+
+    // Tabs: a sideways swipe moves one tab along the bar, a vertical one never does.
+    ({ page, context } = await open());
+    // Report sits in the header, off the swipe path: a swipe there stays put.
+    await touchDrag(page, "#report-body", [300, 500], [80, 510]);
+    await settle(page);
+    expect(await activeTab(page) === "report", `a swipe on Report must stay there, got ${await activeTab(page)}`);
+    await nav(page, "cores");
+    await touchDrag(page, 'section[data-tab="cores"]', [300, 400], [90, 405]);
+    await settle(page);
+    expect(await activeTab(page) === "deals", `swipe left from Cores must open Deals, got ${await activeTab(page)}`);
+    await touchDrag(page, 'section[data-tab="trades"]', [300, 400], [90, 405]);
+    await settle(page);
+    expect(await activeTab(page) === "detects", `swipe left from Deals must open Detects, got ${await activeTab(page)}`);
+    await touchDrag(page, 'section[data-tab="detects"]', [80, 400], [300, 395]);
+    await settle(page);
+    expect(await activeTab(page) === "deals", `swipe right must go back to Deals, got ${await activeTab(page)}`);
+    await nav(page, "cores");
+    await touchDrag(page, 'section[data-tab="cores"]', [200, 600], [260, 300]);
+    await settle(page);
+    expect(await activeTab(page) === "cores", "a vertical drag must not change the tab");
+    // Pull-to-refresh from the top reads the tab again. Report polls every 15 s, so a read in
+    // this window is the pull's; pulling back up before release refreshes nothing.
+    await nav(page, "report");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const before = sentTo(log, "/api/report").length;
+    await touchDrag(page, "#report-body", [180, 200], [180, 420], 300);
+    await page.waitForTimeout(500);
+    expect(sentTo(log, "/api/report").length === before + 1, "pulling the list down must refresh it once");
+    const afterPull = sentTo(log, "/api/report").length;
+    await page.evaluate(async () => {
+        const target = document.querySelector("#report-body");
+        const fire = (type, y) => {
+            const t = new Touch({ identifier: 9, target, clientX: 180, clientY: y });
+            const live = type === "touchend" ? [] : [t];
+            target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: live, targetTouches: live, changedTouches: [t] }));
+        };
+        fire("touchstart", 200);
+        for (const y of [260, 340, 420, 340, 260, 190]) { fire("touchmove", y); await new Promise((d) => setTimeout(d, 30)); }
+        fire("touchend", 190);
+    });
+    await page.waitForTimeout(500);
+    expect(sentTo(log, "/api/report").length === afterPull, "a pull taken back before release must not refresh");
+    await context.close();
+
+    for (const error of log.errors.filter((e) => !/status of (404|500)/.test(e))) failures.push(`page error: ${error}`);
+    return failures;
+}
+
+/** Dispatch one pointer event of `kind` (touch by default) at the centre of `selector`, or at
+ * (x, y) in page px. Synthetic pointers have no capture; the page tolerates that. */
+async function pointerAt(page, selector, type, id, x = null, y = null, kind = "touch") {
+    await page.evaluate(({ selector, type, id, x, y, kind }) => {
+        const node = document.querySelector(selector);
+        if (!node) throw new Error(`no ${selector}`);
+        const box = node.getBoundingClientRect();
+        const cx = x == null ? box.left + box.width / 2 : x;
+        const cy = y == null ? box.top + box.height / 2 : y;
+        node.dispatchEvent(new PointerEvent(type, {
+            pointerId: id, pointerType: kind, clientX: cx, clientY: cy, bubbles: true, cancelable: true, isPrimary: id === 1,
+        }));
+    }, { selector, type, id, x, y, kind });
+}
+
+/** Page y of `price` on the Chart tab's chart, by the mapping the chart draws with. */
+async function chartYOf(page, price) {
+    return page.evaluate((price) => {
+        const wrap = document.querySelector("#coin-view .chart-wrap");
+        const box = wrap.getBoundingClientRect();
+        const lo = +wrap.getAttribute("data-lo");
+        const hi = +wrap.getAttribute("data-hi");
+        const plotH = box.height - 44 - 18;
+        return box.top + 6 + (hi - price) / (hi - lo) * (plotH - 6);
+    }, price);
+}
+
+const INTENT = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** Record every text the header's command line and the chart's trade toast show, so a check
+ * can read one that already faded. */
+const recordCmdLines = (page) => page.evaluate(() => {
+    window.previewCmdLines = [];
+    new MutationObserver(() => {
+        const node = document.getElementById("cmd-status");
+        if (node && node.textContent) window.previewCmdLines.push(node.textContent);
+        const toast = document.querySelector(".trade-toast");
+        if (toast && !toast.hidden && toast.textContent) window.previewCmdLines.push(toast.textContent);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+});
+/** The trade toast over the chart while it shows, else "". */
+const toastText = (page) => page.evaluate(() => {
+    const toast = document.querySelector(".trade-toast");
+    return toast && !toast.hidden ? toast.textContent : "";
+});
+const cmdLines = (page) => page.evaluate(() => window.previewCmdLines || []);
+
+// Trading from the chart: what each gesture sends, exactly once, and what it never sends.
+async function tradeInteractions(browser, html, texts) {
+    const failures = [];
+    const expect = (cond, what) => { if (!cond) failures.push(what); };
+    const log = { errors: [], sent: [], assets: new Set() };
+    const sent = (route) => log.sent.filter((x) => x.path === route);
+    const open = async (api, ready = true, extra = {}) => {
+        const opened = await openPage(browser, html, { width: 360, height: 780 }, "dark", Object.assign(defaultApi(), coinApi(coinFeed()), api || {}), log, { hasTouch: true, ...extra });
+        await opened.page.waitForSelector("#app-nav:not([hidden])");
+        await openChartTab(opened.page, ready);
+        await settle(opened.page);
+        return opened;
+    };
+    // (fx, fy): where on the chart, as shares of its box, read after any scroll.
+    const tapWith = async (page, side, fx, fy, kind = "touch") => {
+        await page.locator(`[data-trade="${side}"]`).scrollIntoViewIfNeeded();
+        const b = await page.locator("#coin-view .chart-wrap").boundingBox();
+        const x = b.x + b.width * fx;
+        const y = b.y + b.height * fy;
+        if (kind === "mouse") {
+            await page.mouse.click(...(await page.evaluate((s) => {
+                const b = document.querySelector(`[data-trade="${s}"]`).getBoundingClientRect();
+                return [b.left + b.width / 2, b.top + b.height / 2];
+            }, side)));
+            await page.mouse.click(x, y);
+        } else {
+            await pointerAt(page, `[data-trade="${side}"]`, "pointerdown", 1);
+            await pointerAt(page, "#coin-view canvas", "pointerdown", 2, x, y);
+            await pointerAt(page, "#coin-view canvas", "pointerup", 2, x, y);
+            await pointerAt(page, `[data-trade="${side}"]`, "pointerup", 1);
+        }
+        await page.waitForTimeout(500);
+    };
+
+    let { page, context } = await open();
+    const x = 0.5;
+    const y = 0.3;
+    // No size chosen: the gesture sends nothing and says why.
+    log.sent.length = 0;
+    await tapWith(page, "long", x, y);
+    expect(sent("/api/chart/order").length === 0, "no order without a chosen size");
+    expect((await toastText(page)) === texts.mini_trade_size_hint, "a size-less gesture must say a size is needed");
+    // Futures: Long with the first size (50$) and the second take; one request, the price under the finger.
+    await page.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+    await page.click('[data-trade="takes"] .preset-chip:nth-child(2)');
+    await settle(page);
+    const lo = +(await page.getAttribute("#coin-view .chart-wrap", "data-lo"));
+    const hi = +(await page.getAttribute("#coin-view .chart-wrap", "data-hi"));
+    await tapWith(page, "long", x, y);
+    const orders = sent("/api/chart/order");
+    expect(orders.length === 1, `one Long gesture sends one order, got ${orders.length}`);
+    const okLine = await toastText(page);
+    const hostSent = fixture("chart_order_sent").sent;
+    expect(okLine === texts.mini_trade_sent.replace("{side}", "Long").replace("{usd}", String(hostSent.usd)).replace("{price}", hostSent.price),
+        `the success line repeats what the host sent: ${okLine}`);
+    if (orders.length) {
+        const body = JSON.parse(orders[0].raw);
+        const keys = Object.keys(body).sort().join(",");
+        expect(keys === "core,intent,market,price,side,stop_pct,take_pct,usd", `order body fields ${keys}`);
+        expect(body.core === COIN.core && body.market === COIN.market && body.side === "long", `order target ${orders[0].raw}`);
+        expect(body.usd === 50 && body.take_pct === 1 && body.stop_pct === null, `order presets ${orders[0].raw}`);
+        expect(typeof body.price === "string" && /^\d+\.\d{6}$/.test(body.price), `order price is the chart's decimals: ${body.price}`);
+        const p = Number(body.price);
+        expect(p > lo && p < hi, `order price ${p} lies inside the chart's window ${lo}..${hi}`);
+        expect(INTENT.test(body.intent), `intent ${body.intent}`);
+    }
+    // Short the same way; a new intent; the stop slider's value once it is on.
+    await page.click('[data-trade="stop"]');
+    await page.click("[data-stop-on]");
+    await page.keyboard.press("Escape");
+    await settle(page);
+    await tapWith(page, "short", x, y);
+    const two = sent("/api/chart/order");
+    expect(two.length === 2, `the Short gesture sends one more order, got ${two.length}`);
+    if (two.length === 2) {
+        const a = JSON.parse(two[0].raw);
+        const b = JSON.parse(two[1].raw);
+        expect(b.side === "short" && b.stop_pct === 2, `short body ${two[1].raw}`);
+        expect(a.intent !== b.intent, "every write carries a fresh intent");
+    }
+    // The fine take from the stop sheet (a narrow bar folds it there): the next order carries it
+    // instead of the preset, which lets go.
+    await page.click('[data-trade="stop"]');
+    await page.evaluate(() => {
+        const s = document.querySelector("[data-take-fine]");
+        s.value = "0.42";
+        s.dispatchEvent(new Event("input", { bubbles: true }));
+        s.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.keyboard.press("Escape");
+    await settle(page);
+    await tapWith(page, "long", x, y);
+    const three = sent("/api/chart/order");
+    expect(three.length === 3, `the fine-take order sends one more order, got ${three.length}`);
+    if (three.length === 3) {
+        const c = JSON.parse(three[2].raw);
+        expect(c.take_pct === 0.42 && c.stop_pct === 2, `fine take body ${three[2].raw}`);
+    }
+    // The S chip shows the folded fine take; picking the second take in the presets' sheet lets
+    // go of it again (the steps below expect that preset).
+    expect((await page.getAttribute('[data-trade="stop"]', "data-take-fine-on")) === "1", "the S chip lights for the active fine take");
+    await page.dblclick('[data-trade="takes"] .preset-chip:not([hidden])');
+    await page.click('[data-preset-pick="1"]');
+    await page.keyboard.press("Escape");
+    await settle(page);
+    expect((await page.getAttribute('[data-trade="stop"]', "data-take-fine-on")) === "0", "a preset picked in the sheet lets go of the fine take");
+    // Take: hold Take and tap; the market's take moves to that price.
+    await tapWith(page, "take", x, y);
+    const take = sent("/api/chart/take");
+    expect(take.length === 1 && Object.keys(JSON.parse(take[0].raw)).sort().join(",") === "core,intent,market,price", `take body ${take.map((t) => t.raw)}`);
+    // A mouse: a click arms Long, the next click on the chart places it.
+    await tapWith(page, "long", x, y, "mouse");
+    expect(sent("/api/chart/order").length === 4, "a mouse click on Long, then on the chart, places one order");
+    // A held finger that only trembles near the take line moves nothing.
+    const takeY = await chartYOf(page, 0.07165);
+    const wrapBox = await page.locator("#coin-view .chart-wrap").boundingBox();
+    const lineX = wrapBox.x + wrapBox.width * 0.5;
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 4, lineX, takeY);
+    await page.waitForTimeout(650);
+    await pointerAt(page, "#coin-view canvas", "pointermove", 4, lineX, takeY - 4);
+    await pointerAt(page, "#coin-view canvas", "pointerup", 4, lineX, takeY - 4);
+    await page.waitForTimeout(400);
+    expect(sent("/api/chart/move").length === 0, "a hold that never moved past the threshold must not move the line");
+    // A deliberate drag moves the line by the finger's travel, from where it was grabbed (6 px
+    // off the line), not to the finger's own price; one move, on release.
+    const grabY = takeY + 6;
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 4, lineX, grabY);
+    await page.waitForTimeout(650);
+    await pointerAt(page, "#coin-view canvas", "pointermove", 4, lineX, grabY - 30);
+    expect(sent("/api/chart/move").length === 0, "a dragged line sends nothing until it is released");
+    const wanted = await page.evaluate(({ from, to }) => {
+        const wrap = document.querySelector("#coin-view .chart-wrap");
+        const box = wrap.getBoundingClientRect();
+        const lo = +wrap.getAttribute("data-lo");
+        const hi = +wrap.getAttribute("data-hi");
+        const plotH = box.height - 44 - 18;
+        const at = (y) => hi - (y - box.top - 6) / (plotH - 6) * (hi - lo);
+        return 0.07165 + at(to) - at(from);
+    }, { from: grabY, to: grabY - 30 });
+    await pointerAt(page, "#coin-view canvas", "pointerup", 4, lineX, grabY - 30);
+    await page.waitForTimeout(400);
+    const move = sent("/api/chart/move");
+    expect(move.length === 1, `one release, one move: ${move.length}`);
+    if (move.length) {
+        const body = JSON.parse(move[0].raw);
+        expect(body.core === COIN.core && body.uid === "70010" && body.line === "take", `move body ${move[0].raw}`);
+        expect(Math.abs(Number(body.price) - wanted) <= 2e-6, `the line keeps its grab offset: sent ${body.price}, wanted ${wanted.toFixed(6)}`);
+    }
+    // The stop line arrives as not movable: a hold on it shows the crosshair and moves nothing.
+    const stopY = await chartYOf(page, 0.07012);
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 4, lineX, stopY);
+    await page.waitForTimeout(650);
+    await pointerAt(page, "#coin-view canvas", "pointermove", 4, lineX, stopY - 30);
+    await pointerAt(page, "#coin-view canvas", "pointerup", 4, lineX, stopY - 30);
+    await page.waitForTimeout(400);
+    expect(sent("/api/chart/move").length === 1, "a line the host does not offer as movable must not be dragged");
+    // Cancel Buy: released early it does nothing; held 0.6 s it sends once.
+    await pointerAt(page, '[data-trade="cancel"]', "pointerdown", 5);
+    await page.waitForTimeout(250);
+    await pointerAt(page, '[data-trade="cancel"]', "pointerup", 5);
+    await page.waitForTimeout(500);
+    expect(sent("/api/chart/cancel_buys").length === 0, "Cancel Buy released before 0.6 s must not fire");
+    await pointerAt(page, '[data-trade="cancel"]', "pointerdown", 5);
+    await page.waitForTimeout(850);
+    await pointerAt(page, '[data-trade="cancel"]', "pointerup", 5);
+    await page.waitForTimeout(400);
+    expect(sent("/api/chart/cancel_buys").length === 1, "Cancel Buy held 0.6 s fires once");
+    // Panic Sell: the existing route, armed on, no intent field.
+    await pointerAt(page, '[data-trade="panic"]', "pointerdown", 6);
+    await page.waitForTimeout(850);
+    await pointerAt(page, '[data-trade="panic"]', "pointerup", 6);
+    await page.waitForTimeout(400);
+    const panic = sent("/api/panic");
+    expect(panic.length === 1 && panic[0].raw === `{"core":${COIN.core},"market":"${COIN.market}","on":true}`, `panic body ${panic.map((x) => x.raw)}`);
+    // Leverage, then Join and Split on the chart (shown while the market holds a position).
+    await page.click('[data-trade="leverage"]');
+    await page.click('[data-lev="5"]');
+    await page.waitForTimeout(400);
+    const lev = sent("/api/chart/leverage");
+    expect(lev.length === 1 && JSON.parse(lev[0].raw).leverage === 5, `leverage body ${lev.map((x) => x.raw)}`);
+    await page.click('[data-trade="join"]');
+    await page.waitForTimeout(400);
+    expect(sent("/api/chart/join").length === 1, "Join on the chart sends once");
+    await page.click('[data-trade="split"]');
+    await page.waitForTimeout(400);
+    expect(sent("/api/chart/split").length === 1, "Split on the chart sends once");
+    // A preset edited by a double tap keeps its value after a reload, with the tabs and choices.
+    await page.dblclick('[data-trade="sizes"] .preset-chip:nth-child(2)');
+    // The sheet lists all six; the double-tapped one's field is the one being edited.
+    expect(await page.locator(".preset-rows .preset-row").count() === 6, "the preset sheet lists all six sizes");
+    await page.fill("[data-preset-input]", "42");
+    await page.click("[data-preset-save]");
+    await settle(page);
+    await page.reload();
+    await page.waitForSelector("#app-nav:not([hidden])");
+    await nav(page, "chart");
+    await page.waitForSelector('[data-trade="sizes"] .preset-chip');
+    const kept = await page.evaluate(() => ({
+        first: document.querySelectorAll('[data-trade="sizes"] .preset-chip')[1].textContent,
+        on: [...document.querySelectorAll('[data-trade="sizes"] .preset-chip')].findIndex((n) => n.classList.contains("on")),
+        tabs: document.querySelectorAll("[data-market-tab]").length,
+    }));
+    // The double tap's first tap picked the edited chip, so it is the one on after the reload.
+    expect(kept.first === "42$" && kept.on === 1 && kept.tabs === 1, `presets and tabs must survive a reload: ${JSON.stringify(kept)}`);
+    await context.close();
+
+    // A refusal shows its own words; nothing is sent again.
+    ({ page, context } = await open({ "/api/chart/order": { ok: false, armed: null, error: "refused", refusal: "below_minimum" } }));
+    await page.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+    log.sent.length = 0;
+    await tapWith(page, "long", x, y);
+    await page.waitForTimeout(1500);
+    expect(sent("/api/chart/order").length === 1, "a refused order is never resent");
+    expect((await toastText(page)) === texts.mini_refusal_below_minimum, "a refusal shows its own words");
+    await context.close();
+    // A late reply (504) cannot tell whether it landed: say so, never resend.
+    ({ page, context } = await open({ "/api/chart/order": () => ({ status: 504, body: {} }) }));
+    await page.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+    log.sent.length = 0;
+    await tapWith(page, "long", x, y);
+    await page.waitForTimeout(1500);
+    expect(sent("/api/chart/order").length === 1, "an order with a late reply is never resent");
+    expect((await toastText(page)) === texts.mini_trade_checking, "a late reply starts checking what became of it");
+    await context.close();
+
+    // The picker: a search on the tab's own core, a spot result opens a tab with Buy and no Short.
+    const pickerCores = fixture("cores");
+    ({ page, context } = await open({ "/api/cores": { ...pickerCores, cores: [{ ...pickerCores.cores[0], id: COIN.core, name: "CORE_A" }, ...pickerCores.cores] } }));
+    log.sent.length = 0;
+    await page.click("[data-market-pick]");
+    await page.waitForSelector('[data-picker-core="1001"]');
+    await page.click('[data-picker-core="1001"]');
+    await page.fill("[data-picker-search]", "XB");
+    await page.waitForSelector('[data-picker-market="XBETAUSDT"]');
+    const search = sent("/api/markets/search");
+    expect(search.length >= 1 && search[search.length - 1].raw === `{"core":1001,"query":"XB"}`, `search body ${search.map((x) => x.raw)}`);
+    await page.click('[data-picker-market="XBETAUSDT"]');
+    await page.waitForSelector('[data-market-tab="1001|XBETAUSDT"].market-tab.on');
+    await page.waitForSelector('[data-trade="buy"]:not([hidden]):not([disabled])');
+    const spot = await page.evaluate(() => ({
+        long: document.querySelector('[data-trade="long"]').hidden,
+        short: document.querySelector('[data-trade="short"]').hidden,
+        lev: !!document.querySelector('[data-trade="leverage"]'),
+    }));
+    expect(spot.long && spot.short && !spot.lev, `a spot market shows Buy alone and no leverage: ${JSON.stringify(spot)}`);
+    // Buy on spot: the success line is the host's own report of a buy.
+    await page.click('[data-trade="sizes"] .preset-chip:nth-child(2)');
+    await tapWith(page, "buy", x, y);
+    const buys = sent("/api/chart/order").filter((o) => JSON.parse(o.raw).side === "buy");
+    const buySent = fixture("chart_buy_sent").sent;
+    const buyLine = await toastText(page);
+    expect(buys.length === 1 && buyLine === texts.mini_trade_sent.replace("{side}", "Buy").replace("{usd}", String(buySent.usd)).replace("{price}", buySent.price),
+        `a spot Buy shows the host's buy report: ${buyLine}`);
+    // The × closes the tab and the other one becomes active.
+    await page.click('[data-market-tab="1001|XBETAUSDT"] .market-tab-close');
+    await settle(page);
+    expect(await page.locator("[data-market-tab]").count() === 1, "× closes the market tab");
+    await context.close();
+
+    // A host without the trading routes: a calm note, no trade buttons enabled.
+    ({ page, context } = await open({ "/api/chart/market": () => ({ status: 404, body: {} }) }, false));
+    const missing = await page.locator('section[data-tab="chart"]').innerText();
+    expect(missing.includes(texts.mini_trade_missing), "an older host says trading needs an update");
+    expect(await page.locator('[data-trade="long"]').isDisabled(), "no trading against an older host");
+    await context.close();
+
+    // An order whose reply is lost (504): this market locks, the same intent is checked, a second
+    // tap sends nothing, and "done" shows the host's answer and unlocks.
+    let checks = 0;
+    ({ page, context } = await open({
+        "/api/chart/order": () => ({ status: 504, body: {} }),
+        "/api/chart/intent": () => {
+            checks += 1;
+            return { body: checks < 3 ? { state: "absent", result: null } : { state: "done", result: fixture("chart_order_sent") } };
+        },
+    }));
+    await page.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+    log.sent.length = 0;
+    await tapWith(page, "long", x, y);
+    await page.waitForSelector('[data-trade-checking]', { timeout: 3000 })
+        .catch(() => failures.push("an order with a lost reply must show the checking state"));
+    expect(await page.locator('[data-trade="long"]').isDisabled() && await page.locator('[data-trade="cancel"]').isDisabled(),
+        "a market whose last write is unknown locks its trading buttons");
+    await tapWith(page, "long", x, y);
+    expect(sent("/api/chart/order").length === 1, "a second tap while the first order is unknown must not send a second order");
+    await page.waitForFunction(() => !document.querySelector("[data-trade-checking]"), null, { timeout: 12000 })
+        .catch(() => failures.push("the check must end once the host says done"));
+    const intents = sent("/api/chart/intent").map((x) => JSON.parse(x.raw).intent);
+    const ordered = sent("/api/chart/order").map((x) => JSON.parse(x.raw).intent);
+    expect(intents.length >= 3 && intents.every((i) => i === ordered[0]), `the check asks about the order's own intent: ${JSON.stringify({ intents, ordered })}`);
+    expect((await toastText(page)) === texts.mini_trade_sent.replace("{side}", "Long").replace("{usd}", String(hostSent.usd)).replace("{price}", hostSent.price),
+        "a done check shows the host's answer");
+    expect(!(await page.locator('[data-trade="long"]').isDisabled()), "a done check unlocks the market");
+    expect(sent("/api/chart/order").length === 1, "the lost order is never sent again");
+    await context.close();
+    // Still absent after the write's slot has passed: not sent, unlocked, nothing resent.
+    ({ page, context } = await open({ "/api/chart/order": () => ({ status: 504, body: {} }) }, true, { clock: true }));
+    await page.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+    await recordCmdLines(page);
+    log.sent.length = 0;
+    await tapWith(page, "long", x, y);
+    await page.waitForSelector("[data-trade-checking]", { timeout: 3000 }).catch(() => failures.push("a lost reply must start the check (absent case)"));
+    await page.clock.runFor(20000);
+    await page.waitForFunction(() => !document.querySelector("[data-trade-checking]"), null, { timeout: 8000 })
+        .catch(() => failures.push("an intent still absent after its slot must end the check"));
+    expect((await cmdLines(page)).includes(texts.mini_trade_not_sent), "an absent intent says the order was not sent");
+    expect(sent("/api/chart/order").length === 1, "an absent intent is never resent by the page");
+    await context.close();
+    // No answer for 120 s: unknown, check your orders; unlocked; nothing resent.
+    ({ page, context } = await open({
+        "/api/chart/order": () => ({ status: 504, body: {} }),
+        "/api/chart/intent": () => ({ status: 504, body: {} }),
+    }, true, { clock: true }));
+    await page.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+    await recordCmdLines(page);
+    log.sent.length = 0;
+    await tapWith(page, "long", x, y);
+    await page.waitForSelector("[data-trade-checking]", { timeout: 3000 }).catch(() => failures.push("a lost reply must start the check (timeout case)"));
+    // Just past the 120 s, before the header line's own 4 s fade.
+    await page.clock.runFor(120500);
+    await page.waitForFunction(() => !document.querySelector("[data-trade-checking]"), null, { timeout: 8000 })
+        .catch(() => failures.push("the check must give up after 120 s"));
+    expect((await cmdLines(page)).includes(texts.mini_trade_unknown_check), "a check that never got an answer says to check the orders");
+    expect(sent("/api/chart/order").length === 1, "an order whose outcome stays unknown is never resent");
+    await context.close();
+
+    // The market is not available now: the last good data stays, the state is said, a later read
+    // brings trading back. Never the "update the host" note.
+    let marketReads = 0;
+    ({ page, context } = await open({ "/api/chart/market": (raw) => {
+        marketReads += 1;
+        return marketReads === 2 ? { status: 404, body: { error: "market_unavailable" } } : { body: chartMarketReply(raw) };
+    } }));
+    await page.click("#app-refresh");
+    await page.waitForFunction((t) => (document.querySelector('section[data-tab="chart"]') || {}).innerText?.includes(t), texts.mini_trade_market_unavailable, { timeout: 4000 })
+        .catch(() => failures.push("an unavailable market must say so"));
+    const unavailable = await page.evaluate(() => ({
+        lev: (document.querySelector('[data-trade="leverage"]') || {}).textContent || "",
+        long: document.querySelector('[data-trade="long"]').disabled,
+    }));
+    const panelText = await page.locator('section[data-tab="chart"]').innerText();
+    expect(unavailable.lev === "x10" && unavailable.long && !panelText.includes(texts.mini_trade_missing),
+        `an unavailable market keeps its last data, locks trading and is not an old host: ${JSON.stringify(unavailable)}`);
+    await page.click("#app-refresh");
+    await page.waitForSelector('.trade-stage [data-trade="long"]:not([disabled])', { timeout: 5000 })
+        .catch(() => failures.push("the next good read brings trading back"));
+    await context.close();
+
+    // A real one-finger touch drag on the chart (CDP touches, which the browser could scroll
+    // with): the chart pans, the page and the section never scroll, no tab swipe, no refresh.
+    ({ page, context } = await open());
+    {
+        const cdp = await context.newCDPSession(page);
+        const b = await page.locator("#coin-view .chart-wrap").boundingBox();
+        const tx = Math.round(b.x + b.width * 0.3);
+        const ty = Math.round(b.y + b.height * 0.5);
+        log.sent.length = 0;
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: tx, y: ty }] });
+        // A sideways flick (180 px within a few tens of ms): on the live edge time lets go only
+        // for one, as the terminal's chart; a slower drag would keep time live.
+        for (const [dx, dy] of [[30, 2], [90, 4], [180, 6]]) {
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: tx + dx, y: ty + dy }] });
+            await page.waitForTimeout(10);
+        }
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await page.waitForTimeout(500);
+        const after = await page.evaluate(() => ({
+            follow: document.querySelector("#coin-view .chart-wrap").getAttribute("data-follow"),
+            page: document.scrollingElement.scrollTop,
+            section: document.querySelector('section[data-tab="chart"]').scrollTop,
+        }));
+        expect(after.follow === "0" && after.page === 0 && after.section === 0, `a touch drag must pan the chart and scroll nothing: ${JSON.stringify(after)}`);
+        expect(await activeTab(page) === "chart", "a touch drag on the chart must not change the tab");
+        expect(sent("/api/chart/market").length === 0 && sent("/api/cores").length === 0, "a touch drag on the chart must not refresh");
+    }
+    await context.close();
+    // Futures with no position: Short, Take and Long; Split and Join wait for a position.
+    ({ page, context } = await open({ "/api/chart/market": (raw) => ({ body: { ...chartMarketReply(raw), position: null } }) }));
+    {
+        const sides = await page.evaluate(() => ["short", "split", "take", "join", "long", "buy"].map((k) => !document.querySelector(`[data-trade="${k}"]`).hidden));
+        expect(sides.join(",") === "true,false,true,false,true,false", `futures without a position: ${sides}`);
+    }
+    await context.close();
+
+    // A chat without control sees the chart only: no panel, no trade buttons, no drag, no error.
+    ({ page, context } = await open({ "/api/chart/market": () => ({ status: 403, body: {} }) }, false));
+    log.sent.length = 0;
+    const viewer = await page.evaluate(() => ({
+        panel: !document.querySelector('[data-trade="sizes"]') && !document.querySelector('[data-trade="stop"]'),
+        buttons: [...document.querySelectorAll(".trade-stage .trade-btn")].every((b) => b.hidden || b.offsetParent === null),
+        text: document.querySelector('section[data-tab="chart"]').innerText,
+        pick: !!document.querySelector("[data-market-pick]:not([hidden])"),
+    }));
+    expect(viewer.panel && viewer.buttons && !viewer.pick, `a viewer sees no trading controls: ${JSON.stringify({ ...viewer, text: undefined })}`);
+    expect(!viewer.text.includes(texts.mini_trade_market_error) && !viewer.text.includes(texts.mini_trade_missing), "a viewer gets no trading error");
+    const vTakeY = await chartYOf(page, 0.07165);
+    const vBox = await page.locator("#coin-view .chart-wrap").boundingBox();
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 4, vBox.x + vBox.width / 2, vTakeY);
+    await page.waitForTimeout(650);
+    await pointerAt(page, "#coin-view canvas", "pointermove", 4, vBox.x + vBox.width / 2, vTakeY - 30);
+    await pointerAt(page, "#coin-view canvas", "pointerup", 4, vBox.x + vBox.width / 2, vTakeY - 30);
+    await page.waitForTimeout(400);
+    expect(sent("/api/chart/move").length === 0, "a viewer cannot drag a line");
+    await context.close();
+
+    // Another core's line: a lost move locks that core's market, so the same line cannot be dragged
+    // again meanwhile, and the shown market says it is checking.
+    ({ page, context } = await open({ "/api/chart/move": () => ({ status: 504, body: {} }) }));
+    await openCores(page);
+    await page.click('#coin-view .coin-core-row[data-core="2004"]');
+    await closeCores(page);
+    await settle(page);
+    log.sent.length = 0;
+    const dragOther = async () => {
+        const y0 = await chartYOf(page, 0.07158);
+        const b = await page.locator("#coin-view .chart-wrap").boundingBox();
+        const lx = b.x + b.width * 0.5;
+        await pointerAt(page, "#coin-view canvas", "pointerdown", 7, lx, y0);
+        await page.waitForTimeout(650);
+        await pointerAt(page, "#coin-view canvas", "pointermove", 7, lx, y0 - 30);
+        await pointerAt(page, "#coin-view canvas", "pointerup", 7, lx, y0 - 30);
+        await page.waitForTimeout(500);
+    };
+    await dragOther();
+    const firstMove = sent("/api/chart/move");
+    expect(firstMove.length === 1 && JSON.parse(firstMove[0].raw).core === 2004 && JSON.parse(firstMove[0].raw).uid === "70040",
+        `the other core's line moves once: ${firstMove.map((x) => x.raw)}`);
+    await page.waitForSelector("[data-trade-checking]", { timeout: 3000 })
+        .catch(() => failures.push("a lost move on another core's line must show the checking state on its market"));
+    await dragOther();
+    expect(sent("/api/chart/move").length === 1, "a line whose last move is still being checked must not be dragged again");
+    await context.close();
+
+    // Search on a core the chat cannot reach now: that state, not "update the host".
+    ({ page, context } = await open({ "/api/markets/search": () => ({ status: 404, body: { error: "market_unavailable" } }) }));
+    await page.click("[data-market-pick]");
+    await page.fill("[data-picker-search]", "XB");
+    await page.waitForFunction((t) => (document.querySelector(".picker-list") || {}).innerText?.includes(t), texts.mini_trade_market_unavailable, { timeout: 4000 })
+        .catch(() => failures.push("an unavailable core in search must say so"));
+    expect(!(await page.locator(".picker-list").innerText()).includes(texts.mini_trade_missing), "an unavailable core is not an outdated host");
+    await context.close();
+
+    for (const error of log.errors.filter((e) => !/status of (403|404|504)/.test(e))) failures.push(`page error: ${error}`);
+    return failures;
+}
+
+// Where the interaction checks leave their own screenshots (set from --out).
+let SHOTS_OUT = HERE;
+const shotAt = (page, name) => page.screenshot({ path: path.join(SHOTS_OUT, `${name}-${page.viewportSize().width}.png`) });
+
+// The order book, orders picked on it, the confirmation, the scale, the modes, the top bar and
+// Settings → Chart: moon-mobile's trading window, checked by what each gesture sends and draws.
+async function bookInteractions(browser, html, texts) {
+    const failures = [];
+    const expect = (cond, what) => { if (!cond) failures.push(what); };
+    const log = { errors: [], sent: [], assets: new Set() };
+    const sent = (route) => log.sent.filter((x) => x.path === route);
+    const spotMarket = (raw) => ({ body: { ...fixture("chart_market_spot"), core: String(JSON.parse(raw).core), market: JSON.parse(raw).market } });
+    const open = async (api = {}, viewport = { width: 360, height: 780 }, feed = {}, ready = true) => {
+        const routes = Object.assign(defaultApi(), coinApi(coinFeed({ book: true, marks: true, session: 3.27, ...feed })), api);
+        const opened = await openPage(browser, html, viewport, "dark", routes, log, { hasTouch: true });
+        await opened.page.waitForSelector("#app-nav:not([hidden])");
+        await openChartTab(opened.page, ready);
+        await opened.page.waitForFunction(() => (document.querySelector("#coin-view .chart-wrap") || {}).getAttribute?.("data-book") === "60,60", null, { timeout: 5000 })
+            .catch(() => failures.push("the book must be drawn once the host sends it"));
+        await settle(opened.page);
+        return opened;
+    };
+    const wrapBox = (page) => page.locator("#coin-view .chart-wrap").boundingBox();
+    const attr = (page, name) => page.getAttribute("#coin-view .chart-wrap", name);
+    // A book level's own price text and its page y: the n-th ask (n >= 0) or bid (n < 0).
+    const bookLevel = async (page, n) => {
+        const ref = +(await attr(page, "data-ref"));
+        const level = n >= 0 ? coinBook(ref).asks[n] : coinBook(ref).bids[-n - 1];
+        return { text: level[0], y: await chartYOf(page, Number(level[0])) };
+    };
+    const bookX = async (page) => {
+        const b = await wrapBox(page);
+        return b.x + +(await attr(page, "data-book-x")) + 12;
+    };
+
+    // --- Futures: hold Long, the second finger on the book; the line shows, release sends. ---
+    let { page, context } = await open();
+    // The page's very first read, before it has seen a reply carrying `book`.
+    const firstRead = JSON.parse((sent("/api/coin/ticks")[0] || { raw: "{}" }).raw);
+    await page.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+    await settle(page);
+    log.sent.length = 0;
+    let lvl = await bookLevel(page, -3);
+    let bx = await bookX(page);
+    await pointerAt(page, '[data-trade="long"]', "pointerdown", 1);
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 2, bx, lvl.y);
+    const during = { preview: await attr(page, "data-preview"), label: await attr(page, "data-preview-label") };
+    expect(sent("/api/chart/order").length === 0, "nothing is sent while the finger is down");
+    expect(!!during.preview && during.label.includes(during.preview), `the price line and its label show while the finger is down: ${JSON.stringify(during)}`);
+    expect(during.label.includes(texts.mini_trade_below.split("{pct}")[1].trim()) || during.label.includes(texts.mini_trade_at_market),
+        `a Long under the market says how far below it stands: ${during.label}`);
+    await pointerAt(page, "#coin-view canvas", "pointerup", 2, bx, lvl.y);
+    await pointerAt(page, '[data-trade="long"]', "pointerup", 1);
+    await page.waitForTimeout(500);
+    const placed = sent("/api/chart/order");
+    expect(placed.length === 1, `one release sends one order, got ${placed.length}`);
+    if (placed.length) expect(JSON.parse(placed[0].raw).price === during.preview, `the order goes at the touched level's own price: ${placed[0].raw} vs ${during.preview}`);
+    expect(await attr(page, "data-preview") === "", "the price line goes once the finger lifts");
+    // The confirmation: a toast over the chart with the host's own report, green.
+    const hostSent = fixture("chart_order_sent").sent;
+    const toast = await page.evaluate(() => { const t = document.querySelector(".trade-toast"); return { text: t.textContent, hidden: t.hidden, tone: t.getAttribute("data-tone"), box: t.getBoundingClientRect().height }; });
+    expect(!toast.hidden && toast.tone === "pos" && toast.box > 20 && toast.text === texts.mini_trade_sent.replace("{side}", "Long").replace("{usd}", String(hostSent.usd)).replace("{price}", hostSent.price),
+        `a placed order shows its confirmation toast: ${JSON.stringify(toast)}`);
+    // Sliding off the book before release cancels: nothing sent.
+    log.sent.length = 0;
+    lvl = await bookLevel(page, 2);
+    await pointerAt(page, '[data-trade="short"]', "pointerdown", 1);
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 2, bx, lvl.y);
+    const b0 = await wrapBox(page);
+    await pointerAt(page, "#coin-view canvas", "pointermove", 2, b0.x + b0.width * 0.4, lvl.y);
+    expect(await attr(page, "data-preview") === "", "a finger that left the book drops the price line");
+    await pointerAt(page, "#coin-view canvas", "pointermove", 2, bx, lvl.y);
+    await pointerAt(page, "#coin-view canvas", "pointerup", 2, bx, lvl.y);
+    await pointerAt(page, '[data-trade="short"]', "pointerup", 1);
+    await page.waitForTimeout(400);
+    expect(sent("/api/chart/order").length === 0, "a finger that slid off the book before release sends nothing");
+    // With a book, a held button and a tap on the plot sends nothing and says where to tap.
+    await pointerAt(page, '[data-trade="long"]', "pointerdown", 1);
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 2, b0.x + b0.width * 0.4, b0.y + b0.height * 0.3);
+    await pointerAt(page, "#coin-view canvas", "pointerup", 2, b0.x + b0.width * 0.4, b0.y + b0.height * 0.3);
+    await pointerAt(page, '[data-trade="long"]', "pointerup", 1);
+    await page.waitForTimeout(300);
+    expect(sent("/api/chart/order").length === 0 && (await toastText(page)) === texts.mini_trade_tap_book, "a tap on the plot with a book says the price is picked on the book");
+    // Take: hold Take, tap the book: one take at that level.
+    lvl = await bookLevel(page, 4);
+    await pointerAt(page, '[data-trade="take"]', "pointerdown", 1);
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 2, bx, lvl.y);
+    const takePrice = await attr(page, "data-preview");
+    await pointerAt(page, "#coin-view canvas", "pointerup", 2, bx, lvl.y);
+    await pointerAt(page, '[data-trade="take"]', "pointerup", 1);
+    await page.waitForTimeout(400);
+    const takes = sent("/api/chart/take");
+    expect(takes.length === 1 && JSON.parse(takes[0].raw).price === takePrice, `Take on the book moves the take there: ${takes.map((x) => x.raw)}`);
+    // The session's start goes with the read, and the host's «Сес:» figure is shown.
+    const reads = sent("/api/coin/ticks").map((x) => JSON.parse(x.raw));
+    const midnight = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()).getTime();
+    // The first read goes without the field (an older host refuses it); once a reply carries
+    // `book`, every read names today's session start.
+    expect(firstRead.core === COIN.core && firstRead.session_from_ms === undefined, `the first read goes without session_from_ms: ${JSON.stringify(firstRead)}`);
+    expect(reads.length > 0 && reads.every((r) => r.session_from_ms === midnight),
+        `reads after a reply with a book name today's session start: ${JSON.stringify(reads.slice(0, 2))}`);
+    // On a phone «Сес:» rides the position line (the price caption has no room for it).
+    const ses = await page.locator(".trade-position .trade-session").innerText().catch(() => "");
+    expect(ses.includes(texts.mini_coin_session.replace("{usd}", "+3.27$")), `the session caption shows the host's figure: ${ses}`);
+    // The mark line and the liquidations are drawn from the host's fields; the ticks reads after
+    // the first carry only their delta, so the chart keeps what came before.
+    const sinceReads = sent("/api/coin/ticks").filter((x) => typeof JSON.parse(x.raw).since_ms === "number").length;
+    const held = { mark: +(await attr(page, "data-mark-line")), liq: +(await attr(page, "data-liq")) };
+    expect(sinceReads >= 2 && held.mark >= 20 && held.liq >= 2, `the mark line and the liquidations survive delta reads: ${JSON.stringify({ sinceReads, ...held })}`);
+    // A take chip flashes where the take would sit, then the flash goes.
+    await page.click('[data-trade="takes"] .preset-chip:nth-child(2)');
+    expect(await attr(page, "data-take-flash") === "1", "a chosen take flashes its levels");
+    await page.waitForTimeout(700);
+    expect(await attr(page, "data-take-flash") === "", "the take flash goes after half a second");
+    // No stop line for an entry that has not filled: CORE_E's pending buy carries a stop.
+    await openCores(page);
+    await page.click('#coin-view .coin-core-row[data-core="2005"]');
+    await closeCores(page);
+    await settle(page);
+    const stopDrawn = await page.evaluate((stop) => {
+        const frame = document.querySelector("#coin-view canvas").previewFrame;
+        return frame.texts.some((t) => t.label.includes("CORE_E") && t.label.includes(stop)) || frame.texts.some((t) => t.label === "0.069900");
+    }, texts.mini_chart_stop);
+    expect(!stopDrawn, "a pending entry's stop must not be drawn");
+    // CORE_F trails its take: the target is drawn as its own line, a kind the page does not know
+    // is left out.
+    await openCores(page);
+    await page.click('#coin-view .coin-core-row[data-core="2006"]');
+    await closeCores(page);
+    await settle(page);
+    const trail = await page.evaluate((word) => {
+        const frame = document.querySelector("#coin-view canvas").previewFrame;
+        return { trail: frame.texts.some((t) => t.label.includes("CORE_F") && t.label.includes(word)), unknown: frame.texts.some((t) => t.label.includes("future_kind")) };
+    }, texts.mini_chart_trail_take);
+    expect(trail.trail && !trail.unknown, `the trailing target is drawn and an unknown kind is not: ${JSON.stringify(trail)}`);
+    await context.close();
+
+    // --- A book the host has not seen change for 15 s: dimmed, and an order near a level gets
+    // the price under the finger, not the level's. ---
+    ({ page, context } = await open({}, undefined, { bookAge: 15000 }));
+    await page.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+    await settle(page);
+    expect(await attr(page, "data-book-stale") === "1", "a stale book is drawn dimmed");
+    log.sent.length = 0;
+    lvl = await bookLevel(page, -3);
+    bx = await bookX(page);
+    await pointerAt(page, '[data-trade="long"]', "pointerdown", 1);
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 2, bx, lvl.y + 3);
+    const stalePick = await attr(page, "data-preview");
+    await pointerAt(page, "#coin-view canvas", "pointerup", 2, bx, lvl.y + 3);
+    await pointerAt(page, '[data-trade="long"]', "pointerup", 1);
+    await page.waitForTimeout(400);
+    const staleOrders = sent("/api/chart/order");
+    expect(staleOrders.length === 1 && stalePick !== lvl.text && JSON.parse(staleOrders[0].raw).price === stalePick,
+        `a stale book does not snap the price to a level: picked ${stalePick}, level ${lvl.text}, sent ${staleOrders.map((x) => x.raw)}`);
+    await context.close();
+
+    // --- The scale: "A" by default, a fixed share from the menu, a vertical pinch remembered. ---
+    ({ page, context } = await open());
+    expect((await page.locator('[data-trade="scale"]').innerText()) === "A", "the scale starts at A");
+    await page.click('[data-trade="scale"]');
+    await page.click('[data-scale="10"]');
+    await settle(page);
+    {
+        const ref = +(await attr(page, "data-ref"));
+        const w = +(await attr(page, "data-hi")) - +(await attr(page, "data-lo"));
+        expect(Math.abs(w / ref - 0.1) < 1e-6, `10 % shows a window 10 % of the price: ${w / ref}`);
+        expect((await page.locator('[data-trade="scale"]').innerText()) === "10%", "the scale chip names the choice");
+        const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("mt_chart_view") || "{}"));
+        expect(stored.scale === 10, `the choice is kept: ${JSON.stringify(stored)}`);
+    }
+    {
+        const b = await wrapBox(page);
+        const x = b.x + b.width * 0.4;
+        const before = +(await attr(page, "data-hi")) - +(await attr(page, "data-lo"));
+        await pointerAt(page, "#coin-view canvas", "pointerdown", 21, x, b.y + 150);
+        await pointerAt(page, "#coin-view canvas", "pointerdown", 22, x + 4, b.y + 250);
+        await pointerAt(page, "#coin-view canvas", "pointermove", 21, x, b.y + 100);
+        await pointerAt(page, "#coin-view canvas", "pointermove", 22, x + 4, b.y + 300);
+        await pointerAt(page, "#coin-view canvas", "pointerup", 21, x, b.y + 100);
+        await pointerAt(page, "#coin-view canvas", "pointerup", 22, x + 4, b.y + 300);
+        await settle(page);
+        const after = +(await attr(page, "data-hi")) - +(await attr(page, "data-lo"));
+        const chip = await page.locator('[data-trade="scale"]').innerText();
+        expect(after < before * 0.6 && chip === "5%", `a vertical spread stretches the prices to 5 %: ${before} -> ${after}, chip ${chip}`);
+    }
+    await page.click('[data-trade="scale"]');
+    await page.click('[data-scale="0"]');
+    await settle(page);
+    expect((await page.locator('[data-trade="scale"]').innerText()) === "A", "A comes back from the menu");
+    // One finger moves the prices too; they return to the centre a while after it lifts.
+    await page.click('[data-trade="scale"]');
+    await page.click('[data-scale="10"]');
+    await settle(page);
+    {
+        const b = await wrapBox(page);
+        const lo0 = +(await attr(page, "data-lo"));
+        await pointerAt(page, "#coin-view canvas", "pointerdown", 31, b.x + b.width * 0.4, b.y + 150);
+        for (const dy of [10, 40, 80]) await pointerAt(page, "#coin-view canvas", "pointermove", 31, b.x + b.width * 0.4, b.y + 150 + dy);
+        await pointerAt(page, "#coin-view canvas", "pointerup", 31, b.x + b.width * 0.4, b.y + 230);
+        const lo1 = +(await attr(page, "data-lo"));
+        expect(lo1 > lo0 && (await attr(page, "data-follow")) === "1", `an up-and-down drag moves the prices and stays live: ${lo0} -> ${lo1}`);
+    }
+    await context.close();
+
+    // --- Spot: a tap on the book buys; in double-tap mode only the second tap does. ---
+    ({ page, context } = await open({ "/api/chart/market": spotMarket }, undefined, {}, false));
+    await page.waitForSelector('.trade-stage [data-trade="buy"]:not([disabled])');
+    await page.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+    await settle(page);
+    log.sent.length = 0;
+    bx = await bookX(page);
+    lvl = await bookLevel(page, -2);
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 41, bx, lvl.y);
+    const spotPreview = await attr(page, "data-preview");
+    await pointerAt(page, "#coin-view canvas", "pointerup", 41, bx, lvl.y);
+    await page.waitForTimeout(400);
+    const buys = sent("/api/chart/order");
+    expect(buys.length === 1 && JSON.parse(buys[0].raw).side === "buy" && JSON.parse(buys[0].raw).price === spotPreview, `one tap on a spot book buys there: ${buys.map((x) => x.raw)}`);
+    await page.click('[data-trade="mode"]');
+    await page.click('[data-mode="spot-double"]');
+    await settle(page);
+    log.sent.length = 0;
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 42, bx, lvl.y);
+    await pointerAt(page, "#coin-view canvas", "pointerup", 42, bx, lvl.y);
+    await page.waitForTimeout(400);
+    expect(sent("/api/chart/order").length === 0, "in double-tap mode one tap buys nothing");
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 43, bx, lvl.y);
+    await pointerAt(page, "#coin-view canvas", "pointerup", 43, bx, lvl.y);
+    await pointerAt(page, "#coin-view canvas", "pointerdown", 44, bx, lvl.y);
+    await pointerAt(page, "#coin-view canvas", "pointerup", 44, bx, lvl.y);
+    await page.waitForTimeout(400);
+    expect(sent("/api/chart/order").length === 1, `a double tap on the spot book buys once, got ${sent("/api/chart/order").length}`);
+    // A drag on the plot pans; it never buys.
+    log.sent.length = 0;
+    await assertChartPans(page);
+    expect(sent("/api/chart/order").length === 0, "a pan on the plot never buys");
+    await context.close();
+
+    // --- Cursor mode: the finger moves the cursor; a double tap on the book is Long there, a
+    // two-finger tap Short. ---
+    ({ page, context } = await open());
+    await page.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
+    await page.click('[data-trade="mode"]');
+    await page.click('[data-mode="cursor"]');
+    await settle(page);
+    expect((await page.evaluate(() => JSON.parse(localStorage.getItem("mt_chart_view") || "{}"))).cursor === true, "cursor mode is kept");
+    log.sent.length = 0;
+    {
+        const b = await wrapBox(page);
+        bx = await bookX(page);
+        const y = b.y + b.height * 0.3;
+        // Drag from the plot so the cursor lands on the book.
+        await pointerAt(page, "#coin-view canvas", "pointerdown", 51, b.x + 100, y);
+        for (const x of [b.x + 140, b.x + 200, bx]) await pointerAt(page, "#coin-view canvas", "pointermove", 51, x, y);
+        await pointerAt(page, "#coin-view canvas", "pointerup", 51, bx, y);
+        const cursor = await attr(page, "data-cursor");
+        expect(!!cursor, "the finger moved the cursor");
+        expect(sent("/api/chart/order").length === 0 && (await attr(page, "data-follow")) === "1", "moving the cursor neither trades nor pans");
+        const tap = async (id) => {
+            await pointerAt(page, "#coin-view canvas", "pointerdown", id, b.x + 120, b.y + 200);
+            await pointerAt(page, "#coin-view canvas", "pointerup", id, b.x + 120, b.y + 200);
+        };
+        await tap(52);
+        await tap(53);
+        await page.waitForTimeout(400);
+        const longs = sent("/api/chart/order");
+        expect(longs.length === 1 && JSON.parse(longs[0].raw).side === "long" && Math.abs(Number(JSON.parse(longs[0].raw).price) - Number(cursor)) < 2e-5,
+            `a double tap in cursor mode is Long at the cursor: ${longs.map((x) => x.raw)} cursor ${cursor}`);
+        await pointerAt(page, "#coin-view canvas", "pointerdown", 54, b.x + 100, b.y + 200);
+        await pointerAt(page, "#coin-view canvas", "pointerdown", 55, b.x + 200, b.y + 260);
+        await pointerAt(page, "#coin-view canvas", "pointerup", 54, b.x + 100, b.y + 200);
+        await pointerAt(page, "#coin-view canvas", "pointerup", 55, b.x + 200, b.y + 260);
+        await page.waitForTimeout(400);
+        const all = sent("/api/chart/order");
+        expect(all.length === 2 && JSON.parse(all[1].raw).side === "short", `a two-finger tap in cursor mode is Short at the cursor: ${all.map((x) => x.raw)}`);
+    }
+    await context.close();
+
+    // --- П: the open positions across the cores; a row opens its market. ---
+    ({ page, context } = await open());
+    await page.click('[data-trade="positions"]');
+    await page.waitForSelector(".coin-drawer:not([hidden]) .positions-row");
+    expect(await page.locator(".coin-drawer .positions-row").count() === 1, "П lists the open orders");
+    await page.click(".coin-drawer .positions-row");
+    await page.waitForSelector(".coin-drawer[hidden]", { state: "attached" });
+    await context.close();
+
+    // --- The top bar: one row, nothing over anything; six of each when there is room. ---
+    for (const viewport of TRADE_VIEWPORTS) {
+        ({ page, context } = await open({}, viewport));
+        const bar = await page.evaluate(() => {
+            const scroll = document.querySelector(".trade-panel .bar-scroll");
+            const chips = [...document.querySelectorAll(".trade-panel button, .trade-panel span.bar-market")].filter((b) => !b.hidden && b.offsetParent);
+            const boxes = chips.map((b) => b.getBoundingClientRect());
+            let overlap = 0;
+            for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+                const a = boxes[i];
+                const c = boxes[j];
+                if (a.left < c.right - 0.5 && c.left < a.right - 0.5 && a.top < c.bottom - 0.5 && c.top < a.bottom - 0.5) overlap += 1;
+            }
+            const tops = new Set(boxes.map((b) => Math.round(b.top)));
+            const right = Math.max(...boxes.map((b) => b.right));
+            return {
+                fit: scroll.getAttribute("data-fit"), overlap, rows: tops.size, overflow: scroll.scrollWidth - scroll.clientWidth,
+                // Which control stands on which row, for whoever reads a failure.
+                tops: tops.size > 1 ? chips.map((b, i) => `${b.getAttribute("data-trade") || b.className}@${boxes[i].top.toFixed(1)}`).join(" ") : "",
+                right, width: innerWidth,
+                sizes: [...document.querySelectorAll('[data-trade="sizes"] .preset-chip')].filter((c) => !c.hidden).length,
+            };
+        });
+        const wide = viewport.width >= 600;
+        expect(bar.overlap === 0 && bar.rows === 1 && bar.overflow <= 1 && bar.right <= bar.width, `${viewport.width}: the top bar is one row with nothing over anything: ${JSON.stringify(bar)}`);
+        expect(wide ? bar.sizes === 6 : bar.sizes >= 2 && bar.sizes <= 3, `${viewport.width}: ${wide ? "six" : "two or three"} size chips fit: ${JSON.stringify(bar)}`);
+        // The detect column beside the chart on a wide screen only.
+        const detects = await page.evaluate(() => { const d = document.querySelector(".chart-detects"); return d ? getComputedStyle(d).display : "none"; });
+        expect(wide ? detects !== "none" : detects === "none", `${viewport.width}: the detect column shows on wide screens only (${detects})`);
+        if (!wide) {
+            // The chosen chip is always among the shown ones.
+            await page.dblclick('[data-trade="sizes"] .preset-chip:nth-child(1)');
+            await page.click('[data-preset-pick="5"]');
+            await page.keyboard.press("Escape");
+            await settle(page);
+            const shown = await page.evaluate(() => {
+                const chips = [...document.querySelectorAll('[data-trade="sizes"] .preset-chip')];
+                return chips.findIndex((c) => c.classList.contains("on") && !c.hidden);
+            });
+            expect(shown === 5, `the chosen sixth size stays visible: ${shown}`);
+        }
+        await assertChartFits(page);
+        await context.close();
+    }
+
+    // --- Settings → Chart: defaults (moon-mobile's, the terminal's static grid), each one stored and drawn. ---
+    ({ page, context } = await open({}, { width: 390, height: 844 }));
+    await nav(page, "settings");
+    await page.click('[data-settings-category="chart"]');
+    await page.waitForSelector("[data-settings-chart]");
+    const pressed = (attr) => page.getAttribute(`[data-settings="${attr}"]`, "aria-pressed");
+    const defaults = {
+        mark: await pressed("chart-mark"), liq: await pressed("chart-liq"), full: await pressed("chart-detects:false"),
+        day: await pressed("chart-session:day"), join: await pressed("chart-join-split"), static: await pressed("chart-grid:true"),
+        normal: await pressed("chart-grid-level:1"), theme: await pressed("chart-background:theme"), span: await pressed("chart-span:600000"),
+    };
+    expect(Object.values(defaults).every((v) => v === "true"), `Settings → Chart opens at its defaults: ${JSON.stringify(defaults)}`);
+    // Off the default, so the grid switch itself has to write through.
+    await page.click('[data-settings="chart-grid:false"]');
+    await page.click('[data-settings="chart-grid-level:3"]');
+    await page.click('[data-settings="chart-background:dark_gray"]');
+    await page.click('[data-settings="chart-join-split"]');
+    await page.click('[data-settings="chart-mark"]');
+    await page.click('[data-settings="chart-span:120000"]');
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("mt_chart_layers") || "{}"));
+    expect(stored.gridStatic === false && stored.gridLevel === 3 && stored.background === "dark_gray" && stored.joinSplit === false && stored.mark === false && stored.span === 120000,
+        `Settings → Chart stores each choice: ${JSON.stringify(stored)}`);
+    await shotAt(page, "settings-chart");
+    await nav(page, "chart");
+    await page.waitForSelector("#coin-view .chart-wrap[data-grid]");
+    await settle(page);
+    const drawn = await page.evaluate(() => {
+        const wrap = document.querySelector("#coin-view .chart-wrap");
+        return {
+            grid: wrap.getAttribute("data-grid"), mark: wrap.getAttribute("data-mark-line"), span: +wrap.getAttribute("data-span"),
+            bg: document.querySelector("#coin-view").classList.contains("chart-bg-dark_gray"),
+            join: document.querySelector('[data-trade="join"]').hidden, split: document.querySelector('[data-trade="split"]').hidden,
+        };
+    });
+    expect(drawn.grid.startsWith("dynamic:3:") && drawn.mark === "0" && drawn.bg && drawn.join && drawn.split && drawn.span <= 125000,
+        `the chart draws what Settings → Chart says: ${JSON.stringify(drawn)}`);
+    await shotAt(page, "chart-dynamic-contrast-darkgray");
+    await context.close();
+
+    for (const error of log.errors.filter((e) => !/status of (403|404|504)/.test(e))) failures.push(`page error: ${error}`);
+    return failures;
+}
+
 // Tick-chart behaviour: what the sheets request, when they stop, and how the view moves.
 async function chartInteractions(browser, html, texts) {
     const failures = [];
     const expect = (cond, what) => { if (!cond) failures.push(what); };
-    const log = { errors: [], sent: [] };
+    const log = { errors: [], sent: [], assets: new Set() };
     const count = (route) => log.sent.filter((s) => s.path === route).length;
     const viewport = CHART_VIEWPORTS[0];
     const span = async (page) => +(await page.getAttribute("#sheet .chart-wrap", "data-span"));
@@ -1314,8 +3673,10 @@ async function chartInteractions(browser, html, texts) {
         `live reads must start full then ask since_ms: ${JSON.stringify(polls.slice(0, 2))}`);
     expect(await follows(page), "a live sheet opens following");
     const live = await page.locator("#sheet .chart-canvas").boundingBox();
+    // A flick, as the terminal's chart lets go of the live edge only for one (a short or slow
+    // drag keeps time live): six quick 30 px steps.
     await page.mouse.move(live.x + 150, live.y + 120);
-    await page.mouse.down(); await page.mouse.move(live.x + 260, live.y + 120, { steps: 6 }); await page.mouse.up();
+    await page.mouse.down(); await page.mouse.move(live.x + 330, live.y + 120, { steps: 6 }); await page.mouse.up();
     await page.waitForTimeout(700);
     expect(!await follows(page), "a pan must stop following");
     expect((await page.getAttribute("#sheet .chart-follow", "aria-pressed")) === "false", "the follow button must release on pan");
@@ -1390,12 +3751,149 @@ async function chartInteractions(browser, html, texts) {
     return failures;
 }
 
+// The Chart tab's live push channel: a host offering it streams the tape over a WebSocket while the
+// poll slows to the heavy fields; a drop falls back to the poll at once and reconnects silently; a
+// busy host keeps the page on the poll while it retries; an older host is polled exactly as before.
+async function liveInteractions(browser, html) {
+    const failures = [];
+    const expect = (cond, what) => { if (!cond) failures.push(what); };
+    const log = { errors: [], sent: [], assets: new Set() };
+    const reads = () => log.sent.filter((x) => x.path === "/api/coin/ticks").length;
+    const open = async (feed, viewport = { width: 360, height: 780 }, mode = "live") => {
+        let host = null;
+        const beforeGoto = async (p) => { host = await liveHost(p); host.mode = mode; };
+        const opened = await openPage(browser, html, viewport, "dark", Object.assign(defaultApi(), coinApi(feed)), log, { hasTouch: true, beforeGoto });
+        await opened.page.waitForSelector("#app-nav:not([hidden])");
+        await openChartTab(opened.page);
+        return { ...opened, host };
+    };
+    const liveBy = (page, ms) => page.waitForFunction(() => document.querySelector("#coin-view").getAttribute("data-stream") === "live", null, { timeout: ms }).then(() => true, () => false);
+    // How the page's newest print moves: sampled every 50 ms for `ms`.
+    const sampleLast = async (page, ms) => {
+        const marks = [];
+        const started = Date.now();
+        let prev = null;
+        while (Date.now() - started < ms) {
+            const last = await page.getAttribute("#coin-view", "data-last");
+            if (last !== prev) { marks.push(Date.now()); prev = last; }
+            await page.waitForTimeout(50);
+        }
+        const gaps = marks.slice(1).map((t, i) => t - marks[i]);
+        return { changes: marks.length - 1, maxGap: gaps.length ? Math.max(...gaps) : Infinity };
+    };
+
+    // --- Live: the socket admits, the tape advances every ~100 ms, the poll slows. ---
+    let { page, context, host } = await open(coinFeed({ book: true, stream: true }));
+    expect(await liveBy(page, 5000), "a host that offers the channel streams the tape");
+    const hello = host.hellos[0] || {};
+    expect(hello.init_data === "preview" && hello.core === COIN.core && hello.market === COIN.market && typeof hello.since_ms === "number",
+        `the first message carries the launch, the market and the tape cursor: ${JSON.stringify(hello)}`);
+    const ticksBefore = +(await page.getAttribute("#coin-view .chart-wrap", "data-ticks"));
+    const readsBefore = reads();
+    const flow = await sampleLast(page, 2000);
+    expect(flow.changes >= 12 && flow.maxGap <= 350, `streamed prints reach the tape about every 100 ms, not in batches: ${JSON.stringify(flow)}`);
+    await page.waitForTimeout(2200);
+    const polled = reads() - readsBefore;
+    expect(polled >= 1 && polled <= 3, `while streaming the poll only refreshes the slow fields, every 2 s: ${polled} reads in 4.2 s`);
+    // The poll asks from its own cursor (about one poll back), not from the streamed newest print,
+    // so the mark line and liquidations the host windows by `since_ms` have no gap.
+    const streamedReads = log.sent.filter((x) => x.path === "/api/coin/ticks").slice(readsBefore).map((x) => ({ at: x.at, since: JSON.parse(x.raw).since_ms }));
+    expect(streamedReads.length > 0 && streamedReads.every((r) => typeof r.since === "number" && r.since <= r.at - 1000),
+        `while streaming the poll's since_ms trails the streamed tape by a poll: ${JSON.stringify(streamedReads.map((r) => r.at - r.since))}`);
+    const ticksAfter = +(await page.getAttribute("#coin-view .chart-wrap", "data-ticks"));
+    expect(ticksAfter > ticksBefore, `the streamed prints are drawn: ${ticksBefore} -> ${ticksAfter}`);
+    await shotAt(page, "live-streaming");
+
+    // --- Drop: the poll takes over at once, the socket comes back on its own from the cursor. ---
+    const lastBefore = +(await page.getAttribute("#coin-view", "data-last"));
+    const readsAtDrop = reads();
+    const droppedAt = Date.now();
+    host.drop();
+    await page.waitForFunction(() => document.querySelector("#coin-view").getAttribute("data-stream") === "poll", null, { timeout: 2000 })
+        .catch(() => failures.push("a dropped socket hands the tape back to the poll"));
+    const fallbackBy = Date.now() + 1500;
+    while (reads() === readsAtDrop && Date.now() < fallbackBy) await page.waitForTimeout(50);
+    expect(reads() > readsAtDrop, `the poll reads again within 1.5 s of the drop (${Date.now() - droppedAt} ms)`);
+    expect(await liveBy(page, 4000), "the socket reconnects by itself after a drop");
+    const again = host.hellos[1] || {};
+    expect(host.hellos.length === 2 && typeof again.since_ms === "number" && again.since_ms >= lastBefore,
+        `the reconnect resumes from the tape's cursor: ${JSON.stringify(again)} vs ${lastBefore}`);
+
+    // --- Away from the tab the socket closes; back on it, it opens again. ---
+    await nav(page, "deals");
+    await page.waitForTimeout(400);
+    expect(host.open() === 0, "the socket closes when the Chart tab is left");
+    const helloCount = host.hellos.length;
+    await page.waitForTimeout(1500);
+    expect(host.hellos.length === helloCount, "no socket is opened behind another tab");
+    await nav(page, "chart");
+    expect(await liveBy(page, 4000), "back on the Chart tab the socket opens again");
+    await context.close();
+
+    // --- Busy host: every socket refused; the page stays on the 1 s poll and retries quietly. ---
+    ({ page, context, host } = await open(coinFeed({ stream: true }), { width: 360, height: 780 }, "refuse"));
+    const busyReads = reads();
+    await page.waitForTimeout(4000);
+    expect(reads() - busyReads >= 3, `a refused socket leaves the tape on the 1 s poll: ${reads() - busyReads} reads in 4 s`);
+    expect(host.hellos.length >= 2 && host.hellos.length <= 4, `a refused socket is retried with a growing wait: ${host.hellos.length} tries in ~4 s`);
+    expect(await streamState(page) !== "live", "a refused socket never reads as live");
+    await context.close();
+
+    // --- A tape with no prints: the pushes move the tape, but the poll keeps its own cursor (none
+    // until a reply of its own carried a print), so no mark or liquidation is skipped. ---
+    ({ page, context, host } = await open(coinFeed({ mode: "no_tape", stream: true })));
+    expect(await liveBy(page, 5000), "an empty tape streams too");
+    const emptyFrom = reads();
+    await page.waitForTimeout(4500);
+    const emptyReads = log.sent.filter((x) => x.path === "/api/coin/ticks").slice(emptyFrom).map((x) => JSON.parse(x.raw));
+    expect(emptyReads.length >= 1 && emptyReads.every((r) => !("since_ms" in r)),
+        `pushes never move the poll's cursor: ${JSON.stringify(emptyReads.map((r) => r.since_ms))}`);
+
+    // --- Mode switch: back on the tape the socket waits for the first ticks reply, so streamed
+    // prints never cut that reply's window short. ---
+    await page.click('#coin-view .coin-modes [data-range="5m"]');
+    await page.waitForTimeout(600);
+    expect(host.open() === 0, "candles close the socket");
+    const helloCount2 = host.hellos.length;
+    const switchedAt = reads();
+    await page.click('#coin-view .coin-modes [data-range="ticks"]');
+    expect(await liveBy(page, 5000), "back on the tape the socket opens again");
+    const firstTicks = log.sent.filter((x) => x.path === "/api/coin/ticks").slice(switchedAt).find((x) => JSON.parse(x.raw).tf === "ticks");
+    const reopenedAt = (host.helloAt || [])[helloCount2];
+    expect(firstTicks && reopenedAt && reopenedAt > firstTicks.at, `the socket opens only after the tape's first reply: read ${firstTicks && firstTicks.at}, hello ${reopenedAt}`);
+    await context.close();
+
+    // --- Older host: no offer, no socket; polled exactly as before. ---
+    ({ page, context, host } = await open(coinFeed({ book: true })));
+    const oldReads = reads();
+    await page.waitForTimeout(3000);
+    expect(host.sockets.length === 0, `an older host is never asked for a socket: ${host.sockets.length}`);
+    expect(reads() - oldReads >= 2, `an older host keeps its 1 s poll: ${reads() - oldReads} reads in 3 s`);
+    expect(await streamState(page) === null, "an older host's chart has no stream state");
+    await context.close();
+
+    // --- A history that ends before the tape's first print is asked for again at once, once. ---
+    for (const staleAlways of [false, true]) {
+        const history = coinHistory({ staleMs: 300000, staleAlways });
+        const opened = await openPage(browser, html, { width: 360, height: 780 }, "dark",
+            Object.assign(defaultApi(), coinApi(coinFeed({ seedMs: 120000 })), { "/api/coin/history": history }), log, { hasTouch: true });
+        await opened.page.waitForSelector("#app-nav:not([hidden])");
+        await openChartTab(opened.page);
+        await opened.page.waitForTimeout(9000);
+        expect(history.calls === 2, `a tape that outran the history asks again once (${staleAlways ? "the host still lags" : "the host catches up"}): ${history.calls} reads`);
+        await opened.context.close();
+    }
+
+    for (const error of log.errors.filter((e) => !/status of (404|500|503|504)/.test(e))) failures.push(`page error: ${error}`);
+    return failures;
+}
+
 // The coin button: a tap or Enter opens the coin sheet with the frozen request body, while a tap
 // on the rest of the row still opens the row's own sheet.
 async function coinInteractions(browser, html) {
     const failures = [];
     const expect = (cond, what) => { if (!cond) failures.push(what); };
-    const log = { errors: [], sent: [] };
+    const log = { errors: [], sent: [], assets: new Set() };
     const open = async (api) => {
         const opened = await openPage(browser, html, CHART_VIEWPORTS[0], "light", Object.assign(defaultApi(), api), log);
         await opened.page.waitForSelector("#app-nav:not([hidden])");
@@ -1411,20 +3909,24 @@ async function coinInteractions(browser, html) {
     const later = log.sent.filter((s) => s.path === "/api/coin/ticks").slice(1);
     expect(later.length >= 1, "the coin sheet must poll again");
     expect(later.every((s) => JSON.parse(s.raw).since_ms > 0), `tick polls must carry since_ms: ${JSON.stringify(later.map((s) => s.raw))}`);
-    await page.click('#sheet .coin-modes [data-range="5m"]'); await page.waitForTimeout(600);
+    await page.click('#coin-view .coin-modes [data-range="5m"]'); await page.waitForTimeout(600);
     const candle = log.sent.filter((s) => s.path === "/api/coin/ticks").pop();
     expect(candle && JSON.parse(candle.raw).tf === "5m" && !("since_ms" in JSON.parse(candle.raw)), `candle poll body ${candle && candle.raw}`);
-    await page.keyboard.press("Escape"); await page.waitForTimeout(500);
-    // The rest of the row opens the order sheet, never the coin sheet.
+    // Away from the Chart tab its view stops polling.
+    await nav(page, "deals");
+    const awayAt = log.sent.filter((s) => s.path === "/api/coin/ticks").length;
+    await page.waitForTimeout(2400);
+    expect(log.sent.filter((s) => s.path === "/api/coin/ticks").length === awayAt, "the Chart tab's view must not poll behind another tab");
+    // The rest of the row opens the order sheet, never the Chart tab.
     await page.click('section[data-tab="orders"] .order-row .order-flow');
     await page.waitForSelector("#sheet .chart-area");
-    expect(!(await page.$("#sheet.coin-sheet")), "a row tap outside the coin must open the order sheet");
+    expect(await activeTab(page) === "deals", "a row tap outside the coin must open the order sheet");
     await page.keyboard.press("Escape"); await page.waitForTimeout(500);
-    // Enter on the focused coin opens the coin sheet and stops before the row handler.
+    // Enter on the focused coin opens the Chart tab and stops before the row handler.
     const before = log.sent.filter((s) => s.path === "/api/order/ticks").length;
     await page.focus('section[data-tab="orders"] .order-row .coin-btn');
     await page.keyboard.press("Enter"); await page.waitForTimeout(600);
-    expect(!!(await page.$("#sheet.coin-sheet")), "Enter on the coin must open the coin sheet");
+    expect(await activeTab(page) === "chart" && !!(await page.$("#coin-view")), "Enter on the coin must open the Chart tab");
     expect(log.sent.filter((s) => s.path === "/api/order/ticks").length === before, "Enter on the coin must not reach the row handler");
     await context.close();
 
@@ -1434,9 +3936,9 @@ async function coinInteractions(browser, html) {
         "/api/coin/ticks": coinFeed(),
     }));
     await openTrade(page, 0); await page.waitForSelector("#sheet .chart-area");
-    expect(!(await page.$("#sheet.coin-sheet")), "a trade row tap must open the trade sheet");
+    expect(await activeTab(page) === "deals", "a trade row tap must open the trade sheet");
     await page.keyboard.press("Escape"); await page.waitForTimeout(500);
-    await page.click('section[data-tab="trades"] .trade-row .coin-btn'); await page.waitForSelector("#sheet.coin-sheet");
+    await page.click('section[data-tab="trades"] .trade-row .coin-btn'); await page.waitForSelector("#coin-view");
     await context.close();
     // Without a market the coin stays plain text.
     ({ page, context } = await open({ "/api/trades": { trades: [CHART_TRADE], limit: 50 } }));
@@ -1449,19 +3951,25 @@ async function coinInteractions(browser, html) {
     return failures;
 }
 
-// Pure functions lifted from app.js by name and run in node.
-function appFunction(source, name) {
-    const start = source.indexOf(`    function ${name}(`);
-    if (start < 0) throw new Error(`app.js has no function ${name}`);
-    const end = source.indexOf("\n    }\n", start);
-    return source.slice(start, end + 7);
-}
-function pureChecks() {
+// Pure functions of the page's own modules, imported and run in node.
+async function pureChecks() {
     const failures = [];
     const expect = (cond, what) => { if (!cond) failures.push(what); };
-    const source = fs.readFileSync(path.join(WEB, "app.js"), "utf8");
-    const fns = new Function(["finiteNumber", "liveScale", "tickRadius", "relaxLabels"].map((n) => appFunction(source, n)).join("\n")
-        + "\nreturn { liveScale, tickRadius, relaxLabels };")();
+    // The label module reads the page's injected labels from `window` when it loads.
+    if (typeof globalThis.window === "undefined") globalThis.window = {};
+    const load = (rel) => import(pathToFileURL(path.join(WEB, "js", rel)).href);
+    const [{ liveScale }, { tickRadius, relaxLabels }, { mergeRing }] = await Promise.all([
+        load("chart/levels.js"), load("chart/marks.js"), load("chart/data.js"),
+    ]);
+    const fns = { liveScale, tickRadius, relaxLabels, mergeRing };
+    // The tape merge counts like the live channel: two identical prints in one millisecond are
+    // two trades; the inclusive cursor's repeat of a held print is dropped once.
+    const tape = { ring: [], last: null };
+    const now0 = Date.now();
+    fns.mergeRing(tape, [[now0 - 2, 1, 1, 1], [now0 - 1, 2, 1, 1], [now0 - 1, 2, 1, 1]], false, now0);
+    expect(tape.ring.length === 3, `two identical prints in one millisecond both stay: ${JSON.stringify(tape.ring)}`);
+    fns.mergeRing(tape, [[now0 - 1, 2, 1, 1], [now0 - 1, 2, 1, 1], [now0 - 1, 2, 1, 1], [now0, 3, 1, 0]], false, now0);
+    expect(tape.ring.length === 5 && tape.last === now0, `repeats of held prints are dropped one for one, a third identical one stays: ${JSON.stringify(tape.ring)}`);
     const r = (() => { let s = 5; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); })();
     for (let round = 0; round < 200; round++) {
         const n = 1 + Math.floor(r() * 16);
@@ -1497,17 +4005,28 @@ async function main() {
         process.exit(2);
     }
     fs.mkdirSync(opts.out, { recursive: true });
+    SHOTS_OUT = opts.out;
     const texts = labels(yaml, opts.locale);
     const html = fs.readFileSync(path.join(WEB, "index.html"), "utf8")
+        .replace("__MODULE_PRELOADS__", () => MODULE_PRELOADS)
         .replace("__TELEGRAM_LABELS__", () => JSON.stringify(texts).replace(/</g, "\\u003c"));
     const browser = await chromium.launch({ executablePath: chromePath() });
     try {
-        const { shots, errors } = await shoot(browser, html, opts, texts);
+        const { shots, assets, errors } = await shoot(browser, html, opts, texts);
         console.log(`[OK] ${shots.length} screenshots -> ${opts.out}`);
         const failures = errors.map((e) => `page error: ${e}`);
+        // Every served file is fetched (a stylesheet index.html stopped linking shows here; an
+        // orphan module is the Rust test's: every module is preloaded), and nothing unserved is.
+        const expected = new Set([...SERVED.keys(), "/theme.css"]);
+        const unloaded = [...expected].filter((p) => !assets.has(p));
+        if (shots.length && unloaded.length) failures.push(`served but never loaded: ${unloaded.join(", ")}`);
         if (!opts.only || opts.only.startsWith("settings-")) failures.push(...(await interactions(browser, html, texts)));
         if (!opts.only || opts.only.startsWith("chart-")) failures.push(...(await chartInteractions(browser, html, texts)));
-        if (!opts.only || opts.only.startsWith("coin-")) failures.push(...(await coinInteractions(browser, html)), ...pureChecks());
+        if (!opts.only || opts.only.startsWith("coin-")) failures.push(...(await coinInteractions(browser, html)), ...(await pureChecks()));
+        if (!opts.only || opts.only.startsWith("detects")) failures.push(...(await gestureInteractions(browser, html, texts)));
+        if (!opts.only || opts.only.startsWith("chart-tab") || opts.only.startsWith("trade")) failures.push(...(await tradeInteractions(browser, html, texts)));
+        if (!opts.only || opts.only.startsWith("chart-tab") || opts.only.startsWith("book")) failures.push(...(await bookInteractions(browser, html, texts)));
+        if (!opts.only || opts.only.startsWith("live")) failures.push(...(await liveInteractions(browser, html)));
         for (const failure of failures) console.error(`[FAIL] ${failure}`);
         if (failures.length) process.exitCode = 1;
         else console.log("[OK] interaction checks passed");

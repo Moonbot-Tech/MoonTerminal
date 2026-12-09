@@ -11,9 +11,10 @@ experimental migration plans.
 - `moon-tape-model` — trade replay, verification, and strategy fitting from caller-supplied market data.
 - `moon-app` — GUI-free app rules: the Detects feed's admission rule (`moon_app::detects`) and
   manual trading (`moon_app::manual_trading` — order sizing and terms, exits, per-order stops,
-  Panic Sell, the per-core manual-strategy selection). The terminal calls them today, its
-  `Backend` through one-line delegates in `backend/manual_trading.rs`; the station is to link
-  the same crate so the Mini App sees what the desktop sees. It never depends on GPUI or MoonUI;
+  Panic Sell, the per-core manual-strategy selection). The terminal calls them, its `Backend`
+  through one-line delegates in `backend/manual_trading.rs`; `moon-tg` links the crate too, so the
+  Mini App's Detects feed (`POST /api/detects`) admits detects with the very rule the desktop
+  panel does, on the terminal and on the station alike. It never depends on GPUI or MoonUI;
   `tests/boundary.rs` fails if it does.
 - `moon-chart` — chart math: time/price view, phase-clean default scale, pan/zoom, axes.
 - `moon-tg` — the Telegram bot and Mini App over `moon-core`'s transport: chat reports, labels,
@@ -1152,10 +1153,282 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   revoke old service liveness before retiring the worker, cancelling queued deliveries and retries.
   Settings edits remain a draft until Save; archived candidates load asynchronously from history
   independently of checkbox selection. Read-only viewers gain no core-control authority.
+- **The Mini App page: native ES modules, layered, themed from Rust.** The page is served from
+  `moon-core/src/telegram/web/` with no bundler: `index.html`, one module script `js/app.js`, the
+  stylesheets under `css/`, every file embedded by the table in `web/assets.rs` and served under its
+  own path (`text/javascript` for modules, `no-store` like the API); `/` fills in the labels and a
+  `<link rel="modulepreload">` per module, so the WebView fetches the whole graph at once.
+  - **Where code goes.** `js/core/` — the API client (one FIFO queue, retries, intent ids), the
+    Telegram session, labels (`tr`/`trf`), formatting, storage, haptics, the tab data cache, the
+    shown tab and the bare DOM helpers (`el`, `clear`); no components and no tab knowledge. `js/ui/` — one component per module
+    (button, chip, toggle, slider, sheet, toast, pane states, grouped lists, the header line, the
+    command line, money figures). `js/chart/` — the canvas `TickChart` (its prototype gathered from
+    `view`, `gestures`, `levels`, `history`, `draw`, `book`), the market view (`coin-view`), the
+    live stream and the data merges. `js/trade/` — the chart's preferences, market state, the
+    write flow (`order.js`: once, with an intent; a lost write is checked, never resent), presets,
+    the per-order stop, the scale and the trade bar. `js/tabs/` — one module per tab, the Chart
+    tab as a folder (`tab`, `stage`, `drawer`, `detects`, `picker`), the deal sheets, and the
+    shell (`shell.js`: selection, reads and polls, Back, the session). `js/app.js` only wires.
+  - **The dependency rule.** A module imports only from its own layer or a lower one —
+    core < ui < chart < trade < tabs < app — and the graph has no cycle. Where a lower module must
+    reach a higher one it exposes a hook the higher one installs at startup: the shell's
+    `defineTab` (a tab's read path, poll pace, paint and guards), `onTabChange`,
+    `onPageVisibility` and `addBackStop`; `ui/sheet`'s `onSheetReset`/`onSheetToggle`;
+    `trade/order`'s `setOrderView`; `trade/bar`'s `setTradeBarHost`; `tabs/market-link`'s
+    `setMarketOpener`; `ui/state`'s `setRetry`. `app.js` makes these calls in one visible list,
+    the Chart tab's three in its `initChartTab`, which `app.js` calls. A module's state is
+    written only by that module: others read it through the live binding and change it through the
+    owner's functions. Every module opens with a header: what it owns, what it exports, what it
+    must not do.
+  - **Theme tokens from Rust.** `/theme.css` (`theme.rs`) renders the terminal's line colours and
+    pens and the grid's brightness from `OrdersStyleSet`/`ChartThemeSet` defaults. Every other
+    colour, the type scale (three steps — `--fs-caption`, `--fs-body`, `--fs-title` — plus named
+    sizes) and the spacing scale (`--sp-N` = N x 4 px) live in `css/tokens.css`; the other
+    stylesheets and the modules read only variables (the canvas reads its font sizes from the
+    `--fs-*` tokens too). The stylesheets load in cascade order, the order `ASSETS` and
+    `index.html` list them; a rule moves to another sheet only if no earlier rule it could meet
+    changes order.
+  - **Checked by** `web/assets/tests.rs` (every file served, no module nothing imports, imports
+    resolve, layers point down, no cycle, links in cascade order, every CSS variable read is
+    declared, no colour or raw size outside the tokens), `web/theme/tests.rs` (the theme against
+    the defaults, and the preview's copy `tools/miniapp_preview/theme.snapshot.css`) and the
+    preview, which serves exactly the host's table and fails when a served file is never fetched.
 - **Mini App.** Paired chats open reports, cores (balances included), orders, trades, strategies,
-  and settings. Notification switches are on the settings tab («Настройки») and stay off until
+  detects, and settings. `POST /api/detects` returns the cards the terminal's Detects feed would
+  show at that moment — each visible core's detect ring through `moon_app::detects`
+  (`newest_per_market`, then `feed_admits`), newest first, at most `moon_app::detects::FEED_SEATS`
+  of them, the panel's own seat count — and a card's market opens the live coin chart
+  (`POST /api/coin/ticks`), which takes any market of a visible core. A station reads detects
+  only while it serves the Mini App (`moon-station/src/cores.rs`, `MINI_APP_FEED`); figure-alert
+  firings arrive as detects, so chart alerts stay off.
+  Known differences from the desktop panel, by design rather than bugs: the route keeps no state
+  and recomputes every poll from the rings, while the panel keeps the cards it already built — so
+  when a market's newest row is refused (no sound, or chart-routed with the switch off) the phone
+  drops that market's older live card and the panel keeps it until its lifetime ends. The route
+  answers every core the chat may read, not one window's group. Both stop at `FEED_SEATS`, but the
+  panel evicts by queue position (a refreshed card keeps its slot) while the route keeps the newest
+  by receipt time, so the two may hold different cards near the cut. A figure alert with no strategy
+  lives the Alerts panel's shipped default, not the user's own duration (it is kept in the
+  terminal's window layout, which no host hands to the bot). And a station, which has no
+  `badges.json`, labels kinds with the default badge codes.
+  The page polls `/api/detects` every 2 s only while the Detects tab is shown on a visible page,
+  keeps polling through a busy (503/504) or dropped read, counts each card's lifetime against the
+  reply's `now_ms`, shows an "update" note once on a 404 from an older host, and keeps the AddToChart
+  switch (`show_add_to_chart`) in Telegram CloudStorage with a localStorage copy.
+  The bottom bar is Cores · Deals · Detects · Strategies · Chart; Report and Settings are header
+  icons. A coin tapped anywhere opens (or focuses) its market tab in the Chart tab, which replaced
+  the old coin sheet. The Chart tab is moon-mobile's trading window on one fixed screen, never
+  scrolling. One top bar in a single row: as many of the six sizes in $ and the six takes in % as
+  the width holds (six each on a tablet, two or three on a phone, the chosen one always shown; a
+  long press or double tap opens a sheet with all six), leverage on futures. With all twelve
+  presets shown, the room left takes, in this order, the stop inline (SL switch and a 0.1-20 %
+  slider), the fine take (the terminal's fine TP: 0.01-1.99 % in 0.01 steps — moving it makes it
+  the next order's take and lets go of the picked preset, a preset pick lets go of it) and the
+  scale steps as chips; what does not fit stays behind the S chip (a sheet with the stop and the
+  fine take) and the scale chip. Both are the Mini App's own values (CloudStorage and
+  localStorage), sent per order as `stop_pct` and `take_pct`; never written to the host's group
+  exits. The bar refits on every width change (a `ResizeObserver` on it) and whenever the scale
+  chip's text changes. Then the scale
+  (`A` fitted to the window, or 2-1000 % of the price from the menu; a stretch with two fingers or the right mouse button sets 0.05-2000 %, shown short: whole from 10 %, two significant digits below), the S stop, the mode (sensor or cursor;
+  one or two taps for a spot order and for a mouse click on the book) and the Cores panel. Each
+  group of the bar — sizes, leverage, takes with the inline fine take, the inline stop, the scale
+  (chip or inline steps), S with the mode, the cores — sits in a frame of its own with a calm tint
+  of the palette (neutral, amber, green, red, blue-grey); a folded group hides its frame. A strip below holds П (every open position
+  across the cores, from the Orders read the tab keeps fresh), the market picker (exchange and
+  Spot/Futures filters, the core named on each row) and the market tabs. The tick chart fills the
+  rest: the price axis, then the order book column at the right edge (per level a bar as long as
+  the coin quantity from the spread to it, the ask and bid tints from the spread to each side's
+  last level, where a dashed edge and «end of book» mark how deep the host's book goes;
+  dimmed, and never lending a level's price to an order, once the host has not seen it change for
+  10 s), the futures mark line and the liquidation dots — the host's fields, described under the
+  coin chart below. Every line is drawn in the terminal's own colour for it, dark or light set:
+  pending entry, entry, exit, trailing target and stop from `OrdersStyleSet`'s defaults (long and
+  short apart), the mark line and the liquidations from `ChartThemeSet`'s; `/theme.css`, which
+  moon-core renders from those defaults (`telegram/web/theme.rs`), declares them once as
+  `--term-<set>-<line>`, and no module or stylesheet of the page carries a colour of its own. Each order line also takes the terminal's pen for it, `--term-line-<line>` (one for
+  both sets, as the terminal's): 2 px solid for the entry, the exit and the stop, 2 px dashed for a
+  pending entry, 1 px solid for the trailing target; another core's line fades while one core is
+  highlighted, its pen unchanged. The grid's brightness is the terminal's too
+  (`--term-<set>-grid-share`, the grid's distance from the background towards the axis text). The price caption (with the core's name and its free / total balance, the host's
+  `chart_core`) and the timeframe switch sit above the plot, then one line
+  each for the position (with its PnL and «Сес:»), the "not watched yet" notice and the notes, so
+  nothing but the trade buttons stands over the plot, and the line labels start right of the
+  buttons' column. Short, Split, Take, Join and Long sit down its left edge (Buy
+  on spot; Split and Join only with a position and while Settings → Chart allows them), LIVE,
+  Cancel Buy and Panic Sell at its bottom right, the line labels kept above them; on a screen
+  700 px wide or more the detect cards stand beside it. A cramped tab — less than 320 px under the
+  trade bar on a tab at least 628 px wide, a phone held sideways — moves the market strip and the
+  price row into a panel right of the detects, and the chart takes the height under the bar; a
+  window from ~470 px tall keeps them on top however wide it is stretched, and 12 px of slack on
+  both edges keeps a resize across one from flickering; a
+  canvas under 340 px drops the volume band (`CHART_ROWS_ASIDE_*`, `CHART_VOL_MIN_CANVAS_H`). The
+  view moves by the terminal chart's own rules (`moon-chart` `view.rs`, `chartdx/input.rs`), CSS
+  pixels standing for its logical ones: now stands 10 % of the window in from the plot's right
+  edge, on a whole pixel; on the live edge the wheel and a two-finger spread change the time scale
+  only, so now, the newest prints and their prices stay where they are (the price window stays
+  centred on the last print until it wanders 10 % of the window off, and "A" keeps its window
+  until the fit moves 15 % either way); off it they zoom about the cursor or the fingers, never
+  pushing now off the plot. "A" (and an order sheet's widening) fits the prints and fills in view
+  first and admits the order lines only half their span beyond them, never less than 0.5 % of the
+  price (the terminal's `admit_order_band`), so a far stop or take no longer squeezes the prints;
+  a line past that stays off the plot with its price tag at the axis edge in its colour, and the
+  exit (take) line is pinned to the nearer plot edge as the terminal pins it — held there, it is
+  grabbed and goes to wherever the finger drops it. One finger moves the price up and down (re-centred 5 s after
+  release); on the live edge time follows it only after a flick toward the past (1.9 px/ms,
+  carried past the pull-back radius), off it time follows at once, never past now, and a drag
+  back within max(5 % of the plot, 40 px) of now puts the chart back on the live edge. A chart
+  left off the live edge by a pan or zoom returns to it after 3 minutes without another; a
+  double tap or LIVE returns at once. A mouse wheel with Ctrl zooms about the cursor (a trackpad
+  pinch, a Ctrl wheel in pixels, stays pinned like a touch one), Shift or Alt+wheel pans, one
+  wheel notch doubles or halves the window. The order sheets keep their own 10 % band, and with
+  no price to move there a sideways drag past 8 px leaves the live edge. Two fingers stretch the price up and down (the
+  stretched price becomes that market's scale for the session), the right mouse button dragged
+  scales the price. Orders in sensor mode: hold Long, Short or Take and touch the book with a second finger;
+  on spot a tap (or a double tap) on the book buys; with no book yet the whole plot takes the
+  touch. While the finger is down a line and «price · X % above/below market» (or «at market»)
+  show where the order goes — a book level's own price text when the finger is on its row — and
+  it is sent on release; a finger that leaves the book first sends nothing. Cursor mode moves a
+  cursor like a touchpad, with the book's quantity and the distance from the last price beside
+  the book and the tape's bought/sold quantities over the volume interval; a double tap there is
+  Long (Buy), a two-finger tap Short. Long-press an own line and drag it; hold Cancel Buy or Panic
+  Sell 0.6 s. A pending entry draws no stop line; a trailing target (`trail_take`) is a thin line that is never dragged, and a level kind the page does not know is left out. Every write
+  (`/api/chart/order|move|take|cancel_buys|join|split|leverage`) carries a fresh `intent`, is sent
+  once and never retried in the queue; its outcome is a toast over the chart (the host's `sent`
+  report in green, a refusal in red, a check in amber) with a haptic. A write whose reply is lost
+  (504, a dropped connection) locks that
+  market's trading and asks `POST /api/chart/intent` about the same intent every 2 s for up to
+  120 s — "done" shows the host's answer, "absent" past the write's queue slot reads "not sent",
+  no answer reads "check your orders" — and is never sent again. A line follows the finger only
+  when the host marks its level `movable` and after a deliberate 8 px move, keeping the grab
+  offset. A 404 `{"error":"market_unavailable"}` keeps the last market data and reads again; any
+  other 404 means a host older than trading. A chat the host refuses the market read (403) sees
+  the chart without trading controls. Market tabs, presets, the mode and the scale choice live in
+  CloudStorage like the AddToChart switch (a list and its selected index adopted as one), and so
+  does Settings → Chart (mark line, liquidations, full or compact detects, the session's reset,
+  Join/Split, a static or dynamic grid at four brightness steps, the background, the tape's
+  window; moon-mobile's defaults but the grid). The static grid is the terminal's and the default:
+  60 columns and 10 rows fixed on the plot, one device pixel wide, each inner row naming its
+  price, the time captions on round times; "normal" brightness is the terminal's. The stored
+  layers carry a version marker (`v`, `CHART_LAYERS_V`). An object stored without it is rewritten
+  once to the fixed grid and stamped, in localStorage and in CloudStorage; a marked local copy
+  wins over an unmarked cloud one, which only missed this version's write. That breaks the usual
+  rule that a stored value is never rewritten, and on purpose: the page saves the whole object on
+  any change, so an unmarked `gridStatic: false` is the old dynamic default, not a choice. The
+  feature was unreleased, and its one user asked for the fixed grid. From the marker on, a dynamic
+  choice is kept, at moon-mobile's brightness. No size is preselected, so no order leaves
+  without one the user chose. The page never computes money: «Сес:», PnL and the sent report are the host's figures.
+  Notification switches are on the settings tab («Настройки») and stay off until
   that chat saves them. `POST /api/session` remains the launch check; every other `/api/*` route
   re-checks initData the same way. See [Notifications](TELEGRAM_REPORTS.md#notifications).
+- **The Mini App's coin chart holds its market.** Every `POST /api/coin/ticks` poll renews a
+  30-second lease on the pair (`TgHost::watch_chart_market`): on the station the tape recorder's
+  watch, which also subscribes the pair's order book on its donor (`Donor::watch_books`, at most
+  eight watched pairs, let go with the lease); on the terminal the market counts as one more open
+  chart with its book (`Backend::lease_mini_chart` in `backend/chart_refs.rs`), through the
+  subscription its own charts use, and lapses on the once-a-second open-market sync. The answer
+  carries `chart_core` (the core's name and balance, the Cores tab's figure), `book` (≤100 levels
+  a side — past the 36-66 a core holds, at most ~5 KB a live frame — best first, decimal-string prices, quantities in the base
+  coin as the venue's book states them, and when the host last saw it change), `mark` and
+  `liquidations` (from the market's retained rings in the ticks' window; `null` on the station,
+  whose donors bring trades only), and, when asked with `session_from_ms`, `session_usd` — the
+  summed recorded `profit_usdt` of this core's closed trades on the coin since then, from the
+  report replica, reused for five seconds. Chart levels carry a stop only once the entry has
+  filled, as the terminal's chart draws it. A ticks read that names `since_ms` gets `mark` and
+  `liquidations` only after it, like its prints: the page gathers them (each point once, by time),
+  drops those older than the tape's longest window and starts over on a truncated reply or a new
+  market or mode; a candle read answers the whole window. The page sends `session_from_ms` only
+  after a reply carried the `book` key, so an older host never sees a field it would refuse.
+- **The coin chart's live push channel.** Polled, the tape arrived in batches about a second apart
+  (timer, read, tunnel round trip) and jerked. Every `/api/coin/ticks` reply from a host that has
+  the channel carries `"stream": true` (added by the listener, `web.rs`); the page then opens
+  `GET /api/live`, a WebSocket (`tungstenite` over the stream `touche` hands over on the `101`;
+  `telegram/web/live.rs`). Its first message is `{init_data, core, market, since_ms}` — a browser
+  cannot set a header on a WebSocket, and a URL would land in proxy logs — checked like every
+  route's header (HMAC, `auth_date` within the hour, a paired chat); the host then admits it as it
+  admits the poll (`MiniAppApiRequest::LiveOpen` → `moon-tg/src/mini_app/live.rs`: the chat's
+  grant, a visible core, the market's 30-second lease) and hands over a `LiveFeed`. The socket's
+  own thread reads that feed every 100 ms — the prints after its cursor from the core's ring, the
+  tape recorder at most once a second when the ring holds nothing, the book four times a second —
+  and sends `{"t":"ticks", …}` only when there are new prints (the inclusive cursor's repeats
+  dropped, counted), a changed book or a changed tape state; `{"t":"hb"}` after 20 s of silence
+  keeps the quick tunnel from dropping it (it does after ~125 s idle), and a ping every 20 s, busy
+  market or not, gets the pong that is the page's only sign of life (none for 60 s: the socket is
+  gone). A socket takes one of the listener's four slots only once its first message carried a
+  credential; until then it sits in a pool of its own (four, the oldest cut for a newcomer, and
+  any whose first message has not fully arrived within 10 s cut on the next upgrade), so a peer
+  without a credential can neither hold a slot nor run up threads — a burst of new connections
+  can still cut a page in the round trip before its first message, which then stays on the poll
+  and retries on its backoff. Every 10 s it asks
+  the host again, which renews the lease and ends the socket when the grant or the core goes; an
+  unpaired chat or a launch past the hour is closed on the next read. Close codes: `4400` bad first
+  message, `4401` no credential, `4403` refused, `4404` core or market refused, `1013` busy or the
+  cap (four admitted sockets per listener, one thread each, 256 KiB stack), `1001` listener
+  stopping. The page merges the frames into the tape like a poll delta — at the cursor's
+  millisecond a print is dropped only as the repeat of one already held, one for one, and a frame
+  that brings a new print at the socket's cursor carries that millisecond whole, as a poll reply
+  does, so two identical trades in one millisecond stay two on both paths — redraws once per
+  animation frame, moves
+  a following tape's live edge a pixel at a time, and slows the poll to every 2 s for the order
+  lines, positions, deals and the session; the poll keeps a cursor of its own (the newest print
+  its own replies carried), so the mark line and liquidations between two polls are never skipped
+  however far the pushes moved the tape. A drop hands the prints back to the poll at once and
+  reopens the socket after 1, 2, 4, 8, 15, then 30 s, from the tape's cursor; a code the host means
+  for good stops it (the poll then shows the same refusal). The socket is open only for the tape,
+  once a ticks reply has seeded it (so streamed prints never cut that reply's window short), on the
+  Chart tab of a visible page; an older host, with no `stream` in its replies, is polled
+  exactly as before. Each socket logs `[mini-live] open`, a `stats` line a minute (reads, read
+  time, frames, bytes, busy share) and `closed reason=…`.
+- **The tick chart's minute history.** A pair the host only just began to record has a tape of
+  seconds, so the ticks mode draws the pair's 1-minute candles to the LEFT of its first held print
+  (moon-mobile's `candles_until`): each candle cut at that print, never under the tape, its volume
+  spread evenly over its own minute into the tape's band (all bought when it closed up), the "A"
+  scale fitted to the candles in view only, and the zoom-out limit raised to the history's two
+  hours while it is held. The candles come from their own route, `POST /api/coin/history`
+  (`moon-tg` `mini_app/history.rs`), never the tape's half-second poll: the page asks after the
+  chart's first ticks answer and then once a minute, and stops for good on a 404 (an older host:
+  the tape alone, as before). On a busy pair the held prints can span less than a minute: once the
+  tape's first print has passed the last candle's end it asks again at once — once per answer, and
+  never inside a failed read's 30 s backoff or a pending answer's 3 s wait. The answer is the 1m tab's composition at one minute — on the
+  station over the lent cache, which its 1m tab does not read — (`coin_candles_from`: the kline cache's 1-minute rows, then the prints the host holds — the
+  core's ring with its chart archive, or the station's recorder). The minutes before everything
+  the host holds are queued on the venue's public kline REST through `kline_fill` (kind 1, head
+  only — a quiet minute inside the series is never asked; with no candle at all the window ends at
+  the last quarter-hour), only while no window of that market is in flight, never below the
+  cache's 1-minute retention and never past the disk's reserve; the answer's `pending` makes the
+  page ask again three seconds later to pick them up. The core is never asked. The cache is the
+  terminal's market-source cache, or on the station — whose market source keeps none — the
+  station's one lazily opened `klines.sqlite` handle (`mcp::candle_cache`), shared with the AI
+  tool `market_candles` and lent through `TgHost::candle_cache` (opened on the executor). The
+  station contract test pins that single opener.
+- **Trading from the Mini App chart (owner only).** `POST /api/chart/market` answers what the
+  chart needs to trade one market (names, futures or spot, the exchange tick, minimum order,
+  leverage, last price, this core's position; prices as decimal strings) and
+  `POST /api/markets/search` finds markets with the terminal's coin search (moonproto's ranking;
+  the desktop box's Russian-layout re-read is not applied). The writes — `/api/chart/order`,
+  `/move`, `/take`, `/cancel_buys`, `/join`, `/split`, `/leverage` — run in `moon-tg`'s
+  `control.rs` only, to a connected core only, on the terminal's own rules from
+  `moon_app::manual_trading`: the same Compact and quote refusals (`manual_order_refusal`), the
+  size from the USD amount through the terminal's conversion and the market's minimum (below it
+  refused, never rounded up), the order behind the exit barrier with the core's OWN exit
+  generation and only the asked stop written into it, the stop pinned at the fill by the host's
+  stop desk (`TgHost::stop_desk`: the terminal lends the desktop chart's own, ticked by its
+  coordination tick, so one desk binds each core's bare orders; the station lends the bot's,
+  `TelegramState::stop_desk`, ticked on the bot's owner tick),
+  and the take always carried as the order's sell price from the expected fill — unlike the
+  desktop, which may leave a marketable order's sell to the core, because the core's take profit
+  is not the one the phone picked. Prices are not snapped, as on the desktop chart: the core puts
+  them on the exchange grid; `sent.side` reads `buy` on a spot core. Every write carries the page's
+  `intent`; the answer is kept by `(chat, intent)` for 10 minutes (`mini_app::trade::IntentLedger`,
+  at most 1024), so the same intent gets the same result and sends nothing again. A tap whose
+  answer was lost is resolved through `POST /api/chart/intent` (`done` with the stored result, or
+  `absent`): it is not coalesced and goes into the owner's FIFO Work queue like a write, so every
+  write sent before it has run when it answers. Chart reads hand the owner each order line's
+  `uid` (`CoinLevelDto::uid`, null for a viewer) and `movable` (`control::line_open`, on a
+  connected core), which `/api/chart/move` names with `line` `buy` (an entry not filled at all),
+  `take` (a filled order's exit; its Panic Sell dropped first, as the desktop drag does) or `stop`
+  (`move_order_stop_price`). The chart's reads answer a core the chat does not see, or a market
+  not in the catalog, with `404 {"error":"market_unavailable"}`; an unknown route keeps
+  `404 {"error":"not_found"}`, as on every older host.
 - **Shutdown joins everything that was started.** A token or chat-list change is
   `TelegramState::restart`. Clearing the Mini App checkbox does not touch the bot (`MiniAppOwner::stop`: first
   the tunnel, then the listener). Exit is `TelegramState::stop`. `Drop` of `TelegramService` and

@@ -106,7 +106,7 @@ fn bench_detects_draw(name: &'static str, tick: bool) {
         let cfg = fixtures::app_config(20);
         let born = fixtures::EPOCH_MS as f64;
         let candles = fixtures::candles(super::DETECT_THUMB_BARS);
-        let items = (0..super::MAX_DETECT_BTNS)
+        let items = (0..super::FEED_SEATS)
             .map(|i| {
                 let mut item = detect_item(
                     Some((i % 20 + 1) as u64),

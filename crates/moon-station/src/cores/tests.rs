@@ -371,12 +371,24 @@ fn the_mini_app_turns_the_account_feed_on() {
     let mini =
         from_station_file(&format!("{core}[telegram]\nmini_app = true\n"), Some(&dir)).unwrap();
     assert_eq!(mini.profile(false), Profile::Account);
+    assert!(mini.mini_app_open());
     let feed = mini.config.servers[0].feed;
     assert!(feed.orders && feed.balance && feed.strategies && feed.reports);
     assert!(
-        !feed.log && !feed.detects && !feed.alerts && !feed.arb && !feed.log_delivery,
-        "the Mini App shows none of these"
+        feed.detects,
+        "the Mini App's Detects feed reads the core's detects"
     );
+    assert!(
+        !feed.log && !feed.alerts && !feed.arb && !feed.log_delivery,
+        "the Mini App shows none of these; figure-alert firings arrive as detects"
+    );
+
+    // The account opened for the bot's Control section alone shows no Detects feed.
+    assert!(!bot.mini_app_open());
+    let mut control = bot.config.clone();
+    super::set_feed(&mut control, bot.profile(true), bot.mini_app_open());
+    let feed = control.servers[0].feed;
+    assert!(feed.orders && feed.strategies && !feed.detects && !feed.alerts);
     let telegram = mini.telegram.as_ref().unwrap();
     assert_eq!(
         (telegram.zone, telegram.language),
@@ -403,6 +415,10 @@ fn a_broken_telegram_section_is_refused() {
         "no bot, no Mini App: the account nobody reads is not fetched"
     );
     assert!(!station.config.servers[0].feed.orders);
+    assert!(
+        !station.mini_app_open() && !station.config.servers[0].feed.detects,
+        "no token, no Mini App: no detects either"
+    );
 
     let dir = creds("tg-bad", &[(3, "k1")]);
     std::fs::write(dir.join("telegram-token"), "123:abc").unwrap();

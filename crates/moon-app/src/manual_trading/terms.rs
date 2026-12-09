@@ -69,7 +69,10 @@ pub fn strat_field_value(
 ///
 /// Returns:
 ///     The absolute price to store with the order.
-pub(super) fn planned_sell_price(entry: f64, pct: f64, short: bool) -> Option<f64> {
+///
+/// Public for the Mini App's chart order (`moon-tg`), which carries its own take as this same
+/// price rather than through a window group's generation.
+pub fn planned_sell_price(entry: f64, pct: f64, short: bool) -> Option<f64> {
     percentage_take_price(entry, pct, short)
 }
 
@@ -150,10 +153,14 @@ pub(super) fn effective_ignore_sell(local: Option<(bool, Duration)>, core_value:
 }
 
 /// Apply one visible toolbar edit with the same wire quantization used by MoonProto.
-pub(super) fn apply_group_exit_edit(
-    exit: &mut GroupExitSettings,
-    edit: ClientSettingsEdit,
-) -> bool {
+///
+/// Public for the Mini App's chart order (`moon-tg`), which edits the core's own exit generation
+/// with its stop through this same quantization before the order waits behind it.
+///
+/// Returns:
+///     Whether the edit applied; `false` for a value the mode cannot hold or an edit that is not
+///     an exit edit, and then `exit` is unchanged.
+pub fn apply_group_exit_edit(exit: &mut GroupExitSettings, edit: ClientSettingsEdit) -> bool {
     match edit {
         ClientSettingsEdit::TakeProfit { pct, extended } => {
             let mode = if extended {

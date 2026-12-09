@@ -181,7 +181,7 @@ function closedTrade(closeMs) {
  * `seedCount`: seed exactly this many prints instead of the random-walk cadence.
  * `delayFirst`: milliseconds the first reply is held back.
  */
-export function liveFeed({ mode = "live", perPoll = 3, seedCount = null, closeAfter = null, delayFirst = 0 } = {}) {
+export function liveFeed({ mode = "live", perPoll = 3, seedCount = null, closeAfter = null, delayFirst = 0, pending = false } = {}) {
     const r = rng(11);
     const ring = [];
     let price = 2.414;
@@ -234,7 +234,8 @@ export function liveFeed({ mode = "live", perPoll = 3, seedCount = null, closeAf
             entry_ms: openedAt || now - 130000,
             entry_price: LIVE_ENTRY,
             mark_price: mark,
-            levels: [
+            // A resting buy order: its entry alone, as the pending `buy` kind (no exit, no stop yet).
+            levels: pending ? [{ kind: "buy", price: LIVE_ENTRY }] : [
                 { kind: "take", price: LIVE_TAKE },
                 { kind: "entry", price: LIVE_ENTRY },
                 { kind: "stop", price: LIVE_STOP },
@@ -256,7 +257,7 @@ export function liveFeed({ mode = "live", perPoll = 3, seedCount = null, closeAf
 // Coin chart: XALPHA on every core at once. Six synthetic cores, fourteen order lines bunched
 // around the price so the labels have to be spread apart. Ids and names are invented.
 export const COIN = { coin: "XALPHA", market: "XALPHAUSDT", core: 2001 };
-const COIN_PRICE = 0.07124;
+export const COIN_PRICE = 0.07124;
 const COIN_CORES = ["CORE_A", "CORE_B", "CORE_C", "CORE_D", "CORE_E", "CORE_F"];
 const coinPos = (n, isShort, pending, entry, take, stop, pnl) => ({
     core: String(2001 + n), core_name: COIN_CORES[n], is_short: isShort, pending,
@@ -267,29 +268,56 @@ const COIN_POSITIONS = [
     coinPos(1, true, false, 0.07151, 0.07088, 0.07230, 0.38),
     coinPos(2, false, true, 0.07071, null, null, null),
     coinPos(3, false, false, 0.07110, 0.07158, 0.07040, 0.20),
-    coinPos(4, false, true, 0.07060, null, null, null),
-    coinPos(5, true, false, 0.07140, 0.07095, 0.07210, 0.22),
+    // A pending entry the host sends with a stop: the chart must not draw that stop.
+    coinPos(4, false, true, 0.07060, null, 0.06990, null),
+    { ...coinPos(5, true, false, 0.07140, 0.07095, 0.07210, 0.22), trail: 0.07080 },
 ];
 function coinLevelsOf(positions) {
     const out = [];
     for (const p of positions) {
         const base = { core: p.core, core_name: p.core_name, is_short: p.is_short, pending: p.pending };
-        out.push({ ...base, kind: p.pending ? "buy" : "entry", price: p.entry });
-        if (p.take != null) out.push({ ...base, kind: "take", price: p.take });
-        if (p.stop != null) out.push({ ...base, kind: "stop", price: p.stop });
+        // Each line names its order (decimal uid), as a chat that may manage it receives it.
+        const uid = String(70000 + Number(p.core) % 100 * 10);
+        // `movable`: the host offers the line for dragging; this fixture's stops are not.
+        out.push({ ...base, uid, kind: p.pending ? "buy" : "entry", price: p.entry, movable: !!p.pending });
+        if (p.take != null) out.push({ ...base, uid, kind: "take", price: p.take, movable: true });
+        if (p.stop != null) out.push({ ...base, uid, kind: "stop", price: p.stop, movable: false });
+        // A filled order with trailing on: its target, never movable; then a kind no page knows.
+        if (p.trail != null) {
+            out.push({ ...base, uid, kind: "trail_take", price: p.trail, movable: false });
+            out.push({ ...base, uid, kind: "future_kind", price: p.trail, movable: false });
+        }
     }
     return out;
 }
 // The lines of one core, the only ones the chart draws once that core is picked.
 export const coinCoreLevelPrices = (core) => coinLevelsOf(COIN_POSITIONS.filter((p) => p.core === String(core))).map((l) => l.price);
 
+// The order book around `price`: 60 levels a side, best first, prices as decimal text and sizes
+// in the coin, as the host sends `book`.
+export const COIN_BOOK_STEP = 0.000015;
+export function coinBook(price, age = 0) {
+    const r = rng(41);
+    // 60 levels a side: what a core typically stores (36-66 measured), as the host now sends it.
+    const side = (sign) => Array.from({ length: 60 }, (_, i) => [
+        (price + sign * (i + 1) * COIN_BOOK_STEP).toFixed(6),
+        Math.round(800 + r() * 9000 + (i === 6 ? 40000 : 0)),
+    ]);
+    return { bids: side(-1), asks: side(1), at_ms: Date.now() - age };
+}
+
 /**
  * A stateful /api/coin/ticks handler. Ticks mode seeds five minutes of prints and then answers
  * only prints after `since_ms`; a candle mode answers the whole series for its timeframe.
  * `mode`: live | no_tape (the station has not watched the coin: no prints, levels only) | empty
- * (no core holds an order on the coin).
+ * (no core holds an order on the coin). `book`: send an order book (else `book: null`, the
+ * fallback where any spot on the chart picks the price); `marks`: the mark price line and a few
+ * liquidations; `session`: the «Сес:» figure for a request that names its start; `seedMs`: how
+ * far back the first ticks reply reaches (a pair the host only just began to record: a short tape);
+ * `stream`: offer the live push channel (`"stream": true`), as a host that serves `GET /api/live`
+ * does.
  */
-export function coinFeed({ mode = "live", perPoll = 3 } = {}) {
+export function coinFeed({ mode = "live", perPoll = 3, book = false, marks = false, session = null, bookAge = 0, seedMs = 600000, stream = false } = {}) {
     const r = rng(23);
     const ring = [];
     let price = COIN_PRICE;
@@ -306,7 +334,7 @@ export function coinFeed({ mode = "live", perPoll = 3 } = {}) {
         const silent = mode === "no_tape";
         if (!silent) {
             if (!ring.length) {
-                let t = now - 600000;
+                let t = now - seedMs;
                 while (t < now) { t += 120 + r() * 600; if (t < now) ring.push(print(t)); }
             } else {
                 const last = ring[ring.length - 1][0];
@@ -349,6 +377,64 @@ export function coinFeed({ mode = "live", perPoll = 3 } = {}) {
             const since = typeof body.since_ms === "number" ? body.since_ms : now - 300000;
             reply.ticks = ring.filter((t) => t[0] > since);
         }
+        const last = reply.mark_price;
+        reply.book = book && !silent && last ? coinBook(last, bookAge) : null;
+        // As the host windows them: a ticks read with `since_ms` gets only what came after it,
+        // and an empty window is null (crates/moon-core/src/market/source/replay.rs).
+        const after = !tf && typeof body.since_ms === "number" ? body.since_ms : -Infinity;
+        const orNull = (list) => (list.length ? list : null);
+        reply.mark = marks ? orNull(ring.filter((t, i) => i % 4 === 0 && t[0] > after).map((t) => [t[0], (t[1] * 1.0004).toFixed(6)])) : null;
+        reply.liquidations = marks ? orNull(ring.filter((t, i) => i % 37 === 5 && t[0] > after).map((t) => ({ t_ms: t[0], price: (t[1] * 0.9997).toFixed(6), qty: 1200, side: "long" }))) : null;
+        reply.session_usd = session != null && typeof body.session_from_ms === "number" ? session : null;
+        // The chart's core with its balance, as the Cores tab shows it.
+        reply.chart_core = { name: "BinF1", balance: { state: "live", free: 1234.5, total: 2000, free_text: "1 234.50$", total_text: "2 000.00$" } };
+        // A host with the live push channel offers it in every chart read; an older one never does.
+        if (stream) reply.stream = true;
         return { body: reply };
     };
+}
+
+// Price the minute history stands at before `HISTORY_FAR_MIN` minutes ago: far from the tape, so a
+// fit to the whole history (not to what is in view) shows at once.
+export const HISTORY_FAR_PRICE = +(COIN_PRICE * 1.15).toFixed(6);
+export const HISTORY_FAR_MIN = 90;
+export const HISTORY_BARS = 120;
+
+/**
+ * A /api/coin/history handler: 120 one-minute candles up to the forming minute, as the host
+ * answers them ([t_open, open, high, low, close, volume in the coin]). The oldest 30 stand at
+ * HISTORY_FAR_PRICE, the rest walk to the tape's price. `pendingFirst`: the first answer carries
+ * only the newest 20 minutes and `pending: true`, as a host still fetching the rest from the
+ * venue does. A body with any field but `core` and `market` is refused (400), as the host's
+ * deny_unknown_fields does. `calls` counts the reads. `staleMs`: the answers end that long before
+ * now — the first one only, or every one with `staleAlways` — as a host whose history lags a busy
+ * pair's tape does.
+ */
+export function coinHistory({ pendingFirst = false, staleMs = 0, staleAlways = false } = {}) {
+    const handler = (raw) => {
+        handler.calls += 1;
+        let body = {};
+        try { body = JSON.parse(raw || "{}"); } catch { body = null; }
+        const keys = body ? Object.keys(body).sort().join(",") : "";
+        if (keys !== "core,market" || typeof body.market !== "string" || typeof body.core !== "number") return { status: 400, body: {} };
+        const r = rng(57);
+        const now = Date.now();
+        const lag = staleAlways || handler.calls === 1 ? staleMs : 0;
+        const forming = Math.floor((now - lag) / 60000) * 60000;
+        const candles = [];
+        let close = HISTORY_FAR_PRICE;
+        for (let i = HISTORY_BARS - 1; i >= 0; i--) {
+            const t = forming - i * 60000;
+            const open = close;
+            const target = i >= HISTORY_FAR_MIN ? HISTORY_FAR_PRICE : COIN_PRICE;
+            close = +(open + (target - open) * (i >= HISTORY_FAR_MIN ? 0 : 0.25) + (r() - 0.5) * 0.00006).toFixed(6);
+            const high = +(Math.max(open, close) + r() * 0.00003).toFixed(6);
+            const low = +(Math.min(open, close) - r() * 0.00003).toFixed(6);
+            candles.push([t, open, high, low, close, Math.round(150000 + r() * 150000)]);
+        }
+        const pending = pendingFirst && handler.calls === 1;
+        return { body: { now_ms: now, tf_ms: 60000, candles: pending ? candles.slice(-20) : candles, pending } };
+    };
+    handler.calls = 0;
+    return handler;
 }

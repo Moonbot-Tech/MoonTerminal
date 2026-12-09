@@ -12,8 +12,10 @@
 //!
 //! # Where they are kept
 //!
-//! In the terminal's own [`KlineCache`] format (`klines.sqlite`, its retention per kind), opened by
-//! the station's MCP service alone. A call reads that copy first and asks the venue only for the
+//! In the terminal's own [`KlineCache`] format (`klines.sqlite`, its retention per kind), opened
+//! once and lazily by the station (`mcp::candle_cache`) and shared with the Telegram Mini App tick
+//! chart's minute history (`moon-tg` `mini_app/history.rs`), which fills its kind-1 rows through
+//! the same [`crate::market::kline_fill`]. A call reads that copy first and asks the venue only for the
 //! bars it lacks ([`fill_window`]); what the venue sends is stored where the copy has nothing
 //! (`fill_missing_confirmed`), so a repeated question costs no request at all, and the memo keeps a
 //! window the venue answered with nothing (a quiet market) from being asked again in this process.

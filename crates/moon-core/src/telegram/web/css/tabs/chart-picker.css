@@ -1,0 +1,62 @@
+/* The market picker sheet.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+.picker-core-name {
+    color: var(--hint);
+    font-size: var(--fs-mini);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.picker-cores {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.picker-core {
+    font-family: var(--font-ui);
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.picker-search {
+    width: 100%;
+}
+
+.picker-card {
+    margin: 0;
+}
+
+.picker-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    width: 100%;
+    min-height: 48px;
+    padding: var(--sp-2) var(--sp-4);
+    border-bottom: 1px solid var(--row-line);
+    text-align: left;
+}
+
+.picker-row:last-child {
+    border-bottom: 0;
+}
+
+.picker-coin {
+    font-weight: 700;
+}
+
+.picker-market {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--hint);
+    font-size: var(--fs-caption);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

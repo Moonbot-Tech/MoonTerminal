@@ -224,7 +224,7 @@ impl DetectsPanel {
             });
             changed = true;
         }
-        while self.items.len() > super::MAX_DETECT_BTNS {
+        while self.items.len() > super::FEED_SEATS {
             self.items.pop_front();
             changed = true;
         }

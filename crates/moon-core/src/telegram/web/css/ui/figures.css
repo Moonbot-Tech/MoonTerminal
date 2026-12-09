@@ -1,0 +1,111 @@
+/* Row figures: badges, an order's bits (flow, mark, PnL, change, side), the money column and the
+   order action buttons.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+.badge {
+    display: inline-block;
+    padding: var(--sp-0-5) var(--sp-1-5);
+    border-radius: 8px;
+    background: var(--page);
+    color: var(--sub);
+    font-size: var(--fs-small);
+    line-height: 1.3;
+}
+
+.badge-warn {
+    color: var(--warn);
+    background: var(--page);
+}
+
+/* Entry -> current and the quantity: each figure stays whole; the line wraps between them. */
+.order-flow {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 12px;
+    row-gap: 2px;
+    margin: 2px 0 0;
+}
+
+.order-bit {
+    white-space: nowrap;
+}
+
+.order-mark {
+    color: var(--ink);
+}
+
+.order-pnl {
+    margin-left: auto;
+    flex: none;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.order-change,
+.order-side {
+    flex: none;
+}
+
+.order-top .name {
+    flex: 0 1 auto;
+    max-width: 46%;
+}
+
+.money-col {
+    flex: none;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.order-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    padding: var(--sp-2) 0 0;
+}
+
+.order-actions .cmd {
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: var(--sp-2);
+    font-size: var(--fs-caption);
+    border-radius: 8px;
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--line);
+    white-space: nowrap;
+    text-align: center;
+}
+
+.order-actions .cmd-danger {
+    background: var(--card);
+    color: var(--danger);
+    box-shadow: inset 0 0 0 1px var(--danger);
+}
+
+.order-actions .cmd:disabled {
+    opacity: .5;
+}
+
+.cmd-status {
+    margin: 4px 0 0;
+    color: var(--hint);
+    font-size: var(--fs-caption);
+}
+
+.k {
+    margin-right: 4px;
+}
+
+@media (max-width: 359px) {
+    .order-top {
+        flex-wrap: wrap;
+    }
+
+    .order-top .name {
+        max-width: 100%;
+    }
+}

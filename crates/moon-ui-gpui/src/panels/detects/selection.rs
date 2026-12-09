@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use moon_core::feed::DetectRow;
 use moon_core::session::CoreId;
 
-use super::{DetectItem, MAX_DETECT_BTNS};
+use super::{DetectItem, FEED_SEATS};
 
 #[cfg(test)]
 mod tests;
@@ -74,7 +74,7 @@ pub(super) fn select<'a>(
             });
         }
     }
-    let cut = slots.len().saturating_sub(MAX_DETECT_BTNS);
+    let cut = slots.len().saturating_sub(FEED_SEATS);
     if replayed && cut > 0 {
         slots.select_nth_unstable_by(cut, replay_order);
     }

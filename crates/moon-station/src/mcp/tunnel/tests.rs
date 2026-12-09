@@ -182,7 +182,6 @@ fn shared() -> Arc<Shared> {
         site: Arc::new(super::super::site::Client::new()),
         site_slots: Arc::new(Semaphore::new(1)),
         candle_slots: Arc::new(Semaphore::new(1)),
-        candles: std::sync::Mutex::new(None),
     })
 }
 

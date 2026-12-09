@@ -15,7 +15,7 @@ use crate::control::{self, Refusal};
 
 /// The page's error for a refused command. The owner gate ran first, so `NotOwner` cannot reach
 /// here; it reads as unavailable if it ever did.
-fn miss(refusal: Refusal) -> CommandResultDto {
+pub(super) fn miss(refusal: Refusal) -> CommandResultDto {
     command_miss(match refusal {
         Refusal::NotFound => CommandErrorDto::NotFound,
         Refusal::Offline => CommandErrorDto::Offline,

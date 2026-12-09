@@ -223,6 +223,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         chart_text_last: HashMap::new(),
         chart_text_sent: HashMap::new(),
         chart_orderbook_refs: HashMap::new(),
+        mini_chart_leases: HashMap::new(),
         desired_orderbook: Vec::new(),
         desired_open_dirty: true,
         last_open_sync: Instant::now() - Duration::from_secs(10),

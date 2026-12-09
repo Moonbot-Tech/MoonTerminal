@@ -95,6 +95,14 @@ impl crate::TgHost for StationHost {
     fn toggle_panic_sell(&mut self, _: u64, _: String) -> bool {
         panic!("no money commands")
     }
+    /// This fixture has no sessions, so no stop desk.
+    fn stop_desk(&mut self) -> moon_app::manual_trading::StopDesk<'_> {
+        panic!("no stop desk")
+    }
+
+    /// No desk to tick.
+    fn tick_stop_desk(&mut self) {}
+
     /// Reject core reconnects outside the fixture scope.
     fn request_reconnect(&mut self, _: u64) {
         panic!("no reconnect")

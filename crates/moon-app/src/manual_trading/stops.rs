@@ -1,13 +1,13 @@
 //! Manual stop overlays and pending stop reconciliation.
 
-use super::state::{ManualEdit, ManualView};
+use super::state::{ManualEdit, ManualTrading, ManualView};
 use super::terms::{signed_stop_pct, stop_write_is_redundant};
 use super::types::{
     ManualStop, PENDING_STOP_TTL, PIN_MATCH_TTL, PendingStop, PinStep, StopIntent,
     pin_at_fill_step, stop_price,
 };
 use moon_core::config::{GroupExitSettings, ManualStratState};
-use moon_core::session::CoreId;
+use moon_core::session::{CoreId, SessionManager};
 use std::time::Instant;
 
 impl ManualView<'_> {
@@ -109,16 +109,7 @@ impl ManualEdit<'_> {
         exit: GroupExitSettings,
     ) -> bool {
         let Some(strategy_id) = self.view().manual_strat_active(core) else {
-            // A stop switched off goes out off through the barrier and has nothing to pin; a zero
-            // distance is no stop either. The percent is the one the barrier stores in the core —
-            // snapped to its 0.1% grid — so the pin lands on the very price the core arms and the
-            // line does not move.
-            let pct = GroupExitSettings::wire_stop_loss_pct(exit.stop_loss_pct).unwrap_or(0.0);
-            if exit.stop_loss_enabled && pct < 0.0 {
-                self.queue_stop_intent(core, market, short, StopIntent::AtFill { pct });
-                return true;
-            }
-            return false;
+            return self.desk().queue_bare_stop(core, market, short, exit);
         };
         // Moonbot's own rule, and the default: a manual-strategy order's stop is the strategy's (or
         // its hook's), full stop. There is nothing to override because nothing here was editable —
@@ -187,7 +178,8 @@ impl ManualEdit<'_> {
             }),
             ..Default::default()
         };
-        self.queue_stop_intent(core, market, short, StopIntent::Now(form));
+        self.desk()
+            .queue_stop_intent(core, market, short, StopIntent::Now(form));
         true
     }
 
@@ -228,9 +220,79 @@ impl ManualEdit<'_> {
                 }),
                 ..Default::default()
             };
-            self.queue_stop_intent(core, market, short, StopIntent::Carry(form));
+            self.desk()
+                .queue_stop_intent(core, market, short, StopIntent::Carry(form));
         }
         stops.len()
+    }
+
+    /// Drop a queued visible stop whose order never went out; see [`StopDesk::cancel_pending_stop`].
+    pub fn cancel_pending_stop(&mut self, core: CoreId, market: &str) {
+        self.desk().cancel_pending_stop(core, market);
+    }
+
+    /// Apply each queued stop to the manual order it belongs to; see [`StopDesk::tick`].
+    ///
+    /// Returns whether anything was applied, so the caller knows to repaint.
+    pub fn tick_pending_stops(&mut self) -> bool {
+        self.desk().tick()
+    }
+
+    /// The per-order stop queue of this state, over the same sessions.
+    fn desk(&mut self) -> StopDesk<'_> {
+        StopDesk {
+            state: &mut *self.state,
+            session: self.session,
+        }
+    }
+}
+
+/// The per-order stop queue on its own: the manual-trading state and the sessions it sends
+/// through, without the configuration and Settings draft a [`ManualEdit`] also carries.
+///
+/// The terminal reaches it through [`ManualEdit`]. The Mini App's chart order — hosted by the
+/// terminal and by the station, neither with a window group behind it — queues and ticks its stops
+/// through it directly, so matching a stop to its order and pinning it at the fill exist once.
+pub struct StopDesk<'a> {
+    /// Manual-trading state; only its stop queues are read and written here.
+    pub state: &'a mut ManualTrading,
+    /// Core sessions: the order lines a stop is matched against and the channel it is sent on.
+    pub session: &'a SessionManager,
+}
+
+impl StopDesk<'_> {
+    /// Queue the stop a BARE manual order (no manual strategy) carries, to be pinned at its fill.
+    ///
+    /// The core arms such an order's stop from its general drop level, which the exit barrier sets
+    /// to `exit`'s stop ahead of the order — exact, from the fill — but which the NEXT order's
+    /// barrier rewrites for every bare position at once. The stop is therefore pinned at the fill,
+    /// at the very price the core already arms ([`StopIntent::AtFill`]).
+    ///
+    /// Args:
+    ///     core: Core the order goes to.
+    ///     market: Market it is placed on.
+    ///     short: Position side; a short's stop sits ABOVE its entry.
+    ///     exit: Exit generation the order waits behind.
+    ///
+    /// Returns:
+    ///     Whether a stop was queued, so a failed send cancels this order's and nobody else's.
+    pub fn queue_bare_stop(
+        &mut self,
+        core: CoreId,
+        market: &str,
+        short: bool,
+        exit: GroupExitSettings,
+    ) -> bool {
+        // A stop switched off goes out off through the barrier and has nothing to pin; a zero
+        // distance is no stop either. The percent is the one the barrier stores in the core —
+        // snapped to its 0.1% grid — so the pin lands on the very price the core arms and the
+        // line does not move.
+        let pct = GroupExitSettings::wire_stop_loss_pct(exit.stop_loss_pct).unwrap_or(0.0);
+        if exit.stop_loss_enabled && pct < 0.0 {
+            self.queue_stop_intent(core, market, short, StopIntent::AtFill { pct });
+            return true;
+        }
+        false
     }
 
     /// Remember what to write to the next order of this side that appears in `market`.
@@ -293,6 +355,9 @@ impl ManualEdit<'_> {
     /// Apply each queued stop to the manual order it belongs to: an override the moment the core
     /// publishes the order, a pin once the order's entry has filled.
     ///
+    /// The terminal ticks its own state through [`ManualEdit::tick_pending_stops`]; the Mini App
+    /// ticks its own, on the bot's owner loop.
+    ///
     /// A manual order placed WITH a strategy takes its stop from that strategy at the fill, so the
     /// generation the terminal pushes ahead of the order never reaches it — which is why an
     /// on-screen stop of -3% ended up as the strategy's own. The order therefore gets its stop
@@ -301,7 +366,7 @@ impl ManualEdit<'_> {
     /// may rest for hours, and its stop must still be measured from wherever it finally fills.
     ///
     /// Returns whether anything was applied, so the caller knows to repaint.
-    pub fn tick_pending_stops(&mut self) -> bool {
+    pub fn tick(&mut self) -> bool {
         if self.state.pending_stops.is_empty() && self.state.stops_at_fill.is_empty() {
             return false;
         }
