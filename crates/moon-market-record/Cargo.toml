@@ -10,6 +10,8 @@ test-support = ["dep:anyhow"]
 [dependencies]
 anyhow = { version = "1", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+flate2 = "1"
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 ureq = { version = "3", features = ["json"] }
 moon-tape-model = { path = "../moon-tape-model" }
 log = "0.4"

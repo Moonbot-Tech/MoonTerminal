@@ -3,8 +3,8 @@
 use std::io::BufRead;
 
 use super::ArchiveError;
-use crate::feed::types::{Side, Tick};
-use crate::market::trade_replay::Coverage;
+use moon_tape_model::coverage::Coverage;
+use moon_tape_model::tape::{Side, Tick};
 
 /// Decode Binance spot or futures aggregate trades; return the number of retained prints.
 /// Futures headers are optional, and spot microseconds are detected independently per row.

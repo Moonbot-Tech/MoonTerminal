@@ -67,7 +67,7 @@ fn barrier_b6_terminal_reserve_returns_no_room() {
         &ReplayGate::new(),
         (root.path(), vec![day()]),
         (
-            || crate::disk_reserve::spendable(1024 * 1024 * 1024, 10 * 1024 * 1024 * 1024),
+            || crate::disk::spendable(1024 * 1024 * 1024, 10 * 1024 * 1024 * 1024),
             u64::MAX,
         ),
         |_| panic!("terminal disk reserve must precede HTTP"),
@@ -224,7 +224,7 @@ fn barrier_b7_pre_http_no_room_recovers() {
 #[test]
 fn barrier_b7_recent_404_is_requested_again() {
     let root = root();
-    let recent = chrono::DateTime::from_timestamp_millis(crate::util::time::now_unix_ms_i64())
+    let recent = chrono::DateTime::from_timestamp_millis(crate::clock::now_unix_ms_i64())
         .unwrap()
         .date_naive()
         .pred_opt()
@@ -1168,4 +1168,14 @@ fn unknown_length_snapshots_disk_budget() {
     )
     .unwrap();
     assert_eq!(checks.borrow().len(), 1);
+}
+
+/// An explicit standalone cap must bound temporary storage before any transfer.
+#[test]
+fn standalone_cap_reserves_extraction_space() {
+    let dir = tempfile::tempdir().expect("archive root");
+    let storage = ArchiveStorage::bounded(dir.path(), 400);
+    assert_eq!(storage.budget, 400);
+    assert!(storage.room_for(100));
+    assert!(!storage.room_for(101));
 }

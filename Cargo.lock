@@ -4801,6 +4801,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "flate2",
  "libc",
  "log",
  "moon-tape-model",
@@ -4810,6 +4811,7 @@ dependencies = [
  "tempfile",
  "toml 0.8.23",
  "ureq",
+ "zip",
 ]
 
 [[package]]
