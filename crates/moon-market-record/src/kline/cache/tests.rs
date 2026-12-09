@@ -189,7 +189,7 @@ fn packed_rows(rows: &[ChartCandle], day_start: i64, include_quote: bool) -> Vec
     blob
 }
 
-/// `kline_cache.rs:legacy_volume_is_quote` widening its coarse-kind gate to kinds 1 or 5
+/// `kline/cache.rs:legacy_volume_is_quote` widening its coarse-kind gate to kinds 1 or 5
 /// reinterprets ambiguous cached base rows as quote money, silently under-reading futures history;
 /// applying it to an unknown venue reads the base deep rows measured on code 221 as turnover.
 #[test]
@@ -232,7 +232,7 @@ fn legacy_quote_reinterpretation_is_limited_to_coarse_rows_of_quote_venues() {
     }
 }
 
-/// `market/kline_cache.rs:read_rows` dropping the v1 table read or letting it beat v2 makes
+/// `kline/cache.rs:read_rows` dropping the v1 table read or letting it beat v2 makes
 /// pre-upgrade candles disappear or replaces current quote turnover with a legacy estimate.
 #[test]
 fn cache_reads_both_formats_and_v2_wins_per_timestamp() {
@@ -280,7 +280,7 @@ fn cache_reads_both_formats_and_v2_wins_per_timestamp() {
     );
 }
 
-/// `market/kline_cache.rs:upsert_one` writing into `chunks` would replace the 24-byte legacy blob
+/// `kline/cache.rs:upsert_one` writing into `chunks` would replace the 24-byte legacy blob
 /// with a 28-byte row, corrupting it for an older executable and any unupgraded reader.
 #[test]
 fn cache_merges_only_into_v2_without_rewriting_legacy_chunk_bytes() {
@@ -309,7 +309,7 @@ fn cache_merges_only_into_v2_without_rewriting_legacy_chunk_bytes() {
     );
 }
 
-/// `market/kline_cache.rs:prune_expired` retaining only `chunks` lets `chunks_v2` grow forever,
+/// `kline/cache.rs:prune_expired` retaining only `chunks` lets `chunks_v2` grow forever,
 /// eventually consuming the cache disk budget even though the same market data has aged out.
 #[test]
 fn retention_removes_expired_rows_from_both_cache_tables() {

@@ -1489,7 +1489,7 @@ fn six_cases() -> Vec<PrepCase> {
 
 /// Default-run equality of merge, rebuild, and compose against `38429ba7`.
 ///
-/// `market/candles.rs:merge_bases` dropping `*earlier = *later` keeps the earlier
+/// `moon-market-record/src/candles.rs`: dropping `*earlier = *later` in `merge_bases` keeps the earlier
 /// source's OHLC and turnover. `subtract_covered` inserting `covered_i += 1`
 /// before the `cursor >= end` break lets a coarse filler through a cover that
 /// still reaches the next hole. The chart then draws the wrong candle. Oracle:

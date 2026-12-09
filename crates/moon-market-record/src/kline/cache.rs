@@ -1303,7 +1303,7 @@ fn unpack_rows_v1(blob: &[u8], day_start: i64, volume_is_quote: bool) -> Vec<Cha
 ///
 /// # Why parsing the key here is sound
 /// The `exchange` key format (`"{code}:{dex}"`) is defined by this module's own doc above
-/// (`kline_cache.rs:9-11`), so decoding it here is not reaching into a stranger's private format
+/// (see this module's schema description), so decoding it here is not reaching into a stranger's private format
 /// — the cache already owns that string's shape.
 ///
 /// # Why reinterpreting ONLY these kinds is sound
