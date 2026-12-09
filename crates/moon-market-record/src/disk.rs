@@ -34,6 +34,7 @@ pub fn vacuum_has_room_with(
 ) -> bool {
     let Some((free, total)) = db_path.parent().and_then(probe) else {
         log::warn!(
+            target: "moon_core::disk_reserve",
             "VACUUM disk probe failed; allowing maintenance: {}",
             db_path.display()
         );

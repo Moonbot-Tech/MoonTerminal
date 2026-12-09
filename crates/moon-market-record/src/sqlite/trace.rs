@@ -72,7 +72,7 @@ pub fn install_on(conn: &mut Connection) {
         TraceEventCodes::SQLITE_TRACE_PROFILE,
         Some(on_profile_event),
     ) {
-        log::warn!("read profiler: trace_v2 registration failed: {error}");
+        log::warn!(target: "moon_core::db::trace", "read profiler: trace_v2 registration failed: {error}");
     }
 }
 
