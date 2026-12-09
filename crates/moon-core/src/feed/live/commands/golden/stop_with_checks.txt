@@ -1,0 +1,7 @@
+[
+    SetChecked {
+        strategy_id: 10,
+        checked: true,
+    },
+    Stop,
+]

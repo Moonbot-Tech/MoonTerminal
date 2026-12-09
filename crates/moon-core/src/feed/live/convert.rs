@@ -11,7 +11,6 @@ use moonproto::state::{
 use moonproto::{Event, MoonClient};
 
 use crate::config::TakeProfitMode;
-use crate::feed::strategies::strat_kind_name;
 use crate::feed::{
     ApiKeyExpiry, ClientSettings, ClientSettingsEdit, ConnFault, ConnFaultKind, CoreFeatures,
     CoreIdentityFacts, CoreInitStep, CoreProblem, CoreProblemCategory, CoreProblems,
@@ -20,6 +19,7 @@ use crate::feed::{
     CoreTelegramState, EngineActionKind, EngineActionResult, LicenseState, MoonStreamerAction,
     NewsSnapshot, OrderRow, OrderTrace, OrderTracePoint, ProfitState, RuntimeState, WalletKind,
 };
+use moon_strategy_ops::fields::strat_kind_name;
 
 mod client_edit;
 mod identity;

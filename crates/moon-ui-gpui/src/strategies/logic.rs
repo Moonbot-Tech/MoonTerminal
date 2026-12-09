@@ -737,7 +737,7 @@ pub(super) fn picklist_row_is(f: &SchemaField, row: &str, value: &str) -> bool {
 
 /// Whether the text a field currently shows is one the core would refuse to store.
 ///
-/// `moon_core::feed::strategies::fv_from_str` leaves a field untouched when its text is not a value
+/// `moon_strategy_ops::fields::fv_from_str` leaves a field untouched when its text is not a value
 /// of that field's type — a decimal comma is accepted, but a stray letter, an out-of-range number
 /// or a fraction in an integer field are not. Without this marker the edit would look applied,
 /// quietly do nothing, and the old value would come back with no explanation, which is the same

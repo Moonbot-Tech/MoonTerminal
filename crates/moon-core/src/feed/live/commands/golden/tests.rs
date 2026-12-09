@@ -81,14 +81,7 @@ fn edit_two_rows() {
         ),
         (20, fields(&[("StrategyName", "delta")])),
     ];
-    let edited = handle_edit_fields(
-        &core,
-        CORE,
-        &mut StrategyPlacementGuard::new(),
-        NOW,
-        &edits,
-        false,
-    );
+    let edited = handle_edit_fields(&core, CORE, &mut PlacementGuard::new(), NOW, &edits, false);
     assert_eq!(edited, [10, 20]);
     golden("edit_two_rows", core);
 }
@@ -102,14 +95,7 @@ fn moonshot_buy_refresh() {
     let core = core(vec![alpha]);
     let edits = [(10, fields(&[("OrderSize", "15.5")]))];
     assert_eq!(
-        handle_edit_fields(
-            &core,
-            CORE,
-            &mut StrategyPlacementGuard::new(),
-            NOW,
-            &edits,
-            true
-        ),
+        handle_edit_fields(&core, CORE, &mut PlacementGuard::new(), NOW, &edits, true),
         [10]
     );
     golden("moonshot_buy_refresh", core);
@@ -122,7 +108,7 @@ fn paste_local_and_foreign_anchors() {
     handle_create(
         &core,
         CORE,
-        &mut StrategyPlacementGuard::new(),
+        &mut PlacementGuard::new(),
         NOW,
         &[
             spec("gamma", Some((CORE, 10))),
@@ -140,13 +126,7 @@ fn first_paste_on_empty_core() {
     let mut moonshot = spec("alpha", None);
     moonshot.kind_ordinal = StrategyKind::MOON_SHOT.ordinal();
     moonshot.fields.push(("TriggerKeyBuy".into(), "7".into()));
-    handle_create(
-        &core,
-        CORE,
-        &mut StrategyPlacementGuard::new(),
-        NOW,
-        &[moonshot],
-    );
+    handle_create(&core, CORE, &mut PlacementGuard::new(), NOW, &[moonshot]);
     golden("first_paste_on_empty_core", core);
 }
 
@@ -157,7 +137,7 @@ fn restore() {
     assert!(handle_restore(
         &core,
         CORE,
-        &mut StrategyPlacementGuard::new(),
+        &mut PlacementGuard::new(),
         NOW,
         RestoreStrategy {
             id: 5,
@@ -180,7 +160,7 @@ fn move_into_existing_folder() {
     handle_move(
         &core,
         CORE,
-        &mut StrategyPlacementGuard::new(),
+        &mut PlacementGuard::new(),
         NOW,
         &[(10, "dir/a".into())],
         None,
@@ -201,7 +181,7 @@ fn rename_folder_with_rebase() {
     handle_move(
         &core,
         CORE,
-        &mut StrategyPlacementGuard::new(),
+        &mut PlacementGuard::new(),
         NOW,
         &[(10, "dir/b".into())],
         Some(("dir/a".into(), "dir/b".into())),
@@ -213,7 +193,7 @@ fn rename_folder_with_rebase() {
 #[test]
 fn folder_edits_without_tree() {
     let core = core(vec![row(10, "alpha", "")]);
-    let mut guard = StrategyPlacementGuard::new();
+    let mut guard = PlacementGuard::new();
     handle_add_folder(&core, CORE, &mut guard, NOW, "dir/a");
     handle_remove_folder(&core, CORE, &mut guard, NOW, "dir/a");
     golden("folder_edits_without_tree", core);
@@ -244,7 +224,7 @@ fn edit_while_order_is_queued() {
         last_modified: 10,
         ..StrategyView::default()
     });
-    let mut guard = StrategyPlacementGuard::new();
+    let mut guard = PlacementGuard::new();
     handle_reorder(&core, CORE, &mut guard, NOW, &[20, 10]);
     let edits = [(10, fields(&[("StrategyName", "epsilon")]))];
     assert_eq!(
@@ -261,7 +241,7 @@ fn checked_only() {
     handle_strategies_action(
         &core,
         CORE,
-        &mut StrategyPlacementGuard::new(),
+        &mut PlacementGuard::new(),
         NOW,
         &[(10, true), (20, false)],
         None,
@@ -276,7 +256,7 @@ fn start_with_checks() {
     handle_strategies_action(
         &core,
         CORE,
-        &mut StrategyPlacementGuard::new(),
+        &mut PlacementGuard::new(),
         NOW,
         &[(10, true), (20, false)],
         Some(true),
@@ -305,7 +285,7 @@ fn guarded_deletes() {
         last_modified: 10,
         ..StrategyView::default()
     });
-    let mut guard = StrategyPlacementGuard::new();
+    let mut guard = PlacementGuard::new();
     let live: Vec<Placement> = vec![(10, "dir/a".into()), (20, "".into()), (30, "".into())];
     let running = handle_delete(&core, CORE, &mut guard, NOW, 20).expect_err("running row");
     assert!(running.stop_first);
@@ -352,4 +332,153 @@ fn carry_snapshot() {
         },
     );
     golden("carry_snapshot", core);
+}
+
+/// Stop uses the engine command, including any selection changes without a separate delta.
+#[test]
+fn stop() {
+    let core = core(vec![row(10, "alpha", "")]);
+    handle_strategies_action(
+        &core,
+        CORE,
+        &mut PlacementGuard::new(),
+        NOW,
+        &[(10, true)],
+        Some(false),
+    );
+    golden("stop_with_checks", core);
+}
+
+/// An allowed folder or strategy deletion forwards the exact identity and path.
+#[test]
+fn allowed_deletes() {
+    let core = RecordingCore::new(StrategyView {
+        confirmed: vec![row(10, "alpha", "dir/a")],
+        active_strategy_ids: Some(vec![].into()),
+        ..StrategyView::default()
+    });
+    let mut guard = PlacementGuard::new();
+    let live = vec![(10, "dir/a".into())];
+    handle_delete_folder(&core, CORE, &mut guard, NOW, "dir/b").expect("folder delete");
+    handle_delete_if_unchanged(&core, CORE, &mut guard, NOW, 10, live.clone())
+        .expect("matching placements")
+        .expect("strategy delete");
+    handle_delete_empty_folder(&core, CORE, &mut guard, NOW, "dir/c", live)
+        .expect("matching placements")
+        .expect("empty folder delete");
+    golden("allowed_deletes", core);
+}
+
+/// Reuse the last submitted folder tree between edits while the confirmed version is unchanged.
+#[test]
+fn folder_edits() {
+    let core = RecordingCore::new(StrategyView {
+        folders: vec!["dir".into(), "dir/a".into()],
+        folders_last_modified: 11,
+        ..StrategyView::default()
+    });
+    let mut guard = PlacementGuard::new();
+    handle_add_folder(&core, CORE, &mut guard, NOW, "dir/b");
+    handle_remove_folder(&core, CORE, &mut guard, NOW, "dir/a");
+    golden("versioned_folder_edits", core);
+}
+
+/// Reordering alone sends the new global sequence without modifying per-row dates.
+#[test]
+fn reorder() {
+    let core = core(vec![row(10, "alpha", ""), row(20, "beta", "")]);
+    handle_reorder(&core, CORE, &mut PlacementGuard::new(), NOW, &[20, 10]);
+    golden("standalone_reorder", core);
+}
+
+/// A rejected strategy edit may be attempted, but must never claim a local edit.
+#[test]
+fn rejected_edit() {
+    let core = core(vec![row(10, "alpha", "")]).rejecting_sync();
+    let edited = handle_edit_fields(
+        &core,
+        CORE,
+        &mut PlacementGuard::new(),
+        NOW,
+        &[(10, fields(&[("StrategyName", "beta")]))],
+        false,
+    );
+    assert!(edited.is_empty());
+    golden("rejected_edit", core);
+}
+
+/// A failed folder rebase leaves the confirmed tree as the next edit's base.
+#[test]
+fn rejected_move() {
+    let folders = vec!["dir".into(), "dir/a".into()];
+    let core = RecordingCore::new(StrategyView {
+        confirmed: vec![row(10, "alpha", "dir/a")],
+        folders: folders.clone(),
+        folders_last_modified: 11,
+        last_modified: 10,
+        ..StrategyView::default()
+    })
+    .rejecting_sync();
+    let mut guard = PlacementGuard::new();
+    handle_move(
+        &core,
+        CORE,
+        &mut guard,
+        NOW,
+        &[(10, "dir/b".into())],
+        Some(("dir/a".into(), "dir/b".into())),
+    );
+    assert_eq!(guard.folder_base(folders.clone(), 11), folders);
+    golden("rejected_move", core);
+}
+
+/// Build the smallest authoritative schema available through MoonProto's public API.
+fn synthetic_schema() -> StrategySchema {
+    StrategySchema {
+        format_version: 1,
+        kinds: Vec::new(),
+        fields: Vec::new(),
+    }
+}
+
+/// A schema with no visible fields must reject edits even when an existing value supplies a type.
+#[test]
+fn schema_edit() {
+    let mut existing = row(10, "alpha", "");
+    existing.fields.insert("Amount", FieldValue::Int32(1));
+    let core = RecordingCore::new(StrategyView {
+        confirmed: vec![existing],
+        schema: Some(synthetic_schema()),
+        ..StrategyView::default()
+    });
+    let changes = [(10, fields(&[("SignalType", "MoonShot"), ("Amount", "7")]))];
+    assert!(
+        handle_edit_fields(
+            &core,
+            CORE,
+            &mut PlacementGuard::new(),
+            NOW,
+            &changes,
+            false
+        )
+        .is_empty()
+    );
+    golden("schema_edit", core);
+}
+
+/// Paste drops unknown schema fields and carries the highest retained strategy format revision.
+#[test]
+fn schema_paste() {
+    let mut higher_revision = row(10, "alpha", "");
+    higher_revision.strategy_ver = 13;
+    let core = RecordingCore::new(StrategyView {
+        confirmed: vec![higher_revision, row(20, "beta", "")],
+        schema: Some(synthetic_schema()),
+        ..StrategyView::default()
+    });
+    let mut paste = spec("gamma", None);
+    paste.kind_ordinal = 6;
+    paste.fields.extend(fields(&[("Amount", "8")]));
+    handle_create(&core, CORE, &mut PlacementGuard::new(), NOW, &[paste]);
+    golden("schema_paste", core);
 }

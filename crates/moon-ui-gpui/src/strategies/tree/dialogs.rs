@@ -7,7 +7,6 @@ use super::super::*;
 use super::ops;
 use super::ui::{TreeNote, TreeOp};
 use anyhow::Result;
-use moon_core::feed::NewStrategySpec;
 use moon_core::feed::strategy_path;
 use moon_ui::{MoonListItem, MoonNotification, MoonText, MoonWindowExt as _};
 use rust_i18n::t;
@@ -1511,8 +1510,8 @@ impl StrategiesView {
 
     /// Create a disabled strategy from schema defaults and select it after the core echo.
     ///
-    /// The shared `NewStrategy` conversion keeps dialog creation aligned with paste and drop
-    /// dispatch, including placement metadata. Warn once about folder names the core will split.
+    /// Dialog, paste, and drop dispatch share `NewStrategySpec` and its placement metadata.
+    /// Warn once about folder names the core will split.
     ///
     /// Args:
     ///     core: Core captured when the modal opened.
@@ -1550,9 +1549,7 @@ impl StrategiesView {
             else {
                 return Ok(());
             };
-            // Through the shared converter, so a field added to the intent cannot reach the
-            // core by one dispatch path and not the other.
-            NewStrategySpec::from(ops::new_strategy(&kind, &name, &target))
+            ops::new_strategy(&kind, &name, &target)
         };
         let split_folders = ops::split_folder_names([spec.folder_path.as_str()]);
         self.backend

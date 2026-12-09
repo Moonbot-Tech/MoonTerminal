@@ -1,52 +1,13 @@
-//! Strategy revision stamps, placement plans and queued placement guards.
+//! Strategy insertion plans and placement guards for queued submissions.
 
-use super::*;
-
-/// The `strategy_ver` a strategy created or restored on this core is sent with: the revision the
-/// core itself stamps, read off the strategies it already holds.
-///
-/// On the wire that number is Moonbot's strategy FORMAT version, not an edit counter — every live
-/// strategy of a core carries the same one (12 on every core seen so far), and a snapshot sent
-/// with `0` comes back stamped with it. That echo then differs from the desired revision, so
-/// moonproto's resolution reads it as `Superseded` — "a newer revision won" — and never compares
-/// the fields; the panel shows "another change sent first overwrote this one" for a create the
-/// core actually accepted, and a create whose fields the core replaced with defaults is reported
-/// the same way. Sent with the stamp, the echo matches the revision and resolves to `Confirmed`
-/// or `Adjusted` on the fields, which is the message the user can act on.
-///
-/// The maximum is taken so a core holding strategies written by a newer Moonbot is not sent one
-/// it would have to migrate. A core with no strategies yet has nothing to read the number from and
-/// gets [`MOONBOT_STRATEGY_FORMAT`]: a lower number makes the core treat the new strategy as a file
-/// written by an old Moonbot and convert it on arrival, and that conversion reset a MoonShot's
-/// `TriggerKeyBuy` to 0 on the first strategy pasted onto an empty core (#1286).
-///
-/// Every path that creates a strategy on a core stamps it here: the paste/copy batch and the
-/// restore in this drain, and the automation create (`crate::automation::strategies`).
-pub(crate) fn revision_stamp(full: &[StrategySnapshot]) -> i32 {
-    full.iter()
-        .map(|s| s.strategy_ver)
-        .max()
-        .unwrap_or(MOONBOT_STRATEGY_FORMAT)
-}
-
-/// The strategy format current Moonbot builds stamp on every strategy they hold and echo back.
-///
-/// Used only for a core that holds no strategy to read its own format from. The core restamps every
-/// strategy it stores with its own format, and the echo carries that number, so the guess decides
-/// only two things. Which old-format conversions run: none from 12 down, at worst the ones a newer
-/// format adds on top. And how the panel resolves the create: on the fields when the core's format
-/// is 12 — every core seen so far; as superseded by a newer revision when it is higher, which is
-/// what every first strategy on an empty core got while this was sent as `0`; and only at the edit
-/// deadline when it is lower, because moonproto then reads the echo as neither this revision nor a
-/// newer one.
-const MOONBOT_STRATEGY_FORMAT: i32 = 12;
+use moonproto::StrategySnapshot;
 
 /// Resolve a spec's placement anchor for the core it is actually being applied to.
 ///
 /// THE one place a foreign anchor is dropped. Strategy ids are small per-core sequences, so an
 /// id borrowed from another core almost certainly EXISTS here — it just belongs to an unrelated
 /// strategy, and the copy would land silently beside that one instead of appending.
-pub(super) fn anchor_on_core(insert_after: Option<(u64, u64)>, core: u64) -> Option<u64> {
+pub fn anchor_on_core(insert_after: Option<(u64, u64)>, core: u64) -> Option<u64> {
     insert_after
         .filter(|(anchor_core, _)| *anchor_core == core)
         .map(|(_, id)| id)
@@ -78,7 +39,7 @@ enum Slot {
 ///
 /// Returns:
 ///     One index per spec, to be used with `Vec::insert` in that same order.
-pub(super) fn plan_insert_positions(ids: &[u64], anchors: &[Option<u64>]) -> Vec<usize> {
+pub fn plan_insert_positions(ids: &[u64], anchors: &[Option<u64>]) -> Vec<usize> {
     let mut live: Vec<Slot> = ids.iter().map(|id| Slot::Existing(*id)).collect();
     let mut out = Vec::with_capacity(anchors.len());
     for anchor in anchors.iter().copied() {
@@ -106,7 +67,7 @@ pub(super) fn plan_insert_positions(ids: &[u64], anchors: &[Option<u64>]) -> Vec
 ///
 /// Returns:
 ///     `true` only when both snapshots contain the same strategy ids at the same raw paths.
-pub(super) fn strategy_placements_unchanged(
+pub fn strategy_placements_unchanged(
     mut current: Vec<(u64, String)>,
     mut expected: Vec<(u64, String)>,
 ) -> bool {
@@ -121,7 +82,8 @@ pub(super) fn strategy_placements_unchanged(
 /// that reads only the public snapshot can therefore miss an earlier create or move from this same
 /// feed thread. Keeping the queued placements closes that window without predicting server-side
 /// changes: a conditional delete is allowed only when both views match the caller's evidence.
-pub(in crate::feed::live) struct StrategyPlacementGuard {
+#[derive(Default)]
+pub struct PlacementGuard {
     queued_sync: Option<Vec<(u64, String)>>,
     queued_order: Option<QueuedOrder>,
     queued_folders: Option<QueuedFolders>,
@@ -147,6 +109,7 @@ struct QueuedFolders {
     base_modified: i64,
 }
 
+/// The sequence last sent and the confirmed order version it was based on.
 struct QueuedOrder {
     /// Strategy ids in the order last sent.
     ids: Vec<u64>,
@@ -163,14 +126,10 @@ struct QueuedOrder {
     base_modified: u64,
 }
 
-impl StrategyPlacementGuard {
+impl PlacementGuard {
     /// Create an empty guard before the feed thread has queued any full-list synchronization.
-    pub(in crate::feed::live) fn new() -> Self {
-        Self {
-            queued_sync: None,
-            queued_order: None,
-            queued_folders: None,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// The newest folder tree this terminal knows: the one it last sent, or the core's own.
@@ -181,11 +140,7 @@ impl StrategyPlacementGuard {
     ///
     /// Returns:
     ///     The base a folder edit must be applied to.
-    pub(super) fn folder_base(
-        &mut self,
-        confirmed: Vec<String>,
-        last_modified: i64,
-    ) -> Vec<String> {
+    pub fn folder_base(&mut self, confirmed: Vec<String>, last_modified: i64) -> Vec<String> {
         if self
             .queued_folders
             .as_ref()
@@ -200,7 +155,7 @@ impl StrategyPlacementGuard {
     }
 
     /// Remember a folder tree accepted by MoonProto's queue.
-    pub(super) fn note_queued_folders(&mut self, paths: Vec<String>, base_modified: i64) {
+    pub fn note_queued_folders(&mut self, paths: Vec<String>, base_modified: i64) {
         self.queued_folders = Some(QueuedFolders {
             paths,
             base_modified,
@@ -213,7 +168,7 @@ impl StrategyPlacementGuard {
     ///     placements: `(strategy id, raw folder path)` for every row in that list.
     ///     order: The same rows' ids, in the sequence they were sent.
     ///     base_modified: The confirmed order's version at the moment of sending.
-    pub(super) fn note_queued_sync(
+    pub fn note_queued_sync(
         &mut self,
         placements: Vec<(u64, String)>,
         order: Vec<u64>,
@@ -233,7 +188,7 @@ impl StrategyPlacementGuard {
     ///
     /// Returns:
     ///     Ids in the order last sent, while that send is still the newest word on the subject.
-    pub(super) fn pending_order(&mut self, last_modified: u64) -> Option<&[u64]> {
+    pub fn pending_order(&mut self, last_modified: u64) -> Option<&[u64]> {
         if self
             .queued_order
             .as_ref()
@@ -247,7 +202,7 @@ impl StrategyPlacementGuard {
     }
 
     /// Drop the queued sequence, once something has established that the core no longer owes it.
-    pub(super) fn retire_order(&mut self) {
+    pub fn retire_order(&mut self) {
         self.queued_order = None;
     }
 
@@ -255,7 +210,7 @@ impl StrategyPlacementGuard {
     ///
     /// Once the live snapshot catches up exactly, the redundant queued shadow is discarded. A
     /// later external mutation is then checked solely against the new live snapshot.
-    pub(super) fn allows_snapshot(
+    pub fn allows_snapshot(
         &mut self,
         live: Option<Vec<(u64, String)>>,
         expected: Vec<(u64, String)>,
@@ -276,19 +231,14 @@ impl StrategyPlacementGuard {
                 .as_ref()
                 .is_none_or(|queued| strategy_placements_unchanged(queued.clone(), expected))
     }
-
-    /// Read current placements through the strategy wire and apply [`Self::allows_snapshot`].
-    pub(super) fn allows(
-        &mut self,
-        wire: &impl StrategyWire,
-        expected: Vec<(u64, String)>,
-    ) -> bool {
-        let live = wire.view().map(|view| {
-            view.confirmed
-                .into_iter()
-                .map(|strategy| (strategy.strategy_id, strategy.path.to_string()))
-                .collect()
-        });
-        self.allows_snapshot(live, expected)
-    }
 }
+
+/// Capture strategy IDs and raw paths for a placement guard.
+pub fn snapshot_strategy_placements(rows: &[StrategySnapshot]) -> Vec<(u64, String)> {
+    rows.iter()
+        .map(|row| (row.strategy_id, row.path.to_string()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

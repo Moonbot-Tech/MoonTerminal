@@ -4,6 +4,7 @@
 //! in [`super::ops`].
 
 use moon_core::feed::strategy_path;
+use moon_strategy_ops::plan::MoveStep;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1038,8 +1039,8 @@ impl StrategiesView {
             // the same reason. One press, one move.
             if !ev.is_held {
                 let step = match key == "up" {
-                    true => ops::MoveStep::Up,
-                    false => ops::MoveStep::Down,
+                    true => MoveStep::Up,
+                    false => MoveStep::Down,
                 };
                 self.move_selection(step, cx);
             }
@@ -1302,8 +1303,8 @@ impl StrategiesView {
         let delete_label = t!("strat.action_delete").to_string();
         let icon_width = design::glyph_btn_w(cx);
 
-        let move_up = self.move_button(ops::MoveStep::Up, moves.0, moves.2, icon_width, cx);
-        let move_down = self.move_button(ops::MoveStep::Down, moves.1, moves.2, icon_width, cx);
+        let move_up = self.move_button(MoveStep::Up, moves.0, moves.2, icon_width, cx);
+        let move_down = self.move_button(MoveStep::Down, moves.1, moves.2, icon_width, cx);
 
         let mut copy = MoonButton::new("sel-copy")
             .outline()
@@ -1368,20 +1369,20 @@ impl StrategiesView {
     ///     The configured button, ready to render.
     fn move_button(
         &self,
-        step: ops::MoveStep,
+        step: MoveStep,
         enabled: bool,
         empty_folder: bool,
         icon_width: f32,
         cx: &Context<Self>,
     ) -> MoonButton {
         let (id, icon, label, chord) = match step {
-            ops::MoveStep::Up => (
+            MoveStep::Up => (
                 "sel-move-up",
                 "icons/arrow-up.svg",
                 t!("strat.action_move_up"),
                 t!("strat.move_up_chord"),
             ),
-            ops::MoveStep::Down => (
+            MoveStep::Down => (
                 "sel-move-down",
                 "icons/arrow-down.svg",
                 t!("strat.action_move_down"),

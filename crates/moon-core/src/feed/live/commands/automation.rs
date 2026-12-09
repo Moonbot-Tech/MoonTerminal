@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 
-use super::{LocalStratEdits, MoonClient, StrategyPlacementGuard, StrategyView, rebuild_sync};
+use super::{LocalStratEdits, MoonClient, PlacementGuard, StrategyView, rebuild_sync};
 use crate::automation::{Action, Receipt, Submission};
 
 /// Validate current authorization and preview before dispatch; queue success is never execution proof.
@@ -12,7 +12,7 @@ pub(super) fn execute(
     core: u64,
     request: &Submission,
     strategy_runtime: Option<&crate::automation::ConnectionOrigin>,
-    placements: &mut StrategyPlacementGuard,
+    placements: &mut PlacementGuard,
     local_edits: &mut LocalStratEdits,
 ) -> Result<Receipt> {
     request.admitted(client)?;

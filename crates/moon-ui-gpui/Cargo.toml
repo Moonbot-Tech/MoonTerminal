@@ -30,6 +30,7 @@ moon-core = { path = "../moon-core" }
 # trading (order sizing and terms, exits, per-order stops, Panic Sell, the manual-strategy
 # selection), which `Backend` reaches through its delegates in `backend/manual_trading.rs`.
 moon-app = { path = "../moon-app" }
+moon-strategy-ops = { path = "../moon-strategy-ops" }
 moon-tg = { path = "../moon-tg" }
 # The station's server setup (Settings -> Telegram -> Bot on a server).
 moon-remote = { path = "../moon-remote" }

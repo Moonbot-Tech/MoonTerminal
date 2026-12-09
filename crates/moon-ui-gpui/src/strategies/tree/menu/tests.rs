@@ -1,10 +1,9 @@
 //! Regression tests for reorder menu entries and empty-folder refusal.
 
 use super::{empty_folder_delete_entry, folder_delete_entry, reorder_entries};
-use crate::strategies::tree::ops::{
-    DeleteBlock, MoveStep, empty_folder_delete_plan, reorder_folder_step,
-};
+use crate::strategies::tree::ops::{DeleteBlock, empty_folder_delete_plan, reorder_folder_step};
 use moon_core::feed::StrategyRow;
+use moon_strategy_ops::plan::MoveStep;
 
 /// A right-click inside a multi-folder selection must not bypass strict bulk deletion and delete the
 /// clicked folder's disabled strategies through the one-folder path.

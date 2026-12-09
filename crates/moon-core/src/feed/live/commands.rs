@@ -12,29 +12,30 @@ use super::shared_config::SharedConfigSequence;
 use super::telegram;
 use crate::config::ServerConfig;
 use crate::feed::assets::to_exchange_kind;
-use crate::feed::strategies::{fields_from_text, fv_from_str, storable_edits, strat_kind_name};
 use crate::feed::{
     CoreCmd, CoreConfigEditEvent, FeedMsg, FeedTx, LatestMarketRole, MarketRoleAssignment,
     NewStrategySpec, UpdateTarget, order_edit, trade,
 };
 use crate::util::now_unix_ms as now_ms;
+use moon_strategy_ops::fields::{
+    fields_from_text, fv_from_str, signaltype_to_kind_ordinal, storable_edits,
+};
+use moon_strategy_ops::order::{regroup_moved, resequence};
+use moon_strategy_ops::placement::{
+    anchor_on_core, plan_insert_positions, snapshot_strategy_placements,
+};
 
 mod automation;
 mod chart_text;
 mod local_edits;
 mod moon_streamer;
-mod placement;
 pub(crate) mod wire;
 use wire::{StrategyView, StrategyWire};
 
 pub(in crate::feed) use chart_text::ChartTextWanted;
 pub(super) use local_edits::LocalStratEdits;
-use local_edits::signaltype_to_kind_ordinal;
-pub(super) use placement::StrategyPlacementGuard;
-pub(crate) use placement::revision_stamp;
-#[cfg(test)]
-use placement::strategy_placements_unchanged;
-use placement::{anchor_on_core, plan_insert_positions};
+pub(super) use moon_strategy_ops::placement::PlacementGuard;
+pub(crate) use moon_strategy_ops::stamp::revision_stamp;
 
 #[cfg(test)]
 mod golden;
@@ -64,7 +65,7 @@ fn delete_stopped_strategy(wire: &impl StrategyWire, id: u64) -> Result<(), Dele
     // A strategy the core no longer lists also fails the guard below, but "stop it and uncheck
     // it" would be the wrong remedy for it: it is gone already, deleted elsewhere or twice.
     let row = strats.snapshot(id);
-    let Some(name) = row.map(crate::feed::strategies::strat_display_name) else {
+    let Some(name) = row.map(moon_strategy_ops::fields::strat_display_name) else {
         return Err(fail(
             None,
             false,
@@ -262,10 +263,7 @@ fn overlay_pending_edits(
             .enumerate()
             .map(|(rank, id)| (*id, rank))
             .collect();
-        if crate::feed::strategy_order::resequence(&mut full, |sc| {
-            ranks.get(&sc.strategy_id).copied()
-        }) == 0
-        {
+        if resequence(&mut full, |sc| ranks.get(&sc.strategy_id).copied()) == 0 {
             // The confirmed list already holds this sequence, so there is nothing left to owe. The
             // second retirement rule, and the one that covers a core whose Full carries no order
             // version at all: `last_modified` then never moves, and the version test alone would
@@ -302,7 +300,7 @@ fn folder_edit(
     server_id: u64,
     action: &str,
     subject: &str,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     edit: impl FnOnce(&[String]) -> Vec<String>,
 ) {
     let Some(strats) = wire.view() else {
@@ -348,90 +346,6 @@ fn folder_edit(
     }
 }
 
-/// Join every relocated row to the run its destination folder ALREADY occupies.
-///
-/// Called after a move has rewritten `path`, so a folder the operator dropped rows into stays one
-/// contiguous group rather than two — the core asks for that (moonproto `docs/strats.md`, "Strategy
-/// Order"), and the tree places a folder where its first strategy appears, so a row left at its old
-/// index can drag a whole folder to a new place from a gesture that named neither.
-///
-/// Three rules keep it from moving anything it was not asked to:
-///
-///   * Only rows whose path actually CHANGED are considered. A drag that includes rows already in
-///     the destination leaves those exactly where they are.
-///   * The anchor is a row that was NOT part of this move. So a folder RENAME — where every row
-///     carrying the new name is one of the renamed ones — relocates nothing at all, and neither
-///     does a move into a folder that does not exist yet.
-///   * Rows joining the same run are placed in the order they were given, one after another.
-///
-/// Built as one rebuilding pass rather than a sequence of `remove`/`insert` calls. That is not a
-/// matter of cost: every removal shifts every later index, so a plan expressed in positions goes
-/// stale the moment two destinations interleave — which `ops::move_folder` and `ops::rename_folder`
-/// both produce — and the rows then land one slot early, splitting the very runs this repairs.
-/// Positions here are only ever read from the ORIGINAL list, and each row is emitted exactly once.
-///
-/// Args:
-///     full: The complete strategy set, already carrying the new paths.
-///     relocated: `(strategy id, new folder path)` for the rows whose folder actually changed.
-///
-/// Returns:
-///     Nothing; a row with no existing destination run to join is left untouched.
-fn regroup_moved(full: &mut Vec<StrategySnapshot>, relocated: &[(u64, String)]) {
-    let moved: std::collections::HashSet<u64> = relocated.iter().map(|(id, _)| *id).collect();
-    let index_of: std::collections::HashMap<u64, usize> = full
-        .iter()
-        .enumerate()
-        .map(|(at, sc)| (sc.strategy_id, at))
-        .collect();
-
-    // Per anchor row, the ids that follow it. The anchor is the LAST row of that destination this
-    // move did not touch; without one there is no run to join and the row is left alone.
-    let mut following: std::collections::HashMap<usize, Vec<u64>> =
-        std::collections::HashMap::new();
-    let mut joining: std::collections::HashSet<u64> = std::collections::HashSet::new();
-    for (id, path) in relocated {
-        if !index_of.contains_key(id) {
-            continue;
-        }
-        let anchor = full
-            .iter()
-            .rposition(|sc| sc.path.as_ref() == path && !moved.contains(&sc.strategy_id));
-        if let Some(anchor) = anchor {
-            following.entry(anchor).or_default().push(*id);
-            joining.insert(*id);
-        }
-    }
-    if joining.is_empty() {
-        return;
-    }
-
-    let mut slots: Vec<Option<StrategySnapshot>> =
-        std::mem::take(full).into_iter().map(Some).collect();
-    let mut rebuilt: Vec<StrategySnapshot> = Vec::with_capacity(slots.len());
-    for at in 0..slots.len() {
-        let Some(id) = slots[at].as_ref().map(|sc| sc.strategy_id) else {
-            continue;
-        };
-        if joining.contains(&id) {
-            // Emitted behind its anchor instead, wherever that sits.
-            continue;
-        }
-        let Some(row) = slots[at].take() else {
-            continue;
-        };
-        rebuilt.push(row);
-        let Some(ids) = following.get(&at) else {
-            continue;
-        };
-        for id in ids {
-            if let Some(row) = index_of.get(id).and_then(|from| slots[*from].take()) {
-                rebuilt.push(row);
-            }
-        }
-    }
-    *full = rebuilt;
-}
-
 /// Shared strategy-sync path: load the COMPLETE current set, let `build` edit it (patch fields,
 /// change paths, or add entries), and send ONE `sync_local_strategies` plus a log entry if
 /// anything changed. `build` returns the number of affected entries and increments `last_date`
@@ -445,7 +359,7 @@ fn rebuild_sync(
     wire: &impl StrategyWire,
     server_id: u64,
     action: &str,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     folders: Option<Vec<String>>,
     apply_to_orders: bool,
     build: impl FnOnce(&mut Vec<StrategySnapshot>, Option<&StrategySchema>) -> usize,
@@ -464,10 +378,7 @@ fn rebuild_sync(
         // A folder tree is worth a snapshot on its own: a rename whose rows all vanished between
         // queueing and here still has to take the emptied folder with it.
         if changed > 0 || folders.is_some() {
-            let placements = full
-                .iter()
-                .map(|strategy| (strategy.strategy_id, strategy.path.to_string()))
-                .collect();
+            let placements = snapshot_strategy_placements(&full);
             let sequence: Vec<u64> = full.iter().map(|strategy| strategy.strategy_id).collect();
             // One snapshot for both when a folder tree comes along: the core applies the
             // strategy changes first and the newer tree second, which is what removes a folder the
@@ -512,7 +423,7 @@ struct RestoreStrategy<'a> {
 fn handle_strategies_action(
     wire: &impl StrategyWire,
     server_id: u64,
-    _strategy_placements: &mut StrategyPlacementGuard,
+    _strategy_placements: &mut PlacementGuard,
     _now: u64,
     checks: &[(u64, bool)],
     start_stop: Option<bool>,
@@ -560,7 +471,7 @@ fn handle_strategies_action(
 fn handle_edit_fields(
     wire: &impl StrategyWire,
     server_id: u64,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     now: u64,
     edits: &StrategyFieldEdits,
     apply_to_orders: bool,
@@ -670,7 +581,7 @@ fn handle_edit_fields(
 fn handle_delete(
     wire: &impl StrategyWire,
     _server_id: u64,
-    _strategy_placements: &mut StrategyPlacementGuard,
+    _strategy_placements: &mut PlacementGuard,
     _now: u64,
     id: u64,
 ) -> Result<(), DeleteNotSent> {
@@ -681,12 +592,16 @@ fn handle_delete(
 fn handle_delete_if_unchanged(
     wire: &impl StrategyWire,
     _server_id: u64,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     _now: u64,
     id: u64,
     expected_placements: Vec<(u64, String)>,
 ) -> Option<Result<(), DeleteNotSent>> {
-    if strategy_placements.allows(wire, expected_placements) {
+    if strategy_placements.allows_snapshot(
+        wire.view()
+            .map(|view| snapshot_strategy_placements(&view.confirmed)),
+        expected_placements,
+    ) {
         Some(delete_stopped_strategy(wire, id))
     } else {
         None
@@ -697,7 +612,7 @@ fn handle_delete_if_unchanged(
 fn handle_delete_folder(
     wire: &impl StrategyWire,
     _server_id: u64,
-    _strategy_placements: &mut StrategyPlacementGuard,
+    _strategy_placements: &mut PlacementGuard,
     _now: u64,
     path: &str,
 ) -> Result<(), moonproto::MoonClientError> {
@@ -710,12 +625,16 @@ fn handle_delete_folder(
 fn handle_delete_empty_folder(
     wire: &impl StrategyWire,
     _server_id: u64,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     _now: u64,
     path: &str,
     expected_placements: Vec<(u64, String)>,
 ) -> Option<Result<(), moonproto::MoonClientError>> {
-    if strategy_placements.allows(wire, expected_placements) {
+    if strategy_placements.allows_snapshot(
+        wire.view()
+            .map(|view| snapshot_strategy_placements(&view.confirmed)),
+        expected_placements,
+    ) {
         // MoonProto has no atomic delete-if-empty precondition. An external client can
         // still change the folder after this check.
         Some(wire.delete(0, path))
@@ -728,7 +647,7 @@ fn handle_delete_empty_folder(
 fn handle_create(
     wire: &impl StrategyWire,
     server_id: u64,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     now: u64,
     specs: &[NewStrategySpec],
 ) {
@@ -768,7 +687,7 @@ fn handle_create(
                     schema,
                     StrategyKind::from_ordinal(spec.kind_ordinal),
                     &spec.fields,
-                    server_id,
+                    crate::feed::core_label(server_id),
                     &format!("create strategy {id}"),
                 );
                 full.insert(
@@ -793,7 +712,7 @@ fn handle_create(
 fn handle_restore(
     wire: &impl StrategyWire,
     server_id: u64,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     now: u64,
     restore: RestoreStrategy<'_>,
 ) -> bool {
@@ -820,7 +739,7 @@ fn handle_restore(
                 schema,
                 StrategyKind::from_ordinal(kind_ordinal),
                 fields,
-                server_id,
+                crate::feed::core_label(server_id),
                 &format!("restore strategy {id}"),
             );
             full.push(StrategySnapshot::new(
@@ -841,7 +760,7 @@ fn handle_restore(
 fn handle_move(
     wire: &impl StrategyWire,
     server_id: u64,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     now: u64,
     moves: &[(u64, String)],
     rebase: Option<(String, String)>,
@@ -916,7 +835,7 @@ fn handle_move(
 fn handle_add_folder(
     wire: &impl StrategyWire,
     server_id: u64,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     _now: u64,
     path: &str,
 ) {
@@ -929,7 +848,7 @@ fn handle_add_folder(
 fn handle_remove_folder(
     wire: &impl StrategyWire,
     server_id: u64,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     _now: u64,
     path: &str,
 ) {
@@ -947,7 +866,7 @@ fn handle_remove_folder(
 fn handle_reorder(
     wire: &impl StrategyWire,
     server_id: u64,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     _now: u64,
     order: &[u64],
 ) {
@@ -972,7 +891,7 @@ fn handle_reorder(
             // Down and then Up inside one round trip is seen for what it is: a real
             // change back, rather than a no-op against a confirmed order the core is
             // no longer holding.
-            crate::feed::strategy_order::resequence(full, |sc| ranks.get(&sc.strategy_id).copied())
+            resequence(full, |sc| ranks.get(&sc.strategy_id).copied())
         },
     );
 }
@@ -1000,7 +919,7 @@ pub(super) fn drain_commands(
     orders_mutated: &mut bool,
     problems_relist: &mut bool,
     local_strat_edits: &mut LocalStratEdits,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     client_settings_sequence: &mut ClientSettingsSequence,
     shared_config_sequence: &mut SharedConfigSequence,
     core_config_events: &mut Vec<CoreConfigEditEvent>,

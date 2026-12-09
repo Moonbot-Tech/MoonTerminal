@@ -6,7 +6,6 @@ use super::super::actions::strategy_action_authorized;
 use super::super::*;
 use super::ops;
 use super::ui::{FolderDrag, StratDrag};
-use moon_core::feed::NewStrategySpec;
 use moon_core::feed::strategy_path;
 
 #[cfg(test)]
@@ -297,8 +296,7 @@ impl StrategiesView {
                     .filter(|(c, _)| *c == core)
                     .map(|(_, n)| n.clone()),
             );
-            let plan = ops::paste_plan(&clip, &strategy_path::split_path(&target), &taken);
-            specs_from(plan)
+            ops::paste_plan(&clip, &strategy_path::split_path(&target), &taken)
         };
         let new_names: Vec<String> = specs
             .iter()
@@ -410,7 +408,7 @@ impl StrategiesView {
                         .filter(|(c, _)| *c == core)
                         .map(|(_, n)| n.clone()),
                 );
-                specs_from(ops::paste_plan(&carry.clip, &segments, &taken))
+                ops::paste_plan(&carry.clip, &segments, &taken)
             };
             let names: Vec<String> = specs
                 .iter()
@@ -682,7 +680,7 @@ impl StrategiesView {
                     .unwrap_or_default();
                 // This branch is the CROSS-core drop; the anchors it carries name the SOURCE
                 // core, so the feed's drain discards them and the copies append.
-                specs_from(ops::paste_plan(&clip, &target, &taken))
+                ops::paste_plan(&clip, &target, &taken)
             };
             let names_to_split =
                 ops::split_folder_names(specs.iter().map(|spec| spec.folder_path.as_str()));
@@ -756,7 +754,7 @@ impl StrategiesView {
                     .core(target_core)
                     .map(|c| c.strategies.iter().map(|r| r.name.clone()).collect())
                     .unwrap_or_default();
-                specs_from(ops::paste_plan(&clip, &target, &taken))
+                ops::paste_plan(&clip, &target, &taken)
             };
             let names_to_split =
                 ops::split_folder_names(specs.iter().map(|spec| spec.folder_path.as_str()));
@@ -804,9 +802,4 @@ fn action_cores_visible(
     cores
         .into_iter()
         .all(|core| strategy_core_is_visible(workspace, core))
-}
-
-/// Converts a paste/create plan into core command specifications.
-fn specs_from(plan: Vec<ops::NewStrategy>) -> Vec<NewStrategySpec> {
-    plan.into_iter().map(NewStrategySpec::from).collect()
 }

@@ -35,7 +35,8 @@ use moon_core::venue::CoreVenue;
 use super::super::StrategiesView;
 use super::super::filter::{PreparedFilter, StrategyFilter};
 use super::super::logic::selected_keys;
-use super::ops::{self, MoveStep};
+use super::ops;
+use moon_strategy_ops::plan::MoveStep;
 
 /// How long an unconfirmed order keeps overriding what the core reports.
 ///
@@ -235,7 +236,7 @@ impl StrategiesView {
         if let Some(pending) = self.pending_order.get(&core) {
             // The same rule the feed and the tree apply, so all three agree on where a strategy the
             // sent sequence never named belongs.
-            moon_core::feed::strategy_order::resequence(&mut rows, |row| pending.rank(row.id));
+            moon_strategy_ops::order::resequence(&mut rows, |row| pending.rank(row.id));
         }
         rows
     }

@@ -39,11 +39,12 @@ pub(super) enum WireCall {
     Stop,
 }
 
-/// Records successful submissions against a fixture rather than a live core.
+/// Records submissions against a fixture rather than a live core.
 pub(super) struct RecordingCore {
     view: RefCell<StrategyView>,
     calls: RefCell<Vec<WireCall>>,
     echo_deletes: bool,
+    fail_sync: bool,
 }
 
 impl RecordingCore {
@@ -53,6 +54,7 @@ impl RecordingCore {
             view: RefCell::new(view),
             calls: RefCell::new(Vec::new()),
             echo_deletes: false,
+            fail_sync: false,
         }
     }
 
@@ -60,6 +62,20 @@ impl RecordingCore {
     pub(super) fn with_delete_echo(mut self) -> Self {
         self.echo_deletes = true;
         self
+    }
+
+    /// Record synchronization attempts but refuse them before they reach the queue.
+    pub(super) fn rejecting_sync(mut self) -> Self {
+        self.fail_sync = true;
+        self
+    }
+
+    /// Report whether the fixture accepted a synchronization attempt.
+    fn sync_result(&self) -> Result<(), MoonClientError> {
+        if self.fail_sync {
+            return Err(MoonClientError::StateUnavailable("fixture rejected sync"));
+        }
+        Ok(())
     }
 
     /// Return the recorded submissions in call order.
@@ -96,7 +112,7 @@ impl StrategyWire for RecordingCore {
     /// Synchronize the complete strategy list in order.
     fn sync_local_strategies(&self, rows: Vec<StrategySnapshot>) -> Result<(), MoonClientError> {
         self.calls.borrow_mut().push(WireCall::Sync { rows });
-        Ok(())
+        self.sync_result()
     }
 
     /// Synchronize with a one-shot standing BUY refresh.
@@ -107,7 +123,7 @@ impl StrategyWire for RecordingCore {
         self.calls
             .borrow_mut()
             .push(WireCall::SyncApplyToOrders { rows });
-        Ok(())
+        self.sync_result()
     }
 
     /// Submit the complete desired folder tree.
@@ -115,7 +131,7 @@ impl StrategyWire for RecordingCore {
         self.calls
             .borrow_mut()
             .push(WireCall::SyncFolders { paths });
-        Ok(())
+        self.sync_result()
     }
 
     /// Submit the ordered strategy list and folder tree together.
@@ -127,7 +143,7 @@ impl StrategyWire for RecordingCore {
         self.calls
             .borrow_mut()
             .push(WireCall::SyncWithFolders { rows, paths });
-        Ok(())
+        self.sync_result()
     }
 
     /// Stage a checkbox change in the runtime.
