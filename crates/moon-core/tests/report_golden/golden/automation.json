@@ -1,0 +1,108 @@
+{
+  "aggregate": {
+    "columns": [
+      "coin",
+      "trades",
+      "profit_usdt_sum",
+      "unvalued"
+    ],
+    "coverage": {
+      "cores_on_own_clock": [
+        "1"
+      ],
+      "emulator_filter": "The standard exclusion drops rows marked emulator; absent historical flags can pass this filter. Request emulator in reports_query to verify each row.",
+      "funding_rows": 0,
+      "trades": 4,
+      "trades_missing_native_outcome": 0,
+      "unvalued": 4,
+      "unvalued_means": "no USDT rate: left out of USDT sums, never read as zero; drawdown is withheld while any trade (not Funding) is unvalued",
+      "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
+      "window_utc_ms": [
+        1779843600000,
+        1780016400000
+      ]
+    },
+    "has_more": false,
+    "names_are_data": true,
+    "next_offset": 2,
+    "rows": [
+      [
+        "BTCUSDT",
+        2,
+        0.0,
+        2
+      ],
+      [
+        "ETHUSDT",
+        2,
+        0.0,
+        2
+      ]
+    ],
+    "total_groups": 2,
+    "totals": {
+      "profit_usdt_sum": 0.0,
+      "trades": 4,
+      "unvalued": 4
+    }
+  },
+  "query": {
+    "columns": [
+      "core",
+      "coin",
+      "close_utc_ms",
+      "profit_native",
+      "profit_usdt"
+    ],
+    "coverage": {
+      "cores_on_own_clock": [
+        "1"
+      ],
+      "emulator_filter": "The standard exclusion drops rows marked emulator; absent historical flags can pass this filter. Request emulator in reports_query to verify each row.",
+      "funding_rows": 0,
+      "trades": 4,
+      "trades_missing_native_outcome": 0,
+      "unvalued": 4,
+      "unvalued_means": "no USDT rate: left out of USDT sums, never read as zero; drawdown is withheld while any trade (not Funding) is unvalued",
+      "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
+      "window_utc_ms": [
+        1779843600000,
+        1780016400000
+      ]
+    },
+    "has_more": false,
+    "names_are_data": true,
+    "next_offset": 4,
+    "rows": [
+      [
+        "1",
+        "BTCUSDT",
+        1779930000000,
+        10.0,
+        null
+      ],
+      [
+        "1",
+        "BTCUSDT",
+        1779930060000,
+        -4.0,
+        null
+      ],
+      [
+        "1",
+        "ETHUSDT",
+        1779930120000,
+        6.0,
+        null
+      ],
+      [
+        "1",
+        "ETHUSDT",
+        1779930180000,
+        -2.0,
+        null
+      ]
+    ],
+    "total_rows": 4
+  }
+}

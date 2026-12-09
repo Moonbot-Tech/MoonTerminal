@@ -1,0 +1,134 @@
+ReportTotals {
+    quotes: QuoteBreakdown {
+        totals: [
+            QuoteTotal {
+                currency: QuoteCurrency(
+                    1,
+                ),
+                profit: 10.0,
+                orders: 4,
+            },
+        ],
+        unknown_orders: 0,
+        orders: 4,
+        valuation: None,
+        traded_volume: TradedVolume {
+            totals: [
+                QuoteVolume {
+                    currency: QuoteCurrency(
+                        1,
+                    ),
+                    amount: 0.0,
+                    orders: 4,
+                    reconstructed: 0,
+                },
+            ],
+            unknown_orders: 0,
+            eligible_orders: 4,
+            reconstructed_orders: 0,
+            valued_orders: 0,
+            usdt: None,
+        },
+        entry_spend: EntrySpend {
+            totals: [],
+            counted_orders: 0,
+            valued_orders: 0,
+            usdt_spent: 0.0,
+            usdt_profit: 0.0,
+        },
+        counted_cores: 0,
+        source_groups: SourceGroups {
+            profit: [
+                (
+                    Some(
+                        1,
+                    ),
+                    10.0,
+                    4,
+                ),
+            ],
+            coverage: [],
+            volume: [
+                (
+                    Some(
+                        1,
+                    ),
+                    4,
+                    0,
+                    0.0,
+                    0,
+                    0.0,
+                ),
+            ],
+            spend: [
+                (
+                    Some(
+                        1,
+                    ),
+                    0,
+                    0.0,
+                    0.0,
+                    0,
+                    0.0,
+                    0.0,
+                ),
+            ],
+        },
+    },
+    open: OpenPositions {
+        totals: [],
+        unknown_orders: 0,
+        orders: 0,
+    },
+}
+ChartTradeHistory {
+    records: [
+        ChartTradeRecord {
+            record_id: 12,
+            core_uid: 7,
+            coin: "BTCUSDT",
+            buy_date: 100,
+            close_date: 200,
+            buy_ms: None,
+            close_ms: None,
+            sell_set_date: 0,
+            sell_set_ms: None,
+            buy_set_ms: None,
+            corridor: None,
+            buy_price: 20.0,
+            sell_price: 18.0,
+            quantity: 3.0,
+            is_short: true,
+            emulator: false,
+            profit: None,
+            quote: None,
+            profit_pct: None,
+            report_uid: None,
+            strategy_id: None,
+        },
+        ChartTradeRecord {
+            record_id: 11,
+            core_uid: 7,
+            coin: "BTCUSDT",
+            buy_date: 50,
+            close_date: 100,
+            buy_ms: None,
+            close_ms: None,
+            sell_set_date: 0,
+            sell_set_ms: None,
+            buy_set_ms: None,
+            corridor: None,
+            buy_price: 10.0,
+            sell_price: 12.0,
+            quantity: 2.0,
+            is_short: false,
+            emulator: false,
+            profit: None,
+            quote: None,
+            profit_pct: None,
+            report_uid: None,
+            strategy_id: None,
+        },
+    ],
+    truncated: false,
+}

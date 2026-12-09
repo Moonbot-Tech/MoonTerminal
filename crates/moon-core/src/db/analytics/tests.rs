@@ -1,5 +1,7 @@
 //! Summary, Strategies, and quote-scope analytics regression tests.
 
+#[path = "../../../tests/report_golden/healthy.rs"]
+mod healthy_fixture;
 mod real_data;
 
 use super::super::test_support::{
@@ -456,16 +458,8 @@ fn fall_back_day_comparison_still_starts_at_the_previous_civil_midnight() {
 fn healthy_summary_exact_values() {
     let path = temp_db("healthy");
     // Four same-day trades: +10, -4, +6, -2 => profit 10 and two wins.
-    let day = 1_780_000_000i64 / 86_400 * 86_400 + 3_600;
-    let conn = build_replica(
-        &path,
-        &[
-            (day, 10.0, "BTCUSDT"),
-            (day + 60, -4.0, "BTCUSDT"),
-            (day + 120, 6.0, "ETHUSDT"),
-            (day + 180, -2.0, "ETHUSDT"),
-        ],
-    );
+    let day = healthy_fixture::DAY;
+    let conn = build_replica(&path, &healthy_fixture::TRADES);
 
     let scoped = summary_on(&conn, &q(day - 86_400, day + 86_400), false, true)
         .expect("healthy database must remain readable");
