@@ -4425,6 +4425,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "moon-report-model",
  "moon-tape-model",
  "moonproto",
  "rayon",
@@ -4838,6 +4839,17 @@ dependencies = [
  "toml 0.8.23",
  "ureq",
  "zeroize",
+]
+
+[[package]]
+name = "moon-report-model"
+version = "0.1.0"
+dependencies = [
+ "chrono-tz",
+ "moon-tape-model",
+ "serde",
+ "toml 0.8.23",
+ "unicode-casefold",
 ]
 
 [[package]]

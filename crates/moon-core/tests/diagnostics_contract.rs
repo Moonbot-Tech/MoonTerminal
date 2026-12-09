@@ -71,7 +71,13 @@ fn crate_sources() -> Vec<PathBuf> {
         .parent()
         .expect("crates/");
     let mut out = Vec::new();
-    for krate in ["moon-core", "moon-tape-model", "moon-tg", "moon-ui-gpui"] {
+    for krate in [
+        "moon-core",
+        "moon-tape-model",
+        "moon-report-model",
+        "moon-tg",
+        "moon-ui-gpui",
+    ] {
         collect(&root.join(krate).join("src"), &mut out);
     }
     assert!(
