@@ -4800,6 +4800,7 @@ name = "moon-market-record"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "flate2",
  "libc",
@@ -4808,6 +4809,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sysinfo 0.33.1",
  "tempfile",
  "toml 0.8.23",
  "ureq",

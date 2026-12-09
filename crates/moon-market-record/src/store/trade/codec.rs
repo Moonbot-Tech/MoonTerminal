@@ -25,8 +25,8 @@ use flate2::Compression;
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
 
-use crate::feed::types::{Side, Tick};
-use crate::market::varint::{get_varint, put_varint, unzigzag, zigzag};
+use crate::varint::{get_varint, put_varint, unzigzag, zigzag};
+use moon_tape_model::tape::{Side, Tick};
 
 /// Bytes per print of the legacy layout: `i64 time_ms`, `f32 price`, `f32 qty`, `u32 side`
 /// (`0` buy, `1` sell). The stamp is absolute, not an offset from the span's edge: a span is the

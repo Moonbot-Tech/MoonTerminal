@@ -1,8 +1,8 @@
 use super::super::{StoredSpan, init_schema, insert_span, read_spans};
 use super::codec::{encode, encode_legacy};
 use super::*;
-use crate::feed::types::{Side, Tick};
-use crate::market::trade_replay::tick_tiles::TileSource;
+use crate::store::tiles::TileSource;
+use moon_tape_model::tape::{Side, Tick};
 
 fn conn() -> rusqlite::Connection {
     let conn = rusqlite::Connection::open_in_memory().expect("in-memory db");

@@ -3,7 +3,7 @@
 //!
 //! # Why this exists beside the outcome ring
 //!
-//! The ring in [`super::worker`] is keyed by the EXACT window a trade asked for, and every trade
+//! The ring in the replay worker is keyed by the EXACT window a trade asked for, and every trade
 //! gets its own window, so two trades on one market never share an entry even when the first
 //! window's tick span holds the second whole — the second window pages the same prints from the
 //! venue again while the first sits beside it already showing them (#632). Bars never had this
@@ -13,7 +13,7 @@
 //!
 //! # Invariants
 //!
-//! - Tiles of one key never overlap. [`crate::feed::types::Tick`] carries no exchange trade id,
+//! - Tiles of one key never overlap. [`Tick`] carries no exchange trade id,
 //!   so an overlap would be a double count nothing downstream can detect; [`TickTileStore::insert`]
 //!   clips a new span to the gaps it actually fills.
 //! - A tile's ticks are RAW — the prints as the source answered them, before `fit_ticks` thins
@@ -33,8 +33,10 @@
 
 use std::collections::HashMap;
 
-use super::{Coverage, TickPlan};
-use crate::feed::types::Tick;
+use moon_tape_model::coverage::Coverage;
+
+use crate::fetch::paging::TickPlan;
+use moon_tape_model::tape::Tick;
 
 /// Ceiling on raw ticks held across every tile.
 ///
@@ -44,11 +46,13 @@ use crate::feed::types::Tick;
 /// grew (#938): the budget bounds what one window draws, not what the tiles hold, so the two
 /// need not move together. A run past this is not lost — eviction drops the oldest tiles, and
 /// `trades.sqlite` still holds them for the next hydrate.
-pub(crate) const TILE_STORE_MAX_TICKS: usize = 320_000;
+#[doc(hidden)]
+pub const TILE_STORE_MAX_TICKS: usize = 320_000;
 
 /// Ceiling on tile count, so a long run of EMPTY tiles — which cost no ticks — still cannot grow
 /// the store without bound.
-pub(crate) const TILE_STORE_MAX_TILES: usize = 256;
+#[doc(hidden)]
+pub const TILE_STORE_MAX_TILES: usize = 256;
 
 /// What one key of the store identifies: the exchange key the kline cache files under
 /// (`ReplayAddress::exchange_key`, the platform code plus the DEX discriminator — spot and
@@ -56,7 +60,8 @@ pub(crate) const TILE_STORE_MAX_TILES: usize = 256;
 /// two HIP-3 DEXes under one platform differ only in the discriminator) and the exchange-native
 /// market name. The same string keys the persisted store, so the disk and the memory can never
 /// file one market under two names.
-pub(crate) type TileKey = (String, String);
+#[doc(hidden)]
+pub type TileKey = (String, String);
 
 /// Where a tile's prints came from. Provenance, not a unit: both sources report the wire
 /// quantity, and the band values every tile through the market's own terms.
@@ -97,7 +102,8 @@ impl TileSource {
 
 /// One contiguous span a source was asked for, with every print it answered.
 #[derive(Clone, Debug)]
-pub(crate) struct TickTile {
+#[doc(hidden)]
+pub struct TickTile {
     /// First millisecond covered, inclusive.
     pub from_ms: i64,
     /// Last millisecond covered, inclusive.
@@ -112,7 +118,8 @@ pub(crate) struct TickTile {
 
 /// The tiles of every key, each key's tiles sorted by `from_ms` and pairwise disjoint.
 #[derive(Debug, Default)]
-pub(crate) struct TickTileStore {
+#[doc(hidden)]
+pub struct TickTileStore {
     tiles: HashMap<TileKey, Vec<TickTile>>,
     next_seq: u64,
     held_ticks: usize,
@@ -200,7 +207,7 @@ impl TickTileStore {
         generation: u64,
         revision: u64,
         asked: (i64, i64),
-        spans: Vec<super::trade_cache::StoredSpan>,
+        spans: Vec<super::trade::StoredSpan>,
     ) {
         if self.generation != generation {
             return;
@@ -457,7 +464,8 @@ impl TickTileStore {
 /// Returns:
 ///     Empty when the range is covered whole or inverted; the whole range when nothing covers
 ///     any of it.
-pub(crate) fn gaps_between(held: &[(i64, i64)], from_ms: i64, to_ms: i64) -> Vec<(i64, i64)> {
+#[doc(hidden)]
+pub fn gaps_between(held: &[(i64, i64)], from_ms: i64, to_ms: i64) -> Vec<(i64, i64)> {
     if from_ms > to_ms {
         return Vec::new();
     }
@@ -502,7 +510,8 @@ pub(crate) fn gaps_between(held: &[(i64, i64)], from_ms: i64, to_ms: i64) -> Vec
 /// Returns:
 ///     The residual plan; empty `slices` means nothing needs fetching. `trade_len` and
 ///     `focus_len` count the residual sub-spans that came from the trade and focus prefixes.
-pub(crate) fn residual_plan(plan: &TickPlan, store: &TickTileStore, key: &TileKey) -> TickPlan {
+#[doc(hidden)]
+pub fn residual_plan(plan: &TickPlan, store: &TickTileStore, key: &TileKey) -> TickPlan {
     let mut slices = Vec::new();
     let mut trade_len = 0;
     let mut focus_len = 0;

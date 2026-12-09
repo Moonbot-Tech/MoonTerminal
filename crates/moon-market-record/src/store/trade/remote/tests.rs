@@ -2,7 +2,7 @@
 
 use super::super::{init_schema, insert_span};
 use super::*;
-use crate::feed::types::Side;
+use moon_tape_model::tape::Side;
 
 fn tick(time_ms: i64, price: f32, side: Side) -> Tick {
     Tick {
@@ -40,7 +40,7 @@ fn a_tape_file_reads_without_owning() {
     let path = std::env::temp_dir().join(format!(
         "moon-tape-file-{}-{}.sqlite",
         std::process::id(),
-        crate::util::time::now_unix_ms_i64()
+        crate::clock::now_unix_ms_i64()
     ));
     {
         let conn = rusqlite::Connection::open(&path).expect("file");

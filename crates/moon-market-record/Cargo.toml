@@ -5,10 +5,11 @@ edition = "2021"
 publish = false
 
 [features]
-test-support = ["dep:anyhow"]
+test-support = []
 
 [dependencies]
-anyhow = { version = "1", optional = true }
+anyhow = "1"
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 flate2 = "1"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
@@ -23,6 +24,7 @@ rusqlite = { version = "0.41.1", features = ["bundled", "trace"] }
 libc = "0.2"
 
 [dev-dependencies]
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 tempfile = "3"
 toml = "0.8"
 

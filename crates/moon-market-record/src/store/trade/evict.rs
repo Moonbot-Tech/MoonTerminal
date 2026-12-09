@@ -23,7 +23,7 @@ const INCREMENTAL: i64 = 2;
 pub(super) fn make_shrinkable(conn: &Connection) -> rusqlite::Result<()> {
     if auto_vacuum(conn)? != INCREMENTAL {
         conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
-        crate::db::wal::vacuum(conn)?;
+        crate::sqlite::wal::vacuum(conn)?;
     }
     Ok(())
 }

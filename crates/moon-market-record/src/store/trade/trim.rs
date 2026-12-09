@@ -16,11 +16,11 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::super::coverage::Coverage;
 use super::{Table, codec};
-use crate::feed::types::Tick;
+use moon_tape_model::coverage::Coverage;
+use moon_tape_model::tape::Tick;
 
-pub use moon_market_record::ids::KeepMap;
+pub use crate::ids::KeepMap;
 
 /// Compaction policy after a committed retention delete.
 #[derive(Clone, Copy, Debug)]
@@ -339,6 +339,7 @@ fn clip_rows(
             Err(e) => {
                 // Unreadable is unkeepable: it goes whole, and the next request refetches.
                 log::warn!(
+                    target: "moon_core::market::trade_replay::trade_cache::trim",
                     "trade cache cleanup: a {} span of {}/{} does not decode ({e}), dropped whole",
                     row.table.name(),
                     row.exchange,
@@ -405,5 +406,5 @@ fn full_vacuum_has_room(conn: &rusqlite::Connection) -> bool {
     else {
         return true;
     };
-    crate::disk_reserve::vacuum_has_room(path)
+    crate::disk::vacuum_has_room(path)
 }

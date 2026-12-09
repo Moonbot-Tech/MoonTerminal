@@ -794,7 +794,7 @@ pub fn klines_db_path() -> PathBuf {
 /// Its own file rather than a table beside the bars: prints are a different volume, keep their
 /// own retention, and are the one cache the reader may switch off or delete on their own.
 pub fn trades_db_path() -> PathBuf {
-    db_dir().join("trades.sqlite")
+    db_dir().join(moon_market_record::store::trade::TRADES_DB_FILE)
 }
 
 /// SQLite database the tape recorder files into (see `market::tape_recorder`): the layout of

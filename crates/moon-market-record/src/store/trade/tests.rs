@@ -1,6 +1,6 @@
 use super::codec::encode_legacy;
 use super::*;
-use crate::feed::types::Side;
+use moon_tape_model::tape::Side;
 use std::sync::atomic::Ordering;
 
 mod parity;
@@ -96,7 +96,7 @@ fn disk_limited_worker(probe: DiskProbe, cap: fn() -> Option<i64>, retained: usi
 fn disk_probe_budget_is_constant_between_consecutive_inserts() {
     disk_limited_worker(
         |dir| {
-            let (main, wal) = crate::db::maint::db_sizes(&dir.join("synthetic.sqlite"));
+            let (main, wal) = crate::disk::db_sizes(&dir.join("synthetic.sqlite"));
             Some((
                 2 * 1024 * 1024 * 1024 + (main + wal) / 2,
                 20 * 1024 * 1024 * 1024,
@@ -1623,7 +1623,7 @@ fn the_ceiling_evicts_across_both_tables_by_write_age() {
 /// Destructive: it rewrites the file it is given. Point it at a copy:
 ///
 /// ```text
-/// MOON_TRADES_BENCH_DB=<copy of trades.sqlite> cargo test -p moon-core --lib \
+/// MOON_TRADES_BENCH_DB=<copy of trades.sqlite> cargo test -p moon-market-record --lib \
 ///     measure_the_repack_on_a_real_file -- --ignored --nocapture
 /// ```
 #[test]
@@ -1774,14 +1774,14 @@ fn measure_the_repack_on_a_real_file() {
             .collect();
         keep.insert(
             (exchange.clone(), market.clone()),
-            super::super::coverage::Coverage::from_spans(spans),
+            moon_tape_model::coverage::Coverage::from_spans(spans),
         );
     }
     let t = Instant::now();
     let report = trim::trim_progress(&conn, &keep, None).expect("apply");
     let applied = t.elapsed();
     let t = Instant::now();
-    crate::db::wal::vacuum(&conn).expect("vacuum");
+    crate::sqlite::wal::vacuum(&conn).expect("vacuum");
     println!(
         "cleanup applied: {:.2} s, vacuum {:.2} s, {} cut; file {:.1} MB, wal {:.1} MB",
         applied.as_secs_f64(),
@@ -1800,7 +1800,7 @@ fn measure_the_repack_on_a_real_file() {
 /// legacy rows:
 ///
 /// ```text
-/// MOON_TRADES_BENCH_DB=<copy of trades.sqlite> cargo test -p moon-core --lib \
+/// MOON_TRADES_BENCH_DB=<copy of trades.sqlite> cargo test -p moon-market-record --lib \
 ///     measure_reads_while_the_worker_repacks -- --ignored --nocapture
 /// ```
 #[test]

@@ -8,8 +8,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
 use super::{StoredSpan, Table, TradeCache, codec, read_span_bounds};
-use crate::feed::types::Tick;
-use crate::market::trade_replay::tick_tiles::TileSource;
+use crate::store::tiles::TileSource;
+use moon_tape_model::tape::Tick;
 
 /// Pack prints for the wire: the file's own codec (~4 bytes a print), in base64.
 ///
@@ -76,10 +76,9 @@ impl TapeFile {
                     }
                     Table::Packs => {
                         let head: Vec<u8> = row.get(1)?;
-                        let (n, used) =
-                            crate::market::varint::get_varint(&head).ok_or_else(|| {
-                                anyhow::anyhow!("invalid tape header; coverage unknown")
-                            })?;
+                        let (n, used) = crate::varint::get_varint(&head).ok_or_else(|| {
+                            anyhow::anyhow!("invalid tape header; coverage unknown")
+                        })?;
                         anyhow::ensure!(
                             n != 0 || len == used as u64,
                             "invalid empty tape pack; coverage unknown"
@@ -147,6 +146,7 @@ impl TapeFile {
                         source: TileSource::from_code(row.get(1)?),
                     }),
                     Err(e) => log::warn!(
+                        target: "moon_core::market::trade_replay::trade_cache::remote",
                         "trade cache: a {} span of {exchange}/{market} does not decode ({e}); skipped",
                         table.name()
                     ),

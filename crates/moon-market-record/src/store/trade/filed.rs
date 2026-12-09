@@ -33,7 +33,7 @@ fn lock() -> std::sync::MutexGuard<'static, FiledLog> {
 /// Mark a market as having gained stored prints — called by the cache worker after a write that
 /// stored anything (a span already held whole is no news), and by the replay worker for the tiles
 /// it fills when there is no file to write.
-pub(in crate::market::trade_replay) fn note(exchange: &str, market: &str) {
+pub fn note(exchange: &str, market: &str) {
     let mut log = lock();
     log.rev += 1;
     let rev = log.rev;
@@ -61,7 +61,7 @@ pub fn filed_since(since: u64) -> (u64, HashSet<(String, String)>) {
 }
 
 /// Last filing for one market, without collecting every changed market on each held read.
-pub(in crate::market::trade_replay) fn market_revision(key: &(String, String)) -> u64 {
+pub fn market_revision(key: &(String, String)) -> u64 {
     lock().by_market.get(key).copied().unwrap_or(0)
 }
 

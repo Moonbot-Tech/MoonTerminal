@@ -1,7 +1,7 @@
 use super::super::{TradeCache, held_bytes, init_schema, insert_span, read_span_bounds};
 use super::*;
-use crate::feed::types::{Side, Tick};
-use crate::market::trade_replay::tick_tiles::TileSource;
+use crate::store::tiles::TileSource;
+use moon_tape_model::tape::{Side, Tick};
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("moon-evict-{name}-{}", std::process::id()));
@@ -14,7 +14,7 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
 fn file_conn(name: &str) -> (Connection, std::path::PathBuf) {
     let path = temp_dir(name).join("tape.sqlite");
     let conn = Connection::open(&path).expect("open");
-    crate::db::wal::enable(&conn).expect("wal");
+    crate::sqlite::wal::enable(&conn).expect("wal");
     init_schema(&conn).expect("schema");
     (conn, path)
 }

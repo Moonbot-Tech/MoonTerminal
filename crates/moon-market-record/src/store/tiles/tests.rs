@@ -1,5 +1,5 @@
 use super::*;
-use crate::feed::Side;
+use moon_tape_model::tape::Side;
 
 fn key() -> TileKey {
     ("3:00000000".into(), "BTCUSDT".into())

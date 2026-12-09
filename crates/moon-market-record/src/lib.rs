@@ -8,6 +8,7 @@ pub mod hooks;
 pub mod ids;
 pub mod kline;
 pub mod sqlite;
+pub mod store;
 pub mod symbol;
 #[doc(hidden)]
 pub mod varint;
