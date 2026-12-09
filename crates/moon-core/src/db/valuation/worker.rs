@@ -31,20 +31,22 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
+use moon_report_model::valuation::{
+    resolver::resolve_historical_rate,
+    routing::{resolve_latest_rate, resolve_rate_batch},
+    source::FetchFailure,
+};
 use rusqlite::Connection;
 
 use super::health::{
     self, FailureKind, FaultCause, ValuationFault, ValuationStage, ValuationStatus,
 };
-use moon_report_model::valuation::resolver::resolve_historical_rate;
-use moon_report_model::valuation::source::FetchFailure;
 
 use super::{
     HttpSpotRateSource, OutboxAction, OutboxEvent, SpotRateSource, TradeInput, TradeSource,
 };
 use crate::db::{DbMsg, FailKind, ReadFail, ReadResult, ReportAxis, ReportTx};
 use crate::util::now_unix_ms_i64;
-use moon_report_model::valuation::routing::{resolve_latest_rate, resolve_rate_batch};
 
 /// Number of report rows reconciled before publishing progress and yielding to durable outbox work.
 const RECONCILE_BATCH: usize = 256;
