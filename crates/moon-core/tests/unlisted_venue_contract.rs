@@ -54,7 +54,12 @@ fn tuner_does_not_require_a_directory_venue() {
 #[test]
 fn replay_has_no_unknown_venue_empty_outcome() {
     let root = crates_root();
-    let replay = root.join("moon-core/src/market/trade_replay");
+    let replay_paths = [
+        root.join("moon-core/src/market/trade_replay"),
+        root.join("moon-market-record/src/fetch"),
+        root.join("moon-market-record/src/store"),
+        root.join("moon-market-record/src/tape"),
+    ];
     let mut pending = vec![root];
     let mut scanned = 0;
     while let Some(path) = pending.pop() {
@@ -72,7 +77,8 @@ fn replay_has_no_unknown_venue_empty_outcome() {
             scanned += 1;
             assert!(
                 !source.contains("TradeReplayEmpty::UnknownVenue")
-                    && (!path.starts_with(&replay) || !source.contains("UnknownVenue")),
+                    && (!replay_paths.iter().any(|replay| path.starts_with(replay))
+                        || !source.contains("UnknownVenue")),
                 "{}: core ticks need no directory venue",
                 path.display()
             );
