@@ -19,7 +19,7 @@ pub(crate) type SettleKey = (u64, u64, bool);
 /// displayed core keeps its own generation ([`ServerConfig::own_trade_config`]), `GroupLocal`
 /// otherwise — including when no chart core resolved at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ManualSource {
+pub enum ManualSource {
     GroupLocal,
     CoreOwn,
 }
@@ -30,7 +30,7 @@ pub(crate) enum ManualSource {
 /// ten-second echo timeout each, so a shorter window would snap the checkbox back while the write
 /// was still legitimately in flight, and a longer one would keep asserting a value the core has
 /// provably refused.
-pub(crate) const IGNORE_SELL_LOCAL_TTL: Duration = Duration::from_secs(35);
+pub const IGNORE_SELL_LOCAL_TTL: Duration = Duration::from_secs(35);
 
 /// One in-flight request for a core's `ignore_strat_sell_price`.
 #[derive(Clone, Copy, Debug)]
@@ -42,13 +42,13 @@ pub(crate) struct IgnoreSellLocal {
 }
 
 /// Ordinal of the Manual kind in the Moonbot strategy schema; see `strat_kind_name`.
-pub(crate) const MANUAL_STRATEGY_KIND: u8 = 12;
+pub const MANUAL_STRATEGY_KIND: u8 = 12;
 
 /// Strategy field naming the MoonHook strategy a strategy defers its exits to; empty means none.
 ///
 /// Wire text, so it is spelled once: it is both read (the exits a manual order will carry) and
 /// written (the picker in the manual-strategy popup).
-pub(crate) const FIELD_USE_HOOK_STRATEGY: &str = "UseHookStrategy";
+pub const FIELD_USE_HOOK_STRATEGY: &str = "UseHookStrategy";
 
 /// Ordinal of the MoonHook kind, which a manual strategy can hand its whole exit set to.
 ///
@@ -123,14 +123,15 @@ pub(super) fn stop_price(entry: f64, pct: f64, short: bool) -> Option<f64> {
     percentage_stop_price(entry, pct, short)
 }
 
-/// Who owns the stop the toolbar is showing, and what it is — see [`Backend::manual_stop`].
+/// Who owns the stop the toolbar is showing, and what it is — see
+/// [`ManualView::manual_stop`](super::ManualView::manual_stop).
 ///
 /// Three states, not two: "the strategy owns it" and "the strategy owns it and this terminal cannot
 /// read it" have to be told apart, because the second one must reach the screen as a dash. Folding
 /// it into the first would print the saved generation as though it were the strategy's, under a
 /// locked control, while the order carried something else entirely.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum ManualStop {
+pub enum ManualStop {
     /// The terminal's own value governs: the mode is off, nothing is selected, or the trader turned
     /// Moonbot's rule off for this core.
     Free,
@@ -146,7 +147,7 @@ impl ManualStop {
     ///
     /// On the enum so the toolbar, the popup guard and the edit absorber all read ONE spelling of
     /// it; three copies of `!matches!(.., Free)` is how they come to disagree.
-    pub(crate) fn locked(self) -> bool {
+    pub fn locked(self) -> bool {
         !matches!(self, Self::Free)
     }
 
@@ -154,7 +155,7 @@ impl ManualStop {
     ///
     /// `Unknown` answers `false`: with no readable value there is nothing to enable, and a control
     /// lit from a stop nobody can state is worse than a dark one.
-    pub(crate) fn stop_on(self, free: bool) -> bool {
+    pub fn stop_on(self, free: bool) -> bool {
         match self {
             Self::Strategy { on, .. } => on,
             Self::Unknown => false,
@@ -169,9 +170,9 @@ impl ManualStop {
 /// turning MS off must all show what the trader saved for that core or group, not what a strategy
 /// left behind.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct MsExitOverlay {
+pub struct MsExitOverlay {
     /// Strategy these values were read FROM, which is the selected one or the MoonHook it defers
-    /// to (`Backend::exit_source_strategy`).
+    /// to (`ManualView::exit_source_strategy`).
     ///
     /// Kept so the seed can tell "already seeded" from "seeded off a source that no longer
     /// applies": pointing a manual strategy at a different hook replaces its whole exit set, and

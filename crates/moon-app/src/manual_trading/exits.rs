@@ -1,15 +1,15 @@
 //! Strategy-sourced manual exits and hook selection.
 
+use super::state::{ManualEdit, ManualView};
 use super::terms::{
     exit_source, hook_of, is_hook, resolve_manual_selection, signed_stop_pct, strat_field_value,
 };
 use super::types::{FIELD_USE_HOOK_STRATEGY, MsExitOverlay};
-use crate::Backend;
 use moon_core::config::GroupExitSettings;
 use moon_core::feed::ClientSettingsEdit;
 use moon_core::session::CoreId;
 
-impl Backend {
+impl ManualEdit<'_> {
     /// Seed the manual-strategy exit OVERLAY from a strategy's own values.
     ///
     /// An overlay rather than a write: while MS is on, the take profit and stop on screen belong to
@@ -19,7 +19,7 @@ impl Backend {
     ///
     /// Keyed by `(core, strategy)`, so returning to a strategy restores what was last used with it
     /// rather than re-reading the strategy over the trader's own adjustment.
-    pub(crate) fn seed_exit_from_strategy(&mut self, core: CoreId, strategy_id: u64) -> bool {
+    pub fn seed_exit_from_strategy(&mut self, core: CoreId, strategy_id: u64) -> bool {
         if strategy_id == 0 {
             return false;
         }
@@ -27,13 +27,14 @@ impl Backend {
         // a MoonHook. `None` means a hook is named but its row is not here, so nothing on screen can
         // be made to agree with the order: leave the saved generation showing rather than display
         // the selected strategy's own numbers, which that order will not use.
-        let Some(source) = self.exit_source_strategy(core, strategy_id) else {
+        let Some(source) = self.view().exit_source_strategy(core, strategy_id) else {
             return false;
         };
         // Already holding this source's values, adjustments included — nothing to read. A DIFFERENT
         // source is a different exit set altogether (the hook was changed or cleared), and that one
         // is re-read over whatever is here.
         if self
+            .state
             .ms_exit_local
             .get(&(core, strategy_id))
             .map(|ms| ms.source)
@@ -41,7 +42,7 @@ impl Backend {
         {
             return false;
         }
-        let Some((stop_on, stop_pct, sell_pct)) = self.strategy_exit(core, source) else {
+        let Some((stop_on, stop_pct, sell_pct)) = self.view().strategy_exit(core, source) else {
             return false;
         };
         // Through the same clamp every other writer of this number uses, or a strategy carrying a
@@ -62,7 +63,7 @@ impl Backend {
                 0.0
             }
         });
-        self.ms_exit_local.insert(
+        self.state.ms_exit_local.insert(
             (core, strategy_id),
             MsExitOverlay {
                 source,
@@ -82,7 +83,7 @@ impl Backend {
     /// This closes that window as soon as the strategy list makes the selection resolvable.
     ///
     /// Returns whether anything was seeded, so the caller knows to repaint.
-    pub(crate) fn tick_manual_exit_seed(&mut self) -> bool {
+    pub fn tick_manual_exit_seed(&mut self) -> bool {
         let mut pending: Vec<(CoreId, u64)> = Vec::new();
         let mut checked: Vec<(CoreId, (u64, u64))> = Vec::new();
         for server in &self.config.servers {
@@ -103,7 +104,7 @@ impl Backend {
             // has not arrived. Until one of them moves the answer cannot change, and re-deriving it
             // ten times a second is the cost this gate exists to remove.
             let key = (data.strategies_rev, data.schema_rev);
-            if self.manual_exit_checked.get(&server.id) == Some(&key) {
+            if self.state.manual_exit_checked.get(&server.id) == Some(&key) {
                 continue;
             }
             checked.push((server.id, key));
@@ -116,7 +117,7 @@ impl Backend {
             pending.push((server.id, id));
         }
         for (core, key) in checked {
-            self.manual_exit_checked.insert(core, key);
+            self.state.manual_exit_checked.insert(core, key);
         }
         let mut seeded = false;
         for (core, id) in pending {
@@ -126,29 +127,37 @@ impl Backend {
         }
         seeded
     }
+}
 
+impl ManualView<'_> {
     /// The exit the toolbar must show and the order must use, while MS owns it.
     ///
     /// `None` whenever the saved generation is the one in force: MS off, no strategy selected, or
     /// no overlay seeded for it yet.
-    pub(crate) fn manual_exit_overlay(&self, core: CoreId) -> Option<MsExitOverlay> {
+    pub fn manual_exit_overlay(self, core: CoreId) -> Option<MsExitOverlay> {
         let strategy_id = self.manual_strat_active(core)?;
-        self.ms_exit_local.get(&(core, strategy_id)).copied()
+        self.state.ms_exit_local.get(&(core, strategy_id)).copied()
     }
+}
 
+impl ManualEdit<'_> {
     /// Apply an exit edit to the manual-strategy overlay instead of the saved generation.
     ///
     /// Returns whether the edit was absorbed here; `false` leaves it to the ordinary group/core
     /// write, which is what happens with MS off.
+    ///
+    /// `active_core` is the group's active trading core, the one the overlay and the S-slot read
+    /// address.
     pub(super) fn edit_manual_exit_overlay(
         &mut self,
         group: &str,
+        active_core: Option<CoreId>,
         edit: ClientSettingsEdit,
     ) -> bool {
-        let Some(core) = self.active_trade_core(group) else {
+        let Some(core) = active_core else {
             return false;
         };
-        let Some(strategy_id) = self.manual_strat_active(core) else {
+        let Some(strategy_id) = self.view().manual_strat_active(core) else {
             return false;
         };
         // Moonbot's own rule, when this core follows it: the stop belongs to the strategy and is
@@ -156,7 +165,7 @@ impl Backend {
         // saved generation instead, moving a number that is not the one on screen. The toolbar
         // disables the same controls from `manual_stop_locked`, so this catches only what arrives by
         // another route: a hotkey, or a popup opened before the mode came on.
-        if self.manual_stop_locked(core)
+        if self.view().manual_stop_locked(core)
             && matches!(
                 edit,
                 ClientSettingsEdit::PanicIfPriceDrop(_) | ClientSettingsEdit::StopLossPct(_)
@@ -177,7 +186,7 @@ impl Backend {
         // so the edit belongs to it. Creating one would latch a set whose contents depend on whether
         // the trader clicked before or after the strategy's fields arrived, and the `contains_key`
         // guard would then block the strategy's own values forever.
-        let Some(mut current) = self.ms_exit_local.get(&(core, strategy_id)).copied() else {
+        let Some(mut current) = self.state.ms_exit_local.get(&(core, strategy_id)).copied() else {
             return false;
         };
         match edit {
@@ -198,15 +207,22 @@ impl Backend {
             // A fixed-sell preset is a take profit too, and the engaged one is what the order
             // sells at: keeping it out would leave the readout and the order disagreeing.
             ClientSettingsEdit::SelectFixedSellSlot(slot) if (1..=6).contains(&slot) => {
-                current.take_profit_pct =
-                    Some(self.write_aligned_group_exit(group).fixed_sell_pcts[slot - 1]);
+                current.take_profit_pct = Some(
+                    self.view()
+                        .write_aligned_group_exit(group, active_core)
+                        .fixed_sell_pcts[slot - 1],
+                );
             }
             _ => return false,
         }
-        self.ms_exit_local.insert((core, strategy_id), current);
+        self.state
+            .ms_exit_local
+            .insert((core, strategy_id), current);
         true
     }
+}
 
+impl ManualView<'_> {
     /// One strategy's `UseStopLoss`, `StopLoss` and `SellPrice` as the core would apply them.
     ///
     /// `None` only when the answer is not KNOWABLE yet: no such strategy, or no schema. The schema
@@ -215,7 +231,7 @@ impl Backend {
     /// "at its default". WITH it, an unresolved field IS the default: `UseStopLoss=No`,
     /// `StopLoss=0`, `SellPrice=0`. That is why the tuple carries plain values, not options: every
     /// element is a real answer, and a caller that cannot get one gets `None` for the whole thing.
-    pub(super) fn strategy_exit(&self, core: CoreId, strategy_id: u64) -> Option<(bool, f64, f64)> {
+    pub(super) fn strategy_exit(self, core: CoreId, strategy_id: u64) -> Option<(bool, f64, f64)> {
         let data = self.session.store().core(core)?;
         let row = data.strategies.iter().find(|s| s.id == strategy_id)?;
         let schema = data.schema.as_ref()?;
@@ -247,7 +263,7 @@ impl Backend {
     ///
     /// Read from `UseHookStrategy`, whose picklist moonproto builds from the local MoonHook
     /// strategies with an empty first item.
-    pub(crate) fn strategy_hook(&self, core: CoreId, strategy_id: u64) -> String {
+    pub fn strategy_hook(self, core: CoreId, strategy_id: u64) -> String {
         let Some(data) = self.session.store().core(core) else {
             return String::new();
         };
@@ -262,7 +278,7 @@ impl Backend {
     /// The control that sent the edit has to keep showing what was chosen: a core takes a moment to
     /// echo a strategy back, and a dropdown that snaps to the old value in between reads as a click
     /// that did nothing. The confirmed value returns the moment the echo lands.
-    pub(crate) fn strategy_hook_shown(&self, core: CoreId, strategy_id: u64) -> String {
+    pub fn strategy_hook_shown(self, core: CoreId, strategy_id: u64) -> String {
         let open = self
             .session
             .store()
@@ -289,7 +305,7 @@ impl Backend {
     /// "the hook this strategy uses" and the order that reads its stop can never mean two different
     /// strategies. The `0` is the unused no-hook fallback of that function: with a non-empty name
     /// it only ever answers the hook's own id.
-    pub(crate) fn hook_strategy_id(&self, core: CoreId, hook: &str) -> Option<u64> {
+    pub fn hook_strategy_id(self, core: CoreId, hook: &str) -> Option<u64> {
         let hook = hook.trim();
         if hook.is_empty() {
             return None;
@@ -304,7 +320,7 @@ impl Backend {
     /// name the core's own `UseHookStrategy` picklist carries — writing it would set a hook nothing
     /// on the core resolves. Duplicates go too: the field addresses a hook by name, so two rows
     /// sharing one are a choice this picker cannot make on the trader's behalf.
-    pub(crate) fn hook_strategy_names(&self, core: CoreId) -> Vec<String> {
+    pub fn hook_strategy_names(self, core: CoreId) -> Vec<String> {
         let Some(data) = self.session.store().core(core) else {
             return Vec::new();
         };
@@ -335,31 +351,15 @@ impl Backend {
     /// source once the core echoes the strategy back ([`MsExitOverlay::source`]), so a write the
     /// core refuses leaves the screen on the values still in force.
     ///
-    /// Returns whether the command was queued.
-    pub(crate) fn set_strategy_hook(
-        &mut self,
-        core: CoreId,
-        strategy_id: u64,
-        hook: String,
-    ) -> bool {
-        let label = if hook.trim().is_empty() {
-            rust_i18n::t!("header.ms_hook_none").to_string()
-        } else {
-            hook.trim().to_string()
-        };
+    /// Returns whether the command was queued; watching the edit's outcome and reporting it is the
+    /// owner's.
+    pub fn set_strategy_hook(self, core: CoreId, strategy_id: u64, hook: String) -> bool {
         let edits = vec![(
             strategy_id,
             vec![(FIELD_USE_HOOK_STRATEGY.to_string(), hook)],
         )];
         match self.session.edit_strategies(core, edits) {
-            Ok(()) => {
-                // The popup this is clicked from has no window of its own, so an outcome other than
-                // a clean confirmation can only be reported through the shell's toast queue — the
-                // same route the coin menu's field edit uses. Quiet on the way out: the picker
-                // already shows what was chosen, and a toast per pick would be noise.
-                self.watch_strategy_edit_quiet(core, strategy_id, label);
-                true
-            }
+            Ok(()) => true,
             Err(error) => {
                 log::warn!(
                     "core {} strategy {strategy_id}: setting the hook failed: {error}",
@@ -375,8 +375,8 @@ impl Backend {
     /// A field outside the kind's schema is dropped by the serializer, so the edit would be a
     /// silent no-op — and with no schema at all the whole batch is refused before it is staged.
     /// Both are "do not offer this control", which is why an absent schema answers `false`. The
-    /// coin menu gates its own field edit the same way (`controls::coin_menu`).
-    pub(crate) fn strategy_has_field(&self, core: CoreId, strategy_id: u64, field: &str) -> bool {
+    /// terminal's coin menu gates its own field edit the same way.
+    pub fn strategy_has_field(self, core: CoreId, strategy_id: u64, field: &str) -> bool {
         let Some(data) = self.session.store().core(core) else {
             return false;
         };
@@ -402,7 +402,7 @@ impl Backend {
     /// `Some(strategy_id)` with no hook set; the hook's own id when one is set and present in the
     /// snapshot; `None` when a hook is NAMED but its row is not here — the one case where this
     /// terminal cannot say what the order's exits will be, and must not guess.
-    pub(super) fn exit_source_strategy(&self, core: CoreId, strategy_id: u64) -> Option<u64> {
+    pub(super) fn exit_source_strategy(self, core: CoreId, strategy_id: u64) -> Option<u64> {
         let hook = self.strategy_hook(core, strategy_id);
         let strategies = self
             .session

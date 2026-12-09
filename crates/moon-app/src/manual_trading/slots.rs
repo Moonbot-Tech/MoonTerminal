@@ -1,16 +1,16 @@
 //! Per-core manual strategy slots and sell-price overrides.
 
+use super::state::{ManualEdit, ManualView};
 use super::terms::effective_ignore_sell;
 use super::types::IgnoreSellLocal;
-use crate::Backend;
 use moon_core::config::{DEFAULT_ORDER_SIZES_USD, MANUAL_STRAT_SLOTS, StratSlot};
 use moon_core::feed::FieldMask;
 use moon_core::session::CoreId;
 use std::time::Instant;
 
-impl Backend {
+impl ManualView<'_> {
     /// Return the six USD-equivalent presets and selected slot for one window group.
-    pub(crate) fn manual_order_size_state(&self, group: &str) -> ([f64; 6], usize) {
+    pub fn manual_order_size_state(self, group: &str) -> ([f64; 6], usize) {
         self.config
             .group_ref(group)
             .map_or((DEFAULT_ORDER_SIZES_USD, 2), |group| {
@@ -31,7 +31,7 @@ impl Backend {
     /// stand in, so a terminal that has never assigned a button shows exactly what Moonbot shows.
     /// `None` means neither source exists yet — the core has not reported its config and nothing
     /// local was ever assigned — and the caller must draw no buttons rather than ten empty ones.
-    pub(crate) fn strat_slots(&self, core: CoreId) -> Option<Vec<StratSlot>> {
+    pub fn strat_slots(self, core: CoreId) -> Option<Vec<StratSlot>> {
         if let Some(local) = self.core_strat_slots(core) {
             return Some(local.to_vec());
         }
@@ -45,7 +45,7 @@ impl Backend {
     /// the terminal's own slots, and carrying it separately would leave two different answers to
     /// "is this button drawn".
     pub(super) fn core_slots_from_config(
-        &self,
+        self,
         core: CoreId,
     ) -> Option<[StratSlot; MANUAL_STRAT_SLOTS]> {
         let manual = &self
@@ -66,12 +66,14 @@ impl Backend {
     /// The hotkey path asks this before falling back to its pre-slot ordinal reading: with a slot
     /// table present, the slot is the authority and an empty one fires nothing; with none at all,
     /// the ordinal is the only thing left to go on.
-    pub(crate) fn core_owns_strat_trade_slots(&self, core: CoreId) -> bool {
+    pub fn core_owns_strat_trade_slots(self, core: CoreId) -> bool {
         self.strat_slots(core).is_some()
     }
+}
 
+impl ManualEdit<'_> {
     /// Show or hide one quick-select slot, taking this core's slots local in the process.
-    pub(crate) fn set_strat_slot_show(&mut self, core: CoreId, ix: usize, show: bool) {
+    pub fn set_strat_slot_show(&mut self, core: CoreId, ix: usize, show: bool) {
         self.update_strat_slot(core, ix, |slot| slot.show = show);
     }
 
@@ -81,8 +83,8 @@ impl Backend {
     /// The popup's explicit "pull from the core" action, and the only way back to the core's
     /// arrangement once a slot has been assigned here. Captions are dropped with the rest: they
     /// name the core's strategies again, which is exactly what pulling asks for.
-    pub(crate) fn pull_strat_slots_from_core(&mut self, core: CoreId) -> bool {
-        let Some(slots) = self.core_slots_from_config(core) else {
+    pub fn pull_strat_slots_from_core(&mut self, core: CoreId) -> bool {
+        let Some(slots) = self.view().core_slots_from_config(core) else {
             return false;
         };
         self.update_server(core, |server| server.strat_slots = Some(slots.clone()));
@@ -94,7 +96,7 @@ impl Backend {
     /// The one manual-block field that is NOT local: it changes what the core does with the toolbar
     /// TP and S slots while a manual strategy is active, so it travels as a narrow shared-config
     /// write and is confirmed by the core's echo like every other core-owned setting.
-    pub(crate) fn set_ignore_strat_sell_price(&mut self, core: CoreId, on: bool) {
+    pub fn set_ignore_strat_sell_price(&mut self, core: CoreId, on: bool) {
         let Some(mut cfg) = self
             .session
             .store()
@@ -120,7 +122,7 @@ impl Backend {
         // than permanent — if the core never takes the value, the truth has to come back on its
         // own.
         log::info!("core {core} ignore strat sell price -> {on} (queued)");
-        self.ignore_sell_local.insert(
+        self.state.ignore_sell_local.insert(
             core,
             IgnoreSellLocal {
                 want: on,
@@ -128,13 +130,15 @@ impl Backend {
             },
         );
     }
+}
 
+impl<'a> ManualView<'a> {
     /// The core's "ignore a manual strategy's own sell price" flag as the UI must show it: a fresh
     /// local request while one is in flight, the core's own value otherwise.
     ///
     /// `None` before the core has reported its configuration at all — there is nothing to show and
     /// nothing to write onto.
-    pub(crate) fn ignore_strat_sell_price(&self, core: CoreId) -> Option<bool> {
+    pub fn ignore_strat_sell_price(self, core: CoreId) -> Option<bool> {
         let core_value = self
             .session
             .store()
@@ -144,7 +148,8 @@ impl Backend {
             .manual
             .ignore_strat_sell_price;
         Some(effective_ignore_sell(
-            self.ignore_sell_local
+            self.state
+                .ignore_sell_local
                 .get(&core)
                 .map(|local| (local.want, local.at.elapsed())),
             core_value,
@@ -153,23 +158,25 @@ impl Backend {
 
     /// This core's OWN slots, or `None` while it still follows the core's.
     pub(super) fn core_strat_slots(
-        &self,
+        self,
         core: CoreId,
-    ) -> Option<&[StratSlot; MANUAL_STRAT_SLOTS]> {
+    ) -> Option<&'a [StratSlot; MANUAL_STRAT_SLOTS]> {
         self.config
             .servers
             .iter()
             .find(|server| server.id == core)
             .and_then(|server| server.strat_slots.as_ref())
     }
+}
 
+impl ManualEdit<'_> {
     /// Assign the strategy one slot fires, taking this core's slots local in the process.
     ///
     /// Args:
     ///     core: Core whose slot is being assigned.
     ///     ix: Zero-based slot.
     ///     strategy: Manual-kind strategy name, or empty to clear the slot.
-    pub(crate) fn set_strat_slot_strategy(&mut self, core: CoreId, ix: usize, strategy: String) {
+    pub fn set_strat_slot_strategy(&mut self, core: CoreId, ix: usize, strategy: String) {
         self.update_strat_slot(core, ix, |slot| slot.strategy = strategy.clone());
     }
 
@@ -189,6 +196,7 @@ impl Backend {
             return;
         }
         let seed: [StratSlot; MANUAL_STRAT_SLOTS] = self
+            .view()
             .strat_slots(core)
             .map(|slots| std::array::from_fn(|i| slots.get(i).cloned().unwrap_or_default()))
             .unwrap_or_default();

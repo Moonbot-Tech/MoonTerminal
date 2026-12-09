@@ -3,10 +3,11 @@
 use super::cards::{self, strategy_chip_text};
 use super::crowd::crowd_chip_text;
 use super::rules::{
-    crowd_card_yields, detect_card_ttl_ms, detect_expired, detection_core_visible,
-    detection_route_visible, empty_feed_text, should_select_detection_core,
+    crowd_card_yields, detection_core_visible, detection_route_visible, empty_feed_text,
+    should_select_detection_core,
 };
 use crate::workspace::scope_marker::ScopeMarker;
+use moon_app::detects::detect_expired;
 use moon_core::config::WorkspaceMode;
 use rust_i18n::t;
 
@@ -14,11 +15,12 @@ use rust_i18n::t;
 #[test]
 #[ignore = "bench: S-smooth"]
 fn bench_s_detects_ingest_300() {
-    use super::selection::{Incoming, feed_admits, newest_per_market, select};
+    use super::selection::{Incoming, select};
     use crate::test_support::{
         bench,
         fixtures::{EPOCH_MS, PanelFixture},
     };
+    use moon_app::detects::{feed_admits, newest_per_market};
 
     let fixture = PanelFixture::new(20, 100, 0, 0, 300);
     let held = Default::default();
@@ -309,6 +311,10 @@ fn detects_snapshot_scale_probe() {
 
 /// Body of `DetectsPanel::ingest`, the subject of the source-shape assertions below. Its closing
 /// brace is the first at method indentation.
+///
+/// The feed's admission rule (`feed_admits` and the TTL and expiry it applies) lives in the
+/// GUI-free `moon-app` crate so the station can share it; its source joins the ingest text in the
+/// place `selection.rs` held it before the move.
 fn ingest_body() -> String {
     let ingest = include_str!("mod.rs")
         .split("fn ingest(")
@@ -316,7 +322,8 @@ fn ingest_body() -> String {
         .and_then(|tail| tail.split("\n    }").next())
         .expect("Detects ingest must exist");
     format!(
-        "{ingest}\n{}\n{}",
+        "{ingest}\n{}\n{}\n{}",
+        include_str!("../../../../moon-app/src/detects.rs"),
         include_str!("selection.rs"),
         include_str!("snapshots.rs")
     )
@@ -382,12 +389,11 @@ fn add_to_chart_cards_are_gated_at_ingest_and_at_presentation() {
     assert!(!detection_route_visible(3, false));
     assert!(detection_route_visible(3, true));
 
+    // Both ingest gates, and the sound gate standing apart from the routing one, are pinned by
+    // behaviour where the rule lives, in `moon_app::detects`:
+    // `a_row_enters_the_feed_only_through_all_three_gates` and
+    // `a_strategy_less_alert_lives_for_the_panel_duration`.
     let src = include_str!("mod.rs");
-    let ingest = ingest_body();
-    assert!(ingest.contains("det.add_to_chart > 0 && !show_add_to_chart"));
-    // The sound gate stays SEPARATE from the routing gate: a chart-routed detect is an ordinary
-    // detect and still needs `SoundAlert` or an alert firing to earn a card.
-    assert!(ingest.contains("if !det.sound_alert && !det.is_alert {"));
 
     let render = src
         .split("impl Render for DetectsPanel")
@@ -474,30 +480,13 @@ fn expired_rows_are_dropped_before_paying_for_a_snapshot() {
         expiry < snapshot,
         "an expired row still pays for a snapshot"
     );
+    // That a strategy-less alert lives for the panel duration rather than one second is pinned by
+    // behaviour in `moon_app::detects` (`a_strategy_less_alert_lives_for_the_panel_duration`);
+    // what is pinned here is that the ingest goes through that shared rule rather than its own.
     assert!(
-        ingest.contains("detect_card_ttl_ms("),
-        "ingest must resolve TTL through detect_card_ttl_ms so a strategy-less alert is not clamped to 1 s"
+        ingest.contains("feed_admits(det, show_add_to_chart, b.alert_duration_s(), now_ms)"),
+        "the panel ingest must admit through `moon_app::detects::feed_admits`"
     );
-    assert!(
-        !ingest.contains("keep_alert_secs.max(1)"),
-        "the 1-second floor must not return for a strategy-less figure alert"
-    );
-}
-
-/// A figure alert with no strategy takes the Alerts panel duration; one with a strategy keeps
-/// that strategy's `KeepAlert`. Ordinary detects still use the 1-second floor when KeepAlert is 0.
-///
-/// Mutation: `max(keep_alert_secs, 1)` for every row. A strategy-less figure alert flashes for a
-/// second regardless of the duration stepper. Mutation: apply the panel duration to a detect that
-/// already carries KeepAlert. An Alerts strategy's KeepAlert would no longer reach the card.
-#[test]
-fn figure_alert_ttl_uses_strategy_keep_alert_or_the_panel_duration() {
-    assert_eq!(detect_card_ttl_ms(60, true, 30), 60_000.0);
-    assert_eq!(detect_card_ttl_ms(10, true, 30), 10_000.0);
-    assert_eq!(detect_card_ttl_ms(0, true, 30), 30_000.0);
-    assert_eq!(detect_card_ttl_ms(0, true, 20), 20_000.0);
-    assert_eq!(detect_card_ttl_ms(0, false, 30), 1_000.0);
-    assert_eq!(detect_card_ttl_ms(45, false, 30), 45_000.0);
 }
 
 /// Detect cards must validate Main/Compare authority before removing their retained card.

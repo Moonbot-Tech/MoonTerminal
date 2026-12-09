@@ -79,6 +79,7 @@ MoonTerminal — виртуальный workspace на Rust: UI-независи
 |---|---|
 | [`moon-core`](crates/moon-core) | UI-независимое ядро — подключения, конфиг, сессии, market state, отчёты. |
 | [`moon-tape-model`](crates/moon-tape-model) | Реплей сделок, сверка с исполнениями из отчётов и подбор настроек стратегий по рыночным данным, которые передаёт вызывающий код. |
+| [`moon-app`](crates/moon-app) | Правила приложения без GUI — что принимает лента детектов, и ручная торговля (размер и условия ордера, выходы, стопы, Panic Sell); терминал берёт их отсюда, станция будет брать тоже. |
 | [`moon-chart`](crates/moon-chart) | Математика графика — time/price view, дефолтный масштаб, pan/zoom, оси (без wgpu). |
 | [`moon-tg`](crates/moon-tg) | Telegram-бот и Mini App — общие для десктопного терминала и станции. |
 | [`moon-ui-gpui`](crates/moon-ui-gpui) | Бинарь `moonterminal` — GPUI shell, панели, debug-инструменты, интеграция графика. |
