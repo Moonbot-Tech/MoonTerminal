@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Context, ensure};
+use moon_market_record::price::MARKET_PRICES_DB_FILE;
 use moon_market_record::store::trade::TRADES_DB_FILE;
 
 use super::candles::ChartCandle;
@@ -29,7 +30,7 @@ pub fn write_fixture(dir: &Path, clock_ms: i64) -> anyhow::Result<()> {
     write_trades(cache, minute, TileSource::Core)?;
 
     price_recorder::write_golden_fixture(
-        &dir.join("market_prices.sqlite"),
+        &dir.join(MARKET_PRICES_DB_FILE),
         EXCHANGE,
         MARKET,
         minute,
@@ -57,7 +58,7 @@ pub fn read_price_fixture(
     to_ms: i64,
 ) -> rusqlite::Result<Vec<PriceSpan>> {
     price_recorder::read_golden_fixture(
-        &dir.join("market_prices.sqlite"),
+        &dir.join(MARKET_PRICES_DB_FILE),
         EXCHANGE,
         MARKET,
         from_ms,

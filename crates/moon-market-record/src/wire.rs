@@ -81,7 +81,7 @@ pub struct PricePiece {
     pub from_ms: i64,
     pub to_ms: i64,
     /// The stretch as the price file packs a segment, in base64
-    /// (`market::price_recorder::remote::encode_piece`).
+    /// ([`crate::price::remote::encode_piece`]).
     pub data: String,
 }
 

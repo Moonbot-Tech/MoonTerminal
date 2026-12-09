@@ -228,3 +228,6 @@ fn rows_of(markets: &MarketsState, included_funding: bool, claim: &Claim) -> Vec
     claim.remember_quotes(quotes);
     rows
 }
+
+#[cfg(test)]
+mod tests;
