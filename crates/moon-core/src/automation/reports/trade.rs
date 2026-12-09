@@ -266,7 +266,7 @@ pub fn load<T>(
     // Shared by the visit and the reset: a retry after a corrupt valuation cache starts over.
     let collected = std::cell::RefCell::new((Vec::new(), false));
     let mut no_offset = BTreeSet::new();
-    let mut visit = |core: u64, rec: i64, sid: i64, cells: &[Value]| {
+    let mut visit = |core: u64, rec: i64, sid: i64, cells: &mut [Value]| {
         if axis.offset_secs(core, to_ms / 1000).is_none() {
             no_offset.insert(core);
         }
@@ -288,7 +288,7 @@ pub fn load<T>(
         true
     };
     let mut reset = || *collected.borrow_mut() = (Vec::new(), false);
-    crate::db::scan_closed_trades(&snapshot, &report, &cols, &mut visit, &mut reset)
+    crate::db::scan_closed_trades_moving(&snapshot, &report, &cols, &mut visit, &mut reset)
         .map_err(read_error)?;
     let (mut trades, overflow) = collected.into_inner();
     if overflow {
@@ -329,12 +329,17 @@ impl Builder<'_> {
         shared
     }
 
-    /// The trade of one row, or `None` for a row without a close time.
-    fn build(&mut self, core: u64, rec: i64, sid: u64, cells: &[Value]) -> Option<Trade> {
+    /// Build a trade if the row has the requested projection and a usable close time.
+    fn build(&mut self, core: u64, rec: i64, sid: u64, cells: &mut [Value]) -> Option<Trade> {
         let source_start = COLUMNS.len() + self.entry_len;
+        cells.get(..source_start + self.want.source.len())?;
+        let (header, source) = cells.split_at_mut(source_start);
         self.projected.clear();
-        self.projected
-            .extend(cells.get(..source_start)?.iter().cloned().map(report_cell));
+        self.projected.extend(
+            header
+                .iter_mut()
+                .map(|cell| report_cell(std::mem::replace(cell, Value::Null))),
+        );
         let names = [
             self.scope.live_names.get(&(core, sid)).map(String::as_str),
             self.archive.get(&(core, sid as i64)).map(String::as_str),
@@ -381,7 +386,10 @@ impl Builder<'_> {
             buy_price: typed.buy_price,
             sell_price: typed.sell_price,
             record_id: typed.record_id,
-            source: cells[source_start..].to_vec(),
+            source: source
+                .iter_mut()
+                .map(|cell| std::mem::replace(cell, Value::Null))
+                .collect(),
             sell_reason: typed.sell_reason.map(str::to_owned),
             channel_name: typed.channel_name.map(str::to_owned),
             comment: typed.comment.map(str::to_owned),

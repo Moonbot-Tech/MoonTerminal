@@ -74,6 +74,7 @@ pub(crate) use rep::{OPEN_ROWS_PAGE, ReportStart};
 pub use report_axis::{
     MAX_OFFSET_SECS, MIN_OFFSET_SECS, OffsetSegment, ReportAxis, ReportAxisLoad, ReportStamp,
 };
+pub(crate) use report_read::scan_closed_trades_moving;
 pub use report_read::{
     CHART_TRADE_HISTORY_ATTACH, COLUMNS_ADDED_SINCE_V2, ChartTradeHistory, ChartTradeRecord,
     DISPLAY_COLUMNS, MINI_ENTRY_VOLUME_RATE_COLUMN, NOTIFY_ENTRY_VOLUME_NATIVE_COLUMN,
