@@ -279,6 +279,13 @@ impl MetricsSampler {
 /// files and touches no shared state beyond that slot, so a process exiting mid-sleep loses
 /// nothing.
 pub fn spawn_sampler() -> MetricsSampler {
+    moon_market_record::hooks::install(moon_market_record::hooks::Hooks {
+        memory_now: Some(memory_now),
+        system_cpu_pct: Some(system_cpu_pct),
+        tape_diagnostics: Some(crate::diagnostics::tape_recorder),
+        stamped_line: Some(crate::diagnostics::stamped_line),
+    });
+
     let latest = Arc::new(Mutex::new(MetricsSnapshot::default()));
     let published = Arc::downgrade(&latest);
     let started = std::thread::Builder::new()
