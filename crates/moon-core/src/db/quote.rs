@@ -6,7 +6,11 @@ use crate::util::fmt::{self, DeltaSign};
 
 pub(in crate::db) mod coin_m;
 
-pub use moon_report_model::quote::*;
+pub use moon_report_model::quote::{
+    AverageOrderReturn, EntrySpend, OpenPositions, ProfitScope, ProfitUnit, QuoteBreakdown,
+    QuoteCurrency, QuoteScope, QuoteSpend, QuoteTotal, QuoteVolume, SourceGroups, TradedVolume,
+    UsdtTotal, ValuationCoverage, ValuationPart,
+};
 
 /// Decode a SQLite report value into an integral persisted currency ordinal.
 ///
