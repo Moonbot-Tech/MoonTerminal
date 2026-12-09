@@ -85,7 +85,10 @@ pub const HYPERLIQUID_GENUINE_TICKERS: [&str; 3] = ["USDC", "USDE", "USDH"];
 ///
 /// Returns:
 ///     Finite positive USDT rate, or a transient-data error description.
-pub fn validated_market_rate(price: f64, orientation: RateOrientation) -> Result<f64, String> {
+pub(super) fn validated_market_rate(
+    price: f64,
+    orientation: RateOrientation,
+) -> Result<f64, String> {
     if !price.is_finite() || price <= 0.0 {
         return Err(format!("invalid market price {price}"));
     }

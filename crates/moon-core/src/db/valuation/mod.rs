@@ -103,7 +103,6 @@ pub(crate) use coverage::*;
 mod outbox;
 pub(crate) use outbox::*;
 
-pub(in crate::db) use moon_report_model::valuation::rates::identity_rate;
 pub(crate) use moon_report_model::valuation::rates::{
     RateOrientation, RatePriceBasis, ResolvedRate, TradeInput, TradeSource, rate_search_retry_ms,
 };

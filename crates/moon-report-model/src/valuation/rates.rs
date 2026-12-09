@@ -134,6 +134,16 @@ pub struct TradeInput {
     pub spent_quote: Option<f64>,
 }
 
+/// Convert a settled trade profit and its optional spend using the resolved USDT rate.
+///
+/// Returns the USDT profit followed by the USDT spend, preserving absent spend.
+pub fn value_trade_usdt(input: &TradeInput, rate: &ResolvedRate) -> (f64, Option<f64>) {
+    (
+        input.profit_quote * rate.rate_usdt,
+        input.spent_quote.map(|spent| spent * rate.rate_usdt),
+    )
+}
+
 /// Physical report source owning one stable row identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TradeSource {

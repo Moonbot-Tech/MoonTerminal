@@ -1,6 +1,6 @@
 //! Valuation worker invalidation regression tests.
 
-use moon_report_model::valuation::source::SpotCandle;
+use moon_report_model::valuation::{rates::identity_rate, source::SpotCandle};
 
 use super::*;
 use crate::db::valuation::{RateOrientation, RatePriceBasis, ResolvedRate, trade_source_from_code};
@@ -3058,7 +3058,7 @@ fn transient_ready_membership_matches_the_linear_reference() {
     let minutes = (0..1_000).map(|index| index * 60).collect::<Vec<_>>();
     let ready = minutes[..500]
         .iter()
-        .map(|minute| super::super::identity_rate(8, *minute))
+        .map(|minute| identity_rate(8, *minute))
         .collect::<Vec<_>>();
     let expected = minutes
         .iter()
@@ -3123,7 +3123,7 @@ fn transient_ready_membership_scale_probe() {
     let minutes = (0..1_000).map(|index| index * 60).collect::<Vec<_>>();
     let ready = minutes[..500]
         .iter()
-        .map(|minute| super::super::identity_rate(8, *minute))
+        .map(|minute| identity_rate(8, *minute))
         .collect::<Vec<_>>();
     for _ in 0..3 {
         let started = std::time::Instant::now();
