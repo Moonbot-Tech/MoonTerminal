@@ -85,7 +85,38 @@ pub fn walk_klines(
     deadline: Instant,
     cancel: &AtomicBool,
 ) -> KlineWalk {
-    let host = route.host();
+    walk_klines_with(
+        gate,
+        (route.host(), route.request_weight()),
+        spans,
+        asked_at,
+        deadline,
+        cancel,
+        |from_ms, to_ms| {
+            rest::fetch_klines(
+                agent,
+                route,
+                kind_min,
+                market,
+                category,
+                from_ms,
+                to_ms,
+                route.max_rows(),
+            )
+        },
+    )
+}
+
+/// Walk candle pages through a supplied transport while keeping admission and pacing in one place.
+pub(super) fn walk_klines_with(
+    gate: &ReplayGate,
+    (host, weight): (&'static str, u32),
+    spans: &[(i64, i64)],
+    asked_at: Instant,
+    deadline: Instant,
+    cancel: &AtomicBool,
+    mut fetch: impl FnMut(i64, i64) -> Result<Vec<ChartCandle>, rest::FetchError>,
+) -> KlineWalk {
     let mut rows: Vec<ChartCandle> = Vec::new();
     let mut answered = 0usize;
     let end = 'walk: {
@@ -111,17 +142,8 @@ pub fn walk_klines(
                     end: WalkEnd::RateLimited,
                 };
             }
-            gate.pace_weighted(host, gate::MIN_INTERVAL, route.request_weight());
-            let failed = match rest::fetch_klines(
-                agent,
-                route,
-                kind_min,
-                market,
-                category,
-                from_ms,
-                to_ms,
-                route.max_rows(),
-            ) {
+            gate.pace_weighted(host, gate::MIN_INTERVAL, weight);
+            let failed = match fetch(from_ms, to_ms) {
                 Ok(page) => {
                     rows.extend(page);
                     answered = index + 1;

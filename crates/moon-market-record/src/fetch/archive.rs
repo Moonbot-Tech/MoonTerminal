@@ -319,7 +319,7 @@ pub fn fill_cancellable(
     storage: ArchiveStorage<'_>,
     cancel: &AtomicBool,
 ) -> Result<ArchiveFill, ArchiveError> {
-    fill_counted_with_cancel(route, market, spans, gate, storage, Some(cancel)).0
+    fill_counted_with_cancel(route, market, spans, gate, storage, Some(cancel), fetch_day).0
 }
 
 /// Return only this call's received bytes, including bodies that fail before any day completes.
@@ -331,7 +331,7 @@ pub fn fill_counted(
     gate: &ReplayGate,
     storage: ArchiveStorage<'_>,
 ) -> (Result<ArchiveFill, ArchiveError>, u64) {
-    fill_counted_with_cancel(route, market, spans, gate, storage, None)
+    fill_counted_with_cancel(route, market, spans, gate, storage, None, fetch_day)
 }
 
 /// Count the shared transfer path with optional cancellation for chart requests.
@@ -342,6 +342,7 @@ fn fill_counted_with_cancel(
     gate: &ReplayGate,
     storage: ArchiveStorage<'_>,
     cancel: Option<&AtomicBool>,
+    fetch: impl Fn(&str) -> Result<DayResponse, ArchiveError>,
 ) -> (Result<ArchiveFill, ArchiveError>, u64) {
     let bytes = Arc::new(AtomicU64::new(0));
     let now_ms = crate::clock::now_unix_ms_i64();
@@ -359,7 +360,7 @@ fn fill_counted_with_cancel(
         },
         (|| storage.disk_budget(), storage.budget),
         |url| {
-            let mut response = fetch_day(url)?;
+            let mut response = fetch(url)?;
             response.reader = Box::new(CountedRead {
                 reader: response.reader,
                 bytes: bytes.clone(),

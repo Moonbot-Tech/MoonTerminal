@@ -2,6 +2,7 @@ use super::*;
 use std::io::{Cursor, Write};
 
 mod lifecycle;
+mod mixed_gate;
 mod scale;
 
 /// A successful retry cannot renew a day's allowance before the failure cooldown expires.
