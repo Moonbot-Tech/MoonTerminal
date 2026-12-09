@@ -6,9 +6,9 @@ use std::time::Instant;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
-use moon_core_settings::ECHO_TIMEOUT;
+use moon_core_settings::{ECHO_TIMEOUT, SharedConfig, SharedConfigTransport};
 
-use super::SharedConfigSequence;
+use super::LiveSharedConfig;
 use crate::automation::{Action, Receipt, Submission, settings};
 
 /// Only the requested values and one receipt sender survive dispatch; no duplicate full config.
@@ -19,7 +19,7 @@ pub(super) struct PendingAutomation {
     pub(super) updated: bool,
 }
 
-impl SharedConfigSequence {
+impl LiveSharedConfig {
     /// Admit a patch only while both settings channels are idle, then hold the full-config writer.
     /// A busy response requires a new read/preview; it never queues a stale full configuration.
     pub(in crate::feed::live) fn submit_automation(
@@ -28,15 +28,26 @@ impl SharedConfigSequence {
         request: &Submission,
         compact_idle: bool,
     ) -> Result<()> {
+        self.submit_automation_with(client, request, compact_idle, || request.admitted(client))
+    }
+
+    /// Admit and transmit against the shared writer, rechecking authorization just before send.
+    fn submit_automation_with(
+        &mut self,
+        transport: &impl SharedConfigTransport,
+        request: &Submission,
+        compact_idle: bool,
+        admit: impl Fn() -> Result<()>,
+    ) -> Result<()> {
         ensure!(
             compact_idle && self.seq.writer_idle() && self.automation.is_none(),
             "settings writer is busy; wait for its result and preview again"
         );
-        request.admitted(client)?;
+        admit()?;
         let Action::SettingsPatch { fields } = &request.action else {
             anyhow::bail!("not a settings patch");
         };
-        let current = client.settings().build_shared_config()?;
+        let current = transport.build_base()?;
         let preview = settings::preview(&current, fields)?;
         ensure!(
             preview == request.expected,
@@ -47,8 +58,8 @@ impl SharedConfigSequence {
             return Ok(());
         }
         let changed = current.patch_json(fields)?;
-        request.admitted(client)?;
-        self.seq.transmit(client, &changed)?;
+        admit()?;
+        self.seq.transmit(transport, &changed)?;
         let _ = request.reply.try_send(Ok(json!({"status":"submitted","pending":true,"execution_confirmed":false,"fields":preview["after"]}).into()));
         self.automation = Some(PendingAutomation {
             expected: preview["after"].clone(),
@@ -80,11 +91,7 @@ impl SharedConfigSequence {
     }
 
     /// Evaluate a raw full snapshot and deadline without compact overlays or resubmission.
-    fn observe_automation(
-        &mut self,
-        full: Option<&moonproto::shared_config::SharedConfig>,
-        now: Instant,
-    ) -> bool {
+    fn observe_automation(&mut self, full: Option<&SharedConfig>, now: Instant) -> bool {
         let Some(pending) = &mut self.automation else {
             return false;
         };

@@ -221,7 +221,7 @@ impl CoreExpertView {
                 let n = attention
                     .iter()
                     .filter(|&&field| {
-                        ExpertTab::for_field(&moon_core::feed::CORE_FIELDS[field]) == Some(*tab)
+                        ExpertTab::for_field(&moon_core_settings::CORE_FIELDS[field]) == Some(*tab)
                     })
                     .count();
                 let item = MoonTabItem::new(tab.title()).selected(*tab == selected);
@@ -335,7 +335,7 @@ impl CoreExpertView {
             // A named refusal first; a core that never answered at all — the queue gave up with
             // nothing to compare — is the other way a write is lost, and says so in its own words.
             crate::controls::core_config_rejection_caption(row.mismatches.as_ref()).or_else(|| {
-                (row.phase == moon_core::feed::CoreConfigEditPhase::GaveUp)
+                (row.phase == moon_core_settings::CoreConfigEditPhase::GaveUp)
                     .then(|| SharedString::from(t!("core_expert.write_gave_up").to_string()))
             })
         });

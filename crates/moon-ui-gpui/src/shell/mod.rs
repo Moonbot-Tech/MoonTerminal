@@ -235,10 +235,10 @@ pub(crate) struct Shell {
     ///
     /// `None` also covers "the core's full configuration has not arrived yet", which is what the
     /// waiting placeholder renders against.
-    core_settings_draft: Option<moon_core::feed::CoreConfig>,
+    core_settings_draft: Option<moon_core_settings::CoreConfig>,
     /// The draft as it was seeded, so an UNTOUCHED popup can follow the core instead of writing a
     /// stale page back over a change made elsewhere while it was open.
-    core_settings_seed: Option<moon_core::feed::CoreConfig>,
+    core_settings_seed: Option<moon_core_settings::CoreConfig>,
     /// The popup's controls, built on first render of each row and dropped with the draft.
     ///
     /// The store and its re-seed rule are shared with the expert window; see

@@ -12,7 +12,7 @@
 use gpui::ElementId;
 use rust_i18n::t;
 
-use moon_core::feed::{CoreConfigArea, CoreField};
+use moon_core_settings::{CoreConfigArea, CoreField};
 
 /// Fields a page draws away from the page of their area, keyed as `CORE_FIELDS` spells them.
 ///
@@ -29,8 +29,8 @@ const DRAWN_ELSEWHERE: &[(&str, ExpertTab)] =
 ///
 /// 1. The WIRE is the safe-share configuration (`moonproto::shared_config`): a deliberately safe
 ///    subset of Moonbot's settings, carrying no secrets and no machine-local state.
-/// 2. The PROJECTION is `moon_core::feed::CoreConfig`, the part of that subset this terminal reads
-///    into typed fields and — through the field table `moon_core::feed::CORE_FIELDS`, whose areas
+/// 2. The PROJECTION is `moon_core_settings::CoreConfig`, the part of that subset this terminal reads
+///    into typed fields and — through the field table `moon_core_settings::CORE_FIELDS`, whose areas
 ///    become the mask an OK carries — is allowed to write back.
 ///
 /// Only the first now separates one page from another. There used to be a third rating for a page
@@ -124,7 +124,7 @@ impl ExpertTab {
 
     /// How far this page's values reach — see [`TabSource`].
     ///
-    /// `Projected` is what `moon_core::feed::CoreConfig` carries AND this window draws: the General
+    /// `Projected` is what `moon_core_settings::CoreConfig` carries AND this window draws: the General
     /// page's exits and risk limits, the AutoStart page with its watchdogs and BTC blink, the
     /// Interface page's appearance block together with the alert sounds Moonbot puts on it, the
     /// AutoBuy page's signal sources and message filter, the Telegram page's channels, the Special

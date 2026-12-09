@@ -12,8 +12,8 @@
 use gpui::*;
 use moon_ui::{MoonInputState, MoonSliderState};
 
-use moon_core::feed::{CoreConfig, FieldMask};
 use moon_core::util::fmt::{DecimalPolicy, parse_decimal};
+use moon_core_settings::{CoreConfig, FieldMask};
 
 use moon_core::session::CoreId;
 

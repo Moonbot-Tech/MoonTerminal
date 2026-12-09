@@ -237,7 +237,7 @@ pub(crate) fn banned(b: &Backend, group: &str, bucket: Option<&ChartBucket>) -> 
                 (
                     // The state, not the raw latch: a core that has gone quiet since its last
                     // snapshot is extrapolating just as much as one whose write is outstanding.
-                    data.client_settings_state() != moon_core::feed::CoreConfigState::Live,
+                    data.client_settings_state() != moon_core_settings::CoreConfigState::Live,
                     b.workspace_action_allows_core(Some(group), core),
                 )
             });

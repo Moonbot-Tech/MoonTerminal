@@ -13,26 +13,49 @@ fn workspace_dir() -> PathBuf {
         .to_path_buf()
 }
 
+/// Both writer crates must use the same MoonProto source without requesting diagnostics.
 #[test]
 fn moonproto_dependency_does_not_request_diagnostics() {
-    let manifest = manifest_dir().join("Cargo.toml");
-    let text = std::fs::read_to_string(&manifest).expect("read moon-core Cargo.toml");
-    let moonproto_lines: Vec<&str> = text
-        .lines()
-        .filter(|line| line.trim_start().starts_with("moonproto ="))
+    let root = workspace_dir().join("crates");
+    let dependency = |krate| {
+        let manifest = root.join(krate).join("Cargo.toml");
+        let text = std::fs::read_to_string(&manifest).expect("read writer crate Cargo.toml");
+        let parsed: toml::Table = toml::from_str(&text).expect("parse writer crate Cargo.toml");
+        let moonproto = parsed["dependencies"]["moonproto"]
+            .as_table()
+            .expect("explicit MoonProto git dependency");
+        if let Some(features) = moonproto.get("features") {
+            let features = features.as_array().expect("MoonProto feature list");
+            for name in ["diagnostics", "diagnostic-trace"] {
+                assert!(
+                    !features
+                        .iter()
+                        .any(|feature| feature.as_str() == Some(name)),
+                    "{krate} must only enable MoonProto {name} through an opt-in feature"
+                );
+            }
+        }
+        ["git", "branch", "rev", "tag"].map(|key| moonproto.get(key).cloned())
+    };
+    assert_eq!(dependency("moon-core"), dependency("moon-core-settings"));
+}
+
+/// Two resolved MoonProto packages would make their SharedConfig types incompatible.
+#[test]
+fn cargo_lock_has_one_moonproto_package() {
+    let lock =
+        std::fs::read_to_string(workspace_dir().join("Cargo.lock")).expect("read Cargo.lock");
+    let lock: toml::Table = toml::from_str(&lock).expect("parse Cargo.lock");
+    let packages = lock["package"].as_array().expect("lockfile packages");
+    let moonproto: Vec<_> = packages
+        .iter()
+        .filter(|package| package["name"].as_str() == Some("moonproto"))
         .collect();
-
-    assert!(
-        !moonproto_lines.is_empty(),
-        "moon-core must keep an explicit moonproto dependency"
+    assert_eq!(
+        moonproto.len(),
+        1,
+        "expected one MoonProto package: {moonproto:?}"
     );
-
-    for line in moonproto_lines {
-        assert!(
-            !line.contains("diagnostics") && !line.contains("diagnostic-trace"),
-            "terminal default dependency must not enable MoonProto diagnostics features: {line}"
-        );
-    }
 }
 
 #[test]

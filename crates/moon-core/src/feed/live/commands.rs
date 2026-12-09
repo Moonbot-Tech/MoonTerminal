@@ -9,16 +9,17 @@ use moonproto::{MoonClient, StrategyKind, StrategySchema, StrategySnapshot};
 use super::account_reconciliation::BALANCE_TRACE_LEVEL;
 use super::client_settings::{ClientSettingsSequence, ManualOrder, ManualOrderKind};
 use super::market_role::MarketRoleState;
-use super::shared_config::SharedConfigSequence;
+use super::shared_config::LiveSharedConfig;
 use super::telegram;
 use crate::config::ServerConfig;
 use crate::feed::assets::to_exchange_kind;
 use crate::feed::strategies::{fields_from_text, fv_from_str, storable_edits, strat_kind_name};
 use crate::feed::{
-    CoreCmd, CoreConfigEditEvent, FeedMsg, FeedTx, LatestMarketRole, MarketRoleAssignment,
-    UpdateTarget, order_edit, trade,
+    CoreCmd, FeedMsg, FeedTx, LatestMarketRole, MarketRoleAssignment, UpdateTarget, order_edit,
+    trade,
 };
 use crate::util::now_unix_ms as now_ms;
+use moon_core_settings::CoreConfigEditEvent;
 
 mod automation;
 mod chart_text;
@@ -500,7 +501,7 @@ fn rebuild_sync(
 /// by the caller's own publish block, so a burst of presses costs one snapshot read rather than
 /// one per press. `core_config_events` collects any shared-config edit lifecycle events a queue-drain
 /// send produced; the caller sends them as `FeedMsg::CoreConfigEdit` and stamps their clock, the
-/// same as the events an event-batch-driven `SharedConfigSequence::drive` produces.
+/// same as the events an event-batch-driven `LiveSharedConfig::drive` produces.
 /// `strategy_proof` carries scoped runtime, saved-list and schema coverage for Station automation.
 pub(super) fn drain_commands(
     cmd_rx: &Receiver<crate::feed::QueuedCmd>,
@@ -515,7 +516,7 @@ pub(super) fn drain_commands(
     local_strat_edits: &mut LocalStratEdits,
     strategy_placements: &mut StrategyPlacementGuard,
     client_settings_sequence: &mut ClientSettingsSequence,
-    shared_config_sequence: &mut SharedConfigSequence,
+    shared_config_sequence: &mut LiveSharedConfig,
     core_config_events: &mut Vec<CoreConfigEditEvent>,
     chart_text: &mut ChartTextWanted,
     market_probes: &mut super::market_probes::MarketProbes,

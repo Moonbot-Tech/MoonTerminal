@@ -8,7 +8,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use moon_core::config::{AppConfig, KeySlot, MANUAL_STRATEGY_KEYS};
-use moon_core::feed::{CoreHotkeyAction, CoreHotkeyLayout};
+use moon_core_settings::{CoreHotkeyAction, CoreHotkeyLayout};
 
 use super::super::clash::Severity;
 use super::super::pull::{PullRow, apply_pull, preview_core_hotkeys};

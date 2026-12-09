@@ -196,12 +196,12 @@ use crate::account::AccountIdentity;
 use crate::config::{MoveGestureCommand, MoveKind};
 use crate::data::OrderBookModel;
 use crate::feed::{
-    ClientSettingsEdit, CoreCmd, CoreConfig, FeedWakeTx, FieldMask, NewStrategySpec,
-    OrderLinePriceKind, OrderStopKind, OrderStopsForm, ResetProfitKind, TelegramCmd, UpdateTarget,
-    WalletKind, WatchdogCmd,
+    ClientSettingsEdit, CoreCmd, FeedWakeTx, NewStrategySpec, OrderLinePriceKind, OrderStopKind,
+    OrderStopsForm, ResetProfitKind, TelegramCmd, UpdateTarget, WalletKind, WatchdogCmd,
 };
 use crate::market::{MarketDataMode, MarketDataSource};
 use crate::venue::{AccountMergeKey, CoreVenue};
+use moon_core_settings::{CoreConfig, FieldMask};
 
 use super::{CoreId, CoreSession, CoreStore, SessionManager};
 
@@ -1165,7 +1165,7 @@ impl SessionManager {
     /// echo before sending another, so a caller may issue this per OK press or per toolbar edit
     /// without tracking the core's own state. `config` is still the COMPLETE projection — `touched`
     /// only says which of its fields this edit actually asked to change; see
-    /// [`crate::feed::FieldMask`]. The gear popup passes [`FieldMask::RENDERED_SECTIONS`] so an OK
+    /// [`moon_core_settings::FieldMask`]. The gear popup passes [`FieldMask::RENDERED_SECTIONS`] so an OK
     /// can never reach the manual block, checkbox on or off.
     pub fn edit_core_config(
         &self,

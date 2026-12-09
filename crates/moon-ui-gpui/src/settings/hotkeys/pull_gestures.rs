@@ -22,7 +22,7 @@
 //!   neither end actually fires would be worse than no preview.
 
 use moon_core::config::{GestureSlot, HotkeysConfig, MouseGestureBinding, MoveKind, MoveKindSlot};
-use moon_core::feed::{GestureSettings, MoveRow};
+use moon_core_settings::{GestureSettings, MoveRow};
 use rust_i18n::t;
 
 use super::pull::PullVerdict;

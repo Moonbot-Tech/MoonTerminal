@@ -15,9 +15,10 @@ use std::hash::{Hash, Hasher};
 
 use gpui::SharedString;
 
-use moon_core::feed::{ConnStatus, CoreConfig};
+use moon_core::feed::ConnStatus;
 use moon_core::session::{CoreId, CoreRunState};
 use moon_core::venue::CoreVenue;
+use moon_core_settings::CoreConfig;
 
 use crate::Backend;
 use crate::controls::row_selection::RowSelection;

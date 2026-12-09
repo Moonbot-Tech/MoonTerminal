@@ -11,6 +11,7 @@ publish = false
 # Without `desktop`, for the reason moon-tg gives: the station's static musl build cannot carry
 # the OS keyring. The terminal still gets `desktop` through its own moon-core dependency.
 moon-core = { path = "../moon-core", default-features = false }
+moon-core-settings = { path = "../moon-core-settings" }
 log = "0.4"
 
 [dev-dependencies]

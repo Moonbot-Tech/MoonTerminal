@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use gpui::*;
 
-use moon_core::feed::{CoreChangeSet, CoreConfig};
 use moon_core::session::CoreId;
+use moon_core_settings::{CoreChangeSet, CoreConfig};
 use rust_i18n::t;
 
 use crate::shell::editors::{self, CoreDraftHost, EditorStore};
@@ -78,7 +78,7 @@ impl CoreExpertView {
                         .map(|page| page.general.blacklist_text.clone())
                         .unwrap_or_default();
                     let mut staged_keys = BTreeSet::new();
-                    if moon_core::feed::index_of(BLACKLIST_FIELD)
+                    if moon_core_settings::index_of(BLACKLIST_FIELD)
                         .is_some_and(|index| self.changes.contains(index))
                     {
                         staged_keys.insert(BLACKLIST_FIELD);
@@ -437,7 +437,7 @@ impl CoreExpertView {
 /// Key of the blacklist field in the core field table.
 ///
 /// [`CoreChangeSet`] stores indices, and a test in this crate cannot build that set: its shadow
-/// is a [`moon_core::feed::CoreConfig`], whose constructor is crate-private. The lift consults
+/// is a [`moon_core_settings::CoreConfig`], whose constructor is crate-private. The lift consults
 /// this one key.
 const BLACKLIST_FIELD: &str = "general.blacklist_text";
 

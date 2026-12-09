@@ -4,8 +4,8 @@ use super::state::{ManualEdit, ManualView};
 use super::terms::effective_ignore_sell;
 use super::types::IgnoreSellLocal;
 use moon_core::config::{DEFAULT_ORDER_SIZES_USD, MANUAL_STRAT_SLOTS, StratSlot};
-use moon_core::feed::FieldMask;
 use moon_core::session::CoreId;
+use moon_core_settings::FieldMask;
 use std::time::Instant;
 
 impl ManualView<'_> {

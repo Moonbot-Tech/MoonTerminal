@@ -4390,6 +4390,7 @@ version = "0.1.0"
 dependencies = [
  "log",
  "moon-core",
+ "moon-core-settings",
  "toml 0.8.23",
 ]
 
@@ -5048,6 +5049,7 @@ dependencies = [
  "moon-app",
  "moon-chart",
  "moon-core",
+ "moon-core-settings",
  "moon-gpui",
  "moon-gpui-platform",
  "moon-remote",

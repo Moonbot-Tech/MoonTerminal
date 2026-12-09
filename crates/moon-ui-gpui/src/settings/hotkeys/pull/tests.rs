@@ -1,6 +1,6 @@
 use moon_core::config::MANUAL_STRATEGY_KEYS;
 use moon_core::config::moonbot_import::shortcut::{MOD_CTRL, MOD_SHIFT};
-use moon_core::feed::{CoreHotkeyAction, CoreHotkeyLayout};
+use moon_core_settings::{CoreHotkeyAction, CoreHotkeyLayout};
 
 use crate::hotkeys::same_binding;
 

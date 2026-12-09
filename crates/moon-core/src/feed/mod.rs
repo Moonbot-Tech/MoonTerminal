@@ -839,7 +839,7 @@ pub enum CoreCmd {
     ///
     /// A DELTA rather than an edited `CoreConfig`, unlike every other safe-share write: the core
     /// writes this list too, so the state is carried and the list is rebuilt at SEND time — see
-    /// `feed::live::shared_config::SharedConfigSequence::enqueue_fav_market`.
+    /// the live shared-config writer.
     SetFavMarket {
         market: String,
         on: bool,
@@ -1420,7 +1420,7 @@ pub fn spawn(
                 return;
             }
             let mut client_settings_sequence = live::ClientSettingsSequence::new();
-            let mut shared_config_sequence = live::SharedConfigSequence::new();
+            let mut shared_config_sequence = live::LiveSharedConfig::new();
             let mut market_role = live::MarketRoleState::default();
             let mut chart_text = live::ChartTextWanted::default();
             retry::run_with_delay(&server, &tx, &stop_rx, startup_delay, || {

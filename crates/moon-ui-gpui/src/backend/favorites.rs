@@ -13,8 +13,8 @@
 
 use std::time::Instant;
 
-use moon_core::feed::{fav_markets_has, fav_markets_list};
 use moon_core::session::CoreId;
+use moon_core_settings::{fav_markets_has, fav_markets_list};
 
 use super::Backend;
 

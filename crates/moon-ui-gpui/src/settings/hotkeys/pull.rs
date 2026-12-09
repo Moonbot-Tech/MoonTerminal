@@ -10,7 +10,7 @@
 
 use moon_core::config::HotkeysConfig;
 use moon_core::config::moonbot_import::shortcut::{self, DecodedShortcut};
-use moon_core::feed::{CoreHotkeyAction, CoreHotkeyLayout};
+use moon_core_settings::{CoreHotkeyAction, CoreHotkeyLayout};
 
 use std::collections::HashSet;
 

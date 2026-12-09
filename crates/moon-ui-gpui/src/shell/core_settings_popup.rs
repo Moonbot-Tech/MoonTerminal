@@ -28,8 +28,9 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use moon_core::feed::{ClientSettingsEdit, CoreConfig};
+use moon_core::feed::ClientSettingsEdit;
 use moon_core::session::CoreId;
+use moon_core_settings::CoreConfig;
 
 use crate::panels::popup_title;
 use crate::shell::Shell;

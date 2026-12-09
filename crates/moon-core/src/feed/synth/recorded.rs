@@ -32,11 +32,12 @@
 
 use std::path::Path;
 
+use moon_core_settings::CoreConfig;
 use serde::Deserialize;
 
 use super::super::{
-    CoreConfig, FeedMsg, FeedTx, SchemaField, SchemaFieldUi, SchemaKind, SchemaSection,
-    StrategyRow, StrategySchemaModel,
+    FeedMsg, FeedTx, SchemaField, SchemaFieldUi, SchemaKind, SchemaSection, StrategyRow,
+    StrategySchemaModel,
 };
 
 /// The heading the derived schema files every field under; see the module docs.

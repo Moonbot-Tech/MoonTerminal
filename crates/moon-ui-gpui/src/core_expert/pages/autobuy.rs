@@ -4,7 +4,7 @@
 //! with the same three-way search mode — the TradingView webhook row between them, and below it the
 //! whole message-filter block in two columns.
 //!
-//! What is live is `moon_core::feed::AutoBuySettings`: the `signals` section, its `signal_config`
+//! What is live is `moon_core_settings::AutoBuySettings`: the `signals` section, its `signal_config`
 //! sub-record, and the two `trading` fields Moonbot files under this page. The two price-approach
 //! alert sounds of that same wire section are NOT here — they belong to the Interface page, which
 //! is where Moonbot draws them, and one wire field belongs to one area.
@@ -39,7 +39,7 @@ use gpui::*;
 use moon_ui::{MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
-use moon_core::feed::CoreConfig;
+use moon_core_settings::CoreConfig;
 
 use crate::design;
 use crate::shell::editors::EditorStore;

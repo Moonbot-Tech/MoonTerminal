@@ -43,16 +43,7 @@ pub use linux_update::{
     LINUX_UPDATE_PROBLEM_KIND, LinuxUpdateAction, LinuxUpdateEvent, LinuxUpdatePhase,
     LinuxUpdateSeverity, LinuxUpdateState,
 };
-pub use moon_core_settings::{
-    AutoBuySettings, AutoStartSettings, BtcBlinkSettings, CORE_FIELDS, CORE_HOTKEY_ACTION_COUNT,
-    CoreChangeSet, CoreConfig, CoreConfigArea, CoreConfigEditEvent, CoreConfigEditPhase,
-    CoreConfigEditResult, CoreConfigEditRow, CoreConfigRejection, CoreConfigState, CoreField,
-    CoreHotkeyAction, CoreHotkeyLayout, CoreStratButtons, FieldValue, GeneralSettings,
-    GestureSettings, InterfaceSettings, LeverageSettings, ManualSettings, MoveRow,
-    OrderRulesSettings, ProbeBases, ProfitState, SignalsSettings, SpecialSettings,
-    TelegramSettings, ViewSettings, day_fraction_to_minutes, differing_fields, fav_markets_has,
-    fav_markets_list, fav_markets_set, index_of, minutes_to_day_fraction,
-};
+pub use moon_core_settings::{CoreConfig, CoreConfigEditEvent, ProfitState};
 pub use moon_streamer::{
     CoreMoonStreamer, MoonStreamerAction, MoonStreamerCmd, MoonStreamerDistribution,
     MoonStreamerListener, MoonStreamerReceiver, MoonStreamerReception, MoonStreamerReport,
@@ -295,7 +286,7 @@ pub enum FeedMsg {
     },
     /// Lifecycle event for a queued core-config write: submitted-and-awaiting-echo, or the verdict
     /// one echo reached. Published beside [`Self::CoreConfig`] by
-    /// `feed::live::shared_config::SharedConfigSequence`, for the toolbar and popup's per-cell
+    /// the live shared-config writer, for the toolbar and popup's per-cell
     /// notices.
     CoreConfigEdit(CoreConfigEditEvent),
     /// Core report profit counters sent on `ProfitStateUpdated`, shown beside the AutoStart loss
