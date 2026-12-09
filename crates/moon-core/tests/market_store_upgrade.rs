@@ -22,7 +22,7 @@ fn v2_trade_layout_discards_payloads_on_open() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("trades.sqlite");
     create_trade_fixture(&path, 2)?;
-    let cache = TradeCache::open(path.clone()).context("start legacy trade cache")?;
+    let cache = TradeCache::open_fixture(path.clone()).context("start legacy trade cache")?;
     assert!(
         cache.sync(WAIT),
         "legacy trade cache startup did not settle"
@@ -53,7 +53,7 @@ fn v3_trade_layout_keeps_both_span_formats() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("trades.sqlite");
     create_trade_fixture(&path, 3)?;
-    let cache = TradeCache::open(path).context("start compatible trade cache")?;
+    let cache = TradeCache::open_fixture(path).context("start compatible trade cache")?;
     assert!(
         cache.sync(WAIT),
         "compatible trade cache startup did not settle"
