@@ -33,7 +33,8 @@ pub(crate) use rep::load_checkpoint;
 /// Report timestamp conversion and its SQLite loading adapter.
 pub mod report_axis {
     pub use moon_report_model::report_axis::{
-        MAX_OFFSET_SECS, MIN_OFFSET_SECS, OffsetSegment, ReportAxis, ReportStamp, RowOffsetGroup,
+        MAX_OFFSET_SECS, MIN_OFFSET_SECS, OffsetHistoryError, OffsetSegment, OffsetSegmentError,
+        ReportAxis, ReportStamp, RowOffsetGroup,
     };
 
     pub use super::report_axis_load::ReportAxisLoad;

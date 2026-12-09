@@ -8,10 +8,10 @@
 
 use std::collections::HashMap;
 
-use moon_report_model::report_axis::{OffsetSegment, OffsetSegmentError};
 use rusqlite::Connection;
 
 use crate::db::read_fail::read_fail;
+use crate::db::report_axis::{OffsetSegment, OffsetSegmentError};
 use crate::db::{FailKind, ReadFail, ReadResult};
 
 pub(super) const TABLE: &str = "core_time_offset";
