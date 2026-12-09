@@ -60,6 +60,17 @@ pub(super) fn tick_caption(thinning: TickThinning, core: bool) -> String {
     .to_string()
 }
 
+/// Show the expected venue publication time on both candle and partial-tick answers.
+fn archive_pending_caption(retry_at_ms: i64) -> String {
+    t!(
+        "analytics.ticks.tape_archive_pending",
+        expected = chrono::DateTime::from_timestamp_millis(retry_at_ms)
+            .map(|time| time.format("%Y-%m-%d %H:%M UTC").to_string())
+            .unwrap_or_else(|| retry_at_ms.to_string())
+    )
+    .to_string()
+}
+
 /// Width below which the figures rail moves from a side column to a wrapped header strip.
 ///
 /// A panel owes a DEFINED narrow behaviour, and a horizontal scrollbar is not one. Below this the
@@ -339,30 +350,35 @@ impl TradeWindowView {
                     ..
                 } => {
                     let base = tick_caption(*thinning, *source == TradeReplaySource::CoreTicks);
-                    let base = if *tick_status == TickStatus::Streaming {
-                        format!("{base}, {}", t!("trade_window.source.loading_more"))
-                    } else {
-                        base
+                    let base = match tick_status {
+                        TickStatus::Streaming => {
+                            format!("{base}, {}", t!("trade_window.source.loading_more"))
+                        }
+                        TickStatus::ArchivePending { retry_at_ms } => {
+                            format!("{base}. {}", archive_pending_caption(*retry_at_ms))
+                        }
+                        _ => base,
                     };
                     if *tick_status == TickStatus::ContextUnavailable {
                         format!("{base}, {}", t!("trade_window.source.context_unavailable"))
-                    } else if *partial {
+                    } else if *partial && !matches!(tick_status, TickStatus::ArchivePending { .. })
+                    {
                         // The join happens IN CODE, so no locale value carries a separator glyph.
                         // Every sibling Russian caption in `trade_window.yml` joins its two halves
                         // with an em dash, never the ASCII hyphen the other locales use — so the
                         // glyph itself must follow the active locale, not just the words either
                         // side of it. Two stretches (a long position) name where the ticks ARE,
                         // since "the edges" would misdescribe a middle made of bars.
-                        let edges = if *ends {
+                        let context = if *ends {
                             t!("trade_window.source.ticks_ends", min = tf_min).to_string()
                         } else {
-                            t!("trade_window.source.ticks_edges", min = tf_min).to_string()
+                            t!("trade_window.source.ticks_gaps", min = tf_min).to_string()
                         };
                         let sep = match rust_i18n::locale().as_ref() {
                             "ru" => "—",
                             _ => "-",
                         };
-                        format!("{base} {sep} {edges}")
+                        format!("{base} {sep} {context}")
                     } else {
                         base
                     }
@@ -392,13 +408,9 @@ impl TradeWindowView {
                         )
                     )
                     .to_string(),
-                    TickStatus::ArchivePending { retry_at_ms } => t!(
-                        "analytics.ticks.tape_archive_pending",
-                        expected = chrono::DateTime::from_timestamp_millis(*retry_at_ms)
-                            .map(|time| time.format("%Y-%m-%d %H:%M UTC").to_string())
-                            .unwrap_or_else(|| retry_at_ms.to_string())
-                    )
-                    .to_string(),
+                    TickStatus::ArchivePending { retry_at_ms } => {
+                        archive_pending_caption(*retry_at_ms)
+                    }
                     TickStatus::OutOfRetention { retention_ms } => t!(
                         "trade_window.source.candles_retention",
                         min = tf_min,

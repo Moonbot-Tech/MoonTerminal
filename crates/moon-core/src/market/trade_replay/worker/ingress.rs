@@ -438,7 +438,7 @@ pub(super) fn run_lane(rx: &Receiver<LaneJob>, shared: &Shared) {
                         // The same holds when the walk was abandoned and the tile store served
                         // the part of the focus it held: what it did not hold is still owed.
                         // A held-tape stage leaves the remembered bar-less answer in place: a
-                        // reopen queues the same stage, which asks no venue either.
+                        // reopen queues the same stage, which reuses the filed tape.
                         if stage.fallback.is_none() {
                             remember_store(
                                 cache,
@@ -451,8 +451,15 @@ pub(super) fn run_lane(rx: &Receiver<LaneJob>, shared: &Shared) {
                             );
                         }
                         // Normal, not an error, for the same reason as the candle send above.
+                        let outcome = if series.is_empty()
+                            && !matches!(series.tick_status, TickStatus::ArchivePending { .. })
+                        {
+                            stage.fallback.unwrap_or(TradeReplayOutcome::Ready(series))
+                        } else {
+                            TradeReplayOutcome::Ready(series)
+                        };
                         let mut served = Served {
-                            outcome: TradeReplayOutcome::Ready(series),
+                            outcome,
                             tick_stage: None,
                         };
                         let wait = arm_native_wait(&request, &mut served, Instant::now());
@@ -464,7 +471,10 @@ pub(super) fn run_lane(rx: &Receiver<LaneJob>, shared: &Shared) {
                     }
                     // Nothing held behind a bar-less answer: send that answer again, so the
                     // requester keeps it rather than an empty chart.
-                    Err(Some(_)) if stage.fallback.is_some() => {
+                    Err(Some(status))
+                        if stage.fallback.is_some()
+                            && !matches!(status, TickStatus::ArchivePending { .. }) =>
+                    {
                         let mut served = Served {
                             outcome: stage.fallback.expect("checked by the guard"),
                             tick_stage: None,
@@ -480,7 +490,9 @@ pub(super) fn run_lane(rx: &Receiver<LaneJob>, shared: &Shared) {
                         let mut series = stage.baseline.clone().unwrap_or_else(|| {
                             compose(&request, request.address.venue, stage.candles)
                         });
-                        series.tick_status = if series.source.is_ticks() {
+                        series.tick_status = if series.source.is_ticks()
+                            && !matches!(status, TickStatus::ArchivePending { .. })
+                        {
                             TickStatus::Served
                         } else {
                             status

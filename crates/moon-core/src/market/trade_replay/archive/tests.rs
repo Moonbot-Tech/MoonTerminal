@@ -116,9 +116,10 @@ fn barrier_b6_stream_guard_is_not_polled_per_chunk() {
             probes.set(probes.get() + 1);
             true
         },
+        None,
     )
     .unwrap();
-    assert_eq!(copied, 2 * 1024 * 1024);
+    assert_eq!(copied, Some(2 * 1024 * 1024));
     assert!(
         probes.get() <= 2,
         "reserve syscalls per chunk: {}",
@@ -309,9 +310,12 @@ fn barrier_b7_mid_body_latch_expires_after_24_hours() {
             "SYNTTL",
             &Coverage::one((0, 2000)),
             &ReplayGate::new(),
-            (root.path(), vec![day()], || {
-                now + Duration::from_secs(offset)
-            }),
+            ArchiveRun {
+                root: root.path(),
+                days: vec![day()],
+                now: || now + Duration::from_secs(offset),
+                cancel: None,
+            },
             (|| Some(u64::MAX), u64::MAX),
             |_| {
                 calls.set(calls.get() + 1);
@@ -476,6 +480,95 @@ fn response(bytes: Vec<u8>) -> DayResponse {
 /// Use a fixed published day so fixture rows need no wall-clock-relative timestamps.
 fn day() -> NaiveDate {
     NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()
+}
+
+/// Closing a chart after one decoded day prevents the next day's transport.
+#[test]
+fn cancellation_between_days_preserves_only_completed_tape() {
+    let root = root();
+    let route = ArchiveRoute::BybitTradingDaily;
+    let cancel = AtomicBool::new(false);
+    let clock_calls = std::cell::Cell::new(0);
+    let fetches = std::cell::Cell::new(0);
+    let now = Instant::now();
+    let fill = fill_at(
+        route,
+        "SYNCANCELUSDT",
+        &Coverage::one((0, 2 * 86_400_000 - 1)),
+        &ReplayGate::new(),
+        ArchiveRun {
+            root: root.path(),
+            days: vec![day(), day().succ_opt().unwrap()],
+            now: || {
+                let count = clock_calls.get() + 1;
+                clock_calls.set(count);
+                // The second sample records the first day's result after extraction.
+                if count == 2 {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                now
+            },
+            cancel: Some(&cancel),
+        },
+        (|| Some(u64::MAX), u64::MAX),
+        |_| {
+            fetches.set(fetches.get() + 1);
+            Ok(response(body(route)))
+        },
+    )
+    .unwrap();
+    assert_eq!(fetches.get(), 1);
+    assert_eq!(fill.covered, Coverage::one((0, 86_400_000 - 1)));
+    assert_eq!(fill.ticks.len(), 2);
+}
+
+/// Cancellation during a response body drops the partial file and does not penalize the host.
+#[test]
+fn cancellation_during_body_drops_the_incomplete_day() {
+    /// Simulate a chart closing while the transport returns a body chunk.
+    struct CloseOnRead(Arc<AtomicBool>);
+    impl Read for CloseOnRead {
+        /// Close immediately after the first chunk. A second read would be spurious.
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            assert!(!self.0.swap(true, Ordering::Relaxed));
+            buffer[0] = 0;
+            Ok(1)
+        }
+    }
+
+    let root = root();
+    let gate = ReplayGate::new();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let route = ArchiveRoute::BybitTradingDaily;
+    let market = "SYNCANCELBODYUSDT";
+    let fill = fill_at(
+        route,
+        market,
+        &Coverage::one((0, 86_400_000 - 1)),
+        &gate,
+        ArchiveRun {
+            root: root.path(),
+            days: vec![day()],
+            now: Instant::now,
+            cancel: Some(&cancel),
+        },
+        (|| Some(u64::MAX), u64::MAX),
+        |_| {
+            let mut answer = response(vec![0; 16]);
+            answer.reader = Box::new(CloseOnRead(cancel.clone()));
+            Ok(answer)
+        },
+    )
+    .unwrap();
+    let paths = day_cache::paths(root.path(), route, market, day()).unwrap();
+    assert!(
+        std::fs::read_dir(paths.file.parent().unwrap())
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    assert!(fill.covered.is_empty() && fill.ticks.is_empty() && fill.deferred.is_none());
+    assert!(gate.refused_for(route.host(), Instant::now()).is_none());
 }
 
 /// Losing UTC splitting or the publication lag would request tomorrow's missing file repeatedly.
