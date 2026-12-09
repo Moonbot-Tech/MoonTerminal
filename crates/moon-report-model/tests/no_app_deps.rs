@@ -1,6 +1,6 @@
 //! Guard the trade-report model's independence from application and I/O dependencies.
 
-/// Allow only the model's current runtime dependencies and reject app dependencies in any section.
+/// Allow only approved runtime and build dependencies and reject app dependencies in any section.
 #[test]
 fn no_app_deps() {
     const PERMITTED_DEPENDENCIES: &[&str] = &["chrono-tz"];
@@ -23,11 +23,12 @@ fn no_app_deps() {
                     .unwrap_or(name);
                 let forbidden =
                     |name| matches!(name, "rusqlite" | "ureq" | "keyring" | "moon-core");
+                // The deny-list covers all sections. The allow-list covers runtime and build dependencies.
                 assert!(
                     !forbidden(name.as_str()) && !forbidden(package),
                     "forbidden report model dependency: {name} ({package})"
                 );
-                if kind == "dependencies" {
+                if matches!(kind, "dependencies" | "build-dependencies") {
                     assert!(
                         PERMITTED_DEPENDENCIES.contains(&name.as_str())
                             && PERMITTED_DEPENDENCIES.contains(&package),
