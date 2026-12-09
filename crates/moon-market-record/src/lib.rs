@@ -3,6 +3,7 @@
 pub mod candles;
 pub mod clock;
 pub mod disk;
+pub mod fetch;
 pub mod hooks;
 pub mod ids;
 pub mod kline;

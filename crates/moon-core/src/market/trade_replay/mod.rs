@@ -48,7 +48,9 @@ use crate::market::candles::ChartCandle;
 use crate::market::{CandleReadParams, ChartHistoryBuffers, ChartHistoryRead};
 use crate::venue::{Brand, Venue};
 pub use coverage::Coverage;
-use moon_tape_model::window::{KEEP_RAW_MS, MINUTE_MS, replay_window_with};
+pub(crate) use moon_market_record::fetch::paging::TickPlan;
+pub use moon_market_record::fetch::paging::{ReplayIntent, page_spans, time_slices};
+use moon_tape_model::window::{KEEP_RAW_MS, replay_window_with};
 pub use moon_tape_model::window::{MODEL_PAD_MS, ReplayWindow};
 pub use settings::{
     adopt_larger, long_position_ms, margin_ms, min_tail_s, normalize, record_tail_ms,
@@ -76,9 +78,6 @@ pub use worker::{TickAnswer, TickQuery, query_held};
 // first entry and whose close is the last exit, and keeps the cluster within the same
 // threshold: a longer one would be walked as two ends, and the trades in between would go
 // without their tape.
-
-/// Bound each tick tile so completed groups can be shown during a long position's replay.
-const TICK_SLICE_MS: i64 = 10 * MINUTE_MS;
 
 /// Bucket widths [`fit_ticks`] tries in order, coarsest last.
 ///
@@ -237,70 +236,6 @@ pub enum TradeReplayOutcome {
     Failed(TradeReplayFailure),
 }
 
-/// Who is asking for the prints, which decides three things the requester cannot express in
-/// the window alone: which margin the walk spends its page budget on first, whether a short
-/// answer waits for the core's archive, and whether the remembered-answer ring is consulted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ReplayIntent {
-    /// A live trade window. The exit's trail is walked before the entry's lead — the part of the
-    /// picture the eye lands on. With no REST trade route, a daily archive can fill uncovered
-    /// focus days. A short answer keeps polling the core's archive for a while, since a
-    /// just-opened window asked for it and it may still arrive.
-    Chart,
-    /// A model replaying the trade off the tiles (the tuner's Entry/Exit axis). The lead before
-    /// the entry is walked before the trail: the run-up is what the entry model reads, and on a
-    /// pumped coin the trail alone exhausts a venue's page budget. No archive follow-up: the
-    /// requester reads the tiles itself once the stage has run, and thirty seconds per row of a
-    /// batch would be paid for an archive the close-time capture already filed. What it does
-    /// wait for, before filing the ring, is the core's FIRST archive answer per market and
-    /// client — a few seconds once, bounded by `market::source::archive::ARCHIVE_WAIT`, and only
-    /// for a focus the tiles do not already hold.
-    Model,
-}
-
-impl ReplayIntent {
-    /// Whether the plan walks the entry's lead before the exit's trail on a forward route.
-    pub(crate) fn lead_first(self) -> bool {
-        matches!(self, Self::Model)
-    }
-
-    /// How far outside the position the trade tiles reach — see [`MODEL_PAD_MS`]. A chart's
-    /// trade tiles are the position alone.
-    pub(crate) fn trade_pad_ms(self) -> i64 {
-        match self {
-            Self::Chart => 0,
-            Self::Model => MODEL_PAD_MS,
-        }
-    }
-
-    /// Whether an answer short of the focus arms the bounded core-archive follow-up.
-    pub(crate) fn awaits_core(self) -> bool {
-        matches!(self, Self::Chart)
-    }
-
-    /// Whether what the core's ring holds of the window is FILED into the tiles rather than
-    /// answered from. A model's requester reads the tiles, not the answer: an answer straight
-    /// from the ring — the candle stage's core-first, the tick stage's own read, the mid-walk
-    /// upgrade — reached nobody, since none of them files a tile and the close-time capture that
-    /// would have filed it never ran for a trade that closed while the terminal was down (the
-    /// autoload's rows). Filed, the ring's stretch is what the walk no longer asks the venue
-    /// for, and the held query finds it. A chart keeps the ring as an answer: its window shows
-    /// the series it is sent.
-    pub(crate) fn files_core(self) -> bool {
-        matches!(self, Self::Model)
-    }
-
-    /// Whether the remembered-answer ring is read and written for this request. A model's
-    /// request does neither: the ring is keyed by the window alone, so a chart's answer that
-    /// stopped on the page budget before its lead would be served to the model with no run-up,
-    /// and the model's own lead-first answer, stopped before its trail, would be served to the
-    /// next chart with no trail. The tiles already keep either stage from paying twice for what
-    /// the other did bring back.
-    pub(crate) fn reuses_answers(self) -> bool {
-        matches!(self, Self::Chart)
-    }
-}
-
 /// Compute the window to fetch around one trade from millisecond bounds.
 ///
 /// Uses the context rules in [`replay_window_with`] and captures the terminal's current
@@ -341,197 +276,27 @@ pub fn pages(window: ReplayWindow, bar_ms: i64, max_rows: usize) -> Vec<(i64, i6
     page_spans(window.from_ms, window.to_ms, bar_ms, max_rows)
 }
 
-/// [`pages`] over an inclusive `[from_ms, to_ms]` span rather than a trade window, for a caller
-/// with no trade (the chart's history top-up, [`crate::market::kline_fill`]).
-pub fn page_spans(from_ms: i64, to_ms: i64, bar_ms: i64, max_rows: usize) -> Vec<(i64, i64)> {
-    if bar_ms <= 0 || max_rows == 0 {
-        return Vec::new();
-    }
-    let step = bar_ms.saturating_mul(max_rows as i64);
-    let mut out = Vec::new();
-    let mut cursor = from_ms;
-    while cursor <= to_ms {
-        let end = cursor.saturating_add(step - 1).min(to_ms);
-        out.push((cursor, end));
-        if end == to_ms {
-            break;
-        }
-        cursor = end + 1;
-    }
-    out
-}
-
 /// Split one window into requests no larger than a trade route's documented query span.
-///
-/// The frozen shape [`super::worker`] and every `rest::<venue>::fetch_trades` build against:
-/// `None` answers one slice covering the whole window; `Some(span)` tiles the window into
-/// requests of at most `span` ms with no gap and no overlap, the same tiling discipline [`pages`]
-/// uses for the kline pager, just keyed on a request's time SPAN rather than its row count —
-/// several trade routes ([`super::venue_caps::TradeRoute::max_query_ms`]) cap a request's window
-/// rather than its row count.
-///
-/// A non-positive span returns no slices: unlike [`pages`], which derives its step from a
-/// `bar_ms * max_rows` product that route constants keep positive, a caller here supplies the
-/// span directly. [`super::venue_caps::TradeRoute::max_query_ms`] represents an unbounded route
-/// as `None`, so every `Some` value remains a finite vendor-imposed request window.
-///
-/// Args:
-///     window: The window to cover.
-///     max_span_ms: Widest span one request may cover, or `None` when the route documents no
-///         cap.
-///
-/// Returns:
-///     Inclusive `(from_ms, to_ms)` pairs in ascending order; empty when `max_span_ms` is
-///     `Some(n)` with `n <= 0`, which no route reports.
-pub fn time_slices(window: ReplayWindow, max_span_ms: Option<i64>) -> Vec<(i64, i64)> {
-    let Some(span) = max_span_ms else {
-        return vec![(window.from_ms, window.to_ms)];
-    };
-    if span <= 0 {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut cursor = window.from_ms;
-    while cursor <= window.to_ms {
-        let end = cursor.saturating_add(span - 1).min(window.to_ms);
-        out.push((cursor, end));
-        if end == window.to_ms {
-            break;
-        }
-        cursor = end + 1;
-    }
-    out
-}
-
-/// Tick-fetch tiles in fetch order. Every completed prefix of one focus span is contiguous, so
-/// its coverage is one stretch; a long position's plan holds two such groups (see
-/// [`ReplayWindow::focus_spans`]), and the walk's coverage is then two stretches.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TickPlan {
-    /// Trade tiles first, then adjoining margins; distant candle context is excluded.
-    pub slices: Vec<(i64, i64)>,
-    /// Leading tiles containing only the retained entry..exit interval, given extended budgets.
-    pub trade_len: usize,
-    /// How many leading entries of [`Self::slices`] cover [`ReplayWindow::focus_spans`].
-    pub focus_len: usize,
-}
-
-/// Tile only the focus spans, leaving wider context as candles.
-///
-/// Retention clips this narrow range before paging. Within each focus span the trade's own part
-/// comes first and its margins after, so a backward route starts at the exit and a forward route
-/// at the entry, spending nothing on optional margins until the trade is complete. On a long
-/// position the two spans' trade parts both precede any margin: the exit's first on a backward
-/// route, the entry's first on a forward one. Completed prefixes of one span remain contiguous,
-/// including long trades spanning several tiles and the later switch to the opposite margin.
-///
-/// Args:
-///     window: The trade and its candle context.
-///     route: Determines the query cap and paging direction; Gate keeps its existing page order.
-///     earliest_ms: Optional retention boundary, applied before splitting the trade and margins.
-///     intent: Which margin goes first on a forward route — see [`ReplayIntent`].
-///
-/// Returns:
-///     Non-overlapping tiles in fetch order, with the protected trade prefix counted separately.
+/// Plan tick tiles using the venue's query cap and paging order.
 pub(crate) fn tick_plan(
     window: ReplayWindow,
     route: venue_caps::TradeRoute,
     earliest_ms: Option<i64>,
     intent: ReplayIntent,
 ) -> TickPlan {
-    let span = match route.max_query_ms() {
-        Some(cap) if cap > 0 => TICK_SLICE_MS.min(cap),
-        _ => TICK_SLICE_MS,
-    };
-    let (_, focus_to) = window.focus();
-
-    // The trade itself is the one thing worth fetching; a route whose retention does not even
-    // reach the trade has nothing this plan can usefully prioritise.
-    if let Some(earliest) = earliest_ms {
-        if focus_to < earliest {
-            return TickPlan {
-                slices: Vec::new(),
-                trade_len: 0,
-                focus_len: 0,
-            };
-        }
-    }
-    let clip_from = |from: i64| match earliest_ms {
-        Some(earliest) => from.max(earliest),
-        None => from,
-    };
-
     let backward = matches!(
         route,
         venue_caps::TradeRoute::OkxHistoryTrades
             | venue_caps::TradeRoute::BitgetSpotFills
             | venue_caps::TradeRoute::BitgetMixFills
     );
-    let tiles = |from_ms, to_ms, reverse| {
-        let mut slices = time_slices(
-            ReplayWindow {
-                from_ms: clip_from(from_ms),
-                to_ms,
-                ..window
-            },
-            Some(span),
-        );
-        if reverse {
-            slices.reverse();
-        }
-        slices
-    };
-    // Each focus span splits into its trade part and the margins outside the position; a span
-    // that holds only one end of a long position simply has an empty margin on the other side.
-    // The trade part reaches `pad` outside the position — nothing for a chart, the model's
-    // run-up and tail for a model ([`ReplayIntent::trade_pad_ms`]).
-    let mut focus: Vec<(i64, i64)> = window.focus_spans().spans().to_vec();
-    if backward {
-        focus.reverse();
-    }
-    let pad = intent.trade_pad_ms();
-    let trade_from = window.open_ms.saturating_sub(pad);
-    let trade_to = window.close_ms.saturating_add(pad);
-    let mut slices = Vec::new();
-    for &(focus_from, focus_to) in &focus {
-        slices.extend(tiles(
-            trade_from.max(focus_from),
-            trade_to.min(focus_to),
-            backward,
-        ));
-    }
-    let trade_len = slices.len();
-    // The margins keep the single-focus order — a backward route walks the lead before the
-    // trail, a forward one the trail before the lead — across both spans of a long position. A
-    // model's request walks the lead first on either: the lead tiles are reversed, so the
-    // coverage still grows away from the trade in one stretch.
-    let mut lead = Vec::new();
-    let mut trail = Vec::new();
-    for &(focus_from, focus_to) in &focus {
-        lead.extend(tiles(
-            focus_from,
-            trade_from.saturating_sub(1).min(focus_to),
-            true,
-        ));
-        trail.extend(tiles(
-            trade_to.saturating_add(1).max(focus_from),
-            focus_to,
-            false,
-        ));
-    }
-    if backward || intent.lead_first() {
-        slices.extend(lead);
-        slices.extend(trail);
-    } else {
-        slices.extend(trail);
-        slices.extend(lead);
-    }
-    let focus_len = slices.len();
-    TickPlan {
-        slices,
-        trade_len,
-        focus_len,
-    }
+    moon_market_record::fetch::paging::tick_plan(
+        window,
+        route.max_query_ms(),
+        backward,
+        earliest_ms,
+        intent,
+    )
 }
 
 /// Thin a tick run down to a render/remember budget, coarsening only as far as needed.

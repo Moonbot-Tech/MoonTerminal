@@ -39,35 +39,14 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::venue_caps::{KlineRoute, TradeRoute};
-use crate::feed::types::Tick;
 use crate::market::candles::ChartCandle;
+pub use moon_market_record::fetch::paging::{FetchError, TradeCursor, TradePage};
 
 /// Bounded lifetime of one HTTP request.
 ///
 /// Per REQUEST, not per job: a replay that pages a wide window makes several of these, and the
 /// job-level deadline that bounds the whole thing lives with the worker instead.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// Why one request did not produce rows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FetchError {
-    /// The venue does not know this symbol. Permanent for this market; retrying cannot help.
-    UnknownSymbol,
-    /// The requested time range has expired; this does not refuse the host gate.
-    OutOfRetention,
-    /// Transport, service, or malformed-response failure that may recover.
-    Transient(String),
-    /// Invalid request parameters or range; retrying this job cannot repair the request.
-    RequestFault(String),
-    /// HTTP 429 or 418. The wait is the venue's `Retry-After` when `retry_after_s` is `Some`,
-    /// and the gate's backoff curve otherwise. Recorded on the gate by the worker, not here.
-    Throttled {
-        /// Parsed `Retry-After` seconds, or `None` when the header was missing or not an integer.
-        retry_after_s: Option<u32>,
-        /// Short ASCII diagnostic, including the status.
-        diagnostic: String,
-    },
-}
 
 /// What a response's rate-limit headers said, for the worker to apply to [`super::gate::ReplayGate`].
 ///
@@ -238,67 +217,6 @@ pub fn fetch_klines(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     Ok(rows)
-}
-
-/// Continuation token for one public-trade page.
-///
-/// SIX variants, because the venues genuinely paginate five ways and abusing one venue's
-/// semantics for another silently truncates a window: Binance walks forward by aggregate-trade
-/// id; OKX and Bitget walk BACKWARD by trade id; Gate spot walks by 1-based `page`; Gate
-/// futures walks BACKWARD by time, its `to` moved onto the oldest row seen and the rows already
-/// taken told apart by trade id — and drains by `offset` the one second a time cursor cannot
-/// enter, a second holding more prints than a page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TradeCursor {
-    /// Binance: next aggregate-trade id to ask for, walking forward.
-    FromId(u64),
-    /// Timestamp-bound `after` cursor. No current trade route emits it; OKX switches to
-    /// [`Self::LessThanId`] after its initial timestamp-bound request.
-    AfterMs(i64),
-    /// Bitget: next `idLessThan` bound, walking backward.
-    LessThanId(u64),
-    /// Gate spot: next 1-based page number.
-    Page(u32),
-    /// Gate futures: the next page is asked up to the second of `boundary_ms` (the oldest
-    /// print of the page before), and every row whose id is at or above `below_id` — the
-    /// oldest id that page took — is one it already holds. The endpoint's own `offset` is NOT
-    /// a cursor: under back-to-back requests it answered the same page for two offsets and
-    /// skipped one for the next (measured 2026-09-21 on GSTOCKBSC_USDT, five requests 100
-    /// rows apart came back as rows 0, 100, 100, 300, 300, then 500), and `last_id` is ignored
-    /// with `from`/`to` and empty without them.
-    Before { boundary_ms: i64, below_id: u64 },
-    /// Gate futures, inside ONE second that holds more prints than a page: `from`/`to` pinned
-    /// to that second and `offset` moved by the venue's row count — the one place `offset` is
-    /// used, because within a single second's rows it answered the same contiguous ids on
-    /// every probe, newest first (2026-09-21, AKE_USDT second 1789811988 with 1 451 prints:
-    /// offsets 0 and 1000 answered ids 28266599..28265600 and 28265599..28265149), where
-    /// across a window it did not. `below_id` is the boundary the drain began at and does not
-    /// move: rows at or above it are held from before, and a filter that followed the pages
-    /// down would drop the drain's own rows if the venue ever answered them oldest first.
-    /// `low_id` is the lowest id the drain took, for the boundary the walk resumes by time
-    /// from. A short page ends the drain and the walk goes back to time, up to that second's
-    /// own start.
-    Within {
-        second_s: i64,
-        offset: u32,
-        below_id: u64,
-        low_id: u64,
-    },
-}
-
-/// One fetched page of public trades.
-#[derive(Clone, Debug)]
-pub struct TradePage {
-    /// Rows in the vendor's OWN order — never sorted here. The global ascending sort and window
-    /// clip belong to [`super::worker::serve_ticks`], after every page of a stage is in.
-    pub ticks: Vec<Tick>,
-    /// Continuation, Some ONLY when this page was FULL and the window is not yet covered.
-    ///
-    /// A full Gate futures page is NEVER accepted as complete: that endpoint truncates silently
-    /// at `limit` with no error, so a full page means "ask again", never "that was all" — and
-    /// a full page that cannot be asked again (every row already taken) is a refusal, not a
-    /// `None` here.
-    pub next: Option<TradeCursor>,
 }
 
 /// Fetch one page of public trades.

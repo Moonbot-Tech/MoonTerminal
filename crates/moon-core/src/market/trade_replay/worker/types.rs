@@ -2,6 +2,12 @@
 
 use super::*;
 
+#[cfg(doc)]
+pub(super) use moon_market_record::fetch::paging::TRADE_PAGE_BUDGET;
+pub(crate) use moon_market_record::fetch::paging::{
+    TICK_BUDGET, TickAbandon, TickHarvest, TickObserver, TickVerdict,
+};
+
 /// Milliseconds per one-minute bar.
 pub(super) const BAR_MS: i64 = 60_000;
 
@@ -42,19 +48,6 @@ pub(super) const OUTCOME_CACHE_LEN: usize = 8;
 /// at 24 bytes a tick when both are pumps at the full budget, and far less on an ordinary trade.
 pub(super) const OUTCOME_CACHE_MAX_TICKS: usize = 4 * TICK_BUDGET;
 
-/// Bounds the COMPOSED series and the outcome ring for one tick series — never the in-flight
-/// fetch, which is bounded instead by [`TRADE_PAGE_BUDGET`] times a route's own page size. A
-/// budget crossed while paginating STOPS the walk and serves what is already held rather than
-/// discarding it (see the module header's degrade ladder), so this constant ceilings what gets
-/// drawn and remembered, not what a stage may fetch before giving up.
-///
-/// An emergency bound, not a working one: the largest trade ring moonproto gives the live
-/// chart (`futures_trades_capacity`, capped at 98 000), so a replay never draws more points than
-/// the main chart already does. It was 40 000, justified by a live-chart limit that had already
-/// been removed, and on a pump it thinned prints the terminal had fetched and stored whole (#938).
-/// Crossing it now thins the margins first ([`super::fit_ticks_around`]).
-pub(crate) const TICK_BUDGET: usize = 98_000;
-
 /// Bounds WALL TIME on the single worker thread for one tick stage.
 ///
 /// 60 pages at [`super::gate::ReplayGate::pace`]'s 100 ms floor plus a ~250 ms round trip is an
@@ -63,10 +56,8 @@ pub(crate) const TICK_BUDGET: usize = 98_000;
 /// than the one-or-two wide ones this constant was first sized against, and a quiet-market tile
 /// still costs one round trip apiece, so the true page count for a given window depends on how
 /// many tiles it takes as much as on how much data each holds.
+/// Protected trade tiles use [`TRADE_PAGE_BUDGET`].
 pub(super) const TICK_PAGE_BUDGET: usize = 60;
-
-/// Hard page allowance for trade-only tiles; context never receives this extension.
-pub(super) const TRADE_PAGE_BUDGET: usize = 240;
 
 /// What one answered question is remembered as.
 ///
@@ -345,96 +336,6 @@ pub(super) fn next_lane_job(queue: &mut VecDeque<LaneJob>) -> Option<LaneJob> {
         return queue.remove(index);
     }
     queue.pop_front()
-}
-
-/// Why a tick stage stopped, logged for partial harvests as well as empty abandonments.
-///
-/// `Cancelled` throws away whatever was collected because the window itself closed. Every other
-/// stop serves a non-empty harvest instead of abandoning it; see [`paginate_ticks`]. Budget
-/// and deadline stops with paid-for rows log their reason and covered span once before returning.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TickAbandon {
-    Cancelled,
-    Deadline,
-    Transient,
-    Empty,
-    UnknownSymbol,
-    /// A deterministic request rejection settles this job without refusing the host.
-    RequestFault,
-    /// The venue rejected the requested time range without refusing its host.
-    OutOfRetention,
-    OverPageBudget,
-    /// A non-focus tile would exceed the retained tick allowance.
-    OverTickBudget,
-    /// The stage's own [`TickObserver::claim`] was refused: an active refusal is already
-    /// recorded for this host by some other request, and the tick stage must respect it rather
-    /// than send anyway on the strength of a candle stage's claim that already cleared.
-    RateLimited,
-}
-
-/// What one tick stage's walk produced when it did produce something.
-#[derive(Debug)]
-pub(crate) struct TickHarvest {
-    /// Ticks collected, in the vendor's own per-page order within each slice — the global sort
-    /// and the clip to [`Self::covered`] both happen in [`serve_ticks`] after this returns, so a
-    /// test can hand in DESCENDING pages and observe that the SORT, not the pagination, is what
-    /// fixes them.
-    pub ticks: Vec<Tick>,
-    /// The stretches [`Self::ticks`] is guaranteed exhaustive over — [`serve_ticks`] clips to
-    /// these rather than to the request window, since a walk cut short still holds a complete
-    /// answer for the slices it actually finished. One stretch per contiguous group of completed
-    /// tiles: a long position's plan walks the entry's and the exit's neighbourhoods, and a
-    /// residual plan's completed tiles may be separated by stretches the store already held —
-    /// those are bridged by [`serve_ticks`] over the store, never here.
-    pub covered: Coverage,
-    /// Whether every slice of the plan was walked to completion.
-    pub complete: bool,
-    /// Whether the walk stopped because the venue itself refused (`Transient`/`UnknownSymbol`),
-    /// as opposed to our own budget or the caller cancelling — see [`serve_ticks`]'s gate-clear.
-    pub venue_refused: bool,
-    /// Why the walk stopped short, when it did; `None` for a walk that finished its plan. The
-    /// gate reads it: only a `Transient` stop is a refusal to back off from.
-    pub stop: Option<TickAbandon>,
-}
-
-/// What one tick stage's walk produced.
-///
-/// `Ready` carries the harvest exactly as walked; `Abandoned` carries the reason nothing usable
-/// resulted. See [`TickHarvest`] and [`TickAbandon`].
-#[derive(Debug)]
-pub(crate) enum TickVerdict {
-    Ready(TickHarvest),
-    Abandoned(TickAbandon),
-}
-
-/// Records the gate calls one tick stage makes, so a test can assert exactly one claim per stage
-/// and exactly one pace per fetched page, without a network or a real gate.
-///
-/// `claim` is a REAL check of the host's refusal history rather than a trust in the candle
-/// stage's: that stage ran before this one and may have been answered from a cache without
-/// asking the gate at all, so a tick stage that skipped the check would send its bounded
-/// requests blind to a refusal recorded for this host by any other request — the exact
-/// escalation-to-ban path [`ReplayGate`] exists to prevent.
-pub(crate) trait TickObserver {
-    fn claim(&mut self, host: &str) -> Result<(), u32>;
-    fn pace(&mut self, host: &str);
-    /// Whether a page that already came back closed this host for further sends.
-    ///
-    /// The opening [`Self::claim`] is the one check a stage owes before it sends anything.
-    /// This one is the stop a response just installed — a used-weight header over 75%, or a
-    /// 429 whose wait was recorded by the fetch — so the next page is not sent into it. A
-    /// test double that never records such a stop leaves the default, which is open.
-    ///
-    /// Args:
-    ///     host: The route's host, ignored by a double that has no gate.
-    ///
-    /// Returns:
-    ///     `true` when another page must not be sent.
-    fn host_closed(&mut self, _host: &str) -> bool {
-        false
-    }
-    /// Publish the completed stretches so far without claiming unfetched time between tiles.
-    fn progress(&mut self, _ticks: &[Tick], _covered: &Coverage) {}
 }
 
 /// Callback that publishes a tick snapshot to one replay window.
