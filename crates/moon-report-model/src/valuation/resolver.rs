@@ -2,12 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use moon_report_model::valuation::source::{
+use super::source::{
     FetchFailure, HYPERLIQUID_GENUINE_TICKERS, SpotCandle, SpotRateSource, validated_market_rate,
 };
 
-use super::{RateOrientation, RatePriceBasis, ResolvedRate, identity_rate};
-use crate::db::QuoteCurrency;
+use super::rates::{RateOrientation, RatePriceBasis, ResolvedRate, identity_rate};
+use crate::quote::QuoteCurrency;
 
 #[cfg(test)]
 mod tests;
@@ -54,7 +54,7 @@ struct LegObservation {
 ///
 /// Returns:
 ///     Exact-close or earliest later-open conversion, or a retryable provider outcome.
-pub(crate) fn resolve_historical_rate(
+pub fn resolve_historical_rate(
     source: &dyn SpotRateSource,
     quote: QuoteCurrency,
     requested_minute_utc: i64,

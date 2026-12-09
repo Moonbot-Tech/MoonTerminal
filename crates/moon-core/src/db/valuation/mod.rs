@@ -8,7 +8,6 @@
 mod current;
 mod health;
 mod provider;
-mod resolver;
 mod worker;
 
 #[cfg(test)]
