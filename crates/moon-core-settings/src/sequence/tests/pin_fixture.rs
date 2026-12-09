@@ -2,7 +2,7 @@
 //!
 //! After an intentional codec change, temporarily print each replayed packet with
 //! `packet_hex` and each replayed event in the two pin tests, then run
-//! `cargo test -p moon-core -- feed::live::shared_config::tests::pin:: --nocapture`.
+//! `cargo test -p moon-core-settings -- sequence::tests::pin:: --nocapture`.
 //! Review the changed literals and restore the assertions.
 
 /// Packets in send order, including all three attempts at the refused edit.

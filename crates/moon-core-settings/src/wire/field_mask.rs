@@ -7,9 +7,9 @@ use crate::model::{CoreConfig, CoreConfigArea, CoreConfigRejection};
 /// send-time diff against the latest retained snapshot picks up a concurrent core-side change as
 /// "touched" and writes it back, the exact opposite of what a mask is for.
 ///
-/// `apply_core_config` writes only the areas named here, so two edits queued before either's echo
-/// arrives cannot restore each other's fields, and the gear popup's mask — naming only the five
-/// rendered sections — cannot reach the manual block at all, checkbox on or off.
+/// The sequence applies the writable fields from the selected areas to the latest base and sends
+/// the complete snapshot. The same mask scopes the comparison when the core echoes that snapshot.
+/// Edits with disjoint masks preserve each other's fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldMask {
     /// Moonbot's autobuy page, which reaches into `signals`, its `signal_config` sub-record and two
@@ -68,10 +68,13 @@ impl FieldMask {
 
     /// The five sections the COMPACT gear popup renders, and nothing else.
     ///
-    /// Not "everything the terminal renders" any more: the expert window builds its own mask out of
-    /// the FIELDS its user actually changed (each entry of `feed::CORE_FIELDS` carries its
-    /// section's mask), and those reach sections this popup does not draw. Each surface names what
-    /// it drew.
+    /// A leverage write with this mask also applies the writable fields from General, Signals,
+    /// AutoStart and BTC blink from the queued projection. Their values can overwrite changes made
+    /// after the projection was read. The full snapshot is sent and the echo is checked within all
+    /// five areas.
+    ///
+    /// The expert window builds its own mask from the fields the user changed. Each entry in
+    /// [`crate::CORE_FIELDS`] carries its section's mask.
     ///
     /// The manual block is deliberately absent from BOTH: an OK may never change a manual-trading
     /// field, checkbox on or off — see `send_core_config`, the one applier they share.

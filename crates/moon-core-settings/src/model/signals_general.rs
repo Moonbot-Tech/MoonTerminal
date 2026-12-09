@@ -316,9 +316,11 @@ pub struct GeneralSettings {
     /// peak.
     pub trailing_on: bool,
     pub trailing_pct: f32,
-    /// `trading.panic_if_vol_drop` and `trading.vol_drop_level`: sell when the BID volume at the buy
-    /// price drops by this whole percentage.
+    /// `trading.panic_if_vol_drop`: the safe-share V-Stop flag.
     pub vstop_on: bool,
+    /// `trading.vol_drop_level`: the price offset from the buy price at which V-Stop monitors bid
+    /// volume. The [Main settings guide](https://moonbot.pro/documentation/settings-button/settings-main-tab)
+    /// describes the slider in percent of the buy price.
     pub vol_drop_level: i32,
     /// `trading.buy_iceberg` / `trading.sell_iceberg`.
     pub buy_iceberg: bool,

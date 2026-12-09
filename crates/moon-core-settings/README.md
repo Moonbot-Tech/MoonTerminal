@@ -22,16 +22,19 @@ unit or encoding is undocumented and the field is outside your edit.
 | BTC blink and alarm | `with_btc_blink` | `blink_btc_delta` and `blink_btc_delta_up` use percentage changes in the hourly BTC rate. The alarm sound is a preset. [Autostart][autostart] |
 | AutoBuy | `with_auto_buy` | Clipboard and Telegram signal detection. Token-to-keyword distance and message length count words. `x_lower_price` and `x_found_price` use price-offset percentages, and `auto_cancel_lower_buy` uses minutes. [Signal detection rules][autobuy] |
 | Special | `with_special` | Engine, logging, and screenshot settings. `auto_delete_logs` uses days, `chart_clean_up_time` uses minutes, and `max_orders` counts orders. `iceberg_step` is a price-step percentage. Screenshot profit thresholds `profit_abs` and `profit_session` are money amounts. `profit_pers`, `time_scale` and `price_scale` use percentages. [System][system], [Engine settings][engine], [Remote settings][remote] |
-| Interface | `with_interface` | Main window and chart controls. `pending_orders_spread` is a percentage offset, with a second percentage coefficient applied to the hourly market delta. The order-book zone and Panic Sell opacities use percentages. Width selections are discrete. [Market charts][charts] |
+| Interface | `with_interface` | Main window and chart controls. `pending_orders_spread` is a percentage offset. `pending_orders_spread_h_delta` is a multiplier on the coin's hourly price delta, so `0.2` adds 2 percentage points when the delta is 10%. The order-book zone and Panic Sell opacities use percentages. Width selections are discrete. [Market charts][charts] |
 | View | `with_view` | Chart, report, news, theme, and monitor preferences. `chart_candles_tick_opacity` uses an integer percentage. `report_max_lines` counts report rows. MoonDoc leaves the unit of `news_font_size` undocumented. [Candlestick display][candles] |
 | Manual, strategy buttons and hotkeys | `with_ignore_strat_sell_price` | Fixed-size presets use quote currency and hotkeys carry platform key codes. This mask writes only `ignore_strat_sell_price`. [Hotkeys][hotkeys], [Main window][window] |
 | Gestures | `with_gestures` | Place and move actions use key-and-click selector codes and move-kind selectors. When long and short move bindings are linked, `GestureSettings::move_gesture` gives the effective binding. [Hotkeys][hotkeys] |
 | Telegram | `with_telegram` | Signal channels, notification and forwarding settings, and the shared blacklist flag. MoonDoc leaves the wire unit of the message-batch setting `group_delay` undocumented. [Telegram settings][telegram] |
 | FavMarkets | `enqueue_fav_market(market, on)` | A market-name list. Read it with `fav_markets_list` or `fav_markets_has`. The queue applies each membership change to the fresh list at send time. [Favorite markets][favorites] |
 
-`FieldMask::RENDERED_SECTIONS` covers General, Leverage, Signals, AutoStart and BTC
-blink. When using it for a leverage edit, start with a fresh projection and
-preserve the other covered sections. The mask is section-level.
+`FieldMask::RENDERED_SECTIONS` selects General, Leverage, Signals, AutoStart and BTC
+blink. When a leverage edit needs a send, the sequence applies the writable fields
+from all five areas of the submitted projection to the latest retained base.
+Changes to those fields made after the projection was read can be overwritten.
+The transport sends the entire snapshot, and the mask also scopes confirmation
+to the selected areas.
 
 Manual order sizes, the selected size preset, strategy names, strategy button
 assignments, core hotkeys and `use_lev_for_take` are read-only through this writer.
@@ -55,11 +58,21 @@ for independent consumers.
   the packet was enqueued. Confirmation requires an observed snapshot.
 
 Project the current base, edit the intended fields, and call
-`sequence.enqueue(edit, mask)`. Drive the sequence with the transport, a core
-label, and an event buffer. When a new full snapshot is retained, call
-`sequence.observe_update()` and drive again to compare the echo with what was
-sent. The public-API [fake-core test][fake-core] shows the complete flow for an
-accepted edit and for a core that keeps its previous values.
+`sequence.enqueue(edit, mask)`. Drive the sequence after enqueueing, after each
+new full snapshot, and on a recurring timer. Keep the timer running while an
+edit is pending so the sequence can detect an expired echo wait or retry a send
+error even when no snapshot arrives. For example, on each snapshot event or timer
+tick:
+
+```rust,ignore
+if retained_new_full_snapshot {
+    sequence.observe_update();
+}
+sequence.drive(&transport, &core_label, &mut events);
+```
+
+The public-API [fake-core test][fake-core] exercises this sequence with an
+accepted edit and with a core that keeps its previous values.
 
 | Event | Meaning |
 |---|---|
@@ -71,8 +84,9 @@ accepted edit and for a core that keeps its previous values.
 
 `ECHO_TIMEOUT` is 10 seconds. When that wait expires, the sequence can retry
 from a fresh base without counting the missing echo as a rejection.
-`MAX_ATTEMPTS` is three sends per edit. A transport send error consumes an
-attempt and produces no `Submitted` event.
+`MAX_ATTEMPTS` is three sends per edit per connection. A transport send error
+consumes an attempt and produces no `Submitted` event. `prepare_reconnect` resets
+the send budget for queued edits.
 
 [main]: https://moonbot.pro/documentation/settings-button/settings-main-tab
 [leverage]: https://moonbot.pro/documentation/show-markets-button-and-marketstable-window/markets-table-overview
