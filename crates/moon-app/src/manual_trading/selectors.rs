@@ -10,7 +10,7 @@ use moon_core::session::CoreId;
 ///
 /// Returns:
 ///     The `Ready` cores, sorted so the requests go out in a stable order, and the count of the rest.
-pub(in crate::backend) fn ready_cores(
+pub(super) fn ready_cores(
     statuses: impl Iterator<Item = (CoreId, ConnStatus)>,
 ) -> (Vec<CoreId>, usize) {
     let mut offline = 0;
@@ -44,7 +44,7 @@ pub(in crate::backend) fn ready_cores(
 ///
 /// Returns:
 ///     The distinct markets, sorted, so the requests go out in a stable order.
-pub(in crate::backend) fn cancel_all_buys_markets(orders: &[OrderRow]) -> Vec<String> {
+pub(super) fn cancel_all_buys_markets(orders: &[OrderRow]) -> Vec<String> {
     let markets: std::collections::BTreeSet<&str> = orders
         .iter()
         .filter(|o| !o.job_is_done)
@@ -75,10 +75,7 @@ pub(in crate::backend) fn cancel_all_buys_markets(orders: &[OrderRow]) -> Vec<St
 ///
 /// Returns:
 ///     `(is_short, stop price)` for each side that had a stop, long first.
-pub(in crate::backend) fn position_stops_to_carry(
-    orders: &[OrderRow],
-    market: &str,
-) -> Vec<(bool, f64)> {
+pub(super) fn position_stops_to_carry(orders: &[OrderRow], market: &str) -> Vec<(bool, f64)> {
     let mut sides: [Option<f64>; 2] = [None, None];
     for order in orders
         .iter()

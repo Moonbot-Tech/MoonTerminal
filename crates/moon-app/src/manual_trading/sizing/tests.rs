@@ -1,6 +1,6 @@
 //! Synthetic collateral sizing regressions shared by manual orders and FireTest quote overrides.
 
-use crate::Backend;
+use super::ManualTrading;
 use moon_core::market::{MarketQuantityUnit, OrderSizeRules};
 
 /// Dividing a linear quote amount by the token price oversizes the core's money amount.
@@ -11,12 +11,16 @@ fn linear_quote_size_stays_in_account_collateral() {
         min_order_usd: Some(4.0),
     };
     assert_eq!(
-        Backend::manual_order_collateral_size(1, "XALPHA_UNIT", 12.0, 0.08, rules, || Some(1.0)),
+        ManualTrading::manual_order_collateral_size(1, "XALPHA_UNIT", 12.0, 0.08, rules, || Some(
+            1.0
+        )),
         Some(12.0)
     );
     // A non-dollar account still buys the requested USD equivalent, as manual presets did.
     assert_eq!(
-        Backend::manual_order_collateral_size(1, "XALPHA_UNIT", 12.0, 0.08, rules, || Some(2.0)),
+        ManualTrading::manual_order_collateral_size(1, "XALPHA_UNIT", 12.0, 0.08, rules, || Some(
+            2.0
+        )),
         Some(6.0)
     );
 }
@@ -29,7 +33,7 @@ fn inverse_quote_size_uses_coin_collateral_without_contract_multiplier() {
         min_order_usd: Some(4.0),
     };
     assert_eq!(
-        Backend::manual_order_collateral_size(1, "XALPHA_UNIT", 12.0, 80.0, rules, || {
+        ManualTrading::manual_order_collateral_size(1, "XALPHA_UNIT", 12.0, 80.0, rules, || {
             panic!("inverse collateral must not query the account USD rate")
         }),
         Some(0.15)
@@ -48,7 +52,9 @@ fn quote_size_refuses_below_minimum_in_both_collateral_units() {
             min_order_usd: Some(4.0),
         };
         assert_eq!(
-            Backend::manual_order_collateral_size(1, "XALPHA_UNIT", 3.0, 80.0, rules, || Some(1.0)),
+            ManualTrading::manual_order_collateral_size(1, "XALPHA_UNIT", 3.0, 80.0, rules, || {
+                Some(1.0)
+            }),
             None
         );
         let expected = match unit {
@@ -56,7 +62,9 @@ fn quote_size_refuses_below_minimum_in_both_collateral_units() {
             MarketQuantityUnit::Contracts(_) => 0.05,
         };
         assert_eq!(
-            Backend::manual_order_collateral_size(1, "XALPHA_UNIT", 4.0, 80.0, rules, || Some(1.0)),
+            ManualTrading::manual_order_collateral_size(1, "XALPHA_UNIT", 4.0, 80.0, rules, || {
+                Some(1.0)
+            }),
             Some(expected)
         );
     }
@@ -75,9 +83,14 @@ fn quote_size_requires_valid_amount_and_collateral_rate() {
         };
         for usd in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             assert_eq!(
-                Backend::manual_order_collateral_size(1, "XALPHA_UNIT", usd, 80.0, rules, || Some(
-                    1.0
-                )),
+                ManualTrading::manual_order_collateral_size(
+                    1,
+                    "XALPHA_UNIT",
+                    usd,
+                    80.0,
+                    rules,
+                    || Some(1.0)
+                ),
                 None
             );
         }
@@ -86,7 +99,14 @@ fn quote_size_requires_valid_amount_and_collateral_rate() {
             MarketQuantityUnit::Contracts(_) => (0.0, Some(1.0)),
         };
         assert_eq!(
-            Backend::manual_order_collateral_size(1, "XALPHA_UNIT", 12.0, price, rules, || rate),
+            ManualTrading::manual_order_collateral_size(
+                1,
+                "XALPHA_UNIT",
+                12.0,
+                price,
+                rules,
+                || rate
+            ),
             None
         );
     }

@@ -12,7 +12,7 @@ fn unlisted_no_route_caption_names_the_exchange() {
     assert_eq!(super::render::no_route_brand(None, Some(&venue)), "EX-XX");
 }
 
-/// New tick groups must replace a streaming snapshot without reframing or reverting to candles.
+/// Streaming and archive-pending snapshots must accept late core ticks without reframing.
 #[test]
 fn progressive_trade_ticks_preserve_view_and_accept_core_completion() {
     let _window = crate::test_support::SharedWindowGuard::take();
@@ -74,6 +74,21 @@ fn progressive_trade_ticks_preserve_view_and_accept_core_completion() {
         !delayed_core.frame,
         "a delayed archive must preserve the candle view's pan and zoom"
     );
+    let archive_pending = TradeWindowState::Ready {
+        source: TradeReplaySource::Ticks,
+        tf_min: 1,
+        tick_status: TickStatus::ArchivePending { retry_at_ms: 123 },
+        thinning: TickThinning::Raw,
+        partial: true,
+        ends: false,
+        brand: Some(moon_core::venue::Brand::Bybit),
+    };
+    let delayed_core = fold_outcome(
+        &archive_pending,
+        true,
+        &TradeReplayOutcome::Ready(series.clone()),
+    );
+    assert!(delayed_core.accept && delayed_core.restore_candle_mode && !delayed_core.frame);
     series.source = TradeReplaySource::Klines1m;
     series.ticks.clear();
     series.candles.push(moon_core::market::ChartCandle {

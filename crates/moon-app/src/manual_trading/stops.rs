@@ -1,36 +1,44 @@
 //! Manual stop overlays and pending stop reconciliation.
 
+use super::state::{ManualEdit, ManualView};
 use super::terms::{signed_stop_pct, stop_write_is_redundant};
 use super::types::{
     ManualStop, PENDING_STOP_TTL, PIN_MATCH_TTL, PendingStop, PinStep, StopIntent,
     pin_at_fill_step, stop_price,
 };
-use crate::Backend;
 use moon_core::config::{GroupExitSettings, ManualStratState};
 use moon_core::session::CoreId;
 use std::time::Instant;
 
-impl Backend {
+impl ManualView<'_> {
     /// Whether this core repeats Moonbot's own stop rule for manual-strategy orders.
     ///
     /// See [`ManualStratState::mb_logic`]. On for a core that has never had this state at all, so
     /// the answer is the same before and after the first selection is stored.
-    pub(crate) fn ms_mb_logic(&self, core: CoreId) -> bool {
+    pub fn ms_mb_logic(self, core: CoreId) -> bool {
         self.stored_manual_strat(core)
             .map(|stored| stored.mb_logic)
             .unwrap_or_else(|| ManualStratState::default().mb_logic)
     }
+}
 
+impl ManualEdit<'_> {
     /// Set this core's Moonbot-stop-rule switch. Local state; nothing is sent.
-    pub(crate) fn set_ms_mb_logic(&mut self, core: CoreId, on: bool) {
-        if self.ms_mb_logic(core) == on {
+    pub fn set_ms_mb_logic(&mut self, core: CoreId, on: bool) {
+        if self.view().ms_mb_logic(core) == on {
             return;
         }
-        let mut next = self.stored_manual_strat(core).cloned().unwrap_or_default();
+        let mut next = self
+            .view()
+            .stored_manual_strat(core)
+            .cloned()
+            .unwrap_or_default();
         next.mb_logic = on;
         self.update_server(core, |server| server.manual_strategy = Some(next.clone()));
     }
+}
 
+impl ManualView<'_> {
     /// Who owns this core's stop right now, and what it is.
     ///
     /// Read LIVE from the strategy the core will apply, not from the exit overlay: while the rule
@@ -39,7 +47,7 @@ impl Backend {
     /// from. It also settles the case the overlay cannot express — the strategy is in force but its
     /// value is unreadable — which must be STATED rather than filled in from the saved generation,
     /// a different number that no order will carry.
-    pub(crate) fn manual_stop(&self, core: CoreId) -> ManualStop {
+    pub fn manual_stop(self, core: CoreId) -> ManualStop {
         if !self.ms_mb_logic(core) {
             return ManualStop::Free;
         }
@@ -65,10 +73,12 @@ impl Backend {
     /// with it, and `edit_group_exit` swallows a stop edit that reaches it by another route — a
     /// popup left open as the mode came on. Without the second half such an edit would fall through
     /// to the SAVED generation, quietly moving a value the trader cannot see.
-    pub(crate) fn manual_stop_locked(&self, core: CoreId) -> bool {
+    pub fn manual_stop_locked(self, core: CoreId) -> bool {
         self.manual_stop(core).locked()
     }
+}
 
+impl ManualEdit<'_> {
     /// Queue the visible stop for the order about to be placed, so the order keeps the stop the
     /// trader set for IT.
     ///
@@ -90,7 +100,7 @@ impl Backend {
     ///
     /// Returns:
     ///     Whether a stop was queued, so a failed send cancels this click's and nobody else's.
-    pub(crate) fn queue_visible_stop(
+    pub fn queue_visible_stop(
         &mut self,
         core: CoreId,
         market: &str,
@@ -98,7 +108,7 @@ impl Backend {
         short: bool,
         exit: GroupExitSettings,
     ) -> bool {
-        let Some(strategy_id) = self.manual_strat_active(core) else {
+        let Some(strategy_id) = self.view().manual_strat_active(core) else {
             // A stop switched off goes out off through the barrier and has nothing to pin; a zero
             // distance is no stop either. The percent is the one the barrier stores in the core —
             // snapped to its 0.1% grid — so the pin lands on the very price the core arms and the
@@ -113,12 +123,13 @@ impl Backend {
         // Moonbot's own rule, and the default: a manual-strategy order's stop is the strategy's (or
         // its hook's), full stop. There is nothing to override because nothing here was editable —
         // `manual_stop_locked` held the SL control shut — so the whole per-order write is off.
-        if self.ms_mb_logic(core) {
+        if self.view().ms_mb_logic(core) {
             return false;
         }
         // What the trader SEES while MS is on, which is the overlay — the saved generation is not
         // on screen in this mode and must not be what the order gets.
         let (stop_on, stop_pct) = self
+            .view()
             .manual_exit_overlay(core)
             .map(|ms| (ms.stop_on, ms.stop_pct))
             .unwrap_or((exit.stop_loss_enabled, exit.stop_loss_pct));
@@ -132,8 +143,8 @@ impl Backend {
         // is how a visible -3% silently became the hook's -4.51% on 2026-09-01. A hook that names no
         // row here answers `None`, and an unknown stop is never equal to the visible one: the write
         // goes out.
-        if let Some(source) = self.exit_source_strategy(core, strategy_id)
-            && let Some((strat_on, strat_pct, _)) = self.strategy_exit(core, source)
+        if let Some(source) = self.view().exit_source_strategy(core, strategy_id)
+            && let Some((strat_on, strat_pct, _)) = self.view().strategy_exit(core, source)
         {
             // Exact equality because both sides come out of `signed_stop_pct`: the overlay compared
             // against was produced from the same strategy field by the same conversion, so an
@@ -150,7 +161,7 @@ impl Backend {
         }
         // From where the order is expected to FILL, not from the click: a long clicked above the
         // ask fills at the ask, and a stop measured from the click sat that much higher.
-        let entry = self.manual_expected_fill(core, market, price, short);
+        let entry = self.view().manual_expected_fill(core, market, price, short);
         let level = stop_price(entry, f64::from(stop_pct), short);
         // A stop that is ON but has no price is not something this write can express: without a
         // fixed level the core resolves it from the wire, the strategy or ClientSettings — the very
@@ -196,7 +207,7 @@ impl Backend {
     ///
     /// Returns:
     ///     How many stops were queued, so a close that failed to send can take back exactly those.
-    pub(crate) fn queue_position_stop_carry(&mut self, core: CoreId, market: &str) -> usize {
+    pub fn queue_position_stop_carry(&mut self, core: CoreId, market: &str) -> usize {
         let stops = self
             .session
             .store()
@@ -238,7 +249,8 @@ impl Backend {
                     .collect()
             })
             .unwrap_or_default();
-        self.pending_stops
+        self.state
+            .pending_stops
             .entry((core, market.to_string()))
             .or_default()
             .push_back(PendingStop {
@@ -253,20 +265,22 @@ impl Backend {
     ///
     /// A pending stop waits for the next order to appear in its market, so an order command that
     /// failed to send must take its stop with it rather than leave it to catch an unrelated one.
-    pub(crate) fn cancel_pending_stop(&mut self, core: CoreId, market: &str) {
+    pub fn cancel_pending_stop(&mut self, core: CoreId, market: &str) {
         let key = (core, market.to_string());
         // The click that failed is the one queued last; earlier clicks still wait for theirs.
         let dropped = self
+            .state
             .pending_stops
             .get_mut(&key)
             .and_then(|queue| queue.pop_back())
             .is_some();
         if self
+            .state
             .pending_stops
             .get(&key)
             .is_some_and(|queue| queue.is_empty())
         {
-            self.pending_stops.remove(&key);
+            self.state.pending_stops.remove(&key);
         }
         if dropped {
             log::debug!(
@@ -287,12 +301,12 @@ impl Backend {
     /// may rest for hours, and its stop must still be measured from wherever it finally fills.
     ///
     /// Returns whether anything was applied, so the caller knows to repaint.
-    pub(crate) fn tick_pending_stops(&mut self) -> bool {
-        if self.pending_stops.is_empty() && self.stops_at_fill.is_empty() {
+    pub fn tick_pending_stops(&mut self) -> bool {
+        if self.state.pending_stops.is_empty() && self.state.stops_at_fill.is_empty() {
             return false;
         }
         let mut applied = Vec::new();
-        for ((core, market), queue) in &self.pending_stops {
+        for ((core, market), queue) in &self.state.pending_stops {
             // Uids already given to an earlier click of this tick, or already waiting for a pin:
             // each order takes ONE intent, the oldest still looking for it.
             let mut claimed: Vec<u64> = Vec::new();
@@ -312,7 +326,7 @@ impl Backend {
                             order.closed_ms.is_none()
                             && !pending.before_uids.contains(&order.uid)
                             && !claimed.contains(&order.uid)
-                            && !self.stop_bound_uids.contains(&(*core, order.uid))
+                            && !self.state.stop_bound_uids.contains(&(*core, order.uid))
                             // A pin is for a BARE order: a bot or strategy order opening on the
                             // same market inside the window must never take a manual click's stop.
                             && (!matches!(pending.intent, StopIntent::AtFill { .. })
@@ -355,10 +369,10 @@ impl Backend {
         let mut sent = false;
         for (core, market, index, target) in applied {
             let key = (core, market.clone());
-            if let Some(queue) = self.pending_stops.get_mut(&key) {
+            if let Some(queue) = self.state.pending_stops.get_mut(&key) {
                 queue.remove(index);
                 if queue.is_empty() {
-                    self.pending_stops.remove(&key);
+                    self.state.pending_stops.remove(&key);
                 }
             }
             let Some((uid, intent)) = target else {
@@ -367,7 +381,7 @@ impl Backend {
             };
             // Whatever happens next, this order has had its click: a later intent queued before it
             // appeared must not bind to it again.
-            self.stop_bound_uids.insert((core, uid));
+            self.state.stop_bound_uids.insert((core, uid));
             match intent {
                 StopIntent::Now(form) | StopIntent::Carry(form) => {
                     log::info!("core {core} market {market} order {uid}: applying the queued stop");
@@ -381,7 +395,7 @@ impl Backend {
                     log::info!(
                         "core {core} market {market} order {uid}: stop {pct}% to pin at the fill"
                     );
-                    self.stops_at_fill.insert((core, uid), pct);
+                    self.state.stops_at_fill.insert((core, uid), pct);
                 }
             }
         }
@@ -397,11 +411,11 @@ impl Backend {
     /// first and the table only on its own, slower publication, so a table lookup would forget a
     /// just-bound order and let a later click bind to it again.
     fn forget_closed_bound_uids(&mut self) {
-        if self.stop_bound_uids.is_empty() {
+        if self.state.stop_bound_uids.is_empty() {
             return;
         }
         let store = self.session.store();
-        self.stop_bound_uids.retain(|(core, uid)| {
+        self.state.stop_bound_uids.retain(|(core, uid)| {
             store.core(*core).is_some_and(|data| {
                 data.order_lines
                     .order_state(*uid)
@@ -416,7 +430,7 @@ impl Backend {
     fn pin_filled_stops(&mut self) -> bool {
         let mut done = Vec::new();
         let mut sent = false;
-        for (&(core, uid), &pct) in &self.stops_at_fill {
+        for (&(core, uid), &pct) in &self.state.stops_at_fill {
             let data = self.session.store().core(core);
             let row = data.and_then(|data| data.orders.iter().find(|row| row.uid == uid));
             // Not in the order table yet is not "closed": the binding came from the order lines,
@@ -466,7 +480,7 @@ impl Backend {
             }
         }
         for key in done {
-            self.stops_at_fill.remove(&key);
+            self.state.stops_at_fill.remove(&key);
         }
         sent
     }

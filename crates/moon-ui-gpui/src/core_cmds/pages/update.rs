@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Show the known version and route the user to the shared Updates window.
+/// Show the known version and route the user to the Core Status tab's Updates chip.
 pub(super) fn build(_: &CoreFacts, view: &ViewState) -> Page {
     let why = view
         .latest

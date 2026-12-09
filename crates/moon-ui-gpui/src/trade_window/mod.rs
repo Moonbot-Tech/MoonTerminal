@@ -341,6 +341,12 @@ pub(super) fn fold_outcome(
     outcome: &TradeReplayOutcome,
 ) -> Fold {
     let accept = match state {
+        // Venue publication is deferred, but the core may still deliver its archive.
+        TradeWindowState::Ready {
+            tick_status: TickStatus::ArchivePending { .. },
+            ..
+        } => matches!(outcome, TradeReplayOutcome::Ready(series)
+            if series.source == TradeReplaySource::CoreTicks && !series.is_empty()),
         // Pending candles may become streaming ticks; further groups replace those ticks until
         // a final answer settles the caption. Never regress a visible tape to candles or an error.
         TradeWindowState::Ready { tick_status, .. } => {
@@ -1128,7 +1134,10 @@ impl TradeWindowView {
         }
         let gap = moon_core::market::trade_replay::saved_chart::classify(&outcome);
         self.state = match outcome {
-            TradeReplayOutcome::Ready(series) if series.is_empty() => {
+            TradeReplayOutcome::Ready(series)
+                if series.is_empty()
+                    && !matches!(series.tick_status, TickStatus::ArchivePending { .. }) =>
+            {
                 TradeWindowState::Empty(TradeReplayEmpty::NoDataInWindow)
             }
             TradeReplayOutcome::Ready(series) => {
@@ -1146,7 +1155,9 @@ impl TradeWindowView {
                 let tick_status = series.tick_status;
                 let thinning = series.thinning;
                 let partial = series.partial;
-                let ends = series.window.focus_spans().is_split() && series.covered.is_split();
+                let focus = series.window.focus_spans();
+                let ends =
+                    focus.is_split() && series.covered.is_split() && series.covered.covers(&focus);
                 let brand = series.venue.map(|venue| venue.brand);
                 if fold.restore_candle_mode {
                     self.restore_candle_mode(cx);

@@ -634,6 +634,10 @@ impl AppConfig {
         }
 
         log::warn!("конфиг не найден — добавь сервера в Настройках");
+        // Asked BEFORE anything below can write: `profile_age` answers from the disk as it was at
+        // launch, and `meta_load` from this process's own read.
+        let first_run =
+            profile_age() == ProfileAge::FirstRun && meta_load == toml_io::ConfigLoad::Absent;
         // Even an empty config must name the optional store floor; see `UidCounter` for why.
         let fresh = Self {
             theme,
@@ -668,7 +672,32 @@ impl AppConfig {
             settings_unreadable,
             ..Self::blank(uid_floor)
         };
+        if first_run {
+            fresh.persist_first_run_settings();
+        }
         Ok(fresh)
+    }
+
+    /// Write `settings.toml` for a brand-new profile, so the next launch sees what this one showed.
+    ///
+    /// Without it the first-run look lives in memory only. The first session still writes
+    /// `layout.toml`, `docks.json` and the chart files, so the next launch is
+    /// [`ProfileAge::Established`]; there an absent `settings.toml` resolves to the field's serde
+    /// default, and a user who never touched the theme opens Light once and Dark ever after.
+    ///
+    /// Only the plaintext half is written. A full [`Self::save`] would also create `servers.enc`
+    /// with fresh key material before the user has added a core or chosen a password, which is the
+    /// connect wizard's decision to make, not startup's. A failure is logged and left at that: the
+    /// session runs on the in-memory config as it did before this write existed.
+    fn persist_first_run_settings(&self) {
+        let (_, settings) = self.split_files();
+        match store::write_settings(&settings) {
+            Ok(()) => log::info!(
+                "first run: settings.toml written (theme {:?})",
+                self.ui_theme_mode
+            ),
+            Err(e) => log::warn!("first run: could not write settings.toml: {e:#}"),
+        }
     }
 
     /// Build the environment-backed plaintext config when that mode is enabled.
@@ -967,31 +996,7 @@ impl AppConfig {
 
     /// Write a validated immutable authority without assigning identities on a discarded copy.
     fn write_prepared(&self) -> anyhow::Result<()> {
-        let (sf, meta) = reconcile::split(
-            &self.servers,
-            &self.groups,
-            &self.core_groups,
-            self.language,
-            self.market_mode,
-            self.charts_split_by_core,
-            self.charts_stack_scroll,
-            self.charts_stack_compress,
-            self.chart_stack_height,
-            self.separate_control_zones,
-            self.main_idle_close_secs,
-            self.log_to_file,
-            self.log_retention_days,
-            self.ui_theme_mode,
-            self.ui_scale,
-            self.chart_memory_percent,
-            self.core_sort,
-            self.report_valuation_mode,
-            self.live_scope,
-            self.number_notation,
-            self.confirm_quit,
-            self.next_uid.get(),
-            self.telegram.clone(),
-        );
+        let (sf, meta) = self.split_files();
         // Refuse an unwritable servers.enc BEFORE the pair write starts. Failing inside the block
         // below would leave the "replacement in progress" marker behind with settings.toml never
         // written, turning a refusal into a permanently half-replaced pair.
@@ -1015,6 +1020,39 @@ impl AppConfig {
         // Detect badges stay best-effort after the pair write; they do not fail Save.
         self.badges.save();
         Ok(())
+    }
+
+    /// Lay this config out as the two files it is stored in: `servers.enc` and `settings.toml`.
+    ///
+    /// The one place the field list is spelled, shared by the full save and the first-run
+    /// settings write, so the settings a first run leaves behind cannot drift from what a full
+    /// save would have written for the same config.
+    fn split_files(&self) -> (schema::ServersFile, schema::SettingsFile) {
+        reconcile::split(
+            &self.servers,
+            &self.groups,
+            &self.core_groups,
+            self.language,
+            self.market_mode,
+            self.charts_split_by_core,
+            self.charts_stack_scroll,
+            self.charts_stack_compress,
+            self.chart_stack_height,
+            self.separate_control_zones,
+            self.main_idle_close_secs,
+            self.log_to_file,
+            self.log_retention_days,
+            self.ui_theme_mode,
+            self.ui_scale,
+            self.chart_memory_percent,
+            self.core_sort,
+            self.report_valuation_mode,
+            self.live_scope,
+            self.number_notation,
+            self.confirm_quit,
+            self.next_uid.get(),
+            self.telegram.clone(),
+        )
     }
 
     /// The uid a first core is issued on a freshly loaded, never-used installation.

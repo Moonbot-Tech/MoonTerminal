@@ -122,7 +122,7 @@ pub enum TickStatus {
     Streaming,
     /// Candle context is visible while a bounded native-archive follow-up remains active.
     AwaitingCore,
-    /// Usable native ticks are visible, but broad candle context could not be loaded.
+    /// Usable ticks are visible, but broad candle context could not be loaded.
     ContextUnavailable,
     /// This build knows no public trade source for this market. Retrying cannot help.
     NoRoute,
@@ -243,8 +243,9 @@ pub enum TradeReplayOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReplayIntent {
     /// A live trade window. The exit's trail is walked before the entry's lead — the part of the
-    /// picture the eye lands on — and an answer short of the focus keeps polling the core's
-    /// archive for a while, since a just-opened window asked for it and it may still arrive.
+    /// picture the eye lands on. With no REST trade route, a daily archive can fill uncovered
+    /// focus days. A short answer keeps polling the core's archive for a while, since a
+    /// just-opened window asked for it and it may still arrive.
     Chart,
     /// A model replaying the trade off the tiles (the tuner's Entry/Exit axis). The lead before
     /// the entry is walked before the trail: the run-up is what the entry model reads, and on a

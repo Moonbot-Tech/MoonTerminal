@@ -1,6 +1,6 @@
 # MoonTerminal Architecture
 
-Last updated: 2026-12-06.
+Last updated: 2026-12-08.
 
 This document describes the terminal's current public architecture and deliberately omits old
 experimental migration plans.
@@ -9,6 +9,12 @@ experimental migration plans.
 
 - `moon-core` — UI-agnostic core: connections, config, sessions, market state, reports.
 - `moon-tape-model` — trade replay, verification, and strategy fitting from caller-supplied market data.
+- `moon-app` — GUI-free app rules: the Detects feed's admission rule (`moon_app::detects`) and
+  manual trading (`moon_app::manual_trading` — order sizing and terms, exits, per-order stops,
+  Panic Sell, the per-core manual-strategy selection). The terminal calls them today, its
+  `Backend` through one-line delegates in `backend/manual_trading.rs`; the station is to link
+  the same crate so the Mini App sees what the desktop sees. It never depends on GPUI or MoonUI;
+  `tests/boundary.rs` fails if it does.
 - `moon-chart` — chart math: time/price view, phase-clean default scale, pan/zoom, axes.
 - `moon-tg` — the Telegram bot and Mini App over `moon-core`'s transport: chat reports, labels,
   Mini App routes, pairing. The terminal and the station each host it through `TgHost`.
@@ -107,6 +113,11 @@ wake signature and the pane geometry cache track strategy and schema revisions, 
 apply without waiting for an order price change.
 
 ## Manual trading: the group owns the visible parameters
+
+The logic lives in `moon_app::manual_trading`, GUI-free: it runs on a `ManualView` / `ManualEdit`
+that borrows its `ManualTrading` state with the session and the config, and it returns refusals as
+values the host words itself. The terminal resolves the window group's active trading core and the
+strategy-edit toast in its `Backend` delegates.
 
 A manual order has two settings sources with deliberately different ownership:
 

@@ -24,6 +24,15 @@ enum Route {
     Open,
 }
 
+/// What the command window and its Settings owner must do for the selected route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CommandWindowAction {
+    /// Leave the owned command-window chain in place.
+    Keep,
+    /// Close Commands and minimize Settings so neither owned window covers the group.
+    CloseAndMinimizeSettings,
+}
+
 /// Panel and workspace facts needed to choose a route.
 struct RouteState {
     /// Auto always keeps operational panels group-owned and forbids detachment.
@@ -42,6 +51,29 @@ fn route(state: RouteState) -> Route {
         Route::Raise
     } else {
         Route::Open
+    }
+}
+
+/// Only the group-focus route needs the owned command-window chain moved out of the way.
+fn command_window_action(route: Route) -> CommandWindowAction {
+    match route {
+        Route::Focus => CommandWindowAction::CloseAndMinimizeSettings,
+        Route::Raise | Route::Open => CommandWindowAction::Keep,
+    }
+}
+
+/// Dispatch both window requests in the order that leaves no owned window covering the group.
+fn dispatch_command_window_action(
+    action: CommandWindowAction,
+    close_command: impl FnOnce(),
+    minimize_settings: impl FnOnce(),
+) {
+    match action {
+        CommandWindowAction::Keep => {}
+        CommandWindowAction::CloseAndMinimizeSettings => {
+            close_command();
+            minimize_settings();
+        }
     }
 }
 
@@ -75,6 +107,9 @@ pub(super) fn updates_row_for_core(
 }
 
 /// Show Core Status for `uid` in Updates mode without introducing a second updater surface.
+///
+/// This opener is called by the core command window. On the group-focus route, close that window
+/// and minimize its Settings owner before activation so neither owned window covers Core Status.
 pub(crate) fn open_updates(backend: &Entity<Backend>, uid: u64, window: &mut Window, cx: &mut App) {
     let Some((group, state, group_open)) = route_state(backend, uid, cx) else {
         log::warn!("core updates opener: unknown core uid {uid}");
@@ -88,7 +123,13 @@ pub(crate) fn open_updates(backend: &Entity<Backend>, uid: u64, window: &mut Win
         backend.mark_backend_dirty(cx);
     });
 
-    match route(state) {
+    let route = route(state);
+    dispatch_command_window_action(
+        command_window_action(route),
+        || window.remove_window(),
+        || crate::window::windowing::minimize_settings(backend, cx),
+    );
+    match route {
         Route::Focus => focus_group(backend, &group, cx),
         Route::Raise => {
             crate::window::detached::raise_existing(backend, &group, PANEL, cx);
