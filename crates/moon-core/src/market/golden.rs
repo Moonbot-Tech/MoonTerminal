@@ -23,8 +23,8 @@ pub fn write_fixture(dir: &Path, clock_ms: i64) -> anyhow::Result<()> {
     let _clock = fixture_clock(clock_ms)?;
     std::fs::create_dir_all(dir)?;
     let minute = clock_ms.div_euclid(60_000) * 60_000 - 600_000;
-    let cache =
-        TradeCache::open_fixture(dir.join("trades.sqlite")).context("start trade fixture writer")?;
+    let cache = TradeCache::open_fixture(dir.join("trades.sqlite"))
+        .context("start trade fixture writer")?;
     write_trades(cache, minute, TileSource::Core)?;
 
     price_recorder::write_golden_fixture(
