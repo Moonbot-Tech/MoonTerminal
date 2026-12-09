@@ -272,6 +272,9 @@ pub(crate) enum Op {
         replace: bool,
         reply: mpsc::Sender<rusqlite::Result<usize>>,
     },
+    /// Fixture barrier that acknowledges after the SQLite connection has closed.
+    #[cfg(feature = "test-support")]
+    CloseFixture { reply: mpsc::Sender<()> },
 }
 
 /// How long a caller on the background executor waits for an answer about the kept days: behind
@@ -351,11 +354,15 @@ impl KlineCache {
         let (tx, rx) = mpsc::sync_channel::<Op>(OP_QUEUE_CAP);
         let pruned = Arc::new((Mutex::new(false), Condvar::new()));
         let worker_pruned = Arc::clone(&pruned);
+        #[cfg(any(test, feature = "test-support"))]
+        let clock = crate::util::time::frozen_clock();
         #[cfg(test)]
         let delay_prune = DELAY_PRUNE_FOR_TEST.with(|delay| delay.get());
         std::thread::Builder::new()
             .name("kline-cache".into())
             .spawn(move || {
+                #[cfg(any(test, feature = "test-support"))]
+                let _clock = crate::util::time::freeze_clock(clock);
                 #[cfg(test)]
                 DELAY_PRUNE_FOR_TEST.with(|delay| delay.set(delay_prune));
                 run(conn, rx, worker_pruned);
@@ -363,6 +370,19 @@ impl KlineCache {
             .ok()?;
         log::info!("kline cache открыт: {}", path.display());
         Some(Self { tx, pruned })
+    }
+
+    /// Wait for queued fixture writes and close the database before enumerating its files.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn close_fixture(self, timeout: Duration) -> anyhow::Result<()> {
+        let (reply, closed) = mpsc::channel();
+        anyhow::ensure!(
+            self.tx.send(Op::CloseFixture { reply }).is_ok(),
+            "kline fixture writer disconnected"
+        );
+        closed.recv_timeout(timeout)?;
+        Ok(())
     }
 
     /// What the cache holds of kind 1, for building the list of kept days ([`kept`]).
@@ -809,6 +829,12 @@ fn run(conn: rusqlite::Connection, rx: mpsc::Receiver<Op>, pruned: Arc<(Mutex<bo
         std::collections::HashSet::new();
     while let Ok(op) = rx.recv() {
         match op {
+            #[cfg(feature = "test-support")]
+            Op::CloseFixture { reply } => {
+                drop(conn);
+                let _ = reply.send(());
+                return;
+            }
             Op::Merge {
                 exchange,
                 market,

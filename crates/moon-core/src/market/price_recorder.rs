@@ -52,6 +52,58 @@ mod store;
 pub use lines::{StoredPriceLines, StoredPriceSpan, load_lines};
 pub use store::{FundingRate, PriceSample, PriceSpan, read, read_bounded};
 
+/// File two samples and a funding change using the live store's encoder and transaction.
+#[cfg(feature = "test-support")]
+pub(super) fn write_golden_fixture(
+    path: &std::path::Path,
+    exchange: &str,
+    market: &str,
+    start: i64,
+) -> anyhow::Result<()> {
+    let mut store = Store::open(path)?;
+    let bytes = store.write(&[Filed {
+        exchange: exchange.into(),
+        market: market.into(),
+        segment: ring::Segment {
+            from_ms: start,
+            to_ms: start + 4_000,
+            points: vec![
+                ring::Point {
+                    t_ms: start,
+                    bid: 10.0,
+                    ask: 10.5,
+                    mark: 10.25,
+                },
+                ring::Point {
+                    t_ms: start + 2_000,
+                    bid: 11.0,
+                    ask: 11.5,
+                    mark: 11.25,
+                },
+            ],
+            funding: vec![ring::Funding {
+                t_ms: start + 2_000,
+                rate: -0.00025,
+                next_ms: start + 28_800_000,
+            }],
+        },
+    }])?;
+    anyhow::ensure!(bytes > 0, "price fixture wrote no data");
+    Ok(())
+}
+
+/// Read a price fixture via the regular reader with an isolated path.
+#[cfg(feature = "test-support")]
+pub(super) fn read_golden_fixture(
+    path: &std::path::Path,
+    exchange: &str,
+    market: &str,
+    from_ms: i64,
+    to_ms: i64,
+) -> rusqlite::Result<Vec<PriceSpan>> {
+    store::read_at(path, exchange, market, from_ms, to_ms)
+}
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};

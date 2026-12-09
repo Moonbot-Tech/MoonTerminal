@@ -316,6 +316,9 @@ enum Op {
         /// Release an optional caller-owned reservation after all preceding writes finish.
         reservation: Option<Box<dyn Send>>,
     },
+    /// Fixture barrier that acknowledges after the SQLite connection has closed.
+    #[cfg(feature = "test-support")]
+    CloseFixture { reply: mpsc::Sender<()> },
     /// Drop the spans written longest ago until this many packed bytes are gone, and give the
     /// pages back to the disk ([`evict`]).
     Evict { bytes: i64 },
@@ -371,9 +374,13 @@ impl TradeCache {
         disk: Option<DiskProbe>,
     ) -> Option<Self> {
         let (tx, rx) = mpsc::sync_channel::<Op>(OP_QUEUE);
+        #[cfg(any(test, feature = "test-support"))]
+        let clock = crate::util::time::frozen_clock();
         std::thread::Builder::new()
             .name("trade-cache".into())
             .spawn(move || {
+                #[cfg(any(test, feature = "test-support"))]
+                let _clock = crate::util::time::freeze_clock(clock);
                 let mut conn = match rusqlite::Connection::open(&path) {
                     Ok(c) => c,
                     Err(e) => {
@@ -618,6 +625,19 @@ impl TradeCache {
                 }
             }
         }
+    }
+
+    /// Wait for queued fixture writes and close the database before enumerating its files.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn close_fixture(self, timeout: Duration) -> anyhow::Result<()> {
+        let (reply, closed) = mpsc::channel();
+        anyhow::ensure!(
+            self.tx.send(Op::CloseFixture { reply }).is_ok(),
+            "trade fixture writer disconnected"
+        );
+        closed.recv_timeout(timeout)?;
+        Ok(())
     }
 
     /// Keep a reservation alive through the existing queue barrier, including writer failures.
@@ -948,6 +968,8 @@ fn run(
         if let Some(pending) = compacting.take() {
             // One queued live op interleaves with every bounded vacuum step.
             match rx.try_recv() {
+                #[cfg(feature = "test-support")]
+                Ok(op @ Op::CloseFixture { .. }) => deferred.push_back(op),
                 Ok(op @ (Op::TrimStart { .. } | Op::CompactFull { .. })) => {
                     deferred.push_back(op);
                 }
@@ -982,6 +1004,12 @@ fn run(
                 Err(_) => return,
             }
         };
+        #[cfg(feature = "test-support")]
+        if let Op::CloseFixture { reply } = op {
+            drop(conn);
+            let _ = reply.send(());
+            return;
+        }
         let op = batch_inserts(op, &rx, &mut deferred);
         let snapshot = held;
         compacting = serve(&conn, op, &mut held, || {
@@ -1180,6 +1208,8 @@ fn serve(
             drop(reservation);
             let _ = reply.send(());
         }
+        #[cfg(feature = "test-support")]
+        Op::CloseFixture { .. } => unreachable!("fixture shutdown is handled in run"),
         Op::Evict { bytes } => match evict::evict_oldest(conn, *held, bytes) {
             Ok(evict::Evicted::Freed {
                 held: after,

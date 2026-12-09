@@ -8,6 +8,9 @@
 //! makes each core its own provider (see `MarketDataMode`).
 
 pub mod candles;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod golden;
 pub mod kline_cache;
 pub mod kline_fill;
 pub mod listing;
