@@ -67,8 +67,8 @@ pub enum CoreConfigArea {
 }
 
 /// What a shared-config echo disagreed with the terminal about, restricted to the fields THIS edit
-/// actually asked to change — never the whole projection; see `feed::live::shared_config`'s module
-/// doc and [`crate::FieldMask`]. `moon-core` cannot localize (`rust_i18n::i18n!` is
+/// actually asked to change — never the whole projection; see `crate::sequence` and
+/// [`crate::FieldMask`]. This crate, like `moon-core`, cannot localize (`rust_i18n::i18n!` is
 /// declared once in `moon-ui-gpui/src/main.rs`), so this reaches the UI as typed data and is
 /// captioned there, the same discipline `ConnFaultKind` and [`crate::CoreHotkeyAction`]
 /// follow.

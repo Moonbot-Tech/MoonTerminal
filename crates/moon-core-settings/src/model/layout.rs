@@ -33,7 +33,7 @@ pub struct CoreStratButtons {
 }
 
 /// One platform-level hotkey action the core assigns a single key to, decoupled from moonproto so
-/// this crate never carries a pre-built localized label: `moon-core` cannot localize
+/// this crate, like `moon-core`, cannot localize
 /// (`rust_i18n::i18n!` is declared once in `moon-ui-gpui/src/main.rs`), so a hotkey action reaches
 /// the UI as this enum and is captioned there, the same discipline `ConnFaultKind`
 /// follows.
@@ -152,7 +152,7 @@ pub struct ManualSettings {
 
 /// Hand-written: a core holding one non-finite `order_sizes` preset must still compare equal to
 /// itself. A `derive`d `PartialEq` uses IEEE `f64` equality, where `NaN != NaN`, so
-/// `feed::live::shared_config::edit_satisfied` would then be PERMANENTLY false for that core and
+/// `crate::sequence::satisfaction::edit_satisfied` would then be PERMANENTLY false for that core and
 /// every gear-popup OK on it would burn all three `MAX_ATTEMPTS` and hit the give-up log — the
 /// same reason `session/store.rs`'s compare-then-bump and `shell/core_settings/draft.rs`'s
 /// `draft == seed` need this on the type rather than only at one call site. This is therefore an

@@ -70,7 +70,7 @@ pub struct AutoStartSettings {
     /// The wire stores a `f64` fraction (0.9999 ≈ 23:59) whose precision exceeds one minute, so a
     /// blind round-trip through minutes would rewrite a value the user never touched. Applying an
     /// edit therefore writes the fraction back ONLY when the minute value actually changed; see
-    /// `feed::live::shared_config::apply_auto_start`.
+    /// `crate::wire::wire_writers::apply_auto_start`.
     pub work_time_from_min: u16,
     /// Window end as minutes since midnight, under the same round-trip rule as
     /// [`Self::work_time_from_min`].
@@ -162,7 +162,7 @@ pub struct AutoStartSettings {
 
 /// Hand-written for the reason [`GeneralSettings`]'s is, and this area needs it most: EIGHT of its
 /// fields come off the wire as `f64`, and one non-finite among them makes the area never equal
-/// itself — so `feed::live::shared_config` can neither confirm a write naming it nor recognise one
+/// itself — so `crate::sequence` can neither confirm a write naming it nor recognise one
 /// as already satisfied, and every such OK burns its whole retry budget.
 impl PartialEq for AutoStartSettings {
     fn eq(&self, other: &Self) -> bool {
@@ -335,7 +335,7 @@ pub struct GeneralSettings {
 
 /// Hand-written for the reason [`crate::SpecialSettings`]'s is: `take_profit_pct` comes off the wire as
 /// `f64`, and a core holding a non-finite one must still compare equal to itself, or
-/// `feed::live::shared_config::edit_satisfied` is false for it forever and every OK on that core
+/// `crate::sequence::satisfaction::edit_satisfied` is false for it forever and every OK on that core
 /// burns its whole retry budget.
 impl PartialEq for GeneralSettings {
     fn eq(&self, other: &Self) -> bool {

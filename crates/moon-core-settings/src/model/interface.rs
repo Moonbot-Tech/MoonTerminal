@@ -205,7 +205,7 @@ pub struct InterfaceSettings {
 /// Hand-written for the same reason [`crate::ManualSettings`]'s is: the two spreads are `f64` read off the
 /// wire, and a core holding a non-finite one must still compare equal to ITSELF. Under a derived
 /// `PartialEq` it would not — IEEE says `NaN != NaN` — and
-/// `feed::live::shared_config::edit_satisfied` would then be permanently false for that core, so
+/// `crate::sequence::satisfaction::edit_satisfied` would then be permanently false for that core, so
 /// every OK on it would burn all three attempts and give up.
 impl PartialEq for InterfaceSettings {
     fn eq(&self, other: &Self) -> bool {

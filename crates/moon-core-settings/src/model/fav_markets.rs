@@ -7,7 +7,7 @@
 //!
 //! Written as a DELTA, never as a whole list: the core writes this field too, so
 //! [`fav_markets_set`] is applied to the core's own snapshot at send time — see
-//! `feed::live::shared_config::SharedConfigSequence::enqueue_fav_market`.
+//! [`crate::SharedConfigSequence::enqueue_fav_market`].
 
 /// Markets named by one `trading.fav_markets` string, in the order the core lists them.
 ///

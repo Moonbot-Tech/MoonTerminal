@@ -163,7 +163,7 @@ pub struct SpecialSettings {
 
 /// Hand-written for the reason [`crate::ManualSettings`]'s is: three of these come off the wire as `f64`,
 /// and a core holding a non-finite one must still compare equal to itself, or
-/// `feed::live::shared_config::edit_satisfied` is false for any mask naming this area, forever.
+/// `crate::sequence::satisfaction::edit_satisfied` is false for any mask naming this area, forever.
 impl PartialEq for SpecialSettings {
     fn eq(&self, other: &Self) -> bool {
         // Destructured for the reason [`crate::GeneralSettings`]'s is.

@@ -1,16 +1,25 @@
+//! Planner coverage for masked writes, echo confirmation and retry ordering.
+
 use moonproto::shared_config::SharedConfig;
 
 use super::{
     FieldMask, MAX_ATTEMPTS, QueuedOp, SentAsk, SequenceAction, SharedConfigSequence,
     apply_core_config, core_config_from_proto, edit_satisfied,
 };
-use crate::feed::{AutoStartSettings, CoreConfig, CoreConfigEditEvent, CoreConfigEditResult};
+use crate::{AutoStartSettings, CoreConfig, CoreConfigEditEvent, CoreConfigEditResult};
 
 mod pin;
+mod pin_fixture;
+mod transport;
 
-/// Core id these tests plan against. Only ever reaches the log line naming the core, so its value
-/// is arbitrary; the planner's decisions do not read it.
-const TEST_CORE: u64 = 1;
+/// Label only used in log messages.
+const TEST_CORE: &str = "CORE_A";
+
+/// Keep existing diagnostic filters selecting the extracted writer's events.
+#[test]
+fn log_target_matches_original_module() {
+    assert_eq!(super::LOG_TARGET, "moon_core::feed::live::shared_config");
+}
 
 /// Build a write out of a base config's own projection, changed by `mutate`.
 fn edit_from(cfg: &SharedConfig, mutate: impl FnOnce(&mut AutoStartSettings)) -> CoreConfig {
@@ -31,7 +40,7 @@ fn ask(edit_count: usize, touched: FieldMask) -> SentAsk {
 /// Extract the next full config or fail with the unexpected action.
 fn next_config(sequence: &mut SharedConfigSequence, base: &SharedConfig) -> SharedConfig {
     let mut events = Vec::new();
-    match sequence.next_action(base, TEST_CORE, &mut events) {
+    match sequence.next_action(base, &TEST_CORE, &mut events) {
         SequenceAction::Send { config, .. } => *config,
         SequenceAction::Idle => panic!("expected a shared config send"),
     }
@@ -82,7 +91,7 @@ fn edit_already_reflected_is_dropped_without_a_send() {
 
     let mut events = Vec::new();
     assert!(matches!(
-        sequence.next_action(&base, TEST_CORE, &mut events),
+        sequence.next_action(&base, &TEST_CORE, &mut events),
         SequenceAction::Idle
     ));
 }
@@ -109,7 +118,7 @@ fn a_no_op_edit_is_dropped_even_when_an_untouched_area_drifted() {
     let mut events = Vec::new();
     assert!(
         matches!(
-            sequence.next_action(&drifted, TEST_CORE, &mut events),
+            sequence.next_action(&drifted, &TEST_CORE, &mut events),
             SequenceAction::Idle
         ),
         "the edit asks for nothing this core does not already hold"
@@ -152,7 +161,7 @@ fn a_satisfied_drop_does_not_erase_a_give_up_from_the_same_pass() {
     // A second edit asking for nothing lands behind it and is drained in the same pass.
     sequence.enqueue(edit_from(&base, |_| {}), mask);
     let mut events = Vec::new();
-    let _ = sequence.next_action(&base, TEST_CORE, &mut events);
+    let _ = sequence.next_action(&base, &TEST_CORE, &mut events);
 
     assert!(
         events.iter().any(|event| matches!(
@@ -211,7 +220,7 @@ fn send_waits_for_the_core_echo() {
     // The core has not echoed yet, so the still-stale base must produce no second send.
     let mut events = Vec::new();
     assert!(matches!(
-        sequence.next_action(&base, TEST_CORE, &mut events),
+        sequence.next_action(&base, &TEST_CORE, &mut events),
         SequenceAction::Idle
     ));
 
@@ -222,7 +231,7 @@ fn send_waits_for_the_core_echo() {
         cfg
     };
     assert!(matches!(
-        sequence.next_action(&echoed, TEST_CORE, &mut events),
+        sequence.next_action(&echoed, &TEST_CORE, &mut events),
         SequenceAction::Idle
     ));
 }
@@ -247,7 +256,7 @@ fn an_echo_that_never_arrives_is_not_a_rejection() {
     // The base is unchanged — the core answered nothing — so this plan must only re-send.
     let mut events = Vec::new();
     assert!(matches!(
-        sequence.next_action(&base, TEST_CORE, &mut events),
+        sequence.next_action(&base, &TEST_CORE, &mut events),
         SequenceAction::Send { .. }
     ));
     assert!(
@@ -286,7 +295,7 @@ fn a_concurrent_change_outside_the_mask_still_confirms_the_edit() {
     let mut events = Vec::new();
     assert!(
         matches!(
-            sequence.next_action(&echoed, TEST_CORE, &mut events),
+            sequence.next_action(&echoed, &TEST_CORE, &mut events),
             SequenceAction::Idle
         ),
         "the edit landed; nothing should be re-sent"
@@ -324,7 +333,7 @@ fn an_echo_after_the_timeout_still_confirms_the_edit() {
     let echoed = sent.clone();
     let mut events = Vec::new();
     assert!(matches!(
-        sequence.next_action(&echoed, TEST_CORE, &mut events),
+        sequence.next_action(&echoed, &TEST_CORE, &mut events),
         SequenceAction::Idle
     ));
     assert!(
@@ -358,7 +367,7 @@ fn unconfirmed_edit_is_dropped_after_three_attempts() {
     }
     let mut events = Vec::new();
     assert!(matches!(
-        sequence.next_action(&base, TEST_CORE, &mut events),
+        sequence.next_action(&base, &TEST_CORE, &mut events),
         SequenceAction::Idle
     ));
 }
@@ -1069,7 +1078,7 @@ fn a_marked_market_is_a_delta_resolved_against_the_snapshot_that_is_sent() {
     let mut echoed = moved.clone();
     echoed.trading.fav_markets = " solusdt , ETHUSDT ".to_string();
     let mut events = Vec::new();
-    let action = sequence.next_action(&echoed, TEST_CORE, &mut events);
+    let action = sequence.next_action(&echoed, &TEST_CORE, &mut events);
     assert!(
         matches!(action, SequenceAction::Idle),
         "the queue is empty once the core agrees"
@@ -1097,7 +1106,7 @@ fn a_mark_the_core_already_holds_needs_no_packet() {
 
     let mut events = Vec::new();
     assert!(matches!(
-        sequence.next_action(&base, TEST_CORE, &mut events),
+        sequence.next_action(&base, &TEST_CORE, &mut events),
         SequenceAction::Idle
     ));
     assert!(
@@ -1123,7 +1132,7 @@ fn a_satisfied_drop_that_empties_the_queue_reports_it_drained() {
     sequence.enqueue(edit_from(&base, |_| {}), FieldMask::RENDERED_SECTIONS);
 
     let mut events = Vec::new();
-    let _ = sequence.next_action(&base, TEST_CORE, &mut events);
+    let _ = sequence.next_action(&base, &TEST_CORE, &mut events);
     assert!(
         matches!(events.last(), Some(CoreConfigEditEvent::Drained)),
         "nothing was sent, yet the queue is empty and the page reflects the edit, got {events:?}"
@@ -1143,7 +1152,7 @@ fn a_queue_with_work_still_queued_is_not_drained() {
 
     let mut events = Vec::new();
     assert!(matches!(
-        sequence.next_action(&base, TEST_CORE, &mut events),
+        sequence.next_action(&base, &TEST_CORE, &mut events),
         SequenceAction::Send { .. }
     ));
     assert!(
@@ -1170,7 +1179,7 @@ fn a_give_up_that_empties_the_queue_reports_it_drained_after_the_verdict() {
     sequence.observe_echo_timeout();
 
     let mut events = Vec::new();
-    let _ = sequence.next_action(&base, TEST_CORE, &mut events);
+    let _ = sequence.next_action(&base, &TEST_CORE, &mut events);
     assert!(
         matches!(
             events.as_slice(),
@@ -1190,6 +1199,6 @@ fn an_empty_queue_does_not_report_a_drain() {
     let base = SharedConfig::default();
     let mut sequence = SharedConfigSequence::new();
     let mut events = Vec::new();
-    let _ = sequence.next_action(&base, TEST_CORE, &mut events);
+    let _ = sequence.next_action(&base, &TEST_CORE, &mut events);
     assert!(events.is_empty(), "got {events:?}");
 }

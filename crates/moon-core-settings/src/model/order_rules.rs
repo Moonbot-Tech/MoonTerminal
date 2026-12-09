@@ -352,7 +352,7 @@ impl OrderRulesSettings {
 ///
 /// An area is a PAGE — see [`crate::InterfaceSettings`] — but this one covers a BLOCK of its page rather
 /// than the whole of it. The rest of the Hotkeys page mirrors [`crate::ManualSettings`], which no OK from
-/// a settings surface may write (see `feed::live::shared_config`'s module doc), so those rows stay
+/// a settings surface may write (see `crate::sequence`), so those rows stay
 /// read-only while these are live.
 ///
 /// Every field is a raw Delphi ordinal, and the terminal already carries both lists: a gesture is

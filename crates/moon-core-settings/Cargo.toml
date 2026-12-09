@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+log = "0.4"
 moonproto = { git = "https://github.com/Moonbot-Tech/MoonProtoBeta" }
 
 [dev-dependencies]

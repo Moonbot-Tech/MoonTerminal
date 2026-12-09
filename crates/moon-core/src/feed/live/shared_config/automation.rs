@@ -6,7 +6,9 @@ use std::time::Instant;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
-use super::{ECHO_TIMEOUT, SharedConfigSequence};
+use moon_core_settings::ECHO_TIMEOUT;
+
+use super::SharedConfigSequence;
 use crate::automation::{Action, Receipt, Submission, settings};
 
 /// Only the requested values and one receipt sender survive dispatch; no duplicate full config.
@@ -27,11 +29,7 @@ impl SharedConfigSequence {
         compact_idle: bool,
     ) -> Result<()> {
         ensure!(
-            compact_idle
-                && self.queue.is_empty()
-                && !self.waiting_for_echo
-                && self.pending_confirmation.is_none()
-                && self.automation.is_none(),
+            compact_idle && self.seq.writer_idle() && self.automation.is_none(),
             "settings writer is busy; wait for its result and preview again"
         );
         request.admitted(client)?;
@@ -50,7 +48,7 @@ impl SharedConfigSequence {
         }
         let changed = current.patch_json(fields)?;
         request.admitted(client)?;
-        self.transmit(client, &changed)?;
+        self.seq.transmit(client, &changed)?;
         let _ = request.reply.try_send(Ok(json!({"status":"submitted","pending":true,"execution_confirmed":false,"fields":preview["after"]}).into()));
         self.automation = Some(PendingAutomation {
             expected: preview["after"].clone(),
