@@ -3,10 +3,11 @@
 use rusqlite::types::Value;
 use rusqlite::{Connection, params};
 
+use crate::db::QuoteCurrency;
+
 use super::{
-    PeriodBasis, QuoteCurrency, ReportFilter, ReportStrategyKey, RowScope, SideFilter,
-    distinct_strategies, query_chart_trade_history, query_chart_trade_history_for_cores,
-    query_reports, query_totals,
+    PeriodBasis, ReportFilter, ReportStrategyKey, RowScope, SideFilter, distinct_strategies,
+    query_chart_trade_history, query_chart_trade_history_for_cores, query_reports, query_totals,
 };
 
 /// Ignoring the grant, basis, activity or settled sign would count one of these winning decoys.
