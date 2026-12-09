@@ -89,12 +89,12 @@ pub fn estimate_quote_volume(volume: f32, open: f32, high: f32, low: f32, close:
 /// division-specific `<= 0.0` check on OHLC4, so the two functions cannot drift apart on what
 /// counts as a valid input.
 ///
-/// On a REINTERPRETED legacy v1 row (`crate::market::kline_cache::legacy_volume_is_quote`) this
+/// On a REINTERPRETED legacy v1 row (`crate::kline::cache::legacy_volume_is_quote`) this
 /// is the function that turns the stored `volume` slot from quote into base, and it hard-zeroes
 /// whenever OHLC4 is `<= 0` — a zeroing path `ChartCandle::volume` never had before this task,
 /// since nothing previously computed the base field, only `quote_volume`. Left unguarded on
 /// purpose rather than special-cased: `volume` itself is not a rendered field (nothing displays
-/// it — the band reads `quote_volume`), and `kline_cache::upsert_one`'s write-time `high > 0`
+/// it — the band reads `quote_volume`), and `crate::kline::cache::upsert_one`'s write-time `high > 0`
 /// filter already excludes the all-zero-OHLC case for anything this cache itself wrote, so the
 /// zeroing path is reachable only on already-malformed persisted bytes it did not write.
 ///

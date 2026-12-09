@@ -39,7 +39,7 @@
 //! See [`legacy_volume_is_quote`] for the full argument. `chunks_v2` rows are NEVER
 //! reinterpreted on read, at any kind: a v2 row stores both volumes, so it is read as written.
 //!
-//! The chart's venue top-up (`moon_core::market::kline_fill`) is a third producer of kinds 5, 30,
+//! The chart's venue top-up (`crate::kline::fill`) is a third producer of kinds 5, 30,
 //! 60, 240 and 1440, writing the venue's own public REST bars under the real exchange key. It
 //! writes `chunks_v2` only, after the one-time repair has run, so it adds no row to the v1 table
 //! above and none the repair would touch.
@@ -58,7 +58,7 @@
 //! # The core's 5-minute ring: a kind of its own
 //!
 //! The rows of the core's own 5-minute ring (moonproto `candles_5m`, the recorder's
-//! `refresh/ring.rs`) are kept under [`RING_5M_KIND`], never under kind 5. A ring row carries only
+//! `crate::kline::sealed`) are kept under [`RING_5M_KIND`], never under kind 5. A ring row carries only
 //! a high and a low that can be trusted — its open and close are the core's `open == high`,
 //! `close == low` placeholder — so it is not a candle any reader of kind 5 may take as one: the
 //! tuner's Pump/Dump deltas and BTC average, the Telegram mini app's chart, the detect thumbnails,
@@ -526,7 +526,7 @@ impl KlineCache {
     /// [`Self::merge_batch_confirmed`] for a writer that only fills holes: a row lands only where
     /// the cache holds nothing at its `t_open`, so whatever is already stored there wins.
     ///
-    /// The venue top-up (`kline_fill`) asks one window per kind spanning every hole, and the bars
+    /// The venue top-up (`crate::kline::fill`) asks one window per kind spanning every hole, and the bars
     /// between those holes are the terminal's own — aggregated from the trades it received, with
     /// their own volume. Replacing them with the venue's would silently rewrite real history; the
     /// check runs inside the write so nothing can land between a read and it.
@@ -1311,7 +1311,7 @@ fn unpack_rows_v1(blob: &[u8], day_start: i64, volume_is_quote: bool) -> Vec<Cha
 /// `deep_row_candle`'s writeback (`history.rs:645-650` native backfill, `:834` deep response). All
 /// three lenses of the goal's plan review independently re-derived and confirmed this. Kinds 1 and
 /// 5 are deliberately EXCLUDED even on a quote-denominated venue: kind 1 is also written by
-/// trade-replay REST (`trade_replay/worker.rs:443`) and kind 5 also by the background recorder's
+/// the trade replay's REST fetch, and kind 5 also by the background recorder's
 /// tick aggregation (`source/refresh.rs:198-207`), and a persisted row cannot say which producer
 /// wrote it — reinterpreting it would be a coin flip. Those two age out in 30 and 15 days
 /// (`retention_days`) and are superseded by correct v2 rows the next time a deep response arrives,

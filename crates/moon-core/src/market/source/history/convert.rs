@@ -71,7 +71,7 @@ pub(super) fn deep_row_candle(
 ///
 /// The ring's `volume` is quote money on every venue, unknown ones included — unlike the deep rows,
 /// whose unit [`deep_row_candle`] takes per venue. Measured, and why the two differ:
-/// `crate::market::source::refresh::ring`'s module doc.
+/// see the `moon_market_record::kline::sealed` module.
 ///
 /// Args:
 ///     r: The retained 5-minute snapshot ring row.

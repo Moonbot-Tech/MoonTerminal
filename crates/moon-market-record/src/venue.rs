@@ -216,9 +216,9 @@ pub const fn venue(code: u8) -> Option<Venue> {
 /// `true` for codes 2 to 15, every venue [`venue`] identified on 2026-11-25: on every venue measured, the core
 /// reports a candle's volume as turnover in the quote currency, whatever the exchange's own kline
 /// cell holds — the exchange's REST cell for the same market can be base (Binance USD-M cell 5,
-/// Hyperliquid's `v`, see `market/trade_replay/rest`), so the venue's API is not where this is read
+/// Hyperliquid's `v`, see `crate::fetch::rest`), so the venue's API is not where this is read
 /// off. On COIN-M (code 6) the quote is USD. The core's own 5-minute ring is quote on EVERY code,
-/// unknown ones included, and is not decided here (`market::source::refresh::ring`).
+/// unknown ones included, and is not decided here (`crate::kline::sealed`).
 ///
 /// MEASURED on 2026-11-25 against the live kline cache, as BTC turnover per day: the deep rows'
 /// `volume` read as dollars against the turnover of the same market's candles the terminal folded
