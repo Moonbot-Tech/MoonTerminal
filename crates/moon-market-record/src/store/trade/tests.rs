@@ -7,6 +7,28 @@ mod parity;
 mod queue;
 mod scale;
 
+/// A queued write must inherit the fixture clock after it leaves the caller's thread.
+#[test]
+fn writer_inherits_frozen_clock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tape.sqlite");
+    let timestamp_ms = 1_798_000_000_123_i64;
+    let timestamp = std::time::UNIX_EPOCH + Duration::from_millis(timestamp_ms.unsigned_abs());
+    let cache = {
+        let _clock = crate::clock::freeze_clock(Some(timestamp));
+        TradeCache::open_with_ceiling(path.clone(), || None).unwrap()
+    };
+
+    cache.insert("XALPHA", "UNIT_01", 1, 1, vec![], TileSource::Venue);
+    assert!(cache.sync(Duration::from_secs(10)));
+
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let updated_ms: i64 = conn
+        .query_row("SELECT updated_ms FROM packs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(updated_ms, timestamp_ms);
+}
+
 /// Full compaction must stay in the writer queue so inserts on either side remain durable.
 #[test]
 fn full_compaction_preserves_queued_inserts() {
