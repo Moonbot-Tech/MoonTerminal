@@ -250,6 +250,8 @@ mod reader_open;
 use reader_open::*;
 pub use reader_open::{AttachSet, ReportSnapshot, open_reader, open_reader_with, read_snapshot};
 
+pub(crate) mod report_cell;
+
 mod report_meta;
 use report_meta::*;
 pub(crate) use report_meta::{AXIS_GENERATION_KEY, bump_axis_generation};

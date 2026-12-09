@@ -10,6 +10,7 @@ fn reports_preserve_entry_milliseconds_and_identify_legacy_precision() {
         want: &Want::default(),
         entry_len: 0,
         interned: HashMap::new(),
+        projected: Vec::new(),
     };
     let cells = |buy_ms: Value| {
         COLUMNS

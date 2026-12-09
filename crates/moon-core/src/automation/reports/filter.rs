@@ -5,6 +5,7 @@
 //! here, in Rust, on rows that already came back: no text a client sends ever reaches SQL.
 
 use anyhow::{Result, bail, ensure};
+pub use moon_report_model::report::row::Reason;
 use serde::Deserialize;
 
 use super::trade::Trade;
@@ -86,64 +87,6 @@ pub struct EntryBound {
     pub field: String,
     pub min: Option<f64>,
     pub max: Option<f64>,
-}
-
-/// Why a trade closed, folded from the core's free text.
-///
-/// Checked on a year of a real replica (221 728 rows): eight classes cover every text, and a new
-/// text from a newer core lands in `Other`, where its row count shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reason {
-    AutoPriceDown,
-    Stoploss,
-    SellPrice,
-    TrailingStop,
-    Manual,
-    Funding,
-    Liquidation,
-    Other,
-}
-
-impl Reason {
-    /// The class of one stored `sellreason`.
-    pub fn classify(text: &str) -> Self {
-        let text = text.trim();
-        if text.eq_ignore_ascii_case("Auto Price Down") {
-            Reason::AutoPriceDown
-        } else if text.starts_with("StopLoss") {
-            Reason::Stoploss
-        } else if text.eq_ignore_ascii_case("Sell Price") {
-            Reason::SellPrice
-        } else if text.starts_with("TrailingStop") {
-            Reason::TrailingStop
-        } else if ["Manual PanicSell", "Manual Sell", "Global PanicSell"]
-            .iter()
-            .any(|manual| text.eq_ignore_ascii_case(manual))
-        {
-            Reason::Manual
-        } else if text.eq_ignore_ascii_case("Funding") {
-            Reason::Funding
-        } else if text.eq_ignore_ascii_case("LIQUIDATION") {
-            Reason::Liquidation
-        } else {
-            Reason::Other
-        }
-    }
-
-    /// The class as the answers name it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Reason::AutoPriceDown => "auto_price_down",
-            Reason::Stoploss => "stoploss",
-            Reason::SellPrice => "sell_price",
-            Reason::TrailingStop => "trailing_stop",
-            Reason::Manual => "manual",
-            Reason::Funding => "funding",
-            Reason::Liquidation => "liquidation",
-            Reason::Other => "other",
-        }
-    }
 }
 
 /// The checks a filter applies after the read, prepared once.

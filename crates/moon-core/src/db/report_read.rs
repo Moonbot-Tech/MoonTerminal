@@ -11,9 +11,7 @@ use super::read_fail::read_fail;
 use super::rep;
 use super::sql_sum::{SumColumn, SumZero};
 use super::valuation::ValuationMode;
-use super::{
-    QuoteBreakdown, QuoteCurrency, ReadResult, ReadSource, read_sources_res, table_columns_res,
-};
+use super::{QuoteBreakdown, ReadResult, ReadSource, read_sources_res, table_columns_res};
 
 /// catalog items for report reads.
 mod catalog;

@@ -121,7 +121,7 @@ fn a_strategy_name_matches_the_name_at_trade() {
 /// Both stored shapes of `channelname` give the strategy name.
 #[test]
 fn the_name_at_trade_is_read_from_both_channel_shapes() {
-    use super::super::trade::name_in_channel;
+    use moon_report_model::report::row::name_in_channel;
     assert_eq!(
         name_in_channel("Bot (strategy <MainShotL>)"),
         Some("MainShotL")

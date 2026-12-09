@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+pub mod row;
+
 use crate::quote::{OpenPositions, QuoteBreakdown, QuoteCurrency};
 use crate::report_axis::{ReportAxis, ReportStamp};
 use crate::valuation::current::ValuationMode;

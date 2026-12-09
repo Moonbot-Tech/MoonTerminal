@@ -5,9 +5,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
+use moon_report_model::report::row::{Cell, RawRow, decode_automation_trade};
 use rusqlite::types::Value;
 
 use crate::db::ReportAxisLoad;
+use crate::db::report_cell::report_cell;
 
 use super::filter::{self, Reason, Residual, TradeFilter};
 use super::{Scope, read_error};
@@ -259,6 +261,7 @@ pub fn load<T>(
         want,
         entry_len: entry_fields.len(),
         interned: HashMap::new(),
+        projected: Vec::new(),
     };
     // Shared by the visit and the reset: a retry after a corrupt valuation cache starts over.
     let collected = std::cell::RefCell::new((Vec::new(), false));
@@ -312,131 +315,79 @@ struct Builder<'a> {
     want: &'a Want,
     entry_len: usize,
     interned: HashMap<String, Arc<str>>,
+    projected: Vec<Cell>,
 }
 
 impl Builder<'_> {
     /// One string shared by every trade that carries it.
-    fn intern(&mut self, text: &str) -> Arc<str> {
-        if let Some(found) = self.interned.get(text) {
+    fn intern(interned: &mut HashMap<String, Arc<str>>, text: &str) -> Arc<str> {
+        if let Some(found) = interned.get(text) {
             return found.clone();
         }
         let shared: Arc<str> = Arc::from(text);
-        self.interned.insert(text.to_string(), shared.clone());
+        interned.insert(text.to_string(), shared.clone());
         shared
     }
 
     /// The trade of one row, or `None` for a row without a close time.
     fn build(&mut self, core: u64, rec: i64, sid: u64, cells: &[Value]) -> Option<Trade> {
-        let num = |i: usize| match cells.get(i) {
-            Some(Value::Integer(v)) => Some(*v as f64),
-            Some(Value::Real(v)) => Some(*v),
-            _ => None,
-        };
-        let int = |i: usize| match cells.get(i) {
-            Some(Value::Integer(v)) => Some(*v),
-            Some(Value::Real(v)) => Some(*v as i64),
-            _ => None,
-        };
-        let text = |i: usize| match cells.get(i) {
-            Some(Value::Text(v)) => Some(v.as_str()),
-            _ => None,
-        };
-        let close = int(0).filter(|s| *s > 0)?;
-        let open = int(1).filter(|s| *s > 0);
-        let close_stamp = crate::db::ReportStamp::resolve(close, int(18));
-        let open_stamp = open.map(|s| crate::db::ReportStamp::resolve(s, int(17)));
-        let (open_ms, close_ms) = match open_stamp {
-            Some(buy) => {
-                let (start, end) = self.axis.stamp_pair_to_utc_ms(buy, close_stamp, core);
-                (Some(start), end)
-            }
-            None => (None, self.axis.stamp_to_utc_ms(close_stamp, core)),
-        };
-        let precision = |stamp| match stamp {
-            crate::db::ReportStamp::Seconds(_) => 1000,
-            crate::db::ReportStamp::Millis(_) => 1,
-        };
-        let coin = text(2).unwrap_or_default().to_string();
-        let coin_key = crate::symbol::coin_match_key(&coin);
-        let channel = text(5);
-        let at_trade = channel.and_then(name_in_channel).map(str::to_string);
-        let reason_text = text(6).unwrap_or_default();
-        let name = self
-            .scope
-            .live_names
-            .get(&(core, sid))
-            .cloned()
-            .or_else(|| self.archive.get(&(core, sid as i64)).cloned())
-            .or_else(|| at_trade.clone())
-            // Ids repeat across cores, so a nameless strategy keeps its core in the label.
-            .unwrap_or_else(|| format!("#{sid}@{core}"));
-        let volume = num(15).zip(num(16)).map(|(native, rate)| native * rate);
-        let currency = int(7)
-            .and_then(crate::db::QuoteCurrency::from_report_ordinal)
-            .map(|c| c.ticker());
-        let reason = Reason::classify(reason_text);
-        let market = currency
-            .filter(|_| reason != Reason::Funding)
-            .and_then(|currency| self.scope.markets.resolve(core, &coin, currency));
-        let trade = Trade {
+        let source_start = COLUMNS.len() + self.entry_len;
+        self.projected.clear();
+        self.projected
+            .extend(cells.get(..source_start)?.iter().cloned().map(report_cell));
+        let names = [
+            self.scope.live_names.get(&(core, sid)).map(String::as_str),
+            self.archive.get(&(core, sid as i64)).map(String::as_str),
+        ];
+        let typed = decode_automation_trade(
+            RawRow(&self.projected),
+            self.axis,
+            core,
+            sid,
+            names,
+            self.want.text,
+        )?;
+        let market = typed
+            .currency
+            .filter(|_| typed.reason != Reason::Funding)
+            .and_then(|currency| self.scope.markets.resolve(core, typed.coin, currency));
+        Some(Trade {
             core,
             rec,
             sid,
-            coin: self.intern(&coin),
-            coin_key: self.intern(&coin_key),
-            short: int(3).is_some_and(|v| v != 0),
-            lev: num(4).unwrap_or(0.0),
-            open_ms,
-            open_precision_ms: open_stamp.map(precision),
-            close_ms,
-            close_precision_ms: precision(close_stamp),
-            // Preserve whole-second duration on older rows; a mixed same-second inversion
-            // cannot establish a duration.
-            hold_sec: open
-                .zip(open_ms)
-                .filter(|(_, ms)| *ms <= close_ms)
-                .map(|(seconds, _)| close - seconds)
-                .filter(|h| *h >= 0),
-            currency,
+            coin: Self::intern(&mut self.interned, typed.coin),
+            coin_key: Self::intern(
+                &mut self.interned,
+                &crate::symbol::coin_match_key(typed.coin),
+            ),
+            short: typed.short,
+            lev: typed.lev,
+            open_ms: typed.open_ms,
+            open_precision_ms: typed.open_precision_ms,
+            close_ms: typed.close_ms,
+            close_precision_ms: typed.close_precision_ms,
+            hold_sec: typed.hold_sec,
+            currency: typed.currency,
             market,
-            profit_native: num(8),
-            profit_usdt: num(9),
-            profit_pct: num(10),
-            volume_usdt: volume,
-            reason,
-            name: self.intern(&name),
-            name_at_trade: at_trade.map(|n| self.intern(&n)),
-            buy_price: num(11),
-            sell_price: num(12),
-            record_id: int(13),
-            source: cells[COLUMNS.len() + self.entry_len..].to_vec(),
-            sell_reason: self.want.text.then(|| reason_text.to_string()),
-            channel_name: self
-                .want
-                .text
-                .then(|| channel.map(str::to_string))
-                .flatten(),
-            comment: self
-                .want
-                .text
-                .then(|| text(14).map(str::to_string))
-                .flatten(),
-            entry: (0..self.entry_len)
-                .map(|i| num(COLUMNS.len() + i))
-                .collect(),
-        };
-        Some(trade)
+            profit_native: typed.profit_native,
+            profit_usdt: typed.profit_usdt,
+            profit_pct: typed.profit_pct,
+            volume_usdt: typed.volume_usdt,
+            reason: typed.reason,
+            name: Self::intern(&mut self.interned, &typed.name),
+            name_at_trade: typed
+                .name_at_trade
+                .map(|name| Self::intern(&mut self.interned, name)),
+            buy_price: typed.buy_price,
+            sell_price: typed.sell_price,
+            record_id: typed.record_id,
+            source: cells[source_start..].to_vec(),
+            sell_reason: typed.sell_reason.map(str::to_owned),
+            channel_name: typed.channel_name.map(str::to_owned),
+            comment: typed.comment.map(str::to_owned),
+            entry: typed.entry,
+        })
     }
-}
-
-/// The strategy name a row's `channelname` recorded: the text in its last `<…>`.
-///
-/// Two shapes are known, `(strategy <NAME>)` on 99.9 % of a year's rows and `JoinKey: 17 <NAME>`.
-pub fn name_in_channel(channel: &str) -> Option<&str> {
-    let open = channel.rfind('<')?;
-    let close = open + channel[open..].find('>')?;
-    let name = channel[open + 1..close].trim();
-    (!name.is_empty()).then_some(name)
 }
 
 #[cfg(test)]

@@ -2,39 +2,6 @@
 
 use super::*;
 
-/// Convert one generic Report value to an integer without accepting lossy non-integral reals.
-///
-/// Args:
-///     value: SQLite value returned by the dynamic Report projection.
-///
-/// Returns:
-///     Parsed integer, or `None` for NULL, blobs, malformed text, and non-integral reals.
-pub(in crate::db) fn report_value_i64(value: &Value) -> Option<i64> {
-    match value {
-        Value::Integer(value) => Some(*value),
-        Value::Real(value) if value.is_finite() && value.fract() == 0.0 => Some(*value as i64),
-        Value::Text(value) => value.parse().ok(),
-        Value::Null | Value::Blob(_) | Value::Real(_) => None,
-    }
-}
-
-/// Convert one generic Report value to a finite floating-point number.
-///
-/// Args:
-///     value: SQLite value returned by the dynamic Report projection.
-///
-/// Returns:
-///     Parsed finite number, or `None` for NULL, blobs, malformed text, and non-finite values.
-pub(super) fn report_value_f64(value: &Value) -> Option<f64> {
-    let value = match value {
-        Value::Integer(value) => *value as f64,
-        Value::Real(value) => *value,
-        Value::Text(value) => value.parse().ok()?,
-        Value::Null | Value::Blob(_) => return None,
-    };
-    value.is_finite().then_some(value)
-}
-
 /// Convert one generic Report value to its stored text identity.
 ///
 /// Args:
