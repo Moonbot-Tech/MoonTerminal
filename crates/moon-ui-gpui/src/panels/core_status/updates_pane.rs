@@ -161,14 +161,72 @@ pub(super) fn updates_pane(
         });
     });
 
+    updates_flow(
+        latest,
+        install,
+        shares,
+        behind_n,
+        selected,
+        all_empty,
+        behind_empty,
+        behind_any,
+        summary,
+        queue,
+        weak,
+        p,
+        cx,
+    )
+}
+
+/// Lay out the Updates column around an already selected queue block.
+///
+/// Args:
+///     latest: Optional release/test lines and their selection-aware install scopes.
+///     install: Opens the existing named-update dialog for one test-build line.
+///     shares: Version slices, newest first.
+///     behind_n: Cores the behind button would enqueue.
+///     selected: Selected cores inside the Updates scope.
+///     all_empty: The all/named plan has no eligible core.
+///     behind_empty: The behind plan has no eligible core.
+///     behind_any: Any fleet core is behind, including cores outside this panel's scope.
+///     summary: Joined campaign counters, or empty when none are running.
+///     queue: Queue table or caught-up empty state selected by the caller.
+///     weak: Callback handle, upgraded only inside a click.
+///     p: Active Moon palette.
+///     cx: Application context for spacing and localized text.
+///
+/// Returns:
+///     The production Updates vertical flow shared by rendered layout tests.
+#[allow(clippy::too_many_arguments)]
+fn updates_flow(
+    latest: &LatestFacts,
+    install: latest::InstallTest,
+    shares: &[VersionShare],
+    behind_n: usize,
+    selected: usize,
+    all_empty: bool,
+    behind_empty: bool,
+    behind_any: bool,
+    summary: &str,
+    queue: AnyElement,
+    weak: WeakEntity<CoreStatusView>,
+    p: MoonPalette,
+    cx: &App,
+) -> impl IntoElement {
     v_flex()
         .id("core-status-updates-pane")
+        .debug_selector(|| "cs-updates-pane".into())
         .size_full()
         .min_h_0()
         .gap(design::ui_px(cx, 10.0))
         .p(design::ui_px(cx, 12.0))
         .children(latest::latest_header(latest, install, p, cx))
-        .child(version_bar(shares, p))
+        .child(
+            div()
+                .debug_selector(|| "cs-updates-version-bar".into())
+                .flex_none()
+                .child(version_bar(shares, p)),
+        )
         .child(legend(shares, p, cx))
         .child(command_row(
             behind_n,
@@ -181,7 +239,13 @@ pub(super) fn updates_pane(
             p,
             cx,
         ))
-        .child(div().flex_1().min_h_0().child(queue))
+        .child(
+            div()
+                .debug_selector(|| "cs-updates-queue".into())
+                .flex_1()
+                .min_h_0()
+                .child(queue),
+        )
 }
 
 fn version_bar(shares: &[VersionShare], p: MoonPalette) -> impl IntoElement {
@@ -429,6 +493,7 @@ fn up_to_date(newest: &str, p: MoonPalette, cx: &App) -> impl IntoElement {
         ))
         .child(
             div()
+                .debug_selector(|| "cs-updates-empty-title".into())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(design::t_body_lg(cx))
                 .text_color(rgb(p.text))
