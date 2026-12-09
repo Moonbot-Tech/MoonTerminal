@@ -2,18 +2,23 @@
 
 use super::ChartTextWanted;
 
-/// A vanished strategy should produce an edit warning naming the requested ID.
+/// The feed handler consumes one missing-ID refusal and queues no edit.
 #[test]
-fn missing_edit_ids_warn_with_strategy_identity() {
-    let handling = command_arm(
-        SRC,
-        "EditRefusal::Missing { id }",
-        "EditRefusal::AbsentFields",
+fn missing_edit_id_is_handled_without_sending() {
+    use moon_strategy_ops::recording::golden::{core, fields, row};
+
+    let wire = core(vec![row(10, "UNIT_01", "")]);
+    let handled = super::handle_edit_fields(
+        &wire,
+        1,
+        &mut super::PlacementGuard::new(),
+        100,
+        &[(20, fields(&[("StrategyName", "UNIT_02")]))],
+        false,
+        &mut super::LocalStratEdits::new(),
     );
-    assert!(handling.contains("log::warn!"));
-    assert!(
-        handling.contains("edit strategy {id}: not sent, the core no longer has this strategy")
-    );
+    assert_eq!(handled, 1);
+    assert!(wire.into_calls().is_empty());
 }
 
 /// `live::run` resetting the wanted market on each client would clear a still-requested overlay,

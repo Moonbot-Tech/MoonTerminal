@@ -89,6 +89,8 @@ pub fn strategy_placements_unchanged(
 /// that reads only the public snapshot can therefore miss an earlier create or move from this same
 /// feed thread. Pass the same guard to copy, create, restore and other mutations on a destination.
 /// Start with a fresh guard when the destination connection is replaced.
+/// A create stays reserved until confirmation, runtime removal, or 45 seconds after submission.
+/// A newer full list alone only retires the ordering shadow.
 #[derive(Default)]
 pub struct PlacementGuard {
     queued_sync: Option<Vec<(u64, String)>>,
@@ -104,7 +106,6 @@ const CREATE_RESERVATION_TTL: Duration = Duration::from_secs(45);
 struct QueuedCreate {
     row: StrategySnapshot,
     submitted_at: Instant,
-    base_modified: u64,
     seen_open: bool,
 }
 
@@ -156,7 +157,6 @@ impl PlacementGuard {
         if self.queued_creates.is_empty() {
             return;
         }
-        let latest = view.last_modified();
         let now = Instant::now();
         let confirmed: HashSet<_> = view.confirmed().map(|row| row.strategy_id).collect();
         let open: HashSet<_> = view.open_edits().map(|(id, _, _)| id).collect();
@@ -171,11 +171,10 @@ impl PlacementGuard {
                 pending.seen_open = true;
                 return true;
             }
-            // A new full list can supersede an invisible create, including an echo and delete
-            // between reads. An edit removed by the runtime must never be resubmitted either.
-            !pending.seen_open && latest == pending.base_modified
+            // An edit removed by the runtime must never be resubmitted.
+            !pending.seen_open
         });
-        let pending: HashMap<_, _> = self
+        let mut pending: HashMap<_, _> = self
             .queued_creates
             .iter()
             .filter(|create| !open.contains(&create.row.strategy_id))
@@ -189,12 +188,19 @@ impl PlacementGuard {
             for id in &order.ids {
                 if let Some(position) = full.iter().position(|row| row.strategy_id == *id) {
                     next = position + 1;
-                } else if let Some(row) = pending.get(id) {
-                    full.insert(next, (*row).clone());
+                } else if let Some(row) = pending.remove(id) {
+                    full.insert(next, row.clone());
                     next += 1;
                 }
             }
         }
+        // The reservation outlives the optional queued sequence. Append the remaining rows
+        // in reservation order without rearranging the core's published rows.
+        full.extend(
+            self.queued_creates
+                .iter()
+                .filter_map(|create| pending.remove(&create.row.strategy_id).cloned()),
+        );
     }
 
     /// Refresh still-reserved rows and reserve any new IDs only after the wire accepted the batch.
@@ -202,7 +208,6 @@ impl PlacementGuard {
         &mut self,
         rows: Vec<StrategySnapshot>,
         before: &HashSet<u64>,
-        base_modified: u64,
     ) {
         let submitted_at = Instant::now();
         for row in rows {
@@ -216,7 +221,6 @@ impl PlacementGuard {
                 self.queued_creates.push(QueuedCreate {
                     row,
                     submitted_at,
-                    base_modified,
                     seen_open: false,
                 });
             }

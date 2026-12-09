@@ -95,6 +95,53 @@ fn accepts_normalized_fields_and_destination_order() {
     );
 }
 
+/// Default strategies with matching IDs and paths cannot confirm a different strategy kind.
+#[test]
+fn rejects_matching_ids_and_paths_with_the_wrong_kind() {
+    let wire = core(vec![row(10, "UNIT_01", "dir/a")]);
+    let set = StrategySet {
+        strategies: vec![StrategySnapshot::new(
+            10,
+            12,
+            50,
+            false,
+            moonproto::StrategyKind::CHART_WALL,
+            "dir/a",
+            Default::default(),
+        )],
+        folders: Vec::new(),
+    };
+    assert!(write_on(&wire, &set, Duration::ZERO).is_err());
+    assert!(matches!(
+        wire.into_calls().as_slice(),
+        [crate::recording::WireCall::Sync { .. }]
+    ));
+}
+
+/// Versioned folder confirmation follows MoonProto's Unicode case-insensitive keys.
+#[test]
+fn accepts_a_different_case_in_the_confirmed_folder_tree() {
+    let desired = row(10, "UNIT_01", "dir/a");
+    let wire = RecordingCore::new(StrategyState {
+        confirmed: vec![desired.clone()],
+        folders: vec!["DIR".into(), "DIR/A".into(), "DIR/É".into(), "EXTRA".into()],
+        last_modified: 10,
+        folders_last_modified: 11,
+        ..Default::default()
+    });
+    let set = StrategySet {
+        strategies: vec![desired],
+        folders: vec!["dir".into(), "dir/a".into(), "dir/é".into()],
+    };
+    assert_eq!(
+        write_on(&wire, &set, Duration::ZERO).unwrap(),
+        Carried {
+            written: 1,
+            deleted: 0
+        }
+    );
+}
+
 /// A versioned destination must publish a source-only empty folder before confirming.
 #[test]
 fn requires_confirmation_of_source_only_empty_folders() {

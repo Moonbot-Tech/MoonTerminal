@@ -182,7 +182,7 @@ fn handle_strategies_action(
     }
 }
 
-/// Report field refusals and mark only the edits accepted by the wire.
+/// Report field refusals, mark accepted edits, and return the number of missing IDs handled.
 fn handle_edit_fields(
     wire: &impl StrategyWire,
     server_id: u64,
@@ -191,14 +191,18 @@ fn handle_edit_fields(
     edits: &StrategyFieldEdits,
     apply_to_orders: bool,
     local_strat_edits: &mut LocalStratEdits,
-) {
+) -> usize {
     let outcome = ops::edit::edit_fields(wire, strategy_placements, now, edits, apply_to_orders);
+    let mut missing = 0;
     for refusal in outcome.refusals {
         let label = crate::feed::core_label(server_id);
         match refusal {
-            EditRefusal::Missing { id } => log::warn!(
-                "core {label} edit strategy {id}: not sent, the core no longer has this strategy"
-            ),
+            EditRefusal::Missing { id } => {
+                log::warn!(
+                    "core {label} edit strategy {id}: not sent, the core no longer has this strategy"
+                );
+                missing += 1;
+            }
             EditRefusal::AbsentFields { id, names } => log::warn!(
                 "core {label} edit strategy {id}: not sent, the core's schema has no such field for this kind: {}",
                 names.join(", ")
@@ -212,6 +216,7 @@ fn handle_edit_fields(
     for id in outcome.edited_ids {
         local_strat_edits.mark(id);
     }
+    missing
 }
 
 /// Wrap a refused delete so the user command can emit its Engine-action report.
@@ -228,6 +233,15 @@ fn handle_create(
     specs: &[NewStrategySpec],
 ) {
     let outcome = ops::create::create_batch(wire, server_id, strategy_placements, now, specs);
+    for (spec, item) in specs.iter().zip(&outcome.items) {
+        if *item == ops::create::CreateItem::FolderPathTooLong {
+            let label = crate::feed::core_label(server_id);
+            log::warn!(
+                "core {label} create strategy: not sent, folder path is {} bytes (maximum 255)",
+                spec.folder_path.len()
+            );
+        }
+    }
     for refusal in outcome.refusals {
         log_omitted_fields(server_id, "create", refusal.id, &refusal.fields);
     }

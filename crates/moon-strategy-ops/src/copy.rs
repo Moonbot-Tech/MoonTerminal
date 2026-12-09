@@ -9,7 +9,6 @@ use crate::{
         create::{CreateItem, insert_specs},
         rebuild_sync,
     },
-    path::join_path,
     placement::PlacementGuard,
     plan::{CopyItem, copy_item_is_hidden, paste_plan},
     wire::StrategyWire,
@@ -62,8 +61,6 @@ pub fn copy_between(
             .collect::<Vec<_>>()
     });
     let hidden = clip.iter().flatten().flatten().any(copy_item_is_hidden);
-    // Copies are flat, so they all have the same encoded path after joining the target.
-    let overlong = join_path(target_folder).len() > usize::from(u8::MAX);
     let mut items: Vec<_> = ids
         .iter()
         .enumerate()
@@ -74,14 +71,13 @@ pub fn copy_between(
                 None => CopyResult::Missing,
                 Some(item) if copy_item_is_hidden(item) => CopyResult::HiddenKind,
                 Some(_) if hidden => CopyResult::SiblingHidden,
-                Some(_) if overlong => CopyResult::FolderPathTooLong,
                 Some(_) => CopyResult::Create(CreateItem::NothingToSend),
             },
             refusals: Vec::new(),
         })
         .collect();
     let clip: Vec<_> = clip.into_iter().flatten().flatten().collect();
-    if clip.is_empty() || hidden || overlong {
+    if clip.is_empty() || hidden {
         return CopyOutcome {
             sync: SyncOutcome::default(),
             items,
@@ -95,7 +91,7 @@ pub fn copy_between(
         let taken = full.iter().map(strat_display_name).collect();
         let specs = paste_plan(&clip, target_folder, &taken);
         creates = insert_specs(full, schema, dst_core, now, &specs);
-        creates.len()
+        creates.iter().flatten().count()
     });
     let queued = sync.queued();
     let mut created = creates.into_iter();
@@ -103,18 +99,19 @@ pub fn copy_between(
         let CopyResult::Create(result) = &mut item.result else {
             continue;
         };
-        *result = match created.next() {
-            Some(created) => {
+        match created.next() {
+            Some(Some(created)) => {
                 item.refusals = created.fields;
-                if queued {
+                *result = if queued {
                     CreateItem::Queued(created.id)
                 } else {
                     CreateItem::Rejected(created.id)
-                }
+                };
             }
-            None if had_view => CreateItem::NothingToSend,
-            None => CreateItem::StateUnavailable,
-        };
+            Some(None) => item.result = CopyResult::FolderPathTooLong,
+            None if !had_view => *result = CreateItem::StateUnavailable,
+            None => {}
+        }
     }
     CopyOutcome { sync, items }
 }

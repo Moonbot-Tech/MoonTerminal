@@ -17,10 +17,11 @@ The crate documentation includes a copy between two recording cores.
 
 ## Submission rules
 
-- Checked state travels as its own delta. Snapshot carry waits for the destination to acknowledge the checked values, the carried IDs and paths, and any submitted folder paths on a destination that versions its folder tree.
+- Checked state travels as its own delta. Snapshot carry confirms IDs, kinds, strategy paths, and acknowledged checks. On a destination with a versioned folder tree, every requested folder must be present, ignoring case. Confirmation accepts the destination's row order, normalized fields, and extra folders.
 - Creation uses the destination set's strategy revision stamp. An empty set uses the MoonBot strategy format, including on the first write covered by #1286.
 - A placement anchor applies only on the core where it was captured. A copy with a foreign anchor appends on the destination.
-- Share the destination guard across copy, create, and restore. The guard keeps unpublished rows in later full-list submissions and retires the reservation on confirmation, on removal from the runtime's open edits, when a newer full list omits the row, or after 45 seconds. Use a fresh guard for a replacement connection.
+- Create and restore preserve caller-supplied names. Cross-core copy plans unique names from the destination's confirmed and pending rows. Create and copy refuse each path longer than 255 UTF-8 bytes before sending it.
+- Share the destination guard across copy, create, and restore. It carries an unpublished row in later full-list submissions until confirmation, removal from the runtime's open edits, or 45 seconds after submission. A new list alone can retire the queued order while those rows stay reserved. Use a fresh guard for a replacement connection.
 
 ## Public API
 
@@ -44,7 +45,7 @@ The crate documentation includes a copy between two recording cores.
 | `plan` | `PlacedRow`, `CopyRow`, `NewStrategySpec`, `CopyItem`, `MoveStep`, `copy_rows`, `copy_folder`, `paste_plan`, `rows_under`, `rename_folder`, `move_folder`, `move_to`, `reorder_step`, `reorder_folder_step`, `copy_item_is_hidden` | Plan copy, paste, move, rename, and reorder over caller-supplied rows. |
 | `recording` | `RecordingCore`, `WireCall` | Record and optionally echo operations with `test-support`. |
 | `recording::golden` | `core`, `row`, `fields`, `spec`, `golden` | Share fixtures and check recorded wire calls with `test-support`. |
-| `snapshot` | `ClientConfig`, `StrategySet`, `Carried`, `connect`, `read_set`, `write_set` | Read and carry a complete strategy set through MoonProto. |
+| `snapshot` | `ClientConfig`, `StrategySet`, `Carried`, `connect`, `read_set`, `write_set`, `write_on` | Read and carry a strategy set through MoonProto or carry it over an open wire. |
 | `stamp` | `revision_stamp` | Derive the outgoing format revision. |
 | `view` | `StrategyView`, `StrategyState`, `OpenEdit` | Borrow confirmed rows, acknowledged checks, and queued edits. |
 | `wire` | `StrategyWire` | Read the destination and submit commands. MoonProto's client implements the trait. |

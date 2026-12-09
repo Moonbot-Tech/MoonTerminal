@@ -86,7 +86,7 @@ pub fn rebuild_sync(
         None => wire.sync_local_strategies(full),
     };
     if submission.is_ok() {
-        strategy_placements.note_queued_creates(creates, &before, last_modified);
+        strategy_placements.note_queued_creates(creates, &before);
         strategy_placements.note_queued_sync(placements, sequence, last_modified);
     }
     SyncOutcome {

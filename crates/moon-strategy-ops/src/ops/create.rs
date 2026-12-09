@@ -1,12 +1,9 @@
 //! Create and restore snapshots with the destination core's format and placement.
 
-use std::collections::HashSet;
-
-use moonproto::{FieldValue, StrategyFields, StrategyKind, StrategySchema, StrategySnapshot};
+use moonproto::{StrategyKind, StrategySchema, StrategySnapshot};
 
 use crate::{
     fields::{OmittedField, fields_from_text},
-    names::{STRATEGY_NAME_FIELD, unique_name},
     placement::{PlacementGuard, anchor_on_core, plan_insert_positions},
     plan::NewStrategySpec,
     stamp::revision_stamp,
@@ -32,6 +29,8 @@ pub enum CreateItem {
     Rejected(u64),
     /// The destination strategy view was unavailable.
     StateUnavailable,
+    /// The folder path exceeds the wire's one-byte length.
+    FolderPathTooLong,
     /// The build had no changes to send.
     NothingToSend,
 }
@@ -71,9 +70,7 @@ pub fn create_batch(
     // Add new snapshots to the complete set. The id is max + 1 for the TARGET core,
     // which is safe for cross-core paste. Parse fields from strings according to the
     // schema type, as `fv_from_str` does for edits, with `existing=None`.
-    let mut assigned = Vec::with_capacity(specs.len());
-    let mut refusals = Vec::new();
-    let mut had_view = false;
+    let mut inserted = None;
     let sync = rebuild_sync(
         wire,
         strategy_placements,
@@ -81,24 +78,33 @@ pub fn create_batch(
         None,
         false,
         |full, schema| {
-            had_view = true;
-            for inserted in insert_specs(full, schema, server_id, now, specs) {
-                assigned.push(inserted.id);
-                if !inserted.fields.is_empty() {
-                    refusals.push(inserted);
-                }
-            }
-            specs.len()
+            let rows = insert_specs(full, schema, server_id, now, specs);
+            let changed = rows.iter().flatten().count();
+            inserted = Some(rows);
+            changed
         },
     );
-    let items = (0..specs.len())
-        .map(|index| match assigned.get(index).copied() {
-            Some(id) if sync.queued() => CreateItem::Queued(id),
-            Some(id) => CreateItem::Rejected(id),
-            None if had_view => CreateItem::NothingToSend,
-            None => CreateItem::StateUnavailable,
-        })
-        .collect();
+    let mut refusals = Vec::new();
+    let items = match inserted {
+        Some(rows) => rows
+            .into_iter()
+            .map(|row| match row {
+                Some(row) => {
+                    let id = row.id;
+                    if !row.fields.is_empty() {
+                        refusals.push(row);
+                    }
+                    if sync.queued() {
+                        CreateItem::Queued(id)
+                    } else {
+                        CreateItem::Rejected(id)
+                    }
+                }
+                None => CreateItem::FolderPathTooLong,
+            })
+            .collect(),
+        None => specs.iter().map(|_| CreateItem::StateUnavailable).collect(),
+    };
     CreateOutcome {
         sync,
         items,
@@ -106,15 +112,23 @@ pub fn create_batch(
     }
 }
 
-/// Insert the planned rows and return their IDs and omitted fields in request order.
+/// Insert sendable rows, returning their IDs and omissions or `None` for an overlong path.
 pub(crate) fn insert_specs(
     full: &mut Vec<StrategySnapshot>,
     schema: Option<&StrategySchema>,
     server_id: u64,
     now: u64,
     specs: &[NewStrategySpec],
-) -> Vec<CreateRefusal> {
-    let mut inserted = Vec::with_capacity(specs.len());
+) -> Vec<Option<CreateRefusal>> {
+    let mut inserted: Vec<Option<CreateRefusal>> = specs.iter().map(|_| None).collect();
+    let sendable: Vec<_> = specs
+        .iter()
+        .enumerate()
+        .filter(|(_, spec)| spec.folder_path.len() <= usize::from(u8::MAX))
+        .collect();
+    if sendable.is_empty() {
+        return inserted;
+    }
     let next_id = full.iter().map(|s| s.strategy_id).max().unwrap_or(0) + 1;
     let ver = revision_stamp(full);
     // Plan the whole batch before insertion because each insertion shifts every
@@ -122,21 +136,19 @@ pub(crate) fn insert_specs(
     let ids: Vec<u64> = full.iter().map(|s| s.strategy_id).collect();
     // The drain knows the destination core authoritatively, so it is the safe
     // boundary for rejecting a foreign placement anchor.
-    let anchors: Vec<Option<u64>> = specs
+    let anchors: Vec<Option<u64>> = sendable
         .iter()
-        .map(|spec| anchor_on_core(spec.insert_after, server_id))
+        .map(|(_, spec)| anchor_on_core(spec.insert_after, server_id))
         .collect();
     let positions = plan_insert_positions(&ids, &anchors);
-    let mut taken = taken_names(full);
-    for (offset, (spec, at)) in specs.iter().zip(positions).enumerate() {
+    for (offset, ((index, spec), at)) in sendable.into_iter().zip(positions).enumerate() {
         let id = next_id + offset as u64;
-        let (mut fields, omitted) = fields_from_text(
+        let (fields, omitted) = fields_from_text(
             schema,
             StrategyKind::from_ordinal(spec.kind_ordinal),
             &spec.fields,
         );
-        reserve_name(&mut fields, &mut taken);
-        inserted.push(CreateRefusal {
+        inserted[index] = Some(CreateRefusal {
             id,
             fields: omitted,
         });
@@ -154,24 +166,6 @@ pub(crate) fn insert_specs(
         );
     }
     inserted
-}
-
-/// Collect actual strategy names from the effective rows, including queued creations.
-fn taken_names(rows: &[StrategySnapshot]) -> HashSet<String> {
-    rows.iter()
-        .filter_map(|row| row.strategy_name().map(str::to_owned))
-        .collect()
-}
-
-/// Keep the desired name when free and use the paste naming rule for any collision.
-fn reserve_name(fields: &mut StrategyFields, taken: &mut HashSet<String>) {
-    if let Some(desired) = fields.get_string(STRATEGY_NAME_FIELD) {
-        let name = unique_name(taken, desired);
-        if name != desired {
-            fields.insert(STRATEGY_NAME_FIELD, FieldValue::String(name.clone()));
-        }
-        taken.insert(name);
-    }
 }
 
 /// Restore a missing snapshot under its historical ID and keep it unchecked.
@@ -199,9 +193,8 @@ pub fn restore(
             if full.iter().any(|s| s.strategy_id == id) {
                 return 0;
             }
-            let (mut f, omitted) =
+            let (f, omitted) =
                 fields_from_text(schema, StrategyKind::from_ordinal(kind_ordinal), fields);
-            reserve_name(&mut f, &mut taken_names(full));
             refusals = omitted;
             full.push(StrategySnapshot::new(
                 id,

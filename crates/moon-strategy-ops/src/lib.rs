@@ -2,7 +2,8 @@
 //!
 //! The caller owns the connection and keeps one [placement::PlacementGuard] per destination
 //! for operations that submit strategy lists. Use [snapshot] to read or carry a set through
-//! MoonProto, or the `test-support` feature to exercise operations on an in-memory wire.
+//! MoonProto, or [snapshot::write_on] to carry it over an open wire. The `test-support` feature
+//! supplies an in-memory wire for exercising either carry or copy.
 
 #![cfg_attr(
     feature = "test-support",

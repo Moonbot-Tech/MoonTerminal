@@ -65,8 +65,7 @@ pub fn read_set(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<Strategy
     set
 }
 
-/// Make the core at `cfg` hold exactly `set`: its strategies with their ids, order, folders and
-/// checked state, and none besides.
+/// Connect to the core at `cfg` and carry `set` with the confirmation rules of [`write_on`].
 pub fn write_set(
     cfg: ClientConfig,
     set: &StrategySet,
@@ -78,8 +77,12 @@ pub fn write_set(
     result
 }
 
-/// Carry and confirm a set on an open client before deleting destination-only rows.
-pub(crate) fn write_on(
+/// Carry a set through an open [`StrategyWire`], then remove destination-only strategies.
+///
+/// Confirms each ID, kind, path and acknowledged checked value. When the destination versions
+/// folders, confirms that every requested path is present, ignoring case. Confirmation accepts
+/// the destination's row order, normalized fields and any extra folder paths.
+pub fn write_on(
     wire: &impl StrategyWire,
     set: &StrategySet,
     timeout: Duration,
@@ -167,11 +170,11 @@ pub(crate) fn write_on(
     })
 }
 
-/// Match carried IDs and paths independently of field normalization and server row order.
+/// Match carried IDs, kinds and paths independently of field normalization and server row order.
 fn matching_rows(view: StrategyView<'_>, set: &StrategySet) -> bool {
     set.strategies.iter().all(|row| {
         view.snapshot(row.strategy_id)
-            .is_some_and(|confirmed| confirmed.path == row.path)
+            .is_some_and(|confirmed| confirmed.kind() == row.kind() && confirmed.path == row.path)
     })
 }
 
@@ -183,10 +186,10 @@ fn confirmed_set(view: StrategyView<'_>, set: &StrategySet, has_folder_tree: boo
             .iter()
             .all(|row| view.confirmed_checked(row.strategy_id) == Some(row.checked))
         && (!has_folder_tree || {
-            let confirmed: HashSet<_> = view.folders().collect();
+            let confirmed: HashSet<_> = view.folders().map(str::to_lowercase).collect();
             set.folders
                 .iter()
-                .all(|path| confirmed.contains(path.as_str()))
+                .all(|path| confirmed.contains(&path.to_lowercase()))
         })
 }
 

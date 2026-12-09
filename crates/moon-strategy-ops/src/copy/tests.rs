@@ -2,10 +2,12 @@
 
 use super::*;
 use crate::ops::create::create_batch;
+use crate::path::join_path;
 use crate::recording::{
-    WireCall,
+    RecordingCore, WireCall,
     golden::{core, row, spec},
 };
+use crate::view::StrategyState;
 
 /// A same-core copy lands immediately after its source and keeps the checks on the original.
 #[test]
@@ -86,7 +88,12 @@ fn confirmed_then_deleted_copy_is_not_replayed() {
         CopyResult::Create(CreateItem::Queued(21))
     );
     dst.echo();
-    assert!(dst.with_view(|view| view.snapshot(21).is_some()).unwrap());
+    // Let the guard observe confirmation before the row is deleted.
+    assert!(
+        !create_batch(&dst, 2, &mut placements, 100, &[])
+            .sync
+            .queued()
+    );
     dst.delete(21, "").unwrap();
     dst.echo();
     let second = copy_between((1, &src), (2, &dst), &[10], &[], 101, &mut placements);
@@ -102,25 +109,72 @@ fn confirmed_then_deleted_copy_is_not_replayed() {
     assert_eq!(rows[1].strategy_name(), Some("XALPHA"));
 }
 
-/// A pending copy reserves its name and ID even for a different entry point.
+/// Copy plans around a pending desktop create, which owns its caller-supplied name.
 #[test]
-fn copy_and_create_share_unconfirmed_id_and_name_reservations() {
+fn copy_avoids_the_name_and_id_of_an_unconfirmed_create() {
     let src = core(vec![row(10, "XALPHA", "")]);
     let dst = core(vec![row(20, "UNIT_01", "")]);
     let mut placements = PlacementGuard::new();
-    let copied = copy_between((1, &src), (2, &dst), &[10], &[], 100, &mut placements);
+    let created = create_batch(&dst, 2, &mut placements, 100, &[spec("XALPHA", None)]);
+    assert_eq!(created.items, [CreateItem::Queued(21)]);
+    let copied = copy_between((1, &src), (2, &dst), &[10], &[], 101, &mut placements);
     assert_eq!(
         copied.items[0].result,
-        CopyResult::Create(CreateItem::Queued(21))
+        CopyResult::Create(CreateItem::Queued(22))
     );
-    let created = create_batch(&dst, 2, &mut placements, 101, &[spec("XALPHA", None)]);
-    assert_eq!(created.items, [CreateItem::Queued(22)]);
     let calls = dst.into_calls();
     let Some(WireCall::Sync { rows }) = calls.last() else {
-        panic!("expected a create submission");
+        panic!("expected a copy submission");
     };
     assert_eq!(rows[1].strategy_name(), Some("XALPHA"));
     assert_eq!(rows[2].strategy_name(), Some("(2) XALPHA"));
+}
+
+/// An unrelated Full can advance the cursor before the runtime publishes the queued create.
+#[test]
+fn unrelated_full_does_not_release_the_create_reservation() {
+    let mut placements = PlacementGuard::new();
+    let before = core(vec![row(20, "UNIT_01", "")]);
+    let created = create_batch(&before, 2, &mut placements, 100, &[spec("XALPHA", None)]);
+    assert_eq!(created.items, [CreateItem::Queued(21)]);
+
+    // Model the next published view on the same connection. No open edit or row is visible yet.
+    let after = RecordingCore::new(StrategyState {
+        confirmed: vec![row(20, "UNIT_02", "")],
+        last_modified: 11,
+        ..Default::default()
+    });
+    let next = create_batch(&after, 2, &mut placements, 101, &[spec("UNIT_03", None)]);
+    assert_eq!(next.items, [CreateItem::Queued(22)]);
+    let calls = after.into_calls();
+    let [WireCall::Sync { rows }] = calls.as_slice() else {
+        panic!("expected a full-list submission");
+    };
+    assert_eq!(
+        rows.iter().map(|row| row.strategy_id).collect::<Vec<_>>(),
+        [20, 21, 22]
+    );
+}
+
+/// Retiring the queued sequence leaves still-reserved creates in outgoing full lists.
+#[test]
+fn retired_order_does_not_drop_the_pending_create() {
+    let dst = core(vec![row(20, "UNIT_01", "")]);
+    let mut placements = PlacementGuard::new();
+    let created = create_batch(&dst, 2, &mut placements, 100, &[spec("XALPHA", None)]);
+    assert_eq!(created.items, [CreateItem::Queued(21)]);
+    placements.retire_order();
+
+    let next = create_batch(&dst, 2, &mut placements, 101, &[spec("UNIT_02", None)]);
+    assert_eq!(next.items, [CreateItem::Queued(22)]);
+    let calls = dst.into_calls();
+    let Some(WireCall::Sync { rows }) = calls.last() else {
+        panic!("expected a full-list submission");
+    };
+    assert_eq!(
+        rows.iter().map(|row| row.strategy_id).collect::<Vec<_>>(),
+        [20, 21, 22]
+    );
 }
 
 /// Reject an encoded folder path that cannot fit in MoonProto's length byte.
