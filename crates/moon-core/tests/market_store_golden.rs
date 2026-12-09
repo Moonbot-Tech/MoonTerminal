@@ -1,4 +1,4 @@
-//! Logical SQLite snapshots pin schemas and serialized payloads independently of page layout.
+//! SQLite snapshots pin schemas, storage settings and serialized payloads.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -39,6 +39,7 @@ fn market_store_matches_the_unmoved_base() -> anyhow::Result<()> {
 
 /// Visit files in lexical name order, using stable slash separators even on Windows.
 fn dump_dir(dump: &mut String, dir: &Path, prefix: &str) -> anyhow::Result<()> {
+    // Enumerate writer output before any read-only connections create SQLite sidecars.
     let mut entries = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(std::fs::DirEntry::file_name);
     for entry in entries {
@@ -63,25 +64,17 @@ fn dump_dir(dump: &mut String, dir: &Path, prefix: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Read a closed database through an immutable URI to avoid creating WAL/SHM sidecars.
+/// Read a closed database in read-only mode so SQLite reports its persisted journal mode.
 fn dump_sqlite(dump: &mut String, path: &Path) -> anyhow::Result<()> {
-    let mut uri = String::from("file:");
-    let path = path.to_str().context("non-UTF-8 SQLite fixture path")?;
-    for byte in path.bytes() {
-        match byte {
-            b'\\' => uri.push('/'),
-            b'/' | b':' | b'-' | b'.' | b'_' | b'~' => uri.push(char::from(byte)),
-            b if b.is_ascii_alphanumeric() => uri.push(char::from(b)),
-            b => write!(uri, "%{b:02X}")?,
-        }
-    }
-    uri.push_str("?immutable=1");
-    let conn = Connection::open_with_flags(
-        uri,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-    )?;
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     writeln!(dump, "user_version {version}")?;
+    let auto_vacuum: i64 = conn.query_row("PRAGMA auto_vacuum", [], |row| row.get(0))?;
+    writeln!(dump, "auto_vacuum {auto_vacuum}")?;
+    let journal_mode: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+    writeln!(dump, "journal_mode {journal_mode}")?;
+    let page_size: i64 = conn.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+    writeln!(dump, "page_size {page_size}")?;
 
     let mut schema =
         conn.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY name")?;

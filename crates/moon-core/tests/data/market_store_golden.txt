@@ -1,6 +1,9 @@
-74b0fd3135a87fc70bcfd7a1ef3a117ca291bfad2355e6d72d06d027e3a72b39
+a7b0a20e1acf874121a311ebfd76b7c9b6f4bc7f227a5667c73bbbebeba4fbad
 sqlite "klines.sqlite"
 user_version 2
+auto_vacuum 0
+journal_mode wal
+page_size 4096
 schema table "chunks" "chunks" Some("CREATE TABLE chunks(\n            exchange TEXT NOT NULL,\n            market TEXT NOT NULL,\n            kind INTEGER NOT NULL,\n            day INTEGER NOT NULL,\n            rows BLOB NOT NULL,\n            updated_ms INTEGER NOT NULL,\n            PRIMARY KEY(exchange, market, kind, day)\n        )")
 schema table "chunks_v2" "chunks_v2" Some("CREATE TABLE chunks_v2(\n            exchange TEXT NOT NULL,\n            market TEXT NOT NULL,\n            kind INTEGER NOT NULL,\n            day INTEGER NOT NULL,\n            rows BLOB NOT NULL,\n            updated_ms INTEGER NOT NULL,\n            PRIMARY KEY(exchange, market, kind, day)\n        )")
 schema table "kept_minutes" "kept_minutes" Some("CREATE TABLE kept_minutes(\n    exchange TEXT NOT NULL,\n    market TEXT NOT NULL,\n    day INTEGER NOT NULL,\n    PRIMARY KEY(exchange, market, day)\n) WITHOUT ROWID")
@@ -17,6 +20,9 @@ table "repairs"
  text:"2026-11-25 core candle volume is quote" int:1798000000000
 sqlite "market_prices.sqlite"
 user_version 0
+auto_vacuum 0
+journal_mode wal
+page_size 4096
 schema table "segments" "segments" Some("CREATE TABLE segments (\n    exchange TEXT NOT NULL,\n    market TEXT NOT NULL,\n    from_ms INTEGER NOT NULL,\n    to_ms INTEGER NOT NULL,\n    data BLOB NOT NULL\n)")
 schema index "segments_key" "segments" Some("CREATE UNIQUE INDEX segments_key ON segments (exchange, market, from_ms)")
 schema index "segments_to" "segments" Some("CREATE INDEX segments_to ON segments (to_ms)")
@@ -24,6 +30,9 @@ table "segments"
  text:"4:00000000" text:"AAAUSDT" int:1797999360000 int:1797999364000 blob:010007000000000000244000000000000025400000000000802440d00f0f000000000000264000000000000027400000000000802640fca9f1d24d6230bf80b0a3add468
 sqlite "tape_recorder.sqlite"
 user_version 3
+auto_vacuum 2
+journal_mode wal
+page_size 4096
 schema table "packs" "packs" Some("CREATE TABLE packs(\n            exchange TEXT NOT NULL,\n            market TEXT NOT NULL,\n            from_ms INTEGER NOT NULL,\n            to_ms INTEGER NOT NULL,\n            ticks BLOB NOT NULL,\n            prints INTEGER NOT NULL,\n            source INTEGER NOT NULL,\n            updated_ms INTEGER NOT NULL,\n            PRIMARY KEY(exchange, market, from_ms)\n        )")
 schema index "packs_market_to" "packs" Some("CREATE INDEX packs_market_to ON packs(exchange, market, to_ms)")
 schema index "packs_updated" "packs" Some("CREATE INDEX packs_updated ON packs(updated_ms)")
@@ -42,6 +51,9 @@ table "repairs"
 table "spans"
 sqlite "trades.sqlite"
 user_version 3
+auto_vacuum 0
+journal_mode wal
+page_size 4096
 schema table "packs" "packs" Some("CREATE TABLE packs(\n            exchange TEXT NOT NULL,\n            market TEXT NOT NULL,\n            from_ms INTEGER NOT NULL,\n            to_ms INTEGER NOT NULL,\n            ticks BLOB NOT NULL,\n            prints INTEGER NOT NULL,\n            source INTEGER NOT NULL,\n            updated_ms INTEGER NOT NULL,\n            PRIMARY KEY(exchange, market, from_ms)\n        )")
 schema index "packs_market_to" "packs" Some("CREATE INDEX packs_market_to ON packs(exchange, market, to_ms)")
 schema index "packs_updated" "packs" Some("CREATE INDEX packs_updated ON packs(updated_ms)")
