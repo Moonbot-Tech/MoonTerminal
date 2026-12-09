@@ -8,6 +8,7 @@ experimental migration plans.
 ## Crates
 
 - `moon-core` — UI-agnostic core: connections, config, sessions, market state, reports.
+- `moon-core-settings` — MoonProto settings projections, masked edits, and a per-core write sequencer.
 - `moon-tape-model` — trade replay, verification, and strategy fitting from caller-supplied market data.
 - `moon-app` — GUI-free app rules: the Detects feed's admission rule (`moon_app::detects`) and
   manual trading (`moon_app::manual_trading` — order sizing and terms, exits, per-order stops,

@@ -1,4 +1,4 @@
-//! Core settings projections and masked writes to MoonProto shared snapshots.
+#![doc = include_str!("../README.md")]
 
 mod coin_list;
 mod model;
