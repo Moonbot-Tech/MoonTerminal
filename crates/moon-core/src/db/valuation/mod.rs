@@ -20,10 +20,11 @@ mod tests;
 // consumer could otherwise read the class without being able to name its type.
 pub(crate) use current::current_rate_sql;
 use current::publish_current_rates;
-pub(crate) use current::{CurrentRate, CurrentRates, FRESHNESS_MS};
-pub use current::{RatePin, ValuationMode, pin_current_rates};
+pub use current::{RatePin, pin_current_rates};
 pub(crate) use health::FaultCause;
 pub use health::{FailureKind, StageHealth, ValuationFault, ValuationStage, ValuationStatus};
+pub use moon_report_model::valuation::current::ValuationMode;
+pub(crate) use moon_report_model::valuation::current::{CurrentRate, CurrentRates, FRESHNESS_MS};
 pub(crate) use provider::{HttpSpotRateSource, SpotRateSource};
 pub use worker::{ValuationHandle, spawn_worker};
 
@@ -102,8 +103,10 @@ pub(crate) use coverage::*;
 mod outbox;
 pub(crate) use outbox::*;
 
-mod rate_types;
-pub(crate) use rate_types::*;
+pub(in crate::db) use moon_report_model::valuation::rates::identity_rate;
+pub(crate) use moon_report_model::valuation::rates::{
+    RateOrientation, RatePriceBasis, ResolvedRate, TradeInput, TradeSource, rate_search_retry_ms,
+};
 
 mod store;
 pub use store::attach_epoch;

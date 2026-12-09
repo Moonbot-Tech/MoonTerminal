@@ -60,40 +60,18 @@ impl OutboxAction {
     }
 }
 
-/// Physical report source owning one stable row identity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TradeSource {
-    /// Typed replica row keyed by `(core_uid, newrecid)`.
-    Typed,
-    /// Legacy report row keyed by `(core_uid, db_id)`.
-    Legacy,
-}
-
-impl TradeSource {
-    /// Stable integer stored in `valuation.sqlite` and the report outbox.
-    ///
-    /// Returns:
-    ///     Zero for typed rows and one for legacy rows.
-    pub(crate) const fn code(self) -> i64 {
-        match self {
-            Self::Typed => 0,
-            Self::Legacy => 1,
-        }
-    }
-
-    /// Decode one persisted source partition.
-    ///
-    /// Args:
-    ///     value: Integer stored in the report outbox or valuation table.
-    ///
-    /// Returns:
-    ///     Typed or legacy source, or a SQLite conversion error for corrupted data.
-    pub(in crate::db::valuation) fn from_code(value: i64) -> rusqlite::Result<Self> {
-        match value {
-            0 => Ok(Self::Typed),
-            1 => Ok(Self::Legacy),
-            value => Err(rusqlite::Error::IntegralValueOutOfRange(1, value)),
-        }
+/// Decode one persisted source partition.
+///
+/// Args:
+///     value: Integer stored in the report outbox or valuation table.
+///
+/// Returns:
+///     Typed or legacy source, or a SQLite conversion error for corrupted data.
+pub(super) fn trade_source_from_code(value: i64) -> rusqlite::Result<TradeSource> {
+    match value {
+        0 => Ok(TradeSource::Typed),
+        1 => Ok(TradeSource::Legacy),
+        value => Err(rusqlite::Error::IntegralValueOutOfRange(1, value)),
     }
 }
 
@@ -289,7 +267,7 @@ pub(crate) fn read_outbox(conn: &Connection, limit: usize) -> ReadResult<Vec<Out
         .query_map([limit as i64], |row| {
             Ok(OutboxEvent {
                 seq: row.get(0)?,
-                source: TradeSource::from_code(row.get(1)?)?,
+                source: trade_source_from_code(row.get(1)?)?,
                 core_uid: row.get(2)?,
                 row_id: row.get(3)?,
                 action: OutboxAction::from_code(row.get(4)?)?,

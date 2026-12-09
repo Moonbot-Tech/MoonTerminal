@@ -375,26 +375,6 @@ pub(crate) fn store_rate_search(
     ])
 }
 
-/// Delay before re-searching a minute that already had `prior_attempts` no-route searches.
-///
-/// Capped at one hour because a successor-open route can still appear later.
-///
-/// Args:
-///     prior_attempts: Prior no-route searches persisted for the minute.
-///
-/// Returns:
-///     Retry delay in milliseconds.
-pub(crate) fn rate_search_retry_ms(prior_attempts: i64) -> i64 {
-    const MINUTE_MS: i64 = 60 * 1_000;
-    match prior_attempts {
-        ..=0 => 5 * MINUTE_MS,
-        1 => 10 * MINUTE_MS,
-        2 => 20 * MINUTE_MS,
-        3 => 40 * MINUTE_MS,
-        _ => 60 * MINUTE_MS,
-    }
-}
-
 /// Persist a prepared USDT valuation guarded by its complete source inputs.
 ///
 /// Args:

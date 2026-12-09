@@ -1,8 +1,8 @@
-use super::*;
+//! Historical rate values, report source identity, and rate-search backoff.
 
 /// Direction used to turn one spot close into quote units per USDT.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RateOrientation {
+pub enum RateOrientation {
     /// A `QUOTEUSDT` close is already USDT per quote unit.
     Direct,
     /// A `USDTQUOTE` close must be inverted.
@@ -16,7 +16,7 @@ impl RateOrientation {
     ///
     /// Returns:
     ///     Database representation of the orientation.
-    pub(in crate::db::valuation) const fn code(self) -> i64 {
+    pub const fn code(self) -> i64 {
         match self {
             Self::Direct => 0,
             Self::Inverse => 1,
@@ -27,7 +27,7 @@ impl RateOrientation {
 
 /// Price within a closed candle used for historical conversion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RatePriceBasis {
+pub enum RatePriceBasis {
     /// The requested minute existed, so its close preserves the original exact-minute contract.
     ExactClose,
     /// The requested minute was absent, so the first later candle contributes its open.
@@ -39,7 +39,7 @@ impl RatePriceBasis {
     ///
     /// Returns:
     ///     Database representation of the price basis.
-    pub(in crate::db::valuation) const fn code(self) -> i64 {
+    pub const fn code(self) -> i64 {
         match self {
             Self::ExactClose => 0,
             Self::SuccessorOpen => 1,
@@ -49,7 +49,7 @@ impl RatePriceBasis {
 
 /// One validated closed-minute conversion result ready for persistence.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ResolvedRate {
+pub struct ResolvedRate {
     /// Persisted MoonBot quote ordinal.
     pub quote_ordinal: i64,
     /// UTC minute start in Unix seconds.
@@ -90,7 +90,7 @@ pub(crate) struct ResolvedRate {
 ///
 /// Returns:
 ///     Unit-rate result with explicit identity provenance.
-pub(in crate::db) fn identity_rate(quote_ordinal: i64, minute_utc: i64) -> ResolvedRate {
+pub fn identity_rate(quote_ordinal: i64, minute_utc: i64) -> ResolvedRate {
     ResolvedRate {
         quote_ordinal,
         minute_utc,
@@ -112,7 +112,7 @@ pub(in crate::db) fn identity_rate(quote_ordinal: i64, minute_utc: i64) -> Resol
 
 /// Current report inputs used to guard a prepared valuation against same-key upserts.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TradeInput {
+pub struct TradeInput {
     /// Typed or legacy physical source.
     pub source: TradeSource,
     /// Stable runtime core identity.
@@ -132,4 +132,46 @@ pub(crate) struct TradeInput {
     pub profit_quote: f64,
     /// Native quote-currency positive spend, when supplied by the core.
     pub spent_quote: Option<f64>,
+}
+
+/// Physical report source owning one stable row identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TradeSource {
+    /// Typed replica row keyed by `(core_uid, newrecid)`.
+    Typed,
+    /// Legacy report row keyed by `(core_uid, db_id)`.
+    Legacy,
+}
+
+impl TradeSource {
+    /// Stable integer stored in `valuation.sqlite` and the report outbox.
+    ///
+    /// Returns:
+    ///     Zero for typed rows and one for legacy rows.
+    pub const fn code(self) -> i64 {
+        match self {
+            Self::Typed => 0,
+            Self::Legacy => 1,
+        }
+    }
+}
+
+/// Delay before re-searching a minute that already had `prior_attempts` no-route searches.
+///
+/// Capped at one hour because a successor-open route can still appear later.
+///
+/// Args:
+///     prior_attempts: Prior no-route searches persisted for the minute.
+///
+/// Returns:
+///     Retry delay in milliseconds.
+pub fn rate_search_retry_ms(prior_attempts: i64) -> i64 {
+    const MINUTE_MS: i64 = 60 * 1_000;
+    match prior_attempts {
+        ..=0 => 5 * MINUTE_MS,
+        1 => 10 * MINUTE_MS,
+        2 => 20 * MINUTE_MS,
+        3 => 40 * MINUTE_MS,
+        _ => 60 * MINUTE_MS,
+    }
 }

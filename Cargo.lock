@@ -4846,6 +4846,7 @@ name = "moon-report-model"
 version = "0.1.0"
 dependencies = [
  "chrono-tz",
+ "serde",
  "toml 0.8.23",
 ]
 

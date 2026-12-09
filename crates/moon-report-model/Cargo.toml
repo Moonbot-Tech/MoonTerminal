@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 chrono-tz = "0.10"
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 toml = "0.8"

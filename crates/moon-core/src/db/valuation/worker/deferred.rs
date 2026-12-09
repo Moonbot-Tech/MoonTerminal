@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::valuation::trade_source_from_code;
 
 /// Retain an unresolved input without an in-memory entry per deal; restart re-derives the queue.
 pub(in crate::db::valuation::worker) fn defer_trade(
@@ -59,7 +60,7 @@ fn deferred_inputs(store: &Connection, limit: usize) -> Result<Vec<TradeInput>, 
             rusqlite::params![now_unix_ms_i64(), current_minute_utc(), limit as i64],
             |row| {
                 Ok(TradeInput {
-                    source: TradeSource::from_code(row.get(0)?)?,
+                    source: trade_source_from_code(row.get(0)?)?,
                     core_uid: row.get(1)?,
                     row_id: row.get(2)?,
                     closedate: row.get(3)?,

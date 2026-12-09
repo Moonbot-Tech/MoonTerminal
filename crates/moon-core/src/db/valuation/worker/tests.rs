@@ -1,7 +1,7 @@
 //! Valuation worker invalidation regression tests.
 
 use super::*;
-use crate::db::valuation::{RateOrientation, RatePriceBasis, ResolvedRate};
+use crate::db::valuation::{RateOrientation, RatePriceBasis, ResolvedRate, trade_source_from_code};
 
 /// Disambiguate parallel report fixtures whose creation stamps share one millisecond.
 static REPORT_FIXTURE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -10,7 +10,7 @@ static REPORT_FIXTURE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 fn deferred_snapshot(store: &Connection) -> BTreeMap<(i64, i64, i64), TradeInput> {
     store.prepare("SELECT source_kind,core_uid,row_id,closedate,quote_ordinal,profit_quote,spent_quote FROM temp.deferred_trades").unwrap()
         .query_map([],|row| {
-            let input=TradeInput { source:TradeSource::from_code(row.get(0)?)?,core_uid:row.get(1)?,row_id:row.get(2)?,closedate:row.get(3)?,quote_ordinal:row.get(4)?,profit_quote:row.get(5)?,spent_quote:row.get(6)? };
+            let input=TradeInput { source:trade_source_from_code(row.get(0)?)?,core_uid:row.get(1)?,row_id:row.get(2)?,closedate:row.get(3)?,quote_ordinal:row.get(4)?,profit_quote:row.get(5)?,spent_quote:row.get(6)? };
             Ok((trade_key(&input),input))
         }).unwrap().collect::<rusqlite::Result<BTreeMap<_,_>>>().unwrap()
 }
