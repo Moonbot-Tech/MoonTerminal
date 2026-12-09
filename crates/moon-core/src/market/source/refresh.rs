@@ -4,13 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-use moonproto::state::OrderBookKind;
+use moon_market_record::kline::sealed;
+use moonproto::state::{OrderBookKind, SeqRingCursor};
 
 use crate::feed::{Level, MarketDirty, MarketDirtyFlags, OrderBook, SharedMoonClient};
 use crate::market::SharedMarketStore;
 use crate::session::CoreId;
-
-mod ring;
 
 use super::{
     MarketDataSource, MarketDataSourceInner, ORDERBOOK_PULL_PERIOD_MS, bump_generation,
@@ -100,7 +99,7 @@ impl MarketDataSource {
     /// requests provide 1-minute precision for open coins through cache kind 1.
     ///
     /// The same pass keeps the core's own 5-minute ring in the cache under its own kind
-    /// (`kline_cache::RING_5M_KIND`, the `ring` module): the only source for the hours the core ran
+    /// (`kline_cache::RING_5M_KIND`, the sealed-bar policy): the only source for the hours the core ran
     /// and the terminal did not.
     fn spawn_kline_recorder(&self) {
         let source = self.clone();
@@ -108,7 +107,7 @@ impl MarketDataSource {
             .name("kline-recorder".into())
             .spawn(move || {
                 let mut last_written: HashMap<(CoreId, String), i64> = HashMap::new();
-                let mut ring_marks: HashMap<(CoreId, String), ring::RingMark> = HashMap::new();
+                let mut ring_marks: HashMap<(CoreId, String), RingMark> = HashMap::new();
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(60));
                     // Before the recorder pass, not after: a first pass merges a day of buckets
@@ -199,12 +198,12 @@ impl MarketDataSource {
     /// One recorder pass: every elected provider's markets, their sealed 5-minute buckets folded
     /// from the trade rings into the cache (`last_written` is each market's cursor), and each new
     /// snapshot of the core's 5-minute ring stored under its own kind (`ring_marks`, moved only
-    /// past what the cache confirmed; see the `ring` module). Runs on the recorder's own thread;
+    /// past what the cache confirmed; see the sealed-bar policy). Runs on the recorder's own thread;
     /// the cache writes block it, never the UI.
     fn record_sealed_5m(
         &self,
         last_written: &mut HashMap<(CoreId, String), i64>,
-        ring_marks: &mut HashMap<(CoreId, String), ring::RingMark>,
+        ring_marks: &mut HashMap<(CoreId, String), RingMark>,
     ) {
         const TF: i64 = 300_000;
         /// How far back the FIRST pass for a market reaches into the core's trade ring.
@@ -325,26 +324,7 @@ impl MarketDataSource {
                 if trade_count == 0 {
                     continue;
                 }
-                // Do not write the current unsealed bucket; the next pass will complete it.
-                candles.retain(|c| (c.t_open_ms as i64) < cur_bucket);
-                if first_pass {
-                    // Drop the leading bucket when the ring begins inside it. A merge is
-                    // INSERT OR REPLACE per `(kind, day, t_open)`, so a bucket built from the tail
-                    // half of its trades would OVERWRITE a complete row cached in an earlier
-                    // session — turning a restart into data loss instead of a gap. Only the first
-                    // pass needs this: a later pass starts at a bucket boundary the ring already
-                    // covers, where a thin bucket means a quiet market and is real.
-                    // The MINIMUM timestamp, not the first row: the trade ring is only nearly
-                    // time-sorted, because a late UDP resend enters an old bucket without
-                    // preserving ring order (`candles::aggregate_trades` says so and handles it).
-                    // Reading the front row instead would let one straggler place the boundary too
-                    // early, keeping a sparse leading bucket — and since the cursor advances
-                    // unconditionally below, no later pass would ever revisit and repair it.
-                    if oldest.is_finite() {
-                        let sealed_from = crate::market::candles::first_full_bucket_ms(oldest, TF);
-                        candles.retain(|c| (c.t_open_ms as i64) >= sealed_from);
-                    }
-                }
+                sealed::retain_sealed(&mut candles, cur_bucket, TF, first_pass.then_some(oldest));
                 if !candles.is_empty() {
                     batch.push(crate::market::kline_cache::MergeItem {
                         exchange: ex.clone(),
@@ -1016,13 +996,24 @@ enum RingRead {
     /// The ring holds no row with a usable stamp; the previous mark stands.
     Empty,
     /// Nothing new to store (only live seals since the last pass, `ring` module): the mark to keep.
-    Seen(ring::RingMark),
+    Seen(RingMark),
     /// A snapshot not stored yet: its rows as the cache stores them, and the mark to keep once
-    /// they are stored. The rows may be empty when none passed `ring::ring_candle`.
-    Snapshot(Vec<crate::market::candles::ChartCandle>, ring::RingMark),
+    /// they are stored. The rows may be empty when none passed `sealed::ring_candle`.
+    Snapshot(Vec<crate::market::candles::ChartCandle>, RingMark),
 }
 
-/// Read one market's 5-minute ring for a recorder pass (`ring` module): the whole ring when it
+/// What the recorder remembers about one market's ring between passes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RingMark {
+    /// The client slot's epoch the ring was read under; another epoch is another client.
+    pub epoch: u64,
+    /// The oldest usable stamp the ring held, Unix ms.
+    pub oldest_ms: i64,
+    /// The ring's end when it was read (`SeqRingReader::cursor_from_now`), taken before its rows.
+    pub cursor: SeqRingCursor,
+}
+
+/// Read one market's 5-minute ring for a recorder pass (the sealed-bar policy): the whole ring when it
 /// holds a snapshot not stored yet after `prev`, otherwise only the mark.
 ///
 /// The ring's end (the mark's cursor) is read BEFORE its rows, each under its own short lock: a
@@ -1034,7 +1025,7 @@ enum RingRead {
 /// whole ring is taken.
 fn ring_snapshot_rows(
     ring: &moonproto::state::SeqRingReader<moonproto::state::Candle5mRow>,
-    prev: Option<ring::RingMark>,
+    prev: Option<RingMark>,
     epoch: u64,
     cur_bucket_ms: i64,
 ) -> RingRead {
@@ -1046,24 +1037,25 @@ fn ring_snapshot_rows(
         let mut oldest = i64::MAX;
         view.for_each(|c| {
             let t = c.time().unix_millis();
-            if ring::ring_open_ms(t, cur_bucket_ms).is_some() {
+            if sealed::ring_open_ms(t, cur_bucket_ms).is_some() {
                 oldest = oldest.min(t);
             }
         });
         if oldest == i64::MAX {
             return RingRead::Empty;
         }
-        let mark = ring::RingMark {
+        let mark = RingMark {
             epoch,
             oldest_ms: oldest,
             cursor,
         };
-        if !ring::holds_new_snapshot(prev, epoch, oldest, clipped) {
+        let previous = prev.map(|mark| (mark.epoch, mark.oldest_ms));
+        if !sealed::holds_new_snapshot(previous, epoch, oldest, clipped) {
             return RingRead::Seen(mark);
         }
         let mut rows = Vec::with_capacity(view.len());
         view.for_each(|c| {
-            let wire = ring::WireRow {
+            let wire = sealed::WireRow {
                 stamp_ms: c.time().unix_millis(),
                 open: c.open(),
                 high: c.high(),
@@ -1071,7 +1063,7 @@ fn ring_snapshot_rows(
                 close: c.close(),
                 volume: c.volume(),
             };
-            rows.extend(ring::ring_candle(wire, cur_bucket_ms));
+            rows.extend(sealed::ring_candle(wire, cur_bucket_ms));
         });
         RingRead::Snapshot(rows, mark)
     })
@@ -1085,7 +1077,7 @@ struct RingBatch {
     /// Items not yet sent, under [`crate::market::kline_cache::RING_5M_KIND`].
     items: Vec<crate::market::kline_cache::MergeItem>,
     /// `items`' markets and marks, in the same order.
-    marks: Vec<((CoreId, String), ring::RingMark)>,
+    marks: Vec<((CoreId, String), RingMark)>,
     /// Markets whose ring held a new snapshot this pass.
     markets: usize,
     /// Rows offered in all.
@@ -1102,7 +1094,7 @@ impl RingBatch {
         market: &str,
         rows: Vec<crate::market::candles::ChartCandle>,
         key: (CoreId, String),
-        mark: ring::RingMark,
+        mark: RingMark,
     ) {
         self.markets += 1;
         self.rows += rows.len();
@@ -1121,14 +1113,12 @@ impl RingBatch {
     fn flush(
         &mut self,
         cache: &crate::market::kline_cache::KlineCache,
-        ring_marks: &mut HashMap<(CoreId, String), ring::RingMark>,
+        ring_marks: &mut HashMap<(CoreId, String), RingMark>,
     ) {
         let stored = cache.merge_batch_confirmed(std::mem::take(&mut self.items));
-        for ((key, mark), ok) in std::mem::take(&mut self.marks).into_iter().zip(stored) {
-            if ok {
-                self.stored += 1;
-                ring_marks.insert(key, mark);
-            }
+        for (key, mark) in sealed::confirmed_writes(std::mem::take(&mut self.marks), stored) {
+            self.stored += 1;
+            ring_marks.insert(key, mark);
         }
     }
 }

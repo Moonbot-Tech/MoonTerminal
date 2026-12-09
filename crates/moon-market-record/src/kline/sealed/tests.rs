@@ -23,11 +23,7 @@ fn wire(stamp_ms: i64) -> WireRow {
 /// stored), a re-snapshot under the same client missed, or every live seal re-reading the ring.
 #[test]
 fn a_pass_takes_the_ring_only_when_it_holds_a_new_snapshot() {
-    let mark = RingMark {
-        epoch: 7,
-        oldest_ms: 1_000,
-        cursor: moonproto::state::SeqRingCursor::default(),
-    };
+    let mark = (7, 1_000);
     assert!(holds_new_snapshot(None, 7, 1_000, false));
     // Live seals since: the oldest stayed or rolled forward, the old cursor is inside the ring.
     assert!(!holds_new_snapshot(Some(mark), 7, 1_000, false));
@@ -129,4 +125,25 @@ fn a_broken_ring_row_is_not_stored() {
         ..wire(NOW_BUCKET)
     };
     assert!(ring_candle(zero_volume, NOW_BUCKET).is_some());
+}
+
+/// Keep the final sealed bar while refusing a first-pass partial bar and the forming bar.
+#[test]
+fn first_pass_preserves_a_complete_cached_leading_bucket() {
+    let row = |t| ChartCandle {
+        t_open_ms: t as f64,
+        ..ChartCandle::default()
+    };
+    let mut candles = vec![row(0), row(KIND_5M_MS), row(2 * KIND_5M_MS)];
+    retain_sealed(&mut candles, 2 * KIND_5M_MS, KIND_5M_MS, Some(1.0));
+    assert_eq!(candles, [row(KIND_5M_MS)]);
+}
+
+/// Missing or failed database confirmations leave those marks unchanged.
+#[test]
+fn only_confirmed_marks_are_advanced() {
+    assert_eq!(
+        confirmed_writes(vec![1, 2, 3, 4], vec![true, false, true]).collect::<Vec<_>>(),
+        [1, 3]
+    );
 }

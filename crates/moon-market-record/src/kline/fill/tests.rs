@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use super::{FillMemo, FillState, FillWindow, RECENT_5M_DAYS, clamp_to_depth, holes_in, plan_fill};
-use crate::market::candles::ChartCandle;
-use crate::market::trade_replay::venue_caps::KlineRoute;
+use crate::candles::ChartCandle;
+use crate::fetch::venue_caps::KlineRoute;
 
 const MIN: i64 = 60_000;
 const DAY: i64 = 86_400_000;
@@ -133,7 +133,7 @@ fn memo_forgets_an_expired_retry() {
 /// reopens and is fetched again every session.
 #[test]
 fn recent_5m_window_stays_inside_kind_5_retention() {
-    assert!(RECENT_5M_DAYS < crate::market::kline_cache::retention_days(5));
+    assert!(RECENT_5M_DAYS < crate::kline::cache::retention_days(5));
 }
 
 /// A Gate window reaching past the venue's depth is cut to what it serves, and one wholly past

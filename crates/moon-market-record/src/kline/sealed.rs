@@ -48,34 +48,23 @@
 //! The pass's mark moves only once the cache confirms the rows stored (`refresh.rs`): a failed
 //! write leaves the previous mark, and the next pass takes the whole ring again.
 
-use moonproto::state::SeqRingCursor;
-
-use crate::market::candles::{ChartCandle, normalize_ohlc, split_wire_volume};
-use crate::market::kline_cache::KIND_5M_MS;
-
-/// What the recorder remembers about one market's ring between passes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct RingMark {
-    /// The client slot's epoch the ring was read under; another epoch is another client.
-    pub epoch: u64,
-    /// The oldest usable stamp the ring held, Unix ms.
-    pub oldest_ms: i64,
-    /// The ring's end when it was read (`SeqRingReader::cursor_from_now`), taken before its rows.
-    pub cursor: SeqRingCursor,
-}
+use super::cache::KIND_5M_MS;
+use crate::candles::{ChartCandle, first_full_bucket_ms, normalize_ohlc, split_wire_volume};
 
 /// Whether a ring read under client `epoch`, whose oldest usable stamp is `oldest_ms`, holds a
 /// snapshot not stored yet after `prev` (the module doc's four cases); `clipped` is whether a read
 /// from `prev`'s cursor came back clipped.
-pub(super) fn holds_new_snapshot(
-    prev: Option<RingMark>,
+pub fn holds_new_snapshot(
+    prev: Option<(u64, i64)>,
     epoch: u64,
     oldest_ms: i64,
     clipped: bool,
 ) -> bool {
     match prev {
         None => true,
-        Some(mark) => mark.epoch != epoch || clipped || oldest_ms < mark.oldest_ms,
+        Some((previous_epoch, previous_oldest)) => {
+            previous_epoch != epoch || clipped || oldest_ms < previous_oldest
+        }
     }
 }
 
@@ -94,7 +83,7 @@ pub(super) fn holds_new_snapshot(
 /// unusable — stored, it would sit at 1970) and for a bucket not yet sealed on this machine's
 /// clock, `cur_bucket_ms` being the open of the bucket still forming (a core clock running ahead
 /// must not plant a bar in the future).
-pub(super) fn ring_open_ms(stamp_ms: i64, cur_bucket_ms: i64) -> Option<i64> {
+pub fn ring_open_ms(stamp_ms: i64, cur_bucket_ms: i64) -> Option<i64> {
     if stamp_ms <= 0 {
         return None;
     }
@@ -104,7 +93,7 @@ pub(super) fn ring_open_ms(stamp_ms: i64, cur_bucket_ms: i64) -> Option<i64> {
 
 /// One ring row's wire fields, as moonproto's `Candle5mRow` carries them.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct WireRow {
+pub struct WireRow {
     /// The row's stamp, Unix ms — the moment it was sealed (see [`ring_open_ms`]).
     pub stamp_ms: i64,
     pub open: f32,
@@ -126,7 +115,7 @@ pub(super) struct WireRow {
 /// `None` — nothing stored — for an unusable stamp, a wire price that is not a positive finite
 /// number, and a volume that is negative or not finite: a cache row is kept for fifteen days, and a
 /// wrong one would stand for all of them.
-pub(super) fn ring_candle(row: WireRow, cur_bucket_ms: i64) -> Option<ChartCandle> {
+pub fn ring_candle(row: WireRow, cur_bucket_ms: i64) -> Option<ChartCandle> {
     let t_open = ring_open_ms(row.stamp_ms, cur_bucket_ms)?;
     // All four wire prices first: `normalize_ohlc` spans a broken row's range over all four fields
     // and `f32::max` skips a NaN, so a NaN high would come out as the open, and a NaN open would
@@ -155,6 +144,30 @@ pub(super) fn ring_candle(row: WireRow, cur_bucket_ms: i64) -> Option<ChartCandl
         volume,
         quote_volume,
     })
+}
+
+/// Keep complete buckets only. The first read may start inside a bucket the cache already has.
+pub fn retain_sealed(
+    candles: &mut Vec<ChartCandle>,
+    cur_bucket_ms: i64,
+    tf_ms: i64,
+    first_pass_oldest: Option<f64>,
+) {
+    candles.retain(|c| (c.t_open_ms as i64) < cur_bucket_ms);
+    // The minimum timestamp matters: a late UDP resend can enter behind the ring's front row.
+    // Replacing a complete cached bucket with only its trailing trades would lose data.
+    if let Some(oldest) = first_pass_oldest.filter(|oldest| oldest.is_finite()) {
+        let sealed_from = first_full_bucket_ms(oldest, tf_ms);
+        candles.retain(|c| (c.t_open_ms as i64) >= sealed_from);
+    }
+}
+
+/// Advance a ring mark only for the corresponding write the cache confirmed.
+pub fn confirmed_writes<T>(marks: Vec<T>, stored: Vec<bool>) -> impl Iterator<Item = T> {
+    marks
+        .into_iter()
+        .zip(stored)
+        .filter_map(|(mark, ok)| ok.then_some(mark))
 }
 
 #[cfg(test)]
