@@ -16,14 +16,13 @@ pub struct BasisProbe {
 }
 
 impl BasisProbe {
-    /// Count one closed, leveraged, usable row.
+    /// Add one core's aggregate vote from this report source.
     ///
-    /// The reader supplies the distance from a margin match in its native arithmetic.
-    /// An absent distance still counts against a majority, matching an indeterminate ratio.
-    pub fn observe(&mut self, core_uid: i64, distance: Option<f64>) {
-        let (margin_like, total) = self.votes.entry(core_uid).or_default();
-        *margin_like += i64::from(distance.is_some_and(|distance| distance < MATCH_TOLERANCE));
-        *total += 1;
+    /// The reader counts every eligible row, including rows with an indeterminate ratio.
+    pub fn observe_counts(&mut self, core_uid: i64, margin_like: i64, total: i64) {
+        let counts = self.votes.entry(core_uid).or_default();
+        counts.0 += margin_like;
+        counts.1 += total;
     }
 
     /// Keep cores whose margin-like rows beat a strict majority of all eligible rows.

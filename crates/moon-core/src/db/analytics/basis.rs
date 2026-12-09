@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use moon_report_model::basis::BasisProbe;
+use moon_report_model::basis::{BasisProbe, MATCH_TOLERANCE};
 use rusqlite::Connection;
 
 use super::super::ReadResult;
@@ -113,24 +113,25 @@ fn probe(conn: &Connection) -> ReadResult<HashSet<u64>> {
             ""
         };
         let sql = format!(
-            "SELECT core_uid, abs(spentbtc * lev / (boughtq * buyprice) - 1)
+            "SELECT core_uid,
+                    SUM(CASE WHEN abs(spentbtc * lev / (boughtq * buyprice) - 1) < {tol}
+                             THEN 1 ELSE 0 END),
+                    COUNT(*)
                FROM {table}
               WHERE closedate > 0 AND lev > 1 AND boughtq > 0 AND buyprice > 0 AND spentbtc > 0
-                    {funding} {deleted}",
+                    {funding} {deleted}
+              GROUP BY core_uid",
+            tol = MATCH_TOLERANCE,
             table = src.table,
         );
         let mut stmt = conn.prepare(&sql).map_err(|e| read_fail_on(conn, CTX, e))?;
-        // SQLite retains the source's coercion and integer-division rules when projecting the
-        // distance. Counting the rows and deciding the per-source majority are model code.
         let rows = stmt
-            .query_map([], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<f64>>(1)?))
-            })
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .map_err(|e| read_fail_on(conn, CTX, e))?;
         let mut vote = BasisProbe::default();
         for row in rows {
-            let (core_uid, distance) = row.map_err(|e| read_fail_on(conn, CTX, e))?;
-            vote.observe(core_uid, distance);
+            let (core_uid, margin_like, total) = row.map_err(|e| read_fail_on(conn, CTX, e))?;
+            vote.observe_counts(core_uid, margin_like, total);
         }
         out.extend(vote.margin_cores());
     }
