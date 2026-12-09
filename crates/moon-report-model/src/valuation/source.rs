@@ -1,5 +1,9 @@
 //! Spot-candle source boundary and shared market validation.
 
+/// Scripted spot source for model and adapter tests.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod testing;
+
 use super::rates::RateOrientation;
 
 /// Route/range absence or transient failure from one provider request.

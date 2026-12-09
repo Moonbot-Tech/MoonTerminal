@@ -5,8 +5,7 @@ use std::sync::Mutex;
 use super::super::source::SpotCandle;
 use super::*;
 
-mod fixture;
-use fixture::FakeSource;
+use super::super::source::testing::FakeSource;
 
 /// Route-aware source with a newer fallback candle than its preferred Binance candle.
 struct RoutePrioritySource {

@@ -132,6 +132,7 @@ windows-sys = { version = "0.61", features = [
 libc = "0.2"
 
 [dev-dependencies]
+moon-report-model = { path = "../moon-report-model", features = ["test-fixtures"] }
 moon-tape-model = { path = "../moon-tape-model", features = ["test-support"] }
 
 [lints]

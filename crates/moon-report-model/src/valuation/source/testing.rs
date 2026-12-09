@@ -5,9 +5,9 @@ use std::sync::Mutex;
 use super::{FetchFailure, SpotCandle, SpotRateSource};
 
 /// Deterministic route script recording every provider/symbol request.
-pub(super) struct FakeSource {
+pub struct FakeSource {
     /// Canonical provider, market, and inclusive range recorded for every request.
-    pub(super) calls: Mutex<Vec<(String, String, i64, i64)>>,
+    pub calls: Mutex<Vec<(String, String, i64, i64)>>,
     answers: Mutex<Vec<Result<Vec<SpotCandle>, FetchFailure>>>,
 }
 
@@ -19,7 +19,7 @@ impl FakeSource {
     ///
     /// Returns:
     ///     Deterministic source with an empty request log.
-    pub(super) fn new(answers: Vec<Result<Vec<SpotCandle>, FetchFailure>>) -> Self {
+    pub fn new(answers: Vec<Result<Vec<SpotCandle>, FetchFailure>>) -> Self {
         Self {
             calls: Mutex::new(Vec::new()),
             answers: Mutex::new(answers.into_iter().rev().collect()),

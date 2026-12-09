@@ -4,9 +4,7 @@ use moon_report_model::valuation::routing::resolve_rate_batch;
 
 use super::*;
 
-#[path = "../../../../../moon-report-model/src/valuation/routing/tests/fixture.rs"]
-mod fixture;
-use fixture::FakeSource;
+use moon_report_model::valuation::source::testing::FakeSource;
 
 /// Parsing the wrong Binance array slot would value every trade from volume or high price; the
 /// fixture independently places the intended close at index four and close time at index six.
