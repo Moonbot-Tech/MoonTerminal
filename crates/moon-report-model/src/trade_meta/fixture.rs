@@ -1,3 +1,6 @@
+// moon-core's db/trade_meta/tests.rs uses include! with a relative path to this file.
+// Update that path if this file moves or is renamed.
+
 /// The comment shape the core actually writes: one detect line, then its own health.
 ///
 /// Transcribed from a live replica (a `Hook` strategy, 2026-08), CRLF included, because the tail is
