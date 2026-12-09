@@ -49,7 +49,7 @@ fn exchange_win_counts_follow_report_filters_and_zero_is_not_a_win() {
 #[test]
 fn chart_history_keeps_the_exact_core_coin_and_report_close_window() {
     let conn = Connection::open_in_memory().expect("open chart-history fixture");
-    conn.execute_batch(include_str!("../../../tests/report_golden/chart.sql"))
+    conn.execute_batch(include_str!("../test_support/chart.sql"))
         .expect("seed chart-history fixture");
 
     let filter = ReportFilter {

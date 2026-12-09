@@ -1,5 +1,6 @@
 //! Report outputs frozen on the pre-extraction revision fb09b3148.
 
+#[path = "../../src/db/test_support/healthy.rs"]
 mod healthy;
 #[path = "../../src/db/test_support/valued_golden.rs"]
 mod valued;
@@ -87,7 +88,7 @@ fn seed_historical_rates() {
 /// Run the exact chart-history filter from the reader's existing regression.
 fn chart_output() -> db::ChartTradeHistory {
     let conn = Connection::open_in_memory().expect("open chart fixture");
-    conn.execute_batch(include_str!("chart.sql"))
+    conn.execute_batch(include_str!("../../src/db/test_support/chart.sql"))
         .expect("seed chart fixture");
     let filter = ReportFilter {
         date_from: Some(100),

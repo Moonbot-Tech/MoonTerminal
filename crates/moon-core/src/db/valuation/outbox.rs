@@ -60,21 +60,6 @@ impl OutboxAction {
     }
 }
 
-/// Decode one persisted source partition.
-///
-/// Args:
-///     value: Integer stored in the report outbox or valuation table.
-///
-/// Returns:
-///     Typed or legacy source, or a SQLite conversion error for corrupted data.
-pub(super) fn trade_source_from_code(value: i64) -> rusqlite::Result<TradeSource> {
-    match value {
-        0 => Ok(TradeSource::Typed),
-        1 => Ok(TradeSource::Legacy),
-        value => Err(rusqlite::Error::IntegralValueOutOfRange(1, value)),
-    }
-}
-
 /// Create the durable report-side valuation outbox.
 ///
 /// Args:

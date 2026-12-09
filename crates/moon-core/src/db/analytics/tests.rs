@@ -1,7 +1,5 @@
 //! Summary, Strategies, and quote-scope analytics regression tests.
 
-#[path = "../../../tests/report_golden/healthy.rs"]
-mod healthy_fixture;
 mod real_data;
 
 use super::super::test_support::{
@@ -10,6 +8,7 @@ use super::super::test_support::{
 use super::super::valuation::CoverageAggregateRow;
 use super::super::{QuoteCurrency, SideFilter};
 use super::*;
+use crate::db::test_support::healthy as healthy_fixture;
 
 /// Frozen pre-normalization quote aggregate, independently retaining the original SQL shape.
 ///

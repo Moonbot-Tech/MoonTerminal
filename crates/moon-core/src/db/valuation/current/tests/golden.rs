@@ -1,16 +1,12 @@
 //! Current-mode reader output frozen against an isolated, thread-local rate snapshot.
 
-#[path = "../../../../../tests/report_golden/healthy.rs"]
-mod healthy;
-#[path = "../../../test_support/valued_golden.rs"]
-mod valued;
-
 use std::sync::Arc;
 
 use rusqlite::Connection;
 
 use super::{NOW_MS, snapshot};
 use crate::db::analytics::{Query, summary_on};
+use crate::db::test_support::{healthy, valued_golden as valued};
 use crate::db::valuation::ValuationMode;
 use crate::db::{ReportAxis, ReportFilter, RowScope, query_totals};
 

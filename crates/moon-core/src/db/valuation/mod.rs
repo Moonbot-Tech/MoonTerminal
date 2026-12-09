@@ -107,6 +107,21 @@ pub(crate) use moon_report_model::valuation::rates::{
     RateOrientation, RatePriceBasis, ResolvedRate, TradeInput, TradeSource, rate_search_retry_ms,
 };
 
+/// Decode one persisted source partition.
+///
+/// Args:
+///     value: Integer stored in the report outbox or valuation table.
+///
+/// Returns:
+///     Typed or legacy source, or a SQLite conversion error for corrupted data.
+fn trade_source_from_code(value: i64) -> rusqlite::Result<TradeSource> {
+    match value {
+        0 => Ok(TradeSource::Typed),
+        1 => Ok(TradeSource::Legacy),
+        value => Err(rusqlite::Error::IntegralValueOutOfRange(1, value)),
+    }
+}
+
 mod store;
 pub use store::attach_epoch;
 pub(crate) use store::*;
