@@ -181,7 +181,7 @@ function closedTrade(closeMs) {
  * `seedCount`: seed exactly this many prints instead of the random-walk cadence.
  * `delayFirst`: milliseconds the first reply is held back.
  */
-export function liveFeed({ mode = "live", perPoll = 3, seedCount = null, closeAfter = null, delayFirst = 0, pending = false } = {}) {
+export function liveFeed({ mode = "live", perPoll = 3, seedCount = null, closeAfter = null, delayFirst = 0, pending = false, trail = null } = {}) {
     const r = rng(11);
     const ring = [];
     let price = 2.414;
@@ -239,6 +239,8 @@ export function liveFeed({ mode = "live", perPoll = 3, seedCount = null, closeAf
                 { kind: "take", price: LIVE_TAKE },
                 { kind: "entry", price: LIVE_ENTRY },
                 { kind: "stop", price: LIVE_STOP },
+                // The price the order's own trailing waits for, when the fixture asks for one.
+                ...(trail != null ? [{ kind: "trail_take", price: trail }] : []),
             ],
             ticks,
             truncated,

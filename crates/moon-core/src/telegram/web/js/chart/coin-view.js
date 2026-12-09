@@ -214,13 +214,12 @@ export function mountCoinView(host, ref, hooks) {
         glide: null,
         drawQueued: false,
         // The market's minute history for the tick chart ([t, o, h, l, c, volume]), its candle
-        // width, when it is next asked for, whether a read is out, and whether this host has
-        // no such route. Held across modes: the market is the same.
+        // width, when it is next asked for, and whether a read is out. Held across modes: the
+        // market is the same.
         history: [],
         historyTf: 60000,
         historyDue: 0,
         historyBusy: false,
-        historyOff: false,
         // When the last answer came (0 after a failed read), and whether the tape already
         // outran it and asked again early (historyOutrun).
         historyOkAt: 0,
@@ -835,14 +834,14 @@ export function mountCoinView(host, ref, hooks) {
      * Ask for the market's minute history when it is due: once the tick chart has its first
      * answer, then every HISTORY_REFRESH_MS — sooner while the host still fetches minutes from
      * the venue (`pending`). Driven by the tape's answers, so a hidden page or another tab asks
-     * nothing. A host without the route (404) leaves the chart the tape alone, as before.
+     * nothing. A failed read leaves the chart the tape alone until the retry.
      * On a busy pair the held prints can span less than a minute: once the tape's first print
      * has moved past the last history candle's end, a gap would stand until the next refresh,
      * so the history is asked again at once — once per answer, never inside a failed read's
      * backoff or a pending answer's wait.
      */
     function wantHistory() {
-        if (live.historyOff || live.historyBusy) return;
+        if (live.historyBusy) return;
         var due = Date.now() >= live.historyDue;
         if (!due && !historyOutrun()) return;
         if (!due) live.historyChased = true;
@@ -852,7 +851,9 @@ export function mountCoinView(host, ref, hooks) {
             live.historyBusy = false;
             if (res.cancelled) return;
             if (!res.ok || !res.data) {
-                if (res.status === 404) live.historyOff = true;
+                // Any failure waits out the retry, a 404 included: the page and its routes ship
+                // in one binary, so a 404 here means the chat lost this core for now, not a host
+                // without the route, and the history comes back once the core is visible again.
                 live.historyDue = Date.now() + HISTORY_RETRY_MS;
                 // No early ask inside a failed read's backoff.
                 live.historyOkAt = 0;

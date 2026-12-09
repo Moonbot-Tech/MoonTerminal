@@ -66,6 +66,8 @@ export function chartLevels(levels, fitStop, short) {
         buy: ["mini_chart_level_buy", short ? "--short-pending" : "--entry-pending"],
         entry: ["mini_chart_level_entry", short ? "--short" : "--entry"],
         take: ["mini_chart_level_take", short ? "--take-short" : "--take"],
+        // The price the order's own trailing waits for: a mark of the core's, never moved.
+        trail_take: ["mini_chart_trail_take", "--trail-take"],
         stop: ["mini_chart_level_stop", "--stop"]
     };
     var out = [];

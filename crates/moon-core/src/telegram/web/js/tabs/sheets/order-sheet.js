@@ -249,6 +249,7 @@ export function openOrderSheet(order, data) {
         if (hasLevel(levels, "buy")) items.push({ color: levelColor(levels, "buy"), key: "mini_chart_buy_order" });
         if (hasLevel(levels, "entry")) items.push({ color: levelColor(levels, "entry"), key: "mini_chart_entry" });
         if (hasLevel(levels, "take")) items.push({ color: levelColor(levels, "take"), key: "mini_chart_sell_order" });
+        if (hasLevel(levels, "trail_take")) items.push({ color: "--trail-take", key: "mini_chart_trail_take" });
         if (hasLevel(levels, "stop")) items.push({ color: "--stop", key: "mini_chart_stop" });
         if (!live.frozen) items.push({ dot: true, color: "--ink", key: "mini_chart_price_now" });
         chartLegend(legend, items);

@@ -829,6 +829,16 @@ const CHART_SCREENS = [
         if (!buy || buy.style !== "dashed") throw new Error(`a pending entry shows as the dashed buy order: ${JSON.stringify(swatches)}`);
         if (swatches.some((s) => s.text === t.mini_chart_entry)) throw new Error(`a pending order draws no filled entry: ${JSON.stringify(swatches)}`);
     } },
+    // A filled order whose own trailing is on: the host sends the trailing target, and the
+    // sheet draws it in the legend beside the exit order, never drops it.
+    { name: "chart-live-trail-take", api: () => chartOrders(liveFeed({ trail: 2.43 })), run: async (p, t) => {
+        await openChartOrder(p);
+        await p.waitForSelector("#sheet .chart-wrap canvas");
+        await p.waitForFunction(() => !document.querySelector("#sheet .chart-legend").hidden, null, { timeout: 5000 });
+        const legend = await p.locator("#sheet .chart-legend").innerText();
+        if (!legend.includes(t.mini_chart_trail_take)) throw new Error(`the trailing target is missing from the order sheet: ${legend}`);
+        if (!legend.includes(t.mini_chart_sell_order)) throw new Error(`the exit order must stay beside the trailing target: ${legend}`);
+    } },
     { name: "chart-live-waiting-far-take", api: () => chartOrders(farTakeFeed({ mode: "quiet" })), run: async (p, t) => {
         await openChartOrder(p); await chartBox(p, t.mini_chart_live_no_tape);
         await liveScaleProblems(p, 2.4185, [FAR_TAKE, 2.4185, 2.392]);
@@ -1883,7 +1893,8 @@ const ROWS_SCREENS = [
 
 // Checks of the tick chart's minute history that need one phone width only.
 const HISTORY_SCREENS = [
-    // A host without the route answers 404: the chart is the tape alone and the page stops asking.
+    // A 404 (the chat lost the core for now): the chart is the tape alone and the page waits out
+    // the retry instead of asking at every answer.
     { name: "chart-history-old-host", api: () => {
         const gone = () => { gone.calls += 1; return { status: 404, body: {} }; };
         gone.calls = 0;
@@ -1893,8 +1904,8 @@ const HISTORY_SCREENS = [
         await openChartTab(p);
         await p.waitForTimeout(3000);
         const bars = await p.getAttribute("#coin-view .chart-wrap", "data-history");
-        if (bars !== "0") throw new Error(`an old host draws no history, drew ${bars}`);
-        if (oldHostHistory.calls !== 1) throw new Error(`a 404 must stop the history reads, asked ${oldHostHistory.calls} times`);
+        if (bars !== "0") throw new Error(`a failed history read draws no history, drew ${bars}`);
+        if (oldHostHistory.calls !== 1) throw new Error(`a 404 must wait out the retry, asked ${oldHostHistory.calls} times`);
         if (+(await p.getAttribute("#coin-view .chart-wrap", "data-ticks")) <= 0) throw new Error("the tape must still draw");
     } },
     // The host still fetches minutes from the venue (`pending`): the page asks again within
