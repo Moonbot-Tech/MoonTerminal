@@ -1,7 +1,5 @@
 use super::*;
 
-use crate::db::test_support::{remove_db, temp_db};
-
 fn wal_len(path: &std::path::Path) -> u64 {
     std::fs::metadata(format!("{}-wal", path.display()))
         .map(|m| m.len())
@@ -25,7 +23,8 @@ fn fill(conn: &Connection, rows: i64) {
 /// database for as long as the connection stayed open.
 #[test]
 fn a_vacuum_leaves_no_wal_behind() {
-    let path = temp_db("wal-vacuum");
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let path = dir.path().join("wal-vacuum.sqlite");
     let conn = Connection::open(&path).expect("open");
     enable(&conn).expect("wal");
     conn.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY, body BLOB);")
@@ -40,5 +39,4 @@ fn a_vacuum_leaves_no_wal_behind() {
         "the checkpoint after the VACUUM cut the file"
     );
     drop(conn);
-    remove_db(&path);
 }

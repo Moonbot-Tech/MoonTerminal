@@ -63,7 +63,8 @@ pub fn install_read_profiler(hook: fn(ProfiledStatement)) -> bool {
 /// Args:
 ///     conn: Freshly opened connection, before it is handed to any caller. Mutable because
 ///         rusqlite 0.41 registers callbacks only through `&mut Connection`.
-pub(crate) fn install_on(conn: &mut Connection) {
+#[doc(hidden)]
+pub fn install_on(conn: &mut Connection) {
     if HOOK.get().is_none() {
         return;
     }

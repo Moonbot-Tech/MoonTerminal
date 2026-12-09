@@ -4799,6 +4799,8 @@ name = "moon-market-record"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "log",
+ "rusqlite",
  "tempfile",
  "toml 0.8.23",
 ]

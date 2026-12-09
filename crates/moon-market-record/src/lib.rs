@@ -3,3 +3,5 @@
 #[doc(hidden)]
 pub mod varint;
 pub mod clock;
+pub mod disk;
+pub mod sqlite;

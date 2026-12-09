@@ -37,16 +37,7 @@ pub fn backup_db(src: &Path, dst: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Return the database and `-wal` file sizes in bytes; missing files count as zero.
-pub fn db_sizes(path: &Path) -> (u64, u64) {
-    let main = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let mut wal = path.as_os_str().to_os_string();
-    wal.push("-wal");
-    let wal = std::fs::metadata(std::path::PathBuf::from(wal))
-        .map(|m| m.len())
-        .unwrap_or(0);
-    (main, wal)
-}
+pub use moon_market_record::disk::db_sizes;
 
 /// Compact the due daily slot without overlapping a strategy snapshot.
 pub(crate) fn compact_due_at(now_ms: i64) -> anyhow::Result<crate::backups::DueOutcome> {

@@ -47,7 +47,8 @@ pub fn enable(conn: &Connection) -> rusqlite::Result<()> {
 ///
 /// Errors:
 ///     The `VACUUM`'s failure; the database is then as it was.
-pub(crate) fn vacuum(conn: &Connection) -> rusqlite::Result<()> {
+#[doc(hidden)]
+pub fn vacuum(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch("VACUUM;")?;
     let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     Ok(())

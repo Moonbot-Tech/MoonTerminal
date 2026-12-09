@@ -39,11 +39,11 @@ mod strategy_name_match;
 pub mod tape_owners;
 #[cfg(test)]
 mod test_support;
-pub mod trace;
+pub use moon_market_record::sqlite::trace;
 mod trade_meta;
 pub mod tuner;
 pub mod valuation;
-pub mod wal;
+pub use moon_market_record::sqlite::wal;
 
 pub use core_names::CoreNames;
 pub use dates::{fmt_unix, fmt_unix_date, fmt_unix_secs, parse_ymd};
