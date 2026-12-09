@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, MoonScrollableElement, h_flex, v_flex};
+use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
 use super::latest_facts::{LatestFacts, ReleaseLine, TestBuildLine, TestDisabled};
@@ -38,12 +38,14 @@ pub(super) fn latest_header(
     }
     Some(
         v_flex()
+            .id("core-status-latest")
             .debug_selector(|| "cs-latest".into())
             .w_full()
             .min_w_0()
             .flex_none()
             .max_h(design::ui_px(cx, LATEST_MAX_H))
-            .overflow_y_scrollbar()
+            // MoonUI's scrollbar wrapper is full-height and leaves this cap and flex_none behind.
+            .overflow_y_scroll()
             .gap(design::ui_px(cx, 4.0))
             .pb(design::ui_px(cx, 10.0))
             .border_b_1()
@@ -63,6 +65,7 @@ pub(super) fn latest_header(
 }
 
 /// Build one three-column row: muted 64 px label, wrapping value, optional right-aligned action.
+/// Both text columns may wrap; the row grows around them instead of clipping a longer locale label.
 ///
 /// Args:
 ///     selector: Debug selector used by the narrow-layout test.
@@ -85,6 +88,7 @@ fn latest_row(
         .debug_selector(move || selector.clone())
         .w_full()
         .min_w_0()
+        .flex_none()
         .min_h(design::ui_px(cx, 26.0))
         .items_start()
         .gap(design::ui_px(cx, 8.0))
@@ -94,7 +98,7 @@ fn latest_row(
                 .w(design::ui_px(cx, 64.0))
                 .flex_none()
                 .font_family(design::ui_font())
-                .text_size(design::ui_px(cx, 10.0))
+                .text_size(design::t_caption(cx))
                 .child(label.unwrap_or_default()),
         )
         .child(value)
