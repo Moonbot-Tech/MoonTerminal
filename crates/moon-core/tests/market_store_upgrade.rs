@@ -6,12 +6,11 @@ use std::time::Duration;
 
 use anyhow::Context;
 use moon_core::feed::Side;
-use moon_core::market::golden::{open_kline_fixture, read_price_fixture, write_fixture};
+use moon_core::market::golden::{open_kline_fixture, read_price_fixture};
 use moon_core::market::kline_cache::RING_5M_KIND;
 use moon_core::market::trade_replay::{TileSource, trade_cache::TradeCache};
 use rusqlite::{Connection, params};
 
-const CLOCK_MS: i64 = 1_798_000_000_000;
 const WAIT: Duration = Duration::from_secs(30);
 const EXCHANGE: &str = "4:00000000";
 const MARKET: &str = "AAAUSDT";
@@ -146,12 +145,18 @@ fn kline_open_keeps_v1_rows_and_repairs_v2_rows() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Reopen the generated price file and decode the marks, bid/ask and funding in its segment.
+/// Decode the v1 price segment captured from the base writer, including bid/ask and funding.
+///
+/// The fixture packages the schema and raw row captured in P1.B1 (27d4e7292), using the
+/// unchanged 329425211 writer. This checkout's price writer is never used to open it.
 #[test]
 fn price_file_written_by_the_base_is_readable() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
-    write_fixture(dir.path(), CLOCK_MS)?;
-    let start = CLOCK_MS.div_euclid(60_000) * 60_000 - 600_000;
+    fs::write(
+        dir.path().join("market_prices.sqlite"),
+        include_bytes!("data/market_prices_v1.sqlite"),
+    )?;
+    let start = 1_797_999_360_000;
     let spans = read_price_fixture(dir.path(), start, start + 4_000)?;
     let [span] = spans.as_slice() else {
         anyhow::bail!("expected one price span, got {spans:?}");
