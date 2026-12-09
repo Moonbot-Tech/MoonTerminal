@@ -362,7 +362,7 @@ impl SharedConfigSequence {
             SequenceAction::Idle => {}
             SequenceAction::Send { config, ask } => {
                 let (edit_count, touched) = (ask.edit_count, ask.touched);
-                match self.transmit(transport, &config) {
+                match Self::transmit_full(transport, &config) {
                     Ok(()) => {
                         let wanted = core_config_from_proto(&config);
                         self.observe_send_success(&config, ask);
@@ -395,9 +395,22 @@ impl SharedConfigSequence {
         }
     }
 
-    /// Keep full imports from ordinary edits and automation behind the same sequence owner.
+    /// Send an external full snapshot only when no queued edit or confirmation owns the writer.
     pub fn transmit<T: SharedConfigTransport + ?Sized>(
         &self,
+        transport: &T,
+        config: &SharedConfig,
+    ) -> Result<(), MoonClientError> {
+        if !self.writer_idle() {
+            return Err(MoonClientError::StateUnavailable(
+                "shared config writer is busy",
+            ));
+        }
+        Self::transmit_full(transport, config)
+    }
+
+    /// Send a snapshot after the driver has selected an edit or the external write passed admission.
+    fn transmit_full<T: SharedConfigTransport + ?Sized>(
         transport: &T,
         config: &SharedConfig,
     ) -> Result<(), MoonClientError> {

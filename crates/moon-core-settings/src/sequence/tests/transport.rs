@@ -157,6 +157,52 @@ fn no_resend_while_waiting_for_echo() {
     assert!(events.is_empty());
 }
 
+/// External snapshots must leave the transport untouched while the sequence owns the writer.
+#[test]
+fn transmit_refuses_while_writer_busy() {
+    let config = SharedConfig::default();
+    let core = FakeCore {
+        base: Some(config.clone()),
+        ..FakeCore::default()
+    };
+    let mut sequence = SharedConfigSequence::new();
+    let assert_busy = |sequence: &SharedConfigSequence| {
+        let calls = core.calls.borrow().clone();
+        assert!(matches!(
+            sequence.transmit(&core, &config),
+            Err(MoonClientError::StateUnavailable(
+                "shared config writer is busy"
+            ))
+        ));
+        assert_eq!(*core.calls.borrow(), calls);
+    };
+
+    sequence.enqueue_fav_market("COIN1".into(), true);
+    assert_busy(&sequence);
+
+    sequence.drive(&core, &TEST_CORE, &mut Vec::new());
+    assert!(sequence.waiting_for_echo);
+    // Isolate each in-flight condition from the queued edit.
+    let queue = std::mem::take(&mut sequence.queue);
+    let pending = sequence.pending_confirmation.take().expect("sent edit");
+    assert_busy(&sequence);
+
+    sequence.observe_update();
+    sequence.pending_confirmation = Some(pending);
+    assert_busy(&sequence);
+
+    sequence.queue = queue;
+    let mut core = core;
+    core.base = core.last_sent.take();
+    sequence.drive(&core, &TEST_CORE, &mut Vec::new());
+    assert!(sequence.writer_idle());
+    core.calls.borrow_mut().clear();
+    sequence
+        .transmit(&core, &config)
+        .expect("idle writer admits send");
+    assert_eq!(*core.calls.borrow(), [Call::SendFull]);
+}
+
 /// A failed send must leave the edit queued without an echo barrier and exhaust its retry budget.
 #[test]
 fn send_failure_charges_attempt_and_gives_up() {

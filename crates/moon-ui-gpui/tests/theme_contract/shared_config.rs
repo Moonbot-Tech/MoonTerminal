@@ -18,30 +18,27 @@ fn compact_code(text: &str) -> String {
     code_only(text).split_whitespace().collect()
 }
 
-/// Return one file entry per call across the production sources of both writer crates.
+/// Return one file entry per call across the workspace crates' production sources.
 fn production_calls(crates: &Path, method: &str) -> Vec<String> {
     let mut files = Vec::new();
-    for root in ["moon-core/src", "moon-core-settings/src"] {
-        rust_sources(&crates.join(root), &mut files);
+    for entry in fs::read_dir(crates).expect("read workspace crates") {
+        let src = entry
+            .expect("read workspace crate entry")
+            .path()
+            .join("src");
+        if src.is_dir() {
+            rust_sources(&src, &mut files);
+        }
     }
     let method_call = format!(".{method}(");
     let qualified_call = format!("::{method}(");
     let mut calls = Vec::new();
     for path in files {
         let rel = path.strip_prefix(crates).expect("source under crates");
-        if rel.iter().any(|part| part == "tests")
-            || rel
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name == "tests.rs" || name.ends_with("_tests.rs"))
-        {
+        if rel.iter().any(|part| part == "tests") || rel.ends_with("tests.rs") {
             continue;
         }
-        let text = source(&path);
-        if text.lines().any(|line| line.trim() == "#![cfg(test)]") {
-            continue;
-        }
-        let code = compact_code(&text);
+        let code = compact_code(&source(&path));
         let count = code.matches(&method_call).count() + code.matches(&qualified_call).count();
         let file = rel.to_string_lossy().replace('\\', "/");
         calls.extend(std::iter::repeat_n(file, count));
@@ -59,12 +56,14 @@ fn shared_config_has_one_live_sequence_writer() {
     let automation = source(&crates.join(AUTOMATION));
 
     let transmit = compact_code(braced_body(&sequence, "fn transmit<"));
-    assert_eq!(transmit.matches(".send_full(").count(), 1);
+    assert_eq!(transmit.matches("::transmit_full(").count(), 1);
+    let transmit_full = compact_code(braced_body(&sequence, "fn transmit_full<"));
+    assert_eq!(transmit_full.matches(".send_full(").count(), 1);
     let moon_client = braced_body(&transport, "impl SharedConfigTransport for MoonClient");
     let send_full = compact_code(braced_body(moon_client, "fn send_full("));
     assert_eq!(send_full.matches(".send_shared_config(").count(), 1);
     let drive = compact_code(braced_body(&sequence, "fn drive<"));
-    assert_eq!(drive.matches(".transmit(").count(), 1);
+    assert_eq!(drive.matches("::transmit_full(").count(), 1);
     assert_eq!(
         compact_code(&automation).matches(".seq.transmit(").count(),
         1
@@ -80,8 +79,12 @@ fn shared_config_has_one_live_sequence_writer() {
         [SEQUENCE],
         "only the sequencer may call the full-config transport"
     );
+    let mut funnel_owners = production_calls(&crates, "transmit_full");
+    funnel_owners.extend(production_calls(&crates, "transmit"));
+    assert_eq!(funnel_owners.len(), 3, "the only calls are pinned above");
+    funnel_owners.dedup();
     assert_eq!(
-        production_calls(&crates, "transmit"),
+        funnel_owners,
         [SEQUENCE, AUTOMATION],
         "ordinary and automation writes must share the sequencer funnel"
     );
