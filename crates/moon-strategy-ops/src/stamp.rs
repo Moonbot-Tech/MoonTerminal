@@ -16,8 +16,8 @@ use moonproto::StrategySnapshot;
 ///
 /// The maximum is taken so a core holding strategies written by a newer Moonbot is not sent one
 /// it would have to migrate. A core with no strategies yet has nothing to read the number from and
-/// gets [`MOONBOT_STRATEGY_FORMAT`]: a lower number makes the core treat the new strategy as a file
-/// written by an old Moonbot and convert it on arrival, and that conversion reset a MoonShot's
+/// gets the current MoonBot strategy format. A lower number makes the core treat the new strategy
+/// as a file written by an old Moonbot and convert it on arrival. That conversion reset a MoonShot's
 /// `TriggerKeyBuy` to 0 on the first strategy pasted onto an empty core (#1286).
 ///
 /// Every path that creates a strategy on a core stamps it here: the paste/copy batch and the

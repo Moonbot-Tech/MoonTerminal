@@ -11,5 +11,8 @@ test-support = []
 anyhow = "1"
 moonproto = { git = "https://github.com/Moonbot-Tech/MoonProtoBeta" }
 
+[dev-dependencies]
+toml = "0.8"
+
 [lints]
 workspace = true

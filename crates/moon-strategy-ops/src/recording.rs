@@ -139,6 +139,9 @@ impl RecordingCore {
                     echo.checks.insert(*strategy_id, *checked);
                 }
                 WireCall::SendCheckedDelta | WireCall::Start | WireCall::Stop => {
+                    for id in echo.checks.keys() {
+                        state.acknowledged_checks.remove(id);
+                    }
                     for row in &mut state.confirmed {
                         if let Some(checked) = echo.checks.get(&row.strategy_id) {
                             row.checked = *checked;
@@ -163,6 +166,7 @@ impl RecordingCore {
                         .confirmed
                         .retain(|row| row.strategy_id != *strategy_id);
                     state.open_edits.remove(strategy_id);
+                    state.acknowledged_checks.remove(strategy_id);
                 }
                 _ => {}
             }

@@ -1,9 +1,8 @@
 //! Splitting a strategy's flat `folder_path` into folder segments, and joining them back.
 //!
-//! A folder exists only as a prefix of strategy paths; the data model has no empty folders. That
-//! prefix arrives as ONE flat, unescaped string, so where its segment boundaries fall is decided in
-//! exactly one place, [`path_segments`]. The desktop Strategies window and the Telegram Mini App
-//! both group strategies by folder, so both split through this module.
+//! Strategy paths and the separate folder tree both use flat, unescaped strings. The tree can
+//! include empty folders. [`path_segments`] defines segment boundaries for the desktop Strategies
+//! window and the Telegram Mini App.
 
 /// Iterates nonempty path segments without allocating. This is the one source of path splitting
 /// for trees, counts, expansion, operations, and the Mini App's folder groups.

@@ -1,9 +1,12 @@
 //! Create and restore snapshots with the destination core's format and placement.
 
-use moonproto::{StrategyKind, StrategySchema, StrategySnapshot};
+use std::collections::HashSet;
+
+use moonproto::{FieldValue, StrategyFields, StrategyKind, StrategySchema, StrategySnapshot};
 
 use crate::{
     fields::{OmittedField, fields_from_text},
+    names::{STRATEGY_NAME_FIELD, unique_name},
     placement::{PlacementGuard, anchor_on_core, plan_insert_positions},
     plan::NewStrategySpec,
     stamp::revision_stamp,
@@ -57,7 +60,7 @@ pub struct RestoreOutcome {
     pub refusals: Vec<OmittedField>,
 }
 
-/// Place the new snapshots relative to anchors on the destination core.
+/// Place new snapshots using the same destination guard as copy and restore.
 pub fn create_batch(
     wire: &impl StrategyWire,
     server_id: u64,
@@ -124,13 +127,15 @@ pub(crate) fn insert_specs(
         .map(|spec| anchor_on_core(spec.insert_after, server_id))
         .collect();
     let positions = plan_insert_positions(&ids, &anchors);
+    let mut taken = taken_names(full);
     for (offset, (spec, at)) in specs.iter().zip(positions).enumerate() {
         let id = next_id + offset as u64;
-        let (fields, omitted) = fields_from_text(
+        let (mut fields, omitted) = fields_from_text(
             schema,
             StrategyKind::from_ordinal(spec.kind_ordinal),
             &spec.fields,
         );
+        reserve_name(&mut fields, &mut taken);
         inserted.push(CreateRefusal {
             id,
             fields: omitted,
@@ -149,6 +154,24 @@ pub(crate) fn insert_specs(
         );
     }
     inserted
+}
+
+/// Collect actual strategy names from the effective rows, including queued creations.
+fn taken_names(rows: &[StrategySnapshot]) -> HashSet<String> {
+    rows.iter()
+        .filter_map(|row| row.strategy_name().map(str::to_owned))
+        .collect()
+}
+
+/// Keep the desired name when free and use the paste naming rule for any collision.
+fn reserve_name(fields: &mut StrategyFields, taken: &mut HashSet<String>) {
+    if let Some(desired) = fields.get_string(STRATEGY_NAME_FIELD) {
+        let name = unique_name(taken, desired);
+        if name != desired {
+            fields.insert(STRATEGY_NAME_FIELD, FieldValue::String(name.clone()));
+        }
+        taken.insert(name);
+    }
 }
 
 /// Restore a missing snapshot under its historical ID and keep it unchecked.
@@ -176,8 +199,9 @@ pub fn restore(
             if full.iter().any(|s| s.strategy_id == id) {
                 return 0;
             }
-            let (f, omitted) =
+            let (mut f, omitted) =
                 fields_from_text(schema, StrategyKind::from_ordinal(kind_ordinal), fields);
+            reserve_name(&mut f, &mut taken_names(full));
             refusals = omitted;
             full.push(StrategySnapshot::new(
                 id,

@@ -79,7 +79,7 @@ pub fn write_set(
 }
 
 /// Carry and confirm a set on an open client before deleting destination-only rows.
-pub fn write_on(
+pub(crate) fn write_on(
     wire: &impl StrategyWire,
     set: &StrategySet,
     timeout: Duration,
@@ -106,7 +106,7 @@ pub fn write_on(
         wire,
         timeout,
         "the new core to publish the strategies as sent",
-        |view| matching_rows(view, set, &wanted).then_some(()),
+        |view| matching_rows(view, set).then_some(()),
     )?;
     // A snapshot does not transmit the check as a checked delta.
     let mut refused: Vec<_> = set
@@ -131,7 +131,7 @@ pub fn write_on(
         timeout,
         "the new core to confirm the strategies as sent",
         |view| {
-            confirmed_rows(view, set, &wanted).then(|| {
+            confirmed_set(view, set, has_folder_tree).then(|| {
                 view.confirmed()
                     .map(|s| s.strategy_id)
                     .filter(|id| !wanted.contains(id))
@@ -156,8 +156,9 @@ pub fn write_on(
         timeout,
         "the new core to delete its own strategies",
         |strats| {
-            (strats.confirmed().count() == wanted.len() && confirmed_rows(strats, set, &wanted))
-                .then_some(())
+            (strats.confirmed().count() == wanted.len()
+                && confirmed_set(strats, set, has_folder_tree))
+            .then_some(())
         },
     )?;
     Ok(Carried {
@@ -166,32 +167,32 @@ pub fn write_on(
     })
 }
 
-/// Compare the carried rows in order while allowing unrelated target rows until cleanup.
-fn matching_rows(view: StrategyView<'_>, set: &StrategySet, wanted: &HashSet<u64>) -> bool {
-    let mut actual = view
-        .confirmed()
-        .filter(|row| wanted.contains(&row.strategy_id));
-    set.strategies.iter().all(|desired| {
-        actual.next().is_some_and(|row| {
-            row.strategy_id == desired.strategy_id
-                && row.kind() == desired.kind()
-                && row.path == desired.path
-                && row.fields == desired.fields
-        })
-    }) && actual.next().is_none()
+/// Match carried IDs and paths independently of field normalization and server row order.
+fn matching_rows(view: StrategyView<'_>, set: &StrategySet) -> bool {
+    set.strategies.iter().all(|row| {
+        view.snapshot(row.strategy_id)
+            .is_some_and(|confirmed| confirmed.path == row.path)
+    })
 }
 
-/// Require acknowledgement of the carried rows and their checked values.
-fn confirmed_rows(view: StrategyView<'_>, set: &StrategySet, wanted: &HashSet<u64>) -> bool {
-    matching_rows(view, set, wanted)
+/// Require acknowledgement of checked values and any folder paths sent in the versioned tree.
+fn confirmed_set(view: StrategyView<'_>, set: &StrategySet, has_folder_tree: bool) -> bool {
+    matching_rows(view, set)
         && set
             .strategies
             .iter()
             .all(|row| view.confirmed_checked(row.strategy_id) == Some(row.checked))
+        && (!has_folder_tree || {
+            let confirmed: HashSet<_> = view.folders().collect();
+            set.folders
+                .iter()
+                .all(|path| confirmed.contains(path.as_str()))
+        })
 }
 
-/// Connect and wait until the client is ready, announcing no local strategies — what every
-/// terminal announces, and a Full snapshot never deletes what it omits.
+/// Connect without announcing local strategies, so the caller can read the core's existing set.
+///
+/// MoonTerminal also uses this entry point for the other stages of a core move.
 pub fn connect(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<MoonClient> {
     let init = InitConfig {
         initial_strategies: Some(InitialStrategies::new(0, Vec::new())),
@@ -203,7 +204,7 @@ pub fn connect(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<MoonClien
 
 /// Poll the client's strategy state until `ready` yields a value, or fail after `timeout` naming
 /// `what` was awaited.
-pub fn wait_for<T>(
+fn wait_for<T>(
     wire: &impl StrategyWire,
     timeout: Duration,
     what: &str,

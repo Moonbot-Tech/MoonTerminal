@@ -16,9 +16,6 @@ pub trait PlacedRow {
 
     /// Strategy name already shown to the operator.
     fn name(&self) -> &str;
-
-    /// The row's checked flag.
-    fn checked(&self) -> bool;
 }
 
 /// The extra presentation data already formatted by a caller that copies a strategy.

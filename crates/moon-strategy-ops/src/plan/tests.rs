@@ -7,7 +7,6 @@ struct TestRow {
     id: u64,
     name: String,
     folder_path: String,
-    checked: bool,
     fields: Vec<(String, String)>,
 }
 
@@ -25,11 +24,6 @@ impl PlacedRow for TestRow {
     /// Keep the name already resolved by the feed.
     fn name(&self) -> &str {
         &self.name
-    }
-
-    /// Report the latest checked flag without inferring engine activity.
-    fn checked(&self) -> bool {
-        self.checked
     }
 }
 
@@ -51,12 +45,11 @@ impl CopyRow for TestRow {
 }
 
 /// Build one row with a stable kind and a formatted amount.
-fn row(id: u64, name: &str, path: &str, checked: bool) -> TestRow {
+fn row(id: u64, name: &str, path: &str) -> TestRow {
     TestRow {
         id,
         name: name.into(),
         folder_path: path.into(),
-        checked,
         fields: vec![
             (STRATEGY_NAME_FIELD.into(), name.into()),
             ("Amount".into(), "10".into()),
@@ -69,11 +62,11 @@ fn row(id: u64, name: &str, path: &str, checked: bool) -> TestRow {
 #[test]
 fn folder_reorder_moves_recursive_blocks_and_stops_at_boundaries() {
     let rows = [
-        row(1, "a", "F", false),
-        row(2, "b", "F/N", false),
-        row(3, "c", "F/N/Deep", false),
-        row(4, "d", "G/N", false),
-        row(5, "e", "G", false),
+        row(1, "a", "F"),
+        row(2, "b", "F/N"),
+        row(3, "c", "F/N/Deep"),
+        row(4, "d", "G/N"),
+        row(5, "e", "G"),
     ];
     let refs: Vec<_> = rows.iter().collect();
     let folder = split_path("F");
@@ -111,12 +104,12 @@ fn folder_reorder_moves_recursive_blocks_and_stops_at_boundaries() {
 #[test]
 fn folder_reorder_respects_parent_segments_and_loose_siblings() {
     let rows = [
-        row(1, "outside", "Pine", false),
-        row(2, "a", "P/F", false),
-        row(3, "b", "P\\F\\Deep", false),
-        row(4, "loose", "P", false),
-        row(5, "sibling", "P/G", false),
-        row(6, "outside", "Q", false),
+        row(1, "outside", "Pine"),
+        row(2, "a", "P/F"),
+        row(3, "b", "P\\F\\Deep"),
+        row(4, "loose", "P"),
+        row(5, "sibling", "P/G"),
+        row(6, "outside", "Q"),
     ];
     let refs: Vec<_> = rows.iter().collect();
     assert_eq!(
@@ -133,10 +126,7 @@ fn folder_reorder_respects_parent_segments_and_loose_siblings() {
 #[test]
 fn copy_rows_flattens_to_target() {
     // A multi-selection from different folders has empty relative paths, so paste puts all in target.
-    let rows = [
-        row(1, "a", "grpA/p1", false),
-        row(2, "b", "grpB/sub/p2", false),
-    ];
+    let rows = [row(1, "a", "grpA/p1"), row(2, "b", "grpB/sub/p2")];
     let refs: Vec<_> = rows.iter().map(|r| (7, r)).collect();
     let clip = copy_rows(&refs);
     assert!(clip.iter().all(|c| c.rel_path.is_empty()));
@@ -153,7 +143,7 @@ fn copy_rows_flattens_to_target() {
 /// one; it can only do that if the core travels with the id.
 #[test]
 fn a_paste_carries_its_source_anchor_with_the_core() {
-    let src = row(42, "S", "fld", false);
+    let src = row(42, "S", "fld");
     let clip = copy_rows(&[(7, &src)]);
     let plan = paste_plan(&clip, &split_path("fld"), &HashSet::new());
     assert_eq!(plan[0].insert_after, Some((7, 42)));
@@ -162,10 +152,7 @@ fn a_paste_carries_its_source_anchor_with_the_core() {
 /// A FOLDER copy carries no anchor: its rows would otherwise interleave with the originals.
 #[test]
 fn a_folder_copy_carries_no_anchor() {
-    let rows = vec![
-        row(1, "a", "parent/fld", false),
-        row(2, "b", "parent/fld/sub", false),
-    ];
+    let rows = vec![row(1, "a", "parent/fld"), row(2, "b", "parent/fld/sub")];
     let clip = copy_folder(&rows, &split_path("parent/fld"));
     assert!(clip.iter().all(|c| c.src.is_none()));
     let plan = paste_plan(&clip, &split_path("dest"), &HashSet::new());
@@ -175,9 +162,9 @@ fn a_folder_copy_carries_no_anchor() {
 #[test]
 fn copy_folder_keeps_folder_name() {
     let rows = vec![
-        row(1, "a", "parent/fld", false),
-        row(2, "b", "parent/fld/sub", false),
-        row(3, "c", "other", false),
+        row(1, "a", "parent/fld"),
+        row(2, "b", "parent/fld/sub"),
+        row(3, "c", "other"),
     ];
     let clip = copy_folder(&rows, &split_path("parent/fld"));
     // Relative to parent, the `fld` segment is preserved.
@@ -235,9 +222,9 @@ fn paste_plan_rebases_and_dedups() {
 #[test]
 fn rename_folder_rewrites_matching_only() {
     let rows = vec![
-        row(1, "a", "a/old", false),
-        row(2, "b", "a/old/sub", false),
-        row(3, "c", "a/keep", false),
+        row(1, "a", "a/old"),
+        row(2, "b", "a/old/sub"),
+        row(3, "c", "a/keep"),
     ];
     let edits = rename_folder(&rows, &split_path("a/old"), "new");
     assert_eq!(edits.len(), 2);
@@ -248,9 +235,9 @@ fn rename_folder_rewrites_matching_only() {
 #[test]
 fn move_folder_keeps_name_and_guards_self() {
     let rows = vec![
-        row(1, "a", "src/fld", false),
-        row(2, "b", "src/fld/sub", false),
-        row(3, "c", "other", false),
+        row(1, "a", "src/fld"),
+        row(2, "b", "src/fld/sub"),
+        row(3, "c", "other"),
     ];
     let edits = tree_ops_move_folder(&rows, "src/fld", "dest");
     assert!(edits.contains(&(1, "dest/fld".to_string())));
@@ -267,10 +254,7 @@ fn tree_ops_move_folder(rows: &[TestRow], folder: &str, target: &str) -> Vec<(u6
 #[test]
 fn move_to_flattens_to_target() {
     // Moving a multi-selection from different folders puts every row directly in the target.
-    let rows = [
-        row(1, "a", "src/p1", false),
-        row(2, "b", "other/grp/p2", false),
-    ];
+    let rows = [row(1, "a", "src/p1"), row(2, "b", "other/grp/p2")];
     let refs: Vec<&TestRow> = rows.iter().collect();
     let edits = move_to(&refs, &split_path("dest"));
     assert!(edits.contains(&(1, "dest".to_string())));
@@ -288,11 +272,7 @@ fn step(rows: &[TestRow], selected: &[u64], hidden: &[u64], dir: MoveStep) -> Op
 /// is sent, so a partial list would tell it to rearrange everything else too.
 #[test]
 fn one_step_swaps_with_the_neighbour_and_returns_the_whole_list() {
-    let rows = vec![
-        row(1, "a", "f", false),
-        row(2, "b", "f", false),
-        row(3, "c", "f", false),
-    ];
+    let rows = vec![row(1, "a", "f"), row(2, "b", "f"), row(3, "c", "f")];
     assert_eq!(step(&rows, &[3], &[], MoveStep::Up), Some(vec![1, 3, 2]));
     assert_eq!(step(&rows, &[1], &[], MoveStep::Down), Some(vec![2, 1, 3]));
 }
@@ -301,7 +281,7 @@ fn one_step_swaps_with_the_neighbour_and_returns_the_whole_list() {
 /// than sending the core an order identical to the one it holds.
 #[test]
 fn a_row_against_the_edge_of_its_folder_reports_nothing_to_do() {
-    let rows = vec![row(1, "a", "f", false), row(2, "b", "f", false)];
+    let rows = vec![row(1, "a", "f"), row(2, "b", "f")];
     assert_eq!(step(&rows, &[1], &[], MoveStep::Up), None);
     assert_eq!(step(&rows, &[2], &[], MoveStep::Down), None);
     assert_eq!(step(&rows, &[], &[], MoveStep::Up), None);
@@ -312,11 +292,7 @@ fn a_row_against_the_edge_of_its_folder_reports_nothing_to_do() {
 /// promise is that it only moves things around.
 #[test]
 fn a_row_never_leaves_its_own_folder() {
-    let rows = vec![
-        row(1, "a", "one", false),
-        row(2, "b", "two", false),
-        row(3, "c", "two", false),
-    ];
+    let rows = vec![row(1, "a", "one"), row(2, "b", "two"), row(3, "c", "two")];
     assert_eq!(step(&rows, &[2], &[], MoveStep::Up), None);
     // ... and moving inside the second folder leaves the first one's row exactly where it sits.
     assert_eq!(step(&rows, &[3], &[], MoveStep::Up), Some(vec![1, 3, 2]));
@@ -325,10 +301,7 @@ fn a_row_never_leaves_its_own_folder() {
 /// The same folder spelled two ways is ONE folder in the tree, so it has to be one list here too.
 #[test]
 fn folder_identity_follows_the_trees_own_path_split() {
-    let rows = vec![
-        row(1, "a", "deep/inner", false),
-        row(2, "b", "deep\\inner", false),
-    ];
+    let rows = vec![row(1, "a", "deep/inner"), row(2, "b", "deep\\inner")];
     assert_eq!(step(&rows, &[2], &[], MoveStep::Up), Some(vec![2, 1]));
 }
 
@@ -337,10 +310,10 @@ fn folder_identity_follows_the_trees_own_path_split() {
 #[test]
 fn a_block_moves_together_and_stops_at_the_edge() {
     let rows = vec![
-        row(1, "a", "f", false),
-        row(2, "b", "f", false),
-        row(3, "c", "f", false),
-        row(4, "d", "f", false),
+        row(1, "a", "f"),
+        row(2, "b", "f"),
+        row(3, "c", "f"),
+        row(4, "d", "f"),
     ];
     assert_eq!(
         step(&rows, &[3, 4], &[], MoveStep::Up),
@@ -353,11 +326,7 @@ fn a_block_moves_together_and_stops_at_the_edge() {
 /// holds in the core's list — the press moves the selection past it, not into its place.
 #[test]
 fn a_hidden_row_keeps_its_slot_while_the_visible_ones_move_around_it() {
-    let rows = vec![
-        row(1, "a", "f", false),
-        row(2, "hidden", "f", false),
-        row(3, "c", "f", false),
-    ];
+    let rows = vec![row(1, "a", "f"), row(2, "hidden", "f"), row(3, "c", "f")];
     // Slots 0 and 2 are the drawn ones; they exchange, and slot 1 still holds the hidden row.
     assert_eq!(step(&rows, &[3], &[2], MoveStep::Up), Some(vec![3, 2, 1]));
 }

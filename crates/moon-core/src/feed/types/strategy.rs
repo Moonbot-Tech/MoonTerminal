@@ -172,11 +172,6 @@ impl moon_strategy_ops::plan::PlacedRow for StrategyRow {
     fn name(&self) -> &str {
         &self.name
     }
-
-    /// Report the latest checked flag without inferring engine activity.
-    fn checked(&self) -> bool {
-        self.checked
-    }
 }
 
 impl moon_strategy_ops::plan::CopyRow for StrategyRow {

@@ -1,9 +1,10 @@
 //! Placement and reservations for copies submitted before the destination echoes.
 
 use super::*;
+use crate::ops::create::create_batch;
 use crate::recording::{
     WireCall,
-    golden::{core, row},
+    golden::{core, row, spec},
 };
 
 /// A same-core copy lands immediately after its source and keeps the checks on the original.
@@ -18,7 +19,7 @@ fn copy_on_the_same_core_uses_the_source_anchor() {
         &[10],
         &["dir".into()],
         100,
-        &mut CopyReservations::default(),
+        &mut PlacementGuard::new(),
     );
     assert_eq!(
         outcome.items[0].result,
@@ -48,7 +49,7 @@ fn cross_core_copies_reserve_names_and_ids_until_published() {
     let mut collision = row(10, "XALPHA", "");
     collision.strategy_ver = 15;
     let dst = core(vec![collision, row(20, "UNIT_01", "")]);
-    let mut pending = CopyReservations::default();
+    let mut pending = PlacementGuard::new();
     for (now, expected) in [(100, 21), (101, 22)] {
         let outcome = copy_between((1, &src), (2, &dst), &[10, 30], &[], now, &mut pending);
         assert_eq!(
@@ -71,4 +72,104 @@ fn cross_core_copies_reserve_names_and_ids_until_published() {
         assert_eq!(row.strategy_ver, 15);
         assert!(!row.checked);
     }
+}
+
+/// A copy that was confirmed and then deleted leaves both its name and its ID free.
+#[test]
+fn confirmed_then_deleted_copy_is_not_replayed() {
+    let src = core(vec![row(10, "XALPHA", "")]);
+    let dst = core(vec![row(20, "UNIT_01", "")]);
+    let mut placements = PlacementGuard::new();
+    let first = copy_between((1, &src), (2, &dst), &[10], &[], 100, &mut placements);
+    assert_eq!(
+        first.items[0].result,
+        CopyResult::Create(CreateItem::Queued(21))
+    );
+    dst.echo();
+    assert!(dst.with_view(|view| view.snapshot(21).is_some()).unwrap());
+    dst.delete(21, "").unwrap();
+    dst.echo();
+    let second = copy_between((1, &src), (2, &dst), &[10], &[], 101, &mut placements);
+    assert_eq!(
+        second.items[0].result,
+        CopyResult::Create(CreateItem::Queued(21))
+    );
+    let calls = dst.into_calls();
+    let Some(WireCall::Sync { rows }) = calls.last() else {
+        panic!("expected a new copy submission");
+    };
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].strategy_name(), Some("XALPHA"));
+}
+
+/// A pending copy reserves its name and ID even for a different entry point.
+#[test]
+fn copy_and_create_share_unconfirmed_id_and_name_reservations() {
+    let src = core(vec![row(10, "XALPHA", "")]);
+    let dst = core(vec![row(20, "UNIT_01", "")]);
+    let mut placements = PlacementGuard::new();
+    let copied = copy_between((1, &src), (2, &dst), &[10], &[], 100, &mut placements);
+    assert_eq!(
+        copied.items[0].result,
+        CopyResult::Create(CreateItem::Queued(21))
+    );
+    let created = create_batch(&dst, 2, &mut placements, 101, &[spec("XALPHA", None)]);
+    assert_eq!(created.items, [CreateItem::Queued(22)]);
+    let calls = dst.into_calls();
+    let Some(WireCall::Sync { rows }) = calls.last() else {
+        panic!("expected a create submission");
+    };
+    assert_eq!(rows[1].strategy_name(), Some("XALPHA"));
+    assert_eq!(rows[2].strategy_name(), Some("(2) XALPHA"));
+}
+
+/// Reject an encoded folder path that cannot fit in MoonProto's length byte.
+#[test]
+fn refuses_a_256_byte_copy_path() {
+    let src = core(vec![row(10, "XALPHA", ""), row(11, "UNIT_01", "")]);
+    let dst = core(Vec::new());
+    let target = [String::from("a"), "é".repeat(127)];
+    let outcome = copy_between(
+        (1, &src),
+        (2, &dst),
+        &[10, 11],
+        &target,
+        100,
+        &mut PlacementGuard::new(),
+    );
+    assert_eq!(join_path(&target).len(), 256);
+    assert!(
+        outcome
+            .items
+            .iter()
+            .all(|item| item.result == CopyResult::FolderPathTooLong)
+    );
+    assert!(dst.into_calls().is_empty());
+}
+
+/// Refusing a hidden row explains why its visible sibling was also refused.
+#[test]
+fn distinguishes_hidden_rows_from_visible_siblings() {
+    let hidden = StrategySnapshot::new(
+        11,
+        12,
+        50,
+        false,
+        moonproto::StrategyKind::CHART_WALL,
+        "",
+        Default::default(),
+    );
+    let src = core(vec![row(10, "XALPHA", ""), hidden]);
+    let dst = core(Vec::new());
+    let outcome = copy_between(
+        (1, &src),
+        (2, &dst),
+        &[10, 11],
+        &[],
+        100,
+        &mut PlacementGuard::new(),
+    );
+    assert_eq!(outcome.items[0].result, CopyResult::SiblingHidden);
+    assert_eq!(outcome.items[1].result, CopyResult::HiddenKind);
+    assert!(dst.into_calls().is_empty());
 }

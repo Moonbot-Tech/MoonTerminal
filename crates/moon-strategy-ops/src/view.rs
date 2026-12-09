@@ -9,6 +9,8 @@ use moonproto::{MoonTime, StrategySchema, StrategySnapshot};
 #[derive(Clone, Default)]
 pub struct StrategyState {
     pub confirmed: Vec<StrategySnapshot>,
+    /// Overrides for rows whose local checkbox differs from the last acknowledged value.
+    pub acknowledged_checks: HashMap<u64, bool>,
     pub open_edits: HashMap<u64, OpenEdit>,
     pub folders: Vec<String>,
     pub last_modified: u64,
@@ -66,7 +68,13 @@ impl<'a> StrategyView<'a> {
     pub fn confirmed_checked(self, id: u64) -> Option<bool> {
         match self.source {
             Source::Live(strats) => strats.get(id).map(|row| row.prev_checked),
-            Source::Owned(_) => self.snapshot(id).map(|row| row.checked),
+            Source::Owned(state) => self.snapshot(id).map(|row| {
+                state
+                    .acknowledged_checks
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(row.checked)
+            }),
         }
     }
 

@@ -196,7 +196,9 @@ fn handle_edit_fields(
     for refusal in outcome.refusals {
         let label = crate::feed::core_label(server_id);
         match refusal {
-            EditRefusal::Missing { .. } => {}
+            EditRefusal::Missing { id } => log::warn!(
+                "core {label} edit strategy {id}: not sent, the core no longer has this strategy"
+            ),
             EditRefusal::AbsentFields { id, names } => log::warn!(
                 "core {label} edit strategy {id}: not sent, the core's schema has no such field for this kind: {}",
                 names.join(", ")

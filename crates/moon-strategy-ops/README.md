@@ -1,19 +1,50 @@
 # Moon Strategy Ops
 
-Shared planners for MoonBot strategy sets. The library takes confirmed rows, schema data, and
-operation intents. Callers own connection state and command submission.
+Shared planners and MoonProto submissions for MoonBot strategy sets. Use the planners with
+caller-supplied rows, or use a `StrategyWire` to submit changes. The caller owns its connection
+and keeps one `PlacementGuard` per destination connection. MoonTerminal supplies session,
+authorization, and UI policy in its application crates.
 
-- `stamp` picks the strategy format revision for create and restore.
-- `placement` plans insertion and tracks queued placement, order, and folder changes.
-- `order` applies a desired sequence and groups strategies after moves.
-- `path` and `folders` implement strategy path parsing, folder edits, and wire validation.
-- `fields` maps schema kinds, validates field text, and builds typed MoonProto fields.
-- `names` allocates unique names and updates textual fields.
-- `plan` plans copy, paste, rename, move, and reorder operations over caller-supplied rows.
-
-For a separate consumer, pin the same MoonTerminal revision used by your integration.
+Pin a MoonTerminal revision when consuming the crate from Git.
 
 ```toml
 [dependencies]
-moon-strategy-ops = { git = "https://github.com/Moonbot-Tech/MoonTerminal", rev = "<commit>" }
+moon-strategy-ops = { package = "moon-strategy-ops", git = "https://github.com/Moonbot-Tech/MoonTerminal", rev = "<commit>" }
 ```
+
+Enable `test-support` to record wire calls and publish fixture echoes with `RecordingCore`.
+The crate documentation includes a copy between two recording cores.
+
+## Submission rules
+
+- Checked state travels as its own delta. Snapshot carry waits for the destination to acknowledge the checked values, the carried IDs and paths, and any submitted folder paths on a destination that versions its folder tree.
+- Creation uses the destination set's strategy revision stamp. An empty set uses the MoonBot strategy format, including on the first write covered by #1286.
+- A placement anchor applies only on the core where it was captured. A copy with a foreign anchor appends on the destination.
+- Share the destination guard across copy, create, and restore. The guard keeps unpublished rows in later full-list submissions and retires the reservation on confirmation, on removal from the runtime's open edits, when a newer full list omits the row, or after 45 seconds. Use a fresh guard for a replacement connection.
+
+## Public API
+
+| Module | Public items | Purpose |
+|---|---|---|
+| `copy` | `copy_between`, `CopyOutcome`, `CopyRowOutcome`, `CopyResult` | Copy confirmed rows and report each result. |
+| `fields` | `field_text_is_valid`, `fv_from_str`, `KnownStrategyField`, `known_fields`, `fields_from_text`, `FieldOmission`, `OmittedField`, `storable_edits`, `zero_for_type`, `strat_display_name`, `strat_id_name`, `strategy_kind_is_hidden`, `hidden_kind_name`, `strat_kind_name`, `signaltype_to_kind_ordinal` | Convert and validate fields and strategy kinds. |
+| `folders` | `without`, `sendable`, `with_added`, `rebase` | Plan and validate confirmed folder-tree changes. |
+| `names` | `STRATEGY_NAME_FIELD`, `set_field`, `unique_name` | Build and deduplicate strategy names. |
+| `ops` | `rebuild_sync`, `SyncOutcome` | Overlay pending state and submit a full list. |
+| `ops::checked` | `strategies_action`, `CheckedFailure` | Submit checked deltas and engine actions. |
+| `ops::create` | `create_batch`, `restore`, `RestoreStrategy`, `CreateItem`, `CreateOutcome`, `CreateRefusal`, `RestoreOutcome` | Create or restore rows and report field omissions. |
+| `ops::delete` | `delete_stopped`, `delete_if_unchanged`, `delete_folder`, `delete_empty_folder`, `strategy_is_active`, `require_deletable`, `ActivitySource`, `DeleteRefused`, `NotDeletable` | Guard and queue deletes. |
+| `ops::edit` | `edit_fields`, `StrategyFieldEdits`, `EditOutcome`, `EditRefusal` | Apply field edits and report refusals. |
+| `ops::folders` | `folder_edit`, `add_folder`, `remove_folder`, `move_strategies`, `FolderOutcome`, `MoveOutcome` | Submit folder changes and strategy moves. |
+| `ops::reorder` | `reorder` | Submit a new strategy sequence. |
+| `order` | `resequence`, `regroup_moved` | Reorder rows and group moved rows. |
+| `overlay` | `overlay_pending_edits` | Read the effective set with pending MoonProto edits. |
+| `path` | `path_segments`, `split_path`, `join_path`, `starts_with`, `path_starts_with` | Parse and compare MoonProto folder paths. |
+| `placement` | `PlacementGuard`, `anchor_on_core`, `plan_insert_positions`, `strategy_placements_unchanged`, `snapshot_strategy_placements` | Track queued state and plan insertion. |
+| `plan` | `PlacedRow`, `CopyRow`, `NewStrategySpec`, `CopyItem`, `MoveStep`, `copy_rows`, `copy_folder`, `paste_plan`, `rows_under`, `rename_folder`, `move_folder`, `move_to`, `reorder_step`, `reorder_folder_step`, `copy_item_is_hidden` | Plan copy, paste, move, rename, and reorder over caller-supplied rows. |
+| `recording` | `RecordingCore`, `WireCall` | Record and optionally echo operations with `test-support`. |
+| `recording::golden` | `core`, `row`, `fields`, `spec`, `golden` | Share fixtures and check recorded wire calls with `test-support`. |
+| `snapshot` | `ClientConfig`, `StrategySet`, `Carried`, `connect`, `read_set`, `write_set` | Read and carry a complete strategy set through MoonProto. |
+| `stamp` | `revision_stamp` | Derive the outgoing format revision. |
+| `view` | `StrategyView`, `StrategyState`, `OpenEdit` | Borrow confirmed rows, acknowledged checks, and queued edits. |
+| `wire` | `StrategyWire` | Read the destination and submit commands. MoonProto's client implements the trait. |

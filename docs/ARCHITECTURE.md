@@ -9,6 +9,7 @@ experimental migration plans.
 
 - `moon-core` — UI-agnostic core: connections, config, sessions, market state, reports.
 - `moon-tape-model` — trade replay, verification, and strategy fitting from caller-supplied market data.
+- `moon-strategy-ops` — strategy-set planning, MoonProto submissions, snapshot transfer, and cross-core copies.
 - `moon-app` — GUI-free app rules: the Detects feed's admission rule (`moon_app::detects`) and
   manual trading (`moon_app::manual_trading` — order sizing and terms, exits, per-order stops,
   Panic Sell, the per-core manual-strategy selection). The terminal calls them, its `Backend`

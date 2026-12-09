@@ -1,35 +1,19 @@
 //! Copy confirmed rows between cores using the same paste and placement rules as the UI.
 
-use std::collections::{HashMap, HashSet};
-
 use moonproto::{FieldValue, StrategySnapshot};
 
 use crate::{
     fields::{OmittedField, strat_display_name, strat_kind_name},
-    names::STRATEGY_NAME_FIELD,
     ops::{
         SyncOutcome,
         create::{CreateItem, insert_specs},
         rebuild_sync,
     },
+    path::join_path,
     placement::PlacementGuard,
     plan::{CopyItem, copy_item_is_hidden, paste_plan},
     wire::StrategyWire,
 };
-
-/// Reservations shared by all copies to a destination, including across source cores.
-#[derive(Default)]
-pub struct CopyReservations {
-    destinations: HashMap<u64, Destination>,
-}
-
-/// Rows queued locally that the destination has yet to publish as confirmed or open edits.
-#[derive(Default)]
-struct Destination {
-    placements: PlacementGuard,
-    pending: Vec<(String, StrategySnapshot)>,
-    sequence: Vec<u64>,
-}
 
 /// Result for one requested source row.
 #[derive(Debug, PartialEq, Eq)]
@@ -37,6 +21,8 @@ pub enum CopyResult {
     SourceUnavailable,
     Missing,
     HiddenKind,
+    SiblingHidden,
+    FolderPathTooLong,
     Create(CreateItem),
 }
 
@@ -58,15 +44,15 @@ pub struct CopyOutcome {
 
 /// Copy rows into a target folder, keeping each original core-qualified anchor.
 ///
-/// The wire tuples carry the caller's core identities. Use the same reservations for
-/// concurrent copies to one destination and a fresh instance when replacing the connection.
+/// The wire tuples carry the caller's core identities. Share the destination's
+/// placement guard with every copy, create, and restore on that connection.
 pub fn copy_between(
     source: (u64, &impl StrategyWire),
     destination: (u64, &impl StrategyWire),
     ids: &[u64],
     target_folder: &[String],
     now: u64,
-    reservations: &mut CopyReservations,
+    placements: &mut PlacementGuard,
 ) -> CopyOutcome {
     let (src_core, src) = source;
     let (dst_core, dst) = destination;
@@ -75,6 +61,9 @@ pub fn copy_between(
             .map(|&id| view.snapshot(id).map(|row| copy_item(src_core, row)))
             .collect::<Vec<_>>()
     });
+    let hidden = clip.iter().flatten().flatten().any(copy_item_is_hidden);
+    // Copies are flat, so they all have the same encoded path after joining the target.
+    let overlong = join_path(target_folder).len() > usize::from(u8::MAX);
     let mut items: Vec<_> = ids
         .iter()
         .enumerate()
@@ -84,68 +73,31 @@ pub fn copy_between(
                 None if clip.is_none() => CopyResult::SourceUnavailable,
                 None => CopyResult::Missing,
                 Some(item) if copy_item_is_hidden(item) => CopyResult::HiddenKind,
+                Some(_) if hidden => CopyResult::SiblingHidden,
+                Some(_) if overlong => CopyResult::FolderPathTooLong,
                 Some(_) => CopyResult::Create(CreateItem::NothingToSend),
             },
             refusals: Vec::new(),
         })
         .collect();
     let clip: Vec<_> = clip.into_iter().flatten().flatten().collect();
-    if clip.is_empty() || clip.iter().any(copy_item_is_hidden) {
+    if clip.is_empty() || hidden || overlong {
         return CopyOutcome {
             sync: SyncOutcome::default(),
             items,
         };
     }
 
-    let Destination {
-        placements,
-        pending,
-        sequence,
-    } = reservations.destinations.entry(dst_core).or_default();
     let mut had_view = false;
     let mut creates = Vec::new();
-    let mut reserved = Vec::new();
-    let mut next_sequence = Vec::new();
     let sync = rebuild_sync(dst, placements, None, false, |full, schema| {
         had_view = true;
-        // A newly queued copy may be missing even from open edits until the runtime consumes it.
-        // Preserve its row in the next full list as well as reserving its name and ID.
-        let visible_ids: HashSet<_> = full.iter().map(|row| row.strategy_id).collect();
-        pending.retain(|(_, row)| !visible_ids.contains(&row.strategy_id));
-        replay_pending_rows(full, pending, sequence);
-        let taken = full
-            .iter()
-            .map(strat_display_name)
-            .chain(pending.iter().map(|(name, _)| name.clone()))
-            .collect();
+        let taken = full.iter().map(strat_display_name).collect();
         let specs = paste_plan(&clip, target_folder, &taken);
         creates = insert_specs(full, schema, dst_core, now, &specs);
-        let names: HashMap<_, _> = creates
-            .iter()
-            .zip(&specs)
-            .filter_map(|(created, spec)| {
-                spec.fields
-                    .iter()
-                    .find(|(name, _)| name == STRATEGY_NAME_FIELD)
-                    .map(|(_, name)| (created.id, name.clone()))
-            })
-            .collect();
-        reserved = full
-            .iter()
-            .filter_map(|row| {
-                names
-                    .get(&row.strategy_id)
-                    .map(|name| (name.clone(), row.clone()))
-            })
-            .collect();
-        next_sequence = full.iter().map(|row| row.strategy_id).collect();
         creates.len()
     });
     let queued = sync.queued();
-    if queued {
-        pending.extend(reserved);
-        *sequence = next_sequence;
-    }
     let mut created = creates.into_iter();
     for item in &mut items {
         let CopyResult::Create(result) = &mut item.result else {
@@ -165,30 +117,6 @@ pub fn copy_between(
         };
     }
     CopyOutcome { sync, items }
-}
-
-/// Reinsert unpublished copies beside their previous neighbors without reordering visible rows.
-fn replay_pending_rows(
-    full: &mut Vec<StrategySnapshot>,
-    pending: &[(String, StrategySnapshot)],
-    sequence: &[u64],
-) {
-    if pending.is_empty() {
-        return;
-    }
-    let rows: HashMap<_, _> = pending
-        .iter()
-        .map(|(_, row)| (row.strategy_id, row))
-        .collect();
-    let mut next = 0;
-    for id in sequence {
-        if let Some(position) = full.iter().position(|row| row.strategy_id == *id) {
-            next = position + 1;
-        } else if let Some(row) = rows.get(id) {
-            full.insert(next, (*row).clone());
-            next += 1;
-        }
-    }
 }
 
 /// Project a confirmed snapshot into the same flat clipboard format used by a row copy.

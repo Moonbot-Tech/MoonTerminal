@@ -368,9 +368,7 @@ pub(super) fn preview(client: &MoonClient, action: &Action) -> Result<Value> {
         Action::StrategyDelete { id } => {
             let strats = snapshot.strats();
             super::require_deletable(
-                strats.snapshot(*id),
-                strats.active_strategy_ids().as_deref(),
-                strats.strategies_running(),
+                moon_strategy_ops::view::StrategyView::from_strats(strats),
                 *id,
             )?;
             ensure!(

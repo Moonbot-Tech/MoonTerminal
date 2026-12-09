@@ -4901,6 +4901,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "moonproto",
+ "toml 0.8.23",
 ]
 
 [[package]]

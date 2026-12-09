@@ -1,6 +1,6 @@
 //! Deletion requests with confirmed activity and placement guards.
 
-use moonproto::{MoonClientError, StrategySnapshot};
+use moonproto::MoonClientError;
 
 use crate::{
     fields::{strat_display_name, strat_id_name},
@@ -63,16 +63,18 @@ impl std::fmt::Display for NotDeletable {
 
 impl std::error::Error for NotDeletable {}
 
-/// Require a confirmed unchecked row and proof that it is stopped.
-pub fn require_deletable(
-    row: Option<&StrategySnapshot>,
-    members: Option<&[u64]>,
-    engine: Option<bool>,
-    id: u64,
-) -> Result<(), NotDeletable> {
-    (row.is_some_and(|s| !s.checked) && strategy_is_active(members, engine, id).0 == Some(false))
-        .then_some(())
-        .ok_or(NotDeletable)
+/// Require a stopped row with neither a staged check nor a pending uncheck.
+pub fn require_deletable(view: StrategyView<'_>, id: u64) -> Result<(), NotDeletable> {
+    (view.snapshot(id).is_some_and(|s| !s.checked)
+        && view.confirmed_checked(id) == Some(false)
+        && strategy_is_active(
+            view.active_strategy_ids().as_deref(),
+            view.strategies_running(),
+            id,
+        )
+        .0 == Some(false))
+    .then_some(())
+    .ok_or(NotDeletable)
 }
 
 /// Check a confirmed row and return its name for any subsequent submission error.
@@ -83,12 +85,7 @@ fn stopped_name(view: StrategyView<'_>, id: u64) -> Result<String, DeleteRefused
         error: "the core no longer has this strategy".into(),
     })?;
     let name = strat_display_name(row);
-    match require_deletable(
-        Some(row),
-        view.active_strategy_ids().as_deref(),
-        view.strategies_running(),
-        id,
-    ) {
+    match require_deletable(view, id) {
         Ok(()) => Ok(name),
         Err(error) => Err(DeleteRefused {
             name,

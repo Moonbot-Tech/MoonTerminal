@@ -47,23 +47,20 @@ fn carry_snapshot() {
     golden("carry_snapshot", core);
 }
 
-/// Matching identities and paths alone are not proof of an accepted strategy set.
+/// A checked row must be acknowledged, and an echo from the old path cannot confirm a move.
 #[test]
 fn rejects_stale_rows_or_unacknowledged_checks() {
     let mut desired = row(10, "alpha", "dir/a");
     desired.checked = true;
     let other = row(20, "beta", "");
     let unchecked = row(10, "alpha", "dir/a");
-    let wrong_fields = row(10, "old alpha", "dir/a");
+    let mut wrong_path = row(10, "alpha", "dir/b");
+    wrong_path.checked = true;
     let set = StrategySet {
         strategies: vec![desired.clone(), other.clone()],
         folders: Vec::new(),
     };
-    for rows in [
-        vec![unchecked, other.clone()],
-        vec![wrong_fields, other.clone()],
-        vec![other.clone(), desired],
-    ] {
+    for rows in [vec![unchecked, other.clone()], vec![wrong_path, other]] {
         let wire = core(rows);
         assert!(write_on(&wire, &set, Duration::ZERO).is_err());
         assert!(
@@ -75,6 +72,54 @@ fn rejects_stale_rows_or_unacknowledged_checks() {
     }
 }
 
+/// A destination can publish the carried rows in a different order with defaults omitted.
+#[test]
+fn accepts_normalized_fields_and_destination_order() {
+    let normalized = row(10, "XALPHA", "dir/a");
+    let mut desired = normalized.clone();
+    desired
+        .fields
+        .insert("OrderSize", moonproto::FieldValue::Int32(0));
+    let other = row(20, "UNIT_01", "");
+    let wire = core(vec![other.clone(), normalized]);
+    let set = StrategySet {
+        strategies: vec![desired, other],
+        folders: Vec::new(),
+    };
+    assert_eq!(
+        write_on(&wire, &set, Duration::ZERO).unwrap(),
+        Carried {
+            written: 2,
+            deleted: 0
+        }
+    );
+}
+
+/// A versioned destination must publish a source-only empty folder before confirming.
+#[test]
+fn requires_confirmation_of_source_only_empty_folders() {
+    let state = StrategyState {
+        confirmed: vec![row(10, "XALPHA", "dir/a")],
+        folders: vec!["dir".into(), "dir/a".into()],
+        folders_last_modified: 11,
+        last_modified: 10,
+        ..Default::default()
+    };
+    let set = StrategySet {
+        strategies: state.confirmed.clone(),
+        folders: vec!["dir".into(), "dir/a".into(), "dir/empty".into()],
+    };
+    let stale = RecordingCore::new(state.clone());
+    assert!(write_on(&stale, &set, Duration::ZERO).is_err());
+    let echoing = RecordingCore::new(state).with_snapshot_echo();
+    assert_eq!(
+        write_on(&echoing, &set, Duration::ZERO).unwrap(),
+        Carried {
+            written: 1,
+            deleted: 0
+        }
+    );
+}
 /// New checked rows need a row echo before the checked delta can be accepted.
 #[test]
 fn waits_for_new_rows_and_confirmed_checks_before_deleting_extras() {

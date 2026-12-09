@@ -80,7 +80,7 @@ fn base_name(name: &str) -> &str {
 
 /// Returns `desired` unchanged when it is free.
 ///
-/// On collision, reduces the name through [`base_name`] and returns `(N) Base` with the
+/// On collision, strips the existing copy markers and returns `(N) Base` with the
 /// smallest free `N` starting at two. The ordinal leads because the strategy column is narrow
 /// and truncates from the right: a trailing `(4)` is the first thing lost, which is exactly
 /// the part that tells two copies apart.

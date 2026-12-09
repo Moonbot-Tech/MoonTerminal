@@ -47,3 +47,28 @@ fn finds_an_active_strategy_in_unsorted_membership() {
         (Some(true), ActivitySource::Members)
     );
 }
+
+/// A staged uncheck alone does not permit deletion, even when the row is stopped.
+#[test]
+fn requires_an_acknowledged_uncheck_before_deleting() {
+    let mut state = StrategyState {
+        confirmed: vec![crate::recording::golden::row(10, "XALPHA", "")],
+        acknowledged_checks: [(10, true)].into(),
+        active_strategy_ids: Some(vec![].into()),
+        ..Default::default()
+    };
+    let wire = RecordingCore::new(state.clone());
+    assert!(super::delete_stopped(&wire, 10).unwrap_err().stop_first);
+    assert!(wire.into_calls().is_empty());
+
+    state.acknowledged_checks.insert(10, false);
+    let acknowledged = RecordingCore::new(state);
+    super::delete_stopped(&acknowledged, 10).unwrap();
+    assert!(matches!(
+        acknowledged.into_calls().as_slice(),
+        [WireCall::Delete {
+            strategy_id: 10,
+            ..
+        }]
+    ));
+}

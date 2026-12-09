@@ -1,6 +1,13 @@
 //! Strategy insertion plans and placement guards for queued submissions.
 
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
+
 use moonproto::StrategySnapshot;
+
+use crate::view::StrategyView;
 
 /// Resolve a spec's placement anchor for the core it is actually being applied to.
 ///
@@ -76,17 +83,29 @@ pub fn strategy_placements_unchanged(
     current == expected
 }
 
-/// Tracks the newest full strategy list accepted by MoonProto's asynchronous runtime queue.
+/// Tracks placements and reserves newly queued IDs and names for one destination connection.
 ///
 /// `MoonClient::snapshot()` changes only when that runtime later handles the queued batch. A guard
 /// that reads only the public snapshot can therefore miss an earlier create or move from this same
-/// feed thread. Keeping the queued placements closes that window without predicting server-side
-/// changes: a conditional delete is allowed only when both views match the caller's evidence.
+/// feed thread. Pass the same guard to copy, create, restore and other mutations on a destination.
+/// Start with a fresh guard when the destination connection is replaced.
 #[derive(Default)]
 pub struct PlacementGuard {
     queued_sync: Option<Vec<(u64, String)>>,
     queued_order: Option<QueuedOrder>,
     queued_folders: Option<QueuedFolders>,
+    queued_creates: Vec<QueuedCreate>,
+}
+
+/// Maximum time to replay a reserved row without confirmation or an authoritative replacement.
+const CREATE_RESERVATION_TTL: Duration = Duration::from_secs(45);
+
+/// A locally queued row and the cutoff for carrying it into another full-list submission.
+struct QueuedCreate {
+    row: StrategySnapshot,
+    submitted_at: Instant,
+    base_modified: u64,
+    seen_open: bool,
 }
 
 /// The folder tree the last accepted folder edit carried, and the confirmed tree it was built on.
@@ -126,6 +145,89 @@ impl PlacementGuard {
     /// Create an empty guard before the feed thread has queued any full-list synchronization.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Carry unpublished creates once, preferring confirmed rows and runtime-owned edits.
+    pub(crate) fn replay_creates(
+        &mut self,
+        view: StrategyView<'_>,
+        full: &mut Vec<StrategySnapshot>,
+    ) {
+        if self.queued_creates.is_empty() {
+            return;
+        }
+        let latest = view.last_modified();
+        let now = Instant::now();
+        let confirmed: HashSet<_> = view.confirmed().map(|row| row.strategy_id).collect();
+        let open: HashSet<_> = view.open_edits().map(|(id, _, _)| id).collect();
+        self.queued_creates.retain_mut(|pending| {
+            let id = pending.row.strategy_id;
+            if confirmed.contains(&id)
+                || now.duration_since(pending.submitted_at) >= CREATE_RESERVATION_TTL
+            {
+                return false;
+            }
+            if open.contains(&id) {
+                pending.seen_open = true;
+                return true;
+            }
+            // A new full list can supersede an invisible create, including an echo and delete
+            // between reads. An edit removed by the runtime must never be resubmitted either.
+            !pending.seen_open && latest == pending.base_modified
+        });
+        let pending: HashMap<_, _> = self
+            .queued_creates
+            .iter()
+            .filter(|create| !open.contains(&create.row.strategy_id))
+            .map(|create| (create.row.strategy_id, &create.row))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let mut next = 0;
+        if let Some(order) = &self.queued_order {
+            for id in &order.ids {
+                if let Some(position) = full.iter().position(|row| row.strategy_id == *id) {
+                    next = position + 1;
+                } else if let Some(row) = pending.get(id) {
+                    full.insert(next, (*row).clone());
+                    next += 1;
+                }
+            }
+        }
+    }
+
+    /// Refresh still-reserved rows and reserve any new IDs only after the wire accepted the batch.
+    pub(crate) fn note_queued_creates(
+        &mut self,
+        rows: Vec<StrategySnapshot>,
+        before: &HashSet<u64>,
+        base_modified: u64,
+    ) {
+        let submitted_at = Instant::now();
+        for row in rows {
+            if let Some(pending) = self
+                .queued_creates
+                .iter_mut()
+                .find(|pending| pending.row.strategy_id == row.strategy_id)
+            {
+                pending.row = row;
+            } else if !before.contains(&row.strategy_id) {
+                self.queued_creates.push(QueuedCreate {
+                    row,
+                    submitted_at,
+                    base_modified,
+                    seen_open: false,
+                });
+            }
+        }
+    }
+
+    /// Identify rows that need to survive the gap between submission and runtime publication.
+    pub(crate) fn pending_create(&self, id: u64) -> bool {
+        self.queued_creates
+            .iter()
+            .any(|pending| pending.row.strategy_id == id)
     }
 
     /// The newest folder tree this terminal knows: the one it last sent, or the core's own.

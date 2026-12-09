@@ -1,4 +1,38 @@
-//! Shared planners and submission operations for MoonBot strategy sets.
+//! Plan and submit MoonBot strategy-set changes through a [wire::StrategyWire].
+//!
+//! The caller owns the connection and keeps one [placement::PlacementGuard] per destination
+//! for operations that submit strategy lists. Use [snapshot] to read or carry a set through
+//! MoonProto, or the `test-support` feature to exercise operations on an in-memory wire.
+
+#![cfg_attr(
+    feature = "test-support",
+    doc = r#"
+Copy a strategy between two recording cores and publish the destination's queued rows.
+
+```rust
+use moon_strategy_ops::{
+    copy::{CopyResult, copy_between},
+    ops::create::CreateItem,
+    placement::PlacementGuard,
+    recording::golden::{core, row},
+    wire::StrategyWire,
+};
+
+let source = core(vec![row(10, "XALPHA", "CORE_A")]);
+let destination = core(vec![row(20, "UNIT_01", "")]);
+let mut guard = PlacementGuard::new();
+let copied = copy_between((1, &source), (2, &destination), &[10], &[], 100, &mut guard);
+assert_eq!(copied.items[0].result, CopyResult::Create(CreateItem::Queued(21)));
+
+destination.echo();
+destination.with_view(|view| {
+    let row = view.snapshot(21).unwrap();
+    assert_eq!(row.strategy_name(), Some("XALPHA"));
+    assert!(!row.checked);
+}).unwrap();
+```
+"#
+)]
 
 pub mod copy;
 pub mod fields;

@@ -1,5 +1,7 @@
 //! Strategy mutation operations and the shared full-list submission path.
 
+use std::collections::HashSet;
+
 use moonproto::{MoonClientError, StrategySchema, StrategySnapshot};
 
 use crate::{
@@ -46,15 +48,21 @@ pub fn rebuild_sync(
     apply_to_orders: bool,
     build: impl FnOnce(&mut Vec<StrategySnapshot>, Option<&StrategySchema>) -> usize,
 ) -> SyncOutcome {
-    let Some((full, last_modified, changed)) = wire.with_view(|strats| {
+    let Some((full, last_modified, changed, before)) = wire.with_view(|strats| {
         let last_modified = strats.last_modified();
         let (mut full, order_satisfied) =
             overlay_pending_edits(strats, strategy_placements.pending_order(last_modified));
-        if order_satisfied {
+        strategy_placements.replay_creates(strats, &mut full);
+        if order_satisfied
+            && !full
+                .iter()
+                .any(|row| strategy_placements.pending_create(row.strategy_id))
+        {
             strategy_placements.retire_order();
         }
+        let before: HashSet<_> = full.iter().map(|row| row.strategy_id).collect();
         let changed = build(&mut full, strats.schema());
-        (full, last_modified, changed)
+        (full, last_modified, changed, before)
     }) else {
         return SyncOutcome::default();
     };
@@ -64,12 +72,21 @@ pub fn rebuild_sync(
 
     let placements = snapshot_strategy_placements(&full);
     let sequence = full.iter().map(|strategy| strategy.strategy_id).collect();
+    let creates = full
+        .iter()
+        .filter(|row| {
+            !before.contains(&row.strategy_id)
+                || strategy_placements.pending_create(row.strategy_id)
+        })
+        .cloned()
+        .collect();
     let submission = match folders {
         Some(paths) => wire.sync_local_strategies_with_folders(full, paths),
         None if apply_to_orders => wire.sync_local_strategies_and_apply_to_orders(full),
         None => wire.sync_local_strategies(full),
     };
     if submission.is_ok() {
+        strategy_placements.note_queued_creates(creates, &before, last_modified);
         strategy_placements.note_queued_sync(placements, sequence, last_modified);
     }
     SyncOutcome {

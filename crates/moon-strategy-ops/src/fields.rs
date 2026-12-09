@@ -194,19 +194,13 @@ fn paste_slot<'a>(known: &'a [KnownStrategyField], key: &str) -> Option<&'a Know
 
 /// Convert `(name, text)` pairs into strategy fields, dropping any the core could not be sent.
 ///
-/// Shared by the create and restore paths, which differ only in what they call the strategy in the
-/// log. An unparsable field is OMITTED rather than zeroed: the core then gives it the default it
-/// stands behind, which for a field whose schema carries no non-zero default is the same zero the
-/// writer would have skipped anyway. Empty text is that very case rather than a defect —
-/// `ops::default_fields` spells "no schema default" as an empty string — so it passes silently,
-/// while text that means something and cannot be read does say so.
+/// Create and restore omit unparsable fields so the core can apply its defaults. The original
+/// text is returned to the caller, which can distinguish a blank default from invalid input.
 ///
 /// When `schema` is present, a key is sent only if a field visible for `kind` answers to it, and
-/// it is stored under that field's schema spelling. MoonBot service keys (`Active`, `FVersion`)
-/// are dropped at debug; every other dropped key is named once, on one info line. Without a schema
-/// there is nothing to match against, so the pairs pass through under the spelling they arrived
-/// with — dropping them would send an empty strategy and the core would fill every field with its
-/// default.
+/// it is stored under that field's schema spelling. Omission reasons distinguish MoonBot
+/// service keys such as `Active` and `FVersion` from other absent fields. Without a schema,
+/// pairs keep their incoming spelling so the core receives their values.
 ///
 /// Args:
 ///     schema: Live strategy schema, or `None` before the core has sent one.

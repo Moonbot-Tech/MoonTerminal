@@ -2,6 +2,20 @@
 
 use super::ChartTextWanted;
 
+/// A vanished strategy should produce an edit warning naming the requested ID.
+#[test]
+fn missing_edit_ids_warn_with_strategy_identity() {
+    let handling = command_arm(
+        SRC,
+        "EditRefusal::Missing { id }",
+        "EditRefusal::AbsentFields",
+    );
+    assert!(handling.contains("log::warn!"));
+    assert!(
+        handling.contains("edit strategy {id}: not sent, the core no longer has this strategy")
+    );
+}
+
 /// `live::run` resetting the wanted market on each client would clear a still-requested overlay,
 /// and the UI would not re-issue an unchanged ChartText command.
 #[test]
