@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 
-use super::{LocalStratEdits, MoonClient, StrategyPlacementGuard, rebuild_sync};
+use super::{LocalStratEdits, MoonClient, StrategyPlacementGuard, StrategyView, rebuild_sync};
 use crate::automation::{Action, Receipt, Submission};
 
 /// Validate current authorization and preview before dispatch; queue success is never execution proof.
@@ -20,7 +20,7 @@ pub(super) fn execute(
         Action::StrategyDelete { id } => {
             let snap = client.snapshot().context("no live snapshot")?;
             let (mut effective, _) = super::overlay_pending_edits(
-                snap.strats(),
+                &StrategyView::from_strats(snap.strats()),
                 placements.pending_order(snap.strats().last_modified()),
             );
             crate::automation::apply_strategy(
@@ -52,6 +52,7 @@ pub(super) fn execute(
                 }
             );
             let mut outcome = Err(anyhow::anyhow!("strategy snapshot unavailable"));
+            let now = super::now_ms() as u64;
             let queued = rebuild_sync(
                 client,
                 core,
@@ -59,7 +60,7 @@ pub(super) fn execute(
                 placements,
                 None,
                 apply_orders,
-                |full, schema, now| {
+                |full, schema| {
                     outcome = crate::automation::apply_strategy(
                         full,
                         schema,

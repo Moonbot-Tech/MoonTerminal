@@ -1,0 +1,35 @@
+[
+    Sync {
+        rows: [
+            StrategySnapshot {
+                strategy_id: 1,
+                strategy_ver: 12,
+                last_date: 100,
+                checked: false,
+                kind: 6,
+                path: "dir/a",
+                fields: StrategyFields {
+                    names: [
+                        "StrategyName",
+                        "TriggerKeyBuy",
+                    ],
+                    entries: [
+                        (
+                            0,
+                            String(
+                                "alpha",
+                            ),
+                        ),
+                        (
+                            1,
+                            String(
+                                "7",
+                            ),
+                        ),
+                    ],
+                    unknown: None,
+                },
+            },
+        ],
+    },
+]

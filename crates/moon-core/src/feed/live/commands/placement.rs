@@ -277,20 +277,18 @@ impl StrategyPlacementGuard {
                 .is_none_or(|queued| strategy_placements_unchanged(queued.clone(), expected))
     }
 
-    /// Read MoonProto's current placements and apply [`Self::allows_snapshot`].
-    pub(super) fn allows(&mut self, client: &MoonClient, expected: Vec<(u64, String)>) -> bool {
-        self.allows_snapshot(snapshot_strategy_placements(client), expected)
+    /// Read current placements through the strategy wire and apply [`Self::allows_snapshot`].
+    pub(super) fn allows(
+        &mut self,
+        wire: &impl StrategyWire,
+        expected: Vec<(u64, String)>,
+    ) -> bool {
+        let live = wire.view().map(|view| {
+            view.confirmed
+                .into_iter()
+                .map(|strategy| (strategy.strategy_id, strategy.path.to_string()))
+                .collect()
+        });
+        self.allows_snapshot(live, expected)
     }
-}
-
-/// Clone only strategy ids and raw paths from MoonProto's current public snapshot.
-pub(super) fn snapshot_strategy_placements(client: &MoonClient) -> Option<Vec<(u64, String)>> {
-    Some(
-        client
-            .snapshot()?
-            .strats()
-            .snapshots()
-            .map(|strategy| (strategy.strategy_id, strategy.path.to_string()))
-            .collect(),
-    )
 }

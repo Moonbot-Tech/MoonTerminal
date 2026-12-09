@@ -1,0 +1,142 @@
+[
+    Sync {
+        rows: [
+            StrategySnapshot {
+                strategy_id: 20,
+                strategy_ver: 12,
+                last_date: 50,
+                checked: false,
+                kind: 0,
+                path: "",
+                fields: StrategyFields {
+                    names: [
+                        "StrategyName",
+                    ],
+                    entries: [
+                        (
+                            0,
+                            String(
+                                "gamma",
+                            ),
+                        ),
+                    ],
+                    unknown: None,
+                },
+            },
+            StrategySnapshot {
+                strategy_id: 30,
+                strategy_ver: 12,
+                last_date: 50,
+                checked: false,
+                kind: 0,
+                path: "",
+                fields: StrategyFields {
+                    names: [
+                        "StrategyName",
+                    ],
+                    entries: [
+                        (
+                            0,
+                            String(
+                                "delta",
+                            ),
+                        ),
+                    ],
+                    unknown: None,
+                },
+            },
+            StrategySnapshot {
+                strategy_id: 10,
+                strategy_ver: 12,
+                last_date: 50,
+                checked: false,
+                kind: 0,
+                path: "",
+                fields: StrategyFields {
+                    names: [
+                        "StrategyName",
+                    ],
+                    entries: [
+                        (
+                            0,
+                            String(
+                                "alpha",
+                            ),
+                        ),
+                    ],
+                    unknown: None,
+                },
+            },
+        ],
+    },
+    Sync {
+        rows: [
+            StrategySnapshot {
+                strategy_id: 20,
+                strategy_ver: 12,
+                last_date: 50,
+                checked: false,
+                kind: 0,
+                path: "",
+                fields: StrategyFields {
+                    names: [
+                        "StrategyName",
+                    ],
+                    entries: [
+                        (
+                            0,
+                            String(
+                                "gamma",
+                            ),
+                        ),
+                    ],
+                    unknown: None,
+                },
+            },
+            StrategySnapshot {
+                strategy_id: 30,
+                strategy_ver: 12,
+                last_date: 50,
+                checked: false,
+                kind: 0,
+                path: "",
+                fields: StrategyFields {
+                    names: [
+                        "StrategyName",
+                    ],
+                    entries: [
+                        (
+                            0,
+                            String(
+                                "delta",
+                            ),
+                        ),
+                    ],
+                    unknown: None,
+                },
+            },
+            StrategySnapshot {
+                strategy_id: 10,
+                strategy_ver: 12,
+                last_date: 100,
+                checked: false,
+                kind: 0,
+                path: "",
+                fields: StrategyFields {
+                    names: [
+                        "StrategyName",
+                    ],
+                    entries: [
+                        (
+                            0,
+                            String(
+                                "epsilon",
+                            ),
+                        ),
+                    ],
+                    unknown: None,
+                },
+            },
+        ],
+    },
+]

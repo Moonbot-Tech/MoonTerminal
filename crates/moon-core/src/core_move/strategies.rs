@@ -11,16 +11,17 @@
 //!
 //! Checked strategies arrive checked: a moved core trades as the old one did.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// The client configuration every call in `core_move` takes, named here for callers that do not
 /// depend on MoonProto themselves.
 pub use moonproto::ClientConfig;
-use moonproto::state::StratsState;
 use moonproto::{
     ConnectConfig, InitConfig, InitialStrategies, MoonClient, StrategySnapshot, TransportMode,
 };
+
+use crate::feed::live::wire::{StrategyView, StrategyWire};
 
 /// How often a wait below looks at the client's state again.
 const POLL: Duration = Duration::from_millis(200);
@@ -73,9 +74,9 @@ pub fn client_config(
 pub fn read_set(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<StrategySet> {
     let client = connect(cfg, timeout)?;
     let set = wait_for(&client, timeout, "the core's strategy list", |strats| {
-        (strats.last_modified() != 0).then(|| StrategySet {
-            strategies: strats.snapshots().cloned().collect(),
-            folders: strats.folder_paths().map(str::to_owned).collect(),
+        (strats.last_modified != 0).then_some(StrategySet {
+            strategies: strats.confirmed,
+            folders: strats.folders,
         })
     });
     let _ = client.disconnect();
@@ -96,59 +97,62 @@ pub fn write_set(
 }
 
 /// [`write_set`] on an open client.
-fn write_on(client: &MoonClient, set: &StrategySet, timeout: Duration) -> anyhow::Result<Carried> {
+pub(crate) fn write_on(
+    wire: &impl StrategyWire,
+    set: &StrategySet,
+    timeout: Duration,
+) -> anyhow::Result<Carried> {
     // A core that has never versioned its list — a fresh one holding only the default set it made
     // itself — sends no list on connect at all (measured on a 7.72 core). Give a versioned list a
     // moment to arrive, then go on either way.
-    let _ = wait_for(client, SETTLE, "the new core's strategy list", |strats| {
-        (strats.last_modified() != 0 || strats.last_server_epoch != 0).then_some(())
+    let _ = wait_for(wire, SETTLE, "the new core's strategy list", |strats| {
+        (strats.last_modified != 0 || strats.last_server_epoch != 0).then_some(())
     });
     let wanted: HashSet<u64> = set.strategies.iter().map(|s| s.strategy_id).collect();
     // The folder tree can be sent only to a core that versions one; without it every row still
     // carries its folder in `path`, and only folders holding no strategy are left out.
-    let has_folder_tree = client
-        .snapshot()
-        .is_some_and(|state| state.strats().folders_last_modified() != 0);
+    let has_folder_tree = wire
+        .view()
+        .is_some_and(|strats| strats.folders_last_modified != 0);
     if has_folder_tree {
-        client
-            .strategies()
-            .sync_local_strategies_with_folders(set.strategies.clone(), set.folders.clone())?;
+        wire.sync_local_strategies_with_folders(set.strategies.clone(), set.folders.clone())?;
     } else {
-        client
-            .strategies()
-            .sync_local_strategies(set.strategies.clone())?;
+        wire.sync_local_strategies(set.strategies.clone())?;
     }
     // Checked state travels as its own delta, as the terminal sends it — a row's `checked` field
     // inside a snapshot is not the path the core takes it from.
     for strategy in &set.strategies {
-        client
-            .strategies()
-            .set_checked(strategy.strategy_id, strategy.checked)?;
+        wire.set_checked(strategy.strategy_id, strategy.checked)?;
     }
-    client.strategies().send_checked_delta()?;
+    wire.send_checked_delta()?;
     // Done when the core CONFIRMS every row as wanted, not when the ids merely exist: a core
     // started from the snapshot's own strategy file already holds them, perhaps differently.
     wait_for(
-        client,
+        wire,
         timeout,
         "the new core to confirm the strategies as sent",
         |strats| {
+            let confirmed: HashMap<_, _> = strats
+                .confirmed
+                .iter()
+                .map(|row| (row.strategy_id, row))
+                .collect();
             set.strategies
                 .iter()
                 .all(|want| {
-                    strats.snapshot(want.strategy_id).is_some_and(|have| {
+                    confirmed.get(&want.strategy_id).is_some_and(|have| {
                         have.checked == want.checked && *have.path == *want.path
                     })
                 })
                 .then_some(())
         },
     )?;
-    let extra: Vec<u64> = client
-        .snapshot()
-        .map(|state| {
-            state
-                .strats()
-                .snapshots()
+    let extra: Vec<u64> = wire
+        .view()
+        .map(|strats| {
+            strats
+                .confirmed
+                .into_iter()
                 .map(|s| s.strategy_id)
                 .filter(|id| !wanted.contains(id))
                 .collect()
@@ -158,33 +162,30 @@ fn write_on(client: &MoonClient, set: &StrategySet, timeout: Duration) -> anyhow
     // the rest on the core.
     let refused: Vec<String> = extra
         .iter()
-        .filter_map(|id| {
-            client
-                .strategies()
-                .delete(*id, "")
-                .err()
-                .map(|e| format!("{id}: {e}"))
-        })
+        .filter_map(|id| wire.delete(*id, "").err().map(|e| format!("{id}: {e}")))
         .collect();
     anyhow::ensure!(
         refused.is_empty(),
         "the new core's own strategies were not all deleted ({})",
         refused.join("; ")
     );
+    let deleted = extra.len();
+    let extra: HashSet<_> = extra.into_iter().collect();
     wait_for(
-        client,
+        wire,
         timeout,
         "the new core to delete its own strategies",
         |strats| {
-            extra
+            (!strats
+                .confirmed
                 .iter()
-                .all(|id| strats.snapshot(*id).is_none())
-                .then_some(())
+                .any(|row| extra.contains(&row.strategy_id)))
+            .then_some(())
         },
     )?;
     Ok(Carried {
         written: wanted.len(),
-        deleted: extra.len(),
+        deleted,
     })
 }
 
@@ -202,15 +203,15 @@ pub(super) fn connect(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<Mo
 /// Poll the client's strategy state until `ready` yields a value, or fail after `timeout` naming
 /// `what` was awaited.
 fn wait_for<T>(
-    client: &MoonClient,
+    wire: &impl StrategyWire,
     timeout: Duration,
     what: &str,
-    mut ready: impl FnMut(&StratsState) -> Option<T>,
+    mut ready: impl FnMut(StrategyView) -> Option<T>,
 ) -> anyhow::Result<T> {
     let deadline = Instant::now() + timeout;
     loop {
-        if let Some(state) = client.snapshot() {
-            if let Some(value) = ready(state.strats()) {
+        if let Some(strats) = wire.view() {
+            if let Some(value) = ready(strats) {
                 return Ok(value);
             }
         }

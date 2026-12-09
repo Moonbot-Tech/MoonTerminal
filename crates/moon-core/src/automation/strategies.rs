@@ -111,15 +111,6 @@ fn schema_page<T>(
         "fields":fields,"semantics":"Schema supplies types and visibility, not effective runtime values. A null default is unknown. Use MoonDoc for units, dependencies and trading meaning. Int64/UInt64 values are decimal strings. field is case-insensitive exact; field_prefix is lexical only, not a complete detector group. Counts cover the filtered selection."})
 }
 
-/// A stopped engine also confirms inactivity on older cores without per-strategy membership.
-fn execution_state(state: &moonproto::state::StratsState, id: u64) -> (Option<bool>, &'static str) {
-    activity(
-        state.active_strategy_ids().as_deref(),
-        state.strategies_running(),
-        id,
-    )
-}
-
 /// Whether a strategy runs, and on what evidence: per-strategy membership, or a stopped engine
 /// on a core that reports no membership.
 fn activity(
@@ -166,10 +157,14 @@ fn annotate_runtime(
 }
 
 /// Recheck live execution and selection at submission; older cores do not guard active deletion.
-pub(crate) fn require_deletable(state: &moonproto::state::StratsState, id: u64) -> Result<()> {
+pub(crate) fn require_deletable(
+    row: Option<&StrategySnapshot>,
+    members: Option<&[u64]>,
+    engine: Option<bool>,
+    id: u64,
+) -> Result<()> {
     ensure!(
-        state.snapshot(id).is_some_and(|s| !s.checked)
-            && execution_state(state, id).0 == Some(false),
+        row.is_some_and(|s| !s.checked) && activity(members, engine, id).0 == Some(false),
         "the core must confirm the strategy is stopped and unchecked before deletion"
     );
     Ok(())
@@ -379,7 +374,13 @@ pub(super) fn preview(client: &MoonClient, action: &Action) -> Result<Value> {
             }
         }
         Action::StrategyDelete { id } => {
-            require_deletable(snapshot.strats(), *id)?;
+            let strats = snapshot.strats();
+            require_deletable(
+                strats.snapshot(*id),
+                strats.active_strategy_ids().as_deref(),
+                strats.strategies_running(),
+                *id,
+            )?;
             ensure!(
                 snapshot.strategy_edit(*id).is_none(),
                 "strategy already has a pending edit; observe its result first"
