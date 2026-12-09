@@ -258,9 +258,14 @@ impl<'a> ArchiveStorage<'a> {
 
     /// Whether a transfer leaves enough room after applying the extraction allowance.
     pub fn room_for(&self, bytes: u64) -> bool {
-        self.disk_budget()
-            .is_some_and(|available| bytes.saturating_mul(EXTRACT_HEADROOM) <= available)
+        fits_reserve(bytes, self.disk_budget())
     }
+}
+
+/// Check the extraction allowance from an already measured byte budget without accessing storage.
+#[doc(hidden)]
+pub fn fits_reserve(bytes: u64, budget: Option<u64>) -> bool {
+    budget.is_some_and(|available| bytes.saturating_mul(EXTRACT_HEADROOM) <= available)
 }
 
 /// Streaming response boundary; tests provide readers instead of making HTTP requests.

@@ -24,9 +24,14 @@ struct InstalledReserve;
 impl ArchiveReserve for InstalledReserve {
     /// Read the current guard so the extraction preserves the host's reserve.
     fn limit(&self, _directory: &Path) -> Option<u64> {
-        let guard = *DISK_GUARD.lock().unwrap_or_else(|error| error.into_inner());
-        guard.map_or(Some(u64::MAX), |guard| guard())
+        disk_budget()
     }
+}
+
+/// Ask the installed guard or use the existing fallback without resolving the data path.
+fn disk_budget() -> Option<u64> {
+    let guard = *DISK_GUARD.lock().unwrap_or_else(|error| error.into_inner());
+    guard.map_or(Some(u64::MAX), |guard| guard())
 }
 
 /// Install the host's spendable-byte snapshot probe.
@@ -41,7 +46,7 @@ pub fn day_dir() -> PathBuf {
 
 /// Reserve storage for extraction and tape filing using the host's guard.
 pub(crate) fn room_for(bytes: u64) -> bool {
-    ArchiveStorage::with_reserve(&day_dir(), &InstalledReserve, u64::MAX).room_for(bytes)
+    archive::fits_reserve(bytes, disk_budget())
 }
 
 /// Preserve the same reserve as the station on the terminal's configured data filesystem.
