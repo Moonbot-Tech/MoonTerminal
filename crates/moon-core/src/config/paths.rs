@@ -21,6 +21,7 @@
 
 use std::path::{Path, PathBuf};
 
+use moon_market_record::price::MARKET_PRICES_DB_FILE;
 use sha2::{Digest, Sha256};
 
 /// Private MCP grants and hashed tokens, separate from published knowledge.
@@ -818,9 +819,6 @@ pub fn tape_recorder_db_path_no_create() -> PathBuf {
 pub fn market_prices_db_path() -> PathBuf {
     db_dir().join(MARKET_PRICES_DB_FILE)
 }
-
-/// The station price recorder's store, under the data root.
-const MARKET_PRICES_DB_FILE: &str = "market_prices.sqlite";
 
 /// The same recorder address without initializing the DB directory or running migrations.
 pub fn market_prices_db_path_no_create() -> PathBuf {

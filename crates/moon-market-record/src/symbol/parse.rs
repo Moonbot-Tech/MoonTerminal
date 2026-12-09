@@ -80,6 +80,18 @@ impl MarketParts<'_> {
     }
 }
 
+/// Share the catalog-first quote rule with recording, including opaque market names.
+pub fn market_quote<'a>(
+    exchange: Exchange,
+    market: &'a str,
+    catalog_quote: Option<&'a str>,
+) -> &'a str {
+    catalog_quote
+        .map(str::trim)
+        .filter(|quote| !quote.is_empty())
+        .unwrap_or_else(|| split_market(market, exchange).quote)
+}
+
 /// Splits a market name using `ex`'s rules.
 ///
 /// `Exchange::Unknown` recognizes the shape instead, which is what a log line or an offline report

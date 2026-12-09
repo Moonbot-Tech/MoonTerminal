@@ -13,15 +13,15 @@
 
 use std::collections::HashMap;
 
-use crate::market::tape_recorder::TradeId;
-use crate::market::trade_replay::Coverage;
+use crate::ids::TradeId;
+use moon_tape_model::coverage::Coverage;
 
 /// An open trade whose exit never arrived is forgotten after this long.
 const OPEN_HORIZON_MS: i64 = 24 * 3_600_000;
 
 /// The tape window in force, read once per pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Window {
+pub struct Window {
     /// Before the entry and on each side of a long position's exit.
     pub margin_ms: i64,
     /// A position held longer than this is filed as its two ends.

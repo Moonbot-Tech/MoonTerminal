@@ -14,12 +14,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use moonproto::state::MarketsState;
-
-use super::ring::Row;
-use crate::market::source::routing::market_quote;
-use crate::session::CoreId;
+use crate::ids::CoreId;
 use crate::symbol::Exchange;
+use crate::symbol::parse::market_quote;
 
 /// An owner whose lists stopped this long ago is replaced. Under [`super::ring::GAP_MS`], so a
 /// takeover does not break the run of lists.
@@ -73,8 +70,8 @@ impl Registry {
 
 /// A source's immutable routing snapshot, so extraction and queueing use the same group.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Claim {
-    pub storage: Arc<str>,
+pub struct Claim {
+    storage: Arc<str>,
     exchange: Arc<str>,
     currency: Option<Box<str>>,
     currencies: Vec<Box<str>>,
@@ -91,19 +88,35 @@ impl std::ops::Deref for Claim {
 
 impl Claim {
     /// A primary change must never transfer one currency's validity to another currency.
-    pub(super) fn ring_key(&self) -> Arc<str> {
+    pub fn ring_key(&self) -> Arc<str> {
         Arc::from(storage_key(&self.exchange, self.currency.as_deref(), None))
     }
 
-    /// Assign quotes without a matching group to the primary; a single group keeps every row.
-    fn accepts(&self, market: &str, catalog_quote: Option<&str>) -> bool {
+    /// Resolve the quote and whether this group owns it. The primary keeps unmatched quotes.
+    pub fn route_market<'a>(
+        &self,
+        market: &'a str,
+        catalog_quote: Option<&'a str>,
+    ) -> (&'a str, bool) {
         let quote = market_quote(exchange_kind(&self.exchange), market, catalog_quote);
         let group = self
             .currencies
             .iter()
             .find(|currency| currency.eq_ignore_ascii_case(quote))
             .or_else(|| self.currencies.first());
-        group.map(|currency| &**currency) == self.currency.as_deref()
+        (
+            quote,
+            group.map(|currency| &**currency) == self.currency.as_deref(),
+        )
+    }
+
+    /// Keep catalog quotes for later trade events, including rows this group did not record.
+    pub fn remember_quotes(&self, quotes: Vec<(String, Box<str>)>) {
+        with(|r| {
+            for (market, quote) in quotes {
+                r.quotes.insert((self.exchange.clone(), market), quote);
+            }
+        });
     }
 }
 
@@ -171,7 +184,7 @@ fn with<R>(f: impl FnOnce(&mut Registry) -> R) -> R {
 }
 
 /// A core named its exchange (`"{code}:{dex:08x}"`) and normalized account currency.
-pub(super) fn set_exchange(core: CoreId, exchange_key: &str, currency: Option<Box<str>>) {
+pub fn set_exchange(core: CoreId, exchange_key: &str, currency: Option<Box<str>>) {
     with(|r| {
         let key = SourceKey {
             exchange: Arc::from(exchange_key),
@@ -185,7 +198,7 @@ pub(super) fn set_exchange(core: CoreId, exchange_key: &str, currency: Option<Bo
 }
 
 /// A core went away or restarts: it owns nothing until it names its exchange again.
-pub(super) fn forget(core: CoreId) {
+pub fn forget(core: CoreId) {
     with(|r| {
         release(r, core);
         r.exchange_of.remove(&core);
@@ -195,7 +208,7 @@ pub(super) fn forget(core: CoreId) {
 
 /// A core's feed read its Compact mode from the Ping (`None` before one, and on builds that never
 /// report it). Only a confirmed Compact core yields its group; see the module header.
-pub(super) fn set_compact(core: CoreId, compact: Option<bool>) {
+pub fn set_compact(core: CoreId, compact: Option<bool>) {
     with(|r| {
         if compact == Some(true) {
             r.compact.insert(core);
@@ -212,7 +225,7 @@ fn release(r: &mut Registry, core: CoreId) {
 
 /// Return the group's storage key and routing snapshot when `core` owns its list.
 /// A previous owner whose fallback group changed no longer blocks this group's next source.
-pub(super) fn claim(core: CoreId, now_ms: i64) -> Option<Claim> {
+pub fn claim(core: CoreId, now_ms: i64) -> Option<Claim> {
     with(|r| {
         let key = r.key(core)?;
         if r.owner
@@ -247,64 +260,6 @@ pub(super) fn claim(core: CoreId, now_ms: i64) -> Option<Claim> {
             currencies,
         })
     })
-}
-
-/// The marked rows assigned to this owner's currency group from the list just applied.
-///
-/// moonproto clears every market's "mark found" before it applies a list and sets it on the rows
-/// that carry one, so this reads exactly the futures rows of the latest list. Spot carries no
-/// mark and drops out. Prices only, read through `MarketHandle::price` — never a copy of the
-/// whole market (`STATION.md` §7.7 measured what that costs).
-///
-/// A market absent from a list and one the list carried without a mark look the same here, and
-/// both keep their last recorded state: the client itself cannot tell them apart, and its prices
-/// stand as they were until a list changes them.
-///
-/// Args:
-///     markets: The client's markets, right after `PricesUpdated`.
-///     included_funding: Whether the list carried funding at all.
-///     claim: The elected owner's routing snapshot.
-pub(super) fn rows_of(markets: &MarketsState, included_funding: bool, claim: &Claim) -> Vec<Row> {
-    let mut rows = Vec::new();
-    let mut quotes = Vec::new();
-    for handle in markets.iter() {
-        let accepted = handle.with(|row| {
-            let quote = market_quote(
-                exchange_kind(&claim.exchange),
-                handle.name(),
-                Some(&row.base_currency),
-            );
-            quotes.push((
-                handle.name().to_owned(),
-                Box::<str>::from(quote.to_ascii_uppercase()),
-            ));
-            claim.accepts(handle.name(), Some(&row.base_currency))
-        });
-        if !accepted {
-            continue;
-        }
-        let price = handle.price();
-        if !price.mark_price_found {
-            continue;
-        }
-        let funding = included_funding.then(|| {
-            let next_ms = price.funding_time().unix_millis();
-            (price.funding_rate, next_ms)
-        });
-        rows.push(Row {
-            market: handle.name().to_owned(),
-            bid: price.bid,
-            ask: price.ask,
-            mark: price.mark_price,
-            funding,
-        });
-    }
-    with(|r| {
-        for (market, quote) in quotes {
-            r.quotes.insert((claim.exchange.clone(), market), quote);
-        }
-    });
-    rows
 }
 
 #[cfg(test)]

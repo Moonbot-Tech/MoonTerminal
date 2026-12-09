@@ -58,8 +58,8 @@ fn key(market: &str) -> Key {
 fn a_silent_currency_does_not_borrow_another_groups_validity() {
     let exchange = "rec-groups:00000000";
     let (usdt, usdc) = (9_200_001, 9_200_002);
-    core_exchange(usdt, exchange, Some("USDT".into()));
-    core_exchange(usdc, exchange, Some("USDC".into()));
+    source::set_exchange(usdt, exchange, Some("USDT".into()));
+    source::set_exchange(usdc, exchange, Some("USDC".into()));
     let primary = source::claim(usdt, 0).unwrap().ring_key();
     let secondary = source::claim(usdc, 0).unwrap().ring_key();
     let mut rec = Recorder::new(Some(Store::in_memory().unwrap()));
@@ -99,8 +99,8 @@ fn a_silent_currency_does_not_borrow_another_groups_validity() {
     assert_eq!(bounds("XALPHA-USDC"), vec![(0, 8_000), (20_000, 22_000)]);
     assert_eq!(source::market_key(exchange, "BTCUSDT"), exchange);
     assert_eq!(&*secondary, "rec-groups:00000000|USDC");
-    core_down(usdt);
-    core_down(usdc);
+    source::forget(usdt);
+    source::forget(usdc);
 }
 
 /// Reusing the primary's coarse storage key must not reuse the former primary's listening run.

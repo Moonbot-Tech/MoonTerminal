@@ -125,7 +125,7 @@ fn shared_markets_are_partitioned_by_catalog_quote_then_name() {
         let owners: Vec<_> = [&primary, &secondary]
             .iter()
             .enumerate()
-            .filter(|(_, claim)| claim.accepts(name, catalog))
+            .filter(|(_, claim)| claim.route_market(name, catalog).1)
             .map(|(index, _)| index)
             .collect();
         assert_eq!(owners, vec![owner], "{name}");
@@ -147,7 +147,7 @@ fn shared_markets_are_partitioned_by_catalog_quote_then_name() {
     let single = claim(b, 1).unwrap();
     assert_eq!(&*single, exchange);
     for name in ["BTCUSDT", "XALPHA-USDC", "ETHBTC"] {
-        assert!(single.accepts(name, None));
+        assert!(single.route_market(name, None).1);
     }
     forget(b);
 }

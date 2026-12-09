@@ -17,7 +17,7 @@ use rusqlite::{Connection, OpenFlags, params};
 
 use super::codec;
 use super::ring::Segment;
-use crate::market::trade_replay::Coverage;
+use moon_tape_model::coverage::Coverage;
 
 /// A rowid table, not one clustered by its key: the recorder inserts segments in time order, so
 /// the oldest rows sit on the oldest pages, and a size trim by end time frees whole pages.
@@ -83,7 +83,7 @@ impl Store {
     }
 
     fn init(conn: Connection) -> rusqlite::Result<Self> {
-        crate::db::wal::enable(&conn)?;
+        crate::sqlite::wal::enable(&conn)?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch(SCHEMA)?;
@@ -306,39 +306,19 @@ impl Store {
     }
 }
 
-/// What the file holds of `market` on `exchange_key` over `[from_ms, to_ms]`, as unbroken
-/// stretches in time order. Whole segments are returned, so the first and the last stretch may
-/// reach a few seconds past the bounds asked. An empty answer when there is no file yet.
-///
-/// Opens a read-only connection per call; call it off the UI thread.
-pub fn read(
-    exchange_key: &str,
-    market: &str,
-    from_ms: i64,
-    to_ms: i64,
-) -> rusqlite::Result<Vec<PriceSpan>> {
-    read_at(
-        &crate::config::paths::market_prices_db_path(),
-        exchange_key,
-        market,
-        from_ms,
-        to_ms,
-    )
-}
-
 /// The same group-aware read under a byte/segment budget, checked in its own read snapshot.
 /// Every price record uses at least two bytes; this caps decoded records as well as storage.
-pub fn read_bounded(
+pub fn read_bounded_at(
+    path: &Path,
     exchange: &str,
     market: &str,
     from_ms: i64,
     to_ms: i64,
 ) -> anyhow::Result<Vec<PriceSpan>> {
-    let path = crate::config::paths::market_prices_db_path_no_create();
     if !path.try_exists()? {
         return Ok(Vec::new());
     }
-    let Some(mut conn) = open_read(&path)? else {
+    let Some(mut conn) = open_read(path)? else {
         return Ok(Vec::new());
     };
     let tx = conn.transaction()?;
@@ -361,8 +341,12 @@ pub fn read_bounded(
     Ok(read_conn(&tx, exchange, market, from_ms, to_ms)?)
 }
 
-/// [`read`] against the file at `path`.
-pub(super) fn read_at(
+/// What the file holds of `market` on `exchange_key` over `[from_ms, to_ms]`, as unbroken
+/// stretches in time order. Whole segments are returned, so the first and the last stretch may
+/// reach a few seconds past the bounds asked. An empty answer when there is no file yet.
+///
+/// Opens a read-only connection per call; call it off the UI thread.
+pub fn read_at(
     path: &Path,
     exchange_key: &str,
     market: &str,
@@ -516,6 +500,7 @@ fn read_key(
             Ok(decoded) => decoded,
             Err(e) => {
                 log::warn!(
+                    target: "moon_core::market::price_recorder::store",
                     "price recorder: unreadable segment {exchange_key} {market} at {seg_from}: {e:?}"
                 );
                 broken = true;

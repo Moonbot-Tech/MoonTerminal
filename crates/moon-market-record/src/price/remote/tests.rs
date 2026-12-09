@@ -76,7 +76,7 @@ fn temp_path(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "moon-price-pull-{name}-{}-{}",
         std::process::id(),
-        crate::util::time::now_unix_ms_i64()
+        crate::clock::now_unix_ms_i64()
     ));
     std::fs::create_dir_all(&dir).unwrap();
     dir.join("market_prices.sqlite")

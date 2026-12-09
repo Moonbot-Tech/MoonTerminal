@@ -72,6 +72,8 @@ pub(in crate::market) type MarketRouting = (
     Option<std::sync::Arc<HashMap<Box<str>, CoreId>>>,
 );
 
+pub(in crate::market) use moon_market_record::symbol::parse::market_quote;
+
 /// Prefer an explicit catalog quote, since opaque spot and perpetual names omit the currency.
 pub(in crate::market) fn market_provider(
     provider: Option<CoreId>,
@@ -85,18 +87,6 @@ pub(in crate::market) fn market_provider(
         overrides,
         market_quote(exchange, market, catalog_quote),
     )
-}
-
-/// Share the catalog-first quote rule with recording, including opaque market names.
-pub(in crate::market) fn market_quote<'a>(
-    exchange: Exchange,
-    market: &'a str,
-    catalog_quote: Option<&'a str>,
-) -> &'a str {
-    catalog_quote
-        .map(str::trim)
-        .filter(|quote| !quote.is_empty())
-        .unwrap_or_else(|| crate::symbol::parse::split_market(market, exchange).quote)
 }
 
 /// Resolve a known quote directly, without requiring an exchange-specific market spelling.

@@ -6,7 +6,7 @@
 //! ready points over its own.
 
 use super::store::{self, PriceSpan};
-use crate::feed::PricePoint;
+use crate::ids::PricePoint;
 
 /// One unbroken recorded stretch as chart points.
 #[derive(Clone, Debug, Default)]
@@ -42,14 +42,16 @@ impl StoredPriceLines {
 ///
 /// Opens a read-only connection; call it off the UI thread. Logs one line per call — a window is
 /// opened by hand, so this is the line a live check reads to see what the file gave a trade.
-pub fn load_lines(
+pub fn load_lines_at(
+    path: &std::path::Path,
     exchange_key: &str,
     market: &str,
     from_ms: i64,
     to_ms: i64,
 ) -> rusqlite::Result<StoredPriceLines> {
-    let lines = lines_of(&store::read(exchange_key, market, from_ms, to_ms)?);
+    let lines = lines_of(&store::read_at(path, exchange_key, market, from_ms, to_ms)?);
     log::info!(
+        target: "moon_core::market::price_recorder::lines",
         "price recorder: {market} on {exchange_key} [{from_ms}, {to_ms}]: {} stretch(es), {} last / {} mark point(s)",
         lines.spans.len(),
         lines.spans.iter().map(|s| s.last.len()).sum::<usize>(),

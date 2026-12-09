@@ -13,7 +13,7 @@
 //! the core sent.
 
 use super::ring::Segment;
-use crate::market::varint::{get_varint, put_varint, unzigzag, zigzag};
+use crate::varint::{get_varint, put_varint, unzigzag, zigzag};
 
 /// Version of the layout above.
 const VERSION: u8 = 1;

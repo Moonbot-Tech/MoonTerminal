@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::market::trade_replay::Coverage;
+use moon_tape_model::coverage::Coverage;
 
 /// A list arriving later than this after the previous one leaves a gap: the stretch between
 /// them is not known to be unchanged. The core sends its list about every two seconds.
@@ -37,7 +37,7 @@ pub(super) struct Funding {
 
 /// What one list carried for one market that has a mark.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Row {
+pub struct Row {
     pub market: String,
     pub bid: f64,
     pub ask: f64,

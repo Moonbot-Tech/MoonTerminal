@@ -1,7 +1,7 @@
 //! The file's stretches as chart lines: what becomes a point, and what must not.
 
 use super::lines_of;
-use crate::market::price_recorder::store::{PriceSample, PriceSpan};
+use crate::price::store::{PriceSample, PriceSpan};
 
 fn sample(t_ms: i64, bid: f64, ask: f64, mark: f64) -> PriceSample {
     PriceSample {
@@ -13,7 +13,7 @@ fn sample(t_ms: i64, bid: f64, ask: f64, mark: f64) -> PriceSample {
     }
 }
 
-fn points(line: &[crate::feed::PricePoint]) -> Vec<(f64, f32)> {
+fn points(line: &[crate::ids::PricePoint]) -> Vec<(f64, f32)> {
     line.iter().map(|p| (p.time_ms, p.price)).collect()
 }
 

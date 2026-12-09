@@ -7,6 +7,7 @@ pub mod fetch;
 pub mod hooks;
 pub mod ids;
 pub mod kline;
+pub mod price;
 pub mod sqlite;
 pub mod store;
 pub mod symbol;
