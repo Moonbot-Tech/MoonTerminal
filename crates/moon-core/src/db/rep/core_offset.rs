@@ -228,9 +228,9 @@ pub fn load_all(conn: &Connection) -> ReadResult<HashMap<u64, Vec<OffsetSegment>
             ));
         }
 
-        // ORDER BY already sorts ascending; a same-core row that does not strictly advance
-        // `from_utc` is either a duplicate key or an out-of-order scan, neither possible from a
-        // healthy PRIMARY KEY (core_uid, from_utc) and therefore a corruption signal.
+        // Keep this row loop to preserve SQLite decoding and error ordering. The adjacent-row
+        // check is equivalent to ReportAxis::try_from_history's per-core check because
+        // ORDER BY core_uid, from_utc keeps each core's rows together in ascending order.
         let previous_from_utc = last_key
             .filter(|&(last_core, _)| last_core == core_uid)
             .map(|(_, last_from_utc)| last_from_utc);
