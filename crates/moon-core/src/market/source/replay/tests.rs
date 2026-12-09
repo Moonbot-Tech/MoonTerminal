@@ -314,3 +314,25 @@ fn a_capture_takes_any_overlap_and_clips_to_the_ring() {
     assert_eq!(overlap_span(0, 99, window), None);
     assert_eq!(overlap_span(i64::MAX, i64::MIN, window), None);
 }
+
+/// A mark line thinned for the chart keeps the whole window's shape — its first and its newest
+/// point and an even spread between — rather than only its newest stretch, and is left alone when
+/// it already fits.
+///
+/// Mutation: keep the newest `max` instead. The page's mark line then covers only the last
+/// minutes of a fifteen-minute window.
+#[test]
+fn a_thinned_mark_line_spans_the_whole_window() {
+    let points: Vec<i64> = (0..1000).collect();
+    let thin = super::thin_evenly(points.clone(), 11);
+    assert_eq!(
+        thin,
+        vec![0, 100, 200, 300, 400, 500, 599, 699, 799, 899, 999]
+    );
+    assert_eq!(
+        super::thin_evenly(points[..5].to_vec(), 11),
+        vec![0, 1, 2, 3, 4]
+    );
+    assert_eq!(super::thin_evenly(points.clone(), 1), vec![999]);
+    assert!(super::thin_evenly(points, 0).is_empty());
+}

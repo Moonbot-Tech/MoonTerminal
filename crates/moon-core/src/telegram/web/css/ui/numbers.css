@@ -1,0 +1,21 @@
+/* Numbers in the terminal's mono face.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+/* Numbers read in the terminal's mono face. */
+.hero-value,
+.balance-figure,
+.stat-strip .stat-value,
+.metrics,
+.count,
+.group-meta,
+.order-flow,
+.money-col {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+.spread,
+.money-col {
+    min-width: 0;
+}

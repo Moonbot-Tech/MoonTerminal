@@ -150,6 +150,25 @@ impl TgHost for GuiTgHost<'_, '_> {
         self.backend.toggle_panic_sell(core, market)
     }
 
+    /// The desktop chart's own stop desk: a phone order on a core binds through the same desk as
+    /// a desktop order on it, so neither can take the other's stop.
+    fn stop_desk(&mut self) -> moon_app::manual_trading::StopDesk<'_> {
+        moon_app::manual_trading::StopDesk {
+            state: &mut self.backend.manual,
+            session: &self.backend.session,
+        }
+    }
+
+    /// Nothing: the coordination tick already ticks this desk (`Backend::tick_pending_stops`).
+    fn tick_stop_desk(&mut self) {}
+
+    /// The terminal's own way: the market counts as an open chart with its order book until the
+    /// lease runs out (`Backend::lease_mini_chart`), through the subscription its charts use.
+    fn watch_chart_market(&mut self, core: CoreId, market: &str, lease: std::time::Duration) {
+        self.backend
+            .lease_mini_chart(core, market, std::time::Instant::now() + lease);
+    }
+
     fn request_reconnect(&mut self, core: CoreId) {
         if !self.backend.reconnect_request.contains(&core) {
             self.backend.reconnect_request.push(core);

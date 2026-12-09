@@ -127,6 +127,16 @@ pub struct TelegramState {
     /// Value: `(wanted, sent_at, strategies_ack_rev before, strategies_rev before)`. Cleared on
     /// service restart.
     pub(crate) mini_strategy_wanted: HashMap<(CoreId, u64), (bool, Instant, u64, u64)>,
+    /// The bot's own stop desk, for a host that has none of its own — the station: the stops the
+    /// Mini App chart's bare orders wait to pin at their fill ([`Self::stop_desk`]). The terminal
+    /// hands its own desk instead (`TgHost::stop_desk`), so one desk binds each core's orders.
+    /// Kept across a service restart — the orders are already on the core and still need their
+    /// stop.
+    pub(crate) mini_manual: moon_app::manual_trading::ManualTrading,
+    /// Answers to the chart's trading writes by `(chat, intent)`: a repeat of an intent gets the
+    /// same result and sends nothing again, and `/api/chart/intent` reads an answer the page lost.
+    /// Kept across a service restart for the same reason.
+    pub(crate) mini_trade_intents: crate::mini_app::trade::IntentLedger,
     /// Run switches the chat's Control section sent and the core has not reported yet, by
     /// `(core, switch)`: the asked state and when. Cleared on service restart.
     pub(crate) run_wanted: HashMap<(CoreId, moon_core::session::RunSwitch), (bool, Instant)>,
@@ -157,6 +167,18 @@ pub struct TelegramState {
 }
 
 impl TelegramState {
+    /// The bot's own stop desk over `session`: the one a host without a manual-trading desk of
+    /// its own (the station, the test hosts) hands back from `TgHost::stop_desk`.
+    pub fn stop_desk<'a>(
+        &'a mut self,
+        session: &'a moon_core::session::SessionManager,
+    ) -> moon_app::manual_trading::StopDesk<'a> {
+        moon_app::manual_trading::StopDesk {
+            state: &mut self.mini_manual,
+            session,
+        }
+    }
+
     /// Construct optional transport only from saved configuration.
     ///
     /// Args:
@@ -249,6 +271,8 @@ impl TelegramState {
             mini_orders_generation: 0,
             mini_strategies_last: None,
             mini_strategy_wanted: HashMap::new(),
+            mini_manual: Default::default(),
+            mini_trade_intents: Default::default(),
             run_wanted: HashMap::new(),
             control_redraws: HashMap::new(),
             service,

@@ -5,7 +5,8 @@
 //! inside the `moonterminal` binary. From there only the desktop window can reach it. The
 //! station, which is to serve the same feeds to the Telegram Mini App, cannot link a window
 //! toolkit, and a JavaScript client cannot call Rust at all. So such a rule lives here, for every
-//! host to call this one copy — the terminal does today, the station is to follow. Two copies
+//! host to call this one copy — the terminal's panels, and `moon-tg`'s Mini App routes, which the
+//! terminal and the station both host (the Detects feed's `POST /api/detects`). Two copies
 //! would drift, and the drift would be a phone showing a detect the desktop never did, or pricing
 //! an order differently.
 //!

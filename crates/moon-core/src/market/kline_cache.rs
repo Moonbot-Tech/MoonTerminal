@@ -40,7 +40,9 @@
 //! reinterpreted on read, at any kind: a v2 row stores both volumes, so it is read as written.
 //!
 //! The chart's venue top-up ([`crate::market::kline_fill`]) is a third producer of kinds 5, 30,
-//! 60, 240 and 1440, writing the venue's own public REST bars under the real exchange key. It
+//! 60, 240 and 1440, writing the venue's own public REST bars under the real exchange key; kind 1
+//! too, for the station's `market_candles` tool and the Telegram Mini App tick chart's minute
+//! history (`moon-tg` `mini_app/history.rs`). It
 //! writes `chunks_v2` only, after the one-time repair has run, so it adds no row to the v1 table
 //! above and none the repair would touch.
 //!

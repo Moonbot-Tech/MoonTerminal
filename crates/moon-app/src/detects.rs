@@ -11,6 +11,15 @@ use moon_core::feed::DetectRow;
 #[cfg(test)]
 mod tests;
 
+/// How many cards the Detects feed holds at once; past it, the oldest card leaves.
+///
+/// One number for every host that shows the feed: the terminal's panel keeps this many seats, and
+/// the Mini App's `/api/detects` answers no more, so a phone lists no more cards than the desktop
+/// holds, and a detect storm over hundreds of markets cannot grow the reply without bound. WHICH
+/// cards fill the seats may still differ: the panel evicts by queue position (a refreshed card
+/// keeps its slot), the route keeps the newest by receipt time.
+pub const FEED_SEATS: usize = 48;
+
 /// One core's rows newer than `last`, cut to the NEWEST row of each market, newest first.
 ///
 /// The first half of "what the feed takes from a pass", shared with Main's detect switch for the

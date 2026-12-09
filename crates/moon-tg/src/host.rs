@@ -22,6 +22,11 @@ pub type Finish = Box<dyn FnOnce(&mut dyn TgHost) + Send>;
 /// A blocking read run off the owner thread; its result comes back as a [`Finish`].
 pub type Job = Box<dyn FnOnce() -> Finish + Send>;
 
+/// Opens the host's candle cache; called on the executor, never on the owner thread, since the
+/// first call may open `klines.sqlite`.
+pub type CandleCacheOpener =
+    Box<dyn FnOnce() -> Option<moon_core::market::kline_cache::KlineCache> + Send>;
+
 /// Which process runs the bot: what a chat is told the bot depends on differs between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostKind {
@@ -163,8 +168,52 @@ pub trait TgHost {
     ///     Whether the command was accepted, not the resulting armed state.
     fn toggle_panic_sell(&mut self, core: CoreId, market: String) -> bool;
 
+    /// Hold `core`'s `market` — its trades and its order book — for a Mini App chart, for `lease`
+    /// from now. Every chart poll renews it; a chart that stops polling lets it go when it runs
+    /// out, and nothing then stays subscribed for it.
+    ///
+    /// By default the station's way: the tape recorder's lease on the pair, which selects its
+    /// trades and subscribes its book on the pair's donor (`tape_recorder::watch_market`). The
+    /// terminal holds it through its own charts' market and book subscriptions instead.
+    fn watch_chart_market(&mut self, core: CoreId, market: &str, lease: std::time::Duration) {
+        let Ok(address) = self.session().market_source().replay_address(core) else {
+            return;
+        };
+        let lease_ms = i64::try_from(lease.as_millis()).unwrap_or(i64::MAX);
+        moon_core::market::tape_recorder::watch_market(
+            &address.exchange_key,
+            market,
+            moon_core::util::now_unix_ms_i64().saturating_add(lease_ms),
+        );
+    }
+
+    /// The candle cache a Mini App chart's venue top-up stores into, for a host whose market
+    /// source keeps none: the station, whose `klines.sqlite` is opened lazily and shared with its
+    /// AI tool `market_candles`. `None` (the default, the terminal): the market source's own
+    /// cache is used, or there is none.
+    fn candle_cache(&self) -> Option<CandleCacheOpener> {
+        None
+    }
+
     /// Queue a core for the host's reconnect path; the queue is drained by the host.
     fn request_reconnect(&mut self, core: CoreId);
+
+    /// The manual-trading stop desk a Mini App chart order queues its stop on.
+    ///
+    /// ONE desk per core: a desk binds a queued stop to the next new bare order of that side on
+    /// the market, and two desks over one core could each bind the other's order. The terminal
+    /// hands its own (the desktop chart's), the station the bot's
+    /// ([`TelegramState::stop_desk`]).
+    fn stop_desk(&mut self) -> moon_app::manual_trading::StopDesk<'_>;
+
+    /// Tick [`Self::stop_desk`] on the bot's owner tick: bind queued stops to their orders, pin
+    /// them at the fill.
+    ///
+    /// A host that already ticks that desk itself — the terminal, on its coordination tick —
+    /// overrides this with nothing, so each desk is ticked by its owner alone.
+    fn tick_stop_desk(&mut self) {
+        self.stop_desk().tick();
+    }
 
     /// Run `job` off the owner thread and apply its [`Finish`] back on it.
     ///

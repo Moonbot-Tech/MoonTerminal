@@ -83,14 +83,16 @@ fn capture_row(row: &OrderRow) -> OrderRow {
         take_profit: row.take_profit,
         stop_loss: row.stop_loss,
         sl_on: false,
-        ts_on: false,
+        // The take level is drawn only while it is on (`charts::drawn_take`).
+        ts_on: row.ts_on,
         vstop_on: false,
         sl_fixed: false,
         ts_fixed: false,
         vstop_fixed: false,
         vstop_level: 0.0,
         vstop_vol: 0.0,
-        sell_price: 0.0,
+        // The exit line is the exit order's price (`charts::drawn_take`).
+        sell_price: row.sell_price,
         create_time_ms: 0.0,
         sell_create_time_ms: 0.0,
         exit_close_time_ms: 0.0,

@@ -1,0 +1,94 @@
+/* The Cores tab's summary: the online strip and the all-cores bar.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+.stat-strip {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--sp-1) var(--sp-3);
+    margin: var(--sp-1) var(--sp-4) var(--sp-3);
+}
+
+.stat-strip .stat-value {
+    color: var(--ink);
+    font-size: var(--fs-stat);
+    font-weight: 700;
+}
+
+.stat-strip .stat-label {
+    color: var(--hint);
+    font-size: var(--fs-caption);
+}
+
+.stat-strip .neg {
+    font-size: var(--fs-caption);
+    font-weight: 600;
+}
+
+/* All-cores bar: one line per switch, its name and on-count left, two separate action buttons
+   right, each a full 44px target. The buttons are actions, never a selected state. */
+.mass-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: var(--sp-2-5) var(--sp-4) var(--sp-3);
+}
+
+.mass-title {
+    color: var(--hint);
+    font-family: var(--font-mono);
+    font-size: var(--fs-mini);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.mass-group {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+.mass-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.mass-label {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: var(--fs-body);
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mass-state {
+    color: var(--hint);
+    font-size: var(--fs-caption);
+    white-space: nowrap;
+}
+
+.mass-pair {
+    display: inline-flex;
+    flex: none;
+    gap: 6px;
+}
+
+.mass-pair .mass-btn {
+    min-height: 44px;
+    padding: 0 var(--sp-2-5);
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    color: var(--link);
+}
+
+/* Stop for every core: danger text on the plain outline, not a red selected frame. */
+.mass-pair .mass-btn.mass-stop {
+    color: var(--neg);
+}

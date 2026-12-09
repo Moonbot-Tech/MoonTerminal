@@ -96,6 +96,10 @@ ureq = { version = "3", features = ["json"] }
 # with no Tokio edge. Phase 2 binds it; the direct edge is frozen here so those branches
 # do not race the manifest. Pre-1.0 API risk is accepted and confined behind telegram::web.
 touche = { version = "0.0.15", default-features = false, features = ["server"] }
+# The Mini App chart's live push channel (`telegram/web/live.rs`): RFC 6455 framing over the raw
+# stream `touche` hands over on an `Upgrade`. Synchronous, no TLS, no Tokio; only the handshake
+# feature, whose crates (`http`, `httparse`, `sha1`, `data-encoding`) are already in the tree.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 # Telegram WebApp `initData` HMAC (`telegram/init_data.rs`). SHA-256 is already a direct
 # dependency; this crate supplies the HMAC construction only.

@@ -16,6 +16,19 @@ pub struct LiveTicks {
     pub last_tick_ms: Option<i64>,
 }
 
+/// The mark-price points and liquidations a core's client retains for one market in a window.
+///
+/// Each is `None` where no client serving the market holds a ring for it, or the ring holds
+/// nothing in the window: a spot market has no mark, and a venue that reports no liquidations has
+/// none to show.
+#[derive(Debug, Default)]
+pub struct LiveMarks {
+    /// `(UTC ms, mark price)`, oldest first.
+    pub marks: Option<Vec<(i64, f32)>>,
+    /// Liquidation prints, oldest first: `side` is the liquidation ORDER's side.
+    pub liquidations: Option<Vec<Tick>>,
+}
+
 /// One contiguous retained span from a single core; never assembled across unrelated donors.
 pub(crate) struct CoreReplayTicks {
     /// Owned points, independent of future ring eviction or reconnects.
@@ -97,6 +110,78 @@ impl MarketDataSource {
             }
         }
         best
+    }
+
+    /// Copy the mark-price points and the liquidation prints the clients of `core`'s venue retain
+    /// for `market` inside inclusive UTC bounds, without moving any chart cursor and without
+    /// asking anything new of a core: only what the market's subscription already brings.
+    ///
+    /// The marks are thinned evenly to at most `max` (the window keeps its shape and its newest
+    /// point); the liquidations keep their newest `max`.
+    pub fn live_marks(
+        &self,
+        core: CoreId,
+        market: &str,
+        from_ms: i64,
+        to_ms: i64,
+        max: usize,
+    ) -> LiveMarks {
+        let mut out = LiveMarks::default();
+        let Ok(address) = self.replay_address(core) else {
+            return out;
+        };
+        let (donors, _archive) = self.venue_donors(&address);
+        for (_provider, slot) in donors {
+            if out.marks.is_some() && out.liquidations.is_some() {
+                break;
+            }
+            let Some((client, _epoch)) = slot.get_with_epoch() else {
+                continue;
+            };
+            let Some(snapshot) = client.snapshot_versioned() else {
+                continue;
+            };
+            if !serves_exchange(&snapshot, &address.exchange_key) {
+                continue;
+            }
+            let Some(readers) = snapshot.market_history_readers(market) else {
+                continue;
+            };
+            if let Some(reader) = readers.mark_prices.as_ref().filter(|_| out.marks.is_none()) {
+                let mut rows = Vec::new();
+                reader.copy_time_range_ms(from_ms, to_ms, reader.capacity(), &mut rows);
+                let points: Vec<(i64, f32)> = rows
+                    .iter()
+                    .map(|row| (row.unix_millis(), row.price()))
+                    .filter(|(_, price)| price.is_finite() && *price > 0.0)
+                    .collect();
+                out.marks = (!points.is_empty()).then(|| thin_evenly(points, max));
+            }
+            if let Some(reader) = readers
+                .liquidations
+                .as_ref()
+                .filter(|_| out.liquidations.is_none())
+            {
+                let mut rows = Vec::new();
+                reader.copy_time_range_ms(from_ms, to_ms, reader.capacity(), &mut rows);
+                let mut prints: Vec<Tick> = rows
+                    .iter()
+                    .map(|row| Tick {
+                        time_ms: row.unix_millis() as f64,
+                        price: row.price,
+                        qty: row.quantity(),
+                        side: if row.is_buy() { Side::Buy } else { Side::Sell },
+                    })
+                    .filter(|tick| tick.price.is_finite() && tick.price > 0.0)
+                    .collect();
+                prints.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
+                if prints.len() > max {
+                    prints.drain(..prints.len() - max);
+                }
+                out.liquidations = (!prints.is_empty()).then_some(prints);
+            }
+        }
+        out
     }
 
     /// Request archives through the shared gate and copy the best currently retained trade span.
@@ -529,3 +614,25 @@ fn overlap_span(first: i64, last: i64, window: ReplayWindow) -> Option<(i64, i64
 
 #[cfg(test)]
 mod tests;
+
+/// Keep at most `max` of `points` spread evenly across them, the newest always among them, so a
+/// thinned line keeps the shape of the whole window rather than only its newest stretch.
+pub(crate) fn thin_evenly<T: Copy>(mut points: Vec<T>, max: usize) -> Vec<T> {
+    if max == 0 {
+        return Vec::new();
+    }
+    if points.len() <= max {
+        return points;
+    }
+    let last = points.len() - 1;
+    if max == 1 {
+        return vec![points[last]];
+    }
+    let step = last as f64 / (max - 1) as f64;
+    let picked: Vec<T> = (0..max)
+        .map(|i| points[((i as f64 * step).round() as usize).min(last)])
+        .collect();
+    points.clear();
+    points.extend(picked);
+    points
+}

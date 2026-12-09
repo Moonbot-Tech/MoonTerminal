@@ -1,0 +1,258 @@
+// The host API client: one POST at a time through a FIFO queue, retries, and the write intent ids.
+//
+// Owns: the request queue and the job in flight, the one scheduled background read (setPoll), the
+//   read cadence (POLL_MS, REPORT_POLL_MS) and the retry policy.
+// Exports: api, cancelPending, setPoll / clearPoll, the failure tests (transientFailure,
+//   commandUnresolved), newIntent and the timing constants.
+// Must not: paint anything or know a tab: callers decide what a reply means.
+
+import { tr } from "./i18n.js";
+import { initData } from "./telegram.js";
+
+export const POLL_MS = 2000;
+
+// The backend keeps a finished report for 15 s, so a faster report poll returns the same data.
+export const REPORT_POLL_MS = 15000;
+
+const RETRY_MS = [1000, 2000, 4000];
+
+const REPORT_RETRY_LIMIT = 6;
+
+const REPORT_RETRY_MS = 2000;
+
+// The server answers within 5 s; a request still open well past that is dead, and the queue is serial.
+export const FETCH_TIMEOUT_MS = 12000;
+
+let queue = [];
+
+let busy = false;
+
+let currentJob = null;
+
+let pollTimer = null;
+
+// One POST at a time. 503 and 504 retry three times (1s, 2s, 4s) before mini_error_busy.
+// /api/report retries six times, two seconds apart, so a slow month read can land in the cache.
+// The tick polls and /api/detects never retry here: they ask again on their own timers.
+export function api(path, body, keep) {
+    return new Promise(function (resolve) {
+        queue.push({
+            path: path,
+            body: body || {},
+            resolve: resolve,
+            cancelled: false,
+            keep: !!keep,
+            attempt: 0,
+            waiting: false,
+            timer: null,
+            abort: null
+        });
+        pump();
+    });
+}
+
+function pump() {
+    if (busy) return;
+    while (queue.length && queue[0].cancelled) {
+        var dropped = queue.shift();
+        dropped.resolve({ ok: false, status: 0, cancelled: true, retry: false, error: "" });
+    }
+    if (!queue.length) return;
+    busy = true;
+    currentJob = queue.shift();
+    runJob(currentJob);
+}
+
+function settle(job) {
+    if (currentJob !== job) return;
+    currentJob = null;
+    busy = false;
+    pump();
+}
+
+export function cancelPending() {
+    var kept = [];
+    var i;
+    for (i = 0; i < queue.length; i++) {
+        if (queue[i].keep) kept.push(queue[i]);
+        else queue[i].cancelled = true;
+    }
+    queue = kept;
+    clearPoll();
+    var job = currentJob;
+    if (!job || job.keep) return;
+    job.cancelled = true;
+    if (job.timer) {
+        clearTimeout(job.timer);
+        job.timer = null;
+    }
+    if (job.abort) job.abort();
+    if (job.waiting) {
+        job.waiting = false;
+        job.resolve({ ok: false, status: 0, cancelled: true, retry: false, error: "" });
+        settle(job);
+    }
+}
+
+function finish(job, result) {
+    job.resolve(result);
+    settle(job);
+}
+
+function runJob(job) {
+    if (job.cancelled) {
+        finish(job, { ok: false, status: 0, cancelled: true, retry: false, error: "" });
+        return;
+    }
+    var controller = typeof AbortController === "function" ? new AbortController() : null;
+    job.abort = controller ? function () { controller.abort(); } : null;
+    var opts = {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "X-Telegram-Init-Data": initData()
+        },
+        body: JSON.stringify(job.body)
+    };
+    if (controller) opts.signal = controller.signal;
+    var deadline = controller ? setTimeout(function () { controller.abort(); }, FETCH_TIMEOUT_MS) : null;
+    fetch(job.path, opts).then(function (response) {
+        if (deadline) clearTimeout(deadline);
+        return response.text().then(function (text) {
+            var parsed = null;
+            if (text) {
+                try {
+                    parsed = JSON.parse(text);
+                } catch (err) {
+                    parsed = null;
+                }
+            }
+            return { status: response.status, ok: response.ok, parsed: parsed, text: text };
+        });
+    }).then(function (pack) {
+        if (job.cancelled) {
+            finish(job, { ok: false, status: 0, cancelled: true, retry: false, error: "" });
+            return;
+        }
+        // Tick polls ask again on their own timer and judge a 503/504 themselves.
+        if ((pack.status === 503 || pack.status === 504) && job.path !== "/api/trade/ticks" && job.path !== "/api/order/ticks" && job.path !== "/api/coin/ticks") {
+            if (job.attempt < retryLimit(job)) {
+                var wait = retryWait(job);
+                job.attempt += 1;
+                job.waiting = true;
+                job.timer = setTimeout(function () {
+                    job.timer = null;
+                    job.waiting = false;
+                    if (job.cancelled) {
+                        finish(job, { ok: false, status: 0, cancelled: true, retry: false, error: "" });
+                        return;
+                    }
+                    runJob(job);
+                }, wait);
+                return;
+            }
+            finish(job, { ok: false, status: pack.status, error: tr("mini_error_busy"), retry: true });
+            return;
+        }
+        if (pack.status === 401) {
+            finish(job, { ok: false, status: 401, error: tr("mini_error_stale_session"), retry: false });
+            return;
+        }
+        if (pack.status === 403) {
+            finish(job, { ok: false, status: 403, error: tr("mini_shell_denied"), retry: false });
+            return;
+        }
+        if (pack.status === 500) {
+            finish(job, { ok: false, status: 500, error: tr("mini_error_read"), retry: true });
+            return;
+        }
+        if (!pack.ok || !pack.parsed || typeof pack.parsed !== "object") {
+            finish(job, { ok: false, status: pack.status, error: tr("mini_error_read"), retry: true, data: pack.parsed || null });
+            return;
+        }
+        finish(job, { ok: true, status: pack.status, data: pack.parsed, raw: pack.text });
+    }).catch(function () {
+        if (deadline) clearTimeout(deadline);
+        if (job.cancelled) {
+            finish(job, { ok: false, status: 0, cancelled: true, retry: false, error: "" });
+            return;
+        }
+        finish(job, { ok: false, status: 0, error: tr("mini_error_network"), retry: true });
+    });
+}
+
+// Database reads (report, trades) get the long retry so a slow read can land in the cache.
+function slowRead(path) {
+    return path === "/api/report" || path === "/api/trades";
+}
+
+// Chart writes are sent once and never retried here: a 503 is the host refusing while busy; a
+// 504 or a dropped connection leaves the outcome unknown, and the page then checks the write's
+// intent instead of sending it again.
+const CHART_WRITES = {
+    "/api/chart/order": true,
+    "/api/chart/move": true,
+    "/api/chart/take": true,
+    "/api/chart/cancel_buys": true,
+    "/api/chart/join": true,
+    "/api/chart/split": true,
+    "/api/chart/leverage": true
+};
+
+// The Detects poll gets no retry in the queue either: it reads busy at once and asks again on
+// its own 2 s timer (loadTab keeps that timer on a transient failure), so a coin chart opened
+// from a card never waits behind it.
+function retryLimit(job) {
+    if (job.path === "/api/detects" || job.path === "/api/chart/intent" || CHART_WRITES[job.path]) return 0;
+    // The chart's minute history asks again on its own schedule; a retry here would hold the
+    // tape's poll behind it in the queue.
+    if (job.path === "/api/coin/history") return 0;
+    return slowRead(job.path) ? REPORT_RETRY_LIMIT : RETRY_MS.length;
+}
+
+/** A read failure that may pass by itself: busy (503), late (504) or no connection (0). */
+export function transientFailure(res) {
+    return !res.cancelled && (res.status === 0 || res.status === 503 || res.status === 504);
+}
+
+function retryWait(job) {
+    if (slowRead(job.path)) return REPORT_RETRY_MS;
+    return RETRY_MS[job.attempt];
+}
+
+export function clearPoll() {
+    if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+    }
+}
+
+/** Arm the one scheduled background read; cancelPending drops it with the queued reads. */
+export function setPoll(run, ms) {
+    pollTimer = setTimeout(function () {
+        pollTimer = null;
+        run();
+    }, ms);
+}
+
+/** A fresh write id: 8-64 of [A-Za-z0-9_-], never reused, so a host never runs a write twice. */
+export function newIntent() {
+    var bytes = null;
+    try {
+        if (window.crypto && typeof window.crypto.getRandomValues === "function") bytes = window.crypto.getRandomValues(new Uint8Array(12));
+    } catch (err) {
+        bytes = null;
+    }
+    var tail = "";
+    var i;
+    for (i = 0; i < 12; i++) {
+        var b = bytes ? bytes[i] : Math.floor(Math.random() * 256);
+        tail += (b % 36).toString(36);
+    }
+    return "mt-" + Date.now().toString(36) + "-" + tail;
+}
+
+// Cancelled, a dropped connection, or 504: the page cannot tell whether the command landed.
+export function commandUnresolved(res) {
+    return !!(res && (res.cancelled || res.status === 0 || res.status === 504));
+}

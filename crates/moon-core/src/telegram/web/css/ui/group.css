@@ -1,0 +1,25 @@
+/* Section captions inside a grouped list.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+/* Exchange section caption inside a per-core list (report, orders). */
+.section-row {
+    min-height: 0;
+    padding-top: var(--sp-2);
+    padding-bottom: var(--sp-0-5);
+    color: var(--hint);
+    font-family: var(--font-mono);
+    font-size: var(--fs-mini);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.section-label {
+    margin: 12px 16px 4px;
+    color: var(--hint);
+    font-family: var(--font-mono);
+    font-size: var(--fs-mini);
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}

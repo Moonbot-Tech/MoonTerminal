@@ -1,0 +1,92 @@
+/* The bottom sheet: its backdrop, head, result line, drag and the rise on open.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+.sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    background: var(--scrim);
+}
+
+.sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 6;
+    max-height: calc(var(--tg-viewport-stable-height, 100vh) * 0.8 - var(--inset-top));
+    overflow-y: auto;
+    background: var(--card);
+    border-top: 1px solid var(--line);
+    border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+    padding-left: var(--inset-left);
+    padding-right: var(--inset-right);
+    padding-bottom: var(--inset-bottom);
+}
+
+.sheet-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-3) var(--sp-4) var(--sp-1);
+}
+
+.sheet-result {
+    flex-wrap: wrap;
+}
+
+.sheet .hero-value {
+    min-width: 0;
+    font-size: var(--fs-display);
+    overflow-wrap: anywhere;
+}
+
+.sheet-close {
+    min-height: 44px;
+    min-width: 44px;
+}
+
+/* Narrow phones: the detail and sheet rows take the same 12px sides as the rest (declared
+   after their base rules so the cascade keeps them). */
+@media (max-width: 360px) {
+    .detail-actions,
+    .sheet-head {
+        padding-left: var(--sp-3);
+        padding-right: var(--sp-3);
+    }
+}
+
+/* Sheet: a grab handle on top, a short rise on open, and a drag that follows the finger. */
+.sheet {
+    animation: sheet-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition: transform 0.2s ease;
+}
+
+.sheet.dragging {
+    transition: none;
+}
+
+.sheet::before {
+    content: "";
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 8px auto 0;
+    border-radius: 2px;
+    background: var(--line);
+}
+
+.sheet-backdrop {
+    animation: fade-in 0.2s ease;
+}
+
+@keyframes sheet-in {
+    from { transform: translateY(32px); opacity: 0.5; }
+    to { transform: none; opacity: 1; }
+}
+
+@keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}

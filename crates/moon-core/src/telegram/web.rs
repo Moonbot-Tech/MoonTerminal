@@ -1,7 +1,9 @@
 //! Loopback-only Mini App HTTP server.
 //!
 //! All `touche` types stay inside this module. The listener binds only `127.0.0.1` with an
-//! OS-selected port. Static assets are embedded; the authenticated `POST /api/session` route
+//! OS-selected port. Static assets are embedded (`assets.rs`: the page's ES modules under `/js/`
+//! and its stylesheets under `/css/`; `theme.rs` renders `/theme.css` from the terminal's
+//! defaults); the authenticated `POST /api/session` route
 //! verifies Telegram `initData` and then authorizes the signed identity against paired chat ids.
 //!
 //! Every `/api/*` route, read or write, re-verifies initData HMAC, the paired chat, and
@@ -10,8 +12,24 @@
 //! `POST /api/orders`, `POST /api/order/cancel`, `POST /api/panic`, `POST /api/core/switch`,
 //! `POST /api/cores/switch`, `POST /api/core/cancel_all`, `POST /api/trades`,
 //! `POST /api/strategies`, `POST /api/strategy/toggle`, `POST /api/core/reconnect`,
-//! `POST /api/notify`, `POST /api/notify/save`, `POST /api/trade/ticks`, and
-//! `POST /api/order/ticks` and `POST /api/coin/ticks`.
+//! `POST /api/notify`, `POST /api/notify/save`, `POST /api/trade/ticks`,
+//! `POST /api/order/ticks`, `POST /api/coin/ticks`, `POST /api/coin/history`, `POST /api/detects`,
+//! the chart's market reads
+//! `POST /api/chart/market`, `POST /api/markets/search` and `POST /api/chart/intent`, and the
+//! chart's owner trading writes
+//! `POST /api/chart/order`, `POST /api/chart/move`, `POST /api/chart/take`,
+//! `POST /api/chart/cancel_buys`, `POST /api/chart/join`, `POST /api/chart/split` and
+//! `POST /api/chart/leverage`, and the chart's live push channel `GET /api/live`, a WebSocket
+//! whose first message carries the initData the routes take as a header (`live.rs`).
+//!
+//! Every chart trading write carries the page's `intent`, a client id for the one tap; the
+//! consumer answers a repeat of it with the first answer and sends nothing again, so the same
+//! intent always gets the same result. A tap whose answer was lost (a `504`, a dropped
+//! connection) is resolved through `POST /api/chart/intent`, which says whether that intent has
+//! executed and with what result; it is queued behind every write sent before it, so it never
+//! answers ahead of one. A route-level miss of the chart's reads — a core the chat does not see, a
+//! market not in the catalog — is `404 {"error":"market_unavailable"}`; an unknown route stays
+//! `404 {"error":"not_found"}`, as on every older host.
 
 use std::io::{self, Read};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -32,16 +50,20 @@ use super::init_data::{
 use crate::config::Secret;
 use crate::util::time::now_unix_secs;
 
+mod assets;
 pub mod dto;
+mod live;
+mod theme;
+
+pub use live::LiveFeed;
 
 use dto::{
-    CommandResultDto, CoreSwitchDto, CoresDto, OrdersDto, ReportDto, ReportPeriodDto,
-    ScopeResultDto, StrategiesDto, TradesDto,
+    ChartMarketDto, ChartTradeDto, CommandResultDto, CoreSwitchDto, CoresDto, MarketsDto,
+    OrderLineDto, OrdersDto, ReportDto, ReportPeriodDto, ScopeResultDto, StrategiesDto,
+    TradeSideDto, TradesDto,
 };
 
 const INDEX_HTML: &str = include_str!("web/index.html");
-const APP_CSS: &str = include_str!("web/app.css");
-const APP_JS: &str = include_str!("web/app.js");
 
 /// Maximum JSON body accepted on Mini App API routes.
 const MAX_BODY_BYTES: u64 = 16 * 1024;
@@ -109,6 +131,17 @@ pub enum MiniAppApiRequest {
         since_ms: Option<i64>,
         reply: SyncSender<Result<dto::LiveTicksDto, MiniAppApiError>>,
     },
+    /// Admit one market chart to the live push channel and hand over its feed; asked again every
+    /// few seconds while the socket lives, which renews the chart's hold on the market and ends
+    /// the socket once the chat's grant or the core's visibility goes. Never coalesced.
+    LiveOpen {
+        identity: SignedInitData,
+        chat_id: i64,
+        core: u64,
+        /// Market key, 1 to 64 bytes.
+        market: String,
+        reply: SyncSender<Result<Box<dyn LiveFeed>, MiniAppApiError>>,
+    },
     /// Read one market stream with overlays from every visible core on that venue.
     CoinTicks {
         identity: SignedInitData,
@@ -117,7 +150,66 @@ pub enum MiniAppApiRequest {
         market: String,
         tf: dto::CoinTfDto,
         since_ms: Option<i64>,
+        /// Start of the chart's session (UTC ms): the answer then carries its `session_usd`.
+        session_from_ms: Option<i64>,
         reply: SyncSender<Result<dto::CoinTicksDto, MiniAppApiError>>,
+    },
+    /// One market's minute candles for the tick chart's history, read off the owner thread.
+    /// Never coalesced: the page asks for it about once a minute, and once more early when its tape
+    /// has outrun the last answer.
+    CoinHistory {
+        identity: SignedInitData,
+        chat_id: i64,
+        core: u64,
+        market: String,
+        reply: SyncSender<Result<dto::CoinHistoryDto, MiniAppApiError>>,
+    },
+    /// The Detects feed of every visible core, as the terminal's Detects feed admits it.
+    Detects {
+        identity: SignedInitData,
+        chat_id: i64,
+        /// Whether chart-routed (`AddToChart`) detects get a card too — the terminal feed's own
+        /// switch of the same name.
+        show_add_to_chart: bool,
+        reply: SyncSender<Result<dto::DetectsDto, MiniAppApiError>>,
+    },
+    /// What the chart needs to trade one market of one core. Owner only.
+    ChartMarket {
+        identity: SignedInitData,
+        chat_id: i64,
+        core: u64,
+        /// Market key, 1 to 64 bytes.
+        market: String,
+        reply: SyncSender<Result<ChartMarketDto, MiniAppApiError>>,
+    },
+    /// The markets of one core matching a typed query, as the terminal's coin search finds them.
+    /// Owner only.
+    MarketsSearch {
+        identity: SignedInitData,
+        chat_id: i64,
+        core: u64,
+        /// Trimmed query, 1 to 64 bytes.
+        query: String,
+        reply: SyncSender<Result<MarketsDto, MiniAppApiError>>,
+    },
+    /// Whether one of this chat's chart writes, named by its `intent`, has executed. Owner only.
+    /// Never coalesced, and queued like a write, so it is answered only after every write sent
+    /// before it.
+    ChartIntent {
+        identity: SignedInitData,
+        chat_id: i64,
+        intent: String,
+        reply: SyncSender<Result<dto::IntentDto, MiniAppApiError>>,
+    },
+    /// One owner trading command from the chart. Never coalesced: each is its own Work item, and
+    /// a repeat is recognized by `intent` alone.
+    ChartTrade {
+        identity: SignedInitData,
+        chat_id: i64,
+        /// The page's id for this tap, 8 to 64 characters of `[A-Za-z0-9_-]`.
+        intent: String,
+        command: ChartTradeDto,
+        reply: SyncSender<Result<CommandResultDto, MiniAppApiError>>,
     },
     /// Data-free session check. The body is discarded after bounds checks.
     Session {
@@ -308,6 +400,9 @@ pub enum MiniAppApiError {
     Forbidden,
     /// The named target does not exist.
     NotFound,
+    /// A chart route's core is not visible to the chat or its market is not in the catalog:
+    /// `404 {"error":"market_unavailable"}`, told apart from an unknown route's `not_found`.
+    MarketUnavailable,
 }
 
 impl MiniAppServer {
@@ -351,6 +446,7 @@ impl MiniAppServer {
             token: Arc::new(config.token),
             events_tx: events_tx.clone(),
             stop: Arc::clone(&stop),
+            sockets: Arc::default(),
         };
         let incoming = StoppableAccept {
             listener,
@@ -512,6 +608,26 @@ struct CoinTicksBody {
     market: String,
     tf: dto::CoinTfDto,
     since_ms: Option<i64>,
+    /// Start of the chart's session, UTC ms: the answer then states the session's result.
+    #[serde(default)]
+    session_from_ms: Option<i64>,
+}
+
+/// Body of `POST /api/coin/history`. Unknown fields are rejected.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoinHistoryBody {
+    core: u64,
+    market: String,
+}
+
+/// Body of `POST /api/detects`. Unknown fields are rejected; an absent switch is `false`, the
+/// terminal feed's default.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DetectsBody {
+    #[serde(default)]
+    show_add_to_chart: bool,
 }
 
 /// Body of `POST /api/core/switch`. Unknown fields are rejected.
@@ -571,7 +687,8 @@ struct NotifySaveBody {
     revision: u64,
 }
 
-/// Longest `market` accepted by `POST /api/panic`, in bytes.
+/// Longest `market` accepted by `POST /api/panic`, `POST /api/coin/ticks`,
+/// `POST /api/coin/history` and the chart routes, in bytes.
 const MAX_MARKET_BYTES: usize = 64;
 
 /// Body of `POST /api/panic`. Unknown fields are rejected.
@@ -583,6 +700,195 @@ struct PanicSellBody {
     on: bool,
 }
 
+/// Longest `query` accepted by `POST /api/markets/search`, in bytes.
+const MAX_QUERY_BYTES: usize = 64;
+
+/// Body of `POST /api/chart/market`. Unknown fields are rejected.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChartMarketBody {
+    core: u64,
+    market: String,
+}
+
+/// Body of `POST /api/markets/search`. Unknown fields are rejected.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MarketsSearchBody {
+    core: u64,
+    query: String,
+}
+
+/// Body of `POST /api/chart/intent`. Unknown fields are rejected.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChartIntentBody {
+    intent: String,
+}
+
+/// Body of `POST /api/chart/order`. Unknown fields are rejected; an absent `take_pct` or
+/// `stop_pct` is `null`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChartOrderBody {
+    core: u64,
+    market: String,
+    side: TradeSideDto,
+    price: String,
+    usd: f64,
+    #[serde(default)]
+    take_pct: Option<f64>,
+    #[serde(default)]
+    stop_pct: Option<f64>,
+    intent: String,
+}
+
+/// Body of `POST /api/chart/move`. Unknown fields, and a `line` other than `buy`, `take` or
+/// `stop`, are rejected.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChartMoveBody {
+    core: u64,
+    #[serde(deserialize_with = "dto::id_text::deserialize")]
+    uid: u64,
+    line: OrderLineDto,
+    price: String,
+    intent: String,
+}
+
+/// Body of `POST /api/chart/take`. Unknown fields are rejected.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChartTakeBody {
+    core: u64,
+    market: String,
+    price: String,
+    intent: String,
+}
+
+/// Body of `POST /api/chart/cancel_buys`, `/api/chart/join` and `/api/chart/split`. Unknown
+/// fields are rejected.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChartMarketWriteBody {
+    core: u64,
+    market: String,
+    intent: String,
+}
+
+/// Body of `POST /api/chart/leverage`. Unknown fields are rejected.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChartLeverageBody {
+    core: u64,
+    market: String,
+    leverage: f64,
+    intent: String,
+}
+
+/// Whether a market key fits the routes' bound: 1 to 64 bytes.
+fn market_ok(market: &str) -> bool {
+    !market.is_empty() && market.len() <= MAX_MARKET_BYTES
+}
+
+/// Whether an optional percent is absent or finite and positive.
+fn pct_ok(pct: Option<f64>) -> bool {
+    pct.is_none_or(|pct| pct.is_finite() && pct > 0.0)
+}
+
+/// Parse one chart trading body into its intent and command, checking its shape: a known body,
+/// a market within bounds, a decimal price, a positive amount and an `intent` the host can key.
+/// The money rules are the consumer's.
+///
+/// Args:
+///     path: The route.
+///     body: The request's JSON object.
+///
+/// Returns:
+///     The intent and the command, or `None` for a `400 json`.
+fn chart_trade_command(path: &str, body: Value) -> Option<(String, ChartTradeDto)> {
+    let (intent, command) = match path {
+        "/api/chart/order" => {
+            let b: ChartOrderBody = serde_json::from_value(body).ok()?;
+            let ok = market_ok(&b.market)
+                && b.usd.is_finite()
+                && b.usd > 0.0
+                && pct_ok(b.take_pct)
+                && pct_ok(b.stop_pct);
+            if !ok {
+                return None;
+            }
+            (
+                b.intent,
+                ChartTradeDto::Order {
+                    core: b.core,
+                    market: b.market,
+                    side: b.side,
+                    price: dto::parse_price(&b.price)?,
+                    usd: b.usd,
+                    take_pct: b.take_pct,
+                    stop_pct: b.stop_pct,
+                },
+            )
+        }
+        "/api/chart/move" => {
+            let b: ChartMoveBody = serde_json::from_value(body).ok()?;
+            (
+                b.intent,
+                ChartTradeDto::Move {
+                    core: b.core,
+                    uid: b.uid,
+                    line: b.line,
+                    price: dto::parse_price(&b.price)?,
+                },
+            )
+        }
+        "/api/chart/take" => {
+            let b: ChartTakeBody = serde_json::from_value(body).ok()?;
+            if !market_ok(&b.market) {
+                return None;
+            }
+            (
+                b.intent,
+                ChartTradeDto::Take {
+                    core: b.core,
+                    market: b.market,
+                    price: dto::parse_price(&b.price)?,
+                },
+            )
+        }
+        "/api/chart/cancel_buys" | "/api/chart/join" | "/api/chart/split" => {
+            let b: ChartMarketWriteBody = serde_json::from_value(body).ok()?;
+            if !market_ok(&b.market) {
+                return None;
+            }
+            let (core, market) = (b.core, b.market);
+            let command = match path {
+                "/api/chart/cancel_buys" => ChartTradeDto::CancelBuys { core, market },
+                "/api/chart/join" => ChartTradeDto::Join { core, market },
+                _ => ChartTradeDto::Split { core, market },
+            };
+            (b.intent, command)
+        }
+        "/api/chart/leverage" => {
+            let b: ChartLeverageBody = serde_json::from_value(body).ok()?;
+            if !market_ok(&b.market) || !b.leverage.is_finite() {
+                return None;
+            }
+            (
+                b.intent,
+                ChartTradeDto::Leverage {
+                    core: b.core,
+                    market: b.market,
+                    leverage: b.leverage,
+                },
+            )
+        }
+        _ => return None,
+    };
+    dto::intent_ok(&intent).then_some((intent, command))
+}
+
 /// Per-connection `touche` service. Clone is cheap: only Arcs and a channel sender.
 #[derive(Clone)]
 struct App {
@@ -590,6 +896,9 @@ struct App {
     token: Arc<Secret>,
     events_tx: SyncSender<MiniAppApiRequest>,
     stop: Arc<AtomicBool>,
+    /// Live push sockets open now, each on its own thread: at most `live::MAX_LIVE_SOCKETS`
+    /// admitted ones and `live::MAX_UNADMITTED` still waiting for their first message.
+    sockets: Arc<live::Sockets>,
 }
 
 impl App {
@@ -618,6 +927,11 @@ impl App {
         if let Err(status) = check_peer_and_headers(request.headers(), request.uri().host()) {
             return status_response(status, "rejected");
         }
+        if request.method() == Method::GET {
+            if let Some(asset) = assets::find(request.uri().path()) {
+                return static_response(asset.content_type, asset.body);
+            }
+        }
         match (request.method(), request.uri().path()) {
             (&Method::GET, "/") => {
                 let labels = serde_json::to_string(
@@ -629,16 +943,22 @@ impl App {
                 )
                 .unwrap_or_else(|_| "{}".into())
                 .replace('<', "\\u003c");
-                static_response(
-                    "text/html; charset=utf-8",
-                    &INDEX_HTML.replace("__TELEGRAM_LABELS__", &labels),
-                )
+                static_response("text/html; charset=utf-8", &index_page(&labels))
             }
-            (&Method::GET, "/app.css") => static_response("text/css; charset=utf-8", APP_CSS),
-            (&Method::GET, "/app.js") => {
-                static_response("application/javascript; charset=utf-8", APP_JS)
+            (&Method::GET, "/theme.css") => {
+                static_response("text/css; charset=utf-8", theme::theme_css())
             }
             (&Method::POST, "/api/session") => self.handle_session(request),
+            (&Method::GET, "/api/live") => live::upgrade(
+                live::LiveContext {
+                    token: Arc::clone(&self.token),
+                    admission: Arc::clone(&self.admission),
+                    events_tx: self.events_tx.clone(),
+                    stop: Arc::clone(&self.stop),
+                    sockets: Arc::clone(&self.sockets),
+                },
+                &request,
+            ),
             (&Method::POST, "/api/report") => {
                 self.handle_api(request, |identity, chat_id, body, reply| {
                     let parsed = serde_json::from_value::<ReportPeriodBody>(body)
@@ -721,12 +1041,18 @@ impl App {
                 })
             }
             (&Method::POST, "/api/coin/ticks") => {
-                self.handle_api(request, |identity, chat_id, body, reply| {
+                // The live channel is this listener's, so its offer rides every chart read.
+                let offer = |mut dto: dto::CoinTicksDto| {
+                    dto.stream = true;
+                    dto
+                };
+                self.handle_api_map(request, offer, |identity, chat_id, body, reply| {
                     let parsed = serde_json::from_value::<CoinTicksBody>(body)
                         .map_err(|_| status_response(StatusCode::BAD_REQUEST, "json"))?;
                     if parsed.market.is_empty()
                         || parsed.market.len() > MAX_MARKET_BYTES
                         || parsed.since_ms.is_some_and(|stamp| stamp < 0)
+                        || parsed.session_from_ms.is_some_and(|stamp| stamp < 0)
                     {
                         return Err(status_response(StatusCode::BAD_REQUEST, "json"));
                     }
@@ -737,6 +1063,106 @@ impl App {
                         market: parsed.market,
                         tf: parsed.tf,
                         since_ms: parsed.since_ms,
+                        session_from_ms: parsed.session_from_ms,
+                        reply,
+                    })
+                })
+            }
+            (&Method::POST, "/api/coin/history") => {
+                self.handle_api(request, |identity, chat_id, body, reply| {
+                    let parsed = serde_json::from_value::<CoinHistoryBody>(body)
+                        .map_err(|_| status_response(StatusCode::BAD_REQUEST, "json"))?;
+                    if parsed.market.is_empty() || parsed.market.len() > MAX_MARKET_BYTES {
+                        return Err(status_response(StatusCode::BAD_REQUEST, "json"));
+                    }
+                    Ok(MiniAppApiRequest::CoinHistory {
+                        identity,
+                        chat_id,
+                        core: parsed.core,
+                        market: parsed.market,
+                        reply,
+                    })
+                })
+            }
+            (&Method::POST, "/api/detects") => {
+                self.handle_api(request, |identity, chat_id, body, reply| {
+                    let parsed = serde_json::from_value::<DetectsBody>(body)
+                        .map_err(|_| status_response(StatusCode::BAD_REQUEST, "json"))?;
+                    Ok(MiniAppApiRequest::Detects {
+                        identity,
+                        chat_id,
+                        show_add_to_chart: parsed.show_add_to_chart,
+                        reply,
+                    })
+                })
+            }
+            (&Method::POST, "/api/chart/market") => {
+                self.handle_api(request, |identity, chat_id, body, reply| {
+                    let parsed = serde_json::from_value::<ChartMarketBody>(body)
+                        .map_err(|_| status_response(StatusCode::BAD_REQUEST, "json"))?;
+                    if !market_ok(&parsed.market) {
+                        return Err(status_response(StatusCode::BAD_REQUEST, "json"));
+                    }
+                    Ok(MiniAppApiRequest::ChartMarket {
+                        identity,
+                        chat_id,
+                        core: parsed.core,
+                        market: parsed.market,
+                        reply,
+                    })
+                })
+            }
+            (&Method::POST, "/api/chart/intent") => {
+                self.handle_api(request, |identity, chat_id, body, reply| {
+                    let parsed = serde_json::from_value::<ChartIntentBody>(body)
+                        .map_err(|_| status_response(StatusCode::BAD_REQUEST, "json"))?;
+                    if !dto::intent_ok(&parsed.intent) {
+                        return Err(status_response(StatusCode::BAD_REQUEST, "json"));
+                    }
+                    Ok(MiniAppApiRequest::ChartIntent {
+                        identity,
+                        chat_id,
+                        intent: parsed.intent,
+                        reply,
+                    })
+                })
+            }
+            (&Method::POST, "/api/markets/search") => {
+                self.handle_api(request, |identity, chat_id, body, reply| {
+                    let parsed = serde_json::from_value::<MarketsSearchBody>(body)
+                        .map_err(|_| status_response(StatusCode::BAD_REQUEST, "json"))?;
+                    let query = parsed.query.trim();
+                    if query.is_empty() || query.len() > MAX_QUERY_BYTES {
+                        return Err(status_response(StatusCode::BAD_REQUEST, "json"));
+                    }
+                    Ok(MiniAppApiRequest::MarketsSearch {
+                        identity,
+                        chat_id,
+                        core: parsed.core,
+                        query: query.to_string(),
+                        reply,
+                    })
+                })
+            }
+            (
+                &Method::POST,
+                path @ ("/api/chart/order"
+                | "/api/chart/move"
+                | "/api/chart/take"
+                | "/api/chart/cancel_buys"
+                | "/api/chart/join"
+                | "/api/chart/split"
+                | "/api/chart/leverage"),
+            ) => {
+                let path = path.to_string();
+                self.handle_api(request, move |identity, chat_id, body, reply| {
+                    let (intent, command) = chart_trade_command(&path, body)
+                        .ok_or_else(|| status_response(StatusCode::BAD_REQUEST, "json"))?;
+                    Ok(MiniAppApiRequest::ChartTrade {
+                        identity,
+                        chat_id,
+                        intent,
+                        command,
                         reply,
                     })
                 })
@@ -877,6 +1303,18 @@ impl App {
                 | "/api/trade/ticks"
                 | "/api/order/ticks"
                 | "/api/coin/ticks"
+                | "/api/coin/history"
+                | "/api/detects"
+                | "/api/chart/market"
+                | "/api/markets/search"
+                | "/api/chart/intent"
+                | "/api/chart/order"
+                | "/api/chart/move"
+                | "/api/chart/take"
+                | "/api/chart/cancel_buys"
+                | "/api/chart/join"
+                | "/api/chart/split"
+                | "/api/chart/leverage"
                 | "/api/panic"
                 | "/api/core/switch"
                 | "/api/cores/switch"
@@ -949,13 +1387,30 @@ impl App {
     /// Returns:
     ///     `200` and the typed JSON on success. `Rejected` and `Forbidden` are both
     ///     `403 rejected`. `ReadFailed` is `500 read_failed`, `Busy` is `503 busy`,
-    ///     `NotFound` is `404 not_found`, a late reply is `504 timeout`, and a dropped
+    ///     `NotFound` is `404 not_found`, `MarketUnavailable` is `404 market_unavailable`, a
+    ///     late reply is `504 timeout`, and a dropped
     ///     or full channel is `503 unavailable`.
     ///
     /// [`handle_session`] stays on its own path so its `403` source line is unchanged.
     fn handle_api<T: Serialize>(
         &self,
         request: Request<Body>,
+        build: impl FnOnce(
+            SignedInitData,
+            i64,
+            Value,
+            SyncSender<Result<T, MiniAppApiError>>,
+        ) -> Result<MiniAppApiRequest, Response<Body>>,
+    ) -> Response<Body> {
+        self.handle_api_map(request, |value| value, build)
+    }
+
+    /// [`Self::handle_api`] with the consumer's answer passed through `finish` before it is
+    /// serialized — for what the listener itself adds to a reply.
+    fn handle_api_map<T, U: Serialize>(
+        &self,
+        request: Request<Body>,
+        finish: impl FnOnce(T) -> U,
         build: impl FnOnce(
             SignedInitData,
             i64,
@@ -984,7 +1439,7 @@ impl App {
             Err(_) => return status_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
         }
         match reply_rx.recv_timeout(API_REPLY_TIMEOUT) {
-            Ok(Ok(value)) => json_response(StatusCode::OK, value),
+            Ok(Ok(value)) => json_response(StatusCode::OK, finish(value)),
             Ok(Err(MiniAppApiError::Rejected | MiniAppApiError::Forbidden)) => {
                 status_response(StatusCode::FORBIDDEN, "rejected")
             }
@@ -996,6 +1451,9 @@ impl App {
             }
             Ok(Err(MiniAppApiError::NotFound)) => {
                 status_response(StatusCode::NOT_FOUND, "not_found")
+            }
+            Ok(Err(MiniAppApiError::MarketUnavailable)) => {
+                status_response(StatusCode::NOT_FOUND, "market_unavailable")
             }
             Err(RecvTimeoutError::Timeout) => {
                 status_response(StatusCode::GATEWAY_TIMEOUT, "timeout")
@@ -1018,31 +1476,48 @@ impl App {
             .get(INIT_DATA_HEADER)
             .and_then(|value| value.to_str().ok())
             .ok_or_else(|| status_response(StatusCode::UNAUTHORIZED, "missing_init_data"))?;
-        let signed = verify_init_data(init_data, self.token.expose(), now_unix_secs())
-            .map_err(|error| status_response(auth_status(error), auth_reason(error)))?;
-        // A poisoned admission admits nobody.
-        let paired = self
-            .admission
-            .read()
-            .map(|admission| authorize_paired_identity(&signed, &admission.chats))
-            .unwrap_or(Err(InitDataError::Unpaired));
-        let chat_id =
-            paired.map_err(|error| status_response(auth_status(error), auth_reason(error)))?;
-        Ok((signed, chat_id))
+        authenticate_init_data(&self.token, &self.admission, init_data)
+            .map_err(|error| status_response(auth_status(error), auth_reason(error)))
     }
+}
+
+/// Check one raw `initData`: its HMAC under the bot token, its `auth_date` within the hour, and
+/// its chat among the paired ones — the credential every `/api/*` route and the live channel's
+/// first message carry.
+///
+/// Returns:
+///     The signed identity and the paired chat id it matched.
+///
+/// Errors:
+///     The [`InitDataError`] of the first check that failed; a poisoned admission admits nobody.
+fn authenticate_init_data(
+    token: &Secret,
+    admission: &RwLock<Admission>,
+    init_data: &str,
+) -> Result<(SignedInitData, i64), InitDataError> {
+    let signed = verify_init_data(init_data, token.expose(), now_unix_secs())?;
+    let chat_id = admission
+        .read()
+        .map(|admission| authorize_paired_identity(&signed, &admission.chats))
+        .unwrap_or(Err(InitDataError::Unpaired))?;
+    Ok((signed, chat_id))
 }
 
 impl touche::server::Service for App {
     type Body = Body;
     type Error = io::Error;
 
-    /// Close every response so keep-alive cannot outlive the owned listener's shutdown.
+    /// Close every response so keep-alive cannot outlive the owned listener's shutdown. A `101`
+    /// keeps its `Connection: Upgrade`: its connection leaves the listener for a live socket's
+    /// own thread, which ends with the stop flag.
     fn call(&mut self, request: Request<Body>) -> Result<Response<Self::Body>, Self::Error> {
         let mut response = self.handle(request);
-        response.headers_mut().insert(
-            touche::header::CONNECTION,
-            touche::header::HeaderValue::from_static("close"),
-        );
+        if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+            response.headers_mut().insert(
+                touche::header::CONNECTION,
+                touche::header::HeaderValue::from_static("close"),
+            );
+        }
         Ok(response)
     }
 }
@@ -1171,6 +1646,7 @@ struct RejectReason(&'static str);
 /// Every API path the route table names; anything else under `/api/` is logged as `other`.
 const API_ROUTES: &[&str] = &[
     "/api/session",
+    "/api/live",
     "/api/report",
     "/api/cores",
     "/api/orders",
@@ -1178,6 +1654,18 @@ const API_ROUTES: &[&str] = &[
     "/api/trade/ticks",
     "/api/order/ticks",
     "/api/coin/ticks",
+    "/api/coin/history",
+    "/api/detects",
+    "/api/chart/market",
+    "/api/markets/search",
+    "/api/chart/intent",
+    "/api/chart/order",
+    "/api/chart/move",
+    "/api/chart/take",
+    "/api/chart/cancel_buys",
+    "/api/chart/join",
+    "/api/chart/split",
+    "/api/chart/leverage",
     "/api/panic",
     "/api/core/switch",
     "/api/cores/switch",
@@ -1237,6 +1725,17 @@ fn json_response(status: StatusCode, value: impl Serialize) -> Response<Body> {
         .header("cache-control", "no-store")
         .body(Body::from(body))
         .unwrap_or_else(|_| Response::new(Body::empty()))
+}
+
+/// `index.html` with the page's labels and a preload line for every module filled in.
+///
+/// Args:
+///     labels: The label map as JSON, already safe inside a `<script>` (`<` escaped).
+fn index_page(labels: &str) -> String {
+    // The preloads never change: filled in once, only the labels per request.
+    static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PAGE.get_or_init(|| INDEX_HTML.replace("__MODULE_PRELOADS__", &assets::module_preloads()))
+        .replace("__TELEGRAM_LABELS__", labels)
 }
 
 /// Serve an embedded static asset.

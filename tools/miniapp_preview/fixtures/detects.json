@@ -1,0 +1,70 @@
+{
+  "run": "r-preview-1",
+  "now_ms": 1765200000000,
+  "detects": [
+    {
+      "core": "2001",
+      "core_name": "CORE_A",
+      "seq": 41,
+      "market": "XALPHAUSDT",
+      "coin": "XALPHA",
+      "time_ms": 1765199996000,
+      "ttl_ms": 60000,
+      "strat_name": "MoonShot L 1.5",
+      "kind": 3,
+      "kind_label": "MoonShot",
+      "is_short": false,
+      "is_alert": false,
+      "add_to_chart": 0,
+      "text": "Price fell 1.6% in 4s, volume 3.2x the 1m average"
+    },
+    {
+      "core": "1002",
+      "core_name": "BinF1",
+      "seq": 17,
+      "market": "ETHUSDT",
+      "coin": "ETH",
+      "time_ms": 1765199981000,
+      "ttl_ms": 45000,
+      "strat_name": "Drops S fast",
+      "kind": 5,
+      "kind_label": "",
+      "is_short": true,
+      "is_alert": false,
+      "add_to_chart": 0,
+      "text": "Short drop 2.1% / 30s"
+    },
+    {
+      "core": "1001",
+      "core_name": "BB1 Binance Futures",
+      "seq": 40,
+      "market": "ACEUSDT",
+      "coin": "ACE",
+      "time_ms": 1765199970000,
+      "ttl_ms": 120000,
+      "strat_name": "",
+      "kind": 12,
+      "kind_label": "Alert",
+      "is_short": false,
+      "is_alert": true,
+      "add_to_chart": 0,
+      "text": "ACE crossed the alert line 0.4825"
+    },
+    {
+      "core": "1003",
+      "core_name": "FUND_ALPHA ~ EX-XX / SUBACCOUNT UNIT_01 LONG NAME",
+      "seq": 9,
+      "market": "SOLUSDT",
+      "coin": "SOL",
+      "time_ms": 1765199945000,
+      "ttl_ms": 60000,
+      "strat_name": "Pump detector with a rather long strategy name",
+      "kind": 7,
+      "kind_label": "Pump",
+      "is_short": false,
+      "is_alert": false,
+      "add_to_chart": 0,
+      "text": ""
+    }
+  ]
+}

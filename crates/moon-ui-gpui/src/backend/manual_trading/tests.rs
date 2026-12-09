@@ -76,3 +76,21 @@ fn panic_reconciliation_runs_on_the_slow_coordination_tick() {
         "reconciliation must run on the unconditional 100 ms coordination loop and mark a repaint"
     );
 }
+
+/// The terminal lends the Mini App its OWN stop desk and ticks it once, on its coordination tick:
+/// a phone order and a desktop order on one core bind through one desk, so neither takes the
+/// other's stop (two desks each claim the next new bare order of a side within the pin window).
+///
+/// Mutation: hand the bot's `TelegramState` desk from `GuiTgHost::stop_desk`, or let the bot's tick
+/// tick the terminal's desk as well. The first brings back two binders per core; the second runs
+/// the terminal's queue from two places.
+#[test]
+fn the_mini_app_queues_its_stops_on_the_terminals_own_desk() {
+    let host = include_str!("../telegram.rs");
+    let desk = &host[host.find("fn stop_desk(&mut self)").expect("stop_desk")..];
+    let desk = &desk[..desk.find("\n    }\n").expect("end of stop_desk")];
+    assert!(desk.contains("state: &mut self.backend.manual"), "{desk}");
+    assert!(host.contains("fn tick_stop_desk(&mut self) {}"));
+    let boot = include_str!("../../startup/boot.rs");
+    assert!(boot.contains("b.tick_pending_stops()"));
+}

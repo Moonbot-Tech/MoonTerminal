@@ -1,0 +1,57 @@
+/* The Report tab: the day table and the money list's «show more».
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+.day-window {
+    margin: 2px 16px 10px;
+    color: var(--hint);
+    font-size: var(--fs-caption);
+}
+
+.day-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--fs-label);
+}
+
+.day-table th,
+.day-table td {
+    padding: var(--sp-1-75) var(--sp-4);
+    text-align: left;
+    white-space: nowrap;
+}
+
+/* Sticks under the app header while its table is on screen; the rule is a shadow because a
+   collapsed border scrolls away from a sticky cell. */
+.day-table th {
+    position: sticky;
+    top: var(--header-h, 52px);
+    z-index: 2;
+    background: var(--card);
+    box-shadow: inset 0 -1px 0 var(--line);
+    color: var(--hint);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+}
+
+.day-table .right {
+    text-align: right;
+}
+
+.day-table td.num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+.day-table tbody tr:nth-child(even) {
+    background: color-mix(in srgb, var(--hint) 8%, transparent);
+}
+
+.show-more {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 var(--sp-4);
+    text-align: left;
+    color: var(--link);
+}

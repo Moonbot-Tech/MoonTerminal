@@ -1,0 +1,283 @@
+/* Design tokens: the page palettes (Telegram's theme params, then the terminal's light and dark
+   sets), the type scale, the spacing scale, radii, fonts, the chart's colours, and every colour
+   literal of the page. The terminal's line colours and pens come from /theme.css.
+   The only stylesheet that writes a colour, a font size or a padding in px; every other sheet
+   reads these variables (assets/tests.rs enforces it). */
+
+:root {
+    --page: var(--tg-theme-secondary-bg-color, #efeff4);
+    --card: var(--tg-theme-section-bg-color, #ffffff);
+    --ink: var(--tg-theme-text-color, #000000);
+    --hint: var(--tg-theme-hint-color, #8e8e93);
+    --link: var(--tg-theme-link-color, #007aff);
+    --button: var(--tg-theme-button-color, #007aff);
+    --button-ink: var(--tg-theme-button-text-color, #ffffff);
+    --danger: var(--tg-theme-destructive-text-color, #ff3b30);
+    --line: var(--tg-theme-section-separator-color, #c6c6c8);
+    --sub: var(--tg-theme-subtitle-text-color, #8e8e93);
+    --accent: var(--tg-theme-accent-text-color, var(--link));
+    /* The type scale: three steps, caption, body and title, as the terminal's design.rs names
+       them; then the named sizes outside the steps, each where the layout needs exactly it
+       (tiny to mini also size the chart's canvas text). No size is written anywhere else. */
+    --fs-caption: 13px;
+    --fs-body: 15px;
+    --fs-title: 17px;
+    --fs-tiny: 9px;
+    --fs-micro: 10px;
+    --fs-mini: 11px;
+    --fs-small: 12px;
+    --fs-label: 14px;
+    --fs-lead: 16px;
+    --fs-chevron: 20px;
+    --fs-stat: 22px;
+    --fs-display: 24px;
+    --fs-price: 26px;
+    --fs-hero: 32px;
+    /* Spacing on a 4 px base: --sp-N is N x 4 px; the quarter steps are optical nudges. */
+    --sp-0-25: 1px;
+    --sp-0-5: 2px;
+    --sp-0-75: 3px;
+    --sp-1: 4px;
+    --sp-1-25: 5px;
+    --sp-1-5: 6px;
+    --sp-1-75: 7px;
+    --sp-2: 8px;
+    --sp-2-25: 9px;
+    --sp-2-5: 10px;
+    --sp-3: 12px;
+    --sp-3-25: 13px;
+    --sp-3-5: 14px;
+    --sp-4: 16px;
+    --sp-4-5: 18px;
+    /* Paddings that reserve a layout size: the Chart tab's price caption band, a core's coin
+       list indent under its name, and the room the bottom bar takes under the page. */
+    --chart-caption-h: 26px;
+    --coin-list-indent: 36px;
+    --nav-reserve: 70px;
+    --r-card: 12px;
+    --r-sheet: 16px;
+    --r-ctl: 4px;
+    --card-high: #f8fafc;
+    --row-line: var(--line);
+    --pos: #0e6e45;
+    --pill-on: var(--pos);
+    --pill-on-fill: rgba(14, 110, 69, 0.14);
+    --neg: var(--danger);
+    --warn: #b97824;
+    --tint: rgba(0, 157, 255, 0.08);
+    --font-ui: "Inter", -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
+    --font-mono: "Geist Mono", ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
+    --inset-top: max(env(safe-area-inset-top, 0px), calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)));
+    --inset-right: max(env(safe-area-inset-right, 0px), calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px)));
+    --inset-bottom: max(env(safe-area-inset-bottom, 0px), calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px)));
+    --inset-left: max(env(safe-area-inset-left, 0px), calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px)));
+}
+
+/* MoonTerminal palettes (tools/tour/theme.snapshot.toml); the scheme follows Telegram. */
+:root[data-scheme="light"] {
+    --page: #f3f5f7;
+    --card: #ffffff;
+    --card-high: #f8fafc;
+    --ink: #17202a;
+    --sub: #4b5865;
+    --hint: #768391;
+    --line: #e1e5ea;
+    --row-line: #eceff2;
+    --accent: #009dff;
+    --link: #009dff;
+    --button: #009dff;
+    --button-ink: #ffffff;
+    --pos: #0e6e45;
+    --neg: #b7352f;
+    --danger: #b7352f;
+    --warn: #b97824;
+    --tint: rgba(0, 157, 255, 0.08);
+}
+
+:root[data-scheme="dark"] {
+    --page: #131416;
+    --card: #1a1c1f;
+    --card-high: #22252b;
+    --ink: #e8e4dc;
+    --sub: #97928a;
+    --hint: #7d7669;
+    --line: #2a2d31;
+    --row-line: #2a2d31;
+    --accent: #ffb347;
+    --link: #ffb347;
+    --button: #ffb347;
+    --button-ink: #131416;
+    --pos: #1e8c5b;
+    --pill-on: #3ddc84;
+    --pill-on-fill: rgba(61, 220, 132, 0.16);
+    --neg: #e5484d;
+    --danger: #e5484d;
+    --warn: #ffb347;
+    --tint: rgba(255, 179, 71, 0.11);
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-scheme]) {
+        --page: #131416;
+        --card: #1a1c1f;
+        --card-high: #22252b;
+        --ink: #e8e4dc;
+        --sub: #97928a;
+        --hint: #7d7669;
+        --line: #2a2d31;
+        --row-line: #2a2d31;
+        --accent: #ffb347;
+        --link: #ffb347;
+        --button: #ffb347;
+        --button-ink: #131416;
+        --pos: #1e8c5b;
+        --pill-on: #3ddc84;
+        --pill-on-fill: rgba(61, 220, 132, 0.16);
+        --neg: #e5484d;
+        --danger: #e5484d;
+        --warn: #ffb347;
+        --tint: rgba(255, 179, 71, 0.11);
+    }
+}
+
+/* Tick charts in the trade and order sheets. The chart tokens derive from the page palette. */
+/* The book and the take flash in moon-mobile's colours (rust/src/chart.rs palettes), light
+   first. */
+:root {
+    --tick-buy: var(--pos);
+    --tick-sell: var(--neg);
+    --grid: var(--row-line);
+    --book-ask-bg: #fff4f2;
+    --book-bid-bg: #f3faf2;
+    --book-ask: #f08989;
+    --book-bid: #76c59d;
+    --take-flash: #2f8fd8;
+}
+
+/* The terminal's own line colours and pens (`--term-<set>-<line>`, `--term-line-<line>`) and the
+   grid's brightness come from /theme.css, which moon-core renders from the terminal's defaults
+   (telegram/web/theme.rs): a line reads the same on the phone as on the desktop chart.
+   The line tokens the chart draws with: the light set by default and on a light grey chart. */
+:root,
+.coin-view.chart-bg-light_gray {
+    --entry: var(--term-light-entry);
+    --entry-pending: var(--term-light-entry-pending);
+    --short: var(--term-light-short);
+    --short-pending: var(--term-light-short-pending);
+    --take: var(--term-light-take);
+    --take-short: var(--term-light-take-short);
+    --trail-take: var(--term-light-trail-take);
+    --stop: var(--term-light-stop);
+    --mark-line: var(--term-light-mark);
+    --liq-dot: var(--term-light-liq);
+    --grid-share: var(--term-light-grid-share);
+}
+
+/* The dark set: a dark theme, and a dark grey chart whatever the theme. */
+:root[data-scheme="dark"],
+.coin-view.chart-bg-dark_gray {
+    --entry: var(--term-dark-entry);
+    --entry-pending: var(--term-dark-entry-pending);
+    --short: var(--term-dark-short);
+    --short-pending: var(--term-dark-short-pending);
+    --take: var(--term-dark-take);
+    --take-short: var(--term-dark-take-short);
+    --trail-take: var(--term-dark-trail-take);
+    --stop: var(--term-dark-stop);
+    --mark-line: var(--term-dark-mark);
+    --liq-dot: var(--term-dark-liq);
+    --grid-share: var(--term-dark-grid-share);
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-scheme]) {
+        --entry: var(--term-dark-entry);
+        --entry-pending: var(--term-dark-entry-pending);
+        --short: var(--term-dark-short);
+        --short-pending: var(--term-dark-short-pending);
+        --take: var(--term-dark-take);
+        --take-short: var(--term-dark-take-short);
+        --trail-take: var(--term-dark-trail-take);
+        --stop: var(--term-dark-stop);
+        --mark-line: var(--term-dark-mark);
+        --liq-dot: var(--term-dark-liq);
+        --grid-share: var(--term-dark-grid-share);
+    }
+}
+
+:root[data-scheme="light"] {
+    --tick-buy: #13a06b;
+    --tick-sell: #d0453f;
+    --grid: #eef1f4;
+}
+
+:root[data-scheme="dark"] {
+    --tick-buy: var(--pill-on);
+    --grid: #202328;
+    --book-ask-bg: #2a1e1b;
+    --book-bid-bg: #1e241a;
+    --book-ask: #8c2e2e;
+    --book-bid: #1c6440;
+    --take-flash: #7fc9ff;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-scheme]) {
+        --tick-buy: var(--pill-on);
+        --grid: #202328;
+        --book-ask-bg: #2a1e1b;
+        --book-bid-bg: #1e241a;
+        --book-ask: #8c2e2e;
+        --book-bid: #1c6440;
+        --take-flash: #7fc9ff;
+    }
+}
+
+/* Settings → Chart → Background: moon-mobile's DARK_GRAY and LIGHT_GRAY, a grey of the chart's own
+   whatever the theme. chart.css's .coin-view.chart-bg-* blocks take these. */
+:root {
+    --gray-dark-chart-bg: #34373c;
+    --gray-dark-page: #34373c;
+    --gray-dark-card: #2c2e33;
+    --gray-dark-card-high: #44474d;
+    --gray-dark-ink: #ffffff;
+    --gray-dark-sub: #b4b4b4;
+    --gray-dark-hint: #d3d3d3;
+    --gray-dark-line: #50545a;
+    --gray-dark-row-line: #50545a;
+    --gray-dark-grid: #4a4e54;
+    --gray-dark-book-ask-bg: #403434;
+    --gray-dark-book-bid-bg: #323e36;
+    --gray-dark-book-ask: #8c2e2e;
+    --gray-dark-book-bid: #1c6440;
+    --gray-dark-take-flash: #7fc9ff;
+    --gray-light-chart-bg: #d8dbdf;
+    --gray-light-page: #d8dbdf;
+    --gray-light-accent: #a85a00;
+    --gray-light-warn: #8a5200;
+    --gray-light-pill-on: #0e6e45;
+    --gray-light-pos: #0e6e45;
+    --gray-light-neg: #b7352f;
+    --gray-light-card: #e8eaed;
+    --gray-light-card-high: #c8ccd1;
+    --gray-light-ink: #000000;
+    --gray-light-sub: #3c3c3c;
+    --gray-light-hint: #4a4f55;
+    --gray-light-line: #b4b9bf;
+    --gray-light-row-line: #b4b9bf;
+    --gray-light-grid: #c2c6cb;
+    --gray-light-book-ask-bg: #e4d4d2;
+    --gray-light-book-bid-bg: #d2e2d6;
+    --gray-light-book-ask: #f08989;
+    --gray-light-book-bid: #76c59d;
+    --gray-light-take-flash: #2f8fd8;
+}
+
+/* Shadows, the sheet's scrim, and the ink of text on a coloured trade toast. */
+:root {
+    --shadow-pop: rgba(0, 0, 0, 0.25);
+    --shadow-soft: rgba(0, 0, 0, 0.18);
+    --scrim: rgba(0, 0, 0, 0.4);
+    --toast-ink: #ffffff;
+    --toast-warn-ink: #131416;
+}

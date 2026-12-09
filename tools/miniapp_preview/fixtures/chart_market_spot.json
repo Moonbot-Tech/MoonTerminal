@@ -1,0 +1,14 @@
+{
+  "core": "2001",
+  "market": "XBETAUSDT",
+  "coin": "XBETA",
+  "quote": "USDT",
+  "futures": false,
+  "short_allowed": false,
+  "price_step": "0.0001",
+  "min_order_usd": 1,
+  "leverage": null,
+  "leverage_max": null,
+  "last_price": "1.2345",
+  "position": null
+}

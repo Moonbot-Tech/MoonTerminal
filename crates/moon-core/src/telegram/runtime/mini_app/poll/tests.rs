@@ -133,6 +133,7 @@ fn chart_arguments_are_part_of_the_poll_key() {
         market: "XALPHAUSDT".into(),
         tf: crate::telegram::web::dto::CoinTfDto::M1,
         since_ms: Some(100),
+        session_from_ms: None,
         reply,
     };
     let super::PollSplit::Poll((first_key, _, _)) = super::Poll::split(first) else {
@@ -146,6 +147,7 @@ fn chart_arguments_are_part_of_the_poll_key() {
         market: "XALPHAUSDT".into(),
         tf: crate::telegram::web::dto::CoinTfDto::M1,
         since_ms: Some(101),
+        session_from_ms: None,
         reply,
     };
     let super::PollSplit::Poll((second_key, _, _)) = super::Poll::split(second) else {
@@ -159,6 +161,22 @@ fn chart_arguments_are_part_of_the_poll_key() {
             ..
         }
     ));
+    // The session start is part of the read too: one poll's `session_usd` is not another's.
+    let (reply, _rx) = sync_channel(1);
+    let with_session = MiniAppApiRequest::CoinTicks {
+        identity: identity(),
+        chat_id: 7,
+        core: 1,
+        market: "XALPHAUSDT".into(),
+        tf: crate::telegram::web::dto::CoinTfDto::M1,
+        since_ms: Some(100),
+        session_from_ms: Some(1_700_000_000_000),
+        reply,
+    };
+    let super::PollSplit::Poll((session_key, _, _)) = super::Poll::split(with_session) else {
+        panic!("chart poll")
+    };
+    assert_ne!(first_key, session_key);
 }
 
 /// Money commands must retain one Work item and owner wake each even when their arguments match.
@@ -259,5 +277,199 @@ fn pending_replies_cap_the_idle_wait() {
     assert_eq!(
         polls.idle_interval(base),
         std::time::Duration::from_millis(1)
+    );
+}
+
+/// A Detects poll is a read: identical polls share one Work item and its answer, the switch is
+/// part of the key, and it never splits the generation of another read the way a write does.
+#[test]
+fn detects_polls_coalesce_per_switch_without_splitting_other_reads() {
+    use crate::telegram::web::dto::DetectsDto;
+    let (tx, rx, _wakes) = work_channel(64);
+    let mut polls = MiniAppPolls::default();
+    let detects = |show: bool| {
+        let (reply, receiver) = sync_channel(1);
+        (
+            MiniAppApiRequest::Detects {
+                identity: identity(),
+                chat_id: 7,
+                show_add_to_chart: show,
+                reply,
+            },
+            receiver,
+        )
+    };
+    let (orders_first, _) = orders(7);
+    polls.relay(&tx, orders_first);
+    let (first, first_rx) = detects(false);
+    let (second, second_rx) = detects(false);
+    let (shown, _) = detects(true);
+    polls.relay(&tx, first);
+    polls.relay(&tx, second);
+    polls.relay(&tx, shown);
+    let (orders_again, _) = orders(7);
+    polls.relay(&tx, orders_again);
+    assert!(polls.pending.contains_key(&(
+        0,
+        PollKey::Detects {
+            chat: 7,
+            show_add_to_chart: false
+        }
+    )));
+    assert_eq!(
+        polls.pending.len(),
+        3,
+        "Orders once, Detects once per switch; the repeated Orders joined the first"
+    );
+    let queued: Vec<_> = rx.try_iter().collect();
+    assert_eq!(queued.len(), 3);
+    let answer = DetectsDto {
+        run: "r".into(),
+        now_ms: 5,
+        detects: Vec::new(),
+    };
+    for work in queued {
+        if let Work::MiniApp(MiniAppApiRequest::Detects {
+            show_add_to_chart: false,
+            reply,
+            ..
+        }) = work
+        {
+            reply.send(Ok(answer.clone())).expect("shared receiver");
+        }
+    }
+    polls.drain();
+    assert_eq!(first_rx.try_recv(), Ok(Ok(answer.clone())));
+    assert_eq!(second_rx.try_recv(), Ok(Ok(answer)));
+}
+
+/// The chart's trading writes are never coalesced and each starts a new write generation, while
+/// its market read and search keep their own Work item without splitting the polls around them.
+///
+/// Mutation: route a `ChartTrade` through a poll key, or let `ChartMarket` bump the generation.
+/// Two taps then share one order's answer, or every market read splits the Orders polls in flight.
+#[test]
+fn chart_trades_are_never_coalesced_and_chart_reads_leave_the_generation_alone() {
+    use crate::telegram::web::dto::ChartTradeDto;
+    let (tx, rx, _wakes) = work_channel(64);
+    let mut polls = MiniAppPolls::default();
+    let trade = || {
+        let (reply, _rx) = sync_channel(1);
+        MiniAppApiRequest::ChartTrade {
+            identity: identity(),
+            chat_id: 7,
+            intent: "tap-0001".into(),
+            command: ChartTradeDto::Join {
+                core: 1,
+                market: "XALPHAUSDT".into(),
+            },
+            reply,
+        }
+    };
+    polls.relay(&tx, trade());
+    polls.relay(&tx, trade());
+    assert_eq!(rx.try_iter().count(), 2, "each write is its own Work item");
+    assert_eq!(polls.write_generation, 2);
+    for _ in 0..2 {
+        let (reply, _rx) = sync_channel(1);
+        polls.relay(
+            &tx,
+            MiniAppApiRequest::ChartMarket {
+                identity: identity(),
+                chat_id: 7,
+                core: 1,
+                market: "XALPHAUSDT".into(),
+                reply,
+            },
+        );
+    }
+    assert_eq!(
+        rx.try_iter().count(),
+        2,
+        "each market read is its own Work item"
+    );
+    assert_eq!(
+        polls.write_generation, 2,
+        "a read starts no write generation"
+    );
+    // The tick chart's minute history and a live socket's admission are reads too: neither may
+    // split the coalescing of the polls around it.
+    let (reply, _rx) = sync_channel(1);
+    polls.relay(
+        &tx,
+        MiniAppApiRequest::CoinHistory {
+            identity: identity(),
+            chat_id: 7,
+            core: 1,
+            market: "XALPHAUSDT".into(),
+            reply,
+        },
+    );
+    let (reply, _rx) = sync_channel(1);
+    polls.relay(
+        &tx,
+        MiniAppApiRequest::LiveOpen {
+            identity: identity(),
+            chat_id: 7,
+            core: 1,
+            market: "XALPHAUSDT".into(),
+            reply,
+        },
+    );
+    assert_eq!(rx.try_iter().count(), 2, "each is its own Work item");
+    assert_eq!(
+        polls.write_generation, 2,
+        "the history read and the live admission start no write generation"
+    );
+}
+
+/// An intent read sent after a write reaches the owner after that write, in its own Work item,
+/// even with an identical intent read already pending: the owner then has run the write before it
+/// answers, so a lost answer is never reported `absent` while its order is still queued.
+///
+/// Mutation: coalesce `ChartIntent` like a poll. The second read then joins the first, which was
+/// queued before the write, and answers from a ledger the write has not reached yet.
+#[test]
+fn an_intent_read_queues_behind_the_write_before_it() {
+    use crate::telegram::web::dto::ChartTradeDto;
+    let (tx, rx, _wakes) = work_channel(64);
+    let mut polls = MiniAppPolls::default();
+    let intent_read = || {
+        let (reply, _rx) = sync_channel(1);
+        MiniAppApiRequest::ChartIntent {
+            identity: identity(),
+            chat_id: 7,
+            intent: "tap-0001".into(),
+            reply,
+        }
+    };
+    polls.relay(&tx, intent_read());
+    let (reply, _rx) = sync_channel(1);
+    polls.relay(
+        &tx,
+        MiniAppApiRequest::ChartTrade {
+            identity: identity(),
+            chat_id: 7,
+            intent: "tap-0001".into(),
+            command: ChartTradeDto::Join {
+                core: 1,
+                market: "XALPHAUSDT".into(),
+            },
+            reply,
+        },
+    );
+    polls.relay(&tx, intent_read());
+    let order: Vec<&str> = rx
+        .try_iter()
+        .map(|work| match work {
+            Work::MiniApp(MiniAppApiRequest::ChartIntent { .. }) => "intent",
+            Work::MiniApp(MiniAppApiRequest::ChartTrade { .. }) => "trade",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(order, ["intent", "trade", "intent"]);
+    assert!(
+        polls.pending.is_empty(),
+        "no intent read waits in a coalescing group"
     );
 }

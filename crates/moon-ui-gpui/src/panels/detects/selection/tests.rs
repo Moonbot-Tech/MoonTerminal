@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use super::{Incoming, Selected, select};
 use crate::panels::detects::tests::{detect_item, detect_row};
-use crate::panels::detects::{DetectItem, MAX_DETECT_BTNS};
+use crate::panels::detects::{DetectItem, FEED_SEATS};
 
 /// Frozen old replace-in-place search, full stable replay sort, then front eviction.
 fn frozen<'a>(
@@ -38,7 +38,7 @@ fn frozen<'a>(
     if replayed {
         slots.sort_by(|a, b| a.2.total_cmp(&b.2));
     }
-    while slots.len() > MAX_DETECT_BTNS {
+    while slots.len() > FEED_SEATS {
         slots.remove(0);
     }
     slots

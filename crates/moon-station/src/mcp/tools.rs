@@ -607,11 +607,9 @@ impl Server {
             .clone()
             .try_acquire_owned()
             .map_err(|_| anyhow::anyhow!("candle reads busy; retry shortly"))?;
-        let shared = self.0.clone();
         let mut value = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
             let _permit = permit;
-            let cache = shared
-                .candle_cache()
+            let cache = super::candle_cache()
                 .ok_or_else(|| anyhow::anyhow!("the station's candle store could not be opened"))?;
             Ok(candles::read(
                 &cache,

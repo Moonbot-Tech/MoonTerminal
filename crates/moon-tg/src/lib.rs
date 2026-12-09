@@ -37,9 +37,12 @@ mod units;
 mod test_locale;
 
 pub use dispatch::{drain_work, issue_pairing, reconcile, reset_pairing, tick};
-pub use host::{Finish, HostKind, Job, ReportRevision, TgHost};
+pub use host::{CandleCacheOpener, Finish, HostKind, Job, ReportRevision, TgHost};
 pub use labels::{station_owner_navigation, status_text};
 pub use mini_app::{check_notify_rows, notify_rows, save_notify_rows};
+/// The stop desk a host lends the Mini App's chart orders (`TgHost::stop_desk`), re-exported so a
+/// host names it without depending on `moon-app` itself.
+pub use moon_app::manual_trading::StopDesk;
 pub use preview::{
     PreviewLine, PreviewRow, PreviewRowKind, PreviewTable, Span, Tone, preview_card, preview_report,
 };

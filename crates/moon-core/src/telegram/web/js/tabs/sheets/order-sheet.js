@@ -1,0 +1,410 @@
+// The open order sheet: its live chart, its levels and its actions.
+//
+// Owns: nothing beyond the sheet's own poll, held in chart-slot.js.
+// Exports: openOrderSheet.
+// Must not: outlive its sheet: the sheet token and the teardown stop it.
+
+import { CHART_CLOSING_TRIES, CHART_LOAD_WAIT_MS, CHART_POLL_MS, CHART_SLOW_POLL_MS, CHART_TRANSIENT_TRIES, LIVE_MAX_SPAN_MS, LIVE_SPANS } from "../../chart/constants.js";
+import { mergeRing } from "../../chart/data.js";
+import { chartArea, chartLegend, chartLevels, chartSkeleton, chartState, chartTransient, hasLevel, levelColor, setLiveTag, staleSeconds } from "../../chart/frame.js";
+import { dealMarks } from "../../chart/marks.js";
+import { TickChart } from "../../chart/tick-chart.js";
+import { api } from "../../core/api.js";
+import { clear, el } from "../../core/dom.js";
+import { clockAt, finiteNumber, fmtDuration, priceDecimals, signClass } from "../../core/format.js";
+import { hapticSelection } from "../../core/haptics.js";
+import { tr, trf } from "../../core/i18n.js";
+import { pageVisible } from "../../core/telegram.js";
+import { button } from "../../ui/button.js";
+import { chartChips, pressChip } from "../../ui/chip.js";
+import { applyMoney, tradePct } from "../../ui/money.js";
+import { resetSheet, sheet, sheetHead, sheetToken, showSheet, whereOf } from "../../ui/sheet.js";
+import { orderActions } from "../order-actions.js";
+import { setLiveSheet, setSheetChart, sheetChart } from "./chart-slot.js";
+import { tradeDetails } from "./trade-sheet.js";
+
+function liveDetail(host, label, value, tone) {
+    var line = el("div", "row spread");
+    line.appendChild(el("span", "k", label));
+    line.appendChild(el("span", "num" + (tone ? " " + tone : ""), value == null || value === "" ? "—" : value));
+    host.appendChild(line);
+}
+
+// Open position: live PnL, a tick chart fed every 500 ms and the order's own actions. The
+// first read takes the last 15 minutes; later reads only prints after the newest one held.
+export function openOrderSheet(order, data) {
+    if (!sheet) return;
+    hapticSelection();
+    var token = resetSheet();
+    sheet.classList.add("chart-sheet");
+    var live = {
+        timer: null,
+        inflight: false,
+        stopped: false,
+        frozen: false,
+        ring: [],
+        last: null,
+        transient: 0,
+        offset: 0,
+        okAt: 0,
+        closingTries: 0,
+        span: 300000,
+        data: null,
+        poll: poll
+    };
+    setLiveSheet(live);
+    var closeBtn = sheetHead((order.coin || "") + (order.emulator ? " (E)" : ""), order.side, whereOf(order));
+    var banner = el("div", "chart-banner");
+    banner.hidden = true;
+    sheet.appendChild(banner);
+    var hero = el("div", "row spread sheet-result chart-hero");
+    var pnl = el("span", "");
+    applyMoney(pnl, "hero-value num", order.pnl_text, order.pnl_sign);
+    hero.appendChild(pnl);
+    var tag = el("span", "live-tag");
+    hero.appendChild(tag);
+    sheet.appendChild(hero);
+    var follow = button("chart-chip chart-follow on", tr("mini_chart_follow"), function () {
+        if (!sheetChart) return;
+        sheetChart.follow = true;
+        sheetChart.anchor(sheetChart.view.to - sheetChart.view.from);
+        sheetChart.fitY();
+        sheetChart.draw();
+        syncFollow();
+    });
+    follow.setAttribute("aria-pressed", "true");
+    var chips = chartChips(sheet, LIVE_SPANS, "300", function (key) {
+        live.span = +key * 1000;
+        pressChip(chips, key);
+        if (!sheetChart) return;
+        if (live.frozen) {
+            var end = sheetChart.view.to;
+            sheetChart.setView(end - live.span, end);
+            return;
+        }
+        sheetChart.follow = true;
+        sheetChart.anchor(live.span);
+        sheetChart.fitY();
+        sheetChart.draw();
+        syncFollow();
+    }, follow);
+    var area = chartArea(sheet);
+    var legend = el("div", "chart-legend");
+    legend.hidden = true;
+    sheet.appendChild(legend);
+    var source = el("div", "chart-provenance");
+    sheet.appendChild(source);
+    var details = el("div", "chart-details");
+    sheet.appendChild(details);
+    var actions = el("div", "chart-actions");
+    // The same controls the order row carries: same handlers, same request bodies.
+    if (data && data.can_control) orderActions(actions, order);
+    sheet.appendChild(actions);
+
+    function now() {
+        return Date.now() + live.offset;
+    }
+    function syncFollow() {
+        var on = !!(sheetChart && sheetChart.follow);
+        follow.classList.toggle("on", on);
+        follow.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    function setTag(text, stale) {
+        setLiveTag(tag, text, stale);
+    }
+    function staleText(seconds) {
+        return staleSeconds(seconds);
+    }
+    function next(ms) {
+        if (token !== sheetToken || live.stopped) return;
+        if (live.timer) clearTimeout(live.timer);
+        live.timer = setTimeout(poll, ms);
+    }
+    function poll() {
+        live.timer = null;
+        if (token !== sheetToken || live.stopped || live.inflight) return;
+        // A hidden pane stops polling; the visibility handler resumes it.
+        if (!pageVisible()) return;
+        var body = { core: order.core, uid: order.uid };
+        if (live.last != null) body.since_ms = live.last;
+        live.inflight = true;
+        api("/api/order/ticks", body).then(function (res) {
+            if (token !== sheetToken) return;
+            live.inflight = false;
+            if (res.cancelled) {
+                next(CHART_POLL_MS);
+                return;
+            }
+            if (!res.ok || !res.data) {
+                failed(res);
+                return;
+            }
+            received(res.data);
+        });
+    }
+    function failed(res) {
+        // Before the first answer a busy or late read is retried a few times, not an error.
+        if (!live.okAt && chartTransient(res) && live.transient < CHART_TRANSIENT_TRIES) {
+            live.transient += 1;
+            next(CHART_LOAD_WAIT_MS * 2);
+            return;
+        }
+        if (res.status === 401 || res.status === 403 || !live.okAt) {
+            live.stopped = res.status === 401 || res.status === 403;
+            if (sheetChart) {
+                sheetChart.destroy();
+                setSheetChart(null);
+            }
+            legend.hidden = true;
+            source.textContent = "";
+            setTag(tr("mini_chart_offline"), true);
+            chartState(area, tr("mini_chart_error"), res.error || tr("mini_chart_error_note"), live.stopped ? null : function () {
+                chartSkeleton(area);
+                poll();
+            });
+            return;
+        }
+        // Data on screen stays; the tag counts the time since the last good reply.
+        if (!live.frozen) setTag(staleText((Date.now() - live.okAt) / 1000), true);
+        next(CHART_SLOW_POLL_MS);
+    }
+    function merge(ticks, truncated) {
+        mergeRing(live, ticks, truncated, now());
+    }
+    function ensureChart(d) {
+        if (sheetChart) return;
+        clear(area);
+        var wrap = el("div", "chart-wrap");
+        area.appendChild(wrap);
+        setSheetChart(new TickChart(wrap, {
+            ticks: function () { return live.ring; },
+            dp: priceDecimals(d.price_decimals),
+            maxSpan: LIVE_MAX_SPAN_MS,
+            hold: null,
+            volume: null,
+            live: true,
+            now: now,
+            homeSpan: function () { return live.span; },
+            band: function () { return refPrice(live.data); },
+            onView: syncFollow
+        }));
+        sheetChart.follow = true;
+        sheetChart.anchor(live.span);
+    }
+    // The price the live window is centred on: the mark, else the newest print, else the
+    // order's own entry; `null` when none is known yet.
+    function refPrice(d) {
+        if (d && finiteNumber(d.mark_price) && d.mark_price > 0) return d.mark_price;
+        if (live.ring.length) return live.ring[live.ring.length - 1][1];
+        if (d && finiteNumber(d.entry_price) && d.entry_price > 0) return d.entry_price;
+        if (d && Array.isArray(d.levels)) {
+            var i;
+            for (i = 0; i < d.levels.length; i++) {
+                if (d.levels[i] && finiteNumber(d.levels[i].price) && d.levels[i].price > 0) return d.levels[i].price;
+            }
+        }
+        return null;
+    }
+    // Over a chart with no print yet: the axis and the order's lines stay visible under it.
+    function waitNote(on) {
+        var wrap = area.querySelector(".chart-wrap");
+        var note = area.querySelector(".chart-waiting");
+        if (!on) {
+            if (note) note.parentNode.removeChild(note);
+            return;
+        }
+        if (note || !wrap) return;
+        note = el("div", "chart-waiting");
+        note.appendChild(el("div", "chart-state-title", tr("mini_chart_live_no_tape")));
+        note.appendChild(el("div", "", tr("mini_chart_live_no_tape_note")));
+        wrap.appendChild(note);
+    }
+    function entryMark(d) {
+        var long = order.side !== "sell";
+        if (!finiteNumber(d.entry_ms) || d.entry_ms <= 0 || !finiteNumber(d.entry_price)) return [];
+        return dealMarks(long, { t: d.entry_ms, price: d.entry_price }, null, { deal: "position" });
+    }
+    function openDetails(d) {
+        clear(details);
+        var dp = priceDecimals(d.price_decimals);
+        var entry = finiteNumber(d.entry_price) ? d.entry_price.toFixed(dp) : order.entry_text;
+        if (finiteNumber(d.entry_ms) && d.entry_ms > 0) {
+            var held = fmtDuration(Math.max(0, (now() - d.entry_ms) / 1000));
+            if (held) entry += " · " + trf("mini_chart_ago", { t: held });
+        }
+        liveDetail(details, tr("mini_trade_entry"), entry);
+        var mark = finiteNumber(d.mark_price) ? d.mark_price.toFixed(dp) : order.mark_text;
+        if (d.change_text) mark += " · " + d.change_text;
+        liveDetail(details, tr("mini_chart_now"), mark, signClass(d.pnl_sign));
+        if (d.take_dist_text) liveDetail(details, tr("mini_chart_to_take"), d.take_dist_text);
+        if (d.stop_dist_text) liveDetail(details, tr("mini_chart_to_stop"), d.stop_dist_text);
+        if (order.volume_text) liveDetail(details, tr("mini_trade_volume"), order.volume_text);
+    }
+    function openLegend(levels) {
+        var items = [
+            { dot: true, color: "--tick-buy", key: "mini_chart_buy" },
+            { dot: true, color: "--tick-sell", key: "mini_chart_sell" }
+        ];
+        // An order still waiting for its fill draws its entry as the pending buy line.
+        if (hasLevel(levels, "buy")) items.push({ color: levelColor(levels, "buy"), key: "mini_chart_buy_order" });
+        if (hasLevel(levels, "entry")) items.push({ color: levelColor(levels, "entry"), key: "mini_chart_entry" });
+        if (hasLevel(levels, "take")) items.push({ color: levelColor(levels, "take"), key: "mini_chart_sell_order" });
+        if (hasLevel(levels, "trail_take")) items.push({ color: "--trail-take", key: "mini_chart_trail_take" });
+        if (hasLevel(levels, "stop")) items.push({ color: "--stop", key: "mini_chart_stop" });
+        if (!live.frozen) items.push({ dot: true, color: "--ink", key: "mini_chart_price_now" });
+        chartLegend(legend, items);
+    }
+    function received(d) {
+        live.okAt = Date.now();
+        if (finiteNumber(d.now_ms)) live.offset = d.now_ms - Date.now();
+        live.data = d;
+        if (d.state === "closed") {
+            closed(d);
+            return;
+        }
+        // A closing position's chart is frozen: later prints are not its own.
+        if (!live.frozen) merge(d.ticks, d.truncated);
+        if (d.pnl_text) applyMoney(pnl, "hero-value num", d.pnl_text, d.pnl_sign);
+        openDetails(d);
+        // No print yet, whatever the state: the price axis at the default window and the
+        // order's lines, with a waiting note over them that the first print removes. With no
+        // price known at all, a waiting box instead of an empty frame.
+        if (!live.ring.length) {
+            setTag(tr("mini_chart_offline"), true);
+            source.textContent = "";
+            if (refPrice(d) == null) {
+                legend.hidden = true;
+                if (sheetChart) {
+                    sheetChart.destroy();
+                    setSheetChart(null);
+                }
+                chartState(area, tr("mini_chart_live_no_tape"), tr("mini_chart_live_no_tape_note"), null);
+            } else if (!live.frozen) {
+                ensureChart(d);
+                sheetChart.levels = chartLevels(d.levels, true, order.side === "sell");
+                sheetChart.marks = entryMark(d);
+                sheetChart.mark = refPrice(d);
+                if (sheetChart.follow) sheetChart.anchor(sheetChart.view.to - sheetChart.view.from);
+                sheetChart.fitY();
+                sheetChart.draw();
+                openLegend(sheetChart.levels);
+                waitNote(true);
+            }
+            if (d.state === "closing") closing();
+            else next(CHART_SLOW_POLL_MS);
+            return;
+        }
+        ensureChart(d);
+        waitNote(false);
+        if (!live.frozen) {
+            sheetChart.levels = chartLevels(d.levels, true, order.side === "sell");
+            sheetChart.marks = entryMark(d);
+            sheetChart.mark = finiteNumber(d.mark_price) ? d.mark_price : null;
+            if (sheetChart.follow) sheetChart.anchor(sheetChart.view.to - sheetChart.view.from);
+            sheetChart.fitY();
+            sheetChart.draw();
+            openLegend(sheetChart.levels);
+        }
+        if (d.state === "closing") {
+            closing();
+            return;
+        }
+        var stale = d.state !== "live";
+        if (stale) {
+            var lag = finiteNumber(d.last_tick_ms) && finiteNumber(d.now_ms) ? (d.now_ms - d.last_tick_ms) / 1000 : null;
+            setTag(staleText(lag), true);
+            source.textContent = finiteNumber(d.last_tick_ms)
+                ? trf("mini_chart_stale_note", { time: clockAt(d.last_tick_ms) })
+                : tr("mini_chart_offline");
+        } else {
+            setTag(tr("mini_chart_live"), false);
+            source.textContent = tr("mini_chart_live_stream");
+        }
+        next(CHART_POLL_MS);
+    }
+    function freeze() {
+        live.frozen = true;
+        follow.hidden = true;
+        tag.hidden = true;
+        if (sheetChart) {
+            sheetChart.follow = false;
+            // Later prints are not this position's: no pan, zoom or timer brings it back live.
+            sheetChart.frozen = true;
+            sheetChart.opts.live = false;
+            sheetChart.draw();
+        }
+    }
+    function closing() {
+        freeze();
+        live.closingTries += 1;
+        banner.hidden = false;
+        if (live.closingTries > CHART_CLOSING_TRIES) {
+            banner.textContent = tr("mini_chart_closing_late");
+            live.stopped = true;
+            return;
+        }
+        banner.textContent = tr("mini_chart_closing");
+        next(CHART_SLOW_POLL_MS);
+    }
+    function closed(d) {
+        var trade = d.trade;
+        freeze();
+        live.stopped = true;
+        banner.hidden = false;
+        if (!trade || typeof trade !== "object") {
+            banner.textContent = tr("mini_chart_closing_late");
+            return;
+        }
+        var closeMs = finiteNumber(trade.close_ms) ? trade.close_ms : finiteNumber(trade.closed_at) ? trade.closed_at * 1000 : null;
+        banner.textContent = closeMs != null ? trf("mini_chart_closed", { time: clockAt(closeMs) }) : tr("mini_chart_closing_late");
+        applyMoney(pnl, "hero-value num", trade.profit_text, trade.profit);
+        hero.appendChild(tradePct(trade, "num"));
+        clear(actions);
+        // The live reply knows when the position opened; the trade knows when it closed.
+        var times = finiteNumber(d.entry_ms) && d.entry_ms > 0 && closeMs != null ? { open_ms: d.entry_ms, close_ms: closeMs } : null;
+        tradeDetails(details, trade, times);
+        if (closeMs != null && live.ring.length) {
+            // Prints after the close are not this position's; the closing second stays.
+            while (live.ring.length && live.ring[live.ring.length - 1][0] > closeMs + 1000) live.ring.pop();
+        }
+        if (sheetChart && !live.ring.length) {
+            // The frame drawn before the first print: a closed position without prints has no chart.
+            sheetChart.destroy();
+            setSheetChart(null);
+        }
+        if (!sheetChart && live.ring.length) ensureChart(d);
+        if (!sheetChart) chartState(area, tr("mini_chart_no_tape"), null, null);
+        if (sheetChart) {
+            var long = order.side !== "sell";
+            var exitPrice = finiteNumber(trade.exit_price) ? trade.exit_price : parseFloat(String(trade.exit_text || "").replace(/[\s ]/g, ""));
+            var keep = [];
+            var i;
+            for (i = 0; i < sheetChart.levels.length; i++) if (sheetChart.levels[i].kind !== "stop") keep.push(sheetChart.levels[i]);
+            sheetChart.levels = keep;
+            if (closeMs != null && finiteNumber(exitPrice)) {
+                sheetChart.marks = sheetChart.marks.concat(dealMarks(long, null, { t: closeMs, price: exitPrice }, { deal: "position" }));
+            }
+            var start = sheetChart.marks.length && sheetChart.marks[0].t;
+            if (closeMs != null && start) sheetChart.opts.hold = [start, closeMs];
+            sheetChart.follow = false;
+            sheetChart.opts.live = false;
+            sheetChart.opts.now = null;
+            if (closeMs != null) sheetChart.setView(closeMs - live.span * 0.85, closeMs + live.span * 0.15);
+            else sheetChart.draw();
+            var items = [
+                { dot: true, color: "--tick-buy", key: "mini_chart_buy" },
+                { dot: true, color: "--tick-sell", key: "mini_chart_sell" }
+            ];
+            if (hasLevel(keep, "buy")) items.push({ color: levelColor(keep, "buy"), key: "mini_chart_buy_order" });
+            if (hasLevel(keep, "entry")) items.push({ color: levelColor(keep, "entry"), key: "mini_chart_entry" });
+            if (hasLevel(keep, "take")) items.push({ color: levelColor(keep, "take"), key: "mini_chart_take" });
+            chartLegend(legend, items);
+        }
+        source.textContent = tr("mini_chart_frozen");
+    }
+    setTag(tr("mini_chart_live"), false);
+    chartSkeleton(area);
+    source.textContent = tr("mini_chart_loading");
+    showSheet(closeBtn);
+    poll();
+}

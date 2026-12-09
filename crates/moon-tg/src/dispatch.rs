@@ -100,6 +100,7 @@ pub fn tick(host: &mut dyn TgHost) {
         drain_work(host);
     }
     crate::menu::control_tick(host);
+    crate::control::tick_trade_stops(host);
     let now_utc = i64::try_from(moon_core::util::time::now_unix_secs()).unwrap_or(i64::MAX);
     crate::notify::tick::run(host, now_utc);
 }

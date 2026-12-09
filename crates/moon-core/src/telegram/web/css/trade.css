@@ -1,0 +1,239 @@
+/* The trade bar: preset chips, groups, frames, inline controls and the cores chip.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+/* Preset chips in the chart's sheets (leverage steps, picker cores): list-screen targets. */
+.preset-chip {
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 var(--sp-2-5);
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctl);
+    background: var(--card);
+    color: var(--sub);
+    font-family: var(--font-mono);
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    white-space: nowrap;
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.preset-chip.on {
+    border-color: var(--accent);
+    background: var(--tint);
+    color: var(--accent);
+}
+
+.preset-chip:disabled {
+    opacity: 0.5;
+}
+
+.trade-panel {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: var(--sp-0-5) var(--sp-2) var(--sp-1);
+}
+
+.trade-panel.busy .bar-scroll {
+    opacity: 0.6;
+}
+
+.bar-scroll {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.bar-scroll::-webkit-scrollbar {
+    display: none;
+}
+
+.bar-tools {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.bar-group {
+    display: flex;
+    flex: none;
+    gap: 4px;
+}
+
+.trade-panel .preset-chip,
+.bar-chip {
+    flex: none;
+    min-width: 26px;
+    min-height: 28px;
+    padding: 0 var(--sp-1-25);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: transparent;
+    color: var(--sub);
+    font-family: var(--font-mono);
+    font-size: var(--fs-mini);
+    font-weight: 600;
+    line-height: 26px;
+    white-space: nowrap;
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.trade-panel .preset-chip[hidden] {
+    display: none;
+}
+
+/* The mode chip carries a glyph; the scale chip the reference's "A" or the percentage. */
+.mode-chip {
+    font-size: var(--fs-label);
+}
+
+.trade-panel .preset-chip.on,
+.bar-chip.on {
+    border-color: var(--accent);
+    background: var(--tint);
+    color: var(--accent);
+}
+
+/* Under the market's minimum order: the core would refuse it. */
+.preset-chip.below {
+    border-style: dashed;
+    color: var(--hint);
+}
+
+.trade-panel .preset-chip:disabled,
+.bar-chip:disabled {
+    opacity: 0.5;
+}
+
+.bar-market {
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: var(--fs-caption);
+    font-weight: 700;
+}
+
+span.bar-market {
+    padding: 0 var(--sp-1);
+    white-space: nowrap;
+}
+
+/* The stop, the fine take and the scale steps inline, where the bar has room for them after the
+   presets (fitTradeBar); a hidden one gives its place back to the row. */
+.trade-panel .bar-group[hidden],
+.trade-panel .bar-inline[hidden],
+.trade-panel .bar-chip[hidden] {
+    display: none;
+}
+
+.bar-inline {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    padding: 0 var(--sp-1) 0 0;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+}
+
+.bar-inline.on {
+    border-color: var(--accent);
+}
+
+/* The trade bar's groups, each in its own frame (`barFrame` in js/ui/frame.js): a border and a calm tint
+   of the palette, so the sizes, the leverage, the takes, the stop, the scale, the stop with the
+   mode, and the cores read apart at a glance. Tight inside (2 px) to pay for the border. */
+.bar-frame {
+    --frame-tone: var(--hint);
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: var(--sp-0-25);
+    border: 1px solid color-mix(in srgb, var(--frame-tone) 40%, transparent);
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--frame-tone) 10%, transparent);
+}
+
+.bar-frame .bar-group {
+    gap: 2px;
+}
+
+.trade-panel .bar-frame[hidden] {
+    display: none;
+}
+
+.bar-frame.f-leverage {
+    --frame-tone: var(--warn);
+}
+
+.bar-frame.f-takes {
+    --frame-tone: var(--pos);
+}
+
+.bar-frame.f-sl {
+    --frame-tone: var(--neg);
+}
+
+.bar-frame.f-scale {
+    --frame-tone: var(--mark-line);
+}
+
+/* The switch is the box's left segment, laid over its border: a chip's full 28 px, so it stands
+   on the bar's one row with the chips beside it. */
+.bar-inline .bar-inline-switch {
+    min-height: 28px;
+    margin: -1px 0 -1px -1px;
+    border-radius: 5px 0 0 5px;
+}
+
+.bar-inline-label {
+    padding-left: var(--sp-1-25);
+    color: var(--sub);
+    font-family: var(--font-mono);
+    font-size: var(--fs-mini);
+    font-weight: 600;
+}
+
+.bar-slider {
+    width: 96px;
+    height: 26px;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.bar-slider:disabled {
+    opacity: 0.4;
+}
+
+.bar-inline-value {
+    min-width: 40px;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--fs-mini);
+    font-weight: 600;
+    text-align: right;
+}
+
+.lev-chip {
+    border-color: var(--warn);
+    color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+.bar-cores {
+    font-family: var(--font-ui);
+}
