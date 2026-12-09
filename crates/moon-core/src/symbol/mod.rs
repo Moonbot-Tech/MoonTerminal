@@ -14,10 +14,10 @@
 //! recognizes the shape instead.
 
 pub mod coin_list;
+#[cfg(test)]
 mod exchange;
-pub mod parse;
 
-pub use exchange::Exchange;
+pub use moon_market_record::symbol::{Exchange, is_usd_stable, parse};
 pub use moon_tape_model::coin_key::{CoinMask, coin_match_key, strip_contract_suffix};
 
 use parse::split_market;
@@ -31,15 +31,6 @@ pub fn resolve_quote(market: &str) -> String {
 /// [`resolve_quote`] for a market whose exchange is known.
 pub fn resolve_quote_on(market: &str, ex: Exchange) -> String {
     split_market(market, ex).quote.to_ascii_uppercase()
-}
-
-/// Whether the currency is a USD stablecoin (its USD rate is approximately 1).
-/// This list mirrors `feed::assets`.
-pub fn is_usd_stable(currency: &str) -> bool {
-    matches!(
-        currency.to_ascii_uppercase().as_str(),
-        "USDT" | "USDC" | "BUSD" | "USD" | "FDUSD" | "TUSD" | "DAI" | "USDP"
-    )
 }
 
 /// The CANONICAL market coin for blacklists, matching, and ticker display: strips the DEX
