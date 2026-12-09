@@ -554,6 +554,7 @@ fn order_base(market: &str, price: f64, strategy: &(u64, String)) -> OrderRow {
         create_time_ms: 0.0,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         price: price as f32,
         fill_pct: 0.0,
         strat: "Spread".to_string(),

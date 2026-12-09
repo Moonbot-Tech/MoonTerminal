@@ -118,6 +118,7 @@ fn order_row(index: usize, strategies: &[StrategyRow]) -> OrderRow {
         create_time_ms: (EPOCH_MS + index as i64) as f64,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         price: (price + 1.0) as f32,
         fill_pct: 100.0,
         strat: strategy.map_or_else(String::new, |row| row.kind.clone()),

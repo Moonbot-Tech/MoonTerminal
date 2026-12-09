@@ -425,12 +425,14 @@ pub(in crate::chartdx) struct PaneRender {
     /// Last `frozen_overlay_rev` the userdata buffer was built with: a frozen viewer's corridor
     /// and modelled trades ride the same buffer as its archived store.
     pub(in crate::chartdx) last_overlay_rev: u64,
-    /// The archived store this pane last drew, and the `(archived_lines_rev, twins signature,
-    /// graphics bits, closed-order cap)` it was built for. Reused across the forced syncs a drag
-    /// or hover fires per frame; see the order pass.
+    /// The archived store this pane last drew, keyed by archive revision and graphics bits.
+    /// Reused across the forced syncs a drag or hover fires per frame.
     pub(in crate::chartdx) archived_store:
         Option<Rc<moon_core::session::order_lines::OrderLineStore>>,
-    pub(in crate::chartdx) archived_store_key: Option<(u64, u64, u64, u64)>,
+    pub(in crate::chartdx) archived_store_key: Option<(u64, u64)>,
+    /// Session trades matched to reports, keyed by core, closed trades, graphics and trace answers.
+    pub(in crate::chartdx) report_twins:
+        Option<((u64, u64, u64, u64), super::archived_lines::ReportTwins)>,
     /// Last `order_line_snapshots_rev` of this pane's core the userdata buffer was built with:
     /// the core's kept order lines ride the same buffer as the live orders.
     pub(in crate::chartdx) last_core_lines_rev: u64,
@@ -835,6 +837,7 @@ impl PaneRender {
             last_overlay_rev: u64::MAX,
             archived_store: None,
             archived_store_key: None,
+            report_twins: None,
             last_core_lines_rev: u64::MAX,
             core_lines_store: None,
             core_lines_key: None,

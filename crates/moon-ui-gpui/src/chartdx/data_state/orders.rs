@@ -262,10 +262,9 @@ impl ChartDataState {
                 hide_entry_fill_arrow: true,
                 ..self.chart_graphics
             });
-            // In the "Moonbot lines" style a trade that closed this session keeps drawing from
-            // the live store (its archived twin is skipped), and it has to look like the archived
-            // ones beside it — Moonbot draws every closed trade in full colour, so the closed
-            // TRADES of the live pass are lifted to the active opacity. Only the trades: a
+            // In the "Moonbot lines" style a trade waiting for its report draws from the live
+            // store and has to look like the archived ones beside it. Moonbot draws every
+            // closed trade in full colour, so the live pass lifts those to active opacity. A
             // cancelled order stays under `closed_alpha`, the level the "closed/cancelled
             // visibility" slider owns — swapping the alpha for the whole pass lit those up too.
             // The fill arrow goes: in this style the exit line starts where the entry filled,
@@ -404,11 +403,24 @@ impl ChartDataState {
                         arch_segs: archived_segs,
                         arch_markers: archived_markers,
                     } = &mut scratch;
-                    moon_chart::build_order_geometry(
+                    let visible = self.visible_order_lines(
+                        pr,
+                        pane.core,
+                        &pane.market,
                         order_lines,
+                        orders_style.max_closed_orders as usize,
+                    );
+                    let no_partial_reports = std::collections::HashMap::new();
+                    let session_reports = (!frozen).then(|| {
+                        pr.report_twins
+                            .as_ref()
+                            .map_or(&no_partial_reports, |(_, twins)| &twins.partial)
+                    });
+                    moon_chart::build_order_geometry(
+                        visible,
+                        session_reports,
                         &core_st.strategies,
                         core_st.schema.as_ref(),
-                        &pane.market,
                         orders_style,
                         graphics,
                         self.draw_take_profit,
@@ -426,47 +438,17 @@ impl ChartDataState {
                         markers,
                     );
                     // The closed trades' Moonbot lines, in the "lines" trade style: a SECOND pass
-                    // through the same geometry with the pane's archived store, into the same
-                    // buffers, beside the live orders rather than in their place. The two frozen
-                    // overrides apply here for the frozen viewer's reason — these closed orders
-                    // are the picture, not leftovers — and neither the drag preview nor the
-                    // highlight can name one of them. A live chart only: the frozen viewer draws
-                    // its own archived store through the pass above.
-                    // The trades that closed this session, drawn whole by the live pass: neither
-                    // the archived pass nor the arrows pass adds anything for them.
-                    let live_twins: Option<Vec<f64>> =
-                        lines_style.then(|| self.live_twin_closes(&pane.market, order_lines));
-                    // The store is CACHED per pane on the inputs that shape it — the answers,
-                    // the history, the twins the live store yields — because this branch also
-                    // runs on every frame of an order drag or hover (a forced sync), and a walk
-                    // over a thousand rows per pixel is not what those frames pay for. The twins
-                    // enter as their own signature, not as the live store's revision: that
-                    // revision moves on every order message of the core, the twins only when an
-                    // order closes or leaves the ring. The history and the report axis are not
-                    // in the key: their setters go through `dirty_all_trade_panes`, which drops
-                    // the cache outright.
-                    let archived_key = live_twins.as_deref().map(|twins| {
-                        (
-                            self.archived_lines_rev,
-                            crate::chartdx::archived_lines::twins_signature(twins),
-                            self.archived_graphics_bits(),
-                            // The closed-order cap decides which live orders count as twins.
-                            u64::from(self.orders.max_closed_orders),
-                        )
-                    });
-                    if let Some(twins) = &live_twins
-                        && pr.archived_store_key != archived_key
-                    {
+                    // through the same geometry, using report dates even for trades that closed
+                    // this session. The history and axis setters drop this cache outright.
+                    let archived_key =
+                        Some((self.archived_lines_rev, self.archived_graphics_bits()));
+                    if lines_style && pr.archived_store_key != archived_key {
                         pr.archived_store_key = archived_key;
                         pr.archived_store = self
-                            .archived_store_for_pane(pane.core, &pane.market, twins)
+                            .archived_store_for_pane(pane.core, &pane.market)
                             .map(std::rc::Rc::new);
                     }
                     if lines_style && let Some(archived) = pr.archived_store.clone() {
-                        let archived_style = moon_core::config::OrdersStyle {
-                            max_closed_orders: u32::MAX,
-                            ..self.orders.clone()
-                        };
                         let archived_graphics = moon_core::config::ChartGraphicsCfg {
                             hide_closed_sell_line: false,
                             hide_entry_fill_arrow: true,
@@ -476,11 +458,11 @@ impl ChartDataState {
                         // CLEARS what it is handed before it draws, and handing it the live
                         // pass's buffers would erase every live order just drawn.
                         moon_chart::build_order_geometry(
-                            archived.as_ref(),
+                            archived.market_draw_orders(&pane.market, usize::MAX),
+                            None,
                             &core_st.strategies,
                             core_st.schema.as_ref(),
-                            &pane.market,
-                            &archived_style,
+                            &self.orders,
                             &archived_graphics,
                             self.draw_take_profit,
                             self.last_ppp,
@@ -532,18 +514,14 @@ impl ChartDataState {
                     if let Some(core_lines) = pr.core_lines_store.clone() {
                         // The core keeps its own count (50 buys and 50 sells); the tab's cap on
                         // the session's closed orders is not this layer's.
-                        let core_style = moon_core::config::OrdersStyle {
-                            max_closed_orders: u32::MAX,
-                            ..self.orders.clone()
-                        };
                         // The archived pass's buffers, reused: their content was appended above,
                         // and `build_order_geometry` clears what it is handed.
                         moon_chart::build_order_geometry(
-                            core_lines.as_ref(),
+                            core_lines.market_draw_orders(&pane.market, usize::MAX),
+                            None,
                             &core_st.strategies,
                             core_st.schema.as_ref(),
-                            &pane.market,
-                            &core_style,
+                            &self.orders,
                             &self.chart_graphics,
                             self.draw_take_profit,
                             self.last_ppp,
@@ -605,10 +583,10 @@ impl ChartDataState {
                         &pane.view,
                         markers,
                         segs,
-                        // A frozen viewer names its store's closes; a live chart its live twins.
+                        // Only the frozen viewer restricts the report lines to particular closes.
                         match frozen {
                             true => frozen_closes.as_deref(),
-                            false => live_twins.as_deref(),
+                            false => lines_style.then_some(&[]),
                         },
                         &mut pr.trade_source,
                     );

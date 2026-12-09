@@ -1,6 +1,8 @@
 //! Order-line geometry: logical time_rel/price plus the orders style into the line, segment,
 //! marker and zone instances the GPU pass draws.
 
+use std::collections::HashMap;
+
 /// Moonbot: `ShowLightLines := T.RangeT > 0.02`, where RangeT is measured in Delphi days.
 const MB_TRACE_LIGHT_RANGE_MS: f32 = 0.02 * 86_400_000.0;
 /// MoonShot corridor fill opacity, independent from the order line alpha.
@@ -17,7 +19,7 @@ use crate::layers::{
 };
 
 use moon_core::config::{ChartGraphicsCfg, LineStyle, OrdersStyle};
-use moon_core::session::order_lines::{LineKind, OrderLineStore, RetainedOrder};
+use moon_core::session::order_lines::{LineKind, OrderCloseReason, RetainedOrder};
 
 use crate::layers::rgb_with_alpha as rgba;
 
@@ -172,7 +174,17 @@ fn traced_kinds(s: &OrdersStyle) -> [(&LineStyle, LineKind); 7] {
     ]
 }
 
-/// Builds order-line geometry for `market`: primary order lines, a separate trace history
+/// Report stamps for a matched trade whose report can only draw one leg.
+pub struct PartialReportTrade {
+    /// Entry fill on the report's chart time axis.
+    pub entry_ms: f64,
+    /// Exit fill on the report's chart time axis.
+    pub close_ms: f64,
+    /// Whether the report draws the entry. Otherwise it draws the exit.
+    pub entry_drawn: bool,
+}
+
+/// Builds geometry for the market's selected orders: primary order lines, a separate trace history
 /// of their movement in `style.path` — server-sent or locally reconstructed, one style for both
 /// (unless `graphics.hide_order_move_history` hides it, along with the fallback-step knots that
 /// mark it), start crosses plus end crosses or filled-entry arrows,
@@ -187,8 +199,12 @@ fn traced_kinds(s: &OrdersStyle) -> [(&LineStyle, LineKind); 7] {
 /// made it disappear. Every other line kind keeps running to the edge, because the order is still
 /// working after a fill.
 ///
-/// The four output buffers are CLEARED first and then filled: this builds one store's whole
-/// picture, it does not append. A caller drawing a second store beside the first hands it buffers
+/// Pass open orders first, followed by the capped closed ring, as returned by
+/// `OrderLineStore::market_draw_orders`. The caller may omit closed orders replaced by a report.
+/// Pass `Some(session_reports)` for session orders, which use wire endpoints until a report takes
+/// over. The map contains partial reports; the session supplies the missing leg at the report
+/// stamp. Archived and core snapshot orders keep their own per-line lifetime bounds.
+/// The four output buffers are cleared before drawing. A caller drawing a second set hands it buffers
 /// of its own and extends — the terminal's archived-lines pass does exactly that.
 ///
 /// `draw_take_profit` is the user's app-wide take-profit switch ([`line_kind_drawn`]). It is an
@@ -196,10 +212,10 @@ fn traced_kinds(s: &OrdersStyle) -> [(&LineStyle, LineKind); 7] {
 /// switch belongs to neither theme.
 #[allow(clippy::too_many_arguments)]
 pub fn build_order_geometry(
-    store: &OrderLineStore,
+    mut visible: Vec<&RetainedOrder>,
+    session_reports: Option<&HashMap<u64, PartialReportTrade>>,
     strategies: &[moon_core::feed::StrategyRow],
     schema: Option<&moon_core::feed::StrategySchemaModel>,
-    market: &str,
     style: &OrdersStyle,
     graphics: &ChartGraphicsCfg,
     draw_take_profit: bool,
@@ -226,10 +242,6 @@ pub fn build_order_geometry(
     let kinds = traced_kinds(style);
     let strategies = strategy_style::StrategyStyles::new(strategies, schema);
 
-    // Visible set: open orders plus the newest max_closed_orders closed orders, in store-ring
-    // order (without sorting; the store itself caps closed orders). Then cull by time window.
-    let mut visible: Vec<&RetainedOrder> =
-        store.market_draw_orders(market, style.max_closed_orders as usize);
     // Painter's order, and it has to be decided here: the store is a `HashMap` and hands them over
     // in whatever order it happens to hold them. It never showed while every line sat at its own
     // price; pinned exits share one row of pixels, so it now decides which of them the user actually
@@ -259,13 +271,35 @@ pub fn build_order_geometry(
         let highlight_alpha_mul = if highlighted { 1.45 } else { 1.0 };
         let highlight_thickness_mul = if highlighted { 1.7 } else { 1.0 };
         let highlight_marker_mul = if highlighted { 1.25 } else { 1.0 };
-        let order_end = ord.closed_ms.unwrap_or(now_ms);
+        let report = session_reports
+            .and_then(|reports| reports.get(&ord.uid))
+            .filter(|_| closed);
+        let order_end = report
+            .map(|report| report.close_ms)
+            .or(ord.closed_ms)
+            .unwrap_or(now_ms);
+        let entry_fill = report
+            .map(|report| report.entry_ms)
+            .filter(|time| *time > 1.0)
+            .or(ord.entry_fill_ms);
+        let terminal_session = report.is_some()
+            || (session_reports.is_some()
+                && matches!(
+                    ord.closed_reason,
+                    Some(OrderCloseReason::Filled | OrderCloseReason::Cancel)
+                )
+                && ord.traded());
         // Cull by the time window (relative milliseconds). A line can begin BEFORE the order's own
         // `create_ms` — the core dated the order itself not at all and it fell back to the local
         // clock — so a right-side cull is confirmed against the true earliest time. That walk over
         // the order's lines is paid only by the orders this test would otherwise drop.
         let start_rel = to_rel(ord.create_ms);
-        let end_rel = to_rel(order_end);
+        let end_rel = to_rel(if terminal_session {
+            // A local close fallback can precede a wire entry fill when the core leads.
+            order_end.max(entry_fill.unwrap_or(order_end))
+        } else {
+            order_end
+        });
         if end_rel < left_rel || (start_rel > right_rel && to_rel(ord.earliest_ms()) > right_rel) {
             continue;
         }
@@ -355,6 +389,9 @@ pub fn build_order_geometry(
             if closed && kind != LineKind::Buy && kind != LineKind::Sell {
                 continue;
             }
+            if report.is_some_and(|report| report.entry_drawn == (kind == LineKind::Buy)) {
+                continue;
+            }
             // A closed order's sell line is the pale stripe left behind after the exit filled: it
             // reads as a price the terminal is still tracking when nothing is tracking it any more.
             // Hidden by default, and only for CLOSED orders — a live order always keeps its exit.
@@ -387,7 +424,7 @@ pub fn build_order_geometry(
             // also what an order the core never dated a fill for gets, and that one keeps drawing
             // exactly as before rather than being marked at a guessed position.
             let fill_ms = if kind == LineKind::Buy {
-                ord.entry_fill_ms
+                entry_fill
             } else {
                 None
             };
@@ -613,15 +650,23 @@ pub fn build_order_geometry(
             // widens only the straight-line drawing end. An active (unfinished) line has NO END:
             // it extends to the plot's right edge (through the order book), without an end cross.
             // A finished line ends at its disable/close time.
-            let line_end = line.off_ms.unwrap_or(order_end);
+            let line_end = if terminal_session && kind == LineKind::Sell {
+                order_end
+            } else {
+                line.off_ms.unwrap_or(order_end)
+            };
 
-            let start_t = points[0].0;
+            let start_t = if terminal_session {
+                points[0].0.min(fill_ms.unwrap_or(line_end))
+            } else {
+                points[0].0
+            };
             // The current price is the last live step. The main line is STRAIGHT at the current
             // price from start to end (the entire line moves when the order is repriced).
             let cur_p = preview_price.unwrap_or(points[n - 1].1);
             let t0_rel = to_rel(start_t);
-            // Where the entry line actually ENDS: at the fill once there is one, otherwise where it
-            // ended before. The fill is bounded by the line's own lifetime — below by its first
+            // A terminal session entry ends on the wire fill even if receipt time fell before it.
+            // Otherwise a fill is bounded by the line's own lifetime — below by its first
             // step, above by its end — so a wire fill outside that span degenerates the segment to
             // a point instead of inverting it into a smear. The upper bound is itself raised to
             // `start_t` first: `wire_line_start` may hand back a start LATER than `now_ms` when the
@@ -630,6 +675,7 @@ pub fn build_order_geometry(
             // it only survives it. `clamp` is avoided for the same reason it is at `wire_line_start`
             // — it panics when the bounds cross.
             let line_end_eff = match fill_ms {
+                Some(t) if terminal_session => t,
                 Some(t) => t.max(start_t).min(line_end.max(start_t)),
                 None => line_end,
             };
@@ -638,7 +684,7 @@ pub fn build_order_geometry(
             let stopped = ended || fill_rel.is_some();
             // An active line extends to the right edge (edge_rel, through the order book); a
             // finished line extends to its own end time, and a filled entry to its fill. The fill
-            // wins over a later closure by the `min` above: closure is a fact about the ORDER,
+            // wins over a later closure: closure is a fact about the ORDER,
             // while the entry LEG ceased at the fill and the closed order keeps its Buy line.
             let t1_rel = match fill_rel {
                 Some(rel) => rel,

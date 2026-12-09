@@ -337,6 +337,7 @@ fn order(entry: f64, mark: f32) -> OrderRow {
         create_time_ms: 0.0,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         price: mark,
         fill_pct: 100.0,
         strat: "test".into(),

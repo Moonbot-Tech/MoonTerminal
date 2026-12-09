@@ -93,6 +93,7 @@ fn capture_row(row: &OrderRow) -> OrderRow {
         sell_price: 0.0,
         create_time_ms: 0.0,
         sell_create_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         strat: String::new(),
         strat_id: 0,
         status: String::new(),
