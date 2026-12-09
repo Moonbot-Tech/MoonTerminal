@@ -31,7 +31,7 @@ pub enum CreateItem {
     StateUnavailable,
     /// The folder path exceeds the wire's one-byte length.
     FolderPathTooLong,
-    /// The build had no changes to send.
+    /// Copy planning placeholder before a submission outcome is available.
     NothingToSend,
 }
 

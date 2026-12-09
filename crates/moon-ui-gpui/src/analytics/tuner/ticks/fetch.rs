@@ -244,9 +244,9 @@ pub(in crate::analytics::tuner) fn strategy_field_defaults(
 ///
 /// moonproto sends a default only when it is not zero (`FLAG_DEFAULT_NZ` in its
 /// `strategy_schema.rs`), so a number or switch field without one defaults to ZERO — a value,
-/// not "no data" (`feed::strategies::zero_for_type` reads it the same way). Read as no default,
-/// a field every strategy leaves out had no value at all: the search turned `UseSecondStop` on
-/// and left `PriceToSwitch2Stop` unwritten, and the model scored it at its own fallback. A
+/// not "no data" (`moon_strategy_ops::fields::zero_for_type` supplies the typed zero).
+/// Read as no default, a field every strategy leaves out had no value at all. The search turned
+/// `UseSecondStop` on and left `PriceToSwitch2Stop` unwritten, and the model scored it at its own fallback. A
 /// switch's default arrives spelled `Yes`/`No` (`fmt_field`), which no number parse reads.
 ///
 /// Args:
