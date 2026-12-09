@@ -139,28 +139,51 @@ pub fn decode_chart_trade(row: RawRow<'_>) -> Option<ChartTradeRecord> {
 
 /// The typed portion of an Automation row. Requested source cells remain with the reader.
 pub struct AutomationTrade<'a> {
+    /// Market symbol recorded by the core.
     pub coin: &'a str,
+    /// Whether the trade opened a short position.
     pub short: bool,
+    /// Reported leverage, zero when absent.
     pub lev: f64,
+    /// Entry time in UTC milliseconds, when known.
     pub open_ms: Option<i64>,
+    /// Entry timestamp resolution in milliseconds, when known.
     pub open_precision_ms: Option<u16>,
+    /// Close time in UTC milliseconds.
     pub close_ms: i64,
+    /// Close timestamp resolution in milliseconds.
     pub close_precision_ms: u16,
+    /// Nonnegative holding time in reported whole seconds, when supported by both stamps.
     pub hold_sec: Option<i64>,
+    /// Ticker of the effective native money quote, when recognized.
     pub currency: Option<&'static str>,
+    /// Profit in the native money quote.
     pub profit_native: Option<f64>,
+    /// Profit after USDT valuation, when available.
     pub profit_usdt: Option<f64>,
+    /// Reported percentage profit.
     pub profit_pct: Option<f64>,
+    /// Entry volume converted to USDT, when both inputs are available.
     pub volume_usdt: Option<f64>,
+    /// Normalized reason the trade closed.
     pub reason: Reason,
+    /// Current strategy name or its historical label or id fallback.
     pub name: String,
+    /// Strategy name parsed from the original channel text.
     pub name_at_trade: Option<&'a str>,
+    /// Entry price in the price quote.
     pub buy_price: Option<f64>,
+    /// Exit price in the price quote.
     pub sell_price: Option<f64>,
+    /// Report record id when present.
     pub record_id: Option<i64>,
+    /// Original sell reason when raw text was requested.
     pub sell_reason: Option<&'a str>,
+    /// Original channel name when raw text was requested.
     pub channel_name: Option<&'a str>,
+    /// Original comment when raw text was requested.
     pub comment: Option<&'a str>,
+    /// Numeric entry-condition values in projection order.
     pub entry: Vec<Option<f64>>,
 }
 

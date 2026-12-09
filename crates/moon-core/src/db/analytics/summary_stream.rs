@@ -5,7 +5,7 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 
-use moon_report_model::analytics::summary_fold::{
+use moon_report_model::analytics::{
     CoreAccumulator, FoldRow, GroupAccumulator, RawGroup, finish_cores, flatten_strategies,
     push_groups,
 };

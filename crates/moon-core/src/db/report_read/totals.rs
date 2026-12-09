@@ -321,19 +321,6 @@ fn get<T: FromSql>(values: &[Value], index: usize) -> rusqlite::Result<T> {
     })
 }
 
-/// The complete filter this slice stands for.
-fn slice_filter(slice: &TotalsSlice, base: &ReportFilter) -> ReportFilter {
-    ReportFilter {
-        core_uids: slice
-            .core_uids
-            .clone()
-            .unwrap_or_else(|| base.core_uids.clone()),
-        date_from: slice.date_from,
-        date_to: slice.date_to,
-        ..base.clone()
-    }
-}
-
 /// Closed-row totals of many slices of one filter, each exactly what
 /// [`query_totals`](super::query_totals) states for that slice's filter.
 ///
@@ -381,14 +368,14 @@ pub fn query_totals_sliced(
                 .zip(slices)
                 .map(|(totals, slice)| match totals {
                     Some(totals) => Ok(totals),
-                    None => super::query_totals(conn, &slice_filter(slice, base)),
+                    None => super::query_totals(conn, &slice.filter(base)),
                 })
                 .collect();
         }
     }
     slices
         .iter()
-        .map(|slice| super::query_totals(conn, &slice_filter(slice, base)))
+        .map(|slice| super::query_totals(conn, &slice.filter(base)))
         .collect()
 }
 
@@ -459,7 +446,7 @@ fn sliced_attempt(
     // Same gate as the grouped read: only an empty core list has no cardinality of its own.
     let count_cores: Vec<bool> = slices
         .iter()
-        .map(|slice| slice_filter(slice, base).core_uids.is_empty())
+        .map(|slice| slice.filter(base).core_uids.is_empty())
         .collect();
     let mut counted_cores: Vec<HashSet<i64>> = vec![HashSet::new(); slices.len()];
     for (source, pass) in passes.iter().enumerate() {

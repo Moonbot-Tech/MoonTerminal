@@ -465,3 +465,18 @@ pub struct TotalsSlice {
     /// Upper bound, true-UTC seconds, inclusive.
     pub date_to: Option<i64>,
 }
+
+impl TotalsSlice {
+    /// The complete filter this slice stands for.
+    pub fn filter(&self, base: &ReportFilter) -> ReportFilter {
+        ReportFilter {
+            core_uids: self
+                .core_uids
+                .clone()
+                .unwrap_or_else(|| base.core_uids.clone()),
+            date_from: self.date_from,
+            date_to: self.date_to,
+            ..base.clone()
+        }
+    }
+}

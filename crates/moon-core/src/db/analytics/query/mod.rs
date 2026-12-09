@@ -1,6 +1,6 @@
 //! Selection filters and the unified report source (`Query`, `unified_from`).
 
-use crate::db::CoreNamesExt;
+use crate::db::core_names::core_names_sql;
 pub(in crate::db) use moon_report_model::analytics::ProjectionMode;
 use moon_report_model::analytics::Query;
 use rusqlite::Connection;
@@ -884,7 +884,7 @@ pub(in crate::db) fn unified_from_mode(
                 if *c == "core_name" && src.cols.contains(*c) && src.cols.contains("core_uid") {
                     // Published under the original name, so every aggregate reading `o.core_name`
                     // (group labels, the summary core list, top trades) gets the current one.
-                    format!("{} AS \"core_name\"", q.core_names.sql("r"))
+                    format!("{} AS \"core_name\"", core_names_sql(&q.core_names, "r"))
                 } else if *c == "strategyid" && src.cols.contains(*c) {
                     // The attributed value is published UNDER THE ORIGINAL NAME, so every
                     // query outside this source keeps reading `o.strategyid` and gets it.

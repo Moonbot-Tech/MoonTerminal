@@ -259,7 +259,7 @@ impl DeltaSign {
     }
 }
 
-pub use moon_report_model::analytics::round_to;
+pub use moon_report_model::rounding::round_to;
 
 /// Percentage without a forced plus sign, using [`signed_pct`]'s rounding rules.
 ///

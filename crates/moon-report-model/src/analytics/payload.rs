@@ -2,8 +2,9 @@
 
 use moon_tape_model::metrics::{profit_factor, winrate};
 
-use super::{GroupStat, TopTrade, round_to};
+use super::{GroupStat, TopTrade};
 use crate::quote::QuoteBreakdown;
+use crate::rounding::round_to;
 
 /// Period totals: counters and metrics computed from the trade sequence ordered by
 /// `closedate`, including profit factor, maximum drawdown, streaks, and duration.
