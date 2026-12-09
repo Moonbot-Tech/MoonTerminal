@@ -1,10 +1,11 @@
 //! Manual order sizing and group trade edits.
 
+use super::state::{ManualEdit, ManualTrading, ManualView};
 use super::terms::{
-    ManualOrderTerms, apply_group_exit_edit, core_take_profit_is_visible, expected_fill,
-    manual_quote_mismatch, planned_sell_price, update_group_trade_pair, usd_to_base_amount,
+    ManualOrderRefusal, ManualOrderTerms, apply_group_exit_edit, core_take_profit_is_visible,
+    expected_fill, manual_quote_mismatch, planned_sell_price, update_group_trade_pair,
+    usd_to_base_amount,
 };
-use crate::Backend;
 use moon_core::config::{GroupExitSettings, GroupTradeSettings};
 use moon_core::feed::ClientSettingsEdit;
 use moon_core::market::{MarketQuantityUnit, OrderSizeRules};
@@ -13,7 +14,7 @@ use moon_core::session::CoreId;
 #[cfg(test)]
 mod tests;
 
-impl Backend {
+impl ManualView<'_> {
     /// Convert a target core's effective USD amount — group-local, or the core's own when the
     /// per-core opt-in is on (display and order must never be able to disagree) — into the unit
     /// the core places an order in ON THIS MARKET.
@@ -42,8 +43,8 @@ impl Backend {
     ///
     /// Returns:
     ///     The size in the market's own unit and the USD equivalent it came from.
-    pub(crate) fn manual_order_size_base(
-        &self,
+    pub fn manual_order_size_base(
+        self,
         core: CoreId,
         market: &str,
         price: f64,
@@ -59,8 +60,8 @@ impl Backend {
 
     /// Resolve an explicit USD equivalent through the manual-order collateral and minimum rules.
     /// Returns `None` for missing sizing data, invalid amounts, or a below-minimum order.
-    pub(crate) fn manual_order_size_base_for_usd(
-        &self,
+    pub fn manual_order_size_base_for_usd(
+        self,
         core: CoreId,
         market: &str,
         price: f64,
@@ -77,9 +78,10 @@ impl Backend {
         // REFUSES on an unknown unit rather than picking one: guessing here is what sends a whole
         // account's worth of coin as a quantity.
         let rules = source.order_size_rules(core, market)?;
-        let size = Self::manual_order_collateral_size(core, market, usd, price, rules, || {
-            source.currency_usd_rate(core, self.session.core_base(core)?)
-        })?;
+        let size =
+            ManualTrading::manual_order_collateral_size(core, market, usd, price, rules, || {
+                source.currency_usd_rate(core, self.session.core_base(core)?)
+            })?;
         Some((size, usd))
     }
 
@@ -94,7 +96,7 @@ impl Backend {
     /// The label can therefore stand while the order path would refuse for a unit it cannot yet
     /// resolve. That is the right way round: a refused order says so in the log, whereas taking a
     /// lock 60 times a second to hide a number would cost every chart frame.
-    pub(crate) fn prospective_order_usd(&self, core: CoreId) -> Option<f64> {
+    pub fn prospective_order_usd(self, core: CoreId) -> Option<f64> {
         let server = self
             .config
             .servers
@@ -114,19 +116,20 @@ impl Backend {
     /// Refuse a known spot quote mismatch, or a market a Compact core did not load, before
     /// resolving terms or queuing any order side effects.
     ///
-    /// `Err` carries the localized refusal for the existing notification surface; `Ok(None)`
-    /// retains the other sizing/strategy refusals. Unknown account or venue identities and
+    /// `Err` names the refusal for the owner to put into words on its notification surface — the
+    /// words are the owner's, so this logic carries no dictionary; `Ok(None)` retains the other
+    /// sizing/strategy refusals. Unknown account or venue identities and
     /// derivatives and enabled/unknown margin borrowing fail open for this guard. The account
     /// belongs to the target core, even when
     /// its market catalog comes from another provider.
-    pub(crate) fn manual_order_terms(
-        &self,
+    pub fn manual_order_terms(
+        self,
         core: CoreId,
         market: &str,
         price: f64,
         short: bool,
         size_base_override: Option<f64>,
-    ) -> Result<Option<crate::backend::ManualOrderTerms>, String> {
+    ) -> Result<Option<ManualOrderTerms>, ManualOrderRefusal> {
         // A Compact core loads only its whitelisted markets, and an order for any other is dropped
         // by the core without an answer: refuse it here, where the trader still sees why. The
         // stored mode stands in while a reconnect has reset the Ping's.
@@ -141,12 +144,10 @@ impl Backend {
             .compact_catalog_with(core, known_mode)
             .is_some_and(|own| !own.carries(market))
         {
-            return Err(rust_i18n::t!(
-                "errors.manual_order_compact_missing",
-                core = moon_core::feed::core_label(core),
-                market = market
-            )
-            .to_string());
+            return Err(ManualOrderRefusal::CompactMissing {
+                core,
+                market: market.to_string(),
+            });
         }
         let kind = self
             .session
@@ -164,14 +165,12 @@ impl Backend {
             .map(|config| config.special.auto_margin_borrow);
         let label = self.session.market_source().market_label(core, market);
         if manual_quote_mismatch(kind, account, &label.quote, borrowing) {
-            return Err(rust_i18n::t!(
-                "errors.manual_order_quote",
-                core = moon_core::feed::core_label(core),
-                account = account.unwrap_or_default().trim(),
-                market = market,
-                quote = label.quote.as_str()
-            )
-            .to_string());
+            return Err(ManualOrderRefusal::QuoteMismatch {
+                core,
+                account: account.unwrap_or_default().trim().to_string(),
+                market: market.to_string(),
+                quote: label.quote,
+            });
         }
         Ok(self.resolve_manual_order_terms(core, market, price, short, size_base_override))
     }
@@ -182,13 +181,13 @@ impl Backend {
     /// effective resolver the display uses, gated on the per-core flag: a trader sizing from a
     /// number the order does not use is the worst failure this goal can ship.
     fn resolve_manual_order_terms(
-        &self,
+        self,
         core: CoreId,
         market: &str,
         price: f64,
         short: bool,
         size_base_override: Option<f64>,
-    ) -> Option<crate::backend::ManualOrderTerms> {
+    ) -> Option<ManualOrderTerms> {
         let server = self
             .config
             .servers
@@ -277,7 +276,7 @@ impl Backend {
     /// Whether the core, left to price a bare order's sell itself, puts it exactly at the visible
     /// take profit from the fill — see [`core_take_profit_is_visible`]. `false` while the core's
     /// configuration is unknown or stale, which keeps the estimated target.
-    fn core_sells_at_visible_take_profit(&self, core: CoreId, exit: &GroupExitSettings) -> bool {
+    fn core_sells_at_visible_take_profit(self, core: CoreId, exit: &GroupExitSettings) -> bool {
         let data = self.session.store().core(core);
         let stale = data.is_none_or(|data| data.core_config_stale);
         let rules = data
@@ -302,7 +301,7 @@ impl Backend {
     /// Where a manual order placed at `price` on `core`'s `market` is expected to fill: against
     /// the best ask for a long, the best bid for a short — see [`expected_fill`].
     pub(super) fn manual_expected_fill(
-        &self,
+        self,
         core: CoreId,
         market: &str,
         price: f64,
@@ -314,29 +313,43 @@ impl Backend {
             .touch_price(core, market, !short);
         expected_fill(price, short, touch)
     }
+}
 
+impl ManualEdit<'_> {
     /// Write one USD-equivalent F1-F6 preset into the group's set, or into the active core's own
     /// set when it keeps one. The zero/non-finite guard rejects a value the order path could not
     /// size from, identically on both routes.
-    pub(crate) fn set_order_size_value(&mut self, group: &str, ix: usize, value: f64) {
+    ///
+    /// `active_core` is the group's active trading core.
+    pub fn set_order_size_value(
+        &mut self,
+        group: &str,
+        active_core: Option<CoreId>,
+        ix: usize,
+        value: f64,
+    ) {
         if ix >= 6 || !(value.is_finite() && value > 0.0) {
             return;
         }
-        if let Some(core) = self.manual_write_core(group) {
+        if let Some(core) = self.view().manual_write_core(active_core) {
             self.update_core_trade(core, |trade| trade.order_sizes_usd[ix] = value);
             return;
         }
         self.update_group_trade(group, |trade| trade.order_sizes_usd[ix] = value);
     }
+}
 
+impl ManualView<'_> {
     /// Return complete visible group exits, falling back to the neutral standard before repair.
-    pub(crate) fn group_exit_settings(&self, group: &str) -> GroupExitSettings {
+    pub fn group_exit_settings(self, group: &str) -> GroupExitSettings {
         self.config
             .group_ref(group)
             .map(|group| group.trade.exit)
             .unwrap_or_default()
     }
+}
 
+impl ManualEdit<'_> {
     /// Apply a visible TP/SL/S-slot edit to the generation the toolbar is writing to: the group's,
     /// or the active core's own when it keeps one.
     ///
@@ -344,15 +357,23 @@ impl Backend {
     /// has — `sync_manual_settings` pushes it to the cores that use it, and the order path holds
     /// each order behind its own exit generation — so an edit never depends on the core having
     /// answered first.
-    pub(crate) fn edit_group_exit(&mut self, group: &str, edit: ClientSettingsEdit) -> bool {
+    ///
+    /// `active_core` is the group's active trading core: the core whose manual-strategy overlay
+    /// absorbs the edit, and whose own generation receives it when it keeps one.
+    pub fn edit_group_exit(
+        &mut self,
+        group: &str,
+        active_core: Option<CoreId>,
+        edit: ClientSettingsEdit,
+    ) -> bool {
         // With a manual strategy selected the exits on screen belong to that strategy, not to the
         // saved generation — see `manual_exit_overlay`. Absorbed before any config write so the
         // group's (or the core's own) values are left exactly as the trader saved them.
-        if self.edit_manual_exit_overlay(group, edit) {
+        if self.edit_manual_exit_overlay(group, active_core, edit) {
             return true;
         }
-        let write_core = self.manual_write_core(group);
-        let mut exit = self.effective_group_exit(group, write_core).0;
+        let write_core = self.view().manual_write_core(active_core);
+        let mut exit = self.view().effective_group_exit(group, write_core).0;
         if !apply_group_exit_edit(&mut exit, edit) {
             return false;
         }
@@ -375,11 +396,14 @@ impl Backend {
             .as_mut()
             .map(|preview| &mut preview.group_mut(group).trade);
         update_group_trade_pair(live, preview, update);
-        self.config_dirty = true;
+        *self.config_dirty = true;
     }
+}
+
+impl ManualTrading {
     /// Convert USD into collateral and enforce the venue floor for presets and quote overrides.
     /// The rate lookup runs only for linear/spot collateral; inverse collateral uses price.
-    pub(crate) fn manual_order_collateral_size(
+    pub fn manual_order_collateral_size(
         core: CoreId,
         market: &str,
         usd: f64,

@@ -31,7 +31,7 @@ pub(super) fn manual_quote_mismatch(
 }
 
 /// Resolve one strategy field from the snapshot, then from its kind's schema default.
-pub(crate) fn strat_field_value(
+pub fn strat_field_value(
     row: &StrategyRow,
     schema: Option<&moon_core::feed::StrategySchemaModel>,
     name: &str,
@@ -233,29 +233,56 @@ pub(super) fn usd_to_base_amount(usd: f64, rate: Option<f64>) -> Option<f64> {
     (size.is_finite() && size > 0.0).then_some(size)
 }
 
+/// Why a manual order was refused before any of its terms were resolved.
+///
+/// A value rather than a sentence: the words belong to whoever shows the refusal — the terminal
+/// renders it through its own dictionary in the trader's language at the moment of the click —
+/// so this logic carries no dictionary of its own and any host can phrase it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ManualOrderRefusal {
+    /// A Compact core did not load this market, and would drop the order without an answer.
+    CompactMissing {
+        /// The core the order was for.
+        core: moon_core::session::CoreId,
+        /// The market it was for.
+        market: String,
+    },
+    /// A spot market quoted in a currency other than the account's, with no margin borrowing.
+    QuoteMismatch {
+        /// The core the order was for.
+        core: moon_core::session::CoreId,
+        /// The account's balance currency, trimmed.
+        account: String,
+        /// The market the order was for.
+        market: String,
+        /// The market's quote currency.
+        quote: String,
+    },
+}
+
 /// Group-owned terms resolved before one manual order is submitted to a core.
-pub(crate) struct ManualOrderTerms {
+pub struct ManualOrderTerms {
     /// Sell target to store with the order, when the terminal's own exit controls are the ones
     /// that apply, measured from the order's expected fill. `None` leaves the field zero, which is
     /// what the core reads as "no target".
-    pub(crate) planned_sell: Option<f64>,
+    pub planned_sell: Option<f64>,
     /// Whether the order must wait for the core to confirm the visible exit generation.
     ///
     /// `false` with a manual strategy selected: the core reads its sell from the strategy or from
     /// `planned_sell`, and its stop is applied to the order itself, so waiting for those settings
     /// only delays the order by a retry budget of round trips.
-    pub(crate) sync_exit: bool,
+    pub sync_exit: bool,
     /// Quantity sent to the target core, in the ACCOUNT's balance currency for that market — which
     /// is the coin on a coin-margined market and the quote currency, so dollars, on a linear or
     /// spot one. See `manual_order_size_base`.
     ///
     /// NOT a coin amount on a linear market — reading it as one is what compared a dollar figure
     /// against a coin minimum. `manual_order_size_base` carries the measurement that settles it.
-    pub(crate) size_base: f64,
+    pub size_base: f64,
     /// Visible USD equivalent, absent when an isolated FireTest overrides the base size.
-    pub(crate) size_usd: Option<f64>,
+    pub size_usd: Option<f64>,
     /// Complete visible exit generation serialized before the order.
-    pub(crate) exit: GroupExitSettings,
+    pub exit: GroupExitSettings,
     /// Manual strategy this order is placed on, sent as an explicit `StratID`.
     ///
     /// Explicit rather than `None`: a zero `StratID` asks the CORE to substitute whatever its own
@@ -263,7 +290,7 @@ pub(crate) struct ManualOrderTerms {
     /// terminal does not own and another client can move. Naming the strategy makes the order say
     /// what it is, and leaves Moonbot's own screen alone. `None` is the mode being off, and then
     /// the exit barrier switches the core's own mode off ahead of the order so it stays bare.
-    pub(crate) strategy_id: Option<u64>,
+    pub strategy_id: Option<u64>,
 }
 
 /// Whether the per-order stop write would say exactly what the core is going to do anyway.
@@ -338,10 +365,7 @@ pub(super) fn is_hook(row: &StrategyRow) -> bool {
 /// still find its row per drawn button (measured at well under a tenth of a percent of a frame, and
 /// the alternative — carrying the row through the slot tuple — pays for the buttons the fit ladder
 /// clips as well).
-pub(crate) fn hook_of(
-    row: &StrategyRow,
-    schema: Option<&moon_core::feed::StrategySchemaModel>,
-) -> String {
+pub fn hook_of(row: &StrategyRow, schema: Option<&moon_core::feed::StrategySchemaModel>) -> String {
     strat_field_value(row, schema, FIELD_USE_HOOK_STRATEGY)
         .map(|value| value.trim().to_string())
         .unwrap_or_default()
@@ -350,8 +374,8 @@ pub(crate) fn hook_of(
 /// Convert a strategy's own stop distance into the signed percentage the toolbar and the order use.
 ///
 /// One producer on purpose: the strategy stores a POSITIVE distance while everything on this side
-/// is signed, and the suppression check in [`Backend::queue_visible_stop`] is only correct because
-/// the value it compares against was produced right here too.
+/// is signed, and the suppression check in [`super::ManualEdit::queue_visible_stop`] is only correct
+/// because the value it compares against was produced right here too.
 pub(super) fn signed_stop_pct(strategy_pct: Option<f64>) -> f32 {
     strategy_pct.map(|pct| -(pct.abs() as f32)).unwrap_or(0.0)
 }
@@ -360,7 +384,7 @@ pub(super) fn signed_stop_pct(strategy_pct: Option<f64>) -> f32 {
 ///
 /// Free rather than a method so the header's quick-select path resolves a name exactly the way the
 /// stored mode does — the two had already drifted apart on whether to trim.
-pub(crate) fn manual_strategy_id(strategies: &[StrategyRow], name: &str) -> Option<u64> {
+pub fn manual_strategy_id(strategies: &[StrategyRow], name: &str) -> Option<u64> {
     let name = name.trim();
     if name.is_empty() {
         return None;

@@ -1,11 +1,11 @@
 //! Stored manual-strategy selection and snapshot adoption.
 
+use super::state::{ManualEdit, ManualView};
 use super::terms::{
     effective_manual_strat_state, is_manual, manual_selection_is_broken, manual_strat_seed,
     manual_strategy_id, resolve_manual_selection,
 };
 use super::types::SettleKey;
-use crate::Backend;
 use moon_core::config::ManualStratState;
 use moon_core::session::CoreId;
 
@@ -16,7 +16,7 @@ pub(super) fn refresh_live_ids(scratch: &mut Vec<CoreId>, ids: impl Iterator<Ite
     scratch.sort_unstable();
 }
 
-impl Backend {
+impl ManualEdit<'_> {
     /// Drop sync bookkeeping for cores that are no longer live.
     ///
     /// What this function no longer does is the point: it used to PUSH every group's exit
@@ -28,45 +28,50 @@ impl Backend {
     /// path serializes the visible generation ahead of the order it belongs to
     /// (`feed::live::client_settings`), so an order can still never go out under someone else's
     /// TP/SL, while a core left alone stays editable from its own screen.
-    pub(crate) fn sync_manual_settings(&mut self) {
+    pub fn sync_manual_settings(&mut self) {
         refresh_live_ids(
-            &mut self.live_core_scratch,
+            &mut self.state.live_core_scratch,
             self.session.sessions().iter().map(|session| session.id),
         );
-        let live_ids = &self.live_core_scratch;
-        self.group_exit_sync
+        let live_ids = &self.state.live_core_scratch;
+        self.state
+            .manual_strat_checked
             .retain(|core, _| live_ids.binary_search(core).is_ok());
-        self.manual_strat_checked
-            .retain(|core, _| live_ids.binary_search(core).is_ok());
-        self.manual_exit_checked
+        self.state
+            .manual_exit_checked
             .retain(|core, _| live_ids.binary_search(core).is_ok());
         // Keyed by `(core, strategy)`, so it is pruned by the core half. A strategy that goes away
         // on a LIVE core keeps its entry, which is deliberate: the trader may switch back to a
         // rebuilt one and expect the exits they last used with it.
-        self.ms_exit_local
+        self.state
+            .ms_exit_local
             .retain(|(core, _), _| live_ids.binary_search(core).is_ok());
     }
 
     /// Set this core's manual-strategy mode, which is terminal state and stays here.
     ///
     /// Nothing is sent to the core here: the strategy travels with the order instead
-    /// ([`ManualOrderTerms::strategy_id`]), so Moonbot's own manual-strategy switch is left exactly
-    /// where its user put it, and two terminals on one core can sit on different strategies. The
-    /// one write happens at order time and only with the mode OFF: the exit barrier switches the
-    /// core's own mode off so a bare order is not handed to the strategy that switch names.
+    /// ([`super::ManualOrderTerms::strategy_id`]), so Moonbot's own manual-strategy switch is left
+    /// exactly where its user put it, and two terminals on one core can sit on different
+    /// strategies. The one write happens at order time and only with the mode OFF: the exit
+    /// barrier switches the core's own mode off so a bare order is not handed to the strategy that
+    /// switch names.
     ///
     /// Args:
     ///     core: Core whose mode is being set.
     ///     on: Whether manual-strategy mode is enabled.
     ///     id: Selected strategy, or `0` to keep the stored selection while only `on` changes.
-    pub(crate) fn set_manual_strat(&mut self, core: CoreId, on: bool, id: u64) -> u64 {
+    pub fn set_manual_strat(&mut self, core: CoreId, on: bool, id: u64) -> u64 {
         // Name resolved here, while the snapshot is at hand, and the id PINNED alongside it: this
         // is the moment the trader actually chose, and every later order must go to that same
         // strategy rather than to whatever the name resolves to at the time.
         //
         // An id that resolves to nothing keeps the stored pair rather than clearing it — that is a
         // strategy list which has not arrived, not a trader deselecting anything.
-        let resolved = self.manual_strategy_name(core, id).map(str::to_string);
+        let resolved = self
+            .view()
+            .manual_strategy_name(core, id)
+            .map(str::to_string);
         let (strategy, id) = match resolved {
             Some(name) => (name, id),
             None => {
@@ -77,14 +82,15 @@ impl Backend {
                         moon_core::feed::core_label(core)
                     );
                 }
-                self.stored_manual_strat(core)
+                self.view()
+                    .stored_manual_strat(core)
                     .map(|stored| (stored.strategy.trim().to_string(), stored.id))
                     .unwrap_or_default()
             }
         };
         // Everything this setter does not own is carried over: `mb_logic` is a separate switch in
         // the same popup, and rebuilding the state around a selection must not reset it.
-        let mb_logic = self.ms_mb_logic(core);
+        let mb_logic = self.view().ms_mb_logic(core);
         let next = ManualStratState {
             on,
             strategy,
@@ -93,15 +99,17 @@ impl Backend {
         };
         // Held hotkeys repeat, and a re-selection of the same strategy is the common case; writing
         // unconditionally would raise `config_dirty` and buy a full encrypted save each repeat.
-        if self.stored_manual_strat(core) == Some(&next) {
+        if self.view().stored_manual_strat(core) == Some(&next) {
             return id;
         }
         self.update_server(core, |server| server.manual_strategy = Some(next.clone()));
         id
     }
+}
 
+impl<'a> ManualView<'a> {
     /// This core's stored manual-strategy mode, or `None` while it has never had one here.
-    pub(super) fn stored_manual_strat(&self, core: CoreId) -> Option<&ManualStratState> {
+    pub(super) fn stored_manual_strat(self, core: CoreId) -> Option<&'a ManualStratState> {
         self.config
             .servers
             .iter()
@@ -114,21 +122,28 @@ impl Backend {
     ///
     /// Answers "did the trader select something" independently of whether it currently resolves,
     /// which is what separates an unconfigured core from one pointing at a missing strategy.
-    pub(crate) fn selected_manual_strategy_name(&self, core: CoreId) -> Option<&str> {
+    pub fn selected_manual_strategy_name(self, core: CoreId) -> Option<&'a str> {
         let name = self.stored_manual_strat(core)?.strategy.trim();
         (!name.is_empty()).then_some(name)
     }
 
     /// Resolve a Manual-kind strategy id to its name in this core's retained snapshot.
-    pub(super) fn manual_strategy_name(&self, core: CoreId, id: u64) -> Option<&str> {
+    pub(super) fn manual_strategy_name(self, core: CoreId, id: u64) -> Option<&'a str> {
         if id == 0 {
             return None;
         }
-        crate::strategies::logic::row(self.session.store(), core, id)
+        self.session
+            .store()
+            .core(core)?
+            .strategies
+            .iter()
+            .find(|s| s.id == id)
             .filter(|row| is_manual(row))
             .map(|row| row.name.trim())
     }
+}
 
+impl ManualEdit<'_> {
     /// Seed a core's manual-strategy mode from its own snapshot, once, and only if it has none.
     ///
     /// The upgrade path: before this terminal owned the mode it lived in the core, so a trader who
@@ -138,7 +153,7 @@ impl Backend {
     /// against — arrive asynchronously and at different times.
     ///
     /// Returns whether anything was seeded, so the caller knows to repaint.
-    pub(crate) fn tick_manual_strat_seed(&mut self) -> bool {
+    pub fn tick_manual_strat_seed(&mut self) -> bool {
         // Never while the settings window holds a draft: `update_server` mirrors into that preview,
         // so a tick-driven pin would appear inside a row the user is mid-edit and be committed by
         // their Save. It settles on the next tick after the window closes.
@@ -162,7 +177,7 @@ impl Backend {
                 data.client_settings_rev,
                 data.client_settings_stale,
             );
-            if self.manual_strat_checked.get(&server.id) == Some(&key) {
+            if self.state.manual_strat_checked.get(&server.id) == Some(&key) {
                 continue;
             }
             // Marked unconditionally, because the key holds every input this pass reads: the two
@@ -238,7 +253,7 @@ impl Backend {
             }
         }
         for (core, key) in answered {
-            self.manual_strat_checked.insert(core, key);
+            self.state.manual_strat_checked.insert(core, key);
         }
         let seeded = !seeds.is_empty();
         for (core, state) in seeds {
@@ -263,7 +278,9 @@ impl Backend {
         }
         seeded
     }
+}
 
+impl<'a> ManualView<'a> {
     /// Return this core's effective manual-strategy state as `(enabled, id)`.
     ///
     /// The STORED terminal state is the only source. A core the terminal has not adopted yet reads
@@ -281,7 +298,7 @@ impl Backend {
     ///
     /// Returns:
     ///     Effective enabled state and resolved selected id.
-    pub(crate) fn manual_strat_state(&self, core: CoreId) -> (bool, u64) {
+    pub fn manual_strat_state(self, core: CoreId) -> (bool, u64) {
         let core_data = self.session.store().core(core);
         // The STORED selection, and nothing else. Reading the core's live `manual_strategy_id` here
         // as a stand-in until the seed runs is what put two real orders on the wrong strategy on
@@ -309,7 +326,7 @@ impl Backend {
     ///
     /// `FeedFlags::strategies` is a client-side filter: with it off the terminal never stores the
     /// core's strategies, so nothing that depends on resolving one against them can be answered.
-    pub(super) fn core_receives_strategies(&self, core: CoreId) -> bool {
+    pub(super) fn core_receives_strategies(self, core: CoreId) -> bool {
         self.config
             .servers
             .iter()
@@ -323,7 +340,7 @@ impl Backend {
     /// A core with no Manual strategies at all is not counted here to be broken — it reads as
     /// mode-off — and an order on it is an ordinary manual order; `manual_order_terms` warns
     /// separately when such a core still has its own switch on.
-    pub(crate) fn manual_strat_unresolved(&self, core: CoreId) -> Option<&str> {
+    pub fn manual_strat_unresolved(self, core: CoreId) -> Option<&'a str> {
         // A core whose strategy feed is switched off never receives a list, so its selection can
         // never resolve. Refusing every order forever, with the whole MS cluster hidden for the
         // same reason, would leave nothing on screen able to clear the state — the trader would
@@ -350,7 +367,7 @@ impl Backend {
     /// selection has not resolved; in both of those the core would receive an ordinary order, so a
     /// toolbar that locked TP and S on the strength of the switch alone would be disabling the very
     /// controls whose values ride along with it.
-    pub(crate) fn manual_strat_active(&self, core: CoreId) -> Option<u64> {
+    pub fn manual_strat_active(self, core: CoreId) -> Option<u64> {
         let (on, id) = self.manual_strat_state(core);
         (on && id != 0).then_some(id)
     }

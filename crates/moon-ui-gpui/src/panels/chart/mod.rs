@@ -288,7 +288,7 @@ pub struct ChartPanel {
     /// order does, and the userdata rebuild is gated on the order signature — this is what makes a
     /// restyled figure repaint at once instead of on the next order tick.
     last_fig_store_rev: u64,
-    /// `Backend::panic_rev` this panel last repainted for. The Panic Sell / Stop Panic control is
+    /// `ManualTrading::panic_rev` this panel last repainted for. The Panic Sell / Stop Panic control is
     /// a GPUI element built in `Render`, and nothing else in this observer has a reason to move for
     /// a panic state change; without this the label waits for an unrelated market tick (250 ms /
     /// 1000 ms / unbounded on a quiet market).

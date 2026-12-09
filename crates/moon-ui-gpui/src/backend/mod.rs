@@ -27,10 +27,12 @@ pub(crate) mod trade_sound;
 pub(crate) use alert_sound::AlertLeg;
 pub(crate) use favorites::FavLocal;
 pub(crate) use manual_trading::{
-    FIELD_USE_HOOK_STRATEGY, IgnoreSellLocal, MANUAL_STRATEGY_KIND, ManualOrderTerms, ManualSource,
-    ManualStop, MsExitOverlay, PendingStop, SettleKey, hook_of, manual_strategy_id,
-    strat_field_value,
+    FIELD_USE_HOOK_STRATEGY, MANUAL_STRATEGY_KIND, ManualSource, ManualStop, ManualTrading,
+    hook_of, manual_strategy_id, strat_field_value,
 };
+// Named only by the private UI-scene overlay, which keeps the manual-strategy exits it seeded.
+#[cfg(uidoc)]
+pub(crate) use manual_trading::MsExitOverlay;
 pub(crate) use open_request::{ChartHistoryScope, OpenCompareRequest, OpenMainRequest};
 pub(crate) use problem_sound::ProblemSoundState;
 

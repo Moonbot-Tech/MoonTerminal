@@ -28,7 +28,7 @@ mod rules;
 mod selection;
 mod snapshots;
 
-pub(crate) use selection::{feed_admits, newest_per_market};
+pub(crate) use moon_app::detects::{feed_admits, newest_per_market};
 
 #[cfg(test)]
 mod tests;
@@ -50,9 +50,10 @@ use rust_i18n::t;
 use crate::workspace::scope_marker::ScopeMarker;
 
 use crowd::DetectOrigin;
+use moon_app::detects::detect_expired;
 use rules::{
-    crowd_card_yields, detect_expired, detection_core_visible, detection_route_visible,
-    detects_sig, empty_feed_text, should_select_detection_core,
+    crowd_card_yields, detection_core_visible, detection_route_visible, detects_sig,
+    empty_feed_text, should_select_detection_core,
 };
 
 /// Number of latest five-minute OHLC buckets retained for a card's candle chart, approximately two
@@ -445,14 +446,13 @@ impl DetectsPanel {
             let color = crate::core_color::core_color(&b.config.servers, id)
                 .unwrap_or(DEFAULT_SERVER_COLOR);
             let last = self.last_seq.get(&id).copied().unwrap_or(0);
-            let fresh = selection::newest_per_market(d.detects.iter().map(|det| &**det), last);
+            let fresh = newest_per_market(d.detects.iter().map(|det| &**det), last);
             if fresh.is_empty() {
                 continue;
             }
             self.last_seq.insert(id, fresh[0].seq);
             for det in fresh.into_iter().rev() {
-                let Some(ttl) =
-                    selection::feed_admits(det, show_add_to_chart, b.alert_duration_s(), now_ms)
+                let Some(ttl) = feed_admits(det, show_add_to_chart, b.alert_duration_s(), now_ms)
                 else {
                     continue;
                 };

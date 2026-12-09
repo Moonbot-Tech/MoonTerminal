@@ -258,7 +258,7 @@ impl ChartPanel {
                         this.chart_labels.clone(),
                         this.default_kind,
                     ),
-                    b.panic_rev,
+                    b.manual.panic_rev(),
                     b.fav_rev,
                     this.ban_lists_rev(b),
                 )
@@ -492,7 +492,7 @@ impl ChartPanel {
                         this.chart_labels.clone(),
                         this.default_kind,
                     ),
-                    b.panic_rev,
+                    b.manual.panic_rev(),
                     b.fav_rev,
                     this.ban_lists_rev(b),
                 )
