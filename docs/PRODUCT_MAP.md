@@ -32,7 +32,11 @@ feature — a row in the map, a new user word — a row in the dictionary.
 
 - `crates/moon-core` — data and state: config, themes, report and
   analytics DBs, figures, venue, market/source (order books, ticks).
-- `crates/moon-chart` — chart drawing (layers, figures, volumes).
+- `crates/moon-chart` — chart math and geometry (axes, view, order lines, figures, volumes); the
+  drawing itself is `chartdx` in `moon-ui-gpui`.
+- `crates/moon-tape-model` — the Tuner's trade model: replays closed trades on recorded tape,
+  compares the replay with the reported fills, and searches strategy settings; the terminal reads
+  reports, ticks, quotes and candles and passes them in (`moon-core` re-exports its API).
 - `crates/moon-tg` — Telegram bot reports, navigation and Mini App routes,
   shared by the terminal and the station through `TgHost`; transport stays in
   `moon-core::telegram`.
@@ -184,7 +188,8 @@ strategy-name mask everywhere.
 **Strategies**: a tree with file-manager operations, order and folders —
 as on the core, human labels under Moonbot field names (on by
 default), editing a field = the core confirms it actually applied,
-filter by exchange, copy between cores, deleting empty folders in bulk (the selected ones, or
+filter by exchange, copy between cores, copy a settings section between strategies (as
+MoonBot's chapter text, so it pastes both ways with MoonBot's editor), deleting empty folders in bulk (the selected ones, or
 in every visible core; folders holding strategies are left alone).
 
 **Core status**: grouping by servers/IP, live CPU/RAM/ping charts
