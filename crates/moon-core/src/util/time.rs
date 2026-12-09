@@ -5,13 +5,13 @@
 //! consumed by `db` report timestamps and config/strategy backup snapshot directory names.
 //! User-selected civil display belongs to `display_time` instead.
 
+#[cfg(feature = "test-support")]
+pub(crate) use moon_market_record::clock::FrozenClock;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use moon_market_record::clock::{freeze_clock, frozen_clock};
 pub use moon_market_record::clock::{
     now, now_unix_ms, now_unix_ms_i64, now_unix_secs, pin_clock, unix_ms_i64_of,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use moon_market_record::clock::{freeze_clock, frozen_clock};
-#[cfg(feature = "test-support")]
-pub(crate) use moon_market_record::clock::FrozenClock;
 
 /// Format minutes as zero-padded `HH:MM` without wrapping at midnight.
 /// Callers that display a time of day apply their own day modulo before calling.

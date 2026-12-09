@@ -1,8 +1,7 @@
 //! Contract for compact UTC timestamps used in snapshot directory names.
 
 use super::{
-    STAMP_MAX, STAMP_MIN, format_hhmm, format_week_endpoint, local_utc_offset_ms,
-    utc_stamp_compact,
+    STAMP_MAX, STAMP_MIN, format_hhmm, format_week_endpoint, local_utc_offset_ms, utc_stamp_compact,
 };
 
 /// Wrapping at midnight would change draft and tuner labels for unrestricted minute values.

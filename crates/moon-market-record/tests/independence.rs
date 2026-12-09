@@ -26,11 +26,18 @@ fn check_dependencies(manifest: &toml::Table) {
                 .and_then(toml::Value::as_str)
                 .unwrap_or(name);
             let forbidden = |name| {
-                matches!(name, "moon-core" | "moon-ui-gpui" | "moonproto" | "keyring" | "gpui" | "moon-gpui")
+                matches!(
+                    name,
+                    "moon-core" | "moon-ui-gpui" | "moonproto" | "keyring" | "gpui" | "moon-gpui"
+                )
             };
-            assert!(!forbidden(name) && !forbidden(package), "forbidden market dependency: {name}");
             assert!(
-                package == "moon-tape-model" || !options.is_some_and(|table| table.contains_key("path")),
+                !forbidden(name) && !forbidden(package),
+                "forbidden market dependency: {name}"
+            );
+            assert!(
+                package == "moon-tape-model"
+                    || !options.is_some_and(|table| table.contains_key("path")),
                 "local market dependency: {name}"
             );
         }

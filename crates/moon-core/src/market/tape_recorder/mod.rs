@@ -81,8 +81,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use donor::{Donor, Reply};
-pub use peek::{RecorderSpan, TapeMiss, TradeTape, market_tape, trade_tape};
 pub use moon_market_record::ids::TradeId;
+pub use peek::{RecorderSpan, TapeMiss, TradeTape, market_tape, trade_tape};
 use plan::{Filing, KeyTask, QUIET_TAIL_MS};
 pub(crate) use retention::phase_name as retention_phase;
 

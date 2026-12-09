@@ -8,5 +8,11 @@ fn gap_is_a_timed_negative_price_sentinel() {
     assert_eq!(point.price, -1.0);
     assert_eq!(point.price, PRICE_LINE_GAP);
     assert!(point.is_gap());
-    assert!(!PricePoint { time_ms: 42.0, price: 1.0 }.is_gap());
+    assert!(
+        !PricePoint {
+            time_ms: 42.0,
+            price: 1.0
+        }
+        .is_gap()
+    );
 }

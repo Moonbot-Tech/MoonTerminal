@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use moon_tape_model::coverage::Coverage;
 use crate::venue::Venue;
+use moon_tape_model::coverage::Coverage;
 
 /// Identifier of the core that owns a trade or supplies a market.
 pub type CoreId = u64;

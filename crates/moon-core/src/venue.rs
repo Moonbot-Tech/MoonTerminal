@@ -19,7 +19,9 @@
 
 use crate::account::{AccountIdentity, AccountKey};
 use crate::feed::ExchangeId;
-pub use moon_market_record::venue::{Brand, MarketKind, Venue, WalletScope, deep_volume_is_quote, venue};
+pub use moon_market_record::venue::{
+    Brand, MarketKind, Venue, WalletScope, deep_volume_is_quote, venue,
+};
 
 pub mod caption;
 pub mod market;
