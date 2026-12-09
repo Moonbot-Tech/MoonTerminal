@@ -71,7 +71,7 @@ pub(super) fn fetch(
         .map_err(|error| FetchError::Transient(error.to_string()))?;
     let status = response.status().as_u16();
     let notice = super::notice_from_headers(status, response.headers());
-    super::publish_exchange_notice(notice);
+    super::set_exchange_notice(notice);
     if status == 429 || status == 418 {
         let _ = response.into_body().read_to_string();
         return Err(FetchError::Throttled {

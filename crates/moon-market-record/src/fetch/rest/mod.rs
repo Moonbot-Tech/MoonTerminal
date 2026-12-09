@@ -84,14 +84,20 @@ pub fn exchange_notice() -> ExchangeNotice {
     EXCHANGE_NOTICE.with(|cell| cell.get())
 }
 
-/// Publish a response notice on this thread for callers sharing the gate's page protocol.
-#[doc(hidden)]
-pub fn publish_exchange_notice(notice: ExchangeNotice) {
+/// Publish a decoded response notice on this thread.
+fn set_exchange_notice(notice: ExchangeNotice) {
     EXCHANGE_NOTICE.with(|cell| cell.set(notice));
 }
 
+/// Inject a synthetic response notice without calling a venue.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn publish_exchange_notice(notice: ExchangeNotice) {
+    set_exchange_notice(notice);
+}
+
 fn clear_exchange_notice() {
-    publish_exchange_notice(ExchangeNotice::default());
+    set_exchange_notice(ExchangeNotice::default());
 }
 
 /// Read the two headers the gate acts on. Header names are matched case-insensitively.
@@ -306,7 +312,7 @@ pub(super) fn decode_and_classify(
     let notice = notice_from_headers(status, response.headers());
     // Published before the body is read, so a 429 and a JSON failure still carry the weight
     // header. The worker reads it on this same thread before the next fetch clears it.
-    publish_exchange_notice(notice);
+    set_exchange_notice(notice);
     if status == 429 || status == 418 {
         // Drain the body so the connection can be reused, then stop. The status is the
         // classification: a rate-limit body is not an unknown-symbol verdict.

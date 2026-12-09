@@ -649,7 +649,7 @@ where
             // The focus can require many pages. Show its already-walked span before the tile
             // completes, but do not publish non-focus tiles that a budget may later discard.
             if is_focus && page.next.is_some() {
-                if let Some(span) = walked_part(
+                if let Some(span) = walked_span(
                     &covered,
                     (slice_from, slice_to),
                     &ticks[start_len..],
@@ -681,10 +681,10 @@ where
         return TickVerdict::Abandoned(stop_reason.unwrap_or(TickAbandon::Empty));
     }
     // Add the interrupted tile's own paid-for stretch — the part of it its pagination direction
-    // proves walked, see `walked_part` — so those rows are served rather than reclaimed by the
+    // proves walked, see `walked_span` — so those rows are served rather than reclaimed by the
     // clip in `serve_ticks`. It coalesces with the completed stretch it abuts, or stands alone.
     if let Some((slice_from, slice_to, start, cursor)) = interrupted {
-        if let Some(span) = walked_part(&covered, (slice_from, slice_to), &ticks[start..], cursor) {
+        if let Some(span) = walked_span(&covered, (slice_from, slice_to), &ticks[start..], cursor) {
             covered.add(span);
         }
     }
@@ -729,7 +729,7 @@ where
 /// Returns:
 ///     The proven stretch, to be added to `covered` — it coalesces with the stretch it abuts
 ///     or stands alone, so no unwalked ground is ever claimed either way.
-pub fn walked_part(
+fn walked_span(
     covered: &Coverage,
     slice: (i64, i64),
     rows: &[Tick],
@@ -748,4 +748,16 @@ pub fn walked_part(
         _ if covered.is_empty() => Some((lo, hi)),
         _ => None,
     }
+}
+
+/// Expose the interrupted-page coverage calculation to host regression tests.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn walked_part(
+    covered: &Coverage,
+    slice: (i64, i64),
+    rows: &[Tick],
+    cursor: Option<TradeCursor>,
+) -> Option<(i64, i64)> {
+    walked_span(covered, slice, rows, cursor)
 }
