@@ -1,6 +1,6 @@
 //! Durable store for measured per-core clock offsets, backing [`crate::db::report_axis`].
 //!
-//! One append-only segment per adopted offset change: `report_axis`'s own module doc forbids
+//! One append-only segment per adopted offset change: [`moon_report_model::report_axis`] forbids
 //! retroactively correcting a stored value, so a new measurement opens a new row rather than
 //! rewriting an earlier one. [`load_all`] is the money-critical read: a skewed core's rows are
 //! wrong money if the offset silently collapses to empty on a read failure, so absence and
@@ -8,10 +8,10 @@
 
 use std::collections::HashMap;
 
+use moon_report_model::report_axis::{OffsetSegment, OffsetSegmentError};
 use rusqlite::Connection;
 
 use crate::db::read_fail::read_fail;
-use crate::db::report_axis::{MAX_OFFSET_SECS, MIN_OFFSET_SECS, OffsetSegment};
 use crate::db::{FailKind, ReadFail, ReadResult};
 
 pub(super) const TABLE: &str = "core_time_offset";
@@ -228,28 +228,29 @@ pub fn load_all(conn: &Connection) -> ReadResult<HashMap<u64, Vec<OffsetSegment>
             ));
         }
 
-        let Ok(offset_secs) = i32::try_from(offset_secs) else {
-            return Err(inconsistent("offset_secs does not fit the declared range"));
-        };
-        if !(MIN_OFFSET_SECS..=MAX_OFFSET_SECS).contains(&offset_secs) {
-            return Err(inconsistent("offset_secs outside the plausible zone band"));
-        }
         // ORDER BY already sorts ascending; a same-core row that does not strictly advance
         // `from_utc` is either a duplicate key or an out-of-order scan, neither possible from a
         // healthy PRIMARY KEY (core_uid, from_utc) and therefore a corruption signal.
-        if let Some((last_core, last_from_utc)) = last_key {
-            if last_core == core_uid && last_from_utc >= from_utc {
-                return Err(inconsistent(
-                    "duplicate or non-ascending from_utc for one core",
-                ));
-            }
-        }
+        let previous_from_utc = last_key
+            .filter(|&(last_core, _)| last_core == core_uid)
+            .map(|(_, last_from_utc)| last_from_utc);
+        let segment = OffsetSegment::try_from_stored(from_utc, offset_secs, previous_from_utc)
+            .map_err(|error| {
+                inconsistent(match error {
+                    OffsetSegmentError::OffsetDoesNotFit => {
+                        "offset_secs does not fit the declared range"
+                    }
+                    OffsetSegmentError::OffsetOutsideZoneBand => {
+                        "offset_secs outside the plausible zone band"
+                    }
+                    OffsetSegmentError::NonAscendingSegment => {
+                        "duplicate or non-ascending from_utc for one core"
+                    }
+                })
+            })?;
         last_key = Some((core_uid, from_utc));
 
-        out.entry(core_uid as u64).or_default().push(OffsetSegment {
-            from_utc,
-            offset_secs,
-        });
+        out.entry(core_uid as u64).or_default().push(segment);
     }
     Ok(out)
 }

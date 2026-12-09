@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use rusqlite::types::Value;
 
+use crate::db::ReportAxisLoad;
+
 use super::filter::{self, Reason, Residual, TradeFilter};
 use super::{Scope, read_error};
 

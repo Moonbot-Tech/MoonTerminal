@@ -30,7 +30,16 @@ pub(crate) mod read_fail;
 mod reader_budget;
 mod rep;
 pub(crate) use rep::load_checkpoint;
-pub mod report_axis;
+/// Report timestamp conversion and its SQLite loading adapter.
+pub mod report_axis {
+    pub use moon_report_model::report_axis::{
+        MAX_OFFSET_SECS, MIN_OFFSET_SECS, OffsetSegment, ReportAxis, ReportStamp, RowOffsetGroup,
+    };
+
+    pub use super::report_axis_load::ReportAxisLoad;
+    pub(in crate::db) use super::report_axis_load::bounded_or_terms;
+}
+mod report_axis_load;
 mod report_read;
 pub mod report_recovery;
 mod sql_sum;
@@ -61,7 +70,9 @@ pub(crate) use reader_budget::{READER_BUDGET, in_use as readers_in_use};
 pub(crate) use rep::core_offset::{latest_segment, latest_source as latest_offset_source};
 pub use rep::{DbMsg, ReportSink};
 pub(crate) use rep::{OPEN_ROWS_PAGE, ReportStart};
-pub use report_axis::{MAX_OFFSET_SECS, MIN_OFFSET_SECS, OffsetSegment, ReportAxis, ReportStamp};
+pub use report_axis::{
+    MAX_OFFSET_SECS, MIN_OFFSET_SECS, OffsetSegment, ReportAxis, ReportAxisLoad, ReportStamp,
+};
 pub use report_read::{
     CHART_TRADE_HISTORY_ATTACH, COLUMNS_ADDED_SINCE_V2, ChartTradeHistory, ChartTradeRecord,
     DISPLAY_COLUMNS, MINI_ENTRY_VOLUME_RATE_COLUMN, NOTIFY_ENTRY_VOLUME_NATIVE_COLUMN,

@@ -8,6 +8,7 @@
 
 use super::*;
 use moon_core::applog::pager::{self, FilePager};
+use moon_core::db::ReportAxisLoad;
 use moon_ui::MoonButton;
 
 /// Width of the time field: room for `HH:MM:SS` and the clear button.

@@ -3,7 +3,7 @@
 use rusqlite::Connection;
 use rusqlite::types::Value;
 
-use super::super::report_axis::ReportAxis;
+use super::super::report_axis::{ReportAxis, ReportAxisLoad};
 use super::super::valuation::ValuationMode;
 use super::super::{ProfitMetric, QuoteBreakdown, ReadFail, ReadResult, SideFilter};
 
@@ -174,7 +174,7 @@ impl Query {
     /// keeps both inside the caller's pinned snapshot, so every branch of one read — the period
     /// predicate, the bucketing scalars, the rows themselves — describes one state of the world.
     ///
-    /// FAILS CLOSED through [`ReportAxis::load`]: an unreadable measurement stops the read instead
+    /// FAILS CLOSED through [`ReportAxisLoad::load`]: an unreadable measurement stops the read instead
     /// of quietly becoming the identity axis, which on a skewed core is the wrong-money axis.
     ///
     /// Args:

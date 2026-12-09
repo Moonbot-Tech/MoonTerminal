@@ -6,15 +6,15 @@
 //!
 //! - **CORE-LOCAL** — `orders_rep.buydate` / `sellsetdate` / `closedate`,
 //!   `buydatems` / `sellsetdatems` / `closedatems` (same axis, same authority, whole milliseconds
-//!   instead of whole seconds), [`crate::feed::CoreLogLine::time_ms`],
+//!   instead of whole seconds), `moon_core::feed::CoreLogLine::time_ms`,
 //!   MoonBot's own trade-log filenames, and the `WorkingTime` schedule strings the tuner writes
 //!   back. Authority: the MoonBot machine's wall clock. `db::rep::apply_upsert` stores every
 //!   replicated field verbatim, so whatever second the core sent is exactly what lands in the
 //!   table, with no zone recorded anywhere beside it.
 //! - **TRUE UTC** — candles and trades (MoonProto normalizes those on the wire),
-//!   [`crate::util::time::now_unix_ms`], [`crate::feed::CoreLogLine::recv_ms`], the spot-rate
+//!   `moon_core::util::time::now_unix_ms`, `moon_core::feed::CoreLogLine::recv_ms`, the spot-rate
 //!   minutes behind `db::valuation`, and `strat_db`'s version boundaries. Authority: this machine.
-//! - **DISPLAY** — anything rendered through [`crate::util::display_time`] or the `mt_*` SQL
+//! - **DISPLAY** — anything rendered through `moon_core::util::display_time` or the `mt_*` SQL
 //!   scalars in the user's selected IANA zone.
 //!
 //! Treating a CORE-LOCAL second as TRUE UTC is the bug this module closes. It is not only a
@@ -86,6 +86,48 @@ pub struct OffsetSegment {
     pub from_utc: i64,
     /// Seconds east of UTC on the core's clock: `core_clock - true_utc`.
     pub offset_secs: i32,
+}
+
+/// A stored offset or segment boundary that cannot form a trusted history.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OffsetSegmentError {
+    /// A stored offset cannot be represented in the model's seconds field.
+    OffsetDoesNotFit,
+    /// A stored offset falls outside the range of real time zones.
+    OffsetOutsideZoneBand,
+    /// A core's timestamp repeats or precedes its preceding segment.
+    NonAscendingSegment,
+}
+
+impl OffsetSegment {
+    /// Validate a stored segment against the preceding boundary for the same core.
+    pub fn try_from_stored(
+        from_utc: i64,
+        offset_secs: i64,
+        previous_from_utc: Option<i64>,
+    ) -> Result<Self, OffsetSegmentError> {
+        let offset_secs =
+            i32::try_from(offset_secs).map_err(|_| OffsetSegmentError::OffsetDoesNotFit)?;
+        if !(MIN_OFFSET_SECS..=MAX_OFFSET_SECS).contains(&offset_secs) {
+            return Err(OffsetSegmentError::OffsetOutsideZoneBand);
+        }
+        if previous_from_utc.is_some_and(|previous| previous >= from_utc) {
+            return Err(OffsetSegmentError::NonAscendingSegment);
+        }
+        Ok(Self {
+            from_utc,
+            offset_secs,
+        })
+    }
+}
+
+/// A read failure or invalid row in persisted offset history.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OffsetHistoryError<E> {
+    /// The source could not read or decode a history row.
+    Unreadable(E),
+    /// A stored segment failed validation.
+    InvalidSegment(OffsetSegmentError),
 }
 
 /// One replicated report instant, core-local, tagged by the precision the core supplied.
@@ -175,6 +217,26 @@ impl ReportAxis {
         Self { segments, zone }
     }
 
+    /// Build an axis from persisted `(core_uid, from_utc, offset_secs)` rows in source order.
+    ///
+    /// Each core's rows must advance strictly in time. Stop on the first invalid or unreadable
+    /// row so damaged history cannot be mistaken for an empty or partially measured one.
+    pub fn try_from_history<E>(
+        rows: impl IntoIterator<Item = Result<(u64, i64, i64), E>>,
+        zone: Tz,
+    ) -> Result<Self, OffsetHistoryError<E>> {
+        let mut segments: HashMap<u64, Vec<OffsetSegment>> = HashMap::new();
+        for row in rows {
+            let (core_uid, from_utc, offset_secs) = row.map_err(OffsetHistoryError::Unreadable)?;
+            let core_segments = segments.entry(core_uid).or_default();
+            let previous_from_utc = core_segments.last().map(|last| last.from_utc);
+            let segment = OffsetSegment::try_from_stored(from_utc, offset_secs, previous_from_utc)
+                .map_err(OffsetHistoryError::InvalidSegment)?;
+            core_segments.push(segment);
+        }
+        Ok(Self { segments, zone })
+    }
+
     /// Overlay a live observation on the dated segments loaded from disk.
     pub fn observe(&mut self, uid: u64, segment: OffsetSegment) {
         if !(MIN_OFFSET_SECS..=MAX_OFFSET_SECS).contains(&segment.offset_secs)
@@ -187,27 +249,6 @@ impl ReportAxis {
             Ok(i) => segments[i] = segment,
             Err(i) => segments.insert(i, segment),
         }
-    }
-
-    /// Load every measured offset from the replica and pair it with a display zone.
-    ///
-    /// FAILS CLOSED, and that is the whole reason this returns a [`ReadResult`] rather than an
-    /// axis: on a skewed core the identity axis is the WRONG-MONEY axis, so a measurement that
-    /// cannot be read must stop the read rather than quietly become "no measurement". An ABSENT
-    /// table is a different fact and is not a failure — a fresh install genuinely has nothing
-    /// measured — and [`crate::db::rep::core_offset::load_all`] is what keeps the two apart.
-    ///
-    /// Args:
-    ///     conn: Open report reader or pinned snapshot.
-    ///     zone: Display zone the corrected instants are finally rendered in.
-    ///
-    /// Returns:
-    ///     The axis in force, or a classified read failure.
-    pub fn load(conn: &rusqlite::Connection, zone: Tz) -> crate::db::ReadResult<Self> {
-        Ok(Self::from_measured(
-            crate::db::rep::core_offset::load_all(conn)?,
-            zone,
-        ))
     }
 
     /// Return the display zone corrected instants are rendered in.
@@ -580,35 +621,6 @@ pub struct RowOffsetGroup {
     pub local_from: Option<i64>,
     /// Exclusive raw local-timestamp end; the latest segment is unbounded above.
     pub local_to: Option<i64>,
-}
-
-/// Most operands [`bounded_or_terms`] leaves side by side in one flat `OR` chain.
-const FLAT_OR_TERMS: usize = 64;
-
-/// Fold the operands of a per-segment disjunction so its expression depth stays bounded.
-///
-/// SQLite parses `a OR b OR c` as a left-deep tree and refuses to prepare one deeper than
-/// `SQLITE_MAX_EXPR_DEPTH` (1000), so one operand per [`RowOffsetGroup`] put a long clock-offset
-/// history past it (`Expression tree is too large`, #1372). Past [`FLAT_OR_TERMS`] operands,
-/// consecutive runs are wrapped into parenthesised sub-disjunctions, repeatedly, until at most
-/// that many remain: depth grows with the logarithm of the count instead of the count. Operand
-/// order is kept, so positional `?` parameters still bind in emission order, and SQLite's WHERE
-/// analysis splits nested `OR`s back into one term list, so the plan does not change. At or
-/// below the limit the operands come back untouched, keeping every ordinary history's SQL text.
-///
-/// Args:
-///     terms: Disjunction operands, each a complete boolean expression.
-///
-/// Returns:
-///     At most [`FLAT_OR_TERMS`] operands meaning the same disjunction, for the caller's own join.
-pub(in crate::db) fn bounded_or_terms(mut terms: Vec<String>) -> Vec<String> {
-    while terms.len() > FLAT_OR_TERMS {
-        terms = terms
-            .chunks(FLAT_OR_TERMS)
-            .map(|chunk| format!("(({}))", chunk.join(") OR (")))
-            .collect();
-    }
-    terms
 }
 
 #[cfg(test)]

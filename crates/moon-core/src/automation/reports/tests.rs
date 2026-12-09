@@ -1,6 +1,7 @@
 //! An empty authorization must never reach the report layer's empty-means-all convention.
 
 use super::*;
+use crate::db::ReportAxisLoad;
 
 /// Empty core selection would otherwise invoke the report layer's all-core default.
 #[test]

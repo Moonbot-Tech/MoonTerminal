@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::config::{AppConfig, ServerConfig};
-use crate::db::ReportTx;
+use crate::db::{ReportAxisLoad, ReportTx};
 use crate::feed::{
     self, ConnStatus, CoreTgEvent, CoreTimeOffsetStatus, EngineActionResult, ExchangeId,
     FeedHandle, FeedMsg, FeedWakeTx,
@@ -384,11 +384,9 @@ impl SessionManager {
     /// Publish one `FeedMsg::TimeOffset` per core with a durable segment, so a restart does not
     /// show a previously-measured core as "never measured" until its next live sample arrives.
     ///
-    /// Reads through [`crate::db::ReportAxis::load`] — its module doc names it "the one seam
-    /// that leaves it" — rather than `db::rep::core_offset::load_all` directly: the latter sits
-    /// behind `db`'s private `rep` module and is not reachable from `session`. A read failure is
-    /// logged and skipped entirely rather than treated as "nothing measured": on a skewed core
-    /// the empty axis is the wrong-money axis.
+    /// [`ReportAxisLoad::load`] reads the stored measurements through the report database's
+    /// adapter. A read failure is logged and skipped because an empty axis could misrepresent
+    /// a core with a measured offset as unmeasured.
     ///
     /// Returns:
     ///     Nothing; each active core with a durable segment receives its seeded status.

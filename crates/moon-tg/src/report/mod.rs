@@ -7,7 +7,7 @@ use moon_core::{
     config::{
         CoreGroup, ReportLayout, telegram_access::TelegramReportAccess, telegram_menu::ReportBasis,
     },
-    db::{self, QuoteBreakdown, ReportFilter, RowScope},
+    db::{self, QuoteBreakdown, ReportAxisLoad, ReportFilter, RowScope},
     telegram::{
         report::{ReportRequest, ReportScope},
         runtime::Response,
