@@ -140,5 +140,9 @@ tempfile = "3"
 name = "market_store_golden"
 required-features = ["test-support"]
 
+[[test]]
+name = "market_store_upgrade"
+required-features = ["test-support"]
+
 [lints]
 workspace = true
