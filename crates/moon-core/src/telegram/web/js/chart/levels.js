@@ -53,7 +53,7 @@ export const levelsMethods = {
         return null;
     },
 
-    // The movable line (an own order's pending buy, take or stop) nearest `y`, within a finger's
+    // The movable line (an own order's unfilled entry, take or stop) nearest `y`, within a finger's
     // reach, or null.
     lineNear: function (y) {
         var h = this.canvas.getBoundingClientRect().height;

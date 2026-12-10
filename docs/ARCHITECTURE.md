@@ -1162,8 +1162,19 @@ returns `None` before a channel, thread, path, listener, or helper process.**
 - **The Mini App page: native ES modules, layered, themed from Rust.** The page is served from
   `moon-core/src/telegram/web/` with no bundler: `index.html`, one module script `js/app.js`, the
   stylesheets under `css/`, every file embedded by the table in `web/assets.rs` and served under its
-  own path (`text/javascript` for modules, `no-store` like the API); `/` fills in the labels and a
-  `<link rel="modulepreload">` per module, so the WebView fetches the whole graph at once.
+  own path behind one versioned prefix `/v/<hash>` (`text/javascript` for modules); `/` fills in
+  the labels, that prefix (`__ASSET_BASE__`) and a `<link rel="modulepreload">` per module, so the
+  WebView fetches the whole graph at once.
+  - **Caching.** `/` is `no-store`, like the API: it carries the labels and names the prefix. Every
+    file under the prefix is `max-age=31536000, immutable`. The hash is a SHA-256 over every served
+    path and body, `/theme.css` included (`assets::base`), so any changed byte moves the whole page
+    to a new prefix and the host answers no other one (`404`): a page never mixes two builds'
+    modules, and a reopened WebView asks for `/` alone and takes the ~100 files from its HTTP cache
+    without revalidating each. Measured on 2026-12-10 through a real quick tunnel with 150 ms /
+    4 Mbit/s emulated on top: a repeat open fell from 98 requests and ~900 ms to 1 request and
+    ~210 ms. ETag/`304` was rejected: it keeps the 98 round trips, and Cloudflare weakens a strong
+    ETag when it compresses, so a strict match never hits. A quick tunnel's address changes with
+    every start, and the WebView's cache with it: the first open after a start is always cold.
   - **Where code goes.** `js/core/` — the API client (one FIFO queue, retries, intent ids), the
     Telegram session, labels (`tr`/`trf`), formatting, storage, haptics, the tab data cache, the
     shown tab and the bare DOM helpers (`el`, `clear`); no components and no tab knowledge. `js/ui/` — one component per module
@@ -1298,7 +1309,7 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   cursor like a touchpad, with the book's quantity and the distance from the last price beside
   the book and the tape's bought/sold quantities over the volume interval; a double tap there is
   Long (Buy), a two-finger tap Short. Long-press an own line and drag it; hold Cancel Buy or Panic
-  Sell 0.6 s. A pending entry draws no stop line; a trailing target (`trail_take`) is a thin line that is never dragged, and a level kind the page does not know is left out. Every write
+  Sell 0.6 s. An unfilled entry is drawn as the terminal draws it: in the unfilled entry colour, dashed while a buy condition holds it (`buy`) and solid as a plain limit (`buy_placed`); a filled one is `entry`. A pending entry draws no stop line; a trailing target (`trail_take`) is a thin line that is never dragged, and a level kind the page does not know is left out. Every write
   (`/api/chart/order|move|take|cancel_buys|join|split|leverage`) carries a fresh `intent`, is sent
   once and never retried in the queue; its outcome is a toast over the chart (the host's `sent`
   report in green, a refusal in red, a check in amber) with a haptic. A write whose reply is lost
@@ -1360,16 +1371,22 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   dropped, counted), a changed book or a changed tape state; `{"t":"hb"}` after 20 s of silence
   keeps the quick tunnel from dropping it (it does after ~125 s idle), and a ping every 20 s, busy
   market or not, gets the pong that is the page's only sign of life (none for 60 s: the socket is
-  gone). A socket takes one of the listener's four slots only once its first message carried a
-  credential; until then it sits in a pool of its own (four, the oldest cut for a newcomer, and
-  any whose first message has not fully arrived within 10 s cut on the next upgrade), so a peer
+  gone). A socket takes one of the listener's four slots only once the host admitted it, whose
+  answer says whose chart it is: viewers' sockets hold at most three of the four together, so the
+  owner always finds one free (and may hold all four), and a viewer past that share is closed
+  `1013` and stays on the poll; while the host answers, a socket holds one of four places for
+  admissions in flight, so threads and host work stay bounded. Until its first message has arrived it sits in a pool of its own
+  (four, the oldest cut for a newcomer, and any whose first message has not fully arrived within
+  10 s cut on the next upgrade), so a peer
   without a credential can neither hold a slot nor run up threads — a burst of new connections
   can still cut a page in the round trip before its first message, which then stays on the poll
   and retries on its backoff. Every 10 s it asks
   the host again, which renews the lease and ends the socket when the grant or the core goes; an
   unpaired chat or a launch past the hour is closed on the next read. Close codes: `4400` bad first
-  message, `4401` no credential, `4403` refused, `4404` core or market refused, `1013` busy or the
-  cap (four admitted sockets per listener, one thread each, 256 KiB stack), `1001` listener
+  message, `4401` no credential, `4403` refused, `4404` core or market refused, `1013` busy, the
+  cap (four admitted sockets per listener, one thread each, 256 KiB stack) or the viewers' share
+  (three of the four; a renewal that finds a chat demoted to a viewer recounts its socket, and one
+  past the share is closed the same way), `1001` listener
   stopping. The page merges the frames into the tape like a poll delta — at the cursor's
   millisecond a print is dropped only as the repeat of one already held, one for one, and a frame
   that brings a new print at the socket's cursor carries that millisecond whole, as a poll reply
@@ -1392,8 +1409,14 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   scale fitted to the candles in view only, and the zoom-out limit raised to the history's two
   hours while it is held. The candles come from their own route, `POST /api/coin/history`
   (`moon-tg` `mini_app/history.rs`), never the tape's half-second poll: the page asks after the
-  chart's first ticks answer and then once a minute, and stops for good on a 404 (an older host:
-  the tape alone, as before). On a busy pair the held prints can span less than a minute: once the
+  chart's first ticks answer and then once a minute. Any failed read, a 404 included, leaves the
+  chart the tape alone until a retry `HISTORY_RETRY_MS` (30 s) later — never a loop. A market the
+  core's catalog does not list is refused `404 market_unavailable` on the owner thread, right after
+  the grant check and before the admission slot, the read, any venue request and any `kline_fill`
+  memo key (`trade::market_listed`, the lookup `/api/chart/market` uses); while a host's catalog has
+  not arrived yet (right after a restart, or an offline core) every market reads as unlisted, so
+  the history comes back with the catalog — a known trade-off, since waving an empty catalog
+  through would reopen the hole. On a busy pair the held prints can span less than a minute: once the
   tape's first print has passed the last candle's end it asks again at once — once per answer, and
   never inside a failed read's 30 s backoff or a pending answer's 3 s wait. The answer is the 1m tab's composition at one minute — on the
   station over the lent cache, which its 1m tab does not read — (`coin_candles_from`: the kline cache's 1-minute rows, then the prints the host holds — the

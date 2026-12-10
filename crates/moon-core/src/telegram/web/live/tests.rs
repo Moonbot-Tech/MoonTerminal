@@ -7,6 +7,7 @@
 
 use std::collections::VecDeque;
 use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,8 +17,10 @@ use tungstenite::{Message, WebSocket};
 
 use super::{
     CLIENT_SILENCE, Cursor, HELLO_TIMEOUT, LiveFeed, MAX_LIVE_SOCKETS, MAX_UNADMITTED, READ_EVERY,
+    RENEW_EVERY,
 };
 use crate::config::Secret;
+use crate::config::telegram_access::TelegramReportAccess;
 use crate::telegram::web::dto::{ChartStateDto, LiveFrameDto};
 use crate::telegram::web::tests::{
     BOT_TOKEN, PAIRED_USER, signed_at, stable_unix_now, with_forged_hash,
@@ -79,7 +82,16 @@ struct Script {
     batches: Arc<Mutex<VecDeque<Vec<(i64, f64, f64, u8)>>>>,
     /// The cursor of every read, in order.
     asked: Arc<Mutex<Vec<Option<i64>>>>,
+    /// The chat's grant is gone: every admission, renewals included, is refused `Rejected`.
+    revoked: Arc<AtomicBool>,
+    /// The chat was demoted: every market is admitted under a viewer's grant.
+    demoted: Arc<AtomicBool>,
+    /// The host is stalled: admissions are taken and never answered.
+    stalled: Arc<AtomicBool>,
 }
+
+/// A market the scripted host admits under a viewer's grant; any other is the owner's.
+const VIEWER_MARKET: &str = "VIEWUSDT";
 
 /// A feed that repeats the inclusive cursor like the real host and returns the scripted prints.
 struct ScriptFeed(Script);
@@ -105,7 +117,9 @@ impl LiveFeed for ScriptFeed {
     }
 }
 
-/// A listener whose host admits every market but `GONEUSDT` with a feed over `script`.
+/// A listener whose host admits every market but `GONEUSDT` with a feed over `script` — under a
+/// viewer's grant for [`VIEWER_MARKET`] (or every market once `script.demoted`), else the
+/// owner's — refuses everything once `script.revoked`, and answers nothing once `script.stalled`.
 fn serve(script: &Script) -> MiniAppServer {
     let mut server = MiniAppServer::bind(MiniAppServerConfig {
         token: Secret::new(BOT_TOKEN),
@@ -115,12 +129,25 @@ fn serve(script: &Script) -> MiniAppServer {
     let events = server.take_events().expect("event receiver");
     let script = script.clone();
     thread::spawn(move || {
+        let mut unanswered = Vec::new();
         while let Ok(event) = events.recv() {
             if let MiniAppApiRequest::LiveOpen { market, reply, .. } = event {
-                let answer: Result<Box<dyn LiveFeed>, MiniAppApiError> = if market == "GONEUSDT" {
+                if script.stalled.load(Ordering::SeqCst) {
+                    unanswered.push(reply);
+                    continue;
+                }
+                let access = if market == VIEWER_MARKET || script.demoted.load(Ordering::SeqCst) {
+                    TelegramReportAccess::Viewer(vec![7])
+                } else {
+                    TelegramReportAccess::Owner
+                };
+                let answer = if script.revoked.load(Ordering::SeqCst) {
+                    Err(MiniAppApiError::Rejected)
+                } else if market == "GONEUSDT" {
                     Err(MiniAppApiError::NotFound)
                 } else {
-                    Ok(Box::new(ScriptFeed(script.clone())))
+                    let feed: Box<dyn LiveFeed> = Box::new(ScriptFeed(script.clone()));
+                    Ok((feed, access))
                 };
                 let _ = reply.send(answer);
             }
@@ -292,6 +319,227 @@ fn socket_cap_refuses_and_frees() {
         thread::sleep(Duration::from_millis(50));
     };
     assert!(admitted.is_some());
+    server.stop();
+}
+
+/// Open a socket and have it admitted for `market`.
+fn open_ready(port: u16, init_data: &str, market: &str) -> WebSocket<TcpStream> {
+    let mut ws = connect(port).expect("upgrade under the cap");
+    hello(&mut ws, init_data, market, None);
+    assert_eq!(next(&mut ws).expect("ready")["t"], "ready");
+    ws
+}
+
+/// Keep `sockets` answering pings for `span` and return each one's close code, `None` for a socket
+/// still open at the end. An idle test socket that read nothing would be cut for client silence.
+fn pump(sockets: &mut [WebSocket<TcpStream>], span: Duration) -> Vec<Option<u16>> {
+    let mut closed = vec![None; sockets.len()];
+    for ws in sockets.iter_mut() {
+        ws.get_ref()
+            .set_read_timeout(Some(Duration::from_millis(10)))
+            .expect("read timeout");
+    }
+    let until = Instant::now() + span;
+    while Instant::now() < until {
+        for (ws, closed) in sockets.iter_mut().zip(closed.iter_mut()) {
+            if closed.is_some() {
+                continue;
+            }
+            match ws.read() {
+                Ok(Message::Close(frame)) => {
+                    *closed = Some(frame.map_or(1005, |frame| u16::from(frame.code)));
+                }
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(error))
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(_) => *closed = Some(1006),
+            }
+        }
+    }
+    for ws in sockets.iter_mut() {
+        let _ = ws.get_ref().set_read_timeout(Some(Duration::from_secs(5)));
+    }
+    closed
+}
+
+/// Viewers hold at most every slot but one: the next viewer is closed `1013` (busy, which the page
+/// answers by staying on the poll and retrying on its backoff) while the owner is still admitted;
+/// an owner socket that leaves frees its slot for the owner, never for a viewer past the share,
+/// and a viewer that leaves frees a slot for the next viewer.
+///
+/// Mutation: claim the slot without the viewers' share (or count a viewer as the owner) — the
+/// fourth viewer is admitted and the owner is refused at the upgrade, pushed back to the poll.
+#[test]
+fn viewers_leave_a_slot_for_the_owner() {
+    let script = Script::default();
+    let mut server = serve(&script);
+    let port = server.port();
+    let fresh = signed_at(stable_unix_now());
+    let mut viewers: Vec<_> = (0..MAX_LIVE_SOCKETS - 1)
+        .map(|_| open_ready(port, &fresh, VIEWER_MARKET))
+        .collect();
+    let mut extra = connect(port).expect("the upgrade does not know the role yet");
+    hello(&mut extra, &fresh, VIEWER_MARKET, None);
+    assert_eq!(
+        next(&mut extra),
+        Err(1013),
+        "a viewer past the viewers' share must be refused as busy"
+    );
+    let owner = open_ready(port, &fresh, "BTCUSDT");
+    match connect(port) {
+        Err(tungstenite::Error::Http(response)) => assert_eq!(response.status().as_u16(), 503),
+        other => panic!("every slot is held, got {:?}", other.map(|_| ())),
+    }
+    let mut owners = vec![owner];
+    let mut leaving = owners.pop().expect("the owner socket");
+    leaving.close(None).expect("close sent");
+    let _ = next(&mut leaving);
+    // The owner's slot is free again, but not for a viewer past the share.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut again = loop {
+        if let Ok(ws) = connect(port) {
+            break ws;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the owner's slot never came back"
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
+    hello(&mut again, &fresh, VIEWER_MARKET, None);
+    assert_eq!(next(&mut again), Err(1013));
+    owners.push(open_ready(port, &fresh, "BTCUSDT"));
+    // A viewer leaving frees a viewer's slot.
+    let mut gone = viewers.pop().expect("a viewer socket");
+    gone.close(None).expect("close sent");
+    let _ = next(&mut gone);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let admitted = loop {
+        if let Ok(mut ws) = connect(port) {
+            hello(&mut ws, &fresh, VIEWER_MARKET, None);
+            if let Ok(frame) = next(&mut ws) {
+                break frame;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the viewer's slot never came back"
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(admitted["t"], "ready");
+    server.stop();
+}
+
+/// A socket counts under the grant its renewal comes back with: the owner's socket demoted to a
+/// viewer while the viewers' share is full is closed `1013` on its next renewal, which hands the
+/// slot back for the owner; and a viewer whose grant is revoked mid-stream is closed `4403` and
+/// gives its slot back.
+///
+/// Mutation: keep the role the socket was admitted under — the demoted socket keeps streaming as
+/// a fourth viewer and the owner finds no slot; drop the slot only on a clean close — the revoked
+/// viewers' slots stay held and the next viewers are refused.
+#[test]
+fn slots_follow_the_grant_on_renewal() {
+    let script = Script::default();
+    let mut server = serve(&script);
+    let port = server.port();
+    let fresh = signed_at(stable_unix_now());
+    let mut sockets: Vec<_> = (0..MAX_LIVE_SOCKETS - 1)
+        .map(|_| open_ready(port, &fresh, VIEWER_MARKET))
+        .collect();
+    sockets.push(open_ready(port, &fresh, "BTCUSDT"));
+    script.demoted.store(true, Ordering::SeqCst);
+    let closed = pump(&mut sockets, RENEW_EVERY * 3);
+    assert_eq!(
+        closed,
+        vec![None, None, None, Some(1013)],
+        "only the demoted socket, past the viewers' share, is closed"
+    );
+    script.demoted.store(false, Ordering::SeqCst);
+    sockets.pop();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let owner = loop {
+        if let Ok(mut ws) = connect(port) {
+            hello(&mut ws, &fresh, "BTCUSDT", None);
+            if let Ok(frame) = next(&mut ws) {
+                assert_eq!(frame["t"], "ready");
+                break ws;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the demoted socket's slot never came back"
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
+    sockets.push(owner);
+    script.revoked.store(true, Ordering::SeqCst);
+    let closed = pump(&mut sockets, RENEW_EVERY * 3);
+    assert_eq!(
+        closed,
+        vec![Some(4403); MAX_LIVE_SOCKETS],
+        "a revoked grant drops every socket"
+    );
+    drop(sockets);
+    script.revoked.store(false, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut reopened = Vec::new();
+    while reopened.len() < MAX_LIVE_SOCKETS - 1 {
+        assert!(
+            Instant::now() < deadline,
+            "the revoked sockets' slots never came back"
+        );
+        if let Ok(mut ws) = connect(port) {
+            hello(&mut ws, &fresh, VIEWER_MARKET, None);
+            if next(&mut ws).is_ok_and(|frame| frame["t"] == "ready") {
+                reopened.push(ws);
+                continue;
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    server.stop();
+}
+
+/// While the host has not answered, at most [`MAX_LIVE_SOCKETS`] credentialed sockets wait for
+/// it: the next is closed `1013` at once instead of holding a thread and a queued admission for
+/// the whole reply timeout.
+///
+/// Mutation: drop the bound on admissions in flight — the extra socket waits out the host's reply
+/// timeout (5 s) before it is closed, and every such socket is one more thread.
+#[test]
+fn admissions_in_flight_are_bounded() {
+    let script = Script::default();
+    script.stalled.store(true, Ordering::SeqCst);
+    let mut server = serve(&script);
+    let port = server.port();
+    let fresh = signed_at(stable_unix_now());
+    let mut waiting: Vec<_> = (0..MAX_LIVE_SOCKETS)
+        .map(|_| {
+            let mut ws = connect(port).expect("upgrade");
+            hello(&mut ws, &fresh, "BTCUSDT", None);
+            ws
+        })
+        .collect();
+    // Every socket above has reached the host before the extra one asks.
+    assert_eq!(
+        pump(&mut waiting, Duration::from_millis(300)),
+        vec![None; MAX_LIVE_SOCKETS],
+        "the waiting sockets stay open while the host is silent"
+    );
+    let mut extra = connect(port).expect("no slot is held, so the upgrade passes");
+    let asked = Instant::now();
+    hello(&mut extra, &fresh, "BTCUSDT", None);
+    assert_eq!(next(&mut extra), Err(1013));
+    assert!(
+        asked.elapsed() < Duration::from_secs(2),
+        "the extra socket waited {:?} for a host that answers nobody",
+        asked.elapsed()
+    );
     server.stop();
 }
 

@@ -51,11 +51,13 @@ function shortCore(name) {
 }
 
 // Levels of every core on the coin, each in the terminal's colour and pen for its line and
-// side (pending buy, entry, exit, trailing target, stop; `lineStyle`); each labelled
-// «CORE ▲ entry» and owned by its core.
+// side (pending buy, placed buy, entry, exit, trailing target, stop; `lineStyle`); each
+// labelled «CORE ▲ entry» and owned by its core. An unfilled entry comes as `buy` (held by a buy
+// condition: the pending dash) or `buy_placed` (a plain limit: solid); both are the page's one
+// `buy` line, the line `/api/chart/move` names, told apart by their colour token.
 function coinLevels(levels, ownCore) {
     // An unknown kind from a newer host is left out, never drawn as something else.
-    var words = { buy: "mini_chart_buy", entry: "mini_chart_entry", take: "mini_chart_take", stop: "mini_chart_stop", trail_take: "mini_chart_trail_take" };
+    var words = { buy: "mini_chart_buy", buy_placed: "mini_chart_buy", entry: "mini_chart_entry", take: "mini_chart_take", stop: "mini_chart_stop", trail_take: "mini_chart_trail_take" };
     var out = [];
     var i;
     if (!Array.isArray(levels)) return out;
@@ -69,13 +71,15 @@ function coinLevels(levels, ownCore) {
             : l.kind === "stop" ? "--stop"
             : l.kind === "take" ? (l.is_short ? "--take-short" : "--take")
             : l.kind === "buy" ? (l.is_short ? "--short-pending" : "--entry-pending")
+            : l.kind === "buy_placed" ? (l.is_short ? "--short-placed" : "--entry-placed")
             : l.is_short ? "--short" : "--entry";
         out.push({
-            kind: l.kind,
+            kind: l.kind === "buy_placed" ? "buy" : l.kind,
             core: String(l.core),
             // The order a line belongs to, when the chat may move it; null otherwise.
             uid: typeof l.uid === "string" && /^[0-9]+$/.test(l.uid) ? l.uid : null,
-            // The host offers this line for dragging (a pending buy, a take or a stop it can move).
+            // The host offers this line for dragging (an unfilled entry, a take or a stop it can
+            // move).
             // A trailing target is the core's own: it is never dragged.
             movable: l.movable === true && l.kind !== "trail_take",
             price: l.price,
@@ -532,9 +536,14 @@ export function mountCoinView(host, ref, hooks) {
         var levels = viewChart ? viewChart.levels : [];
         var i;
         var has = {};
-        for (i = 0; i < levels.length; i++) has[levels[i].kind + (levels[i].short ? "-short" : "")] = true;
-        if (has.buy) items.push({ color: "--entry-pending", key: "mini_chart_buy_order" });
-        else if (has["buy-short"]) items.push({ color: "--short-pending", key: "mini_chart_buy_order" });
+        // The first line of each kind and side gives its swatch, so an unfilled entry's swatch
+        // carries its own pen: dashed while it waits on a condition, solid as a plain limit.
+        for (i = 0; i < levels.length; i++) {
+            var key = levels[i].kind + (levels[i].short ? "-short" : "");
+            if (!has[key]) has[key] = levels[i].color;
+        }
+        if (has.buy) items.push({ color: has.buy, key: "mini_chart_buy_order" });
+        else if (has["buy-short"]) items.push({ color: has["buy-short"], key: "mini_chart_buy_order" });
         if (has.entry) items.push({ color: "--entry", key: "mini_coin_long_entry" });
         if (has["entry-short"]) items.push({ color: "--short", key: "mini_coin_short_entry" });
         if (has.take) items.push({ color: "--take", key: "mini_chart_take" });

@@ -4,8 +4,10 @@
 :root {
     --term-dark-entry: #d2691e;
     --term-dark-entry-pending: #ff6a00;
+    --term-dark-entry-placed: #ff6a00;
     --term-dark-short: #b0c4de;
     --term-dark-short-pending: #ff6a00;
+    --term-dark-short-placed: #ff6a00;
     --term-dark-take: #7fc9ff;
     --term-dark-take-short: #d3d3d3;
     --term-dark-trail-take: #2fa85c;
@@ -15,8 +17,10 @@
     --term-dark-grid-share: 0.06;
     --term-light-entry: #000000;
     --term-light-entry-pending: #b00000;
+    --term-light-entry-placed: #b00000;
     --term-light-short: #8b008b;
     --term-light-short-pending: #b00000;
+    --term-light-short-placed: #b00000;
     --term-light-take: #0000ff;
     --term-light-take-short: #800000;
     --term-light-trail-take: #2fa85c;
@@ -26,8 +30,10 @@
     --term-light-grid-share: 0.06;
     --term-line-entry: 2px solid;
     --term-line-entry-pending: 2px dashed;
+    --term-line-entry-placed: 2px solid;
     --term-line-short: 2px solid;
     --term-line-short-pending: 2px dashed;
+    --term-line-short-placed: 2px solid;
     --term-line-take: 2px solid;
     --term-line-take-short: 2px solid;
     --term-line-trail-take: 1px solid;

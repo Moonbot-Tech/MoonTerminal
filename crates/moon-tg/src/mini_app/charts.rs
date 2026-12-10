@@ -1151,7 +1151,7 @@ pub(super) fn coin_overlays(
     let LineControl { manage, online } = control;
     dto.levels
         .extend(row.levels.iter().map(|level| CoinLevelDto {
-            // A pending entry is already `Buy` (`live_levels`).
+            // The entry's state is already in its kind (`live_levels`).
             kind: level.kind,
             price: level.price,
             core: core.to_string(),
@@ -1201,12 +1201,14 @@ pub(super) fn coin_overlays(
     });
 }
 
-/// The line `/api/chart/move` names for a chart level: the entry (a pending one included) is
-/// `buy`, the take profit `take`, the stop `stop`.
+/// The line `/api/chart/move` names for a chart level: the entry (unfilled, with or without a buy
+/// condition, and filled) is `buy`, the take profit `take`, the stop `stop`.
 fn move_line(kind: LevelKindDto) -> Option<moon_core::telegram::web::dto::OrderLineDto> {
     use moon_core::telegram::web::dto::OrderLineDto;
     match kind {
-        LevelKindDto::Entry | LevelKindDto::Buy => Some(OrderLineDto::Buy),
+        LevelKindDto::Entry | LevelKindDto::Buy | LevelKindDto::BuyPlaced => {
+            Some(OrderLineDto::Buy)
+        }
         LevelKindDto::Take => Some(OrderLineDto::Take),
         LevelKindDto::Stop => Some(OrderLineDto::Stop),
         // Trailing's target is no order: nothing moves it.
@@ -1638,16 +1640,24 @@ pub(super) fn drawn_trail_take(row: &OrderRow) -> Option<f64> {
 
 /// Return current entry, exit, trailing target and stop only when their source prices are
 /// usable, each as the terminal's chart draws it ([`drawn_take`], [`drawn_trail_take`],
-/// [`drawn_stop`]). An entry held by a pending buy condition (`row.pending`) and not filled is
-/// `Buy`: the order the terminal dashes (`pending_dashed` applies to exactly that flag, moon-chart
-/// `order_geometry`), which the page draws with the pending pen and colour. A filled entry is
-/// `Entry` whatever the flag still says, as is any other. The live order sheet and the coin chart
-/// both read it from here.
+/// [`drawn_stop`]). The entry takes one of three kinds, as moon-chart `order_geometry` tells them
+/// apart — the colour by the fill, the dash by the buy condition:
+///
+/// - filled (`row.filled`: any part of the entry, or the order already in its exit phase) is
+///   `Entry`, the entry colour, whatever the condition flag still says;
+/// - not filled and held by a buy condition (`row.pending`) is `Buy`: the unfilled entry colour
+///   with the pending dash (`pending_dashed` applies to exactly that flag);
+/// - not filled with no condition — a plain limit resting on the exchange — is `BuyPlaced`: the
+///   unfilled entry colour with a solid pen.
+///
+/// The live order sheet and the coin chart both read it from here.
 pub(super) fn live_levels(row: &OrderRow) -> Vec<LevelDto> {
-    let entry = if row.pending && !row.filled {
+    let entry = if row.filled {
+        LevelKindDto::Entry
+    } else if row.pending {
         LevelKindDto::Buy
     } else {
-        LevelKindDto::Entry
+        LevelKindDto::BuyPlaced
     };
     [
         (LevelKindDto::Take, drawn_take(row)),

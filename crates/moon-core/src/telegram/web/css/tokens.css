@@ -162,8 +162,10 @@
 .coin-view.chart-bg-light_gray {
     --entry: var(--term-light-entry);
     --entry-pending: var(--term-light-entry-pending);
+    --entry-placed: var(--term-light-entry-placed);
     --short: var(--term-light-short);
     --short-pending: var(--term-light-short-pending);
+    --short-placed: var(--term-light-short-placed);
     --take: var(--term-light-take);
     --take-short: var(--term-light-take-short);
     --trail-take: var(--term-light-trail-take);
@@ -178,8 +180,10 @@
 .coin-view.chart-bg-dark_gray {
     --entry: var(--term-dark-entry);
     --entry-pending: var(--term-dark-entry-pending);
+    --entry-placed: var(--term-dark-entry-placed);
     --short: var(--term-dark-short);
     --short-pending: var(--term-dark-short-pending);
+    --short-placed: var(--term-dark-short-placed);
     --take: var(--term-dark-take);
     --take-short: var(--term-dark-take-short);
     --trail-take: var(--term-dark-trail-take);
@@ -193,8 +197,10 @@
     :root:not([data-scheme]) {
         --entry: var(--term-dark-entry);
         --entry-pending: var(--term-dark-entry-pending);
+        --entry-placed: var(--term-dark-entry-placed);
         --short: var(--term-dark-short);
         --short-pending: var(--term-dark-short-pending);
+        --short-placed: var(--term-dark-short-placed);
         --take: var(--term-dark-take);
         --take-short: var(--term-dark-take-short);
         --trail-take: var(--term-dark-trail-take);

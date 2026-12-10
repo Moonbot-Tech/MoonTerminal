@@ -243,6 +243,30 @@ fn owner_core_name(host: &dyn TgHost, core: u64) -> Option<String> {
         .map(|(_, name)| name)
 }
 
+/// Whether `core`'s catalog lists `market` under exactly this spelling.
+///
+/// The one gate a chart route that takes a market from the page passes before it reads or asks
+/// anything for it: the page's string is otherwise free input, and what it names would reach the
+/// venue's REST gate and the fill memo. The spelling is the catalog's own, found the way the
+/// terminal's header finds a market by name (`search_markets`, which also answers a coin token or
+/// a prefix: only an exact name counts here).
+///
+/// Cost: one pass over the core's catalog, a few string comparisons per market under a
+/// per-market read lock, allocating only for the (at most five) hits: far under a millisecond for
+/// the thousands of markets a venue lists, so it may run on the owner thread.
+///
+/// False while the core's catalog has not arrived yet: a list still arriving lists nothing.
+pub(super) fn market_listed(
+    source: &moon_core::market::MarketDataSource,
+    core: u64,
+    market: &str,
+) -> bool {
+    source
+        .search_markets(core, market, 5)
+        .iter()
+        .any(|listed| listed == market)
+}
+
 /// What the chart needs to trade `market` on `core`: its names, type, price grid, minimum order,
 /// leverage, last price and this core's position on it.
 ///
@@ -259,12 +283,7 @@ pub(super) fn mini_chart_market(
     mini_owner(host, chat_id)?;
     let name = owner_core_name(host, core).ok_or(MiniAppApiError::MarketUnavailable)?;
     let source = host.session().market_source();
-    // The catalog's own spelling, found the way the terminal's header finds a market by name.
-    if !source
-        .search_markets(core, market, 5)
-        .iter()
-        .any(|listed| listed == market)
-    {
+    if !market_listed(&source, core, market) {
         return Err(MiniAppApiError::MarketUnavailable);
     }
     let label = source.market_label(core, market);

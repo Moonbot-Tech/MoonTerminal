@@ -33,6 +33,7 @@ use super::charts::{
     authorize, chart_read, claim_pending, coin_candle_window, coin_candles_from, finish_grant,
     finish_live_read,
 };
+use super::trade::market_listed;
 use super::{mini_access, visible_cores};
 use crate::TgHost;
 
@@ -54,8 +55,12 @@ const EMPTY_STEP_MS: i64 = 15 * HISTORY_TF_MS;
 /// uses (`automation::candles`, a 28-byte row doubled for the WAL and the day chunk's rewrite).
 const STORED_BAR_BYTES: u64 = 56;
 
-/// Admit one history read: the grant and the core's visibility are checked on the owner thread,
-/// the read runs on the executor, and the answer is dropped if the grant changed meanwhile.
+/// Admit one history read: the grant, the core's visibility and the market's place in the core's
+/// catalog are checked on the owner thread, the read runs on the executor, and the answer is
+/// dropped if the grant changed meanwhile.
+///
+/// A market the catalog does not list is answered `MarketUnavailable` before an admission slot,
+/// the read or any venue request is spent on it.
 ///
 /// Shares the chart readers' admission budget (`mini_live_pending`), so a history read can never
 /// add to the host's load beyond what four tape polls may. The host's lent candle cache is opened
@@ -74,12 +79,24 @@ pub(super) fn mini_coin_history(
             return;
         }
     };
+    // Before the admission slot, the read and any venue request: the page's market string is
+    // otherwise free input, and an unlisted name would cost a request on the host's shared venue
+    // gate and a key in `kline_fill`'s memo, which has no bound per market. Checked here on the
+    // owner thread, like the trade route's market read: one catalog pass (see `market_listed`),
+    // cheaper than the admission slot a garbage request would otherwise take.
+    let source = host.session().market_source();
+    if !market_listed(&source, core, &market) {
+        log::info!(
+            "[mini-chart] coin history coin={market} state=MarketUnavailable source=catalog"
+        );
+        let _ = reply.try_send(Err(MiniAppApiError::MarketUnavailable));
+        return;
+    }
     if !claim_pending(&mut host.state_mut().mini_live_pending, 4) {
         log::info!("[mini-chart] coin history state=Busy source=admission elapsed_ms=0");
         let _ = reply.try_send(Err(MiniAppApiError::Busy));
         return;
     }
-    let source = host.session().market_source();
     let lend = host.candle_cache();
     let service = Arc::clone(&host.state().mini_chart_jobs);
     host.spawn(Box::new(move || {

@@ -55,7 +55,7 @@ fn read_mini_app_module(rel: &str) -> String {
 /// the generated `/theme.css` aside.
 fn read_mini_app_css() -> String {
     let html = read_core_src("telegram/web/index.html");
-    let needle = "<link rel=\"stylesheet\" href=\"/";
+    let needle = "<link rel=\"stylesheet\" href=\"__ASSET_BASE__/";
     let sheets: Vec<String> = html
         .match_indices(needle)
         .map(|(at, _)| {

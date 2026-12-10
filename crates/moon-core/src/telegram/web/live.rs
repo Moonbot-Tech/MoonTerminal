@@ -10,7 +10,11 @@
 //! One socket is one thread, at most [`MAX_LIVE_SOCKETS`] admitted ones per listener and
 //! [`MAX_UNADMITTED`] still waiting for their first message, a pool a peer without a credential
 //! cannot grow past or keep the admitted ones from: the station runs on one
-//! vCPU. The listener thread itself only answers the upgrade and hands the stream over, so a
+//! vCPU. Viewers' sockets hold at most [`MAX_VIEWER_SOCKETS`] of the admitted slots together, so
+//! the owner always finds one free however many viewers watch; the owner may hold all of them.
+//! Whose a socket is the host says when it admits the chart, so the slot is claimed only then;
+//! until the host answers, a socket holds one of [`MAX_LIVE_SOCKETS`] places of its own for
+//! admissions in flight, so the threads and the host's work stay bounded either way. The listener thread itself only answers the upgrade and hands the stream over, so a
 //! socket never holds up the HTTP routes.
 //!
 //! A browser cannot put a header on a WebSocket, so the page sends its Telegram `initData` as the
@@ -28,14 +32,14 @@
 //! one — the quick tunnel drops a socket idle for about two minutes (docs-internal/MOBILE.md,
 //! §10 item 9). A refusal closes the socket with a code the page acts on: `4400` a malformed first
 //! message, `4401` a launch that is not (or no longer) a credential, `4403` a chat or grant
-//! refused, `4404` a core or market it may not read, `1013` the host busy or the socket cap
-//! reached, `1001` the listener stopping.
+//! refused, `4404` a core or market it may not read, `1013` the host busy, the socket cap reached
+//! or a viewer past the viewers' share, `1001` the listener stopping.
 
 use std::io;
 use std::net::Shutdown;
 use std::net::TcpStream;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread;
@@ -55,15 +59,19 @@ use super::{
     authenticate_init_data, market_ok, status_response,
 };
 use crate::config::Secret;
+use crate::config::telegram_access::TelegramReportAccess;
 use crate::telegram::init_data::{
     INIT_DATA_MAX_AGE_SECS, SignedInitData, authorize_paired_identity,
 };
 use crate::util::time::now_unix_secs;
 
-/// Most admitted live sockets one listener holds at once. Owner-only use means one or two phones;
-/// the rest is headroom for a reconnect that lands before the dead socket it replaces is noticed.
-/// Only a socket whose first message carried a credential takes one of these.
+/// Most admitted live sockets one listener holds at once. The owner's use means one or two
+/// phones; the rest is headroom for a reconnect that lands before the dead socket it replaces is
+/// noticed. Only a socket the host admitted takes one of these.
 pub(super) const MAX_LIVE_SOCKETS: usize = 4;
+/// Most of those slots viewers' sockets hold together: one always stays for the owner, whose
+/// chart would otherwise fall back to the one-second poll while viewers watch theirs.
+pub(super) const MAX_VIEWER_SOCKETS: usize = MAX_LIVE_SOCKETS - 1;
 /// Most sockets waiting for their first message at once, a pool of their own: past it the oldest
 /// is cut for the newcomer, so a peer without a credential can neither hold an admitted slot nor
 /// run up threads. A burst of new connections can still cut a page in the round trip before its
@@ -99,7 +107,10 @@ const CLIENT_SILENCE: Duration = Duration::from_secs(60);
 const CLIENT_SILENCE: Duration = Duration::from_millis(900);
 /// How often the socket asks the host to admit the chart again — inside the host's 30-second
 /// hold on the market, with two tries to spare.
+#[cfg(not(test))]
 pub(super) const RENEW_EVERY: Duration = Duration::from_secs(10);
+#[cfg(test)]
+pub(super) const RENEW_EVERY: Duration = Duration::from_millis(300);
 /// A renewal the host has not answered by then is forgotten and asked again on the next turn.
 const RENEW_DEADLINE: Duration = Duration::from_secs(15);
 /// How a write to a stalled client may block before the socket counts it dead.
@@ -142,17 +153,42 @@ pub(super) struct LiveContext {
     pub(super) sockets: Arc<Sockets>,
 }
 
-/// The listener's live sockets: how many admitted ones hold a slot, and those still waiting for
-/// their first message, each with a handle to cut it.
+/// The listener's live sockets: how many admitted ones hold a slot (the viewers' among them),
+/// how many wait for the host's admission, and those still waiting for their first message, each
+/// with a handle to cut it.
 #[derive(Default)]
 pub(super) struct Sockets {
-    held: AtomicUsize,
+    held: Mutex<Held>,
     next_id: AtomicU64,
     /// `(id, upgraded at, a clone of its stream)`, oldest first.
     unadmitted: Mutex<Vec<(u64, Instant, TcpStream)>>,
 }
 
+/// The admitted slots held now. One lock over both counts, so a viewer's claim and its share are
+/// checked together.
+#[derive(Default)]
+struct Held {
+    /// Every admitted socket, at most [`MAX_LIVE_SOCKETS`].
+    all: usize,
+    /// The viewers' sockets among them, at most [`MAX_VIEWER_SOCKETS`].
+    viewers: usize,
+    /// Sockets waiting for the host to admit their chart, at most [`MAX_LIVE_SOCKETS`]: a slot
+    /// is claimed only with the host's answer, so this is what bounds the threads and the host's
+    /// work in between.
+    asking: usize,
+}
+
 impl Sockets {
+    /// The admitted slots, locked; a poisoned lock still holds the right counts.
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether every admitted slot is held, whoever asks.
+    fn full(&self) -> bool {
+        self.held().all >= MAX_LIVE_SOCKETS
+    }
+
     /// Cut every socket whose first message has not arrived within [`HELLO_TIMEOUT`]. The read
     /// timeout alone does not bound it: a frame trickling in a byte at a time never times out.
     /// Its thread then sees the connection end and leaves the waiting pool.
@@ -212,9 +248,9 @@ impl Sockets {
 ///     `400 upgrade` for a request that is not a WebSocket upgrade.
 pub(super) fn upgrade(ctx: LiveContext, request: &Request<Body>) -> Response<Body> {
     ctx.sockets.reap();
-    // A first look only: the slot is claimed once the first message carried a credential, and a
-    // socket that finds them all held then is closed with `1013`.
-    if ctx.sockets.held.load(Ordering::SeqCst) >= MAX_LIVE_SOCKETS {
+    // A first look only: the slot is claimed once the host admitted the chart and said whose it
+    // is, and a socket that finds no slot for it then is closed with `1013`.
+    if ctx.sockets.full() {
         return status_response(StatusCode::SERVICE_UNAVAILABLE, "busy");
     }
     let mut head = Request::new(());
@@ -258,26 +294,94 @@ fn hand_over(ctx: LiveContext, connection: Connection) {
     }
 }
 
+/// One socket's place among the admissions in flight, given back however its wait ends.
+struct Asking(Arc<Sockets>);
+
+impl Asking {
+    /// Take a place for asking the host, or `None` when every slot is held — the host is not
+    /// asked for a chart no socket could stream — or [`MAX_LIVE_SOCKETS`] admissions are in
+    /// flight already.
+    fn start(sockets: &Arc<Sockets>) -> Option<Self> {
+        let mut held = sockets.held();
+        if held.all >= MAX_LIVE_SOCKETS || held.asking >= MAX_LIVE_SOCKETS {
+            return None;
+        }
+        held.asking += 1;
+        Some(Self(Arc::clone(sockets)))
+    }
+}
+
+impl Drop for Asking {
+    /// Give the place back.
+    fn drop(&mut self) {
+        self.0.held().asking -= 1;
+    }
+}
+
 /// One claimed socket slot, given back when the socket's thread ends however it ends.
-struct Slot(Arc<Sockets>);
+struct Slot {
+    sockets: Arc<Sockets>,
+    /// The slot counts against the viewers' share ([`MAX_VIEWER_SOCKETS`]).
+    viewer: bool,
+}
+
+/// Whether a socket admitted under `access` counts against the viewers' share.
+fn is_viewer(access: &TelegramReportAccess) -> bool {
+    matches!(access, TelegramReportAccess::Viewer(_))
+}
 
 impl Slot {
-    /// Claim an admitted slot under [`MAX_LIVE_SOCKETS`], or `None` at the cap.
-    fn claim(sockets: &Arc<Sockets>) -> Option<Self> {
-        sockets
-            .held
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |held| {
-                (held < MAX_LIVE_SOCKETS).then_some(held + 1)
-            })
-            .ok()
-            .map(|_| Self(Arc::clone(sockets)))
+    /// Claim an admitted slot for a chart the host admitted under `access`: under
+    /// [`MAX_LIVE_SOCKETS`], and for a viewer also under [`MAX_VIEWER_SOCKETS`].
+    ///
+    /// Returns:
+    ///     The slot, or `None` when there is none for it.
+    fn claim(sockets: &Arc<Sockets>, access: &TelegramReportAccess) -> Option<Self> {
+        let viewer = is_viewer(access);
+        let mut held = sockets.held();
+        if held.all >= MAX_LIVE_SOCKETS || (viewer && held.viewers >= MAX_VIEWER_SOCKETS) {
+            return None;
+        }
+        held.all += 1;
+        held.viewers += usize::from(viewer);
+        Some(Self {
+            sockets: Arc::clone(sockets),
+            viewer,
+        })
+    }
+
+    /// Count the slot under the grant a renewal came back with: a chat demoted to a viewer (or
+    /// made the owner) while its socket streams moves the slot into (or out of) the viewers'
+    /// share, so the share keeps its slot for the owner.
+    ///
+    /// Returns:
+    ///     `Err(Refusal::BUSY)` for a socket that became a viewer's while the viewers' share is
+    ///     full; its slot then goes back as it was counted when the socket ends.
+    fn follow(&mut self, access: &TelegramReportAccess) -> Result<(), Refusal> {
+        let viewer = is_viewer(access);
+        if viewer == self.viewer {
+            return Ok(());
+        }
+        let mut held = self.sockets.held();
+        if viewer {
+            if held.viewers >= MAX_VIEWER_SOCKETS {
+                return Err(Refusal::BUSY);
+            }
+            held.viewers += 1;
+        } else {
+            held.viewers -= 1;
+        }
+        self.viewer = viewer;
+        Ok(())
     }
 }
 
 impl Drop for Slot {
     /// Give the slot back.
     fn drop(&mut self) {
-        self.0.held.fetch_sub(1, Ordering::SeqCst);
+        let mut held = self.sockets.held();
+        held.all -= 1;
+        held.viewers -= usize::from(self.viewer);
     }
 }
 
@@ -459,7 +563,7 @@ struct Tagged<'a, T: Serialize> {
 
 /// A renewal asked of the host and not yet answered.
 struct Renewal {
-    answer: Receiver<Result<Box<dyn LiveFeed>, MiniAppApiError>>,
+    answer: Receiver<Result<(Box<dyn LiveFeed>, TelegramReportAccess), MiniAppApiError>>,
     asked: Instant,
 }
 
@@ -475,13 +579,14 @@ fn session(ctx: &LiveContext, stream: TcpStream, watched: u64) {
     let mut ws = WebSocket::from_raw_socket(stream, Role::Server, Some(config));
     let opened = Instant::now();
     let refusal = match admit(ctx, &mut ws, watched) {
-        Ok((admitted, feed, _slot)) => {
+        Ok((admitted, feed, mut slot)) => {
             log::info!(
-                "[mini-live] open core={} market={}",
+                "[mini-live] open core={} market={} viewer={}",
                 admitted.core,
-                admitted.market
+                admitted.market,
+                slot.viewer
             );
-            match stream_frames(ctx, &mut ws, admitted, feed) {
+            match stream_frames(ctx, &mut ws, admitted, feed, &mut slot) {
                 Err(refusal) => refusal,
                 Ok(never) => match never {},
             }
@@ -510,8 +615,9 @@ struct Admitted {
 /// Read the first message, check its credential, and have the host admit the chart.
 ///
 /// Returns:
-///     The admitted socket, its feed and its slot ([`MAX_LIVE_SOCKETS`]), claimed only once the
-///     first message carried a credential.
+///     The admitted socket, its feed and its slot ([`MAX_LIVE_SOCKETS`], a viewer's within
+///     [`MAX_VIEWER_SOCKETS`]), claimed only once the host admitted the chart and said whose it
+///     is; `Refusal::BUSY` when there is no slot for it.
 fn admit(
     ctx: &LiveContext,
     ws: &mut WebSocket<TcpStream>,
@@ -532,7 +638,8 @@ fn admit(
             crate::telegram::init_data::InitDataError::Unpaired => Refusal::REJECTED,
             _ => Refusal::STALE,
         })?;
-    let slot = Slot::claim(&ctx.sockets).ok_or(Refusal::BUSY)?;
+    // Held until the slot is claimed (or refused): the wait for the host is what it bounds.
+    let _asking = Asking::start(&ctx.sockets).ok_or(Refusal::BUSY)?;
     let (reply, answer) = mpsc::sync_channel(1);
     ctx.events_tx
         .try_send(MiniAppApiRequest::LiveOpen {
@@ -543,13 +650,14 @@ fn admit(
             reply,
         })
         .map_err(|_| Refusal::BUSY)?;
-    let feed = match answer.recv_timeout(API_REPLY_TIMEOUT) {
-        Ok(Ok(feed)) => feed,
+    let (feed, access) = match answer.recv_timeout(API_REPLY_TIMEOUT) {
+        Ok(Ok(admitted)) => admitted,
         Ok(Err(error)) => return Err(Refusal::from_api(error)),
         Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
             return Err(Refusal::BUSY);
         }
     };
+    let slot = Slot::claim(&ctx.sockets, &access).ok_or(Refusal::BUSY)?;
     Ok((
         Admitted {
             identity,
@@ -617,7 +725,8 @@ fn still_admitted(
     }
 }
 
-/// Stream an admitted chart until the page leaves, the host refuses it, or the listener stops.
+/// Stream an admitted chart until the page leaves, the host refuses it, or the listener stops;
+/// each renewal recounts `slot` under the grant it came back with ([`Slot::follow`]).
 ///
 /// Returns:
 ///     Never `Ok`: why the socket ends — [`Refusal::GONE`] when the page closed it or the
@@ -627,6 +736,7 @@ fn stream_frames(
     ws: &mut WebSocket<TcpStream>,
     admitted: Admitted,
     mut feed: Box<dyn LiveFeed>,
+    slot: &mut Slot,
 ) -> Result<std::convert::Infallible, Refusal> {
     let gone = Refusal::GONE;
     ws.get_ref()
@@ -677,7 +787,8 @@ fn stream_frames(
         }
         renewal = match renewal.take() {
             Some(pending) => match pending.answer.try_recv() {
-                Ok(Ok(fresh)) => {
+                Ok(Ok((fresh, access))) => {
+                    slot.follow(&access)?;
                     feed = fresh;
                     None
                 }

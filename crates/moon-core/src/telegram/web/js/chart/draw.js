@@ -706,8 +706,9 @@ export const drawMethods = {
         var p = this.preview;
         var y = Y(p.price);
         if (y < 0 || y > plotH) return;
-        // In the colour of the line the order becomes: a pending entry of that side, or the exit.
-        var tone = color(p.side === "short" ? "--short-pending" : p.side === "take" ? "--take" : "--entry-pending");
+        // In the colour of the line the order becomes: a placed entry of that side (a plain
+        // limit, no buy condition), or the exit.
+        var tone = color(p.side === "short" ? "--short-placed" : p.side === "take" ? "--take" : "--entry-placed");
         var mono = color("--font-mono");
         g.strokeStyle = tone;
         g.lineWidth = 1.5;
