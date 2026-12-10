@@ -1251,6 +1251,28 @@ impl MarketDataSource {
         Some(handle.with(|m| (m.base_currency.clone(), m.contract_size())))
     }
 
+    /// What the market's quantities count, coins or contracts, by the one rule every reader shares
+    /// ([`market_quantity_unit`]).
+    ///
+    /// For a reader outside this crate that turns a converted coin quantity back into money — the
+    /// chart's take-profit caption, whose USD figure on a coin-margined contract is the contracts'
+    /// fixed value and not the coins times the take.
+    ///
+    /// Args:
+    ///     core: Consumer core whose provider owns the market data.
+    ///     market: Canonical market name from `MarketHandle::name()`.
+    ///
+    /// Returns:
+    ///     The unit, or `None` while the market has not arrived or reports neither figure.
+    pub fn market_quantity_unit(
+        &self,
+        core: CoreId,
+        market: &str,
+    ) -> Option<super::MarketQuantityUnit> {
+        let (quote, contract_size) = self.market_contract_terms(core, market)?;
+        market_quantity_unit(&quote, contract_size)
+    }
+
     /// What a manual order on `market` must satisfy: its quantity unit, and the smallest order the
     /// exchange accepts, in money — see `min_order_floor`, which derives that floor for both units.
     ///

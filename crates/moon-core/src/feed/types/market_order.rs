@@ -128,7 +128,9 @@ pub struct OrderRow {
     /// Entry-leg size in the base currency: buy for long or sell for short.
     pub size: f64,
     /// Remaining exit-leg size in the base currency. The chart's sell-line label follows Moonbot
-    /// by showing `QuantityRemaining`, not the original entry size.
+    /// by showing `QuantityRemaining`, not the original entry size. On a coin-margined market the
+    /// contracts are converted into coins at the ENTRY price, like [`Self::size`] and the Assets
+    /// panel, so `price move × remaining_size` is the position's PnL in USD.
     pub remaining_size: f64,
     /// Whether SL/TS will act: the order's own per-order `StopSettings` flag, or — only while the
     /// order holds no position — the stop its strategy is about to give it at the fill. Once the

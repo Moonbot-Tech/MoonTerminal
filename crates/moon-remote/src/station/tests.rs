@@ -345,6 +345,8 @@ fn an_add_collision_is_refused_before_any_credential_write() {
 struct CorePushFixture {
     config: Option<String>,
     credentials: std::collections::HashMap<u64, Vec<u8>>,
+    /// How many times the station was asked to re-read its file.
+    reloads: usize,
 }
 
 impl CorePushFixture {
@@ -368,8 +370,12 @@ impl CorePushFixture {
                 out.status = Some(3);
                 out.stdout = b"config=changed\n".to_vec();
             }
-        } else if command == script::helper("put-cred", &["81"]) {
-            self.credentials.insert(81, stdin.to_vec());
+        } else if let Some(uid) =
+            (1..=128u64).find(|uid| command == script::helper("put-cred", &[&uid.to_string()]))
+        {
+            self.credentials.insert(uid, stdin.to_vec());
+        } else if command == script::helper("reload", &[]) {
+            self.reloads += 1;
         } else {
             panic!("unexpected fixture command: {command}");
         }
@@ -411,6 +417,7 @@ fn concurrent_add_refusal_preserves_the_accepted_credential() {
                     &[true],
                     None,
                     Some(80),
+                    &mut None,
                     &mut |_| {},
                 )
                 .unwrap();
@@ -436,6 +443,7 @@ fn concurrent_add_refusal_preserves_the_accepted_credential() {
                 &[true],
                 None,
                 Some(80),
+                &mut None,
                 &mut |_| {},
             )
             .unwrap_err();
@@ -451,6 +459,383 @@ fn concurrent_add_refusal_preserves_the_accepted_credential() {
             assert_eq!(accepted["name"].as_str(), Some("CORE_A"));
             assert_eq!(injected, race_at_cas);
         }
+    }
+}
+
+/// #1025: a credential write that fails after the config commit must leave the same add
+/// retryable. The station never restarted, so its status still offers uid 81 as a fresh add.
+#[test]
+fn a_failed_credential_write_keeps_the_add_retryable() {
+    let mut fixture = CorePushFixture {
+        config: Some("core_uid_high_water = 80\n[[core]]\nuid = 80\nname = 'UNIT_01'\n".into()),
+        ..Default::default()
+    };
+    let mut a = synthetic_core(81, "CORE_A", None);
+    a.key = Secret::new("synthetic-key-A");
+    let first = write_cores(
+        &mut |command, stdin| {
+            if command == script::helper("put-cred", &["81"]) {
+                return Ok(crate::ssh::Output {
+                    status: Some(1),
+                    stdout: Vec::new(),
+                    stderr: b"systemd-creds failed".to_vec(),
+                });
+            }
+            fixture.run(command, stdin)
+        },
+        true,
+        std::slice::from_ref(&a),
+        &[true],
+        None,
+        Some(80),
+        &mut None,
+        &mut |_| {},
+    );
+    assert!(first.is_err());
+    let retry = write_cores(
+        &mut |command, stdin| fixture.run(command, stdin),
+        true,
+        std::slice::from_ref(&a),
+        &[true],
+        None,
+        Some(80),
+        &mut None,
+        &mut |_| {},
+    );
+    assert!(retry.is_ok(), "retry refused: {:#}", retry.unwrap_err());
+    assert_eq!(fixture.credentials[&81], b"synthetic-key-A");
+}
+
+/// A station with one core and its persisted uid floor, for the take-back tests.
+const ONE_CORE: &str = "core_uid_high_water = 80\n[[core]]\nuid = 80\nname = 'UNIT_01'\n";
+
+/// The helper's answer to a `put-cred` whose `systemd-creds` failed.
+fn failed_cred() -> crate::ssh::Output {
+    crate::ssh::Output {
+        status: Some(1),
+        stdout: Vec::new(),
+        stderr: b"systemd-creds failed".to_vec(),
+    }
+}
+
+/// A synthetic core carrying its own made-up key.
+fn keyed_core(uid: u64, name: &str, key: &str) -> CoreKey {
+    let mut core = synthetic_core(uid, name, None);
+    core.key = Secret::new(key);
+    core
+}
+
+/// The `(uid, name)` of every core entry in a station file.
+fn core_entries(config: &str) -> Vec<(i64, String)> {
+    let file: toml::Table = toml::from_str(config).unwrap();
+    file["core"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|core| {
+            (
+                core["uid"].as_integer().unwrap(),
+                core["name"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The take-back writes only over this terminal's own file: one another terminal changed in
+/// between keeps every entry, the add stays as it was before #1025, and the station is asked to
+/// re-read the file so the next status lists the entry and a retry allocates past it.
+#[test]
+fn a_take_back_never_overwrites_a_foreign_change() {
+    let mut fixture = CorePushFixture {
+        config: Some(ONE_CORE.into()),
+        ..Default::default()
+    };
+    let a = keyed_core(81, "CORE_A", "synthetic-key-A");
+    let mut foreign = None;
+    let mut unfinished = None;
+    let failed = write_cores(
+        &mut |command, stdin| {
+            if command == script::helper("put-cred", &["81"]) {
+                // Another terminal commits its own edit before this one can take its add back.
+                let changed = format!(
+                    "{}\n[telegram]\nmini_app = true\n",
+                    fixture.config.as_ref().unwrap()
+                );
+                fixture.config = Some(changed.clone());
+                foreign = Some(changed);
+                return Ok(failed_cred());
+            }
+            fixture.run(command, stdin)
+        },
+        true,
+        std::slice::from_ref(&a),
+        &[true],
+        None,
+        Some(80),
+        &mut unfinished,
+        &mut |_| {},
+    );
+    assert!(failed.is_err());
+    assert_eq!(fixture.config, foreign);
+    assert_eq!(
+        core_entries(fixture.config.as_ref().unwrap()),
+        [(80, "UNIT_01".to_owned()), (81, "CORE_A".to_owned())]
+    );
+    assert_eq!(fixture.reloads, 1);
+    assert_eq!(unfinished, None);
+    assert!(fixture.credentials.is_empty());
+}
+
+/// A credential write lost with the connection leaves the take-back owed; it stays owed while the
+/// server is still unreachable, and the next push settles it before the same add goes through.
+#[test]
+fn a_take_back_a_dropped_connection_owed_is_settled_by_the_next_push() {
+    let station = "take-back-test.invalid:22";
+    let mut fixture = CorePushFixture {
+        config: Some(ONE_CORE.into()),
+        ..Default::default()
+    };
+    let a = keyed_core(81, "CORE_A", "synthetic-key-A");
+    let mut dropped = false;
+    let mut unfinished = None;
+    let failed = write_cores(
+        &mut |command, stdin| {
+            dropped |= command == script::helper("put-cred", &["81"]);
+            anyhow::ensure!(!dropped, "connection lost");
+            fixture.run(command, stdin)
+        },
+        true,
+        std::slice::from_ref(&a),
+        &[true],
+        None,
+        Some(80),
+        &mut unfinished,
+        &mut |_| {},
+    );
+    assert!(failed.is_err());
+    // The commit stands until the take-back reaches the server.
+    assert_eq!(
+        core_entries(fixture.config.as_ref().unwrap()),
+        [(80, "UNIT_01".to_owned()), (81, "CORE_A".to_owned())]
+    );
+    unfinished_list().push((station.to_owned(), unfinished.expect("take-back owed")));
+    assert!(
+        settle_unfinished(
+            station,
+            || Some(80),
+            &mut |_, _| anyhow::bail!("connection lost"),
+            &mut |_| {}
+        )
+        .is_err()
+    );
+    settle_unfinished(
+        station,
+        || Some(80),
+        &mut |command, stdin| fixture.run(command, stdin),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(!unfinished_list().iter().any(|(addr, _)| addr == station));
+    let config: toml::Table = toml::from_str(fixture.config.as_ref().unwrap()).unwrap();
+    assert_eq!(config, toml::from_str::<toml::Table>(ONE_CORE).unwrap());
+    write_cores(
+        &mut |command, stdin| fixture.run(command, stdin),
+        true,
+        std::slice::from_ref(&a),
+        &[true],
+        None,
+        Some(80),
+        &mut None,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(fixture.credentials[&81], b"synthetic-key-A");
+}
+
+/// A take-back the helper answered with a refusal is final, not owed: retrying it would get the
+/// same answer and block every later push to the station. The file stays as written, the station
+/// is asked to re-read it, and the next push goes on — on the immediate and the deferred path.
+#[test]
+fn a_refused_take_back_is_not_owed_and_never_blocks_the_next_push() {
+    /// The helper's `die` on a take-back file it rejects.
+    fn refused() -> crate::ssh::Output {
+        crate::ssh::Output {
+            status: Some(1),
+            stdout: Vec::new(),
+            stderr: b"station.toml lists no [[core]]".to_vec(),
+        }
+    }
+    let a = keyed_core(81, "CORE_A", "synthetic-key-A");
+    // Immediate: the take-back right after the failed credential write is refused.
+    let mut fixture = CorePushFixture {
+        config: Some(ONE_CORE.into()),
+        ..Default::default()
+    };
+    let mut puts = 0;
+    let mut unfinished = None;
+    write_cores(
+        &mut |command, stdin| {
+            if command == script::helper("put-cred", &["81"]) {
+                return Ok(failed_cred());
+            }
+            if command.starts_with(&script::helper("put-config", &[])) {
+                puts += 1;
+                if puts == 2 {
+                    return Ok(refused());
+                }
+            }
+            fixture.run(command, stdin)
+        },
+        true,
+        std::slice::from_ref(&a),
+        &[true],
+        None,
+        Some(80),
+        &mut unfinished,
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(unfinished, None);
+    assert_eq!(fixture.reloads, 1);
+    assert_eq!(
+        core_entries(fixture.config.as_ref().unwrap()),
+        [(80, "UNIT_01".to_owned()), (81, "CORE_A".to_owned())]
+    );
+
+    // Deferred: a take-back owed across a dropped connection is refused at the next push.
+    let station = "take-back-refused.invalid:22";
+    let mut fixture = CorePushFixture {
+        config: Some(ONE_CORE.into()),
+        ..Default::default()
+    };
+    let mut dropped = false;
+    let mut unfinished = None;
+    write_cores(
+        &mut |command, stdin| {
+            dropped |= command == script::helper("put-cred", &["81"]);
+            anyhow::ensure!(!dropped, "connection lost");
+            fixture.run(command, stdin)
+        },
+        true,
+        std::slice::from_ref(&a),
+        &[true],
+        None,
+        Some(80),
+        &mut unfinished,
+        &mut |_| {},
+    )
+    .unwrap_err();
+    let written = fixture.config.clone();
+    unfinished_list().push((station.to_owned(), unfinished.expect("take-back owed")));
+    settle_unfinished(
+        station,
+        || Some(80),
+        &mut |command, stdin| {
+            if command.starts_with(&script::helper("put-config", &[])) {
+                return Ok(refused());
+            }
+            fixture.run(command, stdin)
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(!unfinished_list().iter().any(|(addr, _)| addr == station));
+    assert_eq!(fixture.config, written);
+    assert_eq!(fixture.reloads, 1);
+    // The next push is not stopped by a debt: nothing is asked of the server before it.
+    settle_unfinished(
+        station,
+        || panic!("no debt left to check"),
+        &mut |command, _| panic!("no debt left to settle: {command}"),
+        &mut |_| {},
+    )
+    .unwrap();
+}
+
+/// An owed take-back is dropped, not written, once the station reports a floor at or above the
+/// added uids (it started or reloaded on the commit meanwhile and may run a core there) or cannot
+/// report one: the entries stay, as before #1025.
+#[test]
+fn an_owed_take_back_leaves_entries_the_station_may_have_read() {
+    for (station, floor) in [
+        ("take-back-read.invalid:22", Some(81)),
+        ("take-back-unknown.invalid:22", None),
+    ] {
+        let mut fixture = CorePushFixture {
+            config: Some(ONE_CORE.into()),
+            ..Default::default()
+        };
+        let a = keyed_core(81, "CORE_A", "synthetic-key-A");
+        let mut dropped = false;
+        let mut unfinished = None;
+        write_cores(
+            &mut |command, stdin| {
+                dropped |= command == script::helper("put-cred", &["81"]);
+                anyhow::ensure!(!dropped, "connection lost");
+                fixture.run(command, stdin)
+            },
+            true,
+            std::slice::from_ref(&a),
+            &[true],
+            None,
+            Some(80),
+            &mut unfinished,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        let written = fixture.config.clone();
+        unfinished_list().push((station.to_owned(), unfinished.expect("take-back owed")));
+        settle_unfinished(
+            station,
+            || floor,
+            &mut |command, stdin| fixture.run(command, stdin),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(!unfinished_list().iter().any(|(addr, _)| addr == station));
+        assert_eq!(fixture.config, written);
+    }
+}
+
+/// A take-back removes only the added entries and returns the uid floor to what the file held
+/// (none in a file older than the floor): an update in the same push keeps its new entry, whose
+/// credential is already the new one.
+#[test]
+fn a_take_back_keeps_updates_and_restores_the_previous_floor() {
+    for previous in [ONE_CORE, "[[core]]\nuid = 80\nname = 'UNIT_01'\n"] {
+        let mut fixture = CorePushFixture {
+            config: Some(previous.into()),
+            ..Default::default()
+        };
+        let renamed = keyed_core(80, "UNIT_01_RENAMED", "synthetic-key-80");
+        let a = keyed_core(81, "CORE_A", "synthetic-key-A");
+        let failed = write_cores(
+            &mut |command, stdin| {
+                if command == script::helper("put-cred", &["81"]) {
+                    return Ok(failed_cred());
+                }
+                fixture.run(command, stdin)
+            },
+            true,
+            &[renamed, a],
+            &[false, true],
+            None,
+            Some(80),
+            &mut None,
+            &mut |_| {},
+        );
+        assert!(failed.is_err());
+        let config = fixture.config.as_ref().unwrap();
+        assert_eq!(core_entries(config), [(80, "UNIT_01_RENAMED".to_owned())]);
+        let floor = |text: &str| {
+            toml::from_str::<toml::Table>(text)
+                .unwrap()
+                .get("core_uid_high_water")
+                .cloned()
+        };
+        assert_eq!(floor(config), floor(previous));
+        assert_eq!(fixture.credentials[&80], b"synthetic-key-80");
+        assert!(!fixture.credentials.contains_key(&81));
     }
 }
 
