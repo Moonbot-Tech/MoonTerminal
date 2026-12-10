@@ -353,9 +353,15 @@ fn the_bot_trades_only_from_the_owner_commands() {
 /// STATION.md §4.3, §7.1).
 #[test]
 fn the_tape_recorder_holds_only_a_station_link() {
-    let dir = workspace().join("crates/moon-core/src/market/tape_recorder");
+    let root = workspace().join("crates");
     let mut links = 0;
-    for path in rust_files(&dir) {
+    let host = rust_files(&root.join("moon-core/src/market/tape_recorder"));
+    let tape = rust_files(&root.join("moon-market-record/src/tape"));
+    assert!(
+        !tape.is_empty(),
+        "the extracted tape sources must be scanned"
+    );
+    for path in host.into_iter().chain(tape) {
         let code = code(&path);
         for forbidden in ["MoonClient", "subscribe_all_trades", "subscribe_trades_for"] {
             assert!(
