@@ -109,3 +109,15 @@ fn automation_separates_raw_text_and_numeric_facts() {
     cells[0] = Cell::Text("100".into());
     assert!(decode_automation_trade(RawRow(&cells), &axis, 1, 2, [None, None], false).is_none());
 }
+
+/// Both stored shapes of `channelname` give the strategy name.
+#[test]
+fn the_name_at_trade_is_read_from_both_channel_shapes() {
+    assert_eq!(
+        name_in_channel("Bot (strategy <MainShotL>)"),
+        Some("MainShotL")
+    );
+    assert_eq!(name_in_channel("JoinKey: 17 <USDTPump>"), Some("USDTPump"));
+    assert_eq!(name_in_channel("no name here"), None);
+    assert_eq!(name_in_channel("<>"), None);
+}

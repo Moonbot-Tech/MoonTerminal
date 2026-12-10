@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use moon_report_model::report::row::{Cell, RawRow, decode_automation_trade};
+use moon_report_model::trade::ClosedTrade;
 use rusqlite::types::Value;
 
 use crate::db::ReportAxisLoad;
 use crate::db::report_cell::report_cell;
 
-use super::filter::{self, Reason, Residual, TradeFilter};
+use super::filter::{self, Reason, TradeFilter};
 use super::{Scope, read_error};
 
 /// Most trades one call may hold; past it the filter must be narrowed. A year of the largest
@@ -70,12 +71,9 @@ pub struct Trade {
 }
 
 impl Trade {
-    /// Recorded interval between entry completion and close. A funding stamp describes creation.
+    /// Recorded interval between entry completion and close.
     pub fn hold_ms(&self) -> Option<i64> {
-        (self.reason != Reason::Funding)
-            .then(|| self.close_ms.checked_sub(self.open_ms?))
-            .flatten()
-            .filter(|ms| *ms >= 0)
+        ClosedTrade::hold_ms(self)
     }
 
     /// Resolution of [`Self::hold_ms`]: the coarser of its two endpoint columns.
@@ -91,6 +89,88 @@ impl Trade {
             filter::DateField::Buy => self.open_ms.is_some_and(|ms| range.contains(&ms)),
             filter::DateField::Close => range.contains(&self.close_ms),
         }
+    }
+}
+
+impl ClosedTrade for Trade {
+    fn sid(&self) -> u64 {
+        self.sid
+    }
+
+    fn coin(&self) -> &str {
+        &self.coin
+    }
+
+    fn coin_key(&self) -> &str {
+        &self.coin_key
+    }
+
+    fn short(&self) -> bool {
+        self.short
+    }
+
+    fn lev(&self) -> f64 {
+        self.lev
+    }
+
+    fn open_ms(&self) -> Option<i64> {
+        self.open_ms
+    }
+
+    fn close_ms(&self) -> i64 {
+        self.close_ms
+    }
+
+    fn hold_sec(&self) -> Option<i64> {
+        self.hold_sec
+    }
+
+    fn currency(&self) -> Option<&'static str> {
+        self.currency
+    }
+
+    fn profit_native(&self) -> Option<f64> {
+        self.profit_native
+    }
+
+    fn profit_usdt(&self) -> Option<f64> {
+        self.profit_usdt
+    }
+
+    fn profit_pct(&self) -> Option<f64> {
+        self.profit_pct
+    }
+
+    fn volume_usdt(&self) -> Option<f64> {
+        self.volume_usdt
+    }
+
+    fn reason(&self) -> Reason {
+        self.reason
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn name_at_trade(&self) -> Option<&str> {
+        self.name_at_trade.as_deref()
+    }
+
+    fn sell_reason(&self) -> Option<&str> {
+        self.sell_reason.as_deref()
+    }
+
+    fn channel_name(&self) -> Option<&str> {
+        self.channel_name.as_deref()
+    }
+
+    fn comment(&self) -> Option<&str> {
+        self.comment.as_deref()
+    }
+
+    fn entry(&self) -> &[Option<f64>] {
+        &self.entry
     }
 }
 
@@ -208,7 +288,7 @@ pub fn load<T>(
             entry_fields.push(field);
         }
     }
-    let residual = Residual::new(filter, &entry_fields)?;
+    let residual = filter::residual(filter, &entry_fields)?;
     let sids = filter::strategy_ids(filter)?;
     let mut conn = crate::db::open_reader().map_err(read_error)?;
     let deadline = Instant::now() + Duration::from_secs(20);

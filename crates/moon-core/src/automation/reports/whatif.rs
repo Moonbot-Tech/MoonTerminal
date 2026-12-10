@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Scope;
-use super::filter::{Reason, Residual, TradeFilter};
+use super::filter::{Reason, TradeFilter};
 use super::stats::{self, Stats};
 use super::trade::{self, Trade, Want};
 
@@ -45,7 +45,7 @@ const COMPARE: &[&str] = &[
 fn brief(stats: &Stats) -> Value {
     let mut metrics = COMPARE
         .iter()
-        .map(|m| (m.to_string(), stats.output(m)))
+        .map(|m| (m.to_string(), stats::output(stats, m)))
         .collect::<serde_json::Map<_, _>>();
     metrics.insert(
         "profit_factor_state".into(),
@@ -84,9 +84,9 @@ pub fn whatif(scope: &Scope, args: WhatIfArgs) -> Result<Value> {
     let (loaded, ()) = trade::load(scope, &args.filter, &want, |_| Ok(()))?;
     // The variant is matched on the same trades; its entry values sit at the front of each
     // trade's list, in the order requested above.
-    let removed = Residual::new(&args.variant, &entry)?;
+    let removed = super::filter::residual(&args.variant, &entry)?;
     let side = |part: &[Trade]| {
-        let (gone, kept): (Vec<&Trade>, Vec<&Trade>) = part.iter().partition(|t| {
+        let (gone, kept): (Vec<&Trade>, Vec<&Trade>) = part.iter().partition(|&t| {
             (ids.is_empty() || ids.contains(&(t.sid as i64)))
                 && (args.variant.side.is_none()
                     || args.variant.side

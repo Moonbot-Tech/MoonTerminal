@@ -1,9 +1,8 @@
 //! `reports_aggregate`: group the filtered trades, compute metrics, keep and order the groups.
 
-use std::collections::BTreeMap;
-
 use anyhow::{Result, bail, ensure};
 use chrono::{Datelike, TimeZone, Timelike};
+use moon_report_model::stats::{GroupKey, group_stats};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -213,20 +212,18 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
         bucket: args.bucket_size.unwrap_or(BucketSize::Day),
         bounds: bounds.as_deref(),
     };
-    let mut groups: BTreeMap<Vec<String>, Stats> = BTreeMap::new();
-    for trade in &loaded.trades {
-        groups.entry(keys.of(trade)).or_default().push(trade);
-    }
-    let mut kept: Vec<(Vec<String>, Stats)> = groups
-        .into_iter()
-        .filter(|(_, stats)| {
-            args.having.iter().all(|h| {
-                stats
-                    .value(&h.metric)
-                    .is_some_and(|v| h.op.holds(v, h.value))
+    let mut kept: Vec<(Vec<String>, Stats)> =
+        group_stats(&loaded.trades, |trade| GroupKey(keys.of(trade)))
+            .into_iter()
+            .map(|(key, stats)| (key.0, stats))
+            .filter(|(_, stats)| {
+                args.having.iter().all(|h| {
+                    stats
+                        .value(&h.metric)
+                        .is_some_and(|v| h.op.holds(v, h.value))
+                })
             })
-        })
-        .collect();
+            .collect();
     order(&mut kept, &args.sort, &args.group_by)?;
     let limit = args.limit.unwrap_or(50).clamp(1, 1000);
     let mut columns: Vec<&str> = args.group_by.iter().map(|g| g.name()).collect();
@@ -239,7 +236,7 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
             .zip(&args.group_by)
             .map(|(part, by)| key_value(*by, part))
             .collect();
-        row.extend(metrics.iter().map(|m| stats.output(m)));
+        row.extend(metrics.iter().map(|m| stats::output(stats, m)));
         let row = Value::Array(row);
         size += row.to_string().len() + 1;
         if size > ANSWER_BUDGET && !rows.is_empty() {
@@ -255,7 +252,7 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
         "total_groups": kept.len(),
         "has_more": next < kept.len(),
         "next_offset": next,
-        "totals": metrics.iter().map(|m| (m.clone(), totals.output(m))).collect::<serde_json::Map<_, _>>(),
+        "totals": metrics.iter().map(|m| (m.clone(), stats::output(&totals, m))).collect::<serde_json::Map<_, _>>(),
         "coverage": coverage(&loaded, &totals),
     });
     if metrics.iter().any(|metric| metric == "profit_factor") {

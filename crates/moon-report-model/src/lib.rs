@@ -2,9 +2,12 @@
 
 pub mod analytics;
 pub mod basis;
+pub mod filter;
 pub mod quote;
 pub mod report;
 pub mod report_axis;
 pub mod rounding;
+pub mod stats;
+pub mod trade;
 pub mod trade_meta;
 pub mod valuation;
