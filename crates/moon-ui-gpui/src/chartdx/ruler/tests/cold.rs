@@ -231,6 +231,8 @@ const COLD_LOOKUPS: &[&str] = &[
     "strategies::tree::cache::tests::venue_digest_is_stable_for_unchanged_ordered_input",
     "strategies::tree::cache::tests::venue_digest_moves_for_every_grouping_and_caption_input",
     "strategies::tree::menu::tests::folder_menu_keeps_both_directions_and_explains_empty_refusal",
+    "strategies::tree::moon::tests::core_row_layout::counted_headings_align_in_every_locale",
+    "strategies::tree::moon::tests::subtree_counts_keep_running_total_and_orders_in_separate_cells",
     "workspace::scope_marker::tests::line_joins_the_footer_facts_without_a_leading_separator",
     "workspace::scope_marker::tests::the_footer_head_never_joins_the_clipping_tail",
     "workspace::tests::roster_groups_reported_exchanges_and_keeps_unavailable_rows",

@@ -948,8 +948,10 @@ strat.dist_menu_restore_traded: "%{coin} coinini yeniden işleme al (BL'den çı
 # Strategies window redesign: status-first core rows, the Stopped section, counted
 # Start/Stop buttons, the group overview and its quick filters.
 strat.tree_engine_running_tag: "aktif"
-strat.tree_counts_words: "%{on}/%{total} açık"
-strat.tree_orders_words: "%{n} emir"
+strat.tree_counts_pre: ""
+strat.tree_counts_mid: "/"
+strat.tree_counts_post: "açık"
+strat.tree_orders_unit: "emir"
 strat.tree_section_stopped: "Durdurulanlar"
 strat.tree_section_stopped_tip: "Strateji motorunun durduğunu bildiren çekirdekler"
 strat.tree_core_empty_tip: "Bu çekirdekte strateji yok"

@@ -36,7 +36,6 @@ pub(crate) enum NodeData {
         path: Vec<String>,
         label: String,
         active: Option<usize>,
-        total: usize,
         /// Whether a click selected the folder for highlighting and Ctrl+C folder copying.
         selected: bool,
         /// Summary of covered strategies' displayed checkboxes, not of `active`/`total`.
@@ -86,4 +85,42 @@ pub(crate) struct MoonTreeBuild {
     /// Every drawn row in draw order, cores and folders included, for keyboard navigation.
     pub(crate) nav: Vec<ops::NavNode>,
     pub(crate) searching: bool,
+}
+
+/// The retained row map and the geometry every heading in it shares.
+pub(crate) struct TreeRows {
+    pub(crate) nodes: HashMap<SharedString, NodeData>,
+    pub(super) headings: HeadingColumns,
+}
+
+impl TreeRows {
+    /// Measure headings when a fresh tree build is installed, using Deleted counts even when
+    /// their folders were omitted by the builder under collapsed cores.
+    pub(in crate::strategies) fn new(
+        nodes: HashMap<SharedString, NodeData>,
+        view: &StrategiesView,
+        window: &Window,
+        app: &App,
+    ) -> Self {
+        let cores = nodes.values().filter_map(|row| match row {
+            NodeData::Core {
+                active,
+                total,
+                open_orders,
+                ..
+            } => Some((*active, *total, *open_orders)),
+            _ => None,
+        });
+        let single_counts =
+            view.deleted
+                .values()
+                .map(Vec::len)
+                .chain(nodes.get(&id_stopped_section()).and_then(|row| match row {
+                    NodeData::StoppedSection { count } => Some(*count),
+                    _ => None,
+                }));
+        let headings =
+            HeadingColumns::measure(cores, single_counts, view.prefs.tree_text_step, window, app);
+        Self { nodes, headings }
+    }
 }

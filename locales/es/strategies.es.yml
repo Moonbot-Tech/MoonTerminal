@@ -948,8 +948,10 @@ strat.dist_menu_restore_traded: "Volver a operar %{coin} (quitarla de la LN)"
 # Strategies window redesign: status-first core rows, the Stopped section, counted
 # Start/Stop buttons, the group overview and its quick filters.
 strat.tree_engine_running_tag: "activo"
-strat.tree_counts_words: "%{on} de %{total} act."
-strat.tree_orders_words: "%{n} órd."
+strat.tree_counts_pre: ""
+strat.tree_counts_mid: "de"
+strat.tree_counts_post: "act."
+strat.tree_orders_unit: "órd."
 strat.tree_section_stopped: "Detenidos"
 strat.tree_section_stopped_tip: "Núcleos que informaron que su motor de estrategias está detenido"
 strat.tree_core_empty_tip: "Este núcleo no tiene estrategias"

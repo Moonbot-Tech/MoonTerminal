@@ -162,8 +162,8 @@ pub(super) fn convert_node(
                 let fid = id_folder(core, &path);
                 let fopen = searching || folders.open.contains(path.as_str());
                 let fchecked = checks.for_path(&path);
-                let (active, total) = counts.for_path(&path);
-                // Asked of the COUNTS, not of `total`, which the kind and direction filters narrow: a
+                let (active, _) = counts.for_path(&path);
+                // Emptiness uses the unfiltered folder membership: a
                 // folder whose strategies are all filtered away is not an empty folder, and drawing it as
                 // one would take its caret away while its contents are one filter click from returning.
                 let fill = match counts.knows(&path) {
@@ -207,7 +207,6 @@ pub(super) fn convert_node(
                         path: prefix.clone(),
                         label: name.to_string(),
                         active: engine.map(|_| active),
-                        total,
                         selected: view.folder_sel.contains(&(core, path)),
                         checked: fchecked,
                         fill,

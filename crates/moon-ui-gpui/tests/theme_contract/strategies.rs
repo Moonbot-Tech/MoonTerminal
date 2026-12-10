@@ -471,7 +471,7 @@ fn strategy_tree_groups_visible_cores_by_venue_identity() {
     ));
     assert!(render.contains("session.core_venues()"));
     assert!(
-        render.contains("tree::cache::data_sig(self, store, &cores, venues)")
+        render.contains("tree::cache::data_sig(self, store, &cores, venues, cx)")
             && render.contains("tree::moon::build(self, store, &cores, venues)"),
         "render must pass the same canonical venue map into cache invalidation and tree building"
     );
@@ -539,6 +539,22 @@ fn strategy_tree_prunes_exchange_filter_in_grouped_and_flat_modes() {
         flat.contains("view.filter.core_matches(venues.get(core))"),
         "flat mode must exclude each core by its venue after grouping is disabled"
     );
+}
+
+/// Keep all three localized phrase parts in their reading order, including empty parts.
+#[test]
+fn strategy_counter_words_surround_on_then_total_in_every_locale() {
+    let root = locales_root();
+    for locale in SHIPPED {
+        let source = read_locale_path(&root.join(locale).join(format!("strategies.{locale}.yml")));
+        let parts: Vec<_> = source
+            .lines()
+            .filter_map(|line| line.strip_prefix("strat.tree_counts_"))
+            .filter_map(|line| line.split_once(':').map(|(key, _)| key))
+            .filter(|key| matches!(*key, "pre" | "mid" | "post"))
+            .collect();
+        assert_eq!(parts, ["pre", "mid", "post"], "{locale}");
+    }
 }
 
 /// Raw shortcuts belong only to the focused Strategies tree, and both keyboard and footer Copy
@@ -1073,6 +1089,7 @@ fn the_tree_cache_signature_covers_every_input_the_build_reads() {
         "view.prefs.group_by_venue",
         "view.filter.exchange",
         "view.filter.active_only",
+        "view.prefs.tree_text_step",
         "venues_digest(",
     ] {
         assert!(
@@ -1179,27 +1196,27 @@ fn a_core_folder_row_marker_stays_passive() {
 fn a_core_folder_row_counter_cluster_stays_passive() {
     let src = read_src("strategies/tree/moon/headings.rs");
     let row = code_only(braced_body(&src, "fn core_folder_row("));
-    let cluster = chain_between(
+    let columns = read_src("strategies/tree/moon/counts.rs");
+    let cluster = code_only(braced_body(&columns, "pub(super) fn render("));
+    let tooltip = chain_between(
         &row,
-        "h_flex()\n                .id(counts_row_id)",
-        ".tooltip(crate::panels::common::text_tooltip(counts.tip))",
+        ".render(&counts, compact, step, app)",
+        ".tooltip(crate::panels::common::text_tooltip(tip))",
         "core/folder counter cluster",
     );
 
     assert!(
         cluster.contains(".flex_none()")
-            && cluster.contains(
-                "counts_slot(\n                    primary,\n                    primary_w,"
-            )
-            && cluster.contains("counts_slot(orders, orders_w, p.text_soft, step, app)")
-            && row
-                .contains("false => (counts.primary, COUNTS_SLOT_W, counts.orders, ORDERS_SLOT_W)"),
-        "the identified counter cluster must retain both fixed counter slots"
+            && cluster.contains("primary.number(")
+            && cluster.contains("orders.number("),
+        "the identified counter cluster must retain its shared counter columns"
     );
     assert!(
-        !cluster.contains(".cursor_pointer()")
-            && !cluster.contains(".hover(")
-            && !cluster.contains(".on_click("),
+        [cluster.as_str(), tooltip].into_iter().all(|body| {
+            !body.contains(".cursor_pointer()")
+                && !body.contains(".hover(")
+                && !body.contains(".on_click(")
+        }),
         "the counter cluster must remain passive so clicks on its numbers reach the row handler"
     );
 }

@@ -96,7 +96,7 @@ impl StrategiesView {
     /// Args:
     ///     store: Current strategy and order snapshot.
     ///     cores: Visible cores in canonical order.
-    ///     node_data: Row data keyed by the tree adapter's stable ids.
+    ///     rows: Row data keyed by stable IDs and the shared heading geometry.
     ///     pane: This frame's cached kind and exchange lists, Start/Stop plan, and footer label width.
     ///     cx: View context used by the settings popover and callbacks.
     ///
@@ -106,7 +106,7 @@ impl StrategiesView {
         &self,
         store: &CoreStore,
         cores: &core_order::OrderedCores,
-        node_data: std::rc::Rc<std::collections::HashMap<SharedString, moon::NodeData>>,
+        rows: std::rc::Rc<moon::TreeRows>,
         pane: &LeftPaneFrame,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -114,9 +114,9 @@ impl StrategiesView {
         let border = moon(p.border);
         let facet = design::is_facet(cx);
 
-        // Resolved before `node_data` moves into the adapter below: `nodes` is the ladder's
+        // Resolved before the row data moves into the adapter below: `nodes` is the ladder's
         // first-priority signal, and a build with at least one row never reaches the rest.
-        let nodes = node_data.len();
+        let nodes = rows.nodes.len();
         // A connected core enters `CoreData` with `strategies_rev == 0` before its first snapshot
         // arrives — a genuinely empty one included, which is what makes this the loading/empty
         // split rather than a redundant "no cores" check. Read-only against the live store, same
@@ -139,7 +139,7 @@ impl StrategiesView {
 
         // MoonTree itself is headless and owns flattening, virtualization, and drag-and-drop.
         // The `CoreStore -> MoonTreeItem` adapter plus rows, DnD, and menus live in `moon`.
-        let tree_el = self.moon_tree_el(node_data, cx);
+        let tree_el = self.moon_tree_el(rows, cx);
 
         // Search and the strategy-kind, direction, and exchange filters.
         // A restored ordinal whose rows have all left the visible tree must still name itself.
@@ -319,7 +319,8 @@ impl StrategiesView {
                     .flex_1()
                     .w_full()
                     .min_h_0()
-                    .p(px(8.0))
+                    .py(px(8.0))
+                    .px(moon::tree_field_inline_padding(self.panels.tree_w))
                     .relative()
                     .child({
                         let bounds_cell = self.tree_field_bounds.clone();

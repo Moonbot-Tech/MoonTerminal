@@ -16,12 +16,14 @@ use super::*;
 ///     indent: Leading indentation for the tree depth.
 ///     label: Heading caption, counters excluded — they render in their own trailing column.
 ///     counts: The row's trailing counter column and its tooltip.
+///     columns: Measured counter and status widths shared by the tree.
 ///     color: Heading text color.
 ///     weight: Heading font weight.
 ///     target: Core, folder, or Deleted collection toggled by the row.
 ///     engine: The core's confirmed global strategy engine; only a core heading draws it, as the
 ///         status pill at the row's start.
 ///     badge: A mark about what the row is — the core root's Compact badge — or `None`.
+///     hidden_badge: Whether the badge's explanation moves to the counters' tooltip.
 ///     step: Local unscaled text-size step read from the tree's own preference.
 ///     app: Application context used for palette and sizing tokens.
 ///
@@ -37,29 +39,28 @@ pub(super) fn core_folder_row(
     indent: Pixels,
     label: String,
     counts: RowCounts,
+    columns: &HeadingColumns,
     color: u32,
     weight: f32,
     target: ToggleTarget,
     fill: FolderFill,
     engine: Option<bool>,
     badge: Option<AnyElement>,
+    hidden_badge: bool,
     step: f32,
     app: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(app);
-    // A core holding no strategy is a destination, not a working unit: its counters fade with its
-    // caption so the eye skips it in a column of busy cores.
-    let dim = matches!(&target, ToggleTarget::Core(_)) && counts.empty;
     // Every heading at once, so the counter column stays one column across cores and folders.
     let compact = compact_headings(view.read(app).panels.tree_w);
-    let (primary, primary_w, orders, orders_w) = match compact {
-        true => (
-            counts.primary_short,
-            COUNTS_SLOT_W_COMPACT,
-            counts.orders_short,
-            ORDERS_SLOT_W_COMPACT,
-        ),
-        false => (counts.primary, COUNTS_SLOT_W, counts.orders, ORDERS_SLOT_W),
+    let tip = if hidden_badge {
+        SharedString::from(format!(
+            "{} · {}",
+            counts.tip,
+            rust_i18n::t!("common.compact_badge_tip")
+        ))
+    } else {
+        counts.tip.clone()
     };
     // In this core/folder row type, only actual folders receive the egui-style context menu for
     // rename, copy, paste, create, and delete; core and Deleted headings do not.
@@ -83,6 +84,7 @@ pub(super) fn core_folder_row(
     // Same rule for the counter column, which needs an id of its own to carry a tooltip. Derived
     // from the NODE id, never from the numbers it draws.
     let counts_row_id = SharedString::from(format!("cnt:{row_id}"));
+    let caption_id = SharedString::from(format!("caption:{row_id}"));
     let view_click = view.clone();
     let view_menu = view.clone();
     // Resolved before the row so the caret slot and the mark after the checkbox
@@ -91,19 +93,13 @@ pub(super) fn core_folder_row(
     let (folder_icon, caret) = heading_chrome(&target, fill, expanded);
     let edge = design::ui_px(app, design::DISCLOSURE_BOX + step);
     let caret_left = design::ui_px(app, disclosure_caret_shift(folder_icon.is_some(), step));
-    h_flex()
+    heading_row(indent, compact, step, app)
         // The node's own id, NEVER the rendered text. GPUI keeps `pending_mouse_down` in element
         // state looked up by `ElementId`, so an id derived from the caption ("core  3/10  (2)")
         // becomes a DIFFERENT element the moment a counter moves — and a repaint between press and
         // release, which a trading core produces constantly, silently discards the click. That was
         // the "clicking a folder sometimes does not expand it" defect.
         .id(row_id)
-        .w_full()
-        .h(row_h(app, step))
-        .pl(indent)
-        .pr(design::ui_px(app, 6.0))
-        .items_center()
-        .gap(design::ui_px(app, HEADING_GAP))
         .cursor_pointer()
         .rounded(design::ui_px(app, 3.0))
         .when(selected, |s| s.bg(moon_alpha(p.amber, 0.14)))
@@ -140,6 +136,7 @@ pub(super) fn core_folder_row(
         .when(matches!(&target, ToggleTarget::Core(_)), |row| {
             row.child(engine_pill(
                 EnginePill::from_engine(engine),
+                columns,
                 compact,
                 step,
                 app,
@@ -156,65 +153,31 @@ pub(super) fn core_folder_row(
             )
         })
         .child(
-            div().flex_1().min_w_0().truncate().child(
-                MoonText::new(label)
-                    .mono(true)
-                    .uppercase(false)
-                    .color(color)
-                    .weight(weight)
-                    .font_size(design::body_font_base(app, step))
-                    .line_height(ROW_LINE_BASE + step)
-                    .render(),
-            ),
+            heading_caption(label.clone(), color, weight, step, app)
+                .id(caption_id)
+                .tooltip(crate::panels::common::text_tooltip_value(label)),
         )
-        // A mark about what the row IS (the core root's Compact badge). The caption box is
-        // `flex_1`, so the mark lands at the head of the counter column — one column down the
-        // tree — and outside the truncating box, so the caption gives way first and the mark
-        // stays whole.
         .children(badge)
-        // The counters, muted and right-aligned in fixed slots after the flexible caption, so they
-        // land on one column across every row instead of wherever each name happened to end.
-        //
-        // A tooltip gives this element a hitbox (fork `elements/div.rs`, `should_insert_hitbox`),
-        // but it keeps the default `HitboxBehavior::Normal`, which by contract "doesn't affect
-        // mouse handling for other hitboxes" — so unlike an interactive `MoonDisclosure::button`
-        // it cannot swallow the click that expands this row.
+        // The counter tooltip keeps the default passive hitbox so clicks still reach this row.
         .child(
-            h_flex()
+            columns
+                .render(&counts, compact, step, app)
                 .id(counts_row_id)
-                .flex_none()
-                .items_center()
-                .gap(design::ui_px(app, COUNTS_GAP))
-                .child(counts_slot(
-                    primary,
-                    primary_w,
-                    if dim { p.text_faint } else { p.text_muted },
-                    step,
-                    app,
-                ))
-                // One tier softer than the fraction beside it: the two numbers mean different
-                // things, and drawn in one colour "57/57 (50)" reads as a single three-part figure.
-                .child(counts_slot(orders, orders_w, p.text_soft, step, app))
-                .tooltip(crate::panels::common::text_tooltip(counts.tip)),
+                .tooltip(crate::panels::common::text_tooltip(tip)),
         )
         .children({
-            let slots = RunSlots {
-                status: false,
-                trading: true,
-                auto: false,
-            };
             match &target {
                 ToggleTarget::Core(core) => {
                     let backend = view.read(app).backend.clone();
                     let scope = RunScope {
                         key: RunKey::Core(*core),
                         cores: std::rc::Rc::from(vec![*core]),
-                        reserve: slots,
-                        offers: slots,
+                        reserve: HEADING_RUN_SLOTS,
+                        offers: HEADING_RUN_SLOTS,
                     };
                     run_cell(&scope, &backend, p, app)
                 }
-                _ => reserved_cell(slots, app),
+                _ => reserved_cell(HEADING_RUN_SLOTS, app),
             }
         })
         .on_click(move |e: &ClickEvent, window, app| {
@@ -278,4 +241,29 @@ pub(super) fn core_folder_row(
             )
         })
         .into_any_element()
+}
+
+/// Shared frame so each counted heading ends at the same run-slot edge.
+pub(super) fn heading_row(indent: Pixels, compact: bool, step: f32, app: &App) -> Div {
+    let end_inset = if compact { 2.0 } else { 6.0 };
+    h_flex()
+        .w_full()
+        .h(row_h(app, step))
+        .pl(indent)
+        .pr(design::ui_px(app, end_inset))
+        .items_center()
+        .gap(design::ui_px(app, HEADING_GAP))
+}
+
+/// The caption is the flexible cell that can give way to fixed controls and numbers.
+pub(super) fn heading_caption(label: String, color: u32, weight: f32, step: f32, app: &App) -> Div {
+    div().flex_1().min_w_0().truncate().child(
+        MoonText::new(label)
+            .mono(true)
+            .uppercase(false)
+            .color(color)
+            .weight(weight)
+            .rendered_metrics(design::text_metrics(app, step, ROW_LINE_BASE + step))
+            .render(),
+    )
 }

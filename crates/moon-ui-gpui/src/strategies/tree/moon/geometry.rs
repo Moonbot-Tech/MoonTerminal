@@ -69,32 +69,47 @@ pub(super) const BADGE_TINY_MIN_W: f32 = 16.0;
 /// heading spends.
 pub(super) const HEADING_GAP: f32 = 5.0;
 
-/// Width a heading row reserves for its "active of total on" counter, in design units.
-///
-/// A MINIMUM rather than a fixed box: at the shipped text step this fits twelve mono glyphs, which
-/// covers "57 of 57 on" for every count a real account produces, so the column lines up across
-/// every row at every tree depth. A count or a locale wide enough to exceed it grows its own slot
-/// and truncates nothing — a counter that lies is worse than a column that bulges on one row.
-pub(super) const COUNTS_SLOT_W: f32 = 84.0;
-/// Width a heading row reserves for the open-orders "N ord.", in design units.
-///
-/// ALWAYS reserved, including on a row that currently has no open orders, so a core gaining or
-/// losing them never shifts the counter column left of it.
-pub(super) const ORDERS_SLOT_W: f32 = 50.0;
-/// Minimum width of a core row's status pill, in design units: the dot plus "running" in the
-/// shipped locales, so the captions after the pill share one column.
-pub(super) const PILL_MIN_W: f32 = 72.0;
+/// Status pill dot diameter in design units.
+pub(super) const PILL_DOT: f32 = 6.0;
+/// Horizontal inset on each side of the status pill.
+pub(super) const PILL_PAD_X: f32 = 6.0;
+/// Dot-only pills need less horizontal inset.
+pub(super) const COMPACT_PILL_PAD_X: f32 = 4.0;
+/// Gap from the status dot to its word.
+pub(super) const PILL_GAP: f32 = 4.0;
+/// The status word uses 10.5 design pixels at the default body-text step.
+pub(super) const PILL_TEXT_STEP: f32 = 10.5 - design::BODY_TEXT;
+/// Status labels have the same weight when measured and when painted.
+pub(super) const PILL_WEIGHT: FontWeight = FontWeight::MEDIUM;
+
+/// Hashable typography input for the cached counter and pill measurements.
+pub(in crate::strategies) fn heading_typography_key(app: &App, step: f32) -> (u32, u64, u64) {
+    (
+        step.to_bits(),
+        design::text_metrics_key_zoomed(app, design::BODY_TEXT + step, FontWeight::NORMAL.0, true),
+        design::text_metrics_key_zoomed(
+            app,
+            design::BODY_TEXT + step + PILL_TEXT_STEP,
+            PILL_WEIGHT.0,
+            false,
+        ),
+    )
+}
+
 /// Tree width, in pixels, under which heading rows switch to their compact form.
 ///
-/// The worded counters and the pill's word cost about 150 design units a row; below this width
-/// they would push the run button out of the row in the widest locales, so the row keeps the same
-/// numbers in the short `57/57` and `50` spelling and the pill keeps only its coloured dot. The
-/// words stay in the counters' tooltip.
+/// Narrow rows keep the numbers in the short `57/57` and `50` spelling and draw a dot-only pill
+/// to leave room for the name and run button.
 pub(super) const COMPACT_TREE_W: f32 = 400.0;
-/// [`COUNTS_SLOT_W`] in the compact form, which draws the bare `57/57`.
-pub(super) const COUNTS_SLOT_W_COMPACT: f32 = 50.0;
-/// [`ORDERS_SLOT_W`] in the compact form, which draws the bare order count.
-pub(super) const ORDERS_SLOT_W_COMPACT: f32 = 34.0;
+/// Worded layouts up to this width reserve the badge's space for the core caption.
+const TIGHT_WORDS_W: f32 = 460.0;
+/// At the narrow end of compact mode the badge would take the space of the core caption.
+const TIGHT_COMPACT_W: f32 = 300.0;
+
+/// Whether the Compact badge moves to the tooltip at this pane width.
+pub(super) fn hide_compact_badge(tree_w: f32) -> bool {
+    tree_w < TIGHT_COMPACT_W || (COMPACT_TREE_W..=TIGHT_WORDS_W).contains(&tree_w)
+}
 
 /// Whether heading rows draw their compact form at this tree width.
 ///
@@ -107,9 +122,22 @@ pub(crate) fn compact_headings(tree_w: f32) -> bool {
     tree_w < COMPACT_TREE_W
 }
 
-/// Gap between the two counter slots, in design units. Tighter than [`HEADING_GAP`] so the two
-/// numbers read as one cluster rather than as two unrelated columns.
-pub(super) const COUNTS_GAP: f32 = 4.0;
+/// At tight widths the rows' own inset supplies the tree gutter.
+pub(in crate::strategies::tree) fn tree_field_inline_padding(tree_w: f32) -> Pixels {
+    px(if tree_w <= TIGHT_WORDS_W { 0.0 } else { 8.0 })
+}
+
+/// Separates the strategy-count phrase from open orders, in design units.
+pub(super) const COUNTS_GAP: f32 = 10.0;
+/// Compact numbers need less separation once the labels have gone.
+pub(super) const COMPACT_COUNTS_GAP: f32 = 6.0;
+
+/// Headings with counters reserve the same trading control at their right edge.
+pub(super) const HEADING_RUN_SLOTS: RunSlots = RunSlots {
+    status: false,
+    trading: true,
+    auto: false,
+};
 
 /// Row height at the tree's local text step, in `Pixels`.
 ///
