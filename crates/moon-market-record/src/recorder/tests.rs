@@ -320,6 +320,22 @@ fn rejected_sealed_candle_is_not_confirmed() {
     assert!(recorder.ingest_bars(&[good]).is_err());
 }
 
+/// A same-host Retry-After installed while waiting for the paced slot prevents a send.
+#[test]
+fn book_poll_rechecks_retry_after_following_pacing() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = config(root.path());
+    let gate = gate::ReplayGate::new();
+    let error = RestQuotePoll::poll_with(
+        &cfg.symbols[0],
+        &gate,
+        |host| gate.honour_retry_after(host, Instant::now(), 60),
+        || panic!("sent request while Retry-After was active"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("blocked"));
+}
+
 /// Any live host writer prevents the facade from opening the other files in its directory.
 #[test]
 fn host_price_and_kline_writers_exclude_the_facade_before_mutation() {

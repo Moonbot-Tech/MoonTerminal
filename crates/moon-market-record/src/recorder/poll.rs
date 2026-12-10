@@ -86,8 +86,36 @@ impl Default for RestQuotePoll {
 }
 
 impl RestQuotePoll {
-    /// Spend the single-symbol request weight against the same budget as spot trades and bars.
-    pub fn poll(&self, symbol: &Symbol) -> Result<PriceSample> {
+    /// Spend the single-symbol weight. A snapshot carries its local receive time.
+    pub fn poll(&self, symbol: &Symbol) -> Result<Option<PriceSample>> {
+        let gate = gate::shared();
+        Self::poll_with(
+            symbol,
+            gate,
+            |host| {
+                gate.pace_weighted(
+                    host,
+                    gate::MIN_INTERVAL,
+                    venue_caps::BINANCE_SPOT_BOOK_TICKER_WEIGHT,
+                );
+            },
+            || {
+                let result = rest::fetch_book_ticker(&self.0, &symbol.market);
+                (result, rest::exchange_notice())
+            },
+        )
+    }
+
+    /// Recheck admission immediately after pacing and preserve newly reported refusal headers.
+    pub(super) fn poll_with(
+        symbol: &Symbol,
+        gate: &gate::ReplayGate,
+        pace: impl FnOnce(&'static str),
+        fetch: impl FnOnce() -> (
+            Result<Option<PriceSample>, rest::FetchError>,
+            rest::ExchangeNotice,
+        ),
+    ) -> Result<Option<PriceSample>> {
         ensure!(
             venue_caps::kline_route(symbol.venue) == Some(venue_caps::KlineRoute::BinanceSpot),
             "no book-ticker route for this venue"
@@ -95,20 +123,17 @@ impl RestQuotePoll {
         ensure!(!symbol.market.is_empty(), "book ticker requires a symbol");
 
         let host = venue_caps::KlineRoute::BinanceSpot.host();
-        let gate = gate::shared();
+        gate.claim(host, Instant::now())
+            .map_err(|seconds| anyhow::anyhow!("{host} blocked for {seconds}s"))?;
+        pace(host);
         let asked_at = Instant::now();
         gate.claim(host, asked_at)
             .map_err(|seconds| anyhow::anyhow!("{host} blocked for {seconds}s"))?;
-        gate.pace_weighted(
-            host,
-            gate::MIN_INTERVAL,
-            venue_caps::BINANCE_SPOT_BOOK_TICKER_WEIGHT,
-        );
-        let sample = rest::fetch_book_ticker(&self.0, &symbol.market);
-        if matches!(&sample, Ok(_) | Err(rest::FetchError::UnknownSymbol)) {
+        let (sample, notice) = fetch();
+        if notice.status != 0 {
             gate.clear(host, asked_at);
         }
-        let effect = gate::absorb_notice(gate, host);
+        let effect = gate::absorb_response_notice(gate, host, &notice);
         if matches!(&sample, Err(rest::FetchError::Transient(_)))
             && effect == gate::NoticeEffect::None
         {

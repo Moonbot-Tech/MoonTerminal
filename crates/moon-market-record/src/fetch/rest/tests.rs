@@ -2,6 +2,23 @@ use serde_json::json;
 
 use super::*;
 
+/// An HTTP success with no usable book is absence, including a blank or invalid body.
+#[test]
+fn book_ticker_accepts_empty_answers_without_a_transport_failure() {
+    for body in [
+        "",
+        "{}",
+        r#"{"symbol":"XALPHA","bidPrice":"2","askPrice":"1"}"#,
+    ] {
+        let response = ureq::http::Response::builder()
+            .status(200)
+            .body(ureq::Body::builder().data(body))
+            .unwrap();
+        assert_eq!(decode_book_ticker(response, "XALPHA").unwrap(), None);
+        assert_eq!(exchange_notice().status, 200);
+    }
+}
+
 /// A malformed error body must not turn deterministic 400s into host outages; limit statuses
 /// and venue-specific permanent errors must retain their original precedence.
 #[test]

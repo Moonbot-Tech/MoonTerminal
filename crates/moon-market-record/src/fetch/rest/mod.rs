@@ -291,14 +291,27 @@ pub fn fetch_trades(
 pub(crate) fn fetch_book_ticker(
     agent: &ureq::Agent,
     market: &str,
-) -> Result<crate::price::PriceSample, FetchError> {
+) -> Result<Option<crate::price::PriceSample>, FetchError> {
     clear_exchange_notice();
     let response = agent
         .get(super::venue_caps::BINANCE_SPOT_BOOK_TICKER_URL)
         .query("symbol", market)
         .call()
         .map_err(|error| FetchError::Transient(error.to_string()))?;
-    let body = decode_and_classify(response, "binance book ticker", binance::classify)?;
+    decode_book_ticker(response, market)
+}
+
+/// Parse a book answer. Its timestamp is the local receive time because Binance sends none.
+fn decode_book_ticker(
+    response: ureq::http::Response<ureq::Body>,
+    market: &str,
+) -> Result<Option<crate::price::PriceSample>, FetchError> {
+    let answered = response.status().is_success();
+    let body = match decode_and_classify(response, "binance book ticker", binance::classify) {
+        Ok(body) => body,
+        Err(_) if answered => return Ok(None),
+        Err(error) => return Err(error),
+    };
     let prices = body
         .get("bidPrice")
         .and_then(cell_number)
@@ -311,17 +324,15 @@ pub(crate) fn fetch_book_ticker(
                 && bid <= ask
                 && body.get("symbol").and_then(Value::as_str) == Some(market) =>
         {
-            Ok(crate::price::PriceSample {
+            Ok(Some(crate::price::PriceSample {
                 t_ms: crate::clock::now_unix_ms_i64(),
                 bid,
                 ask,
                 mark: f64::midpoint(bid, ask),
                 funding: None,
-            })
+            }))
         }
-        _ => Err(FetchError::Transient(
-            "binance book ticker: invalid quote".into(),
-        )),
+        _ => Ok(None),
     }
 }
 

@@ -340,8 +340,10 @@ impl Recorder {
     /// Poll and file a snapshot from the book-ticker route.
     pub fn poll_quote(&self, symbol: &str, source: &RestQuotePoll) -> Result<()> {
         self.running.as_ref().context("recorder is shut down")?;
-        let sample = source.poll(self.symbol(symbol)?)?;
-        self.ingest_quotes_for(symbol, &[sample])
+        if let Some(sample) = source.poll(self.symbol(symbol)?)? {
+            self.ingest_quotes_for(symbol, &[sample])?;
+        }
+        Ok(())
     }
 
     /// File sealed candle buckets for a single-symbol configuration.
