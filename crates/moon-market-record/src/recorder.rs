@@ -426,7 +426,18 @@ impl Recorder {
         running
             .tx
             .send(Box::new(move |stores| {
-                let _ = send.send(action(stores));
+                let result =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| action(stores)))
+                        .unwrap_or_else(|panic| {
+                            let detail = panic
+                                .downcast_ref::<String>()
+                                .map(String::as_str)
+                                .or_else(|| panic.downcast_ref::<&str>().copied())
+                                .unwrap_or("unknown panic payload");
+                            log::error!("headless recorder work panicked: {detail}");
+                            Err(anyhow::anyhow!("recorder work panicked: {detail}"))
+                        });
+                let _ = send.send(result);
             }))
             .map_err(|_| anyhow::anyhow!("recorder writer disconnected"))?;
         receive.recv().context("recorder writer did not answer")?
@@ -498,16 +509,25 @@ struct Stores {
     quotes: QuoteStore,
     bars: KlineCache,
     quote_path: PathBuf,
+    _lease: crate::sqlite::lease::PathLease,
 }
 
 impl Stores {
     /// Open named stores inside the explicit data directory.
     fn open(root: PathBuf, ceiling: Option<i64>) -> Result<Self> {
         std::fs::create_dir_all(&root)?;
-        let trades = LocalTradeStore::open(&root.join(TRADES_DB_FILE), ceiling)?;
+        let trade_path = root.join(TRADES_DB_FILE);
         let quote_path = root.join(MARKET_PRICES_DB_FILE);
+        let bar_path = root.join(crate::kline::cache::FILE_NAME);
+        let lease = crate::sqlite::lease::PathLease::acquire_many([
+            root.as_path(),
+            &trade_path,
+            &quote_path,
+            &bar_path,
+        ])?;
+        let trades = LocalTradeStore::open(&trade_path, ceiling)?;
         let quotes = QuoteStore::open(&quote_path)?;
-        let bars = KlineCache::open(root.join(crate::kline::cache::FILE_NAME))
+        let bars = KlineCache::open_reserved(bar_path, Some(lease.clone()))
             .context("candle store could not open")?;
         if let Err(error) = trades.initialize() {
             bars.close()?;
@@ -518,6 +538,7 @@ impl Stores {
             quotes,
             bars,
             quote_path,
+            _lease: lease,
         })
     }
 

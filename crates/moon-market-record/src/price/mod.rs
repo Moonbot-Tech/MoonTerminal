@@ -439,41 +439,65 @@ impl PriceState {
 /// Start the writer once. Later callers must match its file and policy before receiving its queues.
 fn tx(writer: &Writer, config: RuntimeConfig) -> std::io::Result<&Tx> {
     let mut started = false;
-    let active = writer
-        .tx
-        .get_or_init(|| {
-            started = true;
-            let (events, events_rx) = mpsc::channel();
-            let (prices, prices_rx) = mpsc::sync_channel(PRICE_QUEUE);
-            let path = Arc::new(OnceLock::new());
-            let writer_path = path.clone();
-            let shared = writer.shared.clone();
-            let run_shared = shared.clone();
-            #[cfg(any(test, feature = "test-support"))]
-            let clock = crate::clock::frozen_clock();
-            let worker = std::thread::Builder::new()
+    let mut startup_error = None;
+    let active =
+        writer
+            .tx
+            .get_or_init(|| {
+                started = true;
+                let (events, events_rx) = mpsc::channel();
+                let (prices, prices_rx) = mpsc::sync_channel(PRICE_QUEUE);
+                let (ready, opened) = mpsc::channel();
+                let path = Arc::new(OnceLock::new());
+                let writer_path = path.clone();
+                let shared = writer.shared.clone();
+                let run_shared = shared.clone();
+                #[cfg(any(test, feature = "test-support"))]
+                let clock = crate::clock::frozen_clock();
+                let worker = std::thread::Builder::new()
                 .name("price-recorder".into())
                 .spawn(move || {
                     #[cfg(any(test, feature = "test-support"))]
                     let _clock = crate::clock::freeze_clock(clock);
                     let path = writer_path.get_or_init(|| resolve_config_path(config));
-                    run(&events_rx, &prices_rx, config, path.clone(), &run_shared);
+                    match crate::sqlite::lease::PathLease::acquire(path) {
+                        Ok(lease) => {
+                            let _ = ready.send(Ok(()));
+                            run(&events_rx, &prices_rx, config, path.clone(), &run_shared, lease);
+                        }
+                        Err(error) => { let _ = ready.send(Err(error)); }
+                    }
                 })
                 .map_err(
                     |e| log::warn!(target: LOG_TARGET, "price recorder thread not started: {e}"),
                 )
                 .ok()?;
-            Some(Tx {
-                events,
-                prices,
-                config,
-                path,
-                worker,
-                shared,
+                match opened.recv() {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        startup_error = Some(error);
+                        let _ = worker.join();
+                        return None;
+                    }
+                    Err(_) => {
+                        let _ = worker.join();
+                        return None;
+                    }
+                }
+                Some(Tx {
+                    events,
+                    prices,
+                    config,
+                    path,
+                    worker,
+                    shared,
+                })
             })
-        })
-        .as_ref()
-        .ok_or_else(|| std::io::Error::other("price recorder thread not started"))?;
+            .as_ref()
+            .ok_or_else(|| {
+                startup_error
+                    .unwrap_or_else(|| std::io::Error::other("price recorder thread not started"))
+            })?;
     if !started
         && (!std::ptr::fn_addr_eq(active.config.window, config.window)
             || !std::ptr::fn_addr_eq(active.config.retention_edge_ms, config.retention_edge_ms)
@@ -572,6 +596,7 @@ fn run(
     config: RuntimeConfig,
     path: PathBuf,
     shared: &PriceState,
+    lease: Option<crate::sqlite::lease::PathLease>,
 ) {
     let store = match Store::open(&path) {
         Ok(store) => {
@@ -623,6 +648,8 @@ fn run(
                 Cmd::Shutdown(reply) => {
                     rec.flush(now_ms, now_ms, config.current_window());
                     rec.summary(true, &shared.dropped_lists);
+                    drop(rec);
+                    drop(lease);
                     let _ = reply.send(());
                     return;
                 }

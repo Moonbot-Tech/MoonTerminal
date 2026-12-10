@@ -346,6 +346,21 @@ impl KlineCache {
     /// Returns `None` when opening or initialization fails because charts can operate
     /// without this optional cache.
     pub fn open(path: PathBuf) -> Option<Self> {
+        let lease = match crate::sqlite::lease::PathLease::acquire(&path) {
+            Ok(lease) => lease,
+            Err(error) => {
+                log::warn!(target: LOG_TARGET, "kline cache lease failed {}: {error}", path.display());
+                return None;
+            }
+        };
+        Self::open_reserved(path, lease)
+    }
+
+    /// Open using a reservation already held by the headless recorder.
+    pub(crate) fn open_reserved(
+        path: PathBuf,
+        lease: Option<crate::sqlite::lease::PathLease>,
+    ) -> Option<Self> {
         let mut conn = match rusqlite::Connection::open(&path) {
             Ok(c) => c,
             Err(e) => {
@@ -374,7 +389,7 @@ impl KlineCache {
                 let _clock = crate::clock::freeze_clock(clock);
                 #[cfg(test)]
                 DELAY_PRUNE_FOR_TEST.with(|delay| delay.set(delay_prune));
-                run(conn, rx, worker_pruned);
+                run(conn, rx, worker_pruned, lease);
             })
             .ok()?;
         log::info!(target: LOG_TARGET, "kline cache открыт: {}", path.display());
@@ -827,7 +842,12 @@ fn write_batch(
 }
 
 /// Publishes startup retention completion and serves the bounded FIFO.
-fn run(conn: rusqlite::Connection, rx: mpsc::Receiver<Op>, pruned: Arc<(Mutex<bool>, Condvar)>) {
+fn run(
+    conn: rusqlite::Connection,
+    rx: mpsc::Receiver<Op>,
+    pruned: Arc<(Mutex<bool>, Condvar)>,
+    lease: Option<crate::sqlite::lease::PathLease>,
+) {
     let pruned = PrunedOnDrop::new(pruned);
     #[cfg(test)]
     if DELAY_PRUNE_FOR_TEST.with(|delay| delay.get()) {
@@ -851,6 +871,7 @@ fn run(conn: rusqlite::Connection, rx: mpsc::Receiver<Op>, pruned: Arc<(Mutex<bo
         match op {
             Op::Close { reply } => {
                 drop(conn);
+                drop(lease);
                 let _ = reply.send(());
                 return;
             }
@@ -965,6 +986,8 @@ fn run(conn: rusqlite::Connection, rx: mpsc::Receiver<Op>, pruned: Arc<(Mutex<bo
             }
         }
     }
+    drop(conn);
+    drop(lease);
 }
 
 /// Reads one key's rows, logging a failure and answering it as empty.

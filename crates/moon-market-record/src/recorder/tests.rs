@@ -124,6 +124,66 @@ fn failed_start_does_not_prune_trades() {
     assert_eq!(std::fs::read(&trades).unwrap(), before);
 }
 
+/// Any live host writer prevents the facade from opening the other files in its directory.
+#[test]
+fn host_price_and_kline_writers_exclude_the_facade_before_mutation() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = tempfile::tempdir().unwrap();
+    let cfg = config(root.path());
+    std::fs::create_dir(&cfg.db_dir).unwrap();
+    static QUOTES: OnceLock<PathBuf> = OnceLock::new();
+    QUOTES.set(cfg.db_dir.join(MARKET_PRICES_DB_FILE)).unwrap();
+    let policy = crate::price::RuntimeConfig {
+        database_path: || QUOTES.get().unwrap().clone(),
+        window: || crate::price::Window {
+            margin_ms: 10,
+            long_ms: 20,
+            tail_ms: 30,
+        },
+        retention_edge_ms: |_| None,
+    };
+    let price = crate::price::Writer::default();
+    let _runtime = price.start(policy).unwrap();
+    let second = crate::price::Writer::default();
+    assert_eq!(
+        second.start(policy).err().unwrap().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    let bars = cfg.db_dir.join(crate::kline::cache::FILE_NAME);
+    let trades = cfg.db_dir.join(TRADES_DB_FILE);
+    assert!(Recorder::start(cfg).is_err());
+    assert!(!bars.exists() && !trades.exists());
+    assert!(price.shutdown(Duration::from_secs(5)));
+    let host_bars = KlineCache::open(bars.clone()).unwrap();
+    assert!(KlineCache::open(bars.clone()).is_none());
+    assert!(Recorder::start(config(root.path())).is_err());
+    assert!(!trades.exists());
+    host_bars.close().unwrap();
+    let mut recorder = Recorder::start(config(root.path())).unwrap();
+    assert!(KlineCache::open(bars).is_none());
+    assert!(crate::price::Writer::default().start(policy).is_err());
+    recorder.shutdown().unwrap();
+}
+
+/// One panicking work item answers the caller and the recorder can still drain its stores.
+#[test]
+fn worker_reports_panic_and_still_closes() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = tempfile::tempdir().unwrap();
+    let mut recorder = Recorder::start(config(root.path())).unwrap();
+    let error = recorder
+        .work::<()>(|_| panic!("fixture work failure"))
+        .unwrap_err();
+    assert!(error.to_string().contains("fixture work failure"));
+    recorder.ingest_bars(&[]).unwrap();
+    recorder.shutdown().unwrap();
+    assert!(Recorder::start(config(root.path())).is_ok());
+}
+
 /// Exhaust data reads through the public types both before and after the writer is gone.
 #[test]
 fn reads_typed_inputs_and_shutdown_flushes_to_a_fresh_recorder() {

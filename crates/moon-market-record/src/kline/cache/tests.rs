@@ -639,7 +639,7 @@ fn kline_expired_read_runs_no_query() {
     let worker_pruned = Arc::clone(&pruned);
     let worker = std::thread::spawn(move || {
         COUNT_READ_QUERIES.with(|count| count.set(true));
-        run(conn, rx, worker_pruned);
+        run(conn, rx, worker_pruned, None);
     });
     let cache = KlineCache { tx, pruned };
     let before = READ_QUERIES.load(Ordering::Relaxed);
@@ -775,7 +775,7 @@ fn direct_batches_and_chart_merges_keep_fifo_order() {
         let (tx, rx) = mpsc::sync_channel(OP_QUEUE_CAP);
         let pruned = Arc::new((Mutex::new(false), Condvar::new()));
         let worker_pruned = Arc::clone(&pruned);
-        let worker = std::thread::spawn(move || run(conn, rx, worker_pruned));
+        let worker = std::thread::spawn(move || run(conn, rx, worker_pruned, None));
         let cache = KlineCache { tx, pruned };
         let day = now_unix_ms() / DAY_MS * DAY_MS;
         let direct = || MergeItem {

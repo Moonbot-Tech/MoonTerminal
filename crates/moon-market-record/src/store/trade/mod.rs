@@ -64,9 +64,10 @@ mod filed;
 mod remote;
 mod trim;
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
+
+use crate::sqlite::lease::PathLease;
 use std::time::{Duration, Instant};
 
 use rusqlite::OptionalExtension;
@@ -348,21 +349,15 @@ pub struct TradeCache {
 /// A synchronous connection for the headless recorder's own writer thread.
 pub(crate) struct LocalTradeStore {
     conn: rusqlite::Connection,
-    _lease: Option<PathLease>,
     ceiling: Option<i64>,
 }
 
 impl LocalTradeStore {
-    /// Reserve the same path lease as the host trade-cache worker.
+    /// Validate the database under the facade's already-held directory reservation.
     pub(crate) fn open(path: &Path, ceiling: Option<i64>) -> anyhow::Result<Self> {
-        let lease = PathLease::acquire(path)?;
         let conn = rusqlite::Connection::open(path)?;
         validated_version(&conn)?;
-        Ok(Self {
-            conn,
-            _lease: lease,
-            ceiling,
-        })
+        Ok(Self { conn, ceiling })
     }
 
     /// Begin schema maintenance only after the facade has opened the other stores.
@@ -427,59 +422,6 @@ impl LocalTradeStore {
                 .retain(|tick| (span.from_ms..=span.to_ms).contains(&(tick.time_ms as i64)));
         }
         Ok(spans)
-    }
-}
-
-/// One writer lease per database. In-memory SQLite connections each own a different store.
-struct PathLease(PathBuf);
-
-static OPEN_PATHS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
-
-impl PathLease {
-    /// Reserve the physical file path even before a new database has been created.
-    fn acquire(path: &Path) -> std::io::Result<Option<Self>> {
-        if path == Path::new(":memory:") {
-            return Ok(None);
-        }
-        let absolute = std::path::absolute(path)?;
-        let canonical = match absolute.canonicalize() {
-            Ok(existing) => existing,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let parent = absolute
-                    .parent()
-                    .ok_or_else(|| std::io::Error::other("missing database parent"))?;
-                let name = absolute
-                    .file_name()
-                    .ok_or_else(|| std::io::Error::other("missing database filename"))?;
-                if absolute.symlink_metadata().is_ok() {
-                    return Err(error);
-                }
-                parent.canonicalize()?.join(name)
-            }
-            Err(error) => return Err(error),
-        };
-        #[cfg(windows)]
-        let canonical = PathBuf::from(canonical.as_os_str().to_ascii_lowercase());
-        let mut open = OPEN_PATHS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !open.insert(canonical.clone()) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                "trade store already has a writer",
-            ));
-        }
-        Ok(Some(Self(canonical)))
-    }
-}
-
-impl Drop for PathLease {
-    /// Release only after the worker finishes queued writes and closes SQLite.
-    fn drop(&mut self) {
-        OPEN_PATHS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&self.0);
     }
 }
 
