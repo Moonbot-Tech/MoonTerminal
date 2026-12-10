@@ -1,0 +1,11 @@
+[
+    SetChecked {
+        strategy_id: 10,
+        checked: true,
+    },
+    SetChecked {
+        strategy_id: 20,
+        checked: false,
+    },
+    Start,
+]

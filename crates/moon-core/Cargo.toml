@@ -21,6 +21,7 @@ moonproto-diagnostics = ["moonproto/diagnostics"]
 
 [dependencies]
 moon-core-settings = { path = "../moon-core-settings" }
+moon-strategy-ops = { path = "../moon-strategy-ops" }
 moon-tape-model = { path = "../moon-tape-model" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
@@ -136,6 +137,7 @@ windows-sys = { version = "0.61", features = [
 libc = "0.2"
 
 [dev-dependencies]
+moon-strategy-ops = { path = "../moon-strategy-ops", features = ["test-support"] }
 moon-tape-model = { path = "../moon-tape-model", features = ["test-support"] }
 
 [lints]

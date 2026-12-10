@@ -7,8 +7,9 @@
 //! through the same edit path a typed value takes.
 
 use super::sections::section_title_eq;
-use super::tree::ops::{LAST_EDIT_DATE_FIELD, STRATEGY_NAME_FIELD, moonbot_text};
+use super::tree::ops::{LAST_EDIT_DATE_FIELD, moonbot_text};
 use super::*;
+use moon_strategy_ops::names::STRATEGY_NAME_FIELD;
 use moon_ui::{MoonContextMenuWindowExt as _, MoonNotification};
 use moonbot_text::PartialClip;
 

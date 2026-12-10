@@ -5,9 +5,10 @@ use super::{
     write_partial,
 };
 use crate::strategies::tree::ops::{
-    ClipItem, Clipboard, clipboard_matches_internal, make_clipboard, paste_plan, resolve_clipboard,
+    ClipItem, Clipboard, clipboard_matches_internal, make_clipboard, resolve_clipboard,
 };
 use moon_core::feed::{SchemaField, SchemaFieldUi, SchemaKind, SchemaSection};
+use moon_strategy_ops::plan::paste_plan;
 use std::collections::HashSet;
 
 /// Reduced reproduction of the user's standalone MoonHook export, retaining literal field syntax.

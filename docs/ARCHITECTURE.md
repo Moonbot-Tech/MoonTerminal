@@ -10,6 +10,7 @@ experimental migration plans.
 - `moon-core` — UI-agnostic core: connections, config, sessions, market state, reports.
 - `moon-core-settings` — MoonProto settings projections, masked edits, and a per-core write sequencer.
 - `moon-tape-model` — trade replay, verification, and strategy fitting from caller-supplied market data.
+- `moon-strategy-ops` — strategy-set planning, MoonProto submissions, snapshot transfer, and cross-core copies.
 - `moon-app` — GUI-free app rules: the Detects feed's admission rule (`moon_app::detects`) and
   manual trading (`moon_app::manual_trading` — order sizing and terms, exits, per-order stops,
   Panic Sell, the per-core manual-strategy selection). The terminal calls them, its `Backend`
@@ -660,8 +661,8 @@ is always `HashMap<CoreId, u64>`, and matching is always by the pair "core + id"
 `Confirmed`/`Adjusted`/`Superseded`. Timeout exists only as a phase of an open row and
 is determined by polling `CoreData::strategy_edit(id)`, never from the notification ring.
 
-Outgoing full-list sync must overlay open edits on top of confirmed
-state (`feed/live/commands.rs::overlay_pending_edits`) AND append open edits that are not in
+`rebuild_sync` and core automation use `moon_strategy_ops::overlay::overlay_pending_edits`
+to overlay open edits on top of confirmed state and append open edits that are not in
 confirmed state at all — these are created and restored strategies, which by definition have
 no confirmed pair. Without the first, the next sync would put the pre-edit value back on the wire;
 without the second, a just-created strategy would simply vanish from the list.

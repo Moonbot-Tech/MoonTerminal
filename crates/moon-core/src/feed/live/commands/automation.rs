@@ -3,7 +3,13 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 
-use super::{LocalStratEdits, MoonClient, StrategyPlacementGuard, rebuild_sync};
+use moon_strategy_ops::{
+    ops::{delete::delete_stopped, rebuild_sync},
+    overlay::overlay_pending_edits,
+    view::StrategyView,
+};
+
+use super::{LocalStratEdits, MoonClient, PlacementGuard, log_sync};
 use crate::automation::{Action, Receipt, Submission};
 
 /// Validate current authorization and preview before dispatch; queue success is never execution proof.
@@ -12,7 +18,7 @@ pub(super) fn execute(
     core: u64,
     request: &Submission,
     strategy_proof: crate::automation::StrategyProofs<'_>,
-    placements: &mut StrategyPlacementGuard,
+    placements: &mut PlacementGuard,
     local_edits: &mut LocalStratEdits,
 ) -> Result<Receipt> {
     request.admitted(client)?;
@@ -28,8 +34,8 @@ pub(super) fn execute(
         Action::StrategyDelete { id } => {
             check_saved_base()?;
             let snap = client.snapshot().context("no live snapshot")?;
-            let (mut effective, _) = super::overlay_pending_edits(
-                snap.strats(),
+            let (mut effective, _) = overlay_pending_edits(
+                StrategyView::from_strats(snap.strats()),
                 placements.pending_order(snap.strats().last_modified()),
             );
             crate::automation::apply_strategy(
@@ -52,7 +58,7 @@ pub(super) fn execute(
                         .is_some_and(|origin| origin.matches(client, &snap)),
                 "awaiting a strategy runtime report for this connection"
             );
-            super::delete_stopped_strategy(client, *id)?;
+            delete_stopped(client, *id)?;
             Ok(json!({"status":"submitted","strategy_id":id.to_string(),"execution_confirmed":false}).into())
         }
         Action::StrategyEdit { .. } | Action::StrategyCreate { .. } => {
@@ -65,30 +71,25 @@ pub(super) fn execute(
                 }
             );
             let mut outcome = Err(anyhow::anyhow!("strategy snapshot unavailable"));
-            let queued = rebuild_sync(
-                client,
-                core,
-                "automation",
-                placements,
-                None,
-                apply_orders,
-                |full, schema, now| {
-                    outcome = check_saved_base().and_then(|()| {
-                        crate::automation::apply_strategy(
-                            full,
-                            schema,
-                            &request.action,
-                            &request.expected,
-                            now,
-                            strategy_proof
-                                .schema
-                                .is_some_and(|origin| origin.current(client)),
-                        )
-                    });
-                    // The count is the log line's; zero would also tell the caller nothing went.
-                    outcome.as_ref().map_or(0, |(_, sent)| sent.len())
-                },
-            );
+            let now = super::now_ms() as u64;
+            let sync = rebuild_sync(client, placements, None, apply_orders, |full, schema| {
+                outcome = check_saved_base().and_then(|()| {
+                    crate::automation::apply_strategy(
+                        full,
+                        schema,
+                        &request.action,
+                        &request.expected,
+                        now,
+                        strategy_proof
+                            .schema
+                            .is_some_and(|origin| origin.current(client)),
+                    )
+                });
+                // The count is the log line's; zero would also tell the caller nothing went.
+                outcome.as_ref().map_or(0, |(_, sent)| sent.len())
+            });
+            let queued = sync.queued();
+            log_sync(core, "automation", sync);
             let (_, sent) = outcome?;
             ensure!(queued, "ActiveLib rejected the strategy submission");
             for revision in &sent {

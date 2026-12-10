@@ -69,7 +69,7 @@ fn copy_target_fields(
     let changes = target_changes(&own, edits, expected)?;
     let mut fields = fields.to_vec();
     for (key, value) in changes {
-        crate::strategies::tree::ops::set_field(&mut fields, &key, &value);
+        moon_strategy_ops::names::set_field(&mut fields, &key, &value);
     }
     Some(fields)
 }
@@ -588,10 +588,8 @@ impl AnalyticsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::strategies::tree::ops::{
-            LAST_EDIT_DATE_FIELD, NewStrategy, STRATEGY_NAME_FIELD, edit_date_now, set_field,
-            unique_name,
-        };
+        use crate::strategies::tree::ops::{LAST_EDIT_DATE_FIELD, edit_date_now};
+        use moon_strategy_ops::names::{STRATEGY_NAME_FIELD, set_field, unique_name};
         let Some(target) = dlg.targets.first() else {
             return;
         };
@@ -613,7 +611,7 @@ impl AnalyticsView {
         let now_ms = moon_core::util::now_unix_ms_i64();
         let mut plans: Vec<(
             moon_core::session::CoreId,
-            moon_core::feed::NewStrategySpec,
+            moon_strategy_ops::plan::NewStrategySpec,
             String,
         )> = Vec::new();
         let mut formula_stale = false;
@@ -659,15 +657,14 @@ impl AnalyticsView {
             );
             plans.push((
                 cid,
-                // Use the shared intent conversion so every creation path populates the same spec.
-                moon_core::feed::NewStrategySpec::from(NewStrategy {
+                moon_strategy_ops::plan::NewStrategySpec {
                     kind_ordinal: row.kind_ordinal,
                     // An empty path sends the copy to the core root; see this function's docstring.
                     folder_path: String::new(),
                     fields,
                     // The core-qualified anchor places the copy beside its source.
                     insert_after: Some((cid, row.id)),
-                }),
+                },
                 name,
             ));
         }

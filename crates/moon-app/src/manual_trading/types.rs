@@ -41,7 +41,7 @@ pub(crate) struct IgnoreSellLocal {
     pub at: Instant,
 }
 
-/// Ordinal of the Manual kind in the Moonbot strategy schema; see `strat_kind_name`.
+/// Ordinal of the Manual kind in the Moonbot strategy schema (`moon_strategy_ops::fields::strat_kind_name`).
 pub const MANUAL_STRATEGY_KIND: u8 = 12;
 
 /// Strategy field naming the MoonHook strategy a strategy defers its exits to; empty means none.

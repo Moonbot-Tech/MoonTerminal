@@ -1,0 +1,14 @@
+[
+    Delete {
+        strategy_id: 0,
+        folder_path: "dir/b",
+    },
+    Delete {
+        strategy_id: 10,
+        folder_path: "",
+    },
+    Delete {
+        strategy_id: 0,
+        folder_path: "dir/c",
+    },
+]

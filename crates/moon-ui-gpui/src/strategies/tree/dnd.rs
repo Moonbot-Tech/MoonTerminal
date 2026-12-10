@@ -6,8 +6,11 @@ use super::super::actions::strategy_action_authorized;
 use super::super::*;
 use super::ops;
 use super::ui::{FolderDrag, StratDrag};
-use moon_core::feed::NewStrategySpec;
 use moon_core::feed::strategy_path;
+use moon_strategy_ops::{
+    names::STRATEGY_NAME_FIELD,
+    plan::{copy_folder, copy_rows, move_folder, move_to, paste_plan},
+};
 
 #[cfg(test)]
 mod tests;
@@ -65,7 +68,7 @@ impl StrategiesView {
         }
         // Each row keeps its own `(core, id)` so a paste back onto that core lands beside it.
         let refs: Vec<(CoreId, &StrategyRow)> = rows.iter().map(|(c, r)| (*c, r)).collect();
-        let clip = ops::copy_rows(&refs)
+        let clip = copy_rows(&refs)
             .into_iter()
             .zip(refs.iter().map(|(core, _)| *core))
             .map(|(item, core)| (core, item))
@@ -90,7 +93,7 @@ impl StrategiesView {
         let clip = {
             let store = self.backend.read(cx).session.store();
             let Some(cd) = store.core(core) else { return };
-            ops::copy_folder(&cd.strategies, &path)
+            copy_folder(&cd.strategies, &path)
                 .into_iter()
                 .map(|item| (core, item))
                 .collect()
@@ -297,15 +300,14 @@ impl StrategiesView {
                     .filter(|(c, _)| *c == core)
                     .map(|(_, n)| n.clone()),
             );
-            let plan = ops::paste_plan(&clip, &strategy_path::split_path(&target), &taken);
-            specs_from(plan)
+            paste_plan(&clip, &strategy_path::split_path(&target), &taken)
         };
         let new_names: Vec<String> = specs
             .iter()
             .filter_map(|s| {
                 s.fields
                     .iter()
-                    .find(|(n, _)| n == ops::STRATEGY_NAME_FIELD)
+                    .find(|(n, _)| n == STRATEGY_NAME_FIELD)
                     .map(|(_, v)| v.clone())
             })
             .collect();
@@ -410,14 +412,14 @@ impl StrategiesView {
                         .filter(|(c, _)| *c == core)
                         .map(|(_, n)| n.clone()),
                 );
-                specs_from(ops::paste_plan(&carry.clip, &segments, &taken))
+                paste_plan(&carry.clip, &segments, &taken)
             };
             let names: Vec<String> = specs
                 .iter()
                 .filter_map(|spec| {
                     spec.fields
                         .iter()
-                        .find(|(n, _)| n == ops::STRATEGY_NAME_FIELD)
+                        .find(|(n, _)| n == STRATEGY_NAME_FIELD)
                         .map(|(_, v)| v.clone())
                 })
                 .collect();
@@ -648,7 +650,7 @@ impl StrategiesView {
                             .collect()
                     })
                     .unwrap_or_default();
-                ops::move_to(&rows, &target)
+                move_to(&rows, &target)
             };
             // No folder tree: dragging strategies OUT of a folder must not delete that folder. The
             // core keeps an emptied folder now, which is the behaviour to preserve — a tree omitting
@@ -675,14 +677,14 @@ impl StrategiesView {
                             .collect()
                     })
                     .unwrap_or_default();
-                let clip = ops::copy_rows(&rows);
+                let clip = copy_rows(&rows);
                 let taken: std::collections::HashSet<String> = store
                     .core(target_core)
                     .map(|c| c.strategies.iter().map(|r| r.name.clone()).collect())
                     .unwrap_or_default();
                 // This branch is the CROSS-core drop; the anchors it carries name the SOURCE
                 // core, so the feed's drain discards them and the copies append.
-                specs_from(ops::paste_plan(&clip, &target, &taken))
+                paste_plan(&clip, &target, &taken)
             };
             let names_to_split =
                 ops::split_folder_names(specs.iter().map(|spec| spec.folder_path.as_str()));
@@ -724,7 +726,7 @@ impl StrategiesView {
                 let Some(cd) = store.core(target_core) else {
                     return;
                 };
-                ops::move_folder(&cd.strategies, &path, &target)
+                move_folder(&cd.strategies, &path, &target)
             };
             // Rejects a drop onto the folder itself or into its own subtree, where source and
             // destination are the same place. An EMPTY folder is no longer rejected here: it has no
@@ -750,13 +752,13 @@ impl StrategiesView {
                 let store = self.backend.read(cx).session.store();
                 let clip = store
                     .core(drag.core)
-                    .map(|c| ops::copy_folder(&c.strategies, &path))
+                    .map(|c| copy_folder(&c.strategies, &path))
                     .unwrap_or_default();
                 let taken: std::collections::HashSet<String> = store
                     .core(target_core)
                     .map(|c| c.strategies.iter().map(|r| r.name.clone()).collect())
                     .unwrap_or_default();
-                specs_from(ops::paste_plan(&clip, &target, &taken))
+                paste_plan(&clip, &target, &taken)
             };
             let names_to_split =
                 ops::split_folder_names(specs.iter().map(|spec| spec.folder_path.as_str()));
@@ -804,9 +806,4 @@ fn action_cores_visible(
     cores
         .into_iter()
         .all(|core| strategy_core_is_visible(workspace, core))
-}
-
-/// Converts a paste/create plan into core command specifications.
-fn specs_from(plan: Vec<ops::NewStrategy>) -> Vec<NewStrategySpec> {
-    plan.into_iter().map(NewStrategySpec::from).collect()
 }

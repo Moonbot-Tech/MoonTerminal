@@ -114,15 +114,6 @@ fn schema_page<T>(
         "fields":fields,"semantics":"Schema supplies types and visibility, not effective runtime values. A null default is unknown. Use MoonDoc for units, dependencies and trading meaning. Int64/UInt64 values are decimal strings. field is case-insensitive exact; field_prefix is lexical only, not a complete detector group. Counts cover the filtered selection."})
 }
 
-/// A stopped engine also confirms inactivity on older cores without per-strategy membership.
-fn execution_state(state: &moonproto::state::StratsState, id: u64) -> (Option<bool>, &'static str) {
-    activity(
-        state.active_strategy_ids().as_deref(),
-        state.strategies_running(),
-        id,
-    )
-}
-
 /// Whether a strategy runs, and on what evidence: per-strategy membership, or a stopped engine
 /// on a core that reports no membership.
 fn activity(
@@ -130,11 +121,15 @@ fn activity(
     engine: Option<bool>,
     id: u64,
 ) -> (Option<bool>, &'static str) {
-    match members {
-        Some(ids) => (Some(ids.binary_search(&id).is_ok()), "active_strategy_ids"),
-        None if engine == Some(false) => (Some(false), "global_engine_stopped"),
-        None => (None, "membership_unavailable"),
-    }
+    use moon_strategy_ops::ops::delete::{ActivitySource, strategy_is_active};
+
+    let (active, evidence) = strategy_is_active(members, engine, id);
+    let source = match evidence {
+        ActivitySource::Members => "active_strategy_ids",
+        ActivitySource::EngineStopped => "global_engine_stopped",
+        ActivitySource::Unknown => "membership_unavailable",
+    };
+    (active, source)
 }
 
 /// Whether the snapshot's runtime state may be reported as current: a runtime packet was seen on
@@ -209,15 +204,7 @@ pub(super) fn annotate_lifecycle(row: &mut Value, kind: StrategyKind) {
     }
 }
 
-/// Recheck live execution and selection at submission; older cores do not guard active deletion.
-pub(crate) fn require_deletable(state: &moonproto::state::StratsState, id: u64) -> Result<()> {
-    ensure!(
-        state.snapshot(id).is_some_and(|s| !s.checked)
-            && execution_state(state, id).0 == Some(false),
-        "the core must confirm the strategy is stopped and unchecked before deletion"
-    );
-    Ok(())
-}
+pub(crate) use moon_strategy_ops::ops::delete::require_deletable;
 
 /// Read retained core state; unresolved local desired values are not passed off as applied values.
 pub(super) fn read(
@@ -448,7 +435,11 @@ pub(super) fn preview(
             }
         }
         Action::StrategyDelete { id } => {
-            require_deletable(snapshot.strats(), *id)?;
+            let strats = snapshot.strats();
+            super::require_deletable(
+                moon_strategy_ops::view::StrategyView::from_strats(strats),
+                *id,
+            )?;
             ensure!(
                 snapshot.strategy_edit(*id).is_none(),
                 "strategy already has a pending edit; observe its result first"

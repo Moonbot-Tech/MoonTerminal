@@ -43,6 +43,7 @@ mod compact_expand;
 mod market_probes;
 // The format a new strategy is sent in; the automation create stamps through it too.
 pub(crate) use commands::revision_stamp;
+pub(crate) use moon_strategy_ops::wire;
 mod convert;
 mod deadline;
 mod default_settings;
@@ -86,7 +87,7 @@ use self::trace_backfill::TracePacer;
 use super::assets::{WalletArrivals, build_assets, build_transfer_assets, cached_market_names};
 use super::strategies::{
     alert_params, build_schema_model, detect_strat_name, fmt_field, schema_default_fields,
-    strat_db_dump, strat_display_name, strat_field_bool, strat_kind_name, tg_detect,
+    strat_db_dump, strat_field_bool, tg_detect,
 };
 use super::{
     ChartTextRows, ConnStatus, CoreLogLine, CoreStartupStatus, CoreTgEvent, CoreTimeOffsetStatus,
@@ -98,6 +99,7 @@ use crate::db::order_traces::{AskSink, TraceDbMsg};
 use crate::db::{DbMsg, ReportTx};
 use crate::session::core_time_offset::OffsetSource;
 use crate::util::{now_unix_ms as now_ms, now_unix_ms_i64 as now_ms_i64};
+use moon_strategy_ops::fields::{strat_display_name, strat_kind_name};
 
 /// How often a still-starting core's startup snapshot is read.
 ///
@@ -113,7 +115,7 @@ use account_reconciliation::{
 };
 pub(in crate::feed) use client_settings::ClientSettingsSequence;
 pub(in crate::feed) use commands::ChartTextWanted;
-use commands::{CommandDrain, LocalStratEdits, StrategyPlacementGuard, drain_commands};
+use commands::{CommandDrain, LocalStratEdits, PlacementGuard, drain_commands};
 use convert::{
     build_captured_rows, build_snapshot_rows, client_settings_from_proto, core_features_from_proto,
     core_test_build_from_proto, core_update_progress_from_proto, license_state_from_proto,
@@ -457,7 +459,7 @@ pub(super) fn run(
     let mut local_strat_edits = LocalStratEdits::new();
     // Shadow full-list syncs already accepted by MoonProto's asynchronous runtime queue. Its
     // public snapshot can lag these commands, so conditional destructive actions check both.
-    let mut strategy_placements = StrategyPlacementGuard::new();
+    let mut strategy_placements = PlacementGuard::new();
     let mut strat_db_initial = true;
     // Last HyperLiquid quota written to `channels.hl_limit`, so the channel reports the value the
     // snapshot HOLDS and not only the moments it changes. `None` means nothing written yet.
