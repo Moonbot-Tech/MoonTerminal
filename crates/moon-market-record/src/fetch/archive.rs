@@ -580,6 +580,7 @@ fn fill_at(
                 }
                 std::fs::create_dir_all(cleanup.file().parent().expect("route directory"))
                     .map_err(transient)?;
+                cleanup.check_destination()?;
                 let mut file = std::fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
@@ -612,6 +613,7 @@ fn fill_at(
                     return Err(ArchiveError::Transient("short archive body".into()));
                 }
                 drop(file);
+                cleanup.check_destination()?;
                 std::fs::rename(cleanup.part(), cleanup.file()).map_err(transient)?;
             }
             let start = day

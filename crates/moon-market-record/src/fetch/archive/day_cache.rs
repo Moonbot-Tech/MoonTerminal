@@ -14,6 +14,7 @@ pub(super) const ARCHIVE_DIRECTORY: &str = "tape_archive";
 pub(super) struct Paths {
     pub(super) file: PathBuf,
     part: PathBuf,
+    root: PathBuf,
 }
 
 /// Key paths by route rather than host so spot and futures archives cannot collide.
@@ -42,13 +43,49 @@ pub(super) fn paths(
     };
     let directory = root.join(route_name);
     let file = directory.join(format!("{market}-{day}.{extension}"));
+    // Resolve links before cleanup or a download can touch the destination.
+    check_destination(root, &file).map_err(super::transient)?;
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let part = file.with_file_name(format!(
         "{market}-{day}.{extension}.{}-{}.part",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    Ok(Paths { file, part })
+    Ok(Paths { file, part, root: root.to_owned() })
+}
+
+/// Keep an existing route or final-file link within the resolved archive root.
+fn check_destination(root: &Path, file: &Path) -> std::io::Result<()> {
+    let route = file.parent().expect("route directory");
+    match std::fs::symlink_metadata(route) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        result => { result?; }
+    }
+    let root = root.canonicalize()?;
+    let route = route.canonicalize()?;
+    if !route.starts_with(&root) {
+        return Err(std::io::Error::other("archive route leaves its directory"));
+    }
+    let file = route.join(file.file_name().expect("archive file"));
+    match std::fs::symlink_metadata(&file) {
+        Ok(_) if !file.canonicalize()?.starts_with(&root) => {
+            Err(std::io::Error::other("archive file leaves its directory"))
+        }
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Windows junctions and other reparse directories must be treated as links as well.
+fn linked_directory(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    meta.file_type().is_symlink()
 }
 
 type DayLocks = Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>;
@@ -120,12 +157,19 @@ impl Cleanup {
     pub(super) fn part(&self) -> &Path {
         &self.0.part
     }
+
+    /// Recheck the route and destination before writing or replacing the archive.
+    pub(super) fn check_destination(&self) -> Result<(), ArchiveError> {
+        check_destination(&self.0.root, self.file()).map_err(super::transient)
+    }
 }
 impl Drop for Cleanup {
     /// Best-effort cleanup; startup sweeping recovers any interrupted or failed deletion.
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0.part);
-        let _ = std::fs::remove_file(&self.0.file);
+        if self.check_destination().is_ok() {
+            let _ = std::fs::remove_file(&self.0.part);
+            let _ = std::fs::remove_file(&self.0.file);
+        }
     }
 }
 
@@ -154,6 +198,11 @@ pub(super) fn sweep_with_remove(
     root: &Path,
     remove: &impl Fn(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(root) {
+        Ok(meta) if linked_directory(&meta) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        result => { result?; }
+    }
     let entries = match std::fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),

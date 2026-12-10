@@ -1215,3 +1215,47 @@ fn archive_fill_preserves_caller_files_outside_its_directory() {
     assert_eq!(std::fs::read(unrelated_partial).unwrap(), b"unrelated");
     assert!(!stale_partial.exists());
 }
+/// Make a directory link without requiring Windows developer mode for the test runner.
+#[cfg(any(unix, windows))]
+fn link_archive_directory(target: &std::path::Path, link: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .unwrap()
+        .status
+        .success());
+}
+
+/// Sweeping a linked root or route leaves the destination alone, while a linked root can fill.
+#[cfg(any(unix, windows))]
+#[test]
+fn linked_archive_directories_are_confined() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("tape_archive");
+    let owned = temp.path().join("owned");
+    let outside = temp.path().join("outside");
+    std::fs::create_dir(&owned).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    link_archive_directory(&owned, &root);
+    let partial = owned.join("old.part");
+    std::fs::write(&partial, b"preserve").unwrap();
+    super::day_cache::sweep_once(&root).unwrap();
+    assert!(partial.exists());
+
+    let route = super::ArchiveRoute::BinanceUmDaily;
+    let day = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+    assert!(super::day_cache::paths(&root, route, "UNIT_01", day).is_ok());
+
+    let route_link = owned.join("binance_um_daily");
+    link_archive_directory(&outside, &route_link);
+    let unrelated = outside.join("other.part");
+    std::fs::write(&unrelated, b"preserve").unwrap();
+    super::day_cache::sweep_with_remove(&owned, &|path| std::fs::remove_file(path)).unwrap();
+    assert!(unrelated.exists());
+    assert!(super::day_cache::paths(&root, route, "UNIT_01", day).is_err());
+}
