@@ -60,6 +60,7 @@ mod auto_update;
 mod cores;
 mod heap;
 mod host;
+mod linux;
 #[cfg(target_os = "linux")]
 mod local_agent;
 mod mcp;
@@ -534,6 +535,7 @@ impl StationNow<'_> {
             prices_pull: true,
             strategies_sync: moon_core::feed::station::profile()
                 .is_some_and(moon_core::feed::station::Profile::runs_account),
+            linux: linux::state(self.data_root).map(Box::new),
         }
     }
 }

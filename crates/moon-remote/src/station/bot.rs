@@ -203,6 +203,10 @@ pub struct BotState {
     /// The station's whole status as read, for its "Status"; `None` while it does not answer.
     /// Boxed: the state travels in every job's end.
     pub station: Option<Box<Status>>,
+    /// The server's own Linux packages, from the helper's `status`: read even while the station
+    /// is stopped or older than them, since the helper (which the terminal keeps current) owns
+    /// them, not the station. `None` from a helper that predates them.
+    pub linux: Option<Box<moon_core::station_api::linux::LinuxUpdate>>,
 }
 
 impl BotState {
@@ -248,6 +252,7 @@ pub fn bot_state(target: &Target) -> anyhow::Result<BotState> {
     let status = current_helper_status(&conn)?;
     let mut state = BotState {
         has_token: script::value(&status, "token") == Some("yes"),
+        linux: moon_core::station_api::linux::LinuxUpdate::parse(&status).map(Box::new),
         ..BotState::default()
     };
     if script::value(&status, "active") != Some("active") {

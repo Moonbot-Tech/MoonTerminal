@@ -34,6 +34,7 @@ mod server_tape;
 mod station_access;
 mod station_cores;
 mod station_groups;
+mod station_linux;
 mod station_overview;
 
 pub(super) use server_tape::plural_key;
@@ -511,13 +512,15 @@ impl SettingsView {
                 st.busy(),
             ))
         };
-        // The overview is a dashboard: its tiles and card take the whole content width.
-        let body = Self::column_of(
-            width,
-            None,
-            vec![head, self.server_bot_section(cx).into_any_element()],
-            cx,
-        );
+        // The overview is a dashboard: its tiles and cards take the whole content width. The
+        // server's own Linux card follows the station's, once the station was read.
+        let mut cards = vec![head, self.server_bot_section(cx).into_any_element()];
+        if let Some(target) = self.telegram.server.known().cloned()
+            && let Some(linux) = self.station_linux_block(&target, cx)
+        {
+            cards.push(linux);
+        }
+        let body = Self::column_of(width, None, cards, cx);
         self.page_parts(Tab::StOverview, body, Vec::new(), cx)
     }
 

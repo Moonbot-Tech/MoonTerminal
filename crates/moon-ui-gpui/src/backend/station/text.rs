@@ -102,6 +102,11 @@ fn station_error(kind: &StationError) -> String {
         StationError::HostKeyUnconfirmed => t!("station.error.HostKeyUnconfirmed").to_string(),
         StationError::NoAptGet => t!("station.error.NoAptGet").to_string(),
         StationError::SshdNoInclude => t!("station.error.SshdNoInclude").to_string(),
+        StationError::LinuxStale => t!("station.error.LinuxStale").to_string(),
+        StationError::LinuxBusy => t!("station.error.LinuxBusy").to_string(),
+        StationError::LinuxNothing => t!("station.error.LinuxNothing").to_string(),
+        StationError::LinuxNotOwner => t!("station.error.LinuxNotOwner").to_string(),
+        StationError::LinuxFailed => t!("station.error.LinuxFailed").to_string(),
     }
 }
 
@@ -162,6 +167,12 @@ pub(crate) fn progress(event: Progress) -> Option<String> {
                     Step::UndoHandover => t!("station.progress.UndoHandover"),
                     Step::BotRemoved => t!("station.progress.BotRemoved"),
                     Step::BotReady => t!("station.progress.BotReady"),
+                    Step::LinuxStarted => t!("station.progress.LinuxStarted"),
+                    Step::LinuxDone => t!("station.progress.LinuxDone"),
+                    Step::LinuxRebooting => t!("station.progress.LinuxRebooting"),
+                    Step::LinuxLost => t!("station.progress.LinuxLost"),
+                    Step::LinuxStillRunning => t!("station.progress.LinuxStillRunning"),
+                    Step::LinuxAutoSet => t!("station.progress.LinuxAutoSet"),
                 }
                 .to_string(),
             )

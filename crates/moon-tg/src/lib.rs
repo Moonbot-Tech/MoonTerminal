@@ -52,8 +52,8 @@ pub use preview::{
 pub const TRADE_HOLD_MINUTES: i64 = notify::trades::HOLD_SECS / 60;
 pub use state::TelegramState;
 pub use station_status::{
-    ReleaseCheck, ReleaseFailure, Section, StatusFacts, UpdateRefusal, station_status_reply,
-    station_status_text,
+    ReleaseCheck, ReleaseFailure, Section, StatusFacts, UpdateRefusal, linux_auto_text,
+    linux_event_text, linux_line, station_status_reply, station_status_text,
 };
 pub use units::size_text;
 

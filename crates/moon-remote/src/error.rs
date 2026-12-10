@@ -32,6 +32,16 @@ pub enum StationError {
     NoAptGet,
     /// The server's `sshd_config` does not include `sshd_config.d`.
     SshdNoInclude,
+    /// "Update Linux" was sent against a state that moved on (a check, another start): read again.
+    LinuxStale,
+    /// A Linux update is already under way, or another Linux command holds the helper's lock.
+    LinuxBusy,
+    /// The server has nothing to install and no reboot to make.
+    LinuxNothing,
+    /// A MoonBot core's own Linux maintenance owns this server's packages.
+    LinuxNotOwner,
+    /// The Linux update failed on the server; the error's context is the helper's words.
+    LinuxFailed,
 }
 
 impl std::fmt::Display for StationError {
@@ -63,6 +73,11 @@ impl std::fmt::Display for StationError {
                 Self::HostKeyUnconfirmed => "the server's host key was not confirmed",
                 Self::NoAptGet => "no apt-get on this server: Debian or Ubuntu is required",
                 Self::SshdNoInclude => "the server's sshd_config does not include sshd_config.d",
+                Self::LinuxStale => "the server's Linux state changed: read it again",
+                Self::LinuxBusy => "a Linux update is already under way",
+                Self::LinuxNothing => "there is nothing to install",
+                Self::LinuxNotOwner => "a MoonBot core keeps this server's Linux packages",
+                Self::LinuxFailed => "the Linux update failed",
                 Self::CoreMissing(_) | Self::CoreWithoutKey(_) => unreachable!(),
             }),
         }

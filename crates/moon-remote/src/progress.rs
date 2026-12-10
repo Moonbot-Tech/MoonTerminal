@@ -55,6 +55,18 @@ pub enum Step {
     UndoHandover,
     BotRemoved,
     BotReady,
+    /// The helper began installing the server's Linux updates.
+    LinuxStarted,
+    /// The installation finished without a reboot.
+    LinuxDone,
+    /// The installation finished and the server reboots for it; the station is away meanwhile.
+    LinuxRebooting,
+    /// The server stopped answering while it installed: most likely the reboot that follows.
+    LinuxLost,
+    /// The installation runs on past the time the terminal follows it.
+    LinuxStillRunning,
+    /// The night switch and its hour are written on the server.
+    LinuxAutoSet,
 }
 
 /// Helper output is for the app log; only steps and UI-produced text reach progress.

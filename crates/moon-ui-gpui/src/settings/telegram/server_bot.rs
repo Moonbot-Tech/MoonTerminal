@@ -1000,7 +1000,7 @@ impl SettingsView {
         .detach();
     }
 
-    fn server_bot_hint(&self, key: &str, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn server_bot_hint(&self, key: &str, cx: &Context<Self>) -> impl IntoElement {
         self.server_bot_note(t!(key).to_string(), cx)
     }
 

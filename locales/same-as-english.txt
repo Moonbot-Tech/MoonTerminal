@@ -668,3 +668,5 @@ telegram.mini_trade_take: es pt
 # Take is the name of Moonbot's chart button for moving a position's exit, kept Latin in every
 # language like Cancel Buy and Panic Sell beside it (locales/README.md).
 telegram.mini_trade_take_btn: ru es uk tr pt vi zh
+# Linux is the operating system's name: the station bot's section heading keeps it in every language.
+telegram.station.section_linux: ru es uk tr pt vi zh

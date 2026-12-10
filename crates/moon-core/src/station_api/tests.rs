@@ -200,6 +200,7 @@ fn a_status_reads_back_whole() {
         core_uid_high_water: Some(12),
         prices_pull: false,
         strategies_sync: false,
+        linux: None,
         cores: Some(vec![ListedCore {
             endpoint_override: None,
             uid: 3,

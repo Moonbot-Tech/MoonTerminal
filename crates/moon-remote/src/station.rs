@@ -24,6 +24,7 @@ use crate::hosts::Hosts;
 use crate::script::{self, STEP_TIMEOUT};
 use crate::ssh::Target;
 
+pub mod linux;
 pub mod mcp;
 mod session;
 pub use session::AdminConn;
@@ -789,9 +790,11 @@ fn edit_config_using(
 /// Require guarded removal, bot preservation and an explicit installed-binary capability reading.
 /// Both yes and no are current: an old binary must not cause repeated helper refreshes. The
 /// `languages` line is required the same way, whatever it holds: a helper without it cannot say
-/// which bot languages the binary parses ([`peer_bot_change`]).
+/// which bot languages the binary parses ([`peer_bot_change`]). `linux_update`: a helper without
+/// the Linux commands is replaced, which also installs their units (bootstrap's `helper` step).
 fn helper_is_current(status: &str) -> bool {
-    script::value(status, "bot_return") == Some("yes")
+    script::value(status, "linux_update") == Some("yes")
+        && script::value(status, "bot_return") == Some("yes")
         && script::value(status, "remove_station") == Some("yes")
         && script::value(status, "removal_guard") == Some("yes")
         && script::value(status, "bot_settings_merge") == Some("yes")

@@ -53,6 +53,30 @@ fn the_station_update_callback_is_exact_and_private() {
     assert!(super::parse_update(&update, None).is_none());
 }
 
+/// "Update Linux" carries the revision its message showed, the one the server's helper checks; a
+/// callback without a number is no request, and another sender's press is none.
+#[test]
+fn the_station_linux_callback_carries_its_revision() {
+    let mut update: crate::telegram::api::Update = serde_json::from_value(serde_json::json!({
+        "update_id":1,"callback_query":{"id":"fixture","from":{"id":7},
+        "message":{"message_id":10,"chat":{"id":7,"type":"private"}},"data":"station:linux:41"}
+    }))
+    .unwrap();
+    assert_eq!(
+        super::parse_update(&update, None).unwrap().command,
+        ParsedCommand::StationLinuxUpdate { revision: 41 }
+    );
+    assert_eq!(super::station_linux_callback(41), "station:linux:41");
+    update.callback_query.as_mut().unwrap().data = Some("station:linux:".into());
+    assert_eq!(
+        super::parse_update(&update, None).unwrap().command,
+        ParsedCommand::Unknown
+    );
+    update.callback_query.as_mut().unwrap().data = Some("station:linux:41".into());
+    update.callback_query.as_mut().unwrap().from.id = 8;
+    assert!(super::parse_update(&update, None).is_none());
+}
+
 /// `/status` and the station's button reach the status; an argument or another bot's suffix
 /// does not.
 #[test]

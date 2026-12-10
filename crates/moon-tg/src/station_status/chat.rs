@@ -1,6 +1,9 @@
 //! Compact chat presentation; the terminal's shared grouped facts remain unchanged.
 
-use super::{LISTED_FILES, ReleaseCheck, duration, escape, file_name, one_line, update_verdict};
+use super::{
+    LISTED_FILES, ReleaseCheck, duration, escape, file_name, linux_auto_text, linux_line, one_line,
+    update_verdict,
+};
 use crate::t;
 use moon_core::station_api::{Host, Status};
 use moon_core::telegram::TelegramStatus;
@@ -104,10 +107,36 @@ pub(super) fn html(status: &Status, release: &ReleaseCheck) -> String {
             )),
         );
     }
+    if let Some(linux) = status.linux.as_deref() {
+        linux_paragraph(linux, &mut html);
+    }
     if let Some(host) = &status.host {
         files(host, &mut html);
     }
     html
+}
+
+/// The server's Linux packages in one paragraph: a warning sign while something critical waits or
+/// the last installation failed, the state, and the night switch when the station keeps them.
+fn linux_paragraph(linux: &moon_core::station_api::linux::LinuxUpdate, html: &mut String) {
+    use moon_core::station_api::linux::{LinuxOwner, LinuxPhase};
+    let alarm = linux.phase == LinuxPhase::Failed
+        || (linux.owner == LinuxOwner::Station && linux.critical > 0 && !linux.busy());
+    let mut text = format!(
+        "{} {}: {}",
+        if alarm {
+            "\u{26a0}\u{fe0f}"
+        } else {
+            "\u{1f427}"
+        },
+        t!("telegram.station.section_linux"),
+        linux_line(linux)
+    );
+    if linux.owner == LinuxOwner::Station {
+        text.push_str(" \u{b7} ");
+        text.push_str(&linux_auto_text(linux));
+    }
+    paragraph(html, &escape(&text));
 }
 
 /// Append one rich paragraph; callers own escaping or safe inline formatting.

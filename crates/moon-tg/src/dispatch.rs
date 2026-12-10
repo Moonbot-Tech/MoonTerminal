@@ -242,6 +242,7 @@ pub(crate) fn run_command(
         command,
         ParsedCommand::StationStatus
             | ParsedCommand::StationUpdate
+            | ParsedCommand::StationLinuxUpdate { .. }
             | ParsedCommand::Menu(MenuAction::Settings(_))
             | ParsedCommand::Menu(MenuAction::Control(_))
     ) && !owner
@@ -314,13 +315,26 @@ pub(crate) fn run_command(
                 cannot_run(host, chat_id, &reply);
             }
         }
-        ParsedCommand::StationUpdate => {
-            let text = match host.request_station_update() {
-                None => return cannot_run(host, chat_id, &reply),
-                Some(Ok(())) => t!("telegram.station.update_requested"),
-                Some(Err(reason)) => t!(
+        ParsedCommand::StationUpdate | ParsedCommand::StationLinuxUpdate { .. } => {
+            let linux = match command {
+                ParsedCommand::StationLinuxUpdate { revision } => Some(revision),
+                _ => None,
+            };
+            let asked = match linux {
+                Some(revision) => host.request_linux_update(revision),
+                None => host.request_station_update(),
+            };
+            let text = match (asked, linux.is_some()) {
+                (None, _) => return cannot_run(host, chat_id, &reply),
+                (Some(Ok(())), false) => t!("telegram.station.update_requested"),
+                (Some(Ok(())), true) => t!("telegram.station.linux_requested"),
+                (Some(Err(reason)), false) => t!(
                     "telegram.station.update_not_requested",
                     reason = reason.text()
+                ),
+                (Some(Err(reason)), true) => t!(
+                    "telegram.station.linux_not_requested",
+                    reason = reason.linux_text()
                 ),
             };
             let telegram = &host.config().telegram;

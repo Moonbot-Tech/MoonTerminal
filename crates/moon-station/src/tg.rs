@@ -568,6 +568,17 @@ impl TgHost for StationHost<'_> {
     fn request_station_update(&mut self) -> Option<Result<(), moon_tg::UpdateRefusal>> {
         Some(release::request_update(&self.tg.data_root))
     }
+
+    fn request_linux_update(
+        &mut self,
+        revision: u64,
+    ) -> Option<Result<(), moon_tg::UpdateRefusal>> {
+        Some(crate::linux::request(&self.tg.data_root, revision))
+    }
+
+    fn linux_state(&self) -> Option<moon_core::station_api::linux::LinuxUpdate> {
+        crate::linux::state(&self.tg.data_root)
+    }
 }
 
 /// Carry what the bot put into the running config over to one rebuilt by a reload (SIGHUP).
