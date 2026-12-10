@@ -154,7 +154,10 @@ fn price_file_written_by_the_base_is_readable() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     fs::write(
         dir.path().join("market_prices.sqlite"),
-        include_bytes!("data/market_prices_v1.sqlite"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../moon-market-record/tests/data/market_prices_v1.sqlite"
+        )),
     )?;
     let start = 1_797_999_360_000;
     let spans = read_price_fixture(dir.path(), start, start + 4_000)?;

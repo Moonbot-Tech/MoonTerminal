@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 const CLOCK_MS: i64 = 1_798_000_000_000;
 const GOLDEN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/data/market_store_golden.txt"
+    "/../moon-market-record/tests/data/market_store_golden.txt"
 );
 
 /// Pin the paths, schema, versions, rows and raw codec bytes written by the real stores.
