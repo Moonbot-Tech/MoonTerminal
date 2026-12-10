@@ -4,31 +4,33 @@
       "coin",
       "trades",
       "profit_usdt_sum",
-      "unvalued"
+      "unvalued",
+      "volume_usdt",
+      "funding_usdt"
     ],
     "coverage": {
       "cores_on_own_clock": [
         "1"
       ],
       "emulator_filter": "The standard exclusion drops rows marked emulator; absent historical flags can pass this filter. Request emulator in reports_query to verify each row.",
-      "funding_rows": 0,
+      "funding_rows": 1,
       "rows_missing_native_currency": 0,
-      "trades": 4,
+      "trades": 7,
       "trades_missing_native_outcome": 0,
-      "unvalued": 0,
+      "unvalued": 1,
       "unvalued_means": "USDT figures with missing observations describe the observed subtotal. A sum with only missing observations is null. USDT drawdown is unknown if any closed trade lacks valuation. See native_totals for original units.",
       "usdt": {
         "entry_volume": {
-          "missing_rows": 4,
-          "observed_rows": 0
+          "missing_rows": 6,
+          "observed_rows": 1
         },
         "funding_profit": {
           "missing_rows": 0,
-          "observed_rows": 0
+          "observed_rows": 1
         },
         "trade_profit": {
-          "missing_rows": 0,
-          "observed_rows": 4
+          "missing_rows": 1,
+          "observed_rows": 6
         }
       },
       "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
@@ -41,26 +43,26 @@
     "names_are_data": true,
     "native_totals": {
       "USDC": {
-        "closed_trade_drawdown": 2.0,
-        "entry_volume": null,
-        "entry_volume_rows": 0,
+        "closed_trade_drawdown": 4.0,
+        "entry_volume": 10.0,
+        "entry_volume_rows": 1,
         "entry_volume_rows_missing": 2,
-        "profit_rows": 2,
+        "profit_rows": 3,
         "profit_rows_missing": 0,
-        "profit_sum": 4.0
+        "profit_sum": 2.0
       },
       "USDT": {
         "closed_trade_drawdown": 4.0,
-        "entry_volume": null,
-        "entry_volume_rows": 0,
-        "entry_volume_rows_missing": 2,
-        "profit_rows": 2,
+        "entry_volume": 15.0,
+        "entry_volume_rows": 1,
+        "entry_volume_rows_missing": 3,
+        "profit_rows": 5,
         "profit_rows_missing": 0,
-        "profit_sum": 6.0
+        "profit_sum": 12.5
       }
     },
     "native_totals_source": "Report row settlement currency and native profit; entry volume is the qualified Report quantity times price projection. Drawdown uses only closed trades in source order. No currency conversion in these totals.",
-    "next_offset": 2,
+    "next_offset": 5,
     "row_usdt_coverage": {
       "basis": "USDT numeric subtotals use the observed rows. Each entry describes an incomplete row in this page.",
       "columns": [
@@ -101,6 +103,40 @@
               "observed_rows": 2
             }
           }
+        ],
+        [
+          3,
+          {
+            "entry_volume": {
+              "missing_rows": 1,
+              "observed_rows": 0
+            },
+            "funding_profit": {
+              "missing_rows": 0,
+              "observed_rows": 0
+            },
+            "trade_profit": {
+              "missing_rows": 0,
+              "observed_rows": 1
+            }
+          }
+        ],
+        [
+          4,
+          {
+            "entry_volume": {
+              "missing_rows": 1,
+              "observed_rows": 0
+            },
+            "funding_profit": {
+              "missing_rows": 0,
+              "observed_rows": 0
+            },
+            "trade_profit": {
+              "missing_rows": 1,
+              "observed_rows": 0
+            }
+          }
         ]
       ]
     },
@@ -109,29 +145,58 @@
         "ETHUSDC",
         2,
         8.0,
-        0
+        0,
+        null,
+        0.0
       ],
       [
         "BTCUSDT",
         2,
         6.0,
-        0
+        0,
+        null,
+        0.0
+      ],
+      [
+        "XBETA",
+        1,
+        3.5,
+        0,
+        15.0,
+        -0.5
+      ],
+      [
+        "XALPHA",
+        1,
+        3.0,
+        0,
+        null,
+        0.0
+      ],
+      [
+        "XGAMMA",
+        1,
+        null,
+        1,
+        null,
+        0.0
       ]
     ],
-    "total_groups": 2,
+    "total_groups": 5,
     "totals": {
-      "profit_usdt_sum": 14.0,
-      "trades": 4,
-      "unvalued": 0
+      "funding_usdt": -0.5,
+      "profit_usdt_sum": 20.5,
+      "trades": 7,
+      "unvalued": 1,
+      "volume_usdt": 15.0
     }
   },
-  "query": {
+  "inverse_window": {
     "columns": [
-      "core",
-      "coin",
+      "open_utc_ms",
       "close_utc_ms",
-      "profit_native",
-      "profit_usdt"
+      "hold_ms",
+      "hold_sec"
     ],
     "coverage": {
       "cores_on_own_clock": [
@@ -140,13 +205,13 @@
       "emulator_filter": "The standard exclusion drops rows marked emulator; absent historical flags can pass this filter. Request emulator in reports_query to verify each row.",
       "funding_rows": 0,
       "rows_missing_native_currency": 0,
-      "trades": 4,
+      "trades": 1,
       "trades_missing_native_outcome": 0,
       "unvalued": 0,
       "unvalued_means": "USDT figures with missing observations describe the observed subtotal. A sum with only missing observations is null. USDT drawdown is unknown if any closed trade lacks valuation. See native_totals for original units.",
       "usdt": {
         "entry_volume": {
-          "missing_rows": 4,
+          "missing_rows": 1,
           "observed_rows": 0
         },
         "funding_profit": {
@@ -155,7 +220,65 @@
         },
         "trade_profit": {
           "missing_rows": 0,
-          "observed_rows": 4
+          "observed_rows": 1
+        }
+      },
+      "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
+      "window_utc_ms": [
+        1779933600000,
+        1779933600500
+      ]
+    },
+    "duration_semantics": "hold_ms is close minus entry using the recorded report time axis. Each endpoint prefers its positive millisecond column, with whole-second fallback; hold_precision_ms is the coarser endpoint's column resolution. Producers may round millisecond columns. Unknown or reversed timestamps and funding rows have null duration. Other synthetic rows can carry two report-creation stamps and pass a bound with an apparent duration of zero. Missing placement alone also occurs on legacy rows. Unmeasured clocks use their own report stamps; changes in clock or timezone can affect the difference. entry_latency_ms is completed entry minus placement on the same core clock, requires both positive millisecond source values, and measures a separate interval. hold_sec retains its established whole-second semantics.",
+    "has_more": false,
+    "names_are_data": true,
+    "next_offset": 1,
+    "rows": [
+      [
+        1779933600800,
+        1779933600000,
+        null,
+        null
+      ]
+    ],
+    "total_rows": 1
+  },
+  "query": {
+    "columns": [
+      "core",
+      "coin",
+      "open_utc_ms",
+      "close_utc_ms",
+      "hold_ms",
+      "profit_native",
+      "profit_usdt",
+      "volume_native",
+      "volume_usdt",
+      "reason"
+    ],
+    "coverage": {
+      "cores_on_own_clock": [
+        "1"
+      ],
+      "emulator_filter": "The standard exclusion drops rows marked emulator; absent historical flags can pass this filter. Request emulator in reports_query to verify each row.",
+      "funding_rows": 1,
+      "rows_missing_native_currency": 0,
+      "trades": 7,
+      "trades_missing_native_outcome": 0,
+      "unvalued": 1,
+      "unvalued_means": "USDT figures with missing observations describe the observed subtotal. A sum with only missing observations is null. USDT drawdown is unknown if any closed trade lacks valuation. See native_totals for original units.",
+      "usdt": {
+        "entry_volume": {
+          "missing_rows": 6,
+          "observed_rows": 1
+        },
+        "funding_profit": {
+          "missing_rows": 0,
+          "observed_rows": 1
+        },
+        "trade_profit": {
+          "missing_rows": 1,
+          "observed_rows": 6
         }
       },
       "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
@@ -164,39 +287,108 @@
         1780016400000
       ]
     },
+    "duration_semantics": "hold_ms is close minus entry using the recorded report time axis. Each endpoint prefers its positive millisecond column, with whole-second fallback; hold_precision_ms is the coarser endpoint's column resolution. Producers may round millisecond columns. Unknown or reversed timestamps and funding rows have null duration. Other synthetic rows can carry two report-creation stamps and pass a bound with an apparent duration of zero. Missing placement alone also occurs on legacy rows. Unmeasured clocks use their own report stamps; changes in clock or timezone can affect the difference. entry_latency_ms is completed entry minus placement on the same core clock, requires both positive millisecond source values, and measures a separate interval. hold_sec retains its established whole-second semantics.",
     "has_more": false,
     "names_are_data": true,
-    "next_offset": 4,
+    "next_offset": 8,
     "rows": [
       [
         "1",
         "BTCUSDT",
+        1779929700000,
         1779930000000,
+        300000,
         10.0,
-        10.0
+        10.0,
+        null,
+        null,
+        "other"
       ],
       [
         "1",
         "BTCUSDT",
+        1779929760000,
         1779930060000,
+        300000,
         -4.0,
-        -4.0
+        -4.0,
+        null,
+        null,
+        "other"
       ],
       [
         "1",
         "ETHUSDC",
+        1779929820000,
         1779930120000,
+        300000,
         6.0,
-        12.0
+        12.0,
+        null,
+        null,
+        "other"
       ],
       [
         "1",
         "ETHUSDC",
+        1779929880000,
         1779930180000,
+        300000,
         -2.0,
-        -4.0
+        -4.0,
+        null,
+        null,
+        "other"
+      ],
+      [
+        "1",
+        "XALPHA",
+        1779933600800,
+        1779933600000,
+        null,
+        3.0,
+        3.0,
+        null,
+        null,
+        "other"
+      ],
+      [
+        "1",
+        "XBETA",
+        1779933630000,
+        1779933660000,
+        30000,
+        4.0,
+        4.0,
+        15.0,
+        15.0,
+        "sell_price"
+      ],
+      [
+        "1",
+        "XGAMMA",
+        1779933690000,
+        1779933720000,
+        30000,
+        -2.0,
+        null,
+        10.0,
+        null,
+        "sell_price"
+      ],
+      [
+        "1",
+        "XBETA",
+        1779933780000,
+        1779933780000,
+        null,
+        -0.5,
+        -0.5,
+        null,
+        null,
+        "funding"
       ]
     ],
-    "total_rows": 4
+    "total_rows": 8
   }
 }

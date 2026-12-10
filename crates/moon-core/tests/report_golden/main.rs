@@ -1,4 +1,4 @@
-//! Report outputs frozen on the pre-extraction revision fb09b3148.
+//! Report and Analytics outputs frozen on fb09b3148, and Automation on b3711246b.
 
 #[path = "../../src/db/test_support/healthy.rs"]
 mod healthy;
@@ -99,6 +99,31 @@ fn chart_output() -> db::ChartTradeHistory {
         .expect("read chart history")
 }
 
+/// Extend only the Automation fixture so the original Report and Analytics goldens stay pinned.
+fn seed_automation_edges() -> i64 {
+    let conn = Connection::open(paths::reports_db_path()).expect("open Automation fixture");
+    conn.execute_batch(
+        "ALTER TABLE orders_rep ADD COLUMN buydatems INTEGER;
+         ALTER TABLE orders_rep ADD COLUMN closedatems INTEGER;
+         ALTER TABLE orders_rep ADD COLUMN boughtq REAL;
+         ALTER TABLE orders_rep ADD COLUMN buyprice REAL;
+         ALTER TABLE orders_rep ADD COLUMN sellprice REAL;
+         ALTER TABLE orders_rep ADD COLUMN sellreason TEXT;",
+    )
+    .expect("extend Automation fixture schema");
+    let close = healthy::DAY + 3600;
+    conn.execute(
+        "INSERT INTO orders_rep VALUES
+         (1, 'CORE-A', 5, ?1, ?1, 3.0, 100.0, 'XALPHA', 7, 0, 0, 0, 1, ?1 * 1000 + 800, NULL, NULL, NULL, NULL, NULL),
+         (1, 'CORE-A', 6, ?1 + 60, ?1 + 30, 4.0, 100.0, 'XBETA', 7, 0, 0, 0, 1, NULL, NULL, 3.0, 5.0, 6.0, 'Sell Price'),
+         (1, 'CORE-A', 7, ?1 + 120, ?1 + 90, -2.0, 100.0, 'XGAMMA', 7, 0, 0, 0, 8, NULL, NULL, 2.0, 5.0, 4.0, 'Sell Price'),
+         (1, 'CORE-A', 8, ?1 + 180, ?1 + 180, -0.5, 100.0, 'XBETA', 7, 0, 0, 0, 1, NULL, NULL, NULL, NULL, NULL, 'Funding')",
+        [close],
+    )
+    .expect("seed inverted stamps, valued volume, missing valuation and funding rows");
+    close * 1000
+}
+
 /// Keep the Report, Analytics and automation outputs pinned to the same fixture inputs.
 #[test]
 fn report_outputs_match_pre_extraction_baseline() {
@@ -156,6 +181,7 @@ fn report_outputs_match_pre_extraction_baseline() {
     assert_eq!((stats.n, stats.profit), (4, 14.0));
     valued::check_golden("analytics.txt", &format!("{summary:#?}\n"));
 
+    let inverted_close = seed_automation_edges();
     let scope = Scope {
         cores: vec![1],
         ..Default::default()
@@ -167,27 +193,48 @@ fn report_outputs_match_pre_extraction_baseline() {
         json!({
             "filter": filter,
             "group_by": ["coin"],
-            "metrics": ["trades", "profit_usdt_sum", "unvalued"],
+            "metrics": ["trades", "profit_usdt_sum", "unvalued", "volume_usdt", "funding_usdt"],
             "sort": [{"by": "profit_usdt_sum", "dir": "desc"}]
         }),
     )
     .expect("render automation aggregate");
-    assert_eq!(aggregate["totals"]["trades"], 4);
-    assert_eq!(aggregate["totals"]["unvalued"], 0);
-    assert_eq!(aggregate["totals"]["profit_usdt_sum"].as_f64(), Some(14.0));
+    assert_eq!(aggregate["totals"]["trades"], 7);
+    assert_eq!(aggregate["totals"]["unvalued"], 1);
+    assert_eq!(aggregate["totals"]["profit_usdt_sum"].as_f64(), Some(20.5));
+    assert_eq!(aggregate["totals"]["volume_usdt"].as_f64(), Some(15.0));
+    assert_eq!(aggregate["totals"]["funding_usdt"].as_f64(), Some(-0.5));
+    assert_eq!(
+        aggregate["native_totals"]["USDC"]["entry_volume"].as_f64(),
+        Some(10.0)
+    );
     let rows = reports::run(
         "reports_query",
         &scope,
         json!({
             "filter": filter,
-            "fields": ["core", "coin", "close_utc_ms", "profit_native", "profit_usdt"],
+            "fields": ["core", "coin", "open_utc_ms", "close_utc_ms", "hold_ms", "profit_native", "profit_usdt", "volume_native", "volume_usdt", "reason"],
             "sort": [{"by": "close_utc_ms", "dir": "asc"}]
         }),
     )
     .expect("render automation trade rows");
-    assert_eq!(rows["rows"].as_array().expect("automation rows").len(), 4);
-    let rendered = serde_json::to_string_pretty(&json!({"aggregate": aggregate, "query": rows}))
-        .expect("encode automation answers");
+    assert_eq!(rows["rows"].as_array().expect("automation rows").len(), 8);
+    let inverse_window = reports::run(
+        "reports_query",
+        &scope,
+        json!({
+            "filter": {"from_ms": inverted_close, "to_ms": inverted_close + 500},
+            "fields": ["open_utc_ms", "close_utc_ms", "hold_ms", "hold_sec"]
+        }),
+    )
+    .expect("render the half-open window containing the inverted row");
+    assert_eq!(
+        inverse_window["rows"],
+        json!([[inverted_close + 800, inverted_close, null, null]])
+    );
+    let rendered = serde_json::to_string_pretty(
+        &json!({"aggregate": aggregate, "query": rows, "inverse_window": inverse_window}),
+    )
+    .expect("encode automation answers");
     valued::check_golden("automation.json", &format!("{rendered}\n"));
     valued::finish_goldens();
 }
