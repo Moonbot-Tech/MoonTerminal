@@ -44,7 +44,7 @@
 //! files only what the rest of the file does not already hold.
 //!
 //! Why a second table rather than a new `user_version`: a build that finds a version it does not
-//! know drops the table (see [`SCHEMA_VERSION`]), and this is an archive. An older build opening
+//! know used to drop the table (see [`SCHEMA_VERSION`]), and this is an archive. An older build opening
 //! this file after a newer one finds version 3 and a `spans` table it can read — emptier, never
 //! garbage — and writes its prints there; the next newer build moves them over.
 
@@ -233,12 +233,9 @@ impl DiskCeiling {
     }
 }
 
-/// The file layout this build writes and reads. A file whose `user_version` differs is a file in
-/// a layout this build does not know — a print row of another width would unpack into garbage
-/// stamps that `tick_tiles::insert` silently drops, filing the span as quiet — so its tables are
-/// dropped and started over. Every build since 3 drops on a mismatch, which is why the packed
-/// layout came as a second table under the same number rather than as a 4 (module header).
+/// The current store layout. Version 2 is the only supported destructive migration.
 const SCHEMA_VERSION: i32 = 3;
+const LEGACY_SCHEMA_VERSION: i32 = 2;
 
 /// One persisted span, as read back.
 #[derive(Clone, Debug)]
@@ -663,13 +660,14 @@ impl TradeCache {
 
 /// Open both archive layouts and add range-read indexes without changing the archive version.
 fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    validated_version(conn)?;
     crate::sqlite::wal::enable(conn)?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
-    let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version != SCHEMA_VERSION {
-        if version != 0 {
-            log::info!(target: LOG_TARGET, "trade cache: layout {version} → {SCHEMA_VERSION}, spans dropped");
-        }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let conn = &tx;
+    let version = validated_version(conn)?;
+    if version == LEGACY_SCHEMA_VERSION {
+        log::info!(target: LOG_TARGET, "trade cache: layout {version} → {SCHEMA_VERSION}, spans dropped");
         conn.execute_batch("DROP TABLE IF EXISTS spans; DROP TABLE IF EXISTS packs;")?;
     }
     // A first open of a large file builds the range indexes; say how long that took, once.
@@ -717,7 +715,65 @@ fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     repair_gate_futures_offset_walks(conn)?;
-    Ok(())
+    tx.commit()
+}
+
+/// Identify a fresh database or a layout belonging to the trade store before touching tables.
+fn validated_version(conn: &rusqlite::Connection) -> rusqlite::Result<i32> {
+    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let foreign = || rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOTADB),
+        Some(format!("unrecognized trade store schema (version {version})")),
+    );
+    if !matches!(version, 0 | LEGACY_SCHEMA_VERSION | SCHEMA_VERSION) {
+        return Err(foreign());
+    }
+
+    let mut statement = conn.prepare(
+        "SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view', 'trigger')
+         AND name NOT GLOB 'sqlite_*'",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut has_spans = false;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let kind: String = row.get(1)?;
+        if version == 0 || kind != "table" || !trade_table_matches(conn, &name, version)? {
+            return Err(foreign());
+        }
+        has_spans |= name == "spans";
+    }
+    if version != 0 && !has_spans {
+        return Err(foreign());
+    }
+    Ok(version)
+}
+
+/// Check column names, declared types and key order against the layouts the worker can own.
+fn trade_table_matches(conn: &rusqlite::Connection, table: &str, version: i32) -> rusqlite::Result<bool> {
+    const KEY: &[(&str, &str, i64)] = &[
+        ("exchange", "TEXT", 1), ("market", "TEXT", 2), ("from_ms", "INTEGER", 3),
+        ("to_ms", "INTEGER", 0), ("ticks", "BLOB", 0),
+    ];
+    const STAMP: (&str, &str, i64) = ("updated_ms", "INTEGER", 0);
+    const SOURCE: (&str, &str, i64) = ("source", "INTEGER", 0);
+    let expected = match table {
+        "spans" => [KEY, &[SOURCE, STAMP]].concat(),
+        "packs" => [KEY, &[("prints", "INTEGER", 0), SOURCE, STAMP]].concat(),
+        "repairs" => vec![("name", "TEXT", 1), ("spans_dropped", "INTEGER", 0)],
+        _ => return Ok(false),
+    };
+    let mut statement = conn.prepare(
+        "SELECT name, upper(type), pk, hidden FROM pragma_table_xinfo(?1, 'main') ORDER BY cid",
+    )?;
+    let actual = statement.query_map([table], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let actual = actual.iter().map(|(name, ty, pk, hidden)| (name.as_str(), ty.as_str(), *pk, *hidden));
+    if table == "spans" && version == LEGACY_SCHEMA_VERSION && expected.len() == actual.len() + 1 {
+        return Ok(actual.eq(KEY.iter().copied().chain([STAMP]).map(|(name, ty, pk)| (name, ty, pk, 0))));
+    }
+    Ok(actual.eq(expected.iter().copied().map(|(name, ty, pk)| (name, ty, pk, 0))))
 }
 
 /// The one-off repair recorded in the file so it runs once: `(name, spans dropped)`.

@@ -1220,9 +1220,9 @@ fn empty_spans_persist_and_reads_are_ranged() {
     assert_eq!(times(&spans), vec![(1_000, 1_999, vec![])]);
 }
 
-/// A file in another layout is started over rather than read as garbage.
+/// A recognized v2 layout is reset and then preserves current-format rows on reopen.
 #[test]
-fn a_foreign_layout_is_dropped_at_open() {
+fn the_known_v2_layout_is_reset_at_open() {
     let conn = rusqlite::Connection::open_in_memory().expect("in-memory db");
     conn.execute_batch(
         "CREATE TABLE spans(exchange TEXT, market TEXT, from_ms INTEGER, to_ms INTEGER,
@@ -1257,6 +1257,34 @@ fn a_foreign_layout_is_dropped_at_open() {
     assert_eq!(
         times(&read_spans(&conn, "x", "M", 0, 1_000).expect("read")),
         vec![(0, 99, vec![50])]
+    );
+}
+
+/// Version stamps alone must never authorize resetting a foreign database.
+#[test]
+fn foreign_trade_files_are_rejected_without_dropping_tables() {
+    for version in [0, LEGACY_SCHEMA_VERSION, SCHEMA_VERSION, 99] {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE spans(marker TEXT); INSERT INTO spans VALUES('UNIT_01');")
+            .unwrap();
+        conn.pragma_update(None, "user_version", version).unwrap();
+        assert!(init_schema(&conn).is_err());
+        assert_eq!(
+            conn.query_row("SELECT marker FROM spans", [], |row| row.get::<_, String>(0)).unwrap(),
+            "UNIT_01"
+        );
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0)).unwrap(),
+            version
+        );
+    }
+
+    let conn = conn();
+    conn.pragma_update(None, "user_version", 99).unwrap();
+    assert!(init_schema(&conn).is_err());
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM packs", [], |row| row.get::<_, i64>(0)).unwrap(),
+        0
     );
 }
 
