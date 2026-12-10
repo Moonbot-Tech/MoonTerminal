@@ -2690,3 +2690,48 @@ fn failed_jobs_carry_their_reason_out_of_the_executor() {
     assert_eq!(fault.reason, R::Corrupt);
     assert_eq!(fault.detail, "synthetic malformed row");
 }
+/// The real host setter updates both recorder reads and invalidates catch-up exactly once.
+#[test]
+fn live_margin_edit_reaches_catchup_and_price_without_restart() {
+    use crate::market::{price_recorder::live_price_window, trade_replay};
+
+    const FIXTURE_ROOT: &str = "MOON_LIVE_WINDOW_TEST_ROOT";
+    if let Some(root) = std::env::var_os(FIXTURE_ROOT) {
+        assert!(crate::config::paths::set_data_dir_override(root.into()));
+        let generation = switches().0;
+        let shared = trade_replay::live_window().clone();
+        let before = Shape::current();
+        assert_eq!(live_price_window().margin_ms, before.margin_ms);
+        assert_ne!(before.margin_ms, 180_000);
+        assert_eq!(switches().0, generation);
+
+        trade_replay::set_margin_s(180);
+        let shape = Shape::current();
+        let price = live_price_window();
+        assert_eq!(shared.margin_ms(), 180_000);
+        assert_eq!((shape.margin_ms, shape.tail_ms), (180_000, 180_000));
+        assert_eq!((price.margin_ms, price.tail_ms), (180_000, 180_000));
+        assert_eq!(switches().0, generation + 1);
+
+        trade_replay::set_margin_s(180);
+        assert_eq!(switches().0, generation + 1);
+        return;
+    }
+
+    // The configuration initializer and catch-up generation are process-wide.
+    let temp = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "market::tape_recorder::catchup::tests::live_margin_edit_reaches_catchup_and_price_without_restart",
+        ])
+        .env(FIXTURE_ROOT, temp.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

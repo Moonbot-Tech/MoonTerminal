@@ -31,7 +31,10 @@ pub(in crate::market) fn window_settings() -> &'static LiveWindow {
     let window = live_window();
     INIT.get_or_init(|| {
         let cfg = crate::config::storage::load();
-        window.initialize_replay(cfg.trade_replay.margin_s, cfg.trade_replay.long_position_min);
+        window.initialize_replay(
+            cfg.trade_replay.margin_s,
+            cfg.trade_replay.long_position_min,
+        );
         // Once per launch, so a file migrated from `margin_min` shows what it was read as.
         log::info!(
             "[x] trade-replay settings: margin {} s, long position from {} min",
@@ -114,7 +117,8 @@ pub fn long_position_ms() -> i64 {
 /// the file is on load.
 /// A changed effective value invalidates the station's settled catch-up windows.
 pub fn set_long_position_min(minutes: u32) {
-    window_settings().set_long_position_min(crate::config::storage::clamp_long_position_min(minutes));
+    window_settings()
+        .set_long_position_min(crate::config::storage::clamp_long_position_min(minutes));
 }
 
 #[cfg(test)]

@@ -39,6 +39,12 @@ const RUNTIME_CONFIG: RuntimeConfig = RuntimeConfig {
     },
 };
 
+/// Read the live window input that the price worker samples on its next flush.
+#[cfg(test)]
+pub(super) fn live_price_window() -> Window {
+    (RUNTIME_CONFIG.window)()
+}
+
 /// Lazily bind the host to its single recorder without resolving the path on every feed update.
 fn runtime() -> Option<Runtime> {
     static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();

@@ -40,7 +40,9 @@ impl LiveWindow {
     #[doc(hidden)]
     pub fn initialize_replay(&self, margin_s: u32, long_position_min: u32) {
         self.0.margin_s.store(margin_s, Ordering::Relaxed);
-        self.0.long_position_min.store(long_position_min, Ordering::Relaxed);
+        self.0
+            .long_position_min
+            .store(long_position_min, Ordering::Relaxed);
     }
 
     /// Read the configured lead and margin in seconds.
