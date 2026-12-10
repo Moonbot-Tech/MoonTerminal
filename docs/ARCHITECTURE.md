@@ -1360,16 +1360,22 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   dropped, counted), a changed book or a changed tape state; `{"t":"hb"}` after 20 s of silence
   keeps the quick tunnel from dropping it (it does after ~125 s idle), and a ping every 20 s, busy
   market or not, gets the pong that is the page's only sign of life (none for 60 s: the socket is
-  gone). A socket takes one of the listener's four slots only once its first message carried a
-  credential; until then it sits in a pool of its own (four, the oldest cut for a newcomer, and
-  any whose first message has not fully arrived within 10 s cut on the next upgrade), so a peer
+  gone). A socket takes one of the listener's four slots only once the host admitted it, whose
+  answer says whose chart it is: viewers' sockets hold at most three of the four together, so the
+  owner always finds one free (and may hold all four), and a viewer past that share is closed
+  `1013` and stays on the poll; while the host answers, a socket holds one of four places for
+  admissions in flight, so threads and host work stay bounded. Until its first message has arrived it sits in a pool of its own
+  (four, the oldest cut for a newcomer, and any whose first message has not fully arrived within
+  10 s cut on the next upgrade), so a peer
   without a credential can neither hold a slot nor run up threads — a burst of new connections
   can still cut a page in the round trip before its first message, which then stays on the poll
   and retries on its backoff. Every 10 s it asks
   the host again, which renews the lease and ends the socket when the grant or the core goes; an
   unpaired chat or a launch past the hour is closed on the next read. Close codes: `4400` bad first
-  message, `4401` no credential, `4403` refused, `4404` core or market refused, `1013` busy or the
-  cap (four admitted sockets per listener, one thread each, 256 KiB stack), `1001` listener
+  message, `4401` no credential, `4403` refused, `4404` core or market refused, `1013` busy, the
+  cap (four admitted sockets per listener, one thread each, 256 KiB stack) or the viewers' share
+  (three of the four; a renewal that finds a chat demoted to a viewer recounts its socket, and one
+  past the share is closed the same way), `1001` listener
   stopping. The page merges the frames into the tape like a poll delta — at the cursor's
   millisecond a print is dropped only as the repeat of one already held, one for one, and a frame
   that brings a new print at the socket's cursor carries that millisecond whole, as a poll reply

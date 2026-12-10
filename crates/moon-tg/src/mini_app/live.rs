@@ -9,6 +9,7 @@
 
 use std::sync::mpsc::SyncSender;
 
+use moon_core::config::telegram_access::TelegramReportAccess;
 use moon_core::market::MarketDataSource;
 use moon_core::telegram::web::dto::LiveFrameDto;
 use moon_core::telegram::web::{LiveFeed, MiniAppApiError};
@@ -33,22 +34,27 @@ const RECORDER_EVERY_MS: i64 = 1000;
 ///     reply: The socket thread's one-shot answer.
 ///
 /// Replies:
-///     The feed, or the refusal `charts::authorize` gives the poll: `Rejected` without a grant,
-///     `NotFound` for a core the chat does not see.
+///     The feed with the grant it was admitted under — the listener holds a viewer's socket to
+///     the viewers' share of its slots, so one always stays free for the owner — or the refusal
+///     `charts::authorize` gives the poll: `Rejected` without a grant, `NotFound` for a core the
+///     chat does not see.
 pub(super) fn mini_live_open(
     host: &mut dyn TgHost,
     chat: i64,
     core: u64,
     market: String,
-    reply: SyncSender<Result<Box<dyn LiveFeed>, MiniAppApiError>>,
+    reply: SyncSender<Result<(Box<dyn LiveFeed>, TelegramReportAccess), MiniAppApiError>>,
 ) {
-    if let Err(error) = authorize(host, chat, core) {
-        let _ = reply.try_send(Err(error));
-        return;
-    }
+    let access = match authorize(host, chat, core) {
+        Ok(access) => access,
+        Err(error) => {
+            let _ = reply.try_send(Err(error));
+            return;
+        }
+    };
     host.watch_chart_market(core, &market, CHART_WATCH);
     let feed = LiveTape::new(host.session().market_source(), core, market);
-    let _ = reply.try_send(Ok(Box::new(feed)));
+    let _ = reply.try_send(Ok((Box::new(feed), access)));
 }
 
 /// One market's prints and book, read on the socket's own thread.

@@ -140,7 +140,17 @@ pub enum MiniAppApiRequest {
         core: u64,
         /// Market key, 1 to 64 bytes.
         market: String,
-        reply: SyncSender<Result<Box<dyn LiveFeed>, MiniAppApiError>>,
+        /// The feed, with the grant the chart was admitted under: a viewer's socket counts
+        /// against the viewers' share of the socket slots (`live::MAX_VIEWER_SOCKETS`).
+        reply: SyncSender<
+            Result<
+                (
+                    Box<dyn LiveFeed>,
+                    crate::config::telegram_access::TelegramReportAccess,
+                ),
+                MiniAppApiError,
+            >,
+        >,
     },
     /// Read one market stream with overlays from every visible core on that venue.
     CoinTicks {
