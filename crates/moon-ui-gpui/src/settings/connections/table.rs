@@ -344,7 +344,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.picking = None;
-        self.conn = build_conn(&self.backend, window, cx);
+        self.conn = build_conn(&self.backend, &mut self.next_row_key, window, cx);
         let keys: Vec<u64> = self.conn.iter().map(|r| r.row_key).collect();
         self.conn_selected = super::entries::reselect(selected_index, removed, &keys);
     }

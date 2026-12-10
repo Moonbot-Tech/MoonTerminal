@@ -34,8 +34,6 @@ pub(in crate::settings) use table::conn_row_h_value;
 // The Log tab offers a core's server log on the same addresses this page offers server commands on.
 pub(crate) use core_menu::eligible as server_commands_eligible;
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use gpui::*;
 use moon_ui::{MoonColorPickerState, MoonInputEvent, MoonInputState};
 use rust_i18n::t;
@@ -46,22 +44,10 @@ use moon_core::config::{GroupConfig, Secret, ServerConfig, ensure_server_group_c
 
 pub(super) use entries::ConnEntry;
 
-/// Monotonic source of per-row identity keys.
-///
-/// A draft `ServerConfig.id` cannot serve as one: `add_server` assigns `max(id) + 1` and
-/// `delete_server` removes the row, so deleting the highest-id unsaved row and adding another
-/// reissues the same id inside a single Settings session. A reissued key would let a replacement
-/// row inherit the deleted row's element identity -- and, worse, its open popup state. This counter
-/// only ever goes up, so a key names one row for as long as the process lives.
-///
-/// Saved rows do not need it for PERSISTED identity: `ServerConfig.uid` is issued by
-/// `AppConfig.next_uid` and is never reused. This key is per-session UI identity, nothing more, and
-/// is never written to the config.
-static NEXT_ROW_KEY: AtomicU64 = AtomicU64::new(1);
-
 /// Component state for one server row's text fields and color picker.
 pub(super) struct ConnRow {
-    /// Per-session identity for this row's elements and popup state. See [`NEXT_ROW_KEY`].
+    /// Identity of this row's elements and popup state within one Settings window, issued by
+    /// [`build_conn`] from the window's own counter.
     pub(super) row_key: u64,
     name: Entity<MoonInputState>,
     key: Entity<MoonInputState>,
@@ -159,8 +145,19 @@ fn conn_color(
 /// Called from `SettingsView::new` and after adding or removing a server so subscriptions capture
 /// current indices.
 ///
+/// Each row takes the next key from the window's own counter. A draft `ServerConfig.id` cannot
+/// serve as the key: `add_server` assigns `max(id) + 1` and `delete_server` removes the row, so
+/// deleting the highest-id unsaved row and adding another reissues the same id, and a reissued key
+/// would hand the replacement row the deleted row's element identity and its open popup state. The
+/// counter only goes up while the window lives, which is all that needs: element and popup state
+/// belong to the window. It is not one counter for the whole process on purpose, so a freshly opened
+/// window numbers its rows from 1 however many windows came before — the element ids the site's
+/// screenshot atlas and its FAQ steps name (`cores-row-1`, `conn-st-1`) stay the same from run to
+/// run.
+///
 /// Args:
 ///     backend: Settings backend that owns the draft configuration.
+///     next_row_key: The window's counter of row keys; advanced by one per row built.
 ///     window: Settings window used to create input and picker states.
 ///     cx: Settings context used to install change subscriptions.
 ///
@@ -168,6 +165,7 @@ fn conn_color(
 ///     Editor state for every current draft server, keyed by its source index.
 pub(super) fn build_conn(
     backend: &Entity<Backend>,
+    next_row_key: &mut u64,
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> Vec<ConnRow> {
@@ -179,7 +177,8 @@ pub(super) fn build_conn(
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let row_key = NEXT_ROW_KEY.fetch_add(1, Ordering::Relaxed);
+            let row_key = *next_row_key;
+            *next_row_key += 1;
             ConnRow {
                 row_key,
                 name: conn_input(
