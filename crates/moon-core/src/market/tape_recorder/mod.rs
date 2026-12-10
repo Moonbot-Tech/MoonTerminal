@@ -255,7 +255,10 @@ enum Cmd {
     /// The server is short of this many bytes: evict the oldest prints.
     FreeDisk(i64),
     /// The process is stopping: file what is drained, and answer once it is on disk.
-    Shutdown(Sender<()>),
+    Shutdown {
+        reply: Sender<bool>,
+        retry_until: Instant,
+    },
     /// What the recorder holds of a closed trade ([`trade_tape`]).
     Peek {
         trade: TradeId,
@@ -433,7 +436,9 @@ pub fn shutdown(timeout: Duration) -> bool {
         return true;
     };
     let (reply, done) = mpsc::channel();
-    tx.send(Cmd::Shutdown(reply)).is_ok() && done.recv_timeout(timeout).is_ok()
+    let retry_until = Instant::now() + timeout.min(SHUTDOWN_SYNC);
+    tx.send(Cmd::Shutdown { reply, retry_until }).is_ok()
+        && done.recv_timeout(timeout).unwrap_or(false)
 }
 
 /// Send to a thread that is already running; never starts one.
@@ -450,7 +455,13 @@ fn send(cmd: Cmd) {
         let (backfills, backfill_rx) = mpsc::sync_channel(BACKFILL_QUEUE);
         std::thread::Builder::new()
             .name("tape-recorder".into())
-            .spawn(move || run(&rx, &backfill_rx))
+            .spawn(move || {
+                run(
+                    &rx,
+                    &backfill_rx,
+                    crate::config::paths::tape_recorder_db_path,
+                )
+            })
             .map_err(|e| log::warn!("tape recorder thread not started: {e}"))
             .ok()?;
         Some(RecorderTx { events, backfills })
@@ -470,7 +481,7 @@ fn backfills_first(pending: &mut [Cmd]) {
 }
 
 /// Drain bounded backfills before the settlement event their producer sends afterwards.
-fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>) {
+fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>, path: impl Fn() -> std::path::PathBuf) {
     let mut recorder: Option<Recorder> = None;
     let mut pending = Vec::new();
     loop {
@@ -485,20 +496,15 @@ fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>) {
         // CatchupDone is sent after every Backfilled command; application order must match it.
         pending.extend(backfill_rx.try_iter());
         backfills_first(&mut pending);
-        if let Some(at) = pending.iter().position(|c| matches!(c, Cmd::Shutdown(_))) {
-            let Cmd::Shutdown(reply) = pending.remove(at) else {
+        if let Some(at) = pending
+            .iter()
+            .position(|c| matches!(c, Cmd::Shutdown { .. }))
+        {
+            let Cmd::Shutdown { reply, retry_until } = pending.remove(at) else {
                 return;
             };
-            if let Some(mut rec) = recorder.take() {
-                // What arrived in the same wake still counts: a trade that closed as the stop was
-                // asked is filed with its close.
-                let now_ms = crate::util::now_unix_ms_i64();
-                for cmd in pending.drain(..) {
-                    rec.apply(cmd, now_ms);
-                }
-                rec.shutdown();
-            }
-            let _ = reply.send(());
+            let drained = drain_shutdown(recorder.take(), pending, path, retry_until);
+            let _ = reply.send(drained);
             return;
         }
         if !enabled() {
@@ -511,12 +517,10 @@ fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>) {
         }
         let rec = match recorder.as_mut() {
             Some(rec) => rec,
-            None => {
-                match start_pending(crate::config::paths::tape_recorder_db_path(), &mut pending) {
-                    Some(rec) => recorder.insert(rec),
-                    None => continue,
-                }
-            }
+            None => match start_pending(path(), &mut pending) {
+                Some(rec) => recorder.insert(rec),
+                None => continue,
+            },
         };
         let now_ms = crate::util::now_unix_ms_i64();
         for cmd in pending.drain(..) {
@@ -524,6 +528,44 @@ fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>) {
         }
         rec.tick(Instant::now(), now_ms);
     }
+}
+
+/// Wait out a previous writer's lease before applying the final commands in their queue order.
+fn drain_shutdown(
+    recorder: Option<Recorder>,
+    pending: Vec<Cmd>,
+    path: impl FnOnce() -> std::path::PathBuf,
+    retry_until: Instant,
+) -> bool {
+    let mut recorder = match recorder {
+        Some(recorder) => recorder,
+        None if pending.is_empty() => return true,
+        None => {
+            let path = path();
+            loop {
+                match Recorder::start(path.clone()) {
+                    Ok(recorder) => break recorder,
+                    Err(error) => {
+                        let remaining = retry_until.saturating_duration_since(Instant::now());
+                        if error.kind() != std::io::ErrorKind::AlreadyExists || remaining.is_zero()
+                        {
+                            line(&format!(
+                                "stopped without applying {} queued tape commands: {error}",
+                                pending.len()
+                            ));
+                            return false;
+                        }
+                        std::thread::sleep(remaining.min(TICK));
+                    }
+                }
+            }
+        }
+    };
+    let now_ms = crate::util::now_unix_ms_i64();
+    for cmd in pending {
+        recorder.apply(cmd, now_ms);
+    }
+    recorder.shutdown()
 }
 
 /// Retry after the previous writer releases its path, keeping the commands for the next pass.
@@ -839,7 +881,7 @@ impl Recorder {
                 }
             }
             // Taken by `run` before a command reaches here.
-            Cmd::Shutdown(_) => {}
+            Cmd::Shutdown { .. } => {}
             Cmd::Peek {
                 trade,
                 lead_ms,
@@ -1461,15 +1503,17 @@ impl Recorder {
 
     /// File every recording up to its frontier, disconnect the donors, write the summary, and
     /// wait for the file to take it all.
-    fn shutdown(&mut self) {
+    fn shutdown(&mut self) -> bool {
         let cores: Vec<CoreId> = self.donors.keys().copied().collect();
         for core in cores {
             self.drop_donor(core, "stopping");
         }
         self.summary("stopped");
-        if !self.cache.sync(SHUTDOWN_SYNC) {
+        let synced = self.cache.sync(SHUTDOWN_SYNC);
+        if !synced {
             line("stopped before the last writes reached the file");
         }
+        synced
     }
 
     /// Compare every settled trade whose delay ran out.

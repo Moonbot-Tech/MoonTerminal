@@ -4,6 +4,53 @@ mod queue;
 mod retention;
 mod scale;
 
+/// A pending backfill is filed before shutdown acknowledges a contended restart.
+#[test]
+fn shutdown_drains_pending_backfill_after_writer_releases_lease() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tape.sqlite");
+    let previous = TradeCache::open_evictable(path.clone()).unwrap();
+    let (events, rx) = mpsc::channel();
+    let (backfill, backfill_rx) = mpsc::channel();
+    let (reply, done) = mpsc::channel();
+    let (opening, started) = mpsc::channel();
+    backfill
+        .send(Cmd::Backfilled {
+            exchange: "CORE_A".into(),
+            market: "XALPHA".into(),
+            file: Coverage::one((1000, 2000)),
+            ticks: vec![],
+        })
+        .unwrap();
+    events
+        .send(Cmd::Shutdown {
+            reply,
+            retry_until: Instant::now() + SHUTDOWN_SYNC,
+        })
+        .unwrap();
+    let target = path.clone();
+    let worker = std::thread::spawn(move || {
+        run(&rx, &backfill_rx, || {
+            opening.send(()).unwrap();
+            target.clone()
+        });
+    });
+    started.recv_timeout(SHUTDOWN_SYNC).unwrap();
+    assert!(matches!(done.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    previous.close_fixture(SHUTDOWN_SYNC).unwrap();
+    assert!(done.recv_timeout(SHUTDOWN_SYNC).unwrap());
+    worker.join().unwrap();
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let held = conn
+        .query_row(
+            "SELECT from_ms, to_ms FROM packs WHERE market = 'XALPHA'",
+            [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .unwrap();
+    assert_eq!(held, (1000, 2000));
+}
+
 /// A quick restart keeps trade commands until the stopped writer releases the path.
 #[test]
 fn restart_retries_the_busy_writer_with_trade_commands_intact() {
