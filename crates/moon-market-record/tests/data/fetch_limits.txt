@@ -46,6 +46,8 @@ route | HOUR_MS | 3_600_000
 route | DAY_MS | 24*HOUR_MS
 route | HOUR_MS | 3_600_000
 route | DAY_MS | 24*HOUR_MS
+route | BINANCE_SPOT_BOOK_TICKER_URL | "https://data-api.binance.vision/api/v3/ticker/bookTicker"
+route | BINANCE_SPOT_BOOK_TICKER_WEIGHT | 2
 gate | MIN_INTERVAL | Duration::from_millis(100)
 gate | RETRY_MIN_S | 30
 gate | RETRY_MAX_S | 600

@@ -1,6 +1,8 @@
 //! A headless market recorder over the same files and request gate as the host application.
 
 mod poll;
+#[cfg(test)]
+mod tests;
 
 use std::fmt;
 use std::path::PathBuf;

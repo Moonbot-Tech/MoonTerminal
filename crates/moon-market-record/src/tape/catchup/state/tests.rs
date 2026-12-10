@@ -537,7 +537,6 @@ fn unlisted_mixed_age_settlement_never_replans_expired_entry() {
     trade.exchange = "CORE_A".into();
     trade.open_ms = NOW - 49 * HOUR_MS;
     trade.close_ms = NOW - HOUR_MS;
-    trade.core = Some(fixture::test_archive(&trade.exchange));
     let shape = catchup::Shape {
         margin_ms: 1_000,
         long_ms: HOUR_MS,
@@ -545,6 +544,21 @@ fn unlisted_mixed_age_settlement_never_replans_expired_entry() {
     };
     let focus = catchup::needed(&trade, &shape);
     let recent = *focus.spans().last().unwrap();
+    let mut core = fixture::test_archive(&trade.exchange);
+    core.read = Arc::new(move |key, span| {
+        assert_eq!(key.venue, None);
+        assert_eq!(key.exchange_key, "CORE_A");
+        assert_eq!((span.from_ms, span.to_ms), recent);
+        (
+            Some(CoreReplayTicks {
+                ticks: vec![],
+                covered: recent,
+                archive_answered: true,
+            }),
+            false,
+        )
+    });
+    trade.core = Some(core);
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
     let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
@@ -557,17 +571,7 @@ fn unlisted_mixed_age_settlement_never_replans_expired_entry() {
         (
             |_, _, _, _, _| panic!("unlisted REST"),
             |_, _, _, _| panic!("unlisted archive"),
-            Some(Arc::new(move |ask| {
-                assert_eq!((ask.span.from_ms, ask.span.to_ms), recent);
-                (
-                    Some(CoreReplayTicks {
-                        ticks: vec![],
-                        covered: recent,
-                        archive_answered: true,
-                    }),
-                    false,
-                )
-            })),
+            None,
         ),
         0,
         fixture::run_job,
