@@ -37,6 +37,8 @@ feature — a row in the map, a new user word — a row in the dictionary.
 - `crates/moon-tape-model` — the Tuner's trade model: replays closed trades on recorded tape,
   compares the replay with the reported fills, and searches strategy settings; the terminal reads
   reports, ticks, quotes and candles and passes them in (`moon-core` re-exports its API).
+- `crates/moon-market-record` — recording, SQLite stores and public exchange fetches for trade
+  tape, quotes and candles. It also exposes a recorder for headless consumers.
 - `crates/moon-tg` — Telegram bot reports, navigation and Mini App routes,
   shared by the terminal and the station through `TgHost`; transport stays in
   `moon-core::telegram`.
