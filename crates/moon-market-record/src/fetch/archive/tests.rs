@@ -1283,3 +1283,72 @@ fn linked_archive_directories_are_confined() {
     assert!(unrelated.exists());
     assert!(super::day_cache::paths(&root, route, "UNIT_01", day).is_err());
 }
+
+/// Archive failure cleanup must leave a pre-existing file beyond the root intact.
+#[cfg(any(unix, windows))]
+#[test]
+fn archive_escaped_route_preserves_caller_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("tape_archive");
+    let outside = temp.path().join("outside");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    let route = ArchiveRoute::BinanceUmDaily;
+    let market = "UNIT_01";
+    let day = day();
+    let marker = outside.join(format!("{market}-{day}.zip"));
+    std::fs::write(&marker, b"caller-owned").unwrap();
+    let route_path = root.join("binance_um_daily");
+    link_archive_directory(&outside, &route_path);
+
+    let result = fill_with(
+        route,
+        market,
+        &Coverage::one((1000, 2000)),
+        &ReplayGate::new(),
+        (&root, vec![day]),
+        (|| Some(u64::MAX), u64::MAX),
+        |_| {
+            Err(transient(std::io::Error::other(
+                "synthetic transport error",
+            )))
+        },
+    );
+    assert_eq!(
+        std::fs::read(&marker).expect("archive failure cleanup removed the caller's file"),
+        b"caller-owned"
+    );
+    assert!(
+        matches!(result, Err(ArchiveError::Transient(message)) if message.contains("archive route leaves its directory"))
+    );
+}
+
+/// A real route may still contain a final destination that resolves beyond the root.
+#[cfg(any(unix, windows))]
+#[test]
+fn archive_escaped_final_link_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("tape_archive");
+    let outside = temp.path().join("outside");
+    let route_path = root.join("binance_um_daily");
+    std::fs::create_dir_all(&route_path).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    let route = ArchiveRoute::BinanceUmDaily;
+    let market = "UNIT_01";
+    let day = day();
+    let final_path = route_path.join(format!("{market}-{day}.zip"));
+    #[cfg(unix)]
+    {
+        let marker = outside.join("caller.zip");
+        std::fs::write(&marker, b"caller-owned").unwrap();
+        std::os::unix::fs::symlink(&marker, &final_path).unwrap();
+    }
+    #[cfg(windows)]
+    link_archive_directory(&outside, &final_path);
+    let Err(refused) = day_cache::paths(&root, route, market, day) else {
+        panic!("archive accepted a final destination outside the root");
+    };
+    assert!(
+        matches!(refused, ArchiveError::Transient(message) if message.contains("archive file leaves its directory"))
+    );
+}

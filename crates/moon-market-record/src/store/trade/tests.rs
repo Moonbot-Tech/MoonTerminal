@@ -2062,6 +2062,55 @@ fn empty_cleanup_skips_full_vacuum() {
         "VACUUM increments schema_version even on an empty file"
     );
 }
+/// A second replay worker would count only its own writes and leave the shared file over budget.
+#[test]
+fn replay_writers_enforce_the_ceiling_across_opens() {
+    /// Leave room for one of the test's two identical packed blobs.
+    fn one_blob() -> Option<i64> {
+        Some(codec::encode(&[tick(1500, Side::Buy)]).len() as i64)
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("trades.sqlite");
+    let first = TradeCache::open_with_ceiling(path.clone(), one_blob).unwrap();
+    assert!(first.sync(Duration::from_secs(10)));
+    let second = match TradeCache::open_with_ceiling(path.clone(), one_blob) {
+        Ok(cache) => {
+            assert!(cache.sync(Duration::from_secs(10)));
+            Some(cache)
+        }
+        Err(error) => {
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+            None
+        }
+    };
+
+    first.insert(
+        "CORE_A",
+        "XALPHA",
+        1000,
+        2000,
+        vec![tick(1500, Side::Buy)],
+        TileSource::Core,
+    );
+    assert!(first.sync(Duration::from_secs(10)));
+    if let Some(second) = second {
+        second.insert(
+            "CORE_A",
+            "XBETA",
+            1000,
+            2000,
+            vec![tick(1500, Side::Buy)],
+            TileSource::Core,
+        );
+        assert!(second.sync(Duration::from_secs(10)));
+    }
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let actual = held_bytes(&conn).unwrap();
+    let limit = one_blob().unwrap();
+    assert_eq!(actual, limit, "replay writers exceeded the shared ceiling");
+}
+
 /// Canonical aliases share one writer through the last clone and SQLite shutdown.
 #[test]
 fn duplicate_trade_open_is_rejected_until_the_worker_drops() {

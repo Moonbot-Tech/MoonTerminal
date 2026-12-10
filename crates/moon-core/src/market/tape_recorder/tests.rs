@@ -54,6 +54,45 @@ fn shutdown_does_not_open_a_store_for_a_pending_peek() {
     }
 }
 
+/// Drain a backfill received with the shutdown command before the first recorder tick.
+#[test]
+fn shutdown_files_backfill_before_the_first_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tape.sqlite");
+    let (events, rx) = mpsc::channel();
+    let (backfill, backfill_rx) = mpsc::channel();
+    let (reply, done) = mpsc::channel();
+    backfill
+        .send(Cmd::Backfilled {
+            exchange: "CORE_A".into(),
+            market: "XALPHA".into(),
+            file: Coverage::one((1000, 2000)),
+            ticks: vec![],
+        })
+        .unwrap();
+    events
+        .send(Cmd::Shutdown {
+            reply,
+            retry_until: Instant::now() + SHUTDOWN_SYNC,
+        })
+        .unwrap();
+    run(&rx, &backfill_rx, || true, || path.clone());
+    assert!(done.try_recv().unwrap());
+    assert!(
+        path.is_file(),
+        "shutdown acknowledged without filing its first backfill"
+    );
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let persisted = conn
+        .query_row(
+            "SELECT from_ms, to_ms FROM packs WHERE market = 'XALPHA'",
+            [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .unwrap();
+    assert_eq!(persisted, (1000, 2000));
+}
+
 /// A pending backfill is filed before shutdown acknowledges a contended restart.
 #[test]
 fn shutdown_drains_pending_backfill_after_writer_releases_lease() {
