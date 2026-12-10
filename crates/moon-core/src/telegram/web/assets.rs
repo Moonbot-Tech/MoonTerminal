@@ -1,5 +1,13 @@
 //! Every static file of the Mini App, embedded at build time: the page's ES modules and its
-//! stylesheets. The host serves exactly this table (plus `/`, `/theme.css` and the API).
+//! stylesheets. The host serves exactly this table and the generated `/theme.css` under the
+//! versioned prefix below, plus `/` and the API at their own paths.
+//!
+//! Every page file is served under one versioned prefix, [`base`] (`/v/<content hash>`), with a
+//! year-long `immutable` cache lifetime; only `/` itself is `no-store`, because it carries the
+//! labels and names the prefix. A reopened WebView then asks for the page alone and takes all
+//! ~100 files from its HTTP cache, without a revalidation round trip each. The hash covers every
+//! file the prefix serves, so a changed file moves the whole page to a new prefix: a page always
+//! loads one version of every module, and the host answers no other version (a `404`).
 //!
 //! A listed file that is missing does not compile. A file under `web/js` or `web/css` that is not
 //! listed here would never be served: `assets/tests.rs` fails on it, and checks that every
@@ -7,9 +15,14 @@
 //! every CSS variable read is declared, and that `index.html` links exactly the stylesheets below,
 //! in this order.
 
-/// One embedded file: the path it is served at, its content type and its bytes.
+use std::fmt::Write as _;
+use std::sync::OnceLock;
+
+use sha2::{Digest, Sha256};
+
+/// One embedded file: its page path, its content type and its bytes.
 pub(super) struct Asset {
-    /// URL path, `/js/...` or `/css/...`.
+    /// Page path, `/js/...` or `/css/...`; served under the [`base`] prefix.
     pub path: &'static str,
     /// The `content-type` header it is served with.
     pub content_type: &'static str,
@@ -22,7 +35,7 @@ pub(super) const JS: &str = "text/javascript; charset=utf-8";
 /// Content type of a stylesheet.
 pub(super) const CSS: &str = "text/css; charset=utf-8";
 
-/// An embedded ES module at `web/<path>`, served at `/<path>`.
+/// An embedded ES module at `web/<path>`, page path `/<path>`.
 macro_rules! js {
     ($path:literal) => {
         Asset {
@@ -33,7 +46,7 @@ macro_rules! js {
     };
 }
 
-/// An embedded stylesheet at `web/<path>`, served at `/<path>`.
+/// An embedded stylesheet at `web/<path>`, page path `/<path>`.
 macro_rules! css {
     ($path:literal) => {
         Asset {
@@ -145,7 +158,50 @@ pub(super) const ASSETS: &[Asset] = &[
     css!("css/tabs/chart-picker.css"),
 ];
 
-/// The embedded file served at `path`, if any.
+/// Prefix every page file is served under: `/v/` and the first 16 hex digits of a SHA-256 over
+/// each served path and body — the table and the generated `/theme.css`.
+///
+/// Computed once per process. A content hash rather than the build's version: it moves exactly
+/// when a served byte does, and two builds that serve the same files share the cached copies.
+pub(super) fn base() -> &'static str {
+    static BASE: OnceLock<String> = OnceLock::new();
+    BASE.get_or_init(|| {
+        let theme = ("/theme.css", super::theme::theme_css());
+        base_of(
+            ASSETS
+                .iter()
+                .map(|asset| (asset.path, asset.body))
+                .chain(std::iter::once(theme)),
+        )
+    })
+}
+
+/// `/v/<16 hex digits>` of the SHA-256 over `files`, each `(page path, body)` in order.
+fn base_of<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let mut hasher = Sha256::new();
+    for (path, body) in files {
+        // Lengths first, so no two different (path, body) lists hash the same stream.
+        hasher.update((path.len() as u64).to_le_bytes());
+        hasher.update(path.as_bytes());
+        hasher.update((body.len() as u64).to_le_bytes());
+        hasher.update(body.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut base = String::from("/v/");
+    for byte in &digest[..8] {
+        let _ = write!(base, "{byte:02x}");
+    }
+    base
+}
+
+/// The page path a request names under the current [`base`] (`/js/app.js` of
+/// `/v/<hash>/js/app.js`); `None` for any other path, an older version's included.
+pub(super) fn under_base(path: &str) -> Option<&str> {
+    path.strip_prefix(base())
+        .filter(|rest| rest.starts_with('/'))
+}
+
+/// The embedded file at page path `path` (`/js/...` or `/css/...`, without the [`base`]), if any.
 pub(super) fn find(path: &str) -> Option<&'static Asset> {
     if !(path.starts_with("/js/") || path.starts_with("/css/")) {
         return None;
@@ -153,13 +209,19 @@ pub(super) fn find(path: &str) -> Option<&'static Asset> {
     ASSETS.iter().find(|asset| asset.path == path)
 }
 
-/// `<link rel="modulepreload">` lines for every module, so the browser fetches the whole graph at
-/// once instead of one import level per round trip.
+/// `<link rel="modulepreload">` lines for every module under the [`base`], so the browser fetches
+/// the whole graph at once instead of one import level per round trip.
 pub(super) fn module_preloads() -> String {
+    let base = base();
     ASSETS
         .iter()
         .filter(|asset| asset.content_type == JS)
-        .map(|asset| format!("    <link rel=\"modulepreload\" href=\"{}\">\n", asset.path))
+        .map(|asset| {
+            format!(
+                "    <link rel=\"modulepreload\" href=\"{base}{}\">\n",
+                asset.path
+            )
+        })
         .collect()
 }
 

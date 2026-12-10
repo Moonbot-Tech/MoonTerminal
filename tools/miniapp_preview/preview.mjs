@@ -29,9 +29,13 @@ const SERVED = (() => {
 })();
 // /theme.css is rendered by moon-core (telegram/web/theme.rs); a Rust test pins this copy to it.
 const THEME_SNAPSHOT = path.join(HERE, "theme.snapshot.css");
+// What index.html's __ASSET_BASE__ becomes: the host serves every page file under one
+// content-hashed `/v/<hash>` prefix (assets.rs base); a fixed stand-in here, stripped by the route,
+// so a page file asked for without the prefix fails like it would on the host.
+const ASSET_BASE = "/v/preview";
 // What index.html's __MODULE_PRELOADS__ becomes on the host (assets.rs module_preloads).
 const MODULE_PRELOADS = [...SERVED].filter(([, type]) => type === "text/javascript")
-    .map(([p]) => `    <link rel="modulepreload" href="${p}">\n`).join("");
+    .map(([p]) => `    <link rel="modulepreload" href="${ASSET_BASE}${p}">\n`).join("");
 
 /**
  * Read output folder, label locale, and optional screen name from the process arguments.
@@ -192,13 +196,14 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
         const url = new URL(request.url());
         if (url.hostname === "telegram.org") return route.fulfill({ body: "", contentType: "text/javascript" });
         if (url.pathname === "/") return route.fulfill({ body: html, contentType: "text/html" });
-        if (url.pathname === "/theme.css") {
-            log.assets.add(url.pathname);
+        const page = url.pathname.startsWith(ASSET_BASE + "/") ? url.pathname.slice(ASSET_BASE.length) : null;
+        if (page === "/theme.css") {
+            log.assets.add(page);
             return route.fulfill({ path: THEME_SNAPSHOT, contentType: "text/css" });
         }
-        if (SERVED.has(url.pathname)) {
-            log.assets.add(url.pathname);
-            return route.fulfill({ path: path.join(WEB, url.pathname), contentType: SERVED.get(url.pathname) });
+        if (page && SERVED.has(page)) {
+            log.assets.add(page);
+            return route.fulfill({ path: path.join(WEB, page), contentType: SERVED.get(page) });
         }
         const raw = request.postData() || "";
         log.sent.push({ path: url.pathname, raw, at: Date.now() });
@@ -4089,6 +4094,7 @@ async function main() {
     const texts = labels(yaml, opts.locale);
     const html = fs.readFileSync(path.join(WEB, "index.html"), "utf8")
         .replace("__MODULE_PRELOADS__", () => MODULE_PRELOADS)
+        .replaceAll("__ASSET_BASE__", () => ASSET_BASE)
         .replace("__TELEGRAM_LABELS__", () => JSON.stringify(texts).replace(/</g, "\\u003c"));
     const browser = await chromium.launch({ executablePath: chromePath() });
     try {

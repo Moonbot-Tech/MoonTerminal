@@ -3,7 +3,8 @@
 //! All `touche` types stay inside this module. The listener binds only `127.0.0.1` with an
 //! OS-selected port. Static assets are embedded (`assets.rs`: the page's ES modules under `/js/`
 //! and its stylesheets under `/css/`; `theme.rs` renders `/theme.css` from the terminal's
-//! defaults); the authenticated `POST /api/session` route
+//! defaults), all served under one content-hashed prefix `/v/<hash>` as `immutable`, while `/`
+//! and every API answer stay `no-store`; the authenticated `POST /api/session` route
 //! verifies Telegram `initData` and then authorizes the signed identity against paired chat ids.
 //!
 //! Every `/api/*` route, read or write, re-verifies initData HMAC, the paired chat, and
@@ -938,8 +939,13 @@ impl App {
             return status_response(status, "rejected");
         }
         if request.method() == Method::GET {
-            if let Some(asset) = assets::find(request.uri().path()) {
-                return static_response(asset.content_type, asset.body);
+            if let Some(path) = assets::under_base(request.uri().path()) {
+                if path == "/theme.css" {
+                    return asset_response(assets::CSS, theme::theme_css());
+                }
+                if let Some(asset) = assets::find(path) {
+                    return asset_response(asset.content_type, asset.body);
+                }
             }
         }
         match (request.method(), request.uri().path()) {
@@ -953,10 +959,7 @@ impl App {
                 )
                 .unwrap_or_else(|_| "{}".into())
                 .replace('<', "\\u003c");
-                static_response("text/html; charset=utf-8", &index_page(&labels))
-            }
-            (&Method::GET, "/theme.css") => {
-                static_response("text/css; charset=utf-8", theme::theme_css())
+                page_response(&index_page(&labels))
             }
             (&Method::POST, "/api/session") => self.handle_session(request),
             (&Method::GET, "/api/live") => live::upgrade(
@@ -1737,23 +1740,43 @@ fn json_response(status: StatusCode, value: impl Serialize) -> Response<Body> {
         .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
-/// `index.html` with the page's labels and a preload line for every module filled in.
+/// `index.html` with the page's labels, the versioned asset prefix and a preload line for every
+/// module filled in.
 ///
 /// Args:
 ///     labels: The label map as JSON, already safe inside a `<script>` (`<` escaped).
 fn index_page(labels: &str) -> String {
-    // The preloads never change: filled in once, only the labels per request.
+    // The prefix and the preloads never change: filled in once, only the labels per request.
     static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    PAGE.get_or_init(|| INDEX_HTML.replace("__MODULE_PRELOADS__", &assets::module_preloads()))
-        .replace("__TELEGRAM_LABELS__", labels)
+    PAGE.get_or_init(|| {
+        INDEX_HTML
+            .replace("__MODULE_PRELOADS__", &assets::module_preloads())
+            .replace("__ASSET_BASE__", assets::base())
+    })
+    .replace("__TELEGRAM_LABELS__", labels)
 }
 
-/// Serve an embedded static asset.
-fn static_response(content_type: &'static str, body: &str) -> Response<Body> {
+/// Cache lifetime of a file under the versioned prefix: a year, never revalidated. Its URL
+/// carries the hash of every page file, so its bytes can never change under that URL.
+const ASSET_CACHE: &str = "max-age=31536000, immutable";
+
+/// Serve the page itself, `no-store`: it carries the live labels and names the asset prefix, so
+/// every open must see the current one.
+fn page_response(body: &str) -> Response<Body> {
+    static_response("text/html; charset=utf-8", "no-store", body)
+}
+
+/// Serve an embedded page file found under the versioned prefix, cached as [`ASSET_CACHE`].
+fn asset_response(content_type: &'static str, body: &str) -> Response<Body> {
+    static_response(content_type, ASSET_CACHE, body)
+}
+
+/// A `200` with `body` under the given content type and `cache-control`.
+fn static_response(content_type: &'static str, cache: &'static str, body: &str) -> Response<Body> {
     Response::builder()
         .status(StatusCode::OK)
         .header("content-type", content_type)
-        .header("cache-control", "no-store")
+        .header("cache-control", cache)
         .body(Body::from(body.as_bytes().to_vec()))
         .unwrap_or_else(|_| Response::new(Body::empty()))
 }

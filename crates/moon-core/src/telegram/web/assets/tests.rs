@@ -196,8 +196,8 @@ fn the_module_graph_is_served_acyclic_and_layered() {
 }
 
 /// `index.html` links the generated theme first, then exactly the served stylesheets in the
-/// order `ASSETS` lists them (the cascade order), loads `/js/app.js` as its one module, and keeps
-/// the placeholders the host fills.
+/// order `ASSETS` lists them (the cascade order), loads `/js/app.js` as its one module — every
+/// one under the versioned prefix the host fills in — and keeps the placeholders the host fills.
 ///
 /// Mutation: link a stylesheet twice, drop one, or swap two. A swap changes which of two equal
 /// rules wins; a drop leaves a whole screen unstyled.
@@ -211,17 +211,49 @@ fn index_links_the_stylesheets_in_cascade_order_and_one_module() {
             &rest[..rest.find('"').expect("the href is quoted")]
         })
         .collect();
-    let mut expected = vec!["/theme.css"];
+    let mut expected = vec!["__ASSET_BASE__/theme.css".to_string()];
     expected.extend(
         ASSETS
             .iter()
             .filter(|a| a.content_type == CSS)
-            .map(|a| a.path),
+            .map(|a| format!("__ASSET_BASE__{}", a.path)),
     );
     assert_eq!(linked, expected);
     assert_eq!(html.matches("<script type=\"module\"").count(), 1);
-    assert!(html.contains("<script type=\"module\" src=\"/js/app.js\"></script>"));
+    assert!(html.contains("<script type=\"module\" src=\"__ASSET_BASE__/js/app.js\"></script>"));
     assert!(html.contains("__MODULE_PRELOADS__") && html.contains("__TELEGRAM_LABELS__"));
+}
+
+/// The versioned prefix is `/v/` and 16 hex digits, and a request maps back to its page path
+/// only under exactly that prefix: not without it, not under another hash, not glued to it.
+///
+/// Mutation: let [`super::under_base`] accept any `/v/<x>` prefix, or a path without the slash.
+/// A page left open from an older build would then mix that build's modules with this one's, or
+/// the host would answer a path the page never names.
+#[test]
+fn page_paths_resolve_only_under_the_current_prefix() {
+    let base = super::base();
+    let hash = base
+        .strip_prefix("/v/")
+        .expect("the prefix starts with /v/");
+    assert_eq!(hash.len(), 16);
+    assert!(
+        hash.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    );
+    assert_eq!(
+        super::under_base(&format!("{base}/js/app.js")),
+        Some("/js/app.js")
+    );
+    assert_eq!(super::under_base("/js/app.js"), None);
+    let other = format!(
+        "/v/{}{}",
+        if hash.starts_with('0') { '1' } else { '0' },
+        &hash[1..]
+    );
+    assert_eq!(super::under_base(&format!("{other}/js/app.js")), None);
+    assert_eq!(super::under_base(&format!("{base}js/app.js")), None);
+    assert_eq!(super::under_base(base), None);
 }
 
 /// Declarations of a stylesheet, comments dropped: the text between `{`/`;` and `;`/`}` that is
@@ -411,4 +443,34 @@ fn every_css_variable_read_is_declared() {
         reads > 300,
         "the variable scanner found too few reads: {reads}"
     );
+}
+
+/// The prefix moves when any served byte or path does: one changed body or one renamed file
+/// gives another hash, the same files give the same one.
+///
+/// Mutation: hash only the paths, only the bodies, or a fixed string. A changed module would then
+/// keep its old URL, and a WebView would run its year-old cached copy beside the new modules.
+#[test]
+fn the_prefix_moves_with_any_served_byte_or_path() {
+    let files = [
+        ("/js/a.js", "export const a = 1;"),
+        ("/theme.css", ":root{}"),
+    ];
+    let same = super::base_of(files.into_iter());
+    assert_eq!(super::base_of(files.into_iter()), same);
+    let body = [
+        ("/js/a.js", "export const a = 2;"),
+        ("/theme.css", ":root{}"),
+    ];
+    assert_ne!(super::base_of(body.into_iter()), same);
+    let path = [
+        ("/js/b.js", "export const a = 1;"),
+        ("/theme.css", ":root{}"),
+    ];
+    assert_ne!(super::base_of(path.into_iter()), same);
+    let theme = [
+        ("/js/a.js", "export const a = 1;"),
+        ("/theme.css", ":root{--x:1}"),
+    ];
+    assert_ne!(super::base_of(theme.into_iter()), same);
 }

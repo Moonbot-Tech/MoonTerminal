@@ -1162,8 +1162,19 @@ returns `None` before a channel, thread, path, listener, or helper process.**
 - **The Mini App page: native ES modules, layered, themed from Rust.** The page is served from
   `moon-core/src/telegram/web/` with no bundler: `index.html`, one module script `js/app.js`, the
   stylesheets under `css/`, every file embedded by the table in `web/assets.rs` and served under its
-  own path (`text/javascript` for modules, `no-store` like the API); `/` fills in the labels and a
-  `<link rel="modulepreload">` per module, so the WebView fetches the whole graph at once.
+  own path behind one versioned prefix `/v/<hash>` (`text/javascript` for modules); `/` fills in
+  the labels, that prefix (`__ASSET_BASE__`) and a `<link rel="modulepreload">` per module, so the
+  WebView fetches the whole graph at once.
+  - **Caching.** `/` is `no-store`, like the API: it carries the labels and names the prefix. Every
+    file under the prefix is `max-age=31536000, immutable`. The hash is a SHA-256 over every served
+    path and body, `/theme.css` included (`assets::base`), so any changed byte moves the whole page
+    to a new prefix and the host answers no other one (`404`): a page never mixes two builds'
+    modules, and a reopened WebView asks for `/` alone and takes the ~100 files from its HTTP cache
+    without revalidating each. Measured on 2026-12-10 through a real quick tunnel with 150 ms /
+    4 Mbit/s emulated on top: a repeat open fell from 98 requests and ~900 ms to 1 request and
+    ~210 ms. ETag/`304` was rejected: it keeps the 98 round trips, and Cloudflare weakens a strong
+    ETag when it compresses, so a strict match never hits. A quick tunnel's address changes with
+    every start, and the WebView's cache with it: the first open after a start is always cold.
   - **Where code goes.** `js/core/` — the API client (one FIFO queue, retries, intent ids), the
     Telegram session, labels (`tr`/`trf`), formatting, storage, haptics, the tab data cache, the
     shown tab and the bare DOM helpers (`el`, `clear`); no components and no tab knowledge. `js/ui/` — one component per module

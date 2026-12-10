@@ -1128,8 +1128,16 @@ fn nav_tabs(html: &str) -> Vec<&str> {
     tabs
 }
 
-/// GET one path and keep the content type beside the status and body.
-fn get_typed(app: &App, path: &str) -> (u16, String, String) {
+/// The answer to one GET: status, `content-type`, `cache-control` and body.
+struct Typed {
+    status: u16,
+    content_type: String,
+    cache: String,
+    body: String,
+}
+
+/// GET one path and keep the content type and cache policy beside the status and body.
+fn get_typed(app: &App, path: &str) -> Typed {
     let request = Request::builder()
         .method(Method::GET)
         .uri(format!("http://127.0.0.1{path}"))
@@ -1150,60 +1158,91 @@ fn get_typed(app: &App, path: &str) -> (u16, String, String) {
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_string();
-    assert!(
-        status != 200 || cache == "no-store",
-        "{path} must be served with cache-control: no-store, got `{cache}`"
-    );
     let mut reader = response.into_body().into_reader();
     let mut bytes = Vec::new();
     reader
         .read_to_end(&mut bytes)
         .expect("the response body is readable");
-    (
+    Typed {
         status,
         content_type,
-        String::from_utf8(bytes).expect("UTF-8"),
-    )
+        cache,
+        body: String::from_utf8(bytes).expect("UTF-8"),
+    }
 }
 
-/// The page is served whole: every module as JavaScript (a module script refuses any other type),
-/// every stylesheet and the generated theme as CSS, all `no-store` like the API, and the page
-/// itself with a preload line per module and the labels filled in. A path outside the table is a
-/// 404, as before.
+/// The page is served whole under the versioned prefix: every module as JavaScript (a module
+/// script refuses any other type), every stylesheet and the generated theme as CSS, each cached as
+/// `immutable` for a year; the page itself `no-store`, with the prefix, a preload line per module
+/// and the labels filled in. A path outside the table, a page file without the prefix, and one
+/// under another version's prefix are all 404.
 ///
 /// Mutation: serve a module as `text/plain`, drop `/theme.css`, forget to fill
-/// `__MODULE_PRELOADS__`, or answer an unknown `/js/` path from the table. The WebView then
-/// refuses the module, loses every chart line colour, waits one round trip per import level, or
-/// serves something the page never asked for.
+/// `__MODULE_PRELOADS__` or `__ASSET_BASE__`, cache the page, leave a file `no-store`, or answer a
+/// file under a prefix that is not the current one. The WebView then refuses the module, loses
+/// every chart line colour, waits one round trip per import level, asks for paths nothing
+/// serves, keeps stale labels and an old prefix, refetches ~100 files on every open, or caches a
+/// different build's module forever under that URL.
 #[test]
 fn the_page_modules_stylesheets_and_theme_are_served() {
     let (app, _rx) = handler_quiet();
+    let base = super::assets::base();
     for asset in super::assets::ASSETS {
-        let (status, content_type, body) = get_typed(&app, asset.path);
-        assert_eq!(status, 200, "{}", asset.path);
-        assert_eq!(content_type, asset.content_type, "{}", asset.path);
-        assert_eq!(body, asset.body, "{}", asset.path);
+        let url = format!("{base}{}", asset.path);
+        let got = get_typed(&app, &url);
+        assert_eq!(got.status, 200, "{url}");
+        assert_eq!(got.content_type, asset.content_type, "{url}");
+        assert_eq!(got.body, asset.body, "{url}");
+        assert_eq!(got.cache, "max-age=31536000, immutable", "{url}");
         let expect = if asset.path.ends_with(".js") {
             "text/javascript; charset=utf-8"
         } else {
             "text/css; charset=utf-8"
         };
-        assert_eq!(content_type, expect, "{}", asset.path);
+        assert_eq!(got.content_type, expect, "{url}");
+        assert_eq!(
+            get_typed(&app, asset.path).status,
+            404,
+            "{} unversioned",
+            asset.path
+        );
     }
-    let (status, content_type, theme) = get_typed(&app, "/theme.css");
+    let theme = get_typed(&app, &format!("{base}/theme.css"));
     assert_eq!(
-        (status, content_type.as_str()),
+        (theme.status, theme.content_type.as_str()),
         (200, "text/css; charset=utf-8")
     );
-    assert!(theme.contains("--term-dark-entry:"));
-    let (status, _, page) = get_typed(&app, "/");
-    assert_eq!(status, 200);
-    assert!(page.contains("<link rel=\"modulepreload\" href=\"/js/app.js\">"));
-    assert!(page.contains("<link rel=\"modulepreload\" href=\"/js/core/api.js\">"));
-    assert!(!page.contains("__MODULE_PRELOADS__") && !page.contains("__TELEGRAM_LABELS__"));
-    assert_eq!(get_typed(&app, "/js/missing.js").0, 404);
-    assert_eq!(get_typed(&app, "/app.js").0, 404);
-    assert_eq!(get_typed(&app, "/app.css").0, 404);
+    assert_eq!(theme.cache, "max-age=31536000, immutable");
+    assert!(theme.body.contains("--term-dark-entry:"));
+    assert_eq!(get_typed(&app, "/theme.css").status, 404);
+    let page = get_typed(&app, "/");
+    assert_eq!(page.status, 200);
+    assert_eq!(page.cache, "no-store");
+    let page = page.body;
+    assert!(page.contains(&format!(
+        "<link rel=\"modulepreload\" href=\"{base}/js/app.js\">"
+    )));
+    assert!(page.contains(&format!(
+        "<link rel=\"modulepreload\" href=\"{base}/js/core/api.js\">"
+    )));
+    assert!(page.contains(&format!(
+        "<link rel=\"stylesheet\" href=\"{base}/theme.css\">"
+    )));
+    assert!(page.contains(&format!(
+        "<script type=\"module\" src=\"{base}/js/app.js\">"
+    )));
+    assert!(!page.contains("__"), "a placeholder is left in the page");
+    // Another version's prefix: same shape, different hash.
+    let other = format!("/v/{}", "0".repeat(base.len() - 3));
+    assert_ne!(other, base);
+    assert_eq!(get_typed(&app, &format!("{other}/js/app.js")).status, 404);
+    assert_eq!(
+        get_typed(&app, &format!("{base}/js/missing.js")).status,
+        404
+    );
+    assert_eq!(get_typed(&app, &format!("{base}js/app.js")).status, 404);
+    assert_eq!(get_typed(&app, "/app.js").status, 404);
+    assert_eq!(get_typed(&app, "/app.css").status, 404);
 }
 
 /// Builds a handler whose channel is not consumed, so a request that built an event is visible.
