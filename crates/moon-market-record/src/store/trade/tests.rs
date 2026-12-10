@@ -1332,6 +1332,41 @@ fn resets_recognized_trade_tables_with_unstamped_or_older_layouts() {
     }
 }
 
+/// An unsupported stamp must protect rows even when both tables match the current layout.
+#[test]
+fn unsupported_versions_leave_recognized_tape_intact() {
+    for version in [-1, 4, 99] {
+        let conn = conn();
+        insert_span(
+            &conn,
+            "CORE_A",
+            "XALPHA",
+            1000,
+            2000,
+            &[tick(1500, Side::Buy)],
+            TileSource::Core,
+            1,
+        )
+        .unwrap();
+        file_legacy(&conn, "XALPHA", 100, 200, &[tick(150, Side::Sell)], 1);
+        conn.pragma_update(None, "user_version", version).unwrap();
+        assert!(init_schema(&conn).is_err(), "accepted version {version}");
+        for table in ["spans", "packs"] {
+            let count = conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap();
+            assert_eq!(count, 1, "{table} lost a row for version {version}");
+        }
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))
+                .unwrap(),
+            version
+        );
+    }
+}
+
 /// The offset-walk repair drops Gate futures VENUE spans once: the core's own spans of the same
 /// market stay, other venues' spans stay, and a second open drops nothing more.
 #[test]

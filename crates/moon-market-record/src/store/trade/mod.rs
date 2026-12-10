@@ -875,6 +875,9 @@ fn validated_version(conn: &rusqlite::Connection) -> rusqlite::Result<i32> {
             )),
         )
     };
+    if !(0..=SCHEMA_VERSION).contains(&version) {
+        return Err(foreign());
+    }
     let mut statement = conn.prepare(
         "SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view', 'trigger')
          AND name NOT GLOB 'sqlite_*'",
