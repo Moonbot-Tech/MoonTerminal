@@ -2016,3 +2016,12 @@ fn duplicate_trade_open_is_rejected_until_the_worker_drops() {
     };
     assert!(reopened.sync(Duration::from_secs(10)));
 }
+/// The adjustable ceiling is a fixture seam and must stay out of default builds and public docs.
+#[test]
+fn custom_trade_ceiling_is_gated_to_test_support() {
+    let source = include_str!("mod.rs");
+    let before = source.split_once("pub fn open_with_ceiling(").unwrap().0;
+    assert!(before.trim_end().ends_with(
+        "#[cfg(any(test, feature = \"test-support\"))]\n    #[doc(hidden)]"
+    ));
+}

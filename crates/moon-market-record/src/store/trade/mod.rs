@@ -405,6 +405,8 @@ impl TradeCache {
 
     /// [`Self::open`] for a file with a custom byte ceiling: `ceiling` is asked at open and after every insert, and
     /// `None` keeps everything.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn open_with_ceiling(path: PathBuf, ceiling: fn() -> Option<i64>) -> std::io::Result<Self> {
         Self::start(path, ceiling, false, None)
     }
