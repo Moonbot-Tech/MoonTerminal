@@ -177,6 +177,50 @@ fn rejects_aliases_that_would_deduplicate_each_others_quotes() {
     }
 }
 
+/// A paid focus page can exceed the remaining cap without invalidating the confirmed prefix.
+#[test]
+fn rest_poll_keeps_covered_ticks_and_stops_before_another_page() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = config(root.path());
+    for next in [None, Some(crate::fetch::rest::TradeCursor::FromId(42))] {
+        let mut calls = 0;
+        let batch = RestTradePoll::poll_with(
+            TradeRequest {
+                symbol: &cfg.symbols[0],
+                span: (NOW - 5000, NOW),
+                now_ms: NOW,
+                max_ticks: 1,
+            },
+            &gate::ReplayGate::new(),
+            |_, _, _, _, _| {
+                calls += 1;
+                Ok(crate::fetch::rest::TradePage {
+                    ticks: vec![
+                        Tick {
+                            time_ms: (NOW - 3000) as f64,
+                            price: 42.0,
+                            qty: 1.0,
+                            side: Side::Buy,
+                        },
+                        Tick {
+                            time_ms: (NOW - 2000) as f64,
+                            price: 43.0,
+                            qty: 1.0,
+                            side: Side::Sell,
+                        },
+                    ],
+                    next,
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(batch.covered.spans(), &[(NOW - 5000, NOW - 2001)]);
+        assert_eq!(batch.ticks.len(), 1);
+        assert_eq!(batch.ticks[0].price, 42.0);
+    }
+}
+
 /// Any live host writer prevents the facade from opening the other files in its directory.
 #[test]
 fn host_price_and_kline_writers_exclude_the_facade_before_mutation() {

@@ -26,6 +26,29 @@ impl Default for RestTradePoll {
 impl TradeSource for RestTradePoll {
     /// Keep confirmed coverage from interrupted walks without vouching for unanswered pages.
     fn poll(&self, request: TradeRequest<'_>) -> Result<TradeBatch> {
+        Self::poll_with(
+            request,
+            gate::shared(),
+            |route, market, from, to, cursor| {
+                rest::fetch_trades(&self.0, route, market, from, to, cursor)
+            },
+        )
+    }
+}
+
+impl RestTradePoll {
+    /// Run the same hard-capped polling path with a supplied transport.
+    pub(super) fn poll_with(
+        request: TradeRequest<'_>,
+        gate: &gate::ReplayGate,
+        fetch: impl FnMut(
+            venue_caps::TradeRoute,
+            &str,
+            i64,
+            i64,
+            Option<rest::TradeCursor>,
+        ) -> Result<rest::TradePage, rest::FetchError>,
+    ) -> Result<TradeBatch> {
         let symbol = request.symbol;
         let route = venue_caps::trade_route(symbol.venue).context("no recent-trade route")?;
         let missing = Coverage::one(request.span);
@@ -35,12 +58,10 @@ impl TradeSource for RestTradePoll {
                 missing: &missing,
                 route,
                 now_ms: request.now_ms,
-                max_ticks: request.max_ticks,
+                max_ticks: Some(request.max_ticks),
             },
-            gate::shared(),
-            |route, market, from, to, cursor| {
-                rest::fetch_trades(&self.0, route, market, from, to, cursor)
-            },
+            gate,
+            fetch,
         );
         match outcome.fault {
             Some(fault) if outcome.file.is_empty() => {

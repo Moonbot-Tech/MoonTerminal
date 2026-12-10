@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use super::{CatchupJob, Source, tail_only};
 use crate::fetch::paging::{
-    ReplayIntent, TICK_BUDGET, TickAbandon, TickObserver, TickPlan, TickVerdict, paginate_ticks,
-    tick_plan,
+    ReplayIntent, TICK_BUDGET, TickAbandon, TickLimit, TickObserver, TickPlan, TickVerdict,
+    paginate_ticks_with_limit, tick_plan,
 };
 use crate::fetch::venue_caps::{ArchiveRoute, RETENTION_SAFETY_MS, TradeRoute};
 use crate::fetch::{archive, gate, rest};
@@ -285,7 +285,7 @@ fn run_rest(
             missing: &job.missing,
             route,
             now_ms,
-            max_ticks: TICK_BUDGET,
+            max_ticks: None,
         },
         gate,
         fetch,
@@ -298,7 +298,7 @@ pub(crate) struct RestPoll<'a> {
     pub missing: &'a Coverage,
     pub route: TradeRoute,
     pub now_ms: i64,
-    pub max_ticks: usize,
+    pub max_ticks: Option<usize>,
 }
 
 /// Fetch an exact set of missing stretches with the catch-up pager's shared admission and limits.
@@ -323,11 +323,11 @@ pub(crate) fn poll_rest(
     let mut observer = CatchupObserver { gate, route };
     let asked_at = Instant::now();
     let mut last = None;
-    let verdict = paginate_ticks(
+    let limit = max_ticks.map_or(TickLimit::FocusExempt(TICK_BUDGET), TickLimit::Hard);
+    let verdict = paginate_ticks_with_limit(
         route,
         &plan,
-        max_ticks,
-        60,
+        (limit, 60),
         || false,
         |trade| asked_at.elapsed() >= Duration::from_secs(if trade { 180 } else { 45 }),
         &mut observer,

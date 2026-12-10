@@ -505,12 +505,43 @@ pub fn paginate_ticks<F, O>(
     cancelled: impl Fn() -> bool,
     expired: impl Fn(bool) -> bool,
     observer: &mut O,
-    mut fetch: F,
+    fetch: F,
 ) -> TickVerdict
 where
     F: FnMut(i64, i64, Option<TradeCursor>) -> Result<TradePage, FetchError>,
     O: TickObserver,
 {
+    paginate_ticks_with_limit(
+        route,
+        plan,
+        (TickLimit::FocusExempt(tick_budget), page_budget),
+        cancelled,
+        expired,
+        observer,
+        fetch,
+    )
+}
+
+/// Replay completes focus tiles, whereas a headless poll obeys a hard retained-print limit.
+pub(crate) enum TickLimit {
+    FocusExempt(usize),
+    Hard(usize),
+}
+
+/// Run either budget policy through the same admission, paging and transport path.
+pub(crate) fn paginate_ticks_with_limit(
+    route: TradeRoute,
+    plan: &TickPlan,
+    (limit, page_budget): (TickLimit, usize),
+    cancelled: impl Fn() -> bool,
+    expired: impl Fn(bool) -> bool,
+    observer: &mut impl TickObserver,
+    mut fetch: impl FnMut(i64, i64, Option<TradeCursor>) -> Result<TradePage, FetchError>,
+) -> TickVerdict {
+    let (tick_budget, hard) = match limit {
+        TickLimit::FocusExempt(budget) => (budget, false),
+        TickLimit::Hard(budget) => (budget, true),
+    };
     let host = route.host();
     if plan.slices.is_empty() {
         return TickVerdict::Abandoned(TickAbandon::Empty);
@@ -539,7 +570,7 @@ where
         // The tick budget never truncates a focus slice — checked only around a NON-focus one, so
         // a slice is whole or absent rather than cut mid-body. See the after-check below for the
         // other half of this rule.
-        if !is_focus && ticks.len() >= tick_budget {
+        if (hard || !is_focus) && ticks.len() >= tick_budget {
             complete = false;
             stop_reason = Some(TickAbandon::OverTickBudget);
             break;
@@ -645,6 +676,28 @@ where
                     && (t.time_ms as i64) >= slice_from
                     && (t.time_ms as i64) <= slice_to
             });
+            let remaining = tick_budget.saturating_sub(ticks.len());
+            if hard && (rows.len() > remaining || rows.len() == remaining && page.next.is_some()) {
+                if let Some(span) = limit_page(
+                    route,
+                    (slice_from, slice_to),
+                    &mut rows,
+                    remaining,
+                    page.next.is_some(),
+                ) {
+                    ticks.retain(|tick| {
+                        !(slice_from..=slice_to).contains(&(tick.time_ms as i64))
+                            || (span.0..=span.1).contains(&(tick.time_ms as i64))
+                    });
+                    ticks.extend(rows);
+                    covered.add(span);
+                } else {
+                    ticks.truncate(start_len);
+                }
+                complete = false;
+                stop_reason = Some(TickAbandon::OverTickBudget);
+                break 'walk;
+            }
             ticks.extend(rows);
             // The focus can require many pages. Show its already-walked span before the tile
             // completes, but do not publish non-focus tiles that a budget may later discard.
@@ -677,7 +730,7 @@ where
         observer.progress(&ticks, &covered);
     }
 
-    if ticks.is_empty() {
+    if ticks.is_empty() && (!hard || covered.is_empty()) {
         return TickVerdict::Abandoned(stop_reason.unwrap_or(TickAbandon::Empty));
     }
     // Add the interrupted tile's own paid-for stretch — the part of it its pagination direction
@@ -705,6 +758,39 @@ where
         venue_refused,
         stop: stop_reason,
     })
+}
+
+/// Keep only whole milliseconds on the proven side of the first omitted print.
+fn limit_page(
+    route: TradeRoute,
+    (from, to): (i64, i64),
+    rows: &mut Vec<Tick>,
+    remaining: usize,
+    more: bool,
+) -> Option<(i64, i64)> {
+    // A nonterminal Gate Spot page does not establish a chronological frontier.
+    if route == TradeRoute::GateSpotTrades && more {
+        return None;
+    }
+    let reverse = matches!(
+        route,
+        TradeRoute::GateFuturesTrades
+            | TradeRoute::OkxHistoryTrades
+            | TradeRoute::BitgetSpotFills
+            | TradeRoute::BitgetMixFills
+    );
+    rows.sort_by(|a, b| {
+        let order = a.time_ms.total_cmp(&b.time_ms);
+        if reverse { order.reverse() } else { order }
+    });
+    let cut = rows.get(remaining).or_else(|| rows.last())?.time_ms as i64;
+    let span = if reverse {
+        (cut.checked_add(1)?, to)
+    } else {
+        (from, cut.checked_sub(1)?)
+    };
+    rows.retain(|tick| (span.0..=span.1).contains(&(tick.time_ms as i64)));
+    (span.0 <= span.1).then_some(span)
 }
 
 /// The stretch of a partly walked tile its rows prove exhaustive, or `None` when nothing can be
