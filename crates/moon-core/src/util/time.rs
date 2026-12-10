@@ -9,6 +9,10 @@
 pub(crate) use moon_market_record::clock::FrozenClock;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use moon_market_record::clock::freeze_clock;
+/// Kept at its old address for the capture overlay (`private/uidoc`), which pins a run's clock to
+/// the date of its recorded trades and is built inside `moon-ui-gpui`: that crate does not depend
+/// on `moon-market-record`, so this re-export is the only path to the function from there.
+pub use moon_market_record::clock::pin_clock;
 pub use moon_market_record::clock::{
     now, now_unix_ms, now_unix_ms_i64, now_unix_secs, unix_ms_i64_of,
 };
