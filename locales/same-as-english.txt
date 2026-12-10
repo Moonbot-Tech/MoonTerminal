@@ -293,7 +293,7 @@ strat.label.VolBvShort: ru es uk zh
 strat.label.VolSvLong: ru es uk zh
 strat.label.WavesDelta0: es tr pt vi
 strat.section.Stops: es pt
-strat.tree_orders_words: pt
+strat.tree_orders_unit: pt
 telegram.access_chat: es pt vi
 telegram.access_title: es pt
 telegram.button_control: es

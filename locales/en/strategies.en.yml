@@ -948,8 +948,10 @@ strat.dist_menu_restore_traded: "Trade %{coin} again (take it off the BL)"
 # Strategies window redesign: status-first core rows, the Stopped section, counted
 # Start/Stop buttons, the group overview and its quick filters.
 strat.tree_engine_running_tag: "running"
-strat.tree_counts_words: "%{on} of %{total} on"
-strat.tree_orders_words: "%{n} ord."
+strat.tree_counts_pre: ""
+strat.tree_counts_mid: "of"
+strat.tree_counts_post: "on"
+strat.tree_orders_unit: "ord."
 strat.tree_section_stopped: "Stopped"
 strat.tree_section_stopped_tip: "Cores whose strategy engine reported it is stopped"
 strat.tree_core_empty_tip: "This core holds no strategies"

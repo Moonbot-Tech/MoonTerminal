@@ -3,10 +3,10 @@
 use super::*;
 
 impl StrategiesView {
-    /// Builds the headless `MoonTree` element using the current frame's `data` side map.
+    /// Builds the headless `MoonTree` using this frame's row data and heading columns.
     pub(in crate::strategies::tree) fn moon_tree_el(
         &self,
-        data: Rc<HashMap<SharedString, NodeData>>,
+        rows: Rc<TreeRows>,
         cx: &Context<Self>,
     ) -> AnyElement {
         // WEAK only, never a strong `cx.entity()`. On every frame, `MoonTree` moves BOTH the row
@@ -25,7 +25,7 @@ impl StrategiesView {
         let folder_field = tree_field;
 
         // ── Row rendering ──
-        let row_data = data.clone();
+        let row_data = rows.clone();
         let row_view = view.clone();
         let tree = MoonTree::custom(&self.tree_state, move |entry, meta, _window, app| {
             // A dead handle means the view is gone; render an empty row.
@@ -38,12 +38,12 @@ impl StrategiesView {
         // Custom decorator (not `Tree::draggable`) so the payload can capture the originating
         // window. MoonTree's value closure does not receive `Window`.
         .row_decorator({
-            let data = data.clone();
+            let rows = rows.clone();
             let strat_field = strat_field.clone();
             move |row, entry, _meta, window, _app| {
                 let Some(NodeData::Strategy {
                     core, id, drag_ids, ..
-                }) = data.get(entry.item().id())
+                }) = rows.nodes.get(entry.item().id())
                 else {
                     return row;
                 };
@@ -79,8 +79,8 @@ impl StrategiesView {
         // ── DnD: folders ──
         .draggable::<FolderDrag, DragChip, _, _>(
             {
-                let data = data.clone();
-                move |entry, _meta| match data.get(entry.item().id()) {
+                let rows = rows.clone();
+                move |entry, _meta| match rows.nodes.get(entry.item().id()) {
                     Some(NodeData::Folder {
                         core, path, label, ..
                     }) => {
@@ -114,10 +114,10 @@ impl StrategiesView {
         // stores only one slot; two drop targets would overwrite each other and disable dropping.
         // The decorator also supplies drag-over highlighting and payload-specific `on_drop`. ──
         .row_decorator({
-            let data = data.clone();
             let view = view.clone();
             move |row, entry, _meta, _w, app| {
-                let Some((core, target)) = data.get(entry.item().id()).and_then(super::drop_dest)
+                let Some((core, target)) =
+                    rows.nodes.get(entry.item().id()).and_then(super::drop_dest)
                 else {
                     return row;
                 };

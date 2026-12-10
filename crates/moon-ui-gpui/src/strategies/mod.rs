@@ -371,13 +371,13 @@ impl Render for StrategiesView {
             let backend = self.backend.read(cx);
             let store = backend.session.store();
             let venues = backend.session.core_venues();
-            tree::cache::data_sig(self, store, &cores, venues)
+            tree::cache::data_sig(self, store, &cores, venues, cx)
         };
         let cached = self.tree_cache.as_ref().and_then(|c| c.get(sig));
-        let node_data = match cached {
+        let tree_rows = match cached {
             // `flat_order` is not restored: this frame is the only writer, so it already holds the
-            // order that belongs to this very `node_data`.
-            Some(node_data) => node_data,
+            // order that belongs to these rows.
+            Some(rows) => rows,
             None => {
                 crate::diag::bump(&crate::diag::STRAT_TREE_BUILD);
                 // Attribute the miss before the entry is replaced: on a busy account this is the
@@ -415,9 +415,10 @@ impl Render for StrategiesView {
                         st.set_expanded(build.expanded_ids, c);
                     });
                 }
-                let node_data = std::rc::Rc::new(build.node_data);
-                self.tree_cache = Some(tree::cache::TreeCache::store(sig, node_data.clone()));
-                node_data
+                let rows =
+                    std::rc::Rc::new(tree::moon::TreeRows::new(build.node_data, self, window, cx));
+                self.tree_cache = Some(tree::cache::TreeCache::store(sig, rows.clone()));
+                rows
             }
         };
         crate::diag::record_us(&crate::diag::STRAT_TREE_US, tree_timer);
@@ -492,7 +493,7 @@ impl Render for StrategiesView {
         let tree = {
             let store = self.backend.read(cx).session.store();
             let t = crate::diag::timer();
-            let tree = self.tree_panel(store, &cores, node_data, &pane, cx);
+            let tree = self.tree_panel(store, &cores, tree_rows, &pane, cx);
             crate::diag::record_us(&crate::diag::STRAT_TREEPANE_US, t);
             tree
         };

@@ -24,12 +24,12 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use gpui::SharedString;
+use gpui::App;
 use moon_core::session::{CoreId, CoreStore};
 use moon_core::venue::CoreVenue;
 
 use super::super::StrategiesView;
-use super::moon::NodeData;
+use super::moon::{TreeRows, heading_typography_key};
 use crate::controls::venue_section_label;
 
 /// The one thing a cache hit has to hand back: the row data the renderer and decorators read.
@@ -42,8 +42,8 @@ use crate::controls::venue_section_label;
 pub(crate) struct TreeCache {
     /// Signature of the inputs this result was built from.
     sig: TreeSig,
-    /// Per-node row data, shared with the row renderer and the drag decorators.
-    node_data: Rc<std::collections::HashMap<SharedString, NodeData>>,
+    /// Row data and measured headings shared with the row renderer and the drag decorators.
+    rows: Rc<TreeRows>,
 }
 
 impl TreeCache {
@@ -77,19 +77,13 @@ pub(crate) struct TreeSig {
 
 impl TreeCache {
     /// Stores a fresh build result under the signature of the inputs that produced it.
-    pub(crate) fn store(
-        sig: TreeSig,
-        node_data: Rc<std::collections::HashMap<SharedString, NodeData>>,
-    ) -> Self {
-        Self { sig, node_data }
+    pub(crate) fn store(sig: TreeSig, rows: Rc<TreeRows>) -> Self {
+        Self { sig, rows }
     }
 
     /// Returns the retained row data when `sig` matches what it was built from.
-    pub(crate) fn get(
-        &self,
-        sig: TreeSig,
-    ) -> Option<Rc<std::collections::HashMap<SharedString, NodeData>>> {
-        (self.sig == sig).then(|| self.node_data.clone())
+    pub(crate) fn get(&self, sig: TreeSig) -> Option<Rc<TreeRows>> {
+        (self.sig == sig).then(|| self.rows.clone())
     }
 
     /// Reports which half of the signature moved, for the miss-attribution counters.
@@ -126,6 +120,7 @@ impl TreeCache {
 ///     store: Per-core data behind the strategy rows.
 ///     cores: Connected cores in the canonical order the tree lists them.
 ///     venues: Canonical session venue identities and captions used to group those cores.
+///     app: Active typography used to measure columns and status labels.
 ///
 /// Returns:
 ///     A signature that changes whenever the rendered tree would.
@@ -134,6 +129,7 @@ pub(crate) fn data_sig(
     store: &CoreStore,
     cores: &moon_core::session::core_order::OrderedCores,
     venues: &HashMap<CoreId, CoreVenue>,
+    app: &App,
 ) -> TreeSig {
     let mut h = DefaultHasher::new();
 
@@ -206,6 +202,7 @@ pub(crate) fn data_sig(
     // through `cx.refresh_windows()` — a repaint, which moves nothing else this signature reads. So
     // the active locale is an input like any other, or that one row keeps the retired language.
     rust_i18n::locale().hash(&mut h);
+    heading_typography_key(app, view.prefs.tree_text_step).hash(&mut h);
 
     TreeSig {
         store: store_sig,

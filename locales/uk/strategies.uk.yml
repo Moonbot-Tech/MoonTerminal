@@ -948,8 +948,10 @@ strat.dist_menu_restore_traded: "Знову торгувати %{coin} (приб
 # Strategies window redesign: status-first core rows, the Stopped section, counted
 # Start/Stop buttons, the group overview and its quick filters.
 strat.tree_engine_running_tag: "працює"
-strat.tree_counts_words: "%{on} з %{total} увімк"
-strat.tree_orders_words: "%{n} орд."
+strat.tree_counts_pre: ""
+strat.tree_counts_mid: "з"
+strat.tree_counts_post: "увімк"
+strat.tree_orders_unit: "орд."
 strat.tree_section_stopped: "Зупинені"
 strat.tree_section_stopped_tip: "Ядра, які повідомили, що їхній рушій стратегій зупинено"
 strat.tree_core_empty_tip: "На цьому ядрі немає стратегій"

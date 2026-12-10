@@ -163,7 +163,7 @@ pub(super) fn convert_node(
                 let fopen = searching || folders.open.contains(path.as_str());
                 let fchecked = checks.for_path(&path);
                 let (active, total) = counts.for_path(&path);
-                // Asked of the COUNTS, not of `total`, which the kind and direction filters narrow: a
+                // Emptiness uses the unfiltered folder membership: a
                 // folder whose strategies are all filtered away is not an empty folder, and drawing it as
                 // one would take its caret away while its contents are one filter click from returning.
                 let fill = match counts.knows(&path) {

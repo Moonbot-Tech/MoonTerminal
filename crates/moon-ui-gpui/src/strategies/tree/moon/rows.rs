@@ -4,7 +4,7 @@ use super::*;
 
 /// Renders one row from `NodeData`.
 pub(super) fn render_row(
-    data: &HashMap<SharedString, NodeData>,
+    rows: &TreeRows,
     view: &Entity<StrategiesView>,
     entry: &MoonTreeEntry,
     meta: MoonTreeRowMeta,
@@ -19,7 +19,7 @@ pub(super) fn render_row(
     let depth = entry.depth();
     let indent = design::ui_px(app, tree_row_indent(depth as f32));
     let node_id = entry.item().id().clone();
-    let Some(node) = data.get(entry.item().id()) else {
+    let Some(node) = rows.nodes.get(entry.item().id()) else {
         return div().into_any_element();
     };
 
@@ -33,7 +33,7 @@ pub(super) fn render_row(
             indent,
             entry.is_expanded(),
             *count,
-            step,
+            &rows.headings,
             app,
         ),
         NodeData::Core {
@@ -50,7 +50,9 @@ pub(super) fn render_row(
             let core = *core;
             // The preference is read live like `step` above; whether the core is Compact comes
             // from the cached build, which hashes it.
-            let badge = (*ram_saver && view.read(app).prefs.compact_badge).then(|| {
+            let show_badge = *ram_saver && view.read(app).prefs.compact_badge;
+            let hidden_badge = show_badge && hide_compact_badge(view.read(app).panels.tree_w);
+            let badge = (show_badge && !hidden_badge).then(|| {
                 crate::controls::compact_badge::compact_badge(
                     SharedString::from(format!("strat-core-compact-{core}")),
                     app,
@@ -65,6 +67,7 @@ pub(super) fn render_row(
                 indent,
                 label.clone(),
                 RowCounts::subtree(*active, *total, Some(*open_orders), *engine),
+                &rows.headings,
                 // A core with no strategy is dimmed: it is somewhere to create one, not a unit
                 // that trades.
                 match *total {
@@ -78,6 +81,7 @@ pub(super) fn render_row(
                 FolderFill::Populated,
                 *engine,
                 badge,
+                hidden_badge,
                 step,
                 app,
             )
@@ -110,6 +114,7 @@ pub(super) fn render_row(
                     true => RowCounts::subtree(*active, *total, None, *engine),
                     false => RowCounts::empty_folder(fill.empty_tip()),
                 },
+                &rows.headings,
                 // Empty folder captions remain quieter than populated ones beside their icon.
                 match fill.has_contents() {
                     true => p.text_soft,
@@ -120,6 +125,7 @@ pub(super) fn render_row(
                 *fill,
                 None,
                 None,
+                false,
                 step,
                 app,
             )
@@ -166,6 +172,7 @@ pub(super) fn render_row(
                 indent,
                 rust_i18n::t!("strat.deleted_folder").to_string(),
                 RowCounts::deleted(*count),
+                &rows.headings,
                 p.text_muted,
                 400.0,
                 ToggleTarget::Deleted(core),
@@ -173,6 +180,7 @@ pub(super) fn render_row(
                 FolderFill::Populated,
                 None,
                 None,
+                false,
                 step,
                 app,
             )
@@ -264,7 +272,7 @@ pub(super) fn exchange_row(
 ///     indent: Tree-provided indentation for the heading depth.
 ///     expanded: Whether the section's cores are drawn.
 ///     count: How many cores the section lists.
-///     step: Local unscaled text-size step read from the tree's own preference.
+///     columns: Measured counter widths shared by the tree.
 ///     app: Application context providing palette and scaled geometry.
 ///
 /// Returns:
@@ -275,20 +283,17 @@ pub(super) fn stopped_section_row(
     indent: Pixels,
     expanded: bool,
     count: usize,
-    step: f32,
+    columns: &HeadingColumns,
     app: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(app);
+    let strategies = view.read(app);
+    let step = strategies.prefs.tree_text_step;
+    let compact = compact_headings(strategies.panels.tree_w);
     let view = view.clone();
     let edge = design::ui_px(app, design::DISCLOSURE_BOX + step);
-    h_flex()
+    heading_row(indent, compact, step, app)
         .id(row_id)
-        .w_full()
-        .h(row_h(app, step))
-        .pl(indent)
-        .pr(design::ui_px(app, 6.0))
-        .items_center()
-        .gap(design::ui_px(app, 6.0))
         .cursor_pointer()
         .rounded(design::ui_px(app, 3.0))
         .hover(move |s| s.bg(moon_alpha(p.panel, 0.74)))
@@ -302,29 +307,15 @@ pub(super) fn stopped_section_row(
                     .box_size(design::DISCLOSURE_BOX + step),
             ),
         )
-        .child(
-            div().flex_none().child(
-                MoonText::new(rust_i18n::t!("strat.tree_section_stopped").to_string())
-                    .mono(true)
-                    .uppercase(false)
-                    .color(p.amber)
-                    .weight(600.0)
-                    .font_size(design::body_font_base(app, step))
-                    .line_height(ROW_LINE_BASE + step)
-                    .render(),
-            ),
-        )
-        .child(
-            div().flex_1().min_w_0().truncate().child(
-                MoonText::new(count.to_string())
-                    .mono(true)
-                    .uppercase(false)
-                    .color(p.text_muted)
-                    .font_size(design::body_font_base(app, step))
-                    .line_height(ROW_LINE_BASE + step)
-                    .render(),
-            ),
-        )
+        .child(heading_caption(
+            rust_i18n::t!("strat.tree_section_stopped").to_string(),
+            p.amber,
+            600.0,
+            step,
+            app,
+        ))
+        .child(columns.render(&RowCounts::single(count), compact, step, app))
+        .children(reserved_cell(HEADING_RUN_SLOTS, app))
         .on_click(move |_: &ClickEvent, _window, app| {
             view.update(app, |this, cx| {
                 this.stopped_collapsed = !this.stopped_collapsed;

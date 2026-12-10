@@ -5,7 +5,7 @@ use moon_core::session::CoreId;
 use moon_core::venue::CoreVenue;
 
 use super::{
-    EnginePill, FolderFill, NodeData, ORDERS_NONE, RowCounts, ToggleTarget, disclosure_caret_shift,
+    CountValue, EnginePill, FolderFill, NodeData, RowCounts, ToggleTarget, disclosure_caret_shift,
     disclosure_caret_x, drop_dest, heading_chrome, id_exchange, tree_row_indent,
 };
 
@@ -463,24 +463,30 @@ fn subtree_tooltip_names_counts_and_open_orders_when_present() {
 
     let without_orders = RowCounts::subtree(Some(1), 2, Some(0), None);
     assert_eq!(without_orders.tip.to_string(), counts_tip);
-    assert_eq!(without_orders.orders, ORDERS_NONE);
+    assert_eq!(without_orders.orders, CountValue::Dash);
 }
 
-/// `RowCounts::subtree`: the counters name what they count. A refactor back to `57/57 (50)`
-/// would hand the operator a three-part figure again; a folder drawing a dash would read as a
-/// folder with orders that failed to arrive.
+/// A populated folder needs its denominator and must leave the core-only orders cells blank.
 #[test]
-fn subtree_counts_are_spelled_with_words_and_folders_leave_orders_blank() {
+fn subtree_counts_keep_running_total_and_orders_in_separate_cells() {
     let _locale = crate::test_locale::force("en");
     let core = RowCounts::subtree(Some(54), 57, Some(50), Some(true));
-    assert_eq!(core.primary, "54 of 57 on");
-    assert_eq!(core.orders, "50 ord.");
+    assert_eq!(core.on, CountValue::Number(54));
+    assert_eq!(core.total, Some(57));
+    assert_eq!(core.orders, CountValue::Number(50));
     let folder = RowCounts::subtree(Some(3), 4, None, Some(true));
-    assert_eq!(folder.primary, "3 of 4 on");
-    assert!(folder.orders.is_empty());
-    // A stopped engine runs nothing, whatever is ticked — the same zero as before the rewording.
+    assert_eq!(folder.on, CountValue::Number(3));
+    assert_eq!(folder.total, Some(4));
+    assert_eq!(folder.orders, CountValue::Blank);
+    let empty_folder = RowCounts::empty_folder(None);
+    assert_eq!(empty_folder.on, CountValue::Blank);
+    assert_eq!(empty_folder.total, None);
+    assert_eq!(empty_folder.orders, CountValue::Blank);
+    // A stopped engine runs nothing, whatever is ticked.
     let stopped = RowCounts::subtree(Some(0), 38, Some(0), Some(false));
-    assert_eq!(stopped.primary, "0 of 38 on");
+    assert_eq!(stopped.on, CountValue::Number(0));
+    assert_eq!(stopped.total, Some(38));
+    assert_eq!(stopped.orders, CountValue::Dash);
 }
 
 /// `EnginePill::from_engine`: the pill must follow the CONFIRMED engine state only; an
@@ -506,165 +512,153 @@ fn the_stopped_partition_moves_only_reported_stops() {
     assert!(stopped.is_empty() && others.is_empty());
 }
 
-/// The core row's own source, scanned so the layout harness below cannot drift from it.
-const HEADINGS_SRC: &str = include_str!("headings.rs");
-
-/// The harness rebuilds a core heading from the SAME pieces `core_folder_row` draws, in its order;
-/// the full row needs a live window entity for its checkbox and run cell, so it cannot be mounted
-/// in a test. This pins those pieces to the production row.
-#[test]
-fn the_core_row_harness_uses_the_production_pieces() {
-    for piece in [
-        "EnginePill::from_engine(engine),",
-        "compact_headings(view.read(app).panels.tree_w)",
-        "COUNTS_SLOT_W_COMPACT,",
-        "COUNTS_SLOT_W,",
-        "ORDERS_SLOT_W),",
-        ".gap(design::ui_px(app, HEADING_GAP))",
-        ".gap(design::ui_px(app, COUNTS_GAP))",
-        "div().flex_1().min_w_0().truncate().child(",
-        "trading: true,",
-    ] {
-        assert!(
-            HEADINGS_SRC.contains(piece),
-            "core_folder_row no longer has {piece}"
-        );
-    }
-}
-
-/// Layout of a core heading in every locale.
+/// Layout of counted headings in every shipped locale.
 mod core_row_layout {
+    use gpui::prelude::FluentBuilder;
     use gpui::{
         Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Render, Styled,
         VisualTestContext, Window, div, px,
     };
     use moon_core::config::{Language, UiThemeMode};
-    use moon_ui::{MoonPalette, MoonText, MoonTheme, h_flex};
+    use moon_ui::MoonTheme;
 
     use super::super::{
-        COUNTS_GAP, COUNTS_SLOT_W, COUNTS_SLOT_W_COMPACT, EnginePill, HEADING_GAP, ORDERS_SLOT_W,
-        ORDERS_SLOT_W_COMPACT, RowCounts, compact_headings, counts_slot, engine_pill, row_h,
+        COMPACT_TREE_W, EnginePill, HEADING_RUN_SLOTS, HeadingColumns, RowCounts, compact_headings,
+        engine_pill, heading_caption, heading_row, hide_compact_badge, tree_field_inline_padding,
+        tree_row_indent,
     };
-    use crate::controls::core_run::{RunSlots, reserved_cell};
+    use crate::controls::{compact_badge::compact_badge, core_run::reserved_cell};
     use crate::design;
 
-    /// The narrowest tree pane the split allows (`split.rs`).
-    const MIN_TREE_W: f32 = 240.0;
-    /// The window's default tree width (`PanelsLayout::default`).
-    const DEFAULT_TREE_W: f32 = 418.0;
-    /// The narrowest tree that still draws the worded row: the hardest case for it.
-    const COMPACT_EDGE_W: f32 = super::super::COMPACT_TREE_W;
+    /// Rows exercising different widths, indentation, status and a reserved run control.
+    #[derive(Clone, Copy, Debug)]
+    enum Heading {
+        CoreWide,
+        CoreShort,
+        Folder,
+        Deleted,
+        Stopped,
+    }
 
+    /// Mount the production heading geometry and widgets with synthetic row data.
     struct Host {
-        pill: EnginePill,
+        heading: Heading,
         width: f32,
     }
 
     impl Render for Host {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let step = 0.0;
-            // Widest realistic figures: three-digit strategy counts, two-digit orders.
-            let counts = RowCounts::subtree(Some(999), 999, Some(99), Some(true));
-            let slots = RunSlots {
-                status: false,
-                trading: true,
-                auto: false,
+            let columns = HeadingColumns::measure(
+                [(Some(999), 999, 99), (Some(0), 8, 0)].into_iter(),
+                [1024, 2].into_iter(),
+                step,
+                window,
+                cx,
+            );
+            let (depth, counts, pill) = match self.heading {
+                Heading::CoreWide => (
+                    1.,
+                    RowCounts::subtree(Some(999), 999, Some(99), Some(true)),
+                    Some(EnginePill::Running),
+                ),
+                Heading::CoreShort => (
+                    1.,
+                    RowCounts::subtree(Some(0), 8, Some(0), Some(false)),
+                    Some(EnginePill::Stopped),
+                ),
+                Heading::Folder => (2., RowCounts::subtree(Some(6), 16, None, Some(true)), None),
+                Heading::Deleted => (2., RowCounts::deleted(1024), None),
+                Heading::Stopped => (0., RowCounts::single(2), None),
             };
             let compact = compact_headings(self.width);
-            let (primary, primary_w, orders, orders_w) = match compact {
-                true => (
-                    counts.primary_short.clone(),
-                    COUNTS_SLOT_W_COMPACT,
-                    counts.orders_short.clone(),
-                    ORDERS_SLOT_W_COMPACT,
-                ),
-                false => (
-                    counts.primary.clone(),
-                    COUNTS_SLOT_W,
-                    counts.orders.clone(),
-                    ORDERS_SLOT_W,
-                ),
-            };
-            let p = MoonPalette::active(cx);
-            let square = design::ui_px(cx, design::DISCLOSURE_BOX);
-            div().w(px(self.width)).child(
-                h_flex()
-                    .debug_selector(|| "row".into())
-                    .w_full()
-                    .h(row_h(cx, step))
-                    .pr(design::ui_px(cx, 6.0))
-                    .items_center()
-                    .gap(design::ui_px(cx, HEADING_GAP))
-                    // Caret box and checkbox column, as fixed squares.
-                    .child(div().flex_none().size(square))
-                    .child(div().flex_none().size(square))
-                    .child(
-                        div()
-                            .debug_selector(|| "pill".into())
-                            .flex_none()
-                            .child(engine_pill(self.pill, compact, step, cx)),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "name".into())
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(
-                                MoonText::new("CORE_A with a long synthetic name")
-                                    .mono(true)
-                                    .uppercase(false)
-                                    .render(),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .debug_selector(|| "counts".into())
-                            .flex_none()
-                            .items_center()
-                            .gap(design::ui_px(cx, COUNTS_GAP))
-                            .child(counts_slot(primary, primary_w, p.text_muted, step, cx))
-                            .child(counts_slot(orders, orders_w, p.text_soft, step, cx)),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "run".into())
-                            .flex_none()
-                            .children(reserved_cell(slots, cx)),
-                    ),
-            )
+            let edge = design::ui_px(cx, design::DISCLOSURE_BOX);
+            div()
+                .w(px(self.width))
+                .border_r_1()
+                .px(tree_field_inline_padding(self.width))
+                .child(
+                    heading_row(design::ui_px(cx, tree_row_indent(depth)), compact, step, cx)
+                        .debug_selector(|| "heading-row".into())
+                        .child(div().flex_none().size(edge))
+                        .when(!matches!(self.heading, Heading::Stopped), |row| {
+                            row.child(super::super::checks::bulk_check_slot(&"fixture".into()))
+                        })
+                        .when(matches!(self.heading, Heading::Folder), |row| {
+                            row.child(div().flex_none().size(edge))
+                        })
+                        .when_some(pill, |row, pill| {
+                            row.child(
+                                div()
+                                    .debug_selector(|| "heading-pill".into())
+                                    .flex_none()
+                                    .child(engine_pill(pill, &columns, compact, step, cx)),
+                            )
+                        })
+                        .child(
+                            heading_caption(
+                                "CORE_A with a long synthetic name".into(),
+                                0,
+                                600.0,
+                                step,
+                                cx,
+                            )
+                            .debug_selector(|| "heading-name".into()),
+                        )
+                        // Both core fixtures have the badge enabled, including at the tight widths.
+                        .when(pill.is_some() && !hide_compact_badge(self.width), |row| {
+                            row.child(
+                                div()
+                                    .debug_selector(|| "heading-badge".into())
+                                    .flex_none()
+                                    .child(compact_badge("fixture-compact", cx)),
+                            )
+                        })
+                        .child(
+                            columns
+                                .render(&counts, compact, step, cx)
+                                .debug_selector(|| "heading-counts".into()),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "heading-run".into())
+                                .flex_none()
+                                .children(reserved_cell(HEADING_RUN_SLOTS, cx)),
+                        ),
+                )
         }
     }
 
-    fn inside(child: Bounds<Pixels>, parent: Bounds<Pixels>) -> bool {
-        child.origin.x + px(0.5) >= parent.origin.x && child.right() <= parent.right() + px(0.5)
-    }
-
+    /// Allow GPUI's final pixel rounding when comparing adjacent boxes.
     fn before(left: Bounds<Pixels>, right: Bounds<Pixels>) -> bool {
         left.right() <= right.origin.x + px(0.5)
     }
 
-    /// Every locale and pill: pill, name, counters and the run button sit left to right without
-    /// overlapping and inside the row, and only the name gives way — at the default tree width,
-    /// and at the narrowest the split allows.
+    /// A width regression moves the column edges or crushes one heading into its neighbours.
     #[gpui::test]
-    fn the_core_row_fits_in_every_locale(cx: &mut gpui::TestAppContext) {
+    fn counted_headings_align_in_every_locale(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             MoonTheme::install_config(
-                crate::startup::moon_theme_config_for_presentation(UiThemeMode::Dark, 1.0),
+                crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
                 cx,
             );
         });
         for language in Language::ALL {
             let _locale = crate::test_locale::force(language.code());
-            for pill in [
-                EnginePill::Running,
-                EnginePill::Stopped,
-                EnginePill::Unknown,
-            ] {
-                for width in [DEFAULT_TREE_W, COMPACT_EDGE_W, MIN_TREE_W] {
-                    let window = cx.open_window(gpui::size(px(width), px(200.0)), |_, _| Host {
-                        pill,
+            for width in [520.0, COMPACT_TREE_W, 340.0, 240.0] {
+                let mut expected = None;
+                let mut core_caption_x = None;
+                for heading in [
+                    Heading::CoreWide,
+                    Heading::CoreShort,
+                    Heading::Folder,
+                    Heading::Deleted,
+                    Heading::Stopped,
+                ] {
+                    let is_core = matches!(heading, Heading::CoreWide | Heading::CoreShort);
+                    let is_folder = matches!(heading, Heading::Folder);
+                    let window = cx.open_window(gpui::size(px(width), px(120.0)), |_, _| Host {
+                        heading,
                         width,
                     });
                     let mut visual = VisualTestContext::from_window(window.into(), cx);
@@ -673,30 +667,113 @@ mod core_row_layout {
                             let _ = window.draw(cx);
                         });
                     }
-                    let at = format!("{} {pill:?} {width}px", language.code());
+                    let at = format!("{} {heading:?} {width}px", language.code());
                     let mut get = |id: &'static str| {
                         visual
                             .debug_bounds(id)
                             .unwrap_or_else(|| panic!("{id} not laid out ({at})"))
                     };
-                    let row = get("row");
-                    let pill_b = get("pill");
-                    let name = get("name");
-                    let counts = get("counts");
-                    let run = get("run");
-                    for (id, b) in [("pill", pill_b), ("counts", counts), ("run", run)] {
-                        assert!(inside(b, row), "{id} left the row ({at})");
-                    }
-                    assert!(before(pill_b, name), "pill overlaps the name ({at})");
-                    assert!(before(name, counts), "name overlaps the counters ({at})");
-                    assert!(before(counts, run), "counters overlap the button ({at})");
-                    if !compact_headings(width) {
+                    let row = get("heading-row");
+                    let name = get("heading-name");
+                    let counts = get("heading-counts");
+                    let run = get("heading-run");
+                    let on = get("heading-on");
+                    let mid = get("heading-mid");
+                    let total = get("heading-total");
+                    let post = get("heading-post");
+                    let orders = get("heading-orders");
+                    let unit = get("heading-orders-unit");
+                    let edges = (
+                        [on, mid, total, post, orders, unit]
+                            .map(|cell| (cell.origin.x, cell.right())),
+                        run.origin.x,
+                    );
+                    assert_eq!(
+                        *expected.get_or_insert(edges),
+                        edges,
+                        "column edges moved ({at})"
+                    );
+                    assert!(
+                        before(on, total) && before(total, orders),
+                        "counter collision ({at})"
+                    );
+                    let mut cells = vec![name, counts, run];
+                    let on_text = get("heading-on-text");
+                    assert_eq!(
+                        on_text.right(),
+                        on.right(),
+                        "on count lost right alignment ({at})"
+                    );
+                    if is_core || is_folder {
+                        let mid_text = get("heading-mid-text");
+                        let total_text = get("heading-total-text");
+                        assert!(before(on_text, mid_text) && before(mid_text, total_text));
+                        assert_eq!(
+                            total_text.origin.x, total.origin.x,
+                            "total lost left alignment ({at})"
+                        );
                         assert!(
-                            f32::from(name.size.width) >= 40.0,
-                            "name squeezed to {:.1}px in the worded row ({at})",
-                            f32::from(name.size.width)
+                            total_text.right() <= total.right(),
+                            "total exceeded its measured cell ({at})"
                         );
                     }
+                    if is_core {
+                        let pill = get("heading-pill");
+                        let orders_text = get("heading-orders-text");
+                        assert_eq!(
+                            orders_text.right(),
+                            orders.right(),
+                            "orders lost right alignment ({at})"
+                        );
+                        assert!(
+                            on_text.origin.x >= on.origin.x
+                                && orders_text.origin.x >= orders.origin.x,
+                            "count text exceeded its measured cell ({at})"
+                        );
+                        assert!(
+                            name.size.width >= px(40.0),
+                            "caption narrowed to {:?} ({at})",
+                            name.size.width
+                        );
+                        assert_eq!(
+                            *core_caption_x.get_or_insert(name.origin.x),
+                            name.origin.x,
+                            "status pill moved the caption ({at})"
+                        );
+                        cells.insert(0, pill);
+                        if matches!(width, 340.0 | 520.0) {
+                            cells.insert(2, get("heading-badge"));
+                        } else {
+                            assert!(
+                                visual.debug_bounds("heading-badge").is_none(),
+                                "badge used the caption's room ({at})"
+                            );
+                        }
+                    }
+                    if is_folder {
+                        assert!(
+                            visual.debug_bounds("heading-orders-text").is_none(),
+                            "folder drew orders ({at})"
+                        );
+                        assert!(
+                            visual.debug_bounds("heading-orders-unit-text").is_none(),
+                            "folder drew an order unit ({at})"
+                        );
+                        assert_eq!(
+                            visual.debug_bounds("heading-post-text").is_some(),
+                            !compact_headings(width) && language.code() != "zh",
+                            "folder suffix visibility ({at})"
+                        );
+                    }
+                    assert!(
+                        cells.windows(2).all(|pair| before(pair[0], pair[1])),
+                        "siblings overlap ({at})"
+                    );
+                    assert!(
+                        cells.iter().all(|cell| cell.origin.x >= row.origin.x
+                            && cell.right() <= row.right() + px(0.5)),
+                        "row overflow ({at})"
+                    );
                 }
             }
         }
