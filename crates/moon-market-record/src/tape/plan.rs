@@ -36,21 +36,22 @@
 //! seeded again the same way: the archive still holds what the core holds.
 
 use super::catchup::Shape;
-use crate::feed::Tick;
-use crate::market::trade_replay::{Coverage, ReplayWindow};
+use moon_tape_model::coverage::Coverage;
+use moon_tape_model::tape::Tick;
+use moon_tape_model::window::ReplayWindow;
 
 /// How far behind the stream's last sign of life the tape is filed. It absorbs the core's feed
 /// lag, a late resend, and the skew between this machine's clock and the venue's stamps: the
 /// frontier is timed by the former, the prints by the latter.
-pub(super) const QUIET_TAIL_MS: i64 = 10_000;
+pub const QUIET_TAIL_MS: i64 = 10_000;
 /// How much of a live recording is buffered before it is written: one row per write in the file,
 /// so draining every second must not mean a row every second.
-pub(super) const FLUSH_MS: i64 = 30_000;
+pub const FLUSH_MS: i64 = 30_000;
 /// How long past its deadline a key waits for a recording that never came — no donor, a seed
 /// never answered on a stream that never came back — before the rest of it is given up as lost.
-pub(super) const GIVE_UP_MS: i64 = 120_000;
+pub const GIVE_UP_MS: i64 = 120_000;
 
-pub(super) use moon_market_record::ids::TradeId;
+use crate::ids::TradeId;
 
 /// One trade of a key, with the settings in force when its window was last shaped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +88,7 @@ impl Trade {
                     long_position_ms: self.long_position_ms,
                     over_budget: false,
                 };
-                crate::db::tuner::ticks::tail::focus_with_tail(&window, self.tail_ms)
+                moon_tape_model::ticks::tail::focus_with_tail(&window, self.tail_ms)
             }
         }
     }
@@ -96,14 +97,14 @@ impl Trade {
 /// What one flush files: the stretches, each exhaustive (an empty one is a stretch with no
 /// prints), and the prints inside them, ascending.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Filing {
+pub struct Filing {
     pub file: Coverage,
     pub ticks: Vec<Tick>,
 }
 
 /// An archive asked for and not answered yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Seed {
+pub struct Seed {
     /// When it was asked, true-UTC milliseconds: the live rows start about here.
     pub asked_ms: i64,
     /// The donor's stream epoch at the ask.
@@ -112,7 +113,7 @@ pub(super) struct Seed {
 
 /// What reading a freshly merged ring changed in the key's losses ([`KeyTask::seeded`]).
 #[derive(Clone, Debug, Default)]
-pub(super) struct Seeded {
+pub struct Seeded {
     /// Needed before the ring's oldest print and not resolved until now: newly lost.
     pub lost: Coverage,
     /// Named lost earlier — an ask that failed or timed out, rows the ring had overwritten —
@@ -143,7 +144,7 @@ static NEXT_TASK_INSTANCE: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 
 /// The plan of one key.
 #[derive(Clone, Debug)]
-pub(super) struct KeyTask {
+pub struct KeyTask {
     /// Process-unique identity of this recording, independent of its needed-window revision.
     instance_id: u64,
     watch: Option<Watch>,
@@ -160,9 +161,16 @@ pub(super) struct KeyTask {
     needed_revision: u64,
 }
 
+impl Default for KeyTask {
+    /// Create a fresh plan with its own recording identity.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl KeyTask {
     /// Start a key with neither trade nor sheet demand.
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             instance_id: NEXT_TASK_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             watch: None,
@@ -177,12 +185,12 @@ impl KeyTask {
     }
 
     /// The process-unique identity of this recording.
-    pub(super) fn instance_id(&self) -> u64 {
+    pub fn instance_id(&self) -> u64 {
         self.instance_id
     }
 
     /// The version a cached live-coverage entry was computed from.
-    pub(super) fn needed_revision(&self) -> u64 {
+    pub fn needed_revision(&self) -> u64 {
         self.needed_revision
     }
 
@@ -192,57 +200,51 @@ impl KeyTask {
     }
 
     /// Renew a sheet's rolling history window and its expiry-based eviction priority.
-    pub(super) fn watch(&mut self, from_ms: i64, until_ms: i64) {
+    pub fn watch(&mut self, from_ms: i64, until_ms: i64) {
         self.watch = Some(Watch { from_ms, until_ms });
         self.note_needed_changed();
     }
 
     /// The lease expiry used by the recorder's bounded watch set.
-    pub(super) fn watch_until(&self) -> Option<i64> {
+    pub fn watch_until(&self) -> Option<i64> {
         self.watch.map(|watch| watch.until_ms)
     }
 
     /// Release an expired or evicted watch while retaining any independent trade demand.
-    pub(super) fn clear_watch(&mut self) {
+    pub fn clear_watch(&mut self) {
         self.watch = None;
         self.note_needed_changed();
     }
 
     /// Expire sheet demand on the recorder's clock before selection and flushing.
-    pub(super) fn expire_watch(&mut self, now_ms: i64) {
+    pub fn expire_watch(&mut self, now_ms: i64) {
         if self.watch.is_some_and(|watch| now_ms >= watch.until_ms) {
             self.clear_watch();
         }
     }
 
     /// Buffered coverage is contiguous after the filed frontier except for named stream gaps.
-    pub(super) fn buffered_coverage(&self, to_ms: i64) -> Coverage {
+    pub fn buffered_coverage(&self, to_ms: i64) -> Coverage {
         self.live.map_or_else(Coverage::none, |live| {
             Coverage::one((live.through_ms.saturating_add(1), to_ms)).minus(&self.lost)
         })
     }
 
     /// Whether the key already has this trade.
-    pub(super) fn knows(&self, id: TradeId) -> bool {
+    pub fn knows(&self, id: TradeId) -> bool {
         self.trades.iter().any(|t| t.id == id)
     }
 
     /// Stretches the file already holds, from before this process: a trade taken up again after
     /// a restart does not record them twice, nor ask the archive for them.
-    pub(super) fn filed_before(&mut self, spans: &[(i64, i64)]) {
+    pub fn filed_before(&mut self, spans: &[(i64, i64)]) {
         for &span in spans {
             self.filed.add(span);
         }
     }
 
     /// Start a trade window and merge carried metadata on duplicate opens.
-    pub(super) fn opened(
-        &mut self,
-        id: TradeId,
-        open_ms: i64,
-        shape: &Shape,
-        emulator: Option<bool>,
-    ) {
+    pub fn opened(&mut self, id: TradeId, open_ms: i64, shape: &Shape, emulator: Option<bool>) {
         if let Some(trade) = self.trades.iter_mut().find(|t| t.id == id) {
             trade.emulator = emulator.or(trade.emulator);
         } else {
@@ -263,7 +265,7 @@ impl KeyTask {
     /// A trade closed: its window is reshaped around both ends.
     ///
     /// Close-time settings reshape the window; absent metadata preserves the opening flag.
-    pub(super) fn closed(
+    pub fn closed(
         &mut self,
         id: TradeId,
         open_ms: i64,
@@ -298,7 +300,7 @@ impl KeyTask {
     }
 
     /// Everything the key's trades and active sheet watch need.
-    pub(super) fn needed(&self) -> Coverage {
+    pub fn needed(&self) -> Coverage {
         let mut out = Coverage::none();
         if let Some(watch) = self.watch {
             out.add((watch.from_ms, watch.until_ms));
@@ -312,7 +314,7 @@ impl KeyTask {
     }
 
     /// Protect watched history and live plain or unclassified trades before the listing catches up.
-    pub(super) fn real_needed(&self) -> Coverage {
+    pub fn real_needed(&self) -> Coverage {
         let mut needed = Coverage::from_spans(
             self.trades
                 .iter()
@@ -326,7 +328,7 @@ impl KeyTask {
     }
 
     /// Drop emulator-only needs and buffered prints; shared plain-trade windows survive.
-    pub(super) fn discard_emulator(&mut self) {
+    pub fn discard_emulator(&mut self) {
         self.trades.retain(|trade| trade.emulator != Some(true));
         // Emulator-only rows never contribute to real_needed, so this does not dirty the live cache.
         let needed = self.needed();
@@ -352,18 +354,18 @@ impl KeyTask {
     }
 
     /// The last millisecond still unresolved, or `None` when the key has nothing to record.
-    pub(super) fn deadline(&self) -> Option<i64> {
+    pub fn deadline(&self) -> Option<i64> {
         self.unresolved().hull().map(|hull| hull.1)
     }
 
     /// Whether the key wants its pair selected on the donor.
-    pub(super) fn wants_pair(&self) -> bool {
+    pub fn wants_pair(&self) -> bool {
         self.watch.is_some() || self.deadline().is_some()
     }
 
     /// Whether the key must ask for the archive now: a pair it wants and does not record yet, or
     /// a need behind its frontier that the live rows can no longer bring.
-    pub(super) fn needs_seed(&self) -> bool {
+    pub fn needs_seed(&self) -> bool {
         if self.seed.is_some() || !self.wants_pair() {
             return false;
         }
@@ -377,24 +379,24 @@ impl KeyTask {
     }
 
     /// The archive asked for, if one is on its way.
-    pub(super) fn seed(&self) -> Option<Seed> {
+    pub fn seed(&self) -> Option<Seed> {
         self.seed
     }
 
     /// Whether the ring is being drained.
-    pub(super) fn is_live(&self) -> bool {
+    pub fn is_live(&self) -> bool {
         self.live.is_some()
     }
 
     /// The stream epoch the recording belongs to.
-    pub(super) fn live_epoch(&self) -> Option<u64> {
+    pub fn live_epoch(&self) -> Option<u64> {
         self.live.map(|live| live.epoch)
     }
 
     /// The drained prints not filed yet inside `[from_ms, to_ms]`, in drain order. Together with
     /// what the file holds they are everything the recording has of the stretch: the buffer only
     /// ever holds prints past what was filed.
-    pub(super) fn unfiled(&self, from_ms: i64, to_ms: i64) -> Vec<Tick> {
+    pub fn unfiled(&self, from_ms: i64, to_ms: i64) -> Vec<Tick> {
         self.buffer
             .iter()
             .filter(|t| (from_ms..=to_ms).contains(&(t.time_ms as i64)))
@@ -403,7 +405,7 @@ impl KeyTask {
     }
 
     /// The archive was asked for at `asked_ms`, on the donor's stream epoch `epoch`.
-    pub(super) fn seed_asked(&mut self, asked_ms: i64, epoch: u64) {
+    pub fn seed_asked(&mut self, asked_ms: i64, epoch: u64) {
         self.seed = Some(Seed { asked_ms, epoch });
     }
 
@@ -424,7 +426,7 @@ impl KeyTask {
     ///
     /// Returns:
     ///     What is newly lost and what an earlier loss got back, for the log.
-    pub(super) fn seeded(&mut self, rows: Vec<Tick>, asked_ms: i64, epoch: u64) -> Seeded {
+    pub fn seeded(&mut self, rows: Vec<Tick>, asked_ms: i64, epoch: u64) -> Seeded {
         self.seed = None;
         let oldest = rows
             .iter()
@@ -462,7 +464,7 @@ impl KeyTask {
     ///
     /// Returns:
     ///     What is newly lost, for the log.
-    pub(super) fn seed_failed(&mut self) -> Coverage {
+    pub fn seed_failed(&mut self) -> Coverage {
         let Some(seed) = self.seed.take() else {
             return Coverage::none();
         };
@@ -496,7 +498,7 @@ impl KeyTask {
     ///
     /// Returns:
     ///     How many arrived stamped at or behind the frontier already filed — dropped.
-    pub(super) fn drained(&mut self, rows: &[Tick]) -> usize {
+    pub fn drained(&mut self, rows: &[Tick]) -> usize {
         let Some(live) = self.live.as_mut() else {
             return 0;
         };
@@ -518,7 +520,7 @@ impl KeyTask {
     ///
     /// Returns:
     ///     What is newly lost, for the log.
-    pub(super) fn clipped(&mut self, resumed_ms: i64) -> Coverage {
+    pub fn clipped(&mut self, resumed_ms: i64) -> Coverage {
         let Some(live) = self.live else {
             return Coverage::none();
         };
@@ -537,7 +539,7 @@ impl KeyTask {
     ///
     /// Returns:
     ///     What to write, `None` when nothing is due.
-    pub(super) fn flush(&mut self, frontier_ms: i64, force: bool) -> Option<Filing> {
+    pub fn flush(&mut self, frontier_ms: i64, force: bool) -> Option<Filing> {
         let live = self.live?;
         if frontier_ms <= live.through_ms {
             return None;
@@ -576,14 +578,14 @@ impl KeyTask {
 
     /// The recording ended — the pair was let go, or its stream broke and the key will be seeded
     /// again. What was not flushed before this is dropped.
-    pub(super) fn stop(&mut self) {
+    pub fn stop(&mut self) {
         self.live = None;
         self.seed = None;
         self.buffer = Vec::new();
     }
 
     /// Still unresolved [`GIVE_UP_MS`] past the deadline, whatever kept the recording away.
-    pub(super) fn overdue(&self, now_ms: i64) -> bool {
+    pub fn overdue(&self, now_ms: i64) -> bool {
         self.deadline()
             .is_some_and(|deadline| now_ms > deadline.saturating_add(GIVE_UP_MS))
     }
@@ -592,7 +594,7 @@ impl KeyTask {
     ///
     /// Returns:
     ///     What was given up.
-    pub(super) fn give_up(&mut self) -> Coverage {
+    pub fn give_up(&mut self) -> Coverage {
         let lost = self.unresolved();
         for &span in lost.spans() {
             self.lost.add(span);
@@ -602,7 +604,7 @@ impl KeyTask {
 
     /// Closed trades whose every needed stretch is now filed or lost — each handed out once, as
     /// `(open_ms, close_ms, needed)`. Taken before [`Self::is_done`] drops the key.
-    pub(super) fn take_settled(&mut self) -> Vec<(i64, i64, Coverage)> {
+    pub fn take_settled(&mut self) -> Vec<(i64, i64, Coverage)> {
         let resolved = self.resolved();
         let mut out = Vec::new();
         for trade in &mut self.trades {
@@ -619,7 +621,7 @@ impl KeyTask {
     }
 
     /// No sheet watch, every trade closed and every stretch resolved: the key can be dropped.
-    pub(super) fn is_done(&self) -> bool {
+    pub fn is_done(&self) -> bool {
         self.watch.is_none()
             && self.trades.iter().all(|t| t.close_ms.is_some())
             && self.deadline().is_none()
@@ -627,7 +629,7 @@ impl KeyTask {
 
     /// Forget trades that opened before `horizon_ms` and never closed — an exit this session
     /// did not see, which would otherwise keep the key forever; return the forgotten count.
-    pub(super) fn drop_stale_opens(&mut self, horizon_ms: i64) -> usize {
+    pub fn drop_stale_opens(&mut self, horizon_ms: i64) -> usize {
         let before = self.trades.len();
         self.trades
             .retain(|t| t.close_ms.is_some() || t.open_ms >= horizon_ms);
@@ -641,3 +643,18 @@ impl KeyTask {
 
 #[cfg(test)]
 mod tests;
+
+/// The first moment a closed trade's post-close tape is final for the recorder: the tail has
+/// run out and the live recording has had [`GIVE_UP_MS`] to arrive. The catch-up touches
+/// no trade before it, and a reader that finds the tape short before it has asked too early —
+/// the trade is still being written, not missing.
+///
+/// Args:
+///     close_ms: The trade's close, true UTC milliseconds.
+///     margin_ms: The tape margin the trade is recorded with.
+///     tail_ms: The post-close tail it is recorded with.
+pub fn tail_settles_at_ms(close_ms: i64, margin_ms: i64, tail_ms: i64) -> i64 {
+    close_ms
+        .saturating_add(margin_ms.max(tail_ms).max(0))
+        .saturating_add(GIVE_UP_MS)
+}

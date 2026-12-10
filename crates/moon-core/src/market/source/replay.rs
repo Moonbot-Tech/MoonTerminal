@@ -1,6 +1,6 @@
 //! Frozen replay reads from matching cores, without advancing any live chart cursor.
 
-use super::{MarketDataSource, ReplayAddress};
+use super::{CoreReplayTicks, MarketDataSource, ReplayAddress};
 use crate::feed::{Side, Tick};
 use crate::market::trade_replay::ReplayWindow;
 use crate::session::CoreId;
@@ -14,16 +14,6 @@ pub struct LiveTicks {
     pub ticks: Vec<Tick>,
     pub truncated: bool,
     pub last_tick_ms: Option<i64>,
-}
-
-/// One contiguous retained span from a single core; never assembled across unrelated donors.
-pub(crate) struct CoreReplayTicks {
-    /// Owned points, independent of future ring eviction or reconnects.
-    pub ticks: Vec<Tick>,
-    /// Observed retained bounds clipped to the requested window.
-    pub covered: (i64, i64),
-    /// True only when this donor's archive wait completed with an answer on the copied epoch.
-    pub(crate) archive_answered: bool,
 }
 
 impl MarketDataSource {

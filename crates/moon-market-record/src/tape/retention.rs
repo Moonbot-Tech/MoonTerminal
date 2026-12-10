@@ -1,10 +1,9 @@
 //! Conservative retention planning and non-blocking cache maintenance state.
 
 use super::{Key, catchup};
-use crate::market::trade_replay::{
-    Coverage,
-    trade_cache::{CompactFail, Inventory, KeepMap, TrimOutcome, TrimProgress},
-};
+use crate::ids::KeepMap;
+use crate::store::trade::{CompactFail, Inventory, TrimOutcome, TrimProgress};
+use moon_tape_model::coverage::Coverage;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, mpsc::Receiver};
@@ -25,15 +24,15 @@ const PHASE_NAMES: [&str; 6] = [
 
 /// The keep map is built synchronously on the recorder thread inside the inventory phase, and on
 /// a large protection set it is a phase of its own as far as memory is concerned.
-pub(super) const KEEP_MAP: u8 = 3;
+pub const KEEP_MAP: u8 = 3;
 
 /// Say which phase the recorder is in, for the resource line.
-pub(super) fn publish(code: u8) {
+pub fn publish(code: u8) {
     PHASE.store(code, Ordering::Relaxed);
 }
 
 /// The retention phase in progress, `None` while idle or when no recorder runs.
-pub(crate) fn phase_name() -> Option<&'static str> {
+pub fn phase_name() -> Option<&'static str> {
     match PHASE.load(Ordering::Relaxed) {
         0 => None,
         code => PHASE_NAMES.get(usize::from(code)).copied(),
@@ -41,7 +40,7 @@ pub(crate) fn phase_name() -> Option<&'static str> {
 }
 
 /// Retention age and report attribution have independent horizons.
-pub(super) struct KeepPolicy {
+pub struct KeepPolicy {
     pub edge: Option<i64>,
     /// Earliest closed row the cores' listings enumerate.
     pub listed_from: i64,
@@ -55,14 +54,14 @@ pub(super) struct KeepPolicy {
 ///
 /// `trades` is borrowed so the recorder can pass its protection set as it stands: copying
 /// millions of trades for this one pass was the hourly memory spike of #1081.
-pub(super) fn keep_map<'a>(
+pub fn keep_map<'a, A: 'a>(
     inventory: &Inventory,
-    trades: impl IntoIterator<Item = &'a catchup::CatchupTrade>,
+    trades: impl IntoIterator<Item = &'a catchup::CatchupTrade<A>>,
     live: &HashMap<Key, Coverage>,
     incomplete: &HashSet<Key>,
     policy: KeepPolicy,
 ) -> KeepMap {
-    let mut grouped = HashMap::<(&str, &str), Vec<&catchup::CatchupTrade>>::new();
+    let mut grouped = HashMap::<(&str, &str), Vec<&catchup::CatchupTrade<A>>>::new();
     for trade in trades {
         grouped
             .entry((trade.exchange.as_str(), trade.market.as_str()))
@@ -148,7 +147,7 @@ pub(super) fn keep_map<'a>(
 
 /// The post-delete recount: one coverage read per market, every known trade judged from it.
 #[derive(Default)]
-pub(super) struct Recount {
+pub struct Recount {
     /// Reads still unanswered, one per market.
     pub reads: HashMap<Key, Receiver<rusqlite::Result<Vec<(i64, i64)>>>>,
     /// Answered markets; `None` marks a failed read, whose trades stay unsettled.
@@ -162,7 +161,7 @@ pub(super) struct Recount {
 }
 
 /// Maintenance phases are polled; no recorder tick waits for the cache thread.
-pub(super) enum Phase {
+pub enum Phase {
     Idle,
     Listing {
         since: i64,
@@ -186,7 +185,7 @@ pub(super) enum Phase {
 
 impl Phase {
     /// This phase's index into [`PHASE_NAMES`].
-    pub(super) fn code(&self) -> u8 {
+    pub fn code(&self) -> u8 {
         match self {
             Phase::Idle => 0,
             Phase::Listing { .. } => 1,
@@ -198,7 +197,7 @@ impl Phase {
 }
 
 /// Wall-clock scheduling and compaction retries remain independent of catch-up availability.
-pub(super) struct Retention {
+pub struct Retention {
     pub phase: Phase,
     pub hour: Option<i64>,
     pub retry_at: Option<i64>,

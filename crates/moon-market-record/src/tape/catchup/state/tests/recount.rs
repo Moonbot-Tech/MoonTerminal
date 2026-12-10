@@ -1,15 +1,15 @@
 //! The post-delete recount reads each market once, converges under live closes and shows progress.
 
 use super::*;
-use crate::market::trade_replay::trade_cache::{TrimOutcome, TrimReport};
-use crate::station_api::TapePurge;
+use crate::store::trade::{TrimOutcome, TrimReport};
+use crate::wire::TapePurge;
 
 /// The default recording shape the recount judges trades by.
 fn shape() -> catchup::Shape {
     catchup::Shape {
-        margin_ms: crate::market::trade_replay::margin_ms(),
-        long_ms: crate::market::trade_replay::long_position_ms(),
-        tail_ms: crate::market::trade_replay::margin_ms(),
+        margin_ms: replay::margin_ms(),
+        long_ms: replay::long_position_ms(),
+        tail_ms: replay::margin_ms(),
     }
 }
 
@@ -32,13 +32,13 @@ fn file(cache: &TradeCache, trade: &CatchupTrade) {
         from,
         to,
         vec![],
-        crate::market::trade_replay::tick_tiles::TileSource::Core,
+        crate::store::tiles::TileSource::Core,
     );
 }
 
 /// A state sitting at the end of a trim that freed nothing, about to enter the recount.
 fn after_trim(trades: &[CatchupTrade]) -> RecorderCatchup {
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.protect(trades.to_vec());
     let (tx, rx) = std::sync::mpsc::channel();
     tx.send(Ok(TrimOutcome {
@@ -120,7 +120,7 @@ fn protect_during_recount_keeps_progress_and_converges() {
     for trade in [&a, &b, &c] {
         file(&cache, trade);
     }
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.protect(vec![a.clone(), b.clone(), c.clone()]);
     // The first reads are held open by the test, so the live closes below land mid-recount.
     let mut senders = Vec::new();
@@ -194,7 +194,7 @@ fn recount_matches_the_per_trade_rule() {
                     from,
                     (from + to) / 2,
                     vec![],
-                    crate::market::trade_replay::tick_tiles::TileSource::Core,
+                    crate::store::tiles::TileSource::Core,
                 );
             }
             trades.push(trade);
@@ -220,7 +220,7 @@ fn recount_publishes_markets_judged_of_markets_total() {
         .enumerate()
         .map(|(n, m)| trade_on(m, n as u64 + 1))
         .collect();
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.protect(trades.clone());
     let mut senders = Vec::new();
     let mut recount = retention::Recount::default();

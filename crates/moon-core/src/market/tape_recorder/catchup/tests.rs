@@ -693,7 +693,7 @@ impl RestoreKeep {
         Self(
             max_age_days(),
             record_emulator(),
-            PURGE_WANTED.load(Ordering::Relaxed),
+            control::purge_wanted_for_test(),
             tuner_only(),
         )
     }
@@ -703,7 +703,7 @@ impl Drop for RestoreKeep {
     fn drop(&mut self) {
         set_keep(self.0, self.1);
         set_tuner_only(self.3);
-        PURGE_WANTED.store(self.2, Ordering::Relaxed);
+        control::restore_purge_wanted_for_test(self.2);
     }
 }
 
@@ -715,12 +715,12 @@ fn set_keep_flags_a_purge_only_when_narrowing() {
     set_keep(0, true);
     take_purge_wanted();
     let generation = relist_gen();
-    let switch_generation = switches().0;
+    let switch_generation = control::generation_for_test();
     set_keep(90, true);
     assert!(take_purge_wanted());
     assert!(!take_purge_wanted());
     assert_eq!(relist_gen(), generation + 1);
-    assert_eq!(switches().0, switch_generation + 1);
+    assert_eq!(control::generation_for_test(), switch_generation + 1);
     assert_eq!(status().max_age_days, Some(90));
     set_keep(180, true);
     assert!(!take_purge_wanted());
@@ -729,10 +729,10 @@ fn set_keep_flags_a_purge_only_when_narrowing() {
     assert!(take_purge_wanted());
     assert_eq!(relist_gen(), generation + 3);
     assert_eq!(status().record_emulator, Some(false));
-    let switch_generation = switches().0;
+    let switch_generation = control::generation_for_test();
     set_keep(180, false);
     assert!(!take_purge_wanted());
-    assert_eq!(switches().0, switch_generation);
+    assert_eq!(control::generation_for_test(), switch_generation);
     set_keep(0, true);
     assert!(!take_purge_wanted());
 }
@@ -861,9 +861,9 @@ fn catchup_skips_emulator_trades_when_off() {
         },
     );
     assert!(result.jobs.is_empty());
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![emulated]);
-    assert_eq!(state.known.len(), 1);
+    assert_eq!(state.sizes().0, 1);
     assert_eq!(status().pending, 0);
     assert!(
         state
@@ -959,7 +959,7 @@ fn catchup_skips_untunable_trades_only_when_tuner_only_is_on() {
         "on: only the stamped trade is fetched"
     );
 
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(both.to_vec());
     assert!(
         state.knows(unstamped.id),
@@ -1272,7 +1272,7 @@ fn rest_retention_crossing_keeps_only_reachable_missing_tape() {
 fn no_route_is_latched_by_recorder_and_absent_on_resubmit() {
     let _guard = SWITCH_LOCK.lock().unwrap();
     let row = trade(1, Brand::Htx, MarketKind::Spot, DAY);
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![row.clone()]);
     let first = state.prepare(
         |_| Coverage::none(),
@@ -1308,7 +1308,7 @@ fn clipped_away_missing_window_is_out_of_reach_and_latched() {
     let mut row = trade(1, Brand::Gate, MarketKind::Spot, 28 * DAY);
     row.open_ms = NOW - 31 * DAY;
     let earliest = NOW - 29 * DAY + venue_caps::RETENTION_SAFETY_MS;
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![row.clone()]);
     let result = state.prepare(
         |_| Coverage::one((earliest, NOW)),
@@ -1348,7 +1348,7 @@ fn complete_ids_skip_resubmission_and_old_settlements_are_pruned() {
     let _restore = RestoreKeep::new();
     set_keep(365, true);
     let row = trade(1, Brand::Gate, MarketKind::Spot, DAY);
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![row.clone()]);
     assert_eq!(
         state
@@ -1416,7 +1416,7 @@ fn complete_ids_skip_resubmission_and_old_settlements_are_pruned() {
     );
 
     let refused = trade(2, Brand::Htx, MarketKind::Spot, DAY);
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![refused.clone()]);
     assert_eq!(
         state
@@ -1965,7 +1965,7 @@ fn deferred_day_does_not_spend_an_hourly_budget() {
     assert_eq!(result.finished[1].failure, Some(Failure::Retry));
     assert_eq!(result.finished[2].failure, None);
     let jobs = vec![first, rest];
-    let next = state::admissible(jobs);
+    let next = tape::catchup::state::admissible(jobs);
     assert_eq!(
         next.iter()
             .map(|job| job.trade.id.rec_id)
@@ -2184,7 +2184,7 @@ fn same_route_market_day_trades_share_one_archive_fill() {
 fn eviction_rechecks_previously_complete_trade() {
     let _guard = SWITCH_LOCK.lock().unwrap();
     let row = trade(1, Brand::Gate, MarketKind::Spot, DAY);
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![row.clone()]);
     assert_eq!(
         state
@@ -2424,7 +2424,7 @@ fn archive_trade_latches_only_when_every_day_is_unknown() {
         |_, _| {},
     );
     assert_eq!(partial.finished[0].failure, Some(Failure::Retry));
-    let mut partial_state = state::RecorderCatchup::default();
+    let mut partial_state = new_recorder_catchup();
     partial_state.submit(vec![trade.clone()]);
     partial_state.finish(&cache, partial, NOW);
     partial_state.submit(vec![trade.clone()]);
@@ -2454,7 +2454,7 @@ fn archive_trade_latches_only_when_every_day_is_unknown() {
         |_, _| {},
     );
     assert_eq!(all.finished[0].failure, Some(Failure::Permanent));
-    let mut all_state = state::RecorderCatchup::default();
+    let mut all_state = new_recorder_catchup();
     all_state.submit(vec![trade.clone()]);
     all_state.finish(&cache, all, NOW);
     all_state.submit(vec![trade]);
@@ -2698,23 +2698,31 @@ fn live_margin_edit_reaches_catchup_and_price_without_restart() {
     const FIXTURE_ROOT: &str = "MOON_LIVE_WINDOW_TEST_ROOT";
     if let Some(root) = std::env::var_os(FIXTURE_ROOT) {
         assert!(crate::config::paths::set_data_dir_override(root.into()));
-        let generation = switches().0;
+        let generation = control::generation_for_test();
         let shared = trade_replay::live_window().clone();
-        let before = Shape::current();
+        let before = current_shape();
         assert_eq!(live_price_window().margin_ms, before.margin_ms);
         assert_ne!(before.margin_ms, 180_000);
-        assert_eq!(switches().0, generation);
+        assert_eq!(control::generation_for_test(), generation);
 
         trade_replay::set_margin_s(180);
-        let shape = Shape::current();
+        let shape = current_shape();
         let price = live_price_window();
         assert_eq!(shared.margin_ms(), 180_000);
         assert_eq!((shape.margin_ms, shape.tail_ms), (180_000, 180_000));
         assert_eq!((price.margin_ms, price.tail_ms), (180_000, 180_000));
-        assert_eq!(switches().0, generation + 1);
+        assert_eq!(control::generation_for_test(), generation + 1);
 
-        trade_replay::set_margin_s(180);
-        assert_eq!(switches().0, generation + 1);
+        trade_replay::set_margin_s(181);
+        assert_eq!(current_shape().margin_ms, shape.margin_ms);
+        assert_eq!(control::generation_for_test(), generation + 1);
+
+        trade_replay::set_long_position_min(120);
+        let clamped_generation = control::generation_for_test();
+        let threshold = current_shape().long_ms;
+        trade_replay::set_long_position_min(999);
+        assert_eq!(current_shape().long_ms, threshold);
+        assert_eq!(control::generation_for_test(), clamped_generation);
         return;
     }
 

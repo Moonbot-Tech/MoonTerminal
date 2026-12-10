@@ -11,8 +11,8 @@
 //! tested for the first print reaching them within a minute, in each tape. A level one tape reaches
 //! and the other does not is a fill the tuner would decide differently.
 
-use crate::feed::Tick;
-use crate::market::trade_replay::Coverage;
+use moon_tape_model::coverage::Coverage;
+use moon_tape_model::tape::Tick;
 
 /// Levels a touch is tested at, as fractions of the anchor price — the set of §7.7.
 const LEVELS: [f64; 6] = [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.02];
@@ -25,7 +25,7 @@ const NEAR_MS: i64 = 100;
 
 /// Touch tallies over every anchor and level.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Touches {
+pub struct Touches {
     /// Reached in both tapes.
     pub both: u64,
     /// Reached in the ring capture only — a fill the recorded tape would miss.
@@ -39,7 +39,7 @@ pub(super) struct Touches {
 }
 
 impl Touches {
-    pub(super) fn add(&mut self, other: Touches) {
+    pub fn add(&mut self, other: Touches) {
         self.both += other.both;
         self.only_captured += other.only_captured;
         self.only_recorded += other.only_recorded;
@@ -50,7 +50,7 @@ impl Touches {
 
 /// One trade's verdict.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Comparison {
+pub struct Comparison {
     /// Milliseconds the trade needs.
     pub needed_ms: i64,
     /// Of those, covered by the recorder.
@@ -68,13 +68,13 @@ pub(super) struct Comparison {
 }
 
 /// A tape as read back: what it covers, and its prints ascending.
-pub(super) struct Tape<'a> {
+pub struct Tape<'a> {
     pub covered: &'a Coverage,
     pub ticks: &'a [Tick],
 }
 
 /// Compare the two tapes of one trade over the stretches it `needed`.
-pub(super) fn compare(needed: &Coverage, recorded: Tape<'_>, captured: Tape<'_>) -> Comparison {
+pub fn compare(needed: &Coverage, recorded: Tape<'_>, captured: Tape<'_>) -> Comparison {
     let recorded_cov = recorded.covered.clip(needed);
     let captured_cov = captured.covered.clip(needed);
     let common = recorded_cov.clip(&captured_cov);

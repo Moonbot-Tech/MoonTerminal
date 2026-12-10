@@ -58,10 +58,11 @@ fn production_paths_share_the_replay_gate() {
         ),
         (
             "moon-core/src/market/tape_recorder/catchup/executor.rs",
-            &[
-                "letmutobserver=CatchupObserver{gate,route};",
-                "archive::fill_counted(route,market,spans,gate::shared(),",
-            ],
+            &["archive::fill_counted(route,market,spans,gate::shared(),"],
+        ),
+        (
+            "moon-market-record/src/tape/catchup/executor.rs",
+            &["letmutobserver=CatchupObserver{gate,route};"],
         ),
         (
             "moon-core/src/market/tape_recorder/catchup/state.rs",

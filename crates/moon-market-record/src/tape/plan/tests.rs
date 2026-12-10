@@ -1,5 +1,5 @@
 use super::*;
-use crate::feed::Side;
+use moon_tape_model::tape::Side;
 
 const MARGIN: i64 = 30_000;
 const LONG: i64 = 300_000;
@@ -10,7 +10,7 @@ const ID: TradeId = TradeId { core: 1, rec_id: 7 };
 #[test]
 fn closed_pair_records_through_the_shared_tail_floor() {
     for (margin, end) in [(30_000, 60_000), (120_000, 120_000)] {
-        let tail = crate::db::tuner::ticks::tail::record_tail_ms(60, margin);
+        let tail = moon_tape_model::ticks::tail::record_tail_ms(60, margin);
         let close = T0 + 20_000;
         let mut task = KeyTask::new();
         task.opened(

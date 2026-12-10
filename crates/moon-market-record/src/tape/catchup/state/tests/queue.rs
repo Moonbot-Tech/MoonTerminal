@@ -18,7 +18,7 @@ fn protect_after_listing_keeps_the_queued_version() {
     let listed = row();
     let mut live = row();
     live.open_ms -= 30_000;
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![listed.clone()]);
     state.protect(vec![live.clone()]);
     assert_eq!(
@@ -45,7 +45,7 @@ fn a_rule_change_routes_without_a_generation_bump() {
     catchup::set_keep(1825, true);
     let mut emulated = row();
     emulated.emulator = true;
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![emulated.clone()]);
     assert!(state.pending.contains_key(&emulated.id));
     catchup::RECORD_EMU.store(false, Ordering::Relaxed);
@@ -68,7 +68,7 @@ fn a_refill_routes_skipped_rows_again() {
     catchup::set_keep(1825, false);
     let mut emulated = row();
     emulated.emulator = true;
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![emulated.clone()]);
     assert!(state.skipped.contains_key(&emulated.id));
     catchup::window_changed();
@@ -96,7 +96,7 @@ fn protect_keeps_the_version_a_skipped_row_was_listed_with() {
     let mut live = listed.clone();
     live.emulator = false;
     live.open_ms -= 30_000;
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![listed.clone()]);
     assert!(state.skipped.contains_key(&listed.id));
     state.protect(vec![live.clone()]);
@@ -128,7 +128,7 @@ fn a_tuner_only_change_routes_without_a_generation_bump() {
     catchup::set_keep(1825, true);
     let mut untunable = row();
     untunable.tunable = false;
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![untunable.clone()]);
     assert!(state.pending.contains_key(&untunable.id));
     catchup::TUNER_ONLY.store(true, Ordering::Relaxed);
@@ -152,7 +152,7 @@ fn prune_hands_over_the_rows_it_drops() {
     skipped.emulator = true;
     let mut queued = row();
     queued.id.rec_id += 1;
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![skipped.clone(), queued.clone()]);
     let past_edge = skipped.close_ms + 1825 * DAY + 1;
     state.prune(past_edge);
@@ -188,7 +188,7 @@ fn borrowed_prepare_matches_owned_plan_and_fresh_latch_expires() {
             Coverage::none()
         }
     };
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(rows);
     let actual = state.prepare(held, NOW, &shape, true);
     // Independent expected values, not another call into the planner being checked.
@@ -204,7 +204,7 @@ fn borrowed_prepare_matches_owned_plan_and_fresh_latch_expires() {
         vec![(fresh.id, fresh.close_ms + 60_000 + 120_000)]
     );
 
-    let mut fresh_only = RecorderCatchup::default();
+    let mut fresh_only = fixture_state();
     fresh_only.submit(vec![fresh.clone()]);
     let first = fresh_only.prepare(|_| Coverage::none(), NOW, &shape, true);
     let retry_at = first.too_fresh_ids[0].1;

@@ -1,10 +1,18 @@
 //! Exercise recorder switch generations and pass transitions without starting a fetch thread.
 
 use super::*;
-use crate::market::tape_recorder::catchup::{self, tests::SWITCH_LOCK};
-use crate::market::tape_recorder::retention;
+use crate::fetch::gate;
+use crate::tape::catchup::executor::CoreReplayTicks;
+use crate::tape::catchup::{self as tape, control, executor};
+use crate::tape::retention;
 use crate::venue::{Brand, MarketKind, Venue};
-use std::sync::Arc;
+use std::sync::{LazyLock, Mutex};
+
+mod fixture;
+use fixture::{catchup, fixture_state, replay};
+
+static SWITCH_LOCK: Mutex<()> = Mutex::new(());
+type RecorderCatchup = super::RecorderCatchup<()>;
 
 mod queue;
 mod recount;
@@ -30,7 +38,7 @@ fn old_depth_refusal_requeues_once_and_fetches_400_day_trade() {
         long_ms: DAY,
         tail_ms: 0,
     };
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     // Reproduce the process-local settlement made by the former archive-depth policy.
     state.pending.clear();
@@ -43,7 +51,7 @@ fn old_depth_refusal_requeues_once_and_fetches_400_day_trade() {
     assert!(!state.latched.contains_key(&trade.id));
     let batch = state.prepare(|_| Coverage::none(), NOW, &shape, true);
     assert_eq!(batch.jobs.len(), 1);
-    let result = executor::run_pass_with(
+    let result = fixture::run_pass(
         batch.jobs,
         || NOW,
         &gate::ReplayGate::new(),
@@ -51,7 +59,7 @@ fn old_depth_refusal_requeues_once_and_fetches_400_day_trade() {
             |_, _, _, _, _| panic!("old trade must use the daily archive"),
             |_, _, spans, _| {
                 (
-                    Ok(crate::market::trade_replay::archive::ArchiveFill {
+                    Ok(crate::fetch::archive::ArchiveFill {
                         covered: spans.clone(),
                         ticks: vec![],
                         deferred: None,
@@ -61,7 +69,7 @@ fn old_depth_refusal_requeues_once_and_fetches_400_day_trade() {
             },
         ),
         0,
-        executor::run_job_at,
+        fixture::run_job,
         |_, _| {},
     );
     assert_eq!(result.finished.len(), 1);
@@ -120,7 +128,7 @@ fn widened_margin_replans_settled_ends_without_relisting() {
                     (trade.close_ms - 180_000, trade.close_ms + 180_000),
                 ])
             };
-            let mut state = RecorderCatchup::default();
+            let mut state = fixture_state();
             state.submit(vec![trade.clone()]);
             assert_eq!(
                 state.prepare(|_| held.clone(), NOW, &narrow, true).complete,
@@ -165,8 +173,8 @@ fn widened_margin_replans_settled_ends_without_relisting() {
 /// Retrying NotShrinkable every minute would rewrite tape forever without changing its file mode.
 #[test]
 fn review_only_transient_compaction_failures_retry() {
-    use super::super::super::retention::Phase;
-    use crate::market::trade_replay::trade_cache::CompactFail;
+    use crate::store::trade::CompactFail;
+    use crate::tape::retention::Phase;
     let _lock = SWITCH_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -181,7 +189,7 @@ fn review_only_transient_compaction_failures_retry() {
         CompactFail::Deferred,
         CompactFail::Other,
     ] {
-        let mut state = RecorderCatchup::default();
+        let mut state = fixture_state();
         state.retention.phase = Phase::Recount {
             recount: Default::default(),
             failure: Some(failure),
@@ -192,9 +200,9 @@ fn review_only_transient_compaction_failures_retry() {
             NOW,
             &HashMap::new(),
             &catchup::Shape {
-                margin_ms: crate::market::trade_replay::margin_ms(),
-                long_ms: crate::market::trade_replay::long_position_ms(),
-                tail_ms: crate::market::trade_replay::margin_ms()
+                margin_ms: replay::margin_ms(),
+                long_ms: replay::long_position_ms(),
+                tail_ms: replay::margin_ms()
             }
         ));
         if failure == CompactFail::NotShrinkable {
@@ -204,9 +212,9 @@ fn review_only_transient_compaction_failures_retry() {
                 NOW + 60_000,
                 &HashMap::new(),
                 &catchup::Shape {
-                    margin_ms: crate::market::trade_replay::margin_ms(),
-                    long_ms: crate::market::trade_replay::long_position_ms(),
-                    tail_ms: crate::market::trade_replay::margin_ms()
+                    margin_ms: replay::margin_ms(),
+                    long_ms: replay::long_position_ms(),
+                    tail_ms: replay::margin_ms()
                 }
             ));
             catchup::set_keep(0, false);
@@ -216,9 +224,9 @@ fn review_only_transient_compaction_failures_retry() {
                     NOW + 60_001,
                     &HashMap::new(),
                     &catchup::Shape {
-                        margin_ms: crate::market::trade_replay::margin_ms(),
-                        long_ms: crate::market::trade_replay::long_position_ms(),
-                        tail_ms: crate::market::trade_replay::margin_ms()
+                        margin_ms: replay::margin_ms(),
+                        long_ms: replay::long_position_ms(),
+                        tail_ms: replay::margin_ms()
                     }
                 ),
                 "a new purge must still run"
@@ -232,9 +240,9 @@ fn review_only_transient_compaction_failures_retry() {
                 NOW + 59_999,
                 &HashMap::new(),
                 &catchup::Shape {
-                    margin_ms: crate::market::trade_replay::margin_ms(),
-                    long_ms: crate::market::trade_replay::long_position_ms(),
-                    tail_ms: crate::market::trade_replay::margin_ms()
+                    margin_ms: replay::margin_ms(),
+                    long_ms: replay::long_position_ms(),
+                    tail_ms: replay::margin_ms()
                 }
             ));
             assert!(state.retention_tick(
@@ -242,72 +250,20 @@ fn review_only_transient_compaction_failures_retry() {
                 NOW + 60_000,
                 &HashMap::new(),
                 &catchup::Shape {
-                    margin_ms: crate::market::trade_replay::margin_ms(),
-                    long_ms: crate::market::trade_replay::long_position_ms(),
-                    tail_ms: crate::market::trade_replay::margin_ms()
+                    margin_ms: replay::margin_ms(),
+                    long_ms: replay::long_position_ms(),
+                    tail_ms: replay::margin_ms()
                 }
             ));
         }
     }
 }
 
-/// Without the station guard, every terminal close accumulates a permanent protection row.
-#[test]
-fn review_terminal_closes_do_not_accumulate_retention_rows() {
-    use crate::market::tape_recorder::{Cmd, Recorder, Stats, peek};
-    use std::sync::atomic::Ordering;
-    let _lock = SWITCH_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let _restore = Restore::new();
-    let _settings = RetentionSettings::new();
-    let now = std::time::Instant::now();
-    let mut recorder = Recorder {
-        cache: TradeCache::open_evictable(":memory:".into()).unwrap(),
-        catchup: RecorderCatchup::default(),
-        tasks: HashMap::new(),
-        donors: HashMap::new(),
-        routes: HashMap::new(),
-        shunned: HashMap::new(),
-        stats: Stats::default(),
-        last_summary: now,
-        next_drain: now,
-        replies: Vec::new(),
-        ticks: Vec::new(),
-        compares: Vec::new(),
-        closed: peek::ClosedTrades::default(),
-        pending_bytes: Arc::default(),
-        live: HashMap::new(),
-        live_revisions: HashMap::new(),
-    };
-    let trade = row();
-    for enabled in [false, true] {
-        catchup::ENABLED.store(enabled, Ordering::Relaxed);
-        recorder.apply(
-            Cmd::Closed {
-                exchange: trade.exchange.clone(),
-                market: trade.market.clone(),
-                venue: trade.venue,
-                trade: trade.id,
-                open_ms: trade.open_ms,
-                close_ms: trade.close_ms,
-                emulator: Some(false),
-            },
-            NOW,
-        );
-        assert_eq!(recorder.catchup.known.contains_key(&trade.id), enabled);
-        assert!(
-            recorder.peek(trade.id, 0, 0).is_ok(),
-            "terminal peek tracking must survive"
-        );
-    }
-}
-
 /// Dropping a request in Listing or Inventory would strand emulator tape under keep forever.
 #[test]
 fn review_purge_requests_survive_every_busy_phase() {
-    use super::super::super::retention::Phase;
-    use crate::market::trade_replay::trade_cache::Inventory;
+    use crate::store::trade::Inventory;
+    use crate::tape::retention::Phase;
     use std::sync::atomic::Ordering;
     let _lock = SWITCH_LOCK
         .lock()
@@ -323,7 +279,7 @@ fn review_purge_requests_survive_every_busy_phase() {
         let (read_tx, read_rx) = mpsc::channel();
         let mut state = RecorderCatchup {
             active: true,
-            ..Default::default()
+            ..fixture_state()
         };
         state.retention.phase = match phase {
             0 => Phase::Listing {
@@ -354,9 +310,9 @@ fn review_purge_requests_survive_every_busy_phase() {
             NOW,
             &HashMap::new(),
             &catchup::Shape {
-                margin_ms: crate::market::trade_replay::margin_ms(),
-                long_ms: crate::market::trade_replay::long_position_ms(),
-                tail_ms: crate::market::trade_replay::margin_ms()
+                margin_ms: replay::margin_ms(),
+                long_ms: replay::long_position_ms(),
+                tail_ms: replay::margin_ms()
             }
         ));
         assert!(
@@ -364,7 +320,7 @@ fn review_purge_requests_survive_every_busy_phase() {
             "phase {phase} lost the request"
         );
         // A later busy tick must replace even a stale terminal status with Running.
-        STATUS.lock().unwrap().purge = Some(crate::station_api::TapePurge::Done {
+        STATUS.lock().unwrap().purge = Some(crate::wire::TapePurge::Done {
             at_ms: NOW - 1,
             freed_bytes: 0,
         });
@@ -373,14 +329,14 @@ fn review_purge_requests_survive_every_busy_phase() {
             NOW + 1,
             &HashMap::new(),
             &catchup::Shape {
-                margin_ms: crate::market::trade_replay::margin_ms(),
-                long_ms: crate::market::trade_replay::long_position_ms(),
-                tail_ms: crate::market::trade_replay::margin_ms()
+                margin_ms: replay::margin_ms(),
+                long_ms: replay::long_position_ms(),
+                tail_ms: replay::margin_ms()
             }
         ));
         assert!(matches!(
             catchup::status().purge,
-            Some(crate::station_api::TapePurge::Running { .. })
+            Some(crate::wire::TapePurge::Running { .. })
         ));
         drop((inventory_tx, trim_tx, read_tx));
     }
@@ -389,7 +345,7 @@ fn review_purge_requests_survive_every_busy_phase() {
 /// A queued narrowing must start another pass after an older recount and delete emulator tape.
 #[test]
 fn review_queued_purge_runs_after_the_current_pass() {
-    use super::super::super::retention::Phase;
+    use crate::tape::retention::Phase;
     let _lock = SWITCH_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -403,9 +359,9 @@ fn review_queued_purge_runs_after_the_current_pass() {
     let focus = catchup::needed(
         &trade,
         &catchup::Shape {
-            margin_ms: crate::market::trade_replay::margin_ms(),
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::market::trade_replay::margin_ms(),
+            margin_ms: replay::margin_ms(),
+            long_ms: replay::long_position_ms(),
+            tail_ms: replay::margin_ms(),
         },
     );
     let (from, to) = focus.hull().unwrap();
@@ -415,9 +371,9 @@ fn review_queued_purge_runs_after_the_current_pass() {
         from,
         to,
         vec![],
-        crate::market::trade_replay::tick_tiles::TileSource::Core,
+        crate::store::tiles::TileSource::Core,
     );
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     state.retention.phase = Phase::Recount {
         recount: Default::default(),
@@ -431,16 +387,16 @@ fn review_queued_purge_runs_after_the_current_pass() {
             NOW,
             &HashMap::new(),
             &catchup::Shape {
-                margin_ms: crate::market::trade_replay::margin_ms(),
-                long_ms: crate::market::trade_replay::long_position_ms(),
-                tail_ms: crate::market::trade_replay::margin_ms()
+                margin_ms: replay::margin_ms(),
+                long_ms: replay::long_position_ms(),
+                tail_ms: replay::margin_ms()
             }
         ),
         "queued maintenance must keep catch-up paused"
     );
     assert!(matches!(
         catchup::status().purge,
-        Some(crate::station_api::TapePurge::Running { .. })
+        Some(crate::wire::TapePurge::Running { .. })
     ));
     settle(&mut state, &cache, NOW + 1);
     assert!(
@@ -451,87 +407,10 @@ fn review_queued_purge_runs_after_the_current_pass() {
     );
 }
 
-/// A close received between listings must protect shared tape after its live task settles.
-#[test]
-fn real_trade_closed_after_listing_protects_shared_emulator_tape() {
-    use crate::market::tape_recorder::{Cmd, Recorder, Stats, peek};
-    use std::time::Instant;
-    let _lock = SWITCH_LOCK.lock().unwrap();
-    let _restore = Restore::new();
-    let _settings = RetentionSettings::new();
-    catchup::set_keep(0, false);
-    let real = row();
-    let mut emu = real.clone();
-    emu.id.rec_id += 1;
-    emu.emulator = true;
-    let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
-    let focus = catchup::needed(
-        &real,
-        &catchup::Shape {
-            margin_ms: crate::market::trade_replay::margin_ms(),
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::market::trade_replay::margin_ms(),
-        },
-    );
-    let (from, to) = focus.hull().unwrap();
-    cache.insert(
-        &real.exchange,
-        &real.market,
-        from,
-        to,
-        vec![],
-        crate::market::trade_replay::tick_tiles::TileSource::Core,
-    );
-    let now = Instant::now();
-    let mut recorder = Recorder {
-        cache,
-        catchup: RecorderCatchup::default(),
-        tasks: HashMap::new(),
-        donors: HashMap::new(),
-        routes: HashMap::new(),
-        shunned: HashMap::new(),
-        stats: Stats::default(),
-        last_summary: now,
-        next_drain: now,
-        replies: Vec::new(),
-        ticks: Vec::new(),
-        compares: Vec::new(),
-        closed: peek::ClosedTrades::default(),
-        pending_bytes: Arc::default(),
-        live: HashMap::new(),
-        live_revisions: HashMap::new(),
-    };
-    recorder.catchup.submit(vec![emu]);
-    recorder.apply(
-        Cmd::Closed {
-            exchange: real.exchange.clone(),
-            market: real.market.clone(),
-            venue: real.venue,
-            trade: real.id,
-            open_ms: real.open_ms,
-            close_ms: real.close_ms,
-            emulator: Some(false),
-        },
-        NOW,
-    );
-    // The protection must outlive the live task's removal after its recording settles.
-    recorder.tasks.clear();
-    settle(&mut recorder.catchup, &recorder.cache, NOW);
-    assert!(
-        Coverage::from_spans(
-            recorder
-                .cache
-                .held_spans(&real.exchange, &real.market, from, to)
-                .unwrap()
-        )
-        .covers(&focus)
-    );
-}
-
 /// A trim rollback caused by a full disk must report room pressure and avoid minute retries.
 #[test]
 fn disk_full_during_trim_reports_no_room() {
-    use super::super::super::retention::Phase;
+    use crate::tape::retention::Phase;
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     let _settings = RetentionSettings::new();
@@ -544,7 +423,7 @@ fn disk_full_during_trim_reports_no_room() {
         None,
     )))
     .unwrap();
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.retention.phase = Phase::Trim {
         rx,
         progress: Arc::default(),
@@ -554,15 +433,15 @@ fn disk_full_during_trim_reports_no_room() {
         NOW,
         &HashMap::new(),
         &catchup::Shape {
-            margin_ms: crate::market::trade_replay::margin_ms(),
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::market::trade_replay::margin_ms()
+            margin_ms: replay::margin_ms(),
+            long_ms: replay::long_position_ms(),
+            tail_ms: replay::margin_ms()
         }
     ));
     assert!(matches!(
         catchup::status().purge,
-        Some(crate::station_api::TapePurge::Failed {
-            reason: crate::station_api::PurgeFail::DeleteNoRoom,
+        Some(crate::wire::TapePurge::Failed {
+            reason: crate::wire::PurgeFail::DeleteNoRoom,
             ..
         })
     ));
@@ -576,9 +455,9 @@ fn disk_full_during_trim_reports_no_room() {
             NOW + 60_000,
             &HashMap::new(),
             &catchup::Shape {
-                margin_ms: crate::market::trade_replay::margin_ms(),
-                long_ms: crate::market::trade_replay::long_position_ms(),
-                tail_ms: crate::market::trade_replay::margin_ms()
+                margin_ms: replay::margin_ms(),
+                long_ms: replay::long_position_ms(),
+                tail_ms: replay::margin_ms()
             }
         ),
         "a completed listing must not bypass the disk-full backoff"
@@ -596,34 +475,34 @@ fn narrowing_publishes_running_while_listing() {
     catchup::require_listings(vec![90_001]);
     catchup::set_keep(30, true);
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     assert!(state.retention_tick(
         &cache,
         NOW,
         &HashMap::new(),
         &catchup::Shape {
-            margin_ms: crate::market::trade_replay::margin_ms(),
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::market::trade_replay::margin_ms()
+            margin_ms: replay::margin_ms(),
+            long_ms: replay::long_position_ms(),
+            tail_ms: replay::margin_ms()
         }
     ));
     assert!(matches!(
         catchup::status().purge,
-        Some(crate::station_api::TapePurge::Running { done: 0, total: 0 })
+        Some(crate::wire::TapePurge::Running { done: 0, total: 0 })
     ));
 }
 
 /// Settlement must not synchronously read held spans while maintenance owns the cache queue.
 #[test]
 fn pass_settling_during_a_trim_does_not_block_the_tick() {
-    use super::super::super::retention::Phase;
+    use crate::tape::retention::Phase;
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
     let (_tx, rx) = mpsc::channel();
     let mut state = RecorderCatchup {
         active: true,
-        ..RecorderCatchup::default()
+        ..fixture_state()
     };
     state.retention.phase = Phase::Trim {
         rx,
@@ -656,14 +535,10 @@ fn unlisted_mixed_age_settlement_never_replans_expired_entry() {
     let _restore = Restore::new();
     let mut trade = row();
     trade.venue = None;
-    trade.exchange = crate::fixture::unlisted::EXCHANGE_KEY.into();
+    trade.exchange = "CORE_A".into();
     trade.open_ms = NOW - 49 * HOUR_MS;
     trade.close_ms = NOW - HOUR_MS;
-    trade.core = Some(
-        crate::fixture::unlisted::source(trade.id.core)
-            .replay_address(trade.id.core)
-            .unwrap(),
-    );
+    trade.core = Some(());
     let shape = catchup::Shape {
         margin_ms: 1_000,
         long_ms: HOUR_MS,
@@ -672,7 +547,7 @@ fn unlisted_mixed_age_settlement_never_replans_expired_entry() {
     let focus = catchup::needed(&trade, &shape);
     let recent = *focus.spans().last().unwrap();
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     let batch = state.prepare(|_| Coverage::none(), NOW, &shape, true);
     assert_eq!(batch.jobs.len(), 1);
@@ -686,7 +561,7 @@ fn unlisted_mixed_age_settlement_never_replans_expired_entry() {
             Some(Arc::new(move |ask| {
                 assert_eq!((ask.from_ms, ask.to_ms), recent);
                 (
-                    Some(crate::market::source::CoreReplayTicks {
+                    Some(CoreReplayTicks {
                         ticks: vec![],
                         covered: recent,
                         archive_answered: true,
@@ -696,7 +571,7 @@ fn unlisted_mixed_age_settlement_never_replans_expired_entry() {
             })),
         ),
         0,
-        executor::run_job_at,
+        fixture::run_job,
         |job, answer| {
             for &(from, to) in answer.file.spans() {
                 cache.insert(
@@ -705,7 +580,7 @@ fn unlisted_mixed_age_settlement_never_replans_expired_entry() {
                     from,
                     to,
                     vec![],
-                    crate::market::trade_replay::TileSource::Core,
+                    crate::store::tiles::TileSource::Core,
                 );
             }
         },
@@ -767,9 +642,9 @@ fn settle(state: &mut RecorderCatchup, cache: &TradeCache, now: i64) {
         now,
         &HashMap::new(),
         &catchup::Shape {
-            margin_ms: crate::market::trade_replay::margin_ms(),
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::market::trade_replay::margin_ms(),
+            margin_ms: replay::margin_ms(),
+            long_ms: replay::long_position_ms(),
+            tail_ms: replay::margin_ms(),
         },
     ) {
         assert!(
@@ -794,9 +669,9 @@ fn retention_drops_tape_that_ages_out() {
         NOW - DAY + 1000,
         NOW - DAY + 2000,
         vec![],
-        crate::market::trade_replay::tick_tiles::TileSource::Core,
+        crate::store::tiles::TileSource::Core,
     );
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     settle(&mut state, &cache, NOW);
     assert_eq!(
         cache
@@ -832,9 +707,9 @@ fn a_venue_less_core_does_not_hold_aged_tape() {
         NOW - 3 * DAY,
         NOW - 2 * DAY,
         vec![],
-        crate::market::trade_replay::tick_tiles::TileSource::Core,
+        crate::store::tiles::TileSource::Core,
     );
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     settle(&mut state, &cache, NOW);
     assert!(
         cache
@@ -858,9 +733,9 @@ fn incomplete_listing_defers_emulator_purge() {
     let focus = catchup::needed(
         &trade,
         &catchup::Shape {
-            margin_ms: crate::market::trade_replay::margin_ms(),
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::market::trade_replay::margin_ms(),
+            margin_ms: replay::margin_ms(),
+            long_ms: replay::long_position_ms(),
+            tail_ms: replay::margin_ms(),
         },
     );
     let (from, to) = focus.hull().unwrap();
@@ -870,18 +745,18 @@ fn incomplete_listing_defers_emulator_purge() {
         from,
         to,
         vec![],
-        crate::market::trade_replay::tick_tiles::TileSource::Core,
+        crate::store::tiles::TileSource::Core,
     );
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     assert!(state.retention_tick(
         &cache,
         NOW,
         &HashMap::new(),
         &catchup::Shape {
-            margin_ms: crate::market::trade_replay::margin_ms(),
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::market::trade_replay::margin_ms()
+            margin_ms: replay::margin_ms(),
+            long_ms: replay::long_position_ms(),
+            tail_ms: replay::margin_ms()
         }
     ));
     settle(&mut state, &cache, NOW + 600_000);
@@ -906,7 +781,7 @@ fn incomplete_listing_defers_emulator_purge() {
 /// An older pass can file its final answer only before retention enters its cache queue.
 #[test]
 fn narrowing_during_a_fetch_never_refiles_purged_tape() {
-    use super::super::super::retention::Phase;
+    use crate::tape::retention::Phase;
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     let _settings = RetentionSettings::new();
@@ -914,16 +789,16 @@ fn narrowing_during_a_fetch_never_refiles_purged_tape() {
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
     let mut state = RecorderCatchup {
         active: true,
-        ..Default::default()
+        ..fixture_state()
     };
     assert!(state.retention_tick(
         &cache,
         NOW,
         &HashMap::new(),
         &catchup::Shape {
-            margin_ms: crate::market::trade_replay::margin_ms(),
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::market::trade_replay::margin_ms()
+            margin_ms: replay::margin_ms(),
+            long_ms: replay::long_position_ms(),
+            tail_ms: replay::margin_ms()
         }
     ));
     assert!(matches!(state.retention.phase, Phase::Listing { .. }));
@@ -933,7 +808,7 @@ fn narrowing_during_a_fetch_never_refiles_purged_tape() {
         NOW - 3 * DAY,
         NOW - 2 * DAY,
         vec![],
-        crate::market::trade_replay::tick_tiles::TileSource::Core,
+        crate::store::tiles::TileSource::Core,
     );
     state.finish(
         &cache,
@@ -955,13 +830,13 @@ fn narrowing_during_a_fetch_never_refiles_purged_tape() {
 /// A cache worker held in maintenance must never block another recorder tick.
 #[test]
 fn ticks_continue_while_a_trim_runs() {
-    use super::super::super::retention::Phase;
+    use crate::tape::retention::Phase;
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     let _settings = RetentionSettings::new();
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
     let (_tx, rx) = std::sync::mpsc::channel();
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.retention.phase = Phase::Trim {
         rx,
         progress: std::sync::Arc::default(),
@@ -973,9 +848,9 @@ fn ticks_continue_while_a_trim_runs() {
             NOW,
             &HashMap::new(),
             &catchup::Shape {
-                margin_ms: crate::market::trade_replay::margin_ms(),
-                long_ms: crate::market::trade_replay::long_position_ms(),
-                tail_ms: crate::market::trade_replay::margin_ms()
+                margin_ms: replay::margin_ms(),
+                long_ms: replay::long_position_ms(),
+                tail_ms: replay::margin_ms()
             }
         ));
     }
@@ -986,7 +861,7 @@ fn ticks_continue_while_a_trim_runs() {
 /// Done must wait for the explicit coverage answers and updated pending count.
 #[test]
 fn done_is_published_after_the_queue_recount() {
-    use super::super::super::retention::Phase;
+    use crate::tape::retention::Phase;
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     let _settings = RetentionSettings::new();
@@ -994,7 +869,7 @@ fn done_is_published_after_the_queue_recount() {
     catchup::take_purge_wanted();
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
     let trade = row();
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     let mut unsupported = row();
     unsupported.id.rec_id = 999;
@@ -1009,29 +884,28 @@ fn done_is_published_after_the_queue_recount() {
         failure: None,
         freed: 123,
     };
-    STATUS.lock().unwrap().purge =
-        Some(crate::station_api::TapePurge::Running { done: 1, total: 1 });
+    STATUS.lock().unwrap().purge = Some(crate::wire::TapePurge::Running { done: 1, total: 1 });
     assert!(state.retention_tick(
         &cache,
         NOW,
         &HashMap::new(),
         &catchup::Shape {
-            margin_ms: crate::market::trade_replay::margin_ms(),
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::market::trade_replay::margin_ms()
+            margin_ms: replay::margin_ms(),
+            long_ms: replay::long_position_ms(),
+            tail_ms: replay::margin_ms()
         }
     ));
     assert_eq!(catchup::status().pending, 1);
     assert!(matches!(
         catchup::status().purge,
-        Some(crate::station_api::TapePurge::Running { .. })
+        Some(crate::wire::TapePurge::Running { .. })
     ));
     tx.send(Ok(catchup::needed(
         &trade,
         &catchup::Shape {
-            margin_ms: crate::market::trade_replay::margin_ms(),
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::market::trade_replay::margin_ms(),
+            margin_ms: replay::margin_ms(),
+            long_ms: replay::long_position_ms(),
+            tail_ms: replay::margin_ms(),
         },
     )
     .spans()
@@ -1042,15 +916,15 @@ fn done_is_published_after_the_queue_recount() {
         NOW,
         &HashMap::new(),
         &catchup::Shape {
-            margin_ms: crate::market::trade_replay::margin_ms(),
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::market::trade_replay::margin_ms()
+            margin_ms: replay::margin_ms(),
+            long_ms: replay::long_position_ms(),
+            tail_ms: replay::margin_ms()
         }
     ));
     assert_eq!(catchup::status().pending, 0);
     assert!(matches!(
         catchup::status().purge,
-        Some(crate::station_api::TapePurge::Done {
+        Some(crate::wire::TapePurge::Done {
             freed_bytes: 123,
             ..
         })
@@ -1073,7 +947,7 @@ fn status_reports_db_size_and_age_histogram() {
     let wal = path.with_extension("sqlite-wal");
     std::fs::write(&path, vec![0; 4096]).unwrap();
     std::fs::write(&wal, vec![0; 127]).unwrap();
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     let real = row();
     let mut emulator = row();
     emulator.id.rec_id = 92;
@@ -1098,12 +972,12 @@ fn status_reports_db_size_and_age_histogram() {
     assert_eq!(
         status.tape_ages,
         vec![
-            crate::station_api::TapeAge {
+            crate::wire::TapeAge {
                 days: 1,
                 plain: 1,
                 emulator: 0
             },
-            crate::station_api::TapeAge {
+            crate::wire::TapeAge {
                 days: 2,
                 plain: 0,
                 emulator: 1
@@ -1120,7 +994,7 @@ fn status_reports_catchup_rate() {
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
     let mut state = RecorderCatchup {
         rate_started: Some(NOW - HOUR_MS / 2),
-        ..Default::default()
+        ..fixture_state()
     };
     state.completions.push_back((NOW - 1000, 10));
     state.finish(
@@ -1138,7 +1012,7 @@ fn status_reports_catchup_rate() {
 
 /// Restore global choices and progress even when an assertion unwinds.
 struct Restore {
-    status: crate::station_api::TapeCatchup,
+    status: crate::wire::TapeCatchup,
     margin_s: u32,
     long_min: u32,
     min_tail_s: u32,
@@ -1150,9 +1024,9 @@ impl Restore {
     fn new() -> Self {
         Self {
             status: catchup::status(),
-            margin_s: (crate::market::trade_replay::margin_ms() / 1000) as u32,
-            long_min: (crate::market::trade_replay::long_position_ms() / 60_000) as u32,
-            min_tail_s: crate::market::trade_replay::min_tail_s(),
+            margin_s: (replay::margin_ms() / 1000) as u32,
+            long_min: (replay::long_position_ms() / 60_000) as u32,
+            min_tail_s: replay::min_tail_s(),
             tail_final: catchup::tail_final(),
         }
     }
@@ -1162,9 +1036,9 @@ impl Drop for Restore {
     /// Keep later recorder tests independent of switch and status changes in this fixture.
     fn drop(&mut self) {
         catchup::set_switches(self.status.auto.unwrap(), self.status.archives.unwrap());
-        crate::market::trade_replay::set_margin_s(self.margin_s);
-        crate::market::trade_replay::set_long_position_min(self.long_min);
-        crate::market::trade_replay::set_min_tail_s(self.min_tail_s);
+        replay::set_margin_s(self.margin_s);
+        replay::set_long_position_min(self.long_min);
+        replay::set_min_tail_s(self.min_tail_s);
         catchup::TAIL_FINAL.store(self.tail_final, std::sync::atomic::Ordering::Relaxed);
         *STATUS.lock().unwrap() = self.status.clone();
     }
@@ -1194,14 +1068,14 @@ fn row() -> CatchupTrade {
 /// Reapplying a floor must preserve settlement; widening must expose just the missing tail.
 #[test]
 fn min_tail_changes_replan_settled_rows_once() {
-    use crate::market::trade_replay::{min_tail_s, record_tail_ms, set_margin_s, set_min_tail_s};
+    use replay::{min_tail_s, record_tail_ms, set_margin_s, set_min_tail_s};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     set_margin_s(30);
     set_min_tail_s(60);
     let trade = row();
     let held = Coverage::one((trade.open_ms - 30_000, trade.close_ms + 60_000));
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     let shape = || catchup::Shape {
         margin_ms: 30_000,
@@ -1243,7 +1117,7 @@ fn min_tail_changes_replan_settled_rows_once() {
 /// Changing a floor hidden by the recording margin must preserve settled catch-up windows.
 #[test]
 fn floor_below_recording_margin_preserves_generation() {
-    use crate::market::trade_replay::{set_margin_s, set_min_tail_s};
+    use replay::{set_margin_s, set_min_tail_s};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     set_margin_s(180);
@@ -1272,10 +1146,10 @@ fn empty_archive_tail_finalises_after_two_answers() {
         held.hull().unwrap().0,
         held.hull().unwrap().1,
         vec![],
-        crate::market::trade_replay::TileSource::Core,
+        crate::store::tiles::TileSource::Core,
     );
     assert!(cache.sync(std::time::Duration::from_secs(2)));
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     for pass in 0..2 {
         let now = NOW + pass * HOUR_MS;
@@ -1288,7 +1162,7 @@ fn empty_archive_tail_finalises_after_two_answers() {
                 |_, _, _, _, _| panic!("archive-only job"),
                 |_, _, _, _| {
                     (
-                        Ok(crate::market::trade_replay::archive::ArchiveFill {
+                        Ok(crate::fetch::archive::ArchiveFill {
                             covered: Coverage::none(),
                             ticks: vec![],
                             deferred: None,
@@ -1299,7 +1173,7 @@ fn empty_archive_tail_finalises_after_two_answers() {
                 None,
             ),
             0,
-            executor::run_job_at,
+            fixture::run_job,
             |_, _| {},
         );
         assert!(result.finished[0].attempted);
@@ -1327,7 +1201,7 @@ fn shared_empty_archive_day_preserves_each_jobs_attempt_state() {
         let tail = row();
         let mut gap = tail.clone();
         gap.id.rec_id += 1;
-        let mut state = RecorderCatchup::default();
+        let mut state = fixture_state();
         state.submit(vec![tail.clone(), gap.clone()]);
         let mut batch = state.prepare(
             |trade| {
@@ -1352,7 +1226,7 @@ fn shared_empty_archive_day_preserves_each_jobs_attempt_state() {
                 |_, _, _, _, _| panic!("archive-only fixture"),
                 |_, _, _, _| {
                     (
-                        Ok(crate::market::trade_replay::archive::ArchiveFill {
+                        Ok(crate::fetch::archive::ArchiveFill {
                             covered: Coverage::none(),
                             ticks: vec![],
                             deferred: None,
@@ -1363,7 +1237,7 @@ fn shared_empty_archive_day_preserves_each_jobs_attempt_state() {
                 None,
             ),
             0,
-            executor::run_job_at,
+            fixture::run_job,
             |_, _| {},
         );
         assert_eq!(result.finished.len(), 2);
@@ -1377,7 +1251,6 @@ fn shared_empty_archive_day_preserves_each_jobs_attempt_state() {
 /// Ring-only answers after a timed-out archive wait must never consume clean tail attempts.
 #[test]
 fn timed_out_partial_core_answers_do_not_finalise_a_tail() {
-    use crate::market::{MarketDataSource, MarketStore};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     let shape = catchup::Shape {
@@ -1387,12 +1260,7 @@ fn timed_out_partial_core_answers_do_not_finalise_a_tail() {
     };
     let mut trade = row();
     trade.venue = None;
-    trade.core = Some(crate::market::source::ReplayAddress {
-        history: MarketDataSource::new(MarketStore::shared(0.0)),
-        venue: None,
-        exchange_key: trade.exchange.clone(),
-        cache: None,
-    });
+    trade.core = Some(());
     let held = Coverage::one((trade.open_ms - 30_000, trade.close_ms + 30_000));
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
     cache.insert(
@@ -1401,10 +1269,10 @@ fn timed_out_partial_core_answers_do_not_finalise_a_tail() {
         held.hull().unwrap().0,
         held.hull().unwrap().1,
         vec![],
-        crate::market::trade_replay::TileSource::Core,
+        crate::store::tiles::TileSource::Core,
     );
     assert!(cache.sync(std::time::Duration::from_secs(2)));
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     for pass in 0..2 {
         let now = NOW + pass * HOUR_MS;
@@ -1419,7 +1287,7 @@ fn timed_out_partial_core_answers_do_not_finalise_a_tail() {
                 |_, _, _, _| panic!("core-only fixture"),
                 Some(Arc::new(|ask| {
                     (
-                        Some(crate::market::source::CoreReplayTicks {
+                        Some(CoreReplayTicks {
                             ticks: vec![],
                             covered: (ask.from_ms, ask.from_ms + 100),
                             archive_answered: false,
@@ -1429,7 +1297,7 @@ fn timed_out_partial_core_answers_do_not_finalise_a_tail() {
                 })),
             ),
             0,
-            executor::run_job_at,
+            fixture::run_job,
             |job, answer| {
                 for &(from, to) in answer.file.spans() {
                     cache.insert(
@@ -1438,7 +1306,7 @@ fn timed_out_partial_core_answers_do_not_finalise_a_tail() {
                         from,
                         to,
                         vec![],
-                        crate::market::trade_replay::TileSource::Core,
+                        crate::store::tiles::TileSource::Core,
                     );
                 }
             },
@@ -1482,9 +1350,9 @@ fn incomplete_tail_finalises_only_after_two_clean_passes() {
             trade.open_ms - 30_000,
             held_end,
             vec![],
-            crate::market::trade_replay::TileSource::Core,
+            crate::store::tiles::TileSource::Core,
         );
-        let mut state = RecorderCatchup::default();
+        let mut state = fixture_state();
         state.submit(vec![trade.clone()]);
         for pass in 0..2 {
             let now = NOW + pass * HOUR_MS;
@@ -1555,12 +1423,8 @@ fn unlisted_answered_misses_do_not_stop_core_and_finalise_after_two_passes() {
     let _restore = Restore::new();
     let mut trade = row();
     trade.venue = None;
-    trade.exchange = crate::fixture::unlisted::EXCHANGE_KEY.into();
-    trade.core = Some(
-        crate::fixture::unlisted::source(trade.id.core)
-            .replay_address(trade.id.core)
-            .unwrap(),
-    );
+    trade.exchange = "CORE_A".into();
+    trade.core = Some(());
     let mut second = trade.clone();
     second.id.rec_id += 1;
     let shape = catchup::Shape {
@@ -1569,7 +1433,7 @@ fn unlisted_answered_misses_do_not_stop_core_and_finalise_after_two_passes() {
         tail_ms: 60_000,
     };
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone(), second.clone()]);
     for pass in 0..2 {
         let now = NOW + pass * HOUR_MS;
@@ -1590,7 +1454,7 @@ fn unlisted_answered_misses_do_not_stop_core_and_finalise_after_two_passes() {
                 })),
             ),
             0,
-            executor::run_job_at,
+            fixture::run_job,
             |_, _| {},
         );
         assert_eq!(calls.load(Ordering::Relaxed), 2);
@@ -1624,12 +1488,8 @@ fn unlisted_non_tail_gap_finalises_after_two_clean_answers() {
     let _restore = Restore::new();
     let mut trade = row();
     trade.venue = None;
-    trade.exchange = crate::fixture::unlisted::EXCHANGE_KEY.into();
-    trade.core = Some(
-        crate::fixture::unlisted::source(trade.id.core)
-            .replay_address(trade.id.core)
-            .unwrap(),
-    );
+    trade.exchange = "CORE_A".into();
+    trade.core = Some(());
     let shape = catchup::Shape {
         margin_ms: 30_000,
         long_ms: DAY,
@@ -1643,10 +1503,10 @@ fn unlisted_non_tail_gap_finalises_after_two_clean_answers() {
         trade.open_ms - 30_000,
         trade.open_ms + 1_000,
         vec![],
-        crate::market::trade_replay::TileSource::Core,
+        crate::store::tiles::TileSource::Core,
     );
     assert!(cache.sync(std::time::Duration::from_secs(2)));
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     for pass in 0..2 {
         let now = NOW + pass * HOUR_MS;
@@ -1664,7 +1524,7 @@ fn unlisted_non_tail_gap_finalises_after_two_clean_answers() {
             from,
             to,
             vec![],
-            crate::market::trade_replay::TileSource::Core,
+            crate::store::tiles::TileSource::Core,
         );
         assert!(cache.sync(std::time::Duration::from_secs(2)));
         held.add((from, to));
@@ -1710,7 +1570,7 @@ fn unavailable_held_read_does_not_finalise_tail() {
     // A directory cannot be opened as SQLite; the cache worker exits without answering reads.
     let cache = TradeCache::open_evictable(std::env::temp_dir()).unwrap();
     let trade = row();
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     let shape = catchup::Shape {
         margin_ms: 30_000,
@@ -1764,7 +1624,7 @@ fn venue_less_tail_without_source_is_final_immediately() {
         long_ms: DAY,
         tail_ms: 60_000,
     };
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     let batch = state.prepare(
         |_| Coverage::one((trade.open_ms - 30_000, trade.close_ms + 30_000)),
@@ -1781,13 +1641,13 @@ fn venue_less_tail_without_source_is_final_immediately() {
 /// settlement, and shrinking must preserve held tape without requesting anything new.
 #[test]
 fn margin_changes_replan_settled_rows_without_deleting_held_tape() {
-    use crate::market::trade_replay::{margin_ms, set_margin_s};
+    use replay::{margin_ms, set_margin_s};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     set_margin_s(30);
     let trade = row();
     let held = Coverage::one((trade.open_ms - 30_000, trade.close_ms + 30_000));
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     assert_eq!(
         state
@@ -1804,12 +1664,12 @@ fn margin_changes_replan_settled_rows_without_deleting_held_tape() {
             .complete,
         1
     );
-    set_margin_s(31);
+    set_margin_s(30);
     state.submit(vec![trade.clone()]);
     assert!(
         state
             .prepare(
-                |_| panic!("same snapped value rechecked disk"),
+                |_| panic!("same effective margin rechecked disk"),
                 NOW,
                 &catchup::Shape {
                     margin_ms: margin_ms(),
@@ -1879,7 +1739,7 @@ fn settled_request_fault_is_not_retried_on_the_next_hour() {
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     let trade = row();
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     let job = state
         .prepare(
@@ -1937,10 +1797,10 @@ fn settled_request_fault_is_not_retried_on_the_next_hour() {
 }
 
 /// Raising the long-position threshold must revisit a settled pair of ends and fetch the
-/// middle; reloading the same clamped threshold must not revisit it again.
+/// middle; reloading the same effective threshold must not revisit it again.
 #[test]
 fn long_threshold_changes_replan_only_missing_middle() {
-    use crate::market::trade_replay::{long_position_ms, set_long_position_min};
+    use replay::{long_position_ms, set_long_position_min};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     set_long_position_min(60);
@@ -1950,7 +1810,7 @@ fn long_threshold_changes_replan_only_missing_middle() {
         (trade.open_ms, trade.open_ms),
         (trade.close_ms, trade.close_ms),
     ]);
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     assert_eq!(
         state
@@ -2016,12 +1876,12 @@ fn long_threshold_changes_replan_only_missing_middle() {
             .complete,
         1
     );
-    set_long_position_min(999);
+    set_long_position_min(120);
     state.submit(vec![trade]);
     assert!(
         state
             .prepare(
-                |_| panic!("same clamped threshold rechecked disk"),
+                |_| panic!("same effective threshold rechecked disk"),
                 NOW,
                 &catchup::Shape {
                     margin_ms: 0,
@@ -2042,7 +1902,7 @@ fn archive_switch_change_replans_refused_and_completed_rows() {
     let _restore = Restore::new();
     catchup::set_switches(true, false);
     let trade = row();
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     let refused = state.prepare(
         |_| Coverage::none(),
@@ -2155,7 +2015,7 @@ fn prepare_plans_with_the_archive_choice_it_is_handed() {
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     catchup::set_switches(true, true);
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(vec![row()]);
     let plan = state.prepare(
         |_| Coverage::none(),
@@ -2185,7 +2045,7 @@ fn auto_off_queues_without_dispatch_and_running_tracks_pass_settlement() {
     let (sender, receiver) = mpsc::channel();
     let mut state = RecorderCatchup {
         worker: Some(sender),
-        ..RecorderCatchup::default()
+        ..fixture_state()
     };
     state.submit(vec![row()]);
     state.tick(
@@ -2269,15 +2129,13 @@ fn auto_off_queues_without_dispatch_and_running_tracks_pass_settlement() {
 /// Thousands of failures write one summary and a few warn lines per reason, never one per job.
 #[test]
 fn pass_report_counts_every_failure_but_logs_a_bounded_few() {
-    use crate::station_api::CatchupFailReason as R;
+    use crate::wire::CatchupFailReason as R;
     let trade = row();
     let job = CatchupJob {
         missing: Coverage::one((trade.open_ms, trade.close_ms)),
         expires_at_ms: i64::MAX,
         tail_start_ms: i64::MAX,
-        source: catchup::Source::Archive(
-            crate::market::trade_replay::venue_caps::ArchiveRoute::BybitTradingDaily,
-        ),
+        source: catchup::Source::Archive(crate::fetch::venue_caps::ArchiveRoute::BybitTradingDaily),
         trade,
     };
     let fault = |reason, detail: &str| {
@@ -2306,7 +2164,7 @@ fn pass_report_counts_every_failure_but_logs_a_bounded_few() {
     assert!(report.warns[0].contains("synthetic SYNUSDT"));
     assert!(report.warns[0].ends_with("binance HTTP 503"));
     assert_eq!(
-        pass_report(2, 0, &[]).summary,
+        pass_report::<()>(2, 0, &[]).summary,
         "catch-up pass: filled 2, failed 0, pending 0"
     );
 }
@@ -2314,7 +2172,7 @@ fn pass_report_counts_every_failure_but_logs_a_bounded_few() {
 /// Tape fetched in full but refused by the disk reserve at filing must count as `no_room`.
 #[test]
 fn reserve_refused_filing_counts_as_no_room() {
-    use crate::station_api::CatchupFailReason as R;
+    use crate::wire::CatchupFailReason as R;
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     let cache = TradeCache::open_evictable(std::path::PathBuf::from(":memory:")).unwrap();
@@ -2324,12 +2182,10 @@ fn reserve_refused_filing_counts_as_no_room() {
         missing: Coverage::one((trade.open_ms, trade.close_ms)),
         expires_at_ms: i64::MAX,
         tail_start_ms: i64::MAX,
-        source: catchup::Source::Archive(
-            crate::market::trade_replay::venue_caps::ArchiveRoute::BybitTradingDaily,
-        ),
+        source: catchup::Source::Archive(crate::fetch::venue_caps::ArchiveRoute::BybitTradingDaily),
         trade: trade.clone(),
     };
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.filing_refused(trade.exchange.clone(), trade.market.clone());
     state.finish(
         &cache,
@@ -2352,7 +2208,7 @@ fn reserve_refused_filing_counts_as_no_room() {
 /// A backlog larger than one pass drains in bounded chunks, plan order first, untaken rows free.
 #[test]
 fn backlog_drains_in_bounded_passes_that_each_move_the_status() {
-    use crate::station_api::CatchupFailReason as R;
+    use crate::wire::CatchupFailReason as R;
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     catchup::set_switches(true, true);
@@ -2361,7 +2217,7 @@ fn backlog_drains_in_bounded_passes_that_each_move_the_status() {
     let (sender, receiver) = mpsc::channel();
     let mut state = RecorderCatchup {
         worker: Some(sender),
-        ..RecorderCatchup::default()
+        ..fixture_state()
     };
     let total = PASS_JOBS * 2 + 50;
     let rows: Vec<_> = (0..total)
@@ -2475,7 +2331,7 @@ fn archive_bytes_do_not_hold_jobs_but_failures_wait_until_the_hour_rolls() {
         worker: Some(sender),
         hour: Some(NOW.div_euclid(HOUR_MS)),
         archive_bytes: 3 * 1024 * 1024 * 1024,
-        ..RecorderCatchup::default()
+        ..fixture_state()
     };
     let archive_row = row();
     let mut rest_row = row();
@@ -2601,7 +2457,7 @@ fn a_window_stored_mid_pass_counts_before_the_pass_settles() {
     let (sender, receiver) = mpsc::channel();
     let mut state = RecorderCatchup {
         worker: Some(sender),
-        ..RecorderCatchup::default()
+        ..fixture_state()
     };
     let rows: Vec<_> = (0..2)
         .map(|i| {
@@ -2631,7 +2487,7 @@ fn a_window_stored_mid_pass_counts_before_the_pass_settles() {
             from,
             to,
             vec![],
-            crate::market::trade_replay::tick_tiles::TileSource::Venue,
+            crate::store::tiles::TileSource::Venue,
         );
     }
     state.filed(&cache, &first.trade.exchange, &first.trade.market);

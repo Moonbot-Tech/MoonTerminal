@@ -1,5 +1,27 @@
 use super::*;
 
+/// An unanswered cache read must yield Busy even when the live recorder has prints.
+#[test]
+fn a_busy_store_does_not_consult_the_buffer() {
+    let result = read_window(1000, 2000, || None, || panic!("buffer read after Busy"));
+    assert!(matches!(result, Err(TapeMiss::Busy)));
+}
+
+/// An inverted window is already settled and leaves both data sources untouched.
+#[test]
+fn an_inverted_window_does_not_read_tape() {
+    let span = read_window(
+        2000,
+        1000,
+        || panic!("store read for an inverted window"),
+        || panic!("buffer read for an inverted window"),
+    )
+    .unwrap();
+    assert!(span.ticks.is_empty());
+    assert!(span.covered.is_empty());
+    assert!(span.settled);
+}
+
 fn key() -> Key {
     ("1:00000000".to_string(), "ACEUSDT".to_string())
 }
@@ -63,7 +85,7 @@ fn a_listed_row_answers_for_the_hour_after_its_page() {
     );
     assert_eq!(found, Some((key(), 1_000, 2_000)));
     assert_eq!(closed.lookup(TRADE, Some(&row), at + CLOSED_MEMORY), None);
-    assert_eq!(closed.lookup(TRADE, None, at), None);
+    assert_eq!(closed.lookup::<()>(TRADE, None, at), None);
 }
 
 /// A trade the protection set holds but no listing page carried — a live close's protect after
@@ -133,11 +155,11 @@ fn a_dropped_listed_row_answers_out_its_hour() {
     assert!(!closed.listed.contains_key(&TRADE));
     let before_end = at + CLOSED_MEMORY - Duration::from_secs(1);
     assert_eq!(
-        closed.lookup(TRADE, None, before_end),
+        closed.lookup::<()>(TRADE, None, before_end),
         Some((key(), 1_000, 2_000))
     );
     closed.prune(at + CLOSED_MEMORY);
-    assert_eq!(closed.lookup(TRADE, None, at + CLOSED_MEMORY), None);
+    assert_eq!(closed.lookup::<()>(TRADE, None, at + CLOSED_MEMORY), None);
 
     let mut late = ClosedTrades::default();
     late.listed(std::slice::from_ref(&row));

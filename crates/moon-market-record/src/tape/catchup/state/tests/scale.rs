@@ -21,7 +21,7 @@ fn tape_scale_catchup_prepare() {
         long_ms: DAY,
         tail_ms: 60_000,
     };
-    let mut state = RecorderCatchup::default();
+    let mut state = fixture_state();
     state.submit(rows);
     let mut samples = Vec::new();
     for repetition in 0..5 {

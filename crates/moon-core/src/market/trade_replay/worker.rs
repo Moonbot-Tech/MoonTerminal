@@ -82,6 +82,8 @@ mod ticks;
 mod types;
 
 pub use ingress::{capture, file_saved_prints, forget_tiles, query_held, request};
+#[cfg(test)]
+pub(crate) use moon_market_record::fetch::paging::TickObserver;
 pub(crate) use moon_market_record::fetch::paging::paginate_ticks;
 pub(crate) use outcome::rows_for_cache;
 pub use serve::inside_retention;
@@ -89,7 +91,7 @@ pub use serve::inside_retention;
 pub use types::TRADE_PAGE_BUDGET;
 pub use types::{CaptureRequest, TickAnswer, TickQuery, TradeReplayRequest};
 pub(crate) use types::{
-    Job, NativeWait, TICK_BUDGET, TickAbandon, TickHarvest, TickObserver, TickStage, TickVerdict,
+    Job, NativeWait, TICK_BUDGET, TickAbandon, TickHarvest, TickStage, TickVerdict,
 };
 
 use capture::*;

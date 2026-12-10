@@ -12,6 +12,7 @@ pub mod settings;
 pub mod sqlite;
 pub mod store;
 pub mod symbol;
+pub mod tape;
 #[doc(hidden)]
 pub mod varint;
 pub mod venue;

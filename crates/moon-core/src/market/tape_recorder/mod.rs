@@ -67,11 +67,8 @@
 //! Nothing here depends on the GUI, so it moves into the station crate as it is.
 
 pub mod catchup;
-mod compare;
 mod donor;
 mod peek;
-mod plan;
-mod retention;
 mod route;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -82,7 +79,9 @@ use std::time::{Duration, Instant};
 
 use donor::{Donor, Reply};
 pub use moon_market_record::ids::TradeId;
+use moon_market_record::tape::{Key, compare, plan, retention};
 pub use peek::{RecorderSpan, TapeMiss, TradeTape, market_tape, trade_tape};
+pub use plan::tail_settles_at_ms;
 use plan::{Filing, KeyTask, QUIET_TAIL_MS};
 pub(crate) use retention::phase_name as retention_phase;
 
@@ -117,21 +116,6 @@ const OPEN_HORIZON_MS: i64 = 24 * 3_600_000;
 /// (re)connect the core resends every open row (the open-row check), and the feed's tracker,
 /// rebuilt with the connection, sees them for the first time.
 const FRESH_OPEN_MS: i64 = 120_000;
-/// The first moment a closed trade's post-close tape is final for the recorder: the tail has
-/// run out and the live recording has had [`plan::GIVE_UP_MS`] to arrive. The catch-up touches
-/// no trade before it, and a reader that finds the tape short before it has asked too early —
-/// the trade is still being written, not missing.
-///
-/// Args:
-///     close_ms: The trade's close, true UTC milliseconds.
-///     margin_ms: The tape margin the trade is recorded with.
-///     tail_ms: The post-close tail it is recorded with.
-pub fn tail_settles_at_ms(close_ms: i64, margin_ms: i64, tail_ms: i64) -> i64 {
-    close_ms
-        .saturating_add(margin_ms.max(tail_ms).max(0))
-        .saturating_add(plan::GIVE_UP_MS)
-}
-
 /// How long a stopping recorder waits for its last writes.
 const SHUTDOWN_SYNC: Duration = Duration::from_secs(5);
 /// How often the summary line is written.
@@ -585,8 +569,6 @@ struct PendingCompare {
     needed: Coverage,
 }
 
-type Key = (String, String);
-
 /// Own the station tape cache and coordinate live recording with serial historical recovery.
 struct Recorder {
     cache: TradeCache,
@@ -679,7 +661,7 @@ impl Recorder {
         }
         self.tasks
             .entry(key)
-            .or_insert_with(KeyTask::new)
+            .or_default()
             .watch(now_ms.saturating_sub(900_000), until_ms);
     }
 
@@ -693,7 +675,7 @@ impl Recorder {
         let now = Instant::now();
         Ok(Self {
             cache,
-            catchup: catchup::RecorderCatchup::default(),
+            catchup: catchup::new_recorder_catchup(),
             tasks: HashMap::new(),
             donors: HashMap::new(),
             routes: HashMap::new(),
@@ -762,7 +744,7 @@ impl Recorder {
                 open_ms,
                 emulator,
             } => {
-                let shape = catchup::Shape::current();
+                let shape = catchup::current_shape();
                 if emulator == Some(true) && !catchup::record_emulator() {
                     return;
                 }
@@ -788,7 +770,7 @@ impl Recorder {
                 if verdict == OpenVerdict::Resume {
                     self.prime(&key, open_ms.saturating_sub(shape.margin_ms), now_ms);
                 }
-                let task = self.tasks.entry(key).or_insert_with(KeyTask::new);
+                let task = self.tasks.entry(key).or_default();
                 task.opened(trade, open_ms, &shape, emulator);
             }
             Cmd::Closed {
@@ -800,7 +782,7 @@ impl Recorder {
                 close_ms,
                 emulator,
             } => {
-                let shape = catchup::Shape::current();
+                let shape = catchup::current_shape();
                 line(&format!("close {exchange} {market} {open_ms}..{close_ms}"));
                 let key = (exchange, market);
                 self.closed.closed(trade, &key, open_ms, close_ms);
@@ -817,7 +799,7 @@ impl Recorder {
                         close_ms.saturating_add(shape.tail_ms),
                     );
                 }
-                let task = self.tasks.entry(key.clone()).or_insert_with(KeyTask::new);
+                let task = self.tasks.entry(key.clone()).or_default();
                 task.closed(trade, open_ms, close_ms, &shape, emulator);
                 if !catchup::record_emulator() {
                     task.discard_emulator();
@@ -901,7 +883,7 @@ impl Recorder {
         if let Some(spans) = held {
             self.tasks
                 .entry(key.clone())
-                .or_insert_with(KeyTask::new)
+                .or_default()
                 .filed_before(&spans);
         }
     }
@@ -911,7 +893,7 @@ impl Recorder {
         self.expire_watches(now_ms);
         self.drop_emulator_tasks();
         sync_live(&self.tasks, &mut self.live_revisions, &mut self.live);
-        let shape = catchup::Shape::current();
+        let shape = catchup::current_shape();
         let purging = self
             .catchup
             .retention_tick(&self.cache, now_ms, &self.live, &shape);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::feed::Side;
+use moon_tape_model::tape::Side;
 
 const T0: i64 = 1_800_000_000_000;
 

@@ -1,7 +1,7 @@
 use super::*;
 
 mod scale;
-use crate::market::tape_recorder::TradeId;
+use crate::ids::TradeId;
 use crate::venue::{Brand, MarketKind, Venue};
 
 const DAY: i64 = 86_400_000;
@@ -321,13 +321,13 @@ fn unlisted_old_real_windows_survive_emulator_subtraction() {
 /// Apply the production map through the real cache worker and verify its durable span bounds.
 #[test]
 fn trim_applies_keep_map() {
-    use crate::market::trade_replay::tick_tiles::TileSource;
-    use crate::market::trade_replay::trade_cache::{Compact, TradeCache};
+    use crate::store::tiles::TileSource;
+    use crate::store::trade::{Compact, TradeCache};
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
     cache.insert("synthetic", "SYNUSDT", 0, 200, vec![], TileSource::Core);
     let keep = keep_map(
         &inventory(),
-        &[],
+        std::iter::empty::<&catchup::CatchupTrade>(),
         &HashMap::new(),
         &HashSet::new(),
         KeepPolicy {

@@ -1,6 +1,7 @@
 use super::*;
 
 mod queue;
+mod retention;
 mod scale;
 
 /// A quick restart keeps trade commands until the stopped writer releases the path.
@@ -57,7 +58,7 @@ fn chart_recorder() -> Recorder {
     let now = Instant::now();
     Recorder {
         cache: TradeCache::open_evictable(":memory:".into()).unwrap(),
-        catchup: catchup::RecorderCatchup::default(),
+        catchup: catchup::new_recorder_catchup(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
         routes: HashMap::new(),
@@ -278,7 +279,7 @@ fn emulator_known_only_at_close_is_closed_and_dropped() {
     let now = Instant::now();
     let mut recorder = Recorder {
         cache: TradeCache::open_evictable(":memory:".into()).unwrap(),
-        catchup: catchup::RecorderCatchup::default(),
+        catchup: catchup::new_recorder_catchup(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
         routes: HashMap::new(),
@@ -355,7 +356,7 @@ fn recorder_drops_emulator_tasks_when_turned_off() {
     let now = Instant::now();
     let mut recorder = Recorder {
         cache: TradeCache::open_evictable(std::path::PathBuf::from(":memory:")).unwrap(),
-        catchup: catchup::RecorderCatchup::default(),
+        catchup: catchup::new_recorder_catchup(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
         routes: HashMap::new(),
@@ -497,7 +498,7 @@ fn a_close_on_an_unknown_venue_is_recorded_and_known_to_catchup() {
     let now = Instant::now();
     let mut recorder = Recorder {
         cache: TradeCache::open_evictable(":memory:".into()).unwrap(),
-        catchup: catchup::RecorderCatchup::default(),
+        catchup: catchup::new_recorder_catchup(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
         routes: HashMap::new(),

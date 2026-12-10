@@ -48,8 +48,10 @@ use crate::market::candles::ChartCandle;
 use crate::market::{CandleReadParams, ChartHistoryBuffers, ChartHistoryRead};
 use crate::venue::{Brand, Venue};
 pub use coverage::Coverage;
+#[cfg(test)]
+use moon_market_record::fetch::paging::TickPlan;
+pub(crate) use moon_market_record::fetch::paging::tick_plan;
 pub use moon_market_record::fetch::paging::{ReplayIntent, page_spans, time_slices};
-pub(crate) use moon_market_record::fetch::paging::{TickPlan, tick_plan};
 use moon_tape_model::window::{KEEP_RAW_MS, replay_window_with};
 pub use moon_tape_model::window::{MODEL_PAD_MS, ReplayWindow};
 pub use settings::{
