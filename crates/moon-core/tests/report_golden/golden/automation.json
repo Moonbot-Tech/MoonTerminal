@@ -12,9 +12,25 @@
       ],
       "emulator_filter": "The standard exclusion drops rows marked emulator; absent historical flags can pass this filter. Request emulator in reports_query to verify each row.",
       "funding_rows": 0,
+      "rows_missing_native_currency": 0,
       "trades": 4,
       "trades_missing_native_outcome": 0,
       "unvalued": 0,
+      "unvalued_means": "USDT figures with missing observations describe the observed subtotal. A sum with only missing observations is null. USDT drawdown is unknown if any closed trade lacks valuation. See native_totals for original units.",
+      "usdt": {
+        "entry_volume": {
+          "missing_rows": 4,
+          "observed_rows": 0
+        },
+        "funding_profit": {
+          "missing_rows": 0,
+          "observed_rows": 0
+        },
+        "trade_profit": {
+          "missing_rows": 0,
+          "observed_rows": 4
+        }
+      },
       "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
       "window_utc_ms": [
         1779843600000,
@@ -23,7 +39,71 @@
     },
     "has_more": false,
     "names_are_data": true,
+    "native_totals": {
+      "USDC": {
+        "closed_trade_drawdown": 2.0,
+        "entry_volume": null,
+        "entry_volume_rows": 0,
+        "entry_volume_rows_missing": 2,
+        "profit_rows": 2,
+        "profit_rows_missing": 0,
+        "profit_sum": 4.0
+      },
+      "USDT": {
+        "closed_trade_drawdown": 4.0,
+        "entry_volume": null,
+        "entry_volume_rows": 0,
+        "entry_volume_rows_missing": 2,
+        "profit_rows": 2,
+        "profit_rows_missing": 0,
+        "profit_sum": 6.0
+      }
+    },
+    "native_totals_source": "Report row settlement currency and native profit; entry volume is the qualified Report quantity times price projection. Drawdown uses only closed trades in source order. No currency conversion in these totals.",
     "next_offset": 2,
+    "row_usdt_coverage": {
+      "basis": "USDT numeric subtotals use the observed rows. Each entry describes an incomplete row in this page.",
+      "columns": [
+        "row_index_in_page",
+        "counts"
+      ],
+      "rows": [
+        [
+          0,
+          {
+            "entry_volume": {
+              "missing_rows": 2,
+              "observed_rows": 0
+            },
+            "funding_profit": {
+              "missing_rows": 0,
+              "observed_rows": 0
+            },
+            "trade_profit": {
+              "missing_rows": 0,
+              "observed_rows": 2
+            }
+          }
+        ],
+        [
+          1,
+          {
+            "entry_volume": {
+              "missing_rows": 2,
+              "observed_rows": 0
+            },
+            "funding_profit": {
+              "missing_rows": 0,
+              "observed_rows": 0
+            },
+            "trade_profit": {
+              "missing_rows": 0,
+              "observed_rows": 2
+            }
+          }
+        ]
+      ]
+    },
     "rows": [
       [
         "ETHUSDC",
@@ -59,9 +139,25 @@
       ],
       "emulator_filter": "The standard exclusion drops rows marked emulator; absent historical flags can pass this filter. Request emulator in reports_query to verify each row.",
       "funding_rows": 0,
+      "rows_missing_native_currency": 0,
       "trades": 4,
       "trades_missing_native_outcome": 0,
       "unvalued": 0,
+      "unvalued_means": "USDT figures with missing observations describe the observed subtotal. A sum with only missing observations is null. USDT drawdown is unknown if any closed trade lacks valuation. See native_totals for original units.",
+      "usdt": {
+        "entry_volume": {
+          "missing_rows": 4,
+          "observed_rows": 0
+        },
+        "funding_profit": {
+          "missing_rows": 0,
+          "observed_rows": 0
+        },
+        "trade_profit": {
+          "missing_rows": 0,
+          "observed_rows": 4
+        }
+      },
       "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
       "window_utc_ms": [
         1779843600000,
