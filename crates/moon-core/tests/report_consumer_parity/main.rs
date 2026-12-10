@@ -1,4 +1,4 @@
-//! Standalone report consumer parity through the application compatibility paths.
+//! Old application paths compared with the shared pinned consumer snapshot.
 
 use moon_core::db::{
     OffsetSegment, QuoteBreakdown, QuoteCurrency, ReportAxis, ReportStamp, ValuationPart,
@@ -15,7 +15,7 @@ use moon_report_model::valuation::{
 
 mod fixture;
 
-/// Keep the model-only binary and the old application paths on the same pinned fixture.
+/// Compare the old application paths with the snapshot shared by both consumers.
 #[test]
 fn report_consumer_matches_application_paths() {
     assert_eq!(fixture::render(), include_str!("expected.txt"));

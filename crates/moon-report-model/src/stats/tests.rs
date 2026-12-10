@@ -106,7 +106,9 @@ fn issue54_finite_ninety_nine_is_distinct_from_zero_gross_loss() {
         "undefined_zero_over_zero"
     );
     assert_eq!(of([&missing]).value("losses"), None);
-    assert_eq!(of([&missing]).native_stats["USDT"].profit_sum(), None);
+    let stats = of([&missing]);
+    let (_, native) = stats.native_totals().next().unwrap();
+    assert_eq!(native.profit_sum(), None);
 }
 
 /// Fold each group's input subsequence, even when tied close times have unsorted recorder ids.
@@ -139,4 +141,68 @@ fn groups_keep_close_core_record_order() {
         groups[&GroupKey(vec!["8".into()])].value("profit_usdt_sum"),
         Some(6.0)
     );
+}
+
+/// Keep incomplete USDT valuations distinct from available native totals.
+#[test]
+fn unconverted_usdc_stays_visible_in_native_totals_and_drawdown() {
+    let mut usdc = TradeFacts::sample(1, 1, "XALPHA", 1000, -0.01254138);
+    usdc.currency = Some("USDC");
+    usdc.profit_usdt = None;
+    usdc.volume_usdt = None;
+    usdc.volume_native = Some(10.45115);
+    let only = of([&usdc]);
+    for metric in [
+        "profit_usdt_sum",
+        "gross_win_usdt",
+        "gross_loss_usdt",
+        "profit_factor",
+        "volume_usdt",
+    ] {
+        assert_eq!(only.value(metric), None, "{metric}");
+    }
+    assert_eq!(only.profit_factor_state(), "unavailable");
+    let (currency, native) = only.native_totals().next().unwrap();
+    assert_eq!(currency, "USDC");
+    assert_eq!(native.profit_sum(), Some(-0.01254138));
+    assert_eq!(native.closed_trade_drawdown(), Some(0.01254138));
+    assert_eq!(native.entry_volume(), Some(10.45115));
+
+    let usdt = TradeFacts::sample(2, 1, "XALPHA", 2000, 3.0);
+    let mixed = of([&usdc, &usdt]);
+    assert_eq!(mixed.value("profit_usdt_sum"), Some(3.0));
+    assert_eq!(mixed.value("unvalued"), Some(1.0));
+    assert_eq!(mixed.value("max_drawdown_usdt"), None);
+    assert_eq!(mixed.profit_factor_state(), "partial_valued_trades");
+    let (_, native) = mixed
+        .native_totals()
+        .find(|&(quote, _)| quote == "USDT")
+        .unwrap();
+    assert_eq!(native.profit_sum(), Some(3.0));
+}
+
+/// Observed zero remains numeric even when other parts of a valuation are missing.
+#[test]
+fn observed_zero_and_volume_only_valuation_stay_numeric() {
+    let zero = TradeFacts::sample(1, 7, "XALPHA", 1, 0.0);
+    let mut volume_only = zero.clone();
+    volume_only.profit_usdt = None;
+    volume_only.volume_usdt = Some(0.0);
+    let full = of([&zero]);
+    assert_eq!(full.value("gross_win_usdt"), Some(0.0));
+    assert_eq!(full.value("gross_loss_usdt"), Some(0.0));
+    let partial = of([&volume_only]);
+    assert_eq!(partial.value("volume_usdt"), Some(0.0));
+    assert_eq!(partial.value("profit_usdt_sum"), None);
+
+    let mut funding_zero = zero;
+    funding_zero.reason = Reason::Funding;
+    assert_eq!(of([&funding_zero]).value("funding_usdt"), Some(0.0));
+}
+
+/// Exact values retain the precision that an output adapter rounds away.
+#[test]
+fn profit_metric_keeps_unrounded_precision() {
+    let stats = of([TradeFacts::sample(1, 7, "XALPHA", 1, 1.23456)].iter());
+    assert_eq!(stats.value("profit_usdt_sum"), Some(1.23456));
 }

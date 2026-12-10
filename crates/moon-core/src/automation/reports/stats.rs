@@ -95,12 +95,11 @@ pub(super) fn output(stats: &Stats, metric: &str) -> Value {
     if metric == "native_profit" {
         return Value::Object(
             stats
-                .native_stats
-                .iter()
+                .native_totals()
                 .filter_map(|(currency, totals)| {
                     totals
                         .profit_sum()
-                        .map(|sum| ((*currency).to_owned(), json!(sum)))
+                        .map(|sum| (currency.to_owned(), json!(sum)))
                 })
                 .collect(),
         );
@@ -108,11 +107,10 @@ pub(super) fn output(stats: &Stats, metric: &str) -> Value {
     if metric == "native_totals" {
         return Value::Object(
             stats
-                .native_stats
-                .iter()
+                .native_totals()
                 .map(|(currency, totals)| {
                     (
-                        (*currency).to_owned(),
+                        currency.to_owned(),
                         json!({
                             "profit_sum": totals.profit_sum(),
                             "profit_rows": totals.profit_rows(),
@@ -144,12 +142,13 @@ pub(super) fn output(stats: &Stats, metric: &str) -> Value {
 
 /// Distinguish incomplete USDT valuations for profit, funding and entry volume.
 pub(super) fn usdt_coverage(stats: &Stats) -> Option<Value> {
-    (stats.unvalued + stats.funding_unvalued + stats.volume_unvalued > 0).then(|| {
+    let volume_unvalued = stats.volume_unvalued();
+    (stats.unvalued + stats.funding_unvalued + volume_unvalued > 0).then(|| {
         let counts = |observed, missing| json!({"observed_rows":observed,"missing_rows":missing});
         json!({
             "trade_profit":counts(stats.trades - stats.unvalued, stats.unvalued),
             "funding_profit":counts(stats.funding_rows - stats.funding_unvalued, stats.funding_unvalued),
-            "entry_volume":counts(stats.trades - stats.volume_unvalued, stats.volume_unvalued),
+            "entry_volume":counts(stats.trades - volume_unvalued, volume_unvalued),
         })
     })
 }

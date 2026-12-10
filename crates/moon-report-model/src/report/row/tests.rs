@@ -121,3 +121,23 @@ fn the_name_at_trade_is_read_from_both_channel_shapes() {
     assert_eq!(name_in_channel("no name here"), None);
     assert_eq!(name_in_channel("<>"), None);
 }
+
+/// Keep both endpoint stamps when the seconds-only close precedes the precise buy.
+#[test]
+fn automation_keeps_inverted_mixed_precision_stamps() {
+    use crate::trade::{ClosedTrade, TradeFacts};
+
+    let mut cells: [Cell; 19] = std::array::from_fn(|_| Cell::Null);
+    cells[0] = Cell::Int(100);
+    cells[1] = Cell::Int(100);
+    cells[17] = Cell::Int(100_800);
+    let axis = ReportAxis::identity_core_local();
+    let trade = decode_automation_trade(RawRow(&cells), &axis, 1, 2, [None; 2], false).unwrap();
+    assert_eq!((trade.open_ms, trade.close_ms), (Some(100_800), 100_000));
+    assert_eq!(trade.hold_sec, None);
+    let mut facts = TradeFacts::sample(1, 2, "XALPHA", trade.close_ms, 0.0);
+    facts.open_ms = trade.open_ms;
+    facts.hold_sec = trade.hold_sec;
+    assert_eq!(facts.hold_ms(), None);
+    assert!((100_000..100_500).contains(&trade.close_ms));
+}

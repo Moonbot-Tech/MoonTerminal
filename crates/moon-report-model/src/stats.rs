@@ -29,7 +29,7 @@ pub struct Stats {
     pub liquidations: i64,
     volume_usdt: f64,
     /// Trades whose entry volume could not be valued in USDT.
-    pub volume_unvalued: i64,
+    volume_unvalued: i64,
     pub max_win: Option<f64>,
     pub max_loss: Option<f64>,
     pub max_losing_run: i64,
@@ -37,9 +37,9 @@ pub struct Stats {
     pub first_ms: Option<i64>,
     pub last_ms: Option<i64>,
     /// Per-currency native totals and coverage.
-    pub native_stats: BTreeMap<&'static str, NativeTotals>,
+    native_stats: BTreeMap<&'static str, NativeTotals>,
     /// Trades and funding rows with unknown native currency.
-    pub unknown_currency_rows: i64,
+    unknown_currency_rows: i64,
 }
 
 /// The observed native profit, drawdown and volume for one quote.
@@ -117,6 +117,23 @@ impl NativeTotals {
 }
 
 impl Stats {
+    /// Native totals in ascending quote order.
+    pub fn native_totals(&self) -> impl Iterator<Item = (&'static str, &NativeTotals)> + '_ {
+        self.native_stats
+            .iter()
+            .map(|(&quote, totals)| (quote, totals))
+    }
+
+    /// Count trades and funding rows with unknown native currency.
+    pub fn unknown_currency_rows(&self) -> i64 {
+        self.unknown_currency_rows
+    }
+
+    /// Count trades whose entry volume could not be valued in USDT.
+    pub fn volume_unvalued(&self) -> i64 {
+        self.volume_unvalued
+    }
+
     /// Interpret the compatibility number using its actual operands (99 can be a finite ratio).
     pub fn profit_factor_state(&self) -> &'static str {
         if self.unvalued > 0 {

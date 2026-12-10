@@ -296,7 +296,7 @@ pub(super) fn window_coverage(loaded: &Loaded, totals: &Stats, from: i64, to: i6
         "unvalued": totals.unvalued + totals.funding_unvalued,
         "funding_rows": totals.funding_rows,
         "trades_missing_native_outcome":totals.unknown_native_outcomes,
-        "rows_missing_native_currency":totals.unknown_currency_rows,
+        "rows_missing_native_currency":totals.unknown_currency_rows(),
         "window_utc_ms": [from, to],
         "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
         "emulator_filter":"The standard exclusion drops rows marked emulator; absent historical flags can pass this filter. Request emulator in reports_query to verify each row.",

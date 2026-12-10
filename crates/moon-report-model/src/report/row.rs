@@ -21,7 +21,8 @@ pub enum Cell {
     Blob(Vec<u8>),
 }
 
-/// Cells in their reader's projection order.
+/// Cells in the exact order required by [the chart decoder](decode_chart_trade) or
+/// [the Automation decoder](decode_automation_trade). See each decoder for slot types.
 pub struct RawRow<'a>(pub &'a [Cell]);
 
 impl Cell {
@@ -72,6 +73,25 @@ impl Cell {
 }
 
 /// Decode the chart projection. Unusable timestamps or prices omit the trade.
+///
+/// The projection contains exactly 22 cells. Integer-like accepts `Int`, finite integral
+/// `Real`, and integer `Text`. Numeric accepts `Int`, finite `Real`, and finite numeric
+/// `Text`. NULL and unsupported types leave optional values missing or use field defaults.
+///
+/// | Zero-based slots | Fields in order | Accepted type |
+/// | --- | --- | --- |
+/// | 0-1 | Record id, core id | Integer-like |
+/// | 2 | Coin | Text |
+/// | 3-4 | Buy seconds, close seconds | Positive integer-like |
+/// | 5-6 | Buy price, sell price | Positive numeric |
+/// | 7 | Quantity | Numeric |
+/// | 8 | Short flag | Integer-like |
+/// | 9 | Profit | Numeric |
+/// | 10 | Quote ordinal | Int |
+/// | 11 | Profit percent | Numeric |
+/// | 12-18 | Emulator flag, buy ms, close ms, report uid, sell-set seconds, sell-set ms, buy-set ms | Integer-like |
+/// | 19-20 | Corridor down, corridor up | Positive numeric pair |
+/// | 21 | Strategy id | Integer-like |
 pub fn decode_chart_trade(row: RawRow<'_>) -> Option<ChartTradeRecord> {
     let [
         record_id,
@@ -193,6 +213,25 @@ pub struct AutomationTrade<'a> {
 ///
 /// The reader supplies live and archived strategy names in that order. The raw channel name
 /// remains the source for the historical label and is the fallback before the strategy id.
+///
+/// The projection contains a 19-cell header followed by any entry cells. Numeric accepts
+/// `Int` and `Real`. Integer-cast uses those same storage classes and casts `Real` to an
+/// integer. NULL and unsupported types leave optional values missing or use field defaults.
+///
+/// | Zero-based slots | Fields in order | Accepted type |
+/// | --- | --- | --- |
+/// | 0-1 | Close seconds, buy seconds | Positive integer-cast. Close is required. |
+/// | 2 | Coin | Text |
+/// | 3 | Short flag | Integer-cast |
+/// | 4 | Leverage | Numeric |
+/// | 5-6 | Channel name, sell reason | Text |
+/// | 7 | Quote ordinal | Integer-cast |
+/// | 8-12 | Native profit, USDT profit, profit percent, buy price, sell price | Numeric |
+/// | 13 | Record id | Integer-cast |
+/// | 14 | Comment | Text |
+/// | 15-16 | Native entry volume, USDT rate | Numeric |
+/// | 17-18 | Buy ms, close ms | Positive integer-cast |
+/// | 19 onward | Entry conditions | Numeric |
 pub fn decode_automation_trade<'a>(
     row: RawRow<'a>,
     axis: &ReportAxis,
@@ -230,13 +269,9 @@ pub fn decode_automation_trade<'a>(
     let open = open.automation_int().filter(|seconds| *seconds > 0);
     let close_stamp = ReportStamp::resolve(close, sell_ms.automation_int());
     let open_stamp = open.map(|seconds| ReportStamp::resolve(seconds, buy_ms.automation_int()));
-    let (open_ms, close_ms) = match open_stamp {
-        Some(buy) => {
-            let (start, end) = axis.stamp_pair_to_utc_ms(buy, close_stamp, core);
-            (Some(start), end)
-        }
-        None => (None, axis.stamp_to_utc_ms(close_stamp, core)),
-    };
+    // Automation windows and durations use each recorded endpoint at its own precision.
+    let open_ms = open_stamp.map(|stamp| axis.stamp_to_utc_ms(stamp, core));
+    let close_ms = axis.stamp_to_utc_ms(close_stamp, core);
     let precision = |stamp| match stamp {
         ReportStamp::Seconds(_) => 1000,
         ReportStamp::Millis(_) => 1,

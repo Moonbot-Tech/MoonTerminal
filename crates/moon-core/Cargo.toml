@@ -39,7 +39,6 @@ log = "0.4"
 # dependency, so this direct edge adds no crate and no build time.
 toml_edit = "0.22"
 
-# Full non-Turkic Unicode case folding for literal strategy-name masks in Reports.
 
 # Application-wide display-time conversion. Unix timestamps remain UTC at storage/protocol
 # boundaries; chrono-tz supplies historical IANA transitions for user-selected civil time.

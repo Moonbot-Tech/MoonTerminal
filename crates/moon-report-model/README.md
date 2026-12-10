@@ -24,7 +24,7 @@ moon-report-model = { git = "https://github.com/Moonbot-Tech/MoonTerminal", pack
 | `basis` | Per-row spend-basis votes and the leverage adjustment for reported notional. |
 | `filter` | Validate trade criteria and prepare post-read matching over closed trades. |
 | `quote` | Quote currencies, amount and denomination rules, and valuation coverage. |
-| `report` | Report filters and projections. Pass plain `report::row` cells to the chart or Automation decoder. |
+| `report` | Report filters and projections. Pass plain `report::row::RawRow` cells in the order and types documented by the chart and Automation decoders. |
 | `report_axis` | Pass core clock offsets and a time zone to interpret report timestamps. |
 | `rounding` | Round report figures at the presentation boundary. |
 | `stats` | Fold close-ordered trades into metrics, including ordered group statistics. |
