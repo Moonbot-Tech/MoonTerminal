@@ -150,10 +150,9 @@ fn kline_open_keeps_v1_rows_and_repairs_v2_rows() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Decode the v1 price segment captured from the base writer, including bid/ask and funding.
+/// Decode the v1 price segment captured from the pre-extraction writer, including bid/ask and funding.
 ///
-/// The fixture packages the schema and raw row captured in P1.B1 (27d4e7292), using the
-/// unchanged 329425211 writer. This checkout's price writer is never used to open it.
+/// This checkout's price writer never opens the fixture.
 #[test]
 fn price_file_written_by_the_base_is_readable() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
