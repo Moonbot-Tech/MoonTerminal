@@ -190,3 +190,189 @@ fn without_a_cache_the_held_prints_still_answer() {
     assert!(!answer.pending);
     assert_eq!(answer.tf_ms, HISTORY_TF_MS);
 }
+
+/// A host over a session on the bench's synthetic core, with the one job a handler spawned
+/// kept instead of run, so a test sees whether the handler admitted a read at all.
+struct CatalogHost {
+    config: moon_core::config::AppConfig,
+    session: moon_core::session::SessionManager,
+    state: crate::TelegramState,
+    job: Option<crate::Job>,
+}
+
+impl crate::TgHost for CatalogHost {
+    fn kind(&self) -> crate::HostKind {
+        crate::HostKind::Station
+    }
+    fn notifications_path(&self) -> std::path::PathBuf {
+        std::path::PathBuf::from("notifications.json")
+    }
+    fn config(&self) -> &moon_core::config::AppConfig {
+        &self.config
+    }
+    fn session(&self) -> &moon_core::session::SessionManager {
+        &self.session
+    }
+    fn session_mut(&mut self) -> &mut moon_core::session::SessionManager {
+        &mut self.session
+    }
+    fn state(&self) -> &crate::TelegramState {
+        &self.state
+    }
+    fn state_mut(&mut self) -> &mut crate::TelegramState {
+        &mut self.state
+    }
+    fn report_zone(&self) -> chrono_tz::Tz {
+        chrono_tz::UTC
+    }
+    fn save_paired_chat(&mut self, _: i64) -> bool {
+        unreachable!()
+    }
+    fn save_cleared_pairing(&mut self) -> bool {
+        unreachable!()
+    }
+    fn save_bot_settings(&mut self, _: moon_core::config::telegram_menu::BotSettings) -> bool {
+        unreachable!()
+    }
+    fn is_panic_armed(&self, _: u64, _: &str) -> bool {
+        false
+    }
+    fn toggle_panic_sell(&mut self, _: u64, _: String) -> bool {
+        unreachable!()
+    }
+    fn stop_desk(&mut self) -> moon_app::manual_trading::StopDesk<'_> {
+        self.state.stop_desk(&self.session)
+    }
+    fn request_reconnect(&mut self, _: u64) {
+        unreachable!()
+    }
+    fn spawn(&mut self, job: crate::Job) {
+        assert!(self.job.is_none(), "one read per request");
+        self.job = Some(job);
+    }
+    fn repaint(&mut self) {}
+}
+
+/// Ask `mini_coin_history` for `market` of core 1 as chat 7 and return what it answered at once.
+fn ask_history(
+    host: &mut CatalogHost,
+    market: &str,
+) -> Option<Result<moon_core::telegram::web::dto::CoinHistoryDto, MiniAppApiError>> {
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    mini_coin_history(host, 7, 1, market.to_string(), reply);
+    answer.try_recv().ok()
+}
+
+/// The real handler over the bench's catalog (a synthetic core lists the sample markets): a
+/// listed market is admitted (a read is queued, one slot taken, nothing answered yet), an unlisted
+/// one is answered `MarketUnavailable` at once with no read queued and no slot taken, so nothing
+/// of it can reach the venue gate or `kline_fill`'s memo, and a core the chat does not see is
+/// still `NotFound`. The queued read is never run: it would ask a venue.
+///
+/// Breakage: dropping the catalog check lets every string the page sends become a venue request
+/// and a memo key; checking after the admission slot lets garbage take the budget a real chart
+/// needs; checking a spelling other than the catalog's refuses the page's own market and blanks
+/// the tick chart's history.
+///
+/// Runs in a child process: the bench and the data root are process-wide `OnceLock`s.
+#[test]
+fn only_a_market_the_catalog_lists_is_admitted() {
+    const CHILD: &str = "MOON_TG_HISTORY_CATALOG_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mini_app::history::tests::only_a_market_the_catalog_lists_is_admitted",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("MOON_SYNTH_CORE_STATE", "1")
+            .output()
+            .expect("isolated catalog process");
+        assert!(
+            output.status.success(),
+            "child failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
+            "the exact child selector must execute the test"
+        );
+        return;
+    }
+    moon_core::fixture::prepare("chart-ace").expect("the committed bench fixture");
+    let server = moon_core::config::ServerConfig {
+        id: 1,
+        uid: 1,
+        name: "Synthetic 1".into(),
+        active: true,
+        feed: Default::default(),
+        key: moon_core::config::Secret::new(""),
+        endpoint_override: String::new(),
+        endpoint_to_station: false,
+        group: "Synthetic".into(),
+        market: "ACEUSDT".into(),
+        color: [0, 0, 0],
+        synthetic: true,
+        chart_bundle: String::new(),
+        default_alert_strategy: 0,
+        own_trade_config: false,
+        strat_slots: None,
+        manual_strategy: None,
+        trade: None,
+        transport: None,
+        workspace_membership: Default::default(),
+        total_mode: Default::default(),
+    };
+    let mut config = moon_core::config::AppConfig::headless(vec![server]);
+    config.telegram.mini_app_enabled = true;
+    config.telegram.owner_chat_id = Some(7);
+    config.telegram.authorized_chat_ids = vec![7];
+    let session = moon_core::session::SessionManager::start(&config, 0.0, None, None);
+    let state = crate::TelegramState::new(&config.telegram, crate::HostKind::Station);
+    let mut host = CatalogHost {
+        config,
+        session,
+        state,
+        job: None,
+    };
+
+    // The coordinator publishes the provider map after a session pass; a core the map does not
+    // hold has no catalog to ask.
+    host.session
+        .market_source()
+        .set_provider_map(&std::collections::HashMap::from([(1, 1)]));
+    // Precondition: the bench's catalog is what the handler will read.
+    assert!(
+        host.session
+            .market_source()
+            .search_markets(1, "ACEUSDT", 5)
+            .iter()
+            .any(|name| name == "ACEUSDT"),
+        "the bench catalog must list the sample market"
+    );
+
+    for market in ["NOSUCHMARKETUSDT", "ACE", "aceusdt", "ACEUSDT ", "A\u{0}B"] {
+        let answer = ask_history(&mut host, market);
+        assert_eq!(
+            answer,
+            Some(Err(MiniAppApiError::MarketUnavailable)),
+            "{market:?}"
+        );
+        assert!(host.job.is_none(), "{market:?} queued a read");
+        assert_eq!(host.state.mini_live_pending, 0, "{market:?} took a slot");
+    }
+
+    let unseen = {
+        let (reply, answer) = std::sync::mpsc::sync_channel(1);
+        mini_coin_history(&mut host, 7, 99, "ACEUSDT".to_string(), reply);
+        answer.try_recv().ok()
+    };
+    assert_eq!(unseen, Some(Err(MiniAppApiError::NotFound)));
+
+    let listed = ask_history(&mut host, "ACEUSDT");
+    assert!(listed.is_none(), "a listed market answers from the read");
+    assert!(host.job.is_some(), "a listed market must queue its read");
+    assert_eq!(host.state.mini_live_pending, 1);
+}
