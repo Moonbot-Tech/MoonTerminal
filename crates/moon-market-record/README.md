@@ -148,6 +148,17 @@ x86-64 in WSL and the crate's bundled SQLite.
 | `klines.sqlite` | 69,632 |
 | **Total** | **5,959,680** |
 
+A 300-second live recording of Binance Spot BTCUSDT through the facade on Linux used
+**118,784 bytes** after shutdown, about **23.8 KB/min**. It captured 3,623 trade prints,
+30 quotes at a 10-second polling interval, and four sealed one-minute bars. Repeated runs
+captured about 3,600–4,500 prints per five minutes.
+
+For capacity planning on a liquid pair, start with the live rate of roughly **34 MB per
+symbol-day** and adjust for your expected trade and quote rates. This is an upper-bound
+extrapolation for the measured workload because it counts SQLite's fixed allocation every
+five minutes. Page and WAL overhead can dominate small stores. The synthetic workload uses
+repeating prices and sizes that compress more readily than live trades.
+
 Run `cargo run -p moon-market-record --example disk_cost` from the workspace. The example uses
 a fresh temporary directory, verifies all records through the facade, shuts down, checkpoints
 the WALs, and prints file lengths in bytes. Rates, sample variability, batching, and SQLite page
