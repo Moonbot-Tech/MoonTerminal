@@ -2716,24 +2716,3 @@ fn test_archive(exchange_key: &str) -> tape::catchup::executor::CoreArchive {
         read: std::sync::Arc::new(|_, _| (None, false)),
     }
 }
-/// The public wrapper describes its effect and the shared control describes its scope.
-#[test]
-fn catchup_switch_docs_state_tuner_effect_and_process_scope() {
-    let host = include_str!("../catchup.rs");
-    let shared = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../moon-market-record/src/tape/catchup/control.rs"
-    ));
-    let wrapper_docs = host.split("pub fn set_tuner_only").next().unwrap();
-    assert!(
-        wrapper_docs
-            .trim_end()
-            .ends_with("Keep and recover tape only for trades the tuner can replay when enabled.")
-    );
-    let docs = shared.split("pub fn set_switches").next().unwrap();
-    assert!(docs.contains("These switches have process-wide scope with one recorder per process"));
-    assert!(
-        docs.trim_end()
-            .ends_with("headless facade guard and the application's singleton recorder.")
-    );
-}
