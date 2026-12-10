@@ -68,8 +68,6 @@ pub trait ClosedTrade {
     fn coin(&self) -> &str;
     /// Contract-independent matching key.
     fn coin_key(&self) -> &str;
-    /// Whether the trade opened a short position.
-    fn short(&self) -> bool;
     /// Reported leverage.
     fn lev(&self) -> f64;
     /// Entry time in UTC milliseconds, when known.
@@ -94,12 +92,6 @@ pub trait ClosedTrade {
     fn name(&self) -> &str;
     /// Historical strategy name recorded with the trade.
     fn name_at_trade(&self) -> Option<&str>;
-    /// Raw sell reason, if projected.
-    fn sell_reason(&self) -> Option<&str>;
-    /// Raw strategy channel, if projected.
-    fn channel_name(&self) -> Option<&str>;
-    /// Raw comment, if projected.
-    fn comment(&self) -> Option<&str>;
     /// Optional entry-condition values in projection order.
     fn entry(&self) -> &[Option<f64>];
 
@@ -174,10 +166,6 @@ impl ClosedTrade for TradeFacts {
         &self.coin_key
     }
 
-    fn short(&self) -> bool {
-        self.short
-    }
-
     fn lev(&self) -> f64 {
         self.lev
     }
@@ -224,18 +212,6 @@ impl ClosedTrade for TradeFacts {
 
     fn name_at_trade(&self) -> Option<&str> {
         self.name_at_trade.as_deref()
-    }
-
-    fn sell_reason(&self) -> Option<&str> {
-        self.sell_reason.as_deref()
-    }
-
-    fn channel_name(&self) -> Option<&str> {
-        self.channel_name.as_deref()
-    }
-
-    fn comment(&self) -> Option<&str> {
-        self.comment.as_deref()
     }
 
     fn entry(&self) -> &[Option<f64>] {

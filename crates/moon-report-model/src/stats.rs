@@ -197,10 +197,10 @@ pub fn of<'a, T: ClosedTrade + 'a>(trades: impl IntoIterator<Item = &'a T>) -> S
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GroupKey(pub Vec<String>);
 
-/// Fold a close-ordered stream into each group's statistics.
+/// Fold trades into group statistics, preserving input order within each group.
 ///
-/// Supply trades in ascending `(close_ms, core, rec)` order. Each group consumes its subsequence
-/// in that order, so drawdown and losing runs use the same timeline as the ungrouped fold.
+/// Drawdown and losing streaks follow each group's input subsequence. The Automation reader
+/// supplies chronological trades by sorting on `(close_ms, core, rec)`.
 /// The returned groups are ordered by their keys.
 pub fn group_stats<'a, T: ClosedTrade + 'a>(
     trades: impl IntoIterator<Item = &'a T>,

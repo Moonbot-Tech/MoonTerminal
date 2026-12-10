@@ -109,7 +109,7 @@ fn issue54_finite_ninety_nine_is_distinct_from_zero_gross_loss() {
     assert!(of([&missing]).native.is_empty());
 }
 
-/// Keep the reader's close/core/rec order inside each group, including equal close times.
+/// Fold each group's input subsequence, even when tied close times have unsorted recorder ids.
 #[test]
 fn groups_keep_close_core_record_order() {
     let trade = |close, core, rec, sid, profit| {
@@ -119,13 +119,18 @@ fn groups_keep_close_core_record_order() {
     };
     let trades = [
         trade(10, 1, 5, 7, 5.0),
-        trade(11, 1, 2, 7, -3.0),
+        trade(11, 1, 4, 7, -3.0),
         trade(11, 1, 3, 8, 6.0),
-        trade(11, 1, 4, 7, 4.0),
+        trade(11, 1, 2, 7, 4.0),
         trade(11, 2, 1, 7, -2.0),
         trade(12, 1, 1, 7, -1.0),
     ];
-    let groups = group_stats(&trades, |trade| GroupKey(vec![trade.sid().to_string()]));
+    let mut visited = Vec::new();
+    let groups = group_stats(&trades, |trade| {
+        visited.push((trade.core, trade.rec));
+        GroupKey(vec![trade.sid().to_string()])
+    });
+    assert_eq!(visited, [(1, 5), (1, 4), (1, 3), (1, 2), (2, 1), (1, 1)]);
     assert_eq!(groups.len(), 2);
     let primary = &groups[&GroupKey(vec!["7".into()])];
     assert_eq!(primary.value("max_drawdown_usdt"), Some(3.0));

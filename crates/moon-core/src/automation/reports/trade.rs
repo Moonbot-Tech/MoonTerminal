@@ -105,10 +105,6 @@ impl ClosedTrade for Trade {
         &self.coin_key
     }
 
-    fn short(&self) -> bool {
-        self.short
-    }
-
     fn lev(&self) -> f64 {
         self.lev
     }
@@ -155,18 +151,6 @@ impl ClosedTrade for Trade {
 
     fn name_at_trade(&self) -> Option<&str> {
         self.name_at_trade.as_deref()
-    }
-
-    fn sell_reason(&self) -> Option<&str> {
-        self.sell_reason.as_deref()
-    }
-
-    fn channel_name(&self) -> Option<&str> {
-        self.channel_name.as_deref()
-    }
-
-    fn comment(&self) -> Option<&str> {
-        self.comment.as_deref()
     }
 
     fn entry(&self) -> &[Option<f64>] {
