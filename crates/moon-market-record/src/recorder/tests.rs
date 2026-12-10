@@ -286,6 +286,40 @@ fn retention_clips_archive_ingest_and_reads_and_prunes_old_tape() {
     assert_eq!(stamps, (edge, 1));
 }
 
+/// A sealed row dropped by the SQLite filter cannot be acknowledged as written.
+#[test]
+fn rejected_sealed_candle_is_not_confirmed() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _clock = freeze_clock(Some(UNIX_EPOCH + Duration::from_millis(NOW as u64)));
+    let root = tempfile::tempdir().unwrap();
+    let recorder = Recorder::start(config(root.path())).unwrap();
+    let candle = ChartCandle {
+        t_open_ms: (NOW - MINUTE) as f64,
+        open: 40.0,
+        close: 42.0,
+        high: 0.0,
+        low: 38.0,
+        ..Default::default()
+    };
+    assert!(recorder.ingest_bars(&[candle]).is_err());
+    let good = ChartCandle {
+        t_open_ms: (NOW - 2 * MINUTE) as f64,
+        high: 44.0,
+        ..candle
+    };
+    assert!(recorder.ingest_bars(&[good, candle]).is_err());
+    assert!(
+        recorder
+            .bars("ALPHA", (NOW - 2 * MINUTE, NOW))
+            .unwrap()
+            .is_empty()
+    );
+    recorder.ingest_bars(&[good]).unwrap();
+    assert!(recorder.ingest_bars(&[good]).is_err());
+}
+
 /// Any live host writer prevents the facade from opening the other files in its directory.
 #[test]
 fn host_price_and_kline_writers_exclude_the_facade_before_mutation() {

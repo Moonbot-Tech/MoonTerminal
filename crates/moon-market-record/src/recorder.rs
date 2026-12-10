@@ -383,12 +383,10 @@ impl Recorder {
                 kind_min: symbol.bar_minutes,
                 rows,
             };
-            let confirmed = if fill_only {
-                stores.bars.fill_missing_confirmed(vec![item])
-            } else {
-                stores.bars.merge_batch_confirmed(vec![item])
-            };
-            ensure!(confirmed == [true], "candle write was not confirmed");
+            ensure!(
+                stores.bars.merge_written(item, fill_only),
+                "no candle write was confirmed"
+            );
             Ok(())
         })
     }

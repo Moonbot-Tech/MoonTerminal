@@ -254,6 +254,8 @@ pub enum Op {
         items: Vec<MergeItem>,
         /// Keep a stored row at the same `t_open` instead of replacing it (a hole-only fill).
         keep_existing: bool,
+        /// A headless acknowledgement requires at least one durable row change for the item.
+        require_write: bool,
         /// Signalled after the transaction settles, so a producer can wait for one chunk before
         /// queueing the next, with whether each item was stored (`write_batch`). `None` means
         /// backpressure without a completion acknowledgement.
@@ -520,6 +522,7 @@ impl KlineCache {
         let _ = self.tx.send(Op::MergeBatch {
             items,
             keep_existing: false,
+            require_write: false,
             done: None,
         });
     }
@@ -544,7 +547,7 @@ impl KlineCache {
     /// the worker is gone, the transaction did not commit, or the session is read-only after a
     /// failed one-time repair (`repair`).
     pub fn merge_batch_confirmed(&self, items: Vec<MergeItem>) -> Vec<bool> {
-        self.send_confirmed(items, false)
+        self.send_confirmed(items, false, false)
     }
 
     /// [`Self::merge_batch_confirmed`] for a writer that only fills holes: a row lands only where
@@ -555,11 +558,22 @@ impl KlineCache {
     /// their own volume. Replacing them with the venue's would silently rewrite real history; the
     /// check runs inside the write so nothing can land between a read and it.
     pub fn fill_missing_confirmed(&self, items: Vec<MergeItem>) -> Vec<bool> {
-        self.send_confirmed(items, true)
+        self.send_confirmed(items, true, false)
+    }
+
+    /// Confirm only a transaction that changed the headless recorder's candle data.
+    pub(crate) fn merge_written(&self, item: MergeItem, keep_existing: bool) -> bool {
+        item.rows.iter().all(writable_row)
+            && self.send_confirmed(vec![item], keep_existing, true) == [true]
     }
 
     /// Queues one batch and waits for its per-item answer; `keep_existing` picks the merge rule.
-    fn send_confirmed(&self, items: Vec<MergeItem>, keep_existing: bool) -> Vec<bool> {
+    fn send_confirmed(
+        &self,
+        items: Vec<MergeItem>,
+        keep_existing: bool,
+        require_write: bool,
+    ) -> Vec<bool> {
         let count = items.len();
         if count == 0 {
             return Vec::new();
@@ -570,6 +584,7 @@ impl KlineCache {
             .send(Op::MergeBatch {
                 items,
                 keep_existing,
+                require_write,
                 done: Some(done),
             })
             .is_err()
@@ -769,7 +784,7 @@ type TraceKey<'a> = (&'a str, &'a str, u32);
 fn write_batch(
     conn: &rusqlite::Connection,
     items: Vec<MergeItem>,
-    keep_existing: bool,
+    (keep_existing, require_write): (bool, bool),
     announced: &mut bool,
     seen: &mut std::collections::HashSet<(String, String, u32)>,
 ) -> Vec<bool> {
@@ -799,7 +814,7 @@ fn write_batch(
             now,
             keep_existing,
         );
-        stored.push(merged.is_ok());
+        stored.push(merged.as_ref().is_ok_and(|wrote| *wrote || !require_write));
         match merged {
             Ok(wrote) => {
                 merged_any |= wrote;
@@ -890,11 +905,12 @@ fn run(
                     kind_min,
                     rows,
                 };
-                write_batch(&conn, vec![item], false, &mut announced, &mut seen);
+                write_batch(&conn, vec![item], (false, false), &mut announced, &mut seen);
             }
             Op::MergeBatch {
                 items,
                 keep_existing,
+                require_write,
                 done,
             } => {
                 // Released however this arm ends, so a blocking producer is never parked.
@@ -905,7 +921,8 @@ fn run(
                 // Read-only after a failed repair: every item reported as not stored, so the
                 // recorder keeps its marks and offers the rows again next session.
                 let stored = if writable {
-                    write_batch(&conn, items, keep_existing, &mut announced, &mut seen)
+                    let mode = (keep_existing, require_write);
+                    write_batch(&conn, items, mode, &mut announced, &mut seen)
                 } else {
                     vec![false; items.len()]
                 };
@@ -1011,6 +1028,11 @@ fn read_or_empty(
     })
 }
 
+/// Match the storage filter before a headless producer submits an indivisible batch.
+fn writable_row(row: &ChartCandle) -> bool {
+    row.t_open_ms.is_finite() && row.t_open_ms > 0.0 && row.high > 0.0
+}
+
 /// Writes rows for one exchange, market, and kind through an ALREADY OPEN transaction.
 ///
 /// `conn` may be a regular `Connection` or a dereferenced `Transaction`. The caller owns
@@ -1053,7 +1075,7 @@ fn upsert_one(
     // Group by day and merge by t_open within each day; BTreeMap preserves ordering.
     let mut by_day: BTreeMap<i64, Vec<&ChartCandle>> = BTreeMap::new();
     for r in rows {
-        if !(r.t_open_ms.is_finite() && r.t_open_ms > 0.0) || !(r.high > 0.0) {
+        if !writable_row(r) {
             continue;
         }
         by_day
