@@ -10,6 +10,7 @@ test-support = []
 [dependencies]
 anyhow = "1"
 moonproto = { git = "https://github.com/Moonbot-Tech/MoonProtoBeta" }
+rand = "0.9"
 
 [dev-dependencies]
 toml = "0.8"

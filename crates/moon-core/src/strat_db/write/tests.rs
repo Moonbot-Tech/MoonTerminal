@@ -1,5 +1,48 @@
 use super::*;
 
+/// Allocation history must span deleted, history-only, and forgotten IDs on just one core.
+#[test]
+fn allocation_history_includes_deleted_and_forgotten_full_width_ids() {
+    let (conn, mut state) = setup();
+    let rows = [
+        dump(-1, "UNIT_01", 1, ""),
+        dump(41, "UNIT_02", 1, ""),
+        dump(43, "UNIT_03", 1, ""),
+    ];
+    apply_full_set(&conn, &mut state, 7, "CORE_A", true, &rows).unwrap();
+    apply_full_set(
+        &conn,
+        &mut state,
+        7,
+        "CORE_A",
+        false,
+        &[dump(44, "UNIT_04", 1, "")],
+    )
+    .unwrap();
+    apply_full_set(
+        &conn,
+        &mut state,
+        8,
+        "CORE_B",
+        true,
+        &[dump(42, "UNIT_05", 1, "")],
+    )
+    .unwrap();
+    conn.execute(
+        "DELETE FROM strategies WHERE core_uid = 7 AND strategy_id = 41",
+        [],
+    )
+    .unwrap();
+    forget(&conn, &mut state, 7, &[43]).unwrap();
+    conn.execute("INSERT INTO strategy_forgotten VALUES (7, 0, 0)", [])
+        .unwrap();
+
+    assert_eq!(
+        super::super::strategy_ids(&conn, 7).unwrap(),
+        HashSet::from([u64::MAX, 41, 43, 44])
+    );
+}
+
 #[test]
 fn field_origin_metadata_does_not_change_archive_content_or_diffs() {
     let bare = serde_json::json!({"StopLoss":-5.0});

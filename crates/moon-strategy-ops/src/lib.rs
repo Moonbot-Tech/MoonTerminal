@@ -23,11 +23,14 @@ let source = core(vec![row(10, "XALPHA", "CORE_A")]);
 let destination = core(vec![row(20, "UNIT_01", "")]);
 let mut guard = PlacementGuard::new();
 let copied = copy_between((1, &source), (2, &destination), &[10], &[], 100, &mut guard);
-assert_eq!(copied.items[0].result, CopyResult::Create(CreateItem::Queued(21)));
+let CopyResult::Create(CreateItem::Queued(id)) = copied.items[0].result else {
+    panic!("expected a queued copy");
+};
+assert!(![0, 20].contains(&id));
 
 destination.echo();
 destination.with_view(|view| {
-    let row = view.snapshot(21).unwrap();
+    let row = view.snapshot(id).unwrap();
     assert_eq!(row.strategy_name(), Some("XALPHA"));
     assert!(!row.checked);
 }).unwrap();

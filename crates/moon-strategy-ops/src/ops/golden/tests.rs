@@ -58,7 +58,8 @@ fn moonshot_buy_refresh() {
 #[test]
 fn paste_local_and_foreign_anchors() {
     let core = core(vec![row(10, "alpha", "dir/a"), row(20, "beta", "")]);
-    let _ = create::create_batch(
+    let mut ids = [21, 22, 23].into_iter();
+    let _ = create::create_batch_with_draw(
         &core,
         CORE,
         &mut PlacementGuard::new(),
@@ -68,6 +69,7 @@ fn paste_local_and_foreign_anchors() {
             spec("delta", Some((2, 10))),
             spec("epsilon", Some((CORE, 10))),
         ],
+        || ids.next().unwrap(),
     );
     golden("paste_local_and_foreign_anchors", core);
 }
@@ -79,7 +81,14 @@ fn first_paste_on_empty_core() {
     let mut moonshot = spec("alpha", None);
     moonshot.kind_ordinal = StrategyKind::MOON_SHOT.ordinal();
     moonshot.fields.push(("TriggerKeyBuy".into(), "7".into()));
-    let _ = create::create_batch(&core, CORE, &mut PlacementGuard::new(), NOW, &[moonshot]);
+    let _ = create::create_batch_with_draw(
+        &core,
+        CORE,
+        &mut PlacementGuard::new(),
+        NOW,
+        &[moonshot],
+        || 1,
+    );
     golden("first_paste_on_empty_core", core);
 }
 
@@ -371,7 +380,14 @@ fn schema_paste() {
     let mut paste = spec("gamma", None);
     paste.kind_ordinal = 6;
     paste.fields.extend(fields(&[("Amount", "8")]));
-    let outcome = create::create_batch(&core, CORE, &mut PlacementGuard::new(), NOW, &[paste]);
+    let outcome = create::create_batch_with_draw(
+        &core,
+        CORE,
+        &mut PlacementGuard::new(),
+        NOW,
+        &[paste],
+        || 21,
+    );
     let [refusal] = outcome.refusals.as_slice() else {
         panic!("expected omitted fields for the one pasted strategy");
     };

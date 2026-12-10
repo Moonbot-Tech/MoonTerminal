@@ -48,11 +48,9 @@ pub struct NewStrategySpec {
     /// holds for the session — but a core reconnect or a terminal restart rebuilds the list in
     /// the server's own wire order, which is the Delphi core's and outside this terminal's say.
     ///
-    /// CORE-QUALIFIED on purpose. Strategy ids are small per-core sequences, so an id borrowed
-    /// from another core almost certainly EXISTS on the destination — it just belongs to an
-    /// unrelated strategy, and the copy would land silently beside that one. Carrying the core
-    /// lets the drain drop a foreign anchor where `server.id` is known, instead of asking every
-    /// producer to remember the rule.
+    /// CORE-QUALIFIED because strategy IDs are scoped to one core. When a foreign ID also exists
+    /// on the destination, it can identify an unrelated strategy. The drain uses `server.id` to
+    /// drop the foreign anchor consistently for all producers.
     pub insert_after: Option<(u64, u64)>,
 }
 

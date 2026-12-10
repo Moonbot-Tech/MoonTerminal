@@ -1865,6 +1865,11 @@ pub(super) fn run(
                 // make the ~250 ms publish block (further down) safe against the 1 Hz strategies
                 // gate's cadence; see `strategy_edit_sig` and `record_strategy_edit_resolution`.
                 Event::Strat(strat_ev) => match strat_ev {
+                    StratEvent::Deleted {
+                        strategy_id,
+                        strategy_deleted: true,
+                        ..
+                    } => strategy_placements.reserve_strategy_ids([*strategy_id]),
                     StratEvent::EditSubmitted { .. } | StratEvent::EditTimedOut { .. } => {
                         strat_edit_publish_pending = true;
                     }
@@ -3261,6 +3266,10 @@ pub(super) fn run(
                 let strategies_changed = sig != last_strat_sig;
                 if strategies_changed {
                     last_strat_sig = sig;
+                    // The archive writer can lag behind a deletion. Retain the IDs observed on
+                    // this connection before publishing the replacement strategy set.
+                    strategy_placements
+                        .reserve_strategy_ids(strats.snapshots().map(|row| row.strategy_id));
                     // A confirmed whitelist edit or a check toggle moves the signature, so it lands
                     // here; a same-revision completion of fields does not, and is seen with the
                     // next change instead.

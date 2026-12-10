@@ -109,6 +109,21 @@ fn drops_schema() -> StrategySchema {
     StrategySchema::parse_plain(&bytes).expect("valid SDK fixture schema")
 }
 
+/// A full-width live ID cannot exhaust creation, and apply must reuse the previewed free ID.
+#[test]
+fn create_uses_the_previewed_id_and_refuses_a_later_collision() {
+    let kind = StrategyKind::DROPS;
+    let mut full = vec![named(u64::MAX, kind, "UNIT_01")];
+    let id = create_id(&full, None).unwrap();
+    assert!(![0, u64::MAX].contains(&id));
+
+    let preview = json!({"id": id.to_string()});
+    assert_eq!(create_id(&full, Some(&preview)).unwrap(), id);
+    full.push(named(id, kind, "UNIT_02"));
+    let error = create_id(&full, Some(&preview)).unwrap_err();
+    assert!(error.to_string().contains("ID is unavailable"));
+}
+
 #[cfg(feature = "moonproto-diagnostics")]
 #[test]
 fn trigger_key_create_preview_checks_domain_and_sdk_int32_type() {

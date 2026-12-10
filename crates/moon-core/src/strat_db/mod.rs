@@ -491,3 +491,35 @@ pub fn open_reader() -> Option<Connection> {
         }
     }
 }
+
+/// Read the archived IDs of one core for fresh strategy allocation.
+pub(crate) fn known_strategy_ids(core_uid: u64) -> std::collections::HashSet<u64> {
+    let Some(conn) = open_reader() else {
+        return Default::default();
+    };
+    match strategy_ids(&conn, core_uid) {
+        Ok(ids) => ids,
+        Err(error) => {
+            log::warn!("could not read archived strategy IDs for core UID {core_uid}: {error}");
+            Default::default()
+        }
+    }
+}
+
+/// Include deleted heads, history-only rows, and forgotten IDs, preserving the signed storage bits.
+fn strategy_ids(
+    conn: &Connection,
+    core_uid: u64,
+) -> rusqlite::Result<std::collections::HashSet<u64>> {
+    let mut statement = conn.prepare(
+        "SELECT strategy_id FROM strategies WHERE core_uid = ?1
+         UNION
+         SELECT strategy_id FROM strategy_versions WHERE core_uid = ?1
+         UNION
+         SELECT strategy_id FROM strategy_forgotten WHERE core_uid = ?1 AND strategy_id != 0",
+    )?;
+    let rows = statement.query_map([core_uid as i64], |row| {
+        row.get::<_, i64>(0).map(|id| id as u64)
+    })?;
+    rows.collect()
+}

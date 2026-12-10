@@ -1,5 +1,7 @@
 //! Create and restore snapshots with the destination core's format and placement.
 
+use std::collections::HashSet;
+
 use moonproto::{StrategyKind, StrategySchema, StrategySnapshot};
 
 use crate::{
@@ -67,9 +69,26 @@ pub fn create_batch(
     now: u64,
     specs: &[NewStrategySpec],
 ) -> CreateOutcome {
-    // Add new snapshots to the complete set. The id is max + 1 for the TARGET core,
-    // which is safe for cross-core paste. Parse fields from strings according to the
-    // schema type, as `fv_from_str` does for edits, with `existing=None`.
+    create_batch_with_draw(
+        wire,
+        server_id,
+        strategy_placements,
+        now,
+        specs,
+        rand::random,
+    )
+}
+
+/// Place the requested rows with a caller-provided stream of candidate IDs.
+pub(crate) fn create_batch_with_draw(
+    wire: &impl StrategyWire,
+    server_id: u64,
+    strategy_placements: &mut PlacementGuard,
+    now: u64,
+    specs: &[NewStrategySpec],
+    draw: impl FnMut() -> u64,
+) -> CreateOutcome {
+    let mut reserved_ids = strategy_placements.reserved_strategy_ids().clone();
     let mut inserted = None;
     let sync = rebuild_sync(
         wire,
@@ -78,7 +97,7 @@ pub fn create_batch(
         None,
         false,
         |full, schema| {
-            let rows = insert_specs(full, schema, server_id, now, specs);
+            let rows = insert_specs(full, schema, server_id, now, specs, &mut reserved_ids, draw);
             let changed = rows.iter().flatten().count();
             inserted = Some(rows);
             changed
@@ -112,6 +131,21 @@ pub fn create_batch(
     }
 }
 
+/// Draw and reserve a new nonzero ID against the destination's live and known historical IDs.
+pub fn allocate_strategy_id(reserved_ids: &mut HashSet<u64>) -> u64 {
+    allocate_with(reserved_ids, rand::random)
+}
+
+/// Keep drawing until the candidate is valid and reserve it for the rest of the batch.
+fn allocate_with(reserved_ids: &mut HashSet<u64>, mut draw: impl FnMut() -> u64) -> u64 {
+    loop {
+        let id = draw();
+        if id != 0 && reserved_ids.insert(id) {
+            return id;
+        }
+    }
+}
+
 /// Insert sendable rows, returning their IDs and omissions or `None` for an overlong path.
 pub(crate) fn insert_specs(
     full: &mut Vec<StrategySnapshot>,
@@ -119,6 +153,8 @@ pub(crate) fn insert_specs(
     server_id: u64,
     now: u64,
     specs: &[NewStrategySpec],
+    reserved_ids: &mut HashSet<u64>,
+    mut draw: impl FnMut() -> u64,
 ) -> Vec<Option<CreateRefusal>> {
     let mut inserted: Vec<Option<CreateRefusal>> = specs.iter().map(|_| None).collect();
     let sendable: Vec<_> = specs
@@ -129,11 +165,11 @@ pub(crate) fn insert_specs(
     if sendable.is_empty() {
         return inserted;
     }
-    let next_id = full.iter().map(|s| s.strategy_id).max().unwrap_or(0) + 1;
     let ver = revision_stamp(full);
     // Plan the whole batch before insertion because each insertion shifts every
-    // later position; id assignment still scans the complete vector.
+    // later position.
     let ids: Vec<u64> = full.iter().map(|s| s.strategy_id).collect();
+    reserved_ids.extend(ids.iter().copied());
     // The drain knows the destination core authoritatively, so it is the safe
     // boundary for rejecting a foreign placement anchor.
     let anchors: Vec<Option<u64>> = sendable
@@ -141,8 +177,8 @@ pub(crate) fn insert_specs(
         .map(|(_, spec)| anchor_on_core(spec.insert_after, server_id))
         .collect();
     let positions = plan_insert_positions(&ids, &anchors);
-    for (offset, ((index, spec), at)) in sendable.into_iter().zip(positions).enumerate() {
-        let id = next_id + offset as u64;
+    for ((index, spec), at) in sendable.into_iter().zip(positions) {
+        let id = allocate_with(reserved_ids, &mut draw);
         let (fields, omitted) = fields_from_text(
             schema,
             StrategyKind::from_ordinal(spec.kind_ordinal),

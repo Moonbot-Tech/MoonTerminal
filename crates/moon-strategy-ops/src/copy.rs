@@ -84,13 +84,22 @@ pub fn copy_between(
         };
     }
 
+    let mut reserved_ids = placements.reserved_strategy_ids().clone();
     let mut had_view = false;
     let mut creates = Vec::new();
     let sync = rebuild_sync(dst, placements, None, false, |full, schema| {
         had_view = true;
         let taken = full.iter().map(strat_display_name).collect();
         let specs = paste_plan(&clip, target_folder, &taken);
-        creates = insert_specs(full, schema, dst_core, now, &specs);
+        creates = insert_specs(
+            full,
+            schema,
+            dst_core,
+            now,
+            &specs,
+            &mut reserved_ids,
+            rand::random,
+        );
         creates.iter().flatten().count()
     });
     let queued = sync.queued();

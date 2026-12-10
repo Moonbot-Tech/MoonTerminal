@@ -423,7 +423,7 @@ pub(super) fn drain_commands(
                 } else {
                     let result = automation::execute(
                         client,
-                        server.id,
+                        server,
                         &request,
                         strategy_proof,
                         strategy_placements,
@@ -539,7 +539,9 @@ pub(super) fn drain_commands(
                 }
             }
             Ok(CoreCmd::CreateStrategies { specs }) => {
-                // New ids are assigned inside `rebuild_sync` (max + 1), so mark an edit to any id.
+                strategy_placements
+                    .reserve_strategy_ids(crate::strat_db::known_strategy_ids(server.uid));
+                // The new IDs are assigned by the batch, so mark an edit to any ID.
                 local_strat_edits.mark_all();
                 handle_create(
                     client,
