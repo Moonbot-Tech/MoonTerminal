@@ -54,8 +54,9 @@ mod filed;
 mod remote;
 mod trim;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use rusqlite::OptionalExtension;
@@ -335,40 +336,82 @@ pub struct TradeCache {
     tx: mpsc::SyncSender<Op>,
 }
 
+/// One writer lease per database. In-memory SQLite connections each own a different store.
+struct PathLease(PathBuf);
+
+static OPEN_PATHS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+
+impl PathLease {
+    /// Reserve the physical file path even before a new database has been created.
+    fn acquire(path: &Path) -> std::io::Result<Option<Self>> {
+        if path == Path::new(":memory:") {
+            return Ok(None);
+        }
+        let absolute = std::path::absolute(path)?;
+        let canonical = match absolute.canonicalize() {
+            Ok(existing) => existing,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let parent = absolute.parent().ok_or_else(|| std::io::Error::other("missing database parent"))?;
+                let name = absolute.file_name().ok_or_else(|| std::io::Error::other("missing database filename"))?;
+                if absolute.symlink_metadata().is_ok() {
+                    return Err(error);
+                }
+                parent.canonicalize()?.join(name)
+            }
+            Err(error) => return Err(error),
+        };
+        #[cfg(windows)]
+        let canonical = PathBuf::from(canonical.as_os_str().to_ascii_lowercase());
+        let mut open = OPEN_PATHS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !open.insert(canonical.clone()) {
+            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "trade store already has a writer"));
+        }
+        Ok(Some(Self(canonical)))
+    }
+}
+
+impl Drop for PathLease {
+    /// Release only after the worker finishes queued writes and closes SQLite.
+    fn drop(&mut self) {
+        OPEN_PATHS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.0);
+    }
+}
+
 impl TradeCache {
     /// Start the worker; it opens the file, runs the schema and the ceiling pass, then serves
     /// the queue. The handle comes back at once.
     ///
-    /// Everything that touches the disk happens on the cache's OWN thread, never on the
-    /// caller's: `handle()` is called from the trade-replay worker, whose queue holds every
+    /// Database open and maintenance happen on the cache's own thread. `handle()` is called
+    /// from the trade-replay worker, whose queue holds every
     /// other window's candle and tick job, and a ceiling pass over a file this size is a
     /// blocking scan that has no business in front of them. An op queued before the open
     /// finishes simply waits in the channel; a read that waits longer than [`READ_TIMEOUT`]
     /// answers `None`, which costs one fetch and nothing else.
     ///
-    /// Returns `None` only when the thread cannot be spawned. An open that fails on the thread
+    /// Returns an error when the path cannot be reserved or the thread cannot be spawned.
+    /// An open that fails on the thread
     /// logs once and lets the thread exit, after which every op fails the same way a closed
     /// channel does: reads answer `None`, writes are dropped.
-    pub fn open(path: PathBuf) -> Option<Self> {
+    pub fn open(path: PathBuf) -> std::io::Result<Self> {
         Self::start(path, max_bytes, false, Some(crate::disk::disk_space))
     }
 
     /// Open with fixed plentiful headroom while exercising the ordinary disk-budget path.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
-    pub fn open_fixture(path: PathBuf) -> Option<Self> {
+    pub fn open_fixture(path: PathBuf) -> std::io::Result<Self> {
         Self::start(path, max_bytes, false, Some(|_| Some((u64::MAX, u64::MAX))))
     }
 
     /// [`Self::open`] for a file with a custom byte ceiling: `ceiling` is asked at open and after every insert, and
     /// `None` keeps everything.
-    pub fn open_with_ceiling(path: PathBuf, ceiling: fn() -> Option<i64>) -> Option<Self> {
+    pub fn open_with_ceiling(path: PathBuf, ceiling: fn() -> Option<i64>) -> std::io::Result<Self> {
         Self::start(path, ceiling, false, None)
     }
 
     /// [`Self::open`] for a file without a byte ceiling that gives room back to the disk on
     /// request ([`Self::evict_oldest`]): the station's tape, kept while the server has space.
-    pub fn open_evictable(path: PathBuf) -> Option<Self> {
+    pub fn open_evictable(path: PathBuf) -> std::io::Result<Self> {
         Self::start(path, || None, true, None)
     }
 
@@ -379,7 +422,8 @@ impl TradeCache {
         ceiling: fn() -> Option<i64>,
         shrinkable: bool,
         disk: Option<DiskProbe>,
-    ) -> Option<Self> {
+    ) -> std::io::Result<Self> {
+        let mut lease = PathLease::acquire(&path)?;
         let (tx, rx) = mpsc::sync_channel::<Op>(OP_QUEUE);
         #[cfg(any(test, feature = "test-support"))]
         let clock = crate::clock::frozen_clock();
@@ -424,10 +468,9 @@ impl TradeCache {
                 };
                 crate::sqlite::trace::install_on(&mut conn);
                 log::info!(target: LOG_TARGET, "trade cache открыт: {}", path.display());
-                run(conn, rx, held, ceiling, disk);
-            })
-            .ok()?;
-        Some(Self { tx })
+                run(conn, rx, held, ceiling, disk, &mut lease);
+            })?;
+        Ok(Self { tx })
     }
 
     /// Queue one answered span. A background producer waits for room rather than losing tape;
@@ -1010,6 +1053,7 @@ fn run(
     mut held: i64,
     ceiling: fn() -> Option<i64>,
     mut disk: Option<DiskCeiling>,
+    _lease: &mut Option<PathLease>,
 ) {
     let mut compacting: Option<PendingCompact> = None;
     let mut deferred = std::collections::VecDeque::new();
@@ -1064,6 +1108,7 @@ fn run(
         #[cfg(feature = "test-support")]
         if let Op::CloseFixture { reply } = op {
             drop(conn);
+            drop(_lease.take());
             let _ = reply.send(());
             return;
         }

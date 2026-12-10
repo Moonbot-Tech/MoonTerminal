@@ -675,7 +675,7 @@ impl Recorder {
         // No size ceiling here: eviction would remove spans before they are compared.
         // Keep them whole until a station runs short of disk
         // ([`free_disk`]), then shrunk by what it must give back.
-        let Some(cache) = TradeCache::open_evictable(path.clone()) else {
+        let Ok(cache) = TradeCache::open_evictable(path.clone()) else {
             line("not started: the database thread could not be spawned");
             return None;
         };

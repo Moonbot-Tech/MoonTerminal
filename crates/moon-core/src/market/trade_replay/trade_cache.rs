@@ -16,6 +16,6 @@ static CACHE: OnceLock<Option<TradeCache>> = OnceLock::new();
 /// The cache shared by replay and maintenance; starts its worker on first use.
 pub fn handle() -> Option<TradeCache> {
     CACHE
-        .get_or_init(|| TradeCache::open(crate::config::paths::trades_db_path()))
+        .get_or_init(|| TradeCache::open(crate::config::paths::trades_db_path()).ok())
         .clone()
 }

@@ -93,7 +93,7 @@ fn disk_limited_worker(probe: DiskProbe, cap: fn() -> Option<i64>, retained: usi
     let limit = disk.limit(held, cap());
     let held = prune(&conn, limit).unwrap();
     let (tx, rx) = mpsc::sync_channel(256);
-    let worker = std::thread::spawn(move || run(conn, rx, held, cap, Some(disk)));
+    let worker = std::thread::spawn(move || run(conn, rx, held, cap, Some(disk), &mut None));
     let cache = TradeCache { tx };
     for i in 4..24 {
         cache.insert("x", "M", i, i, vec![], TileSource::Venue);
@@ -1982,4 +1982,37 @@ fn empty_cleanup_skips_full_vacuum() {
         after, before,
         "VACUUM increments schema_version even on an empty file"
     );
+}
+/// Canonical aliases share one writer through the last clone and SQLite shutdown.
+#[test]
+fn duplicate_trade_open_is_rejected_until_the_worker_drops() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("store.sqlite");
+    let alias_dir = temp.path().join("alias");
+    std::fs::create_dir(&alias_dir).unwrap();
+    let alias = alias_dir.join("..").join("store.sqlite");
+
+    let first = TradeCache::open(path.clone()).unwrap();
+    let last = first.clone();
+    drop(first);
+    assert_eq!(
+        TradeCache::open_evictable(alias.clone()).err().unwrap().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert!(last.sync(Duration::from_secs(10)));
+    drop(last);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let reopened = loop {
+        match TradeCache::open(alias.clone()) {
+            Ok(cache) => break cache,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("worker did not release its path: {error}"),
+        }
+    };
+    assert!(reopened.sync(Duration::from_secs(10)));
 }
