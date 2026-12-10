@@ -27,6 +27,19 @@ pub(super) struct Snapshot {
 /// Shared readers never wait for a network call or see a partially downloaded revision.
 pub(super) type SharedKnowledge = Arc<RwLock<Snapshot>>;
 
+/// Reuse the last known public documentation without initiating a refresh.
+pub(super) fn load_saved() -> SharedKnowledge {
+    let path = moon_core::config::paths::station_mcp_knowledge();
+    let saved = match std::fs::metadata(&path) {
+        Ok(meta) if meta.len() <= (MAX_BYTES * 2) as u64 => std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default(),
+        _ => Snapshot::default(),
+    };
+    Arc::new(RwLock::new(saved))
+}
+
 /// Background refresh lifecycle; stopping wakes the six-hour wait immediately.
 pub(super) struct Worker {
     stop: Option<mpsc::Sender<()>>,
@@ -37,14 +50,7 @@ impl Worker {
     /// Load the last good snapshot, then check the public repository outside the owner thread.
     pub fn start() -> Result<(Self, SharedKnowledge)> {
         let path = moon_core::config::paths::station_mcp_knowledge();
-        let saved = match std::fs::metadata(&path) {
-            Ok(meta) if meta.len() <= (MAX_BYTES * 2) as u64 => std::fs::read(&path)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default(),
-            _ => Snapshot::default(),
-        };
-        let shared = Arc::new(RwLock::new(saved));
+        let shared = load_saved();
         let output = shared.clone();
         let (stop, receiver) = mpsc::channel();
         let thread = std::thread::Builder::new()
@@ -525,9 +531,17 @@ impl Snapshot {
                 .then_with(|| a.1.cmp(b.1))
                 .then_with(|| a.2.cmp(&b.2))
         });
-        let hits: Vec<_> = matches.into_iter().take(12).map(|(_, path, line, text)| json!({
-            "path":path,"line":line,"excerpt":text.chars().take(800).collect::<String>(),"url":self.url(path,line)
-        })).collect();
+        let hits: Vec<_> = matches
+            .into_iter()
+            .take(12)
+            .map(|(_, path, line, text)| {
+                let excerpt: String = text.chars().take(800).collect();
+                let mut hit =
+                    json!({"path":path,"line":line,"excerpt":excerpt,"url":self.url(path,line)});
+                qualify_strategy_absence(path, &excerpt, &mut hit);
+                hit
+            })
+            .collect();
         Ok(
             json!({"knowledge":self.metadata(),"hits":hits,"next":"Use knowledge_read for the surrounding section; preserve exact field names."}),
         )
@@ -555,8 +569,10 @@ impl Snapshot {
             bytes += line.len();
             lines.push(line);
         }
+        let text = lines.join("\n");
         let mut answer = json!({"knowledge":self.metadata(),"path":path,"first_line":first,"next_line":first+lines.len(),
-            "text":lines.join("\n"),"truncated_line":truncated_line,"url":self.url(path,first)});
+            "text":text,"truncated_line":truncated_line,"url":self.url(path,first)});
+        qualify_strategy_absence(path, &text, &mut answer);
         if path == "reference/station-mcp-guide.md"
             && lines
                 .iter()
@@ -575,6 +591,20 @@ impl Snapshot {
             "https://github.com/Moonbot-Tech/MoonDoc/blob/{}/{path}#L{line}",
             self.revision
         )
+    }
+}
+
+/// Qualify the cached Guide claim alongside the returned text until MoonDoc corrects the line.
+fn qualify_strategy_absence(path: &str, excerpt: &str, answer: &mut Value) {
+    if path == "reference/station-mcp-guide.md"
+        && excerpt.lines().any(|line| {
+            line.contains("absent_fields")
+                && line.contains("it equals the schema default, or it is not a field of this kind")
+        })
+    {
+        answer["station_absent_fields_contract"] = json!(
+            "Requested fields under absent_fields were omitted by the core. Check field_status for applicability and origin. For a visible field, a supplied live schema default is a candidate. Keep the value unknown when the schema or the visible field’s usable default is missing. These observations cannot establish an effective worker value."
+        );
     }
 }
 

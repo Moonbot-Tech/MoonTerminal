@@ -314,6 +314,7 @@ fn every_physical_socket_change_counts_as_different_progress() {
 /// Build a detect row carrying `keep_in_chart_secs`; the rest is filler this test never reads.
 fn detect_row(keep_in_chart_secs: u32) -> DetectRow {
     DetectRow {
+        native: None,
         seq: 1,
         market: "BTCUSDT".to_string(),
         time_ms: 0.0,

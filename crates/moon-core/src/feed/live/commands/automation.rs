@@ -17,13 +17,22 @@ pub(super) fn execute(
     client: &MoonClient,
     core: u64,
     request: &Submission,
-    strategy_runtime: Option<&crate::automation::ConnectionOrigin>,
+    strategy_proof: crate::automation::StrategyProofs<'_>,
     placements: &mut PlacementGuard,
     local_edits: &mut LocalStratEdits,
 ) -> Result<Receipt> {
     request.admitted(client)?;
+    let check_saved_base = || {
+        crate::automation::require_strategy_edit_base(
+            &request.action,
+            strategy_proof
+                .saved
+                .is_some_and(|origin| origin.current(client)),
+        )
+    };
     match &request.action {
         Action::StrategyDelete { id } => {
+            check_saved_base()?;
             let snap = client.snapshot().context("no live snapshot")?;
             let (mut effective, _) = overlay_pending_edits(
                 StrategyView::from_strats(snap.strats()),
@@ -35,21 +44,25 @@ pub(super) fn execute(
                 &request.action,
                 &request.expected,
                 crate::util::now_unix_ms_i64() as u64,
+                strategy_proof
+                    .schema
+                    .is_some_and(|origin| origin.matches(client, &snap)),
             )?;
             // Station-only: on a core the feed can bind (it reports an exchange code), a deletion
             // needs a runtime report observed on this very connection, so a retained snapshot
-            // the predecessor of a restarted process left cannot vouch for "stopped"; after a link
-            // resume on the same process, the runtime it already reported does
-            // (`automation_origin::ProofLifecycle::resumed`).
+            // the previous connection or process left cannot vouch for "stopped".
             ensure!(
                 snap.server_info().exchange_code.is_none()
-                    || strategy_runtime.is_some_and(|origin| origin.matches(client, &snap)),
+                    || strategy_proof
+                        .runtime
+                        .is_some_and(|origin| origin.matches(client, &snap)),
                 "awaiting a strategy runtime report for this connection"
             );
             delete_stopped(client, *id)?;
             Ok(json!({"status":"submitted","strategy_id":id.to_string(),"execution_confirmed":false}).into())
         }
         Action::StrategyEdit { .. } | Action::StrategyCreate { .. } => {
+            check_saved_base()?;
             let apply_orders = matches!(
                 &request.action,
                 Action::StrategyEdit {
@@ -60,13 +73,18 @@ pub(super) fn execute(
             let mut outcome = Err(anyhow::anyhow!("strategy snapshot unavailable"));
             let now = super::now_ms() as u64;
             let sync = rebuild_sync(client, placements, None, apply_orders, |full, schema| {
-                outcome = crate::automation::apply_strategy(
-                    full,
-                    schema,
-                    &request.action,
-                    &request.expected,
-                    now,
-                );
+                outcome = check_saved_base().and_then(|()| {
+                    crate::automation::apply_strategy(
+                        full,
+                        schema,
+                        &request.action,
+                        &request.expected,
+                        now,
+                        strategy_proof
+                            .schema
+                            .is_some_and(|origin| origin.current(client)),
+                    )
+                });
                 // The count is the log line's; zero would also tell the caller nothing went.
                 outcome.as_ref().map_or(0, |(_, sent)| sent.len())
             });
@@ -89,7 +107,8 @@ pub(super) fn execute(
         }
         _ => {
             ensure!(
-                crate::automation::preview(client, &request.action)? == request.expected,
+                crate::automation::preview(client, &request.action, strategy_proof)?
+                    == request.expected,
                 "state changed since preview"
             );
             request.admitted(client)?;

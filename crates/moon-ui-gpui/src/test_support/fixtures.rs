@@ -173,6 +173,7 @@ fn asset_row(index: usize) -> AssetRow {
 /// Build a distinct market signal admitted by the Detects filter at the fixture epoch.
 fn detect_row(index: usize) -> DetectRow {
     DetectRow {
+        native: None,
         seq: 0,
         market: format!("{}USDT", coin_name(index)),
         time_ms: (EPOCH_MS + index as i64) as f64,

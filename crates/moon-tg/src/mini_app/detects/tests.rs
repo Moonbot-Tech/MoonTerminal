@@ -28,6 +28,7 @@ fn row(market: &str, ago_s: i64, msg: &str) -> DetectRow {
         is_short: false,
         msg: msg.into(),
         strat_name: "UNIT_DELTA".into(),
+        native: None,
     }
 }
 

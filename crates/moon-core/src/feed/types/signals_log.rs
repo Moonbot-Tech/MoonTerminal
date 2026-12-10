@@ -11,7 +11,7 @@ pub enum CoreTgEvent {
     /// A regular detect.
     Detect {
         market: String,
-        /// The detect's own line, bounded like [`DetectRow::msg`], addresses redacted.
+        /// The detect's own line, capped at [`DETECT_MSG_KEEP`] characters, addresses redacted.
         msg: String,
         /// The strategy's name, bounded like [`DetectRow::strat_name`].
         strat_name: String,
@@ -32,6 +32,8 @@ pub enum CoreTgEvent {
 /// One core detect for the toolbar and history, decoupled from moonproto.
 #[derive(Debug, Clone)]
 pub struct DetectRow {
+    /// Original MoonProto identity and direction, independent of UI strategy lookup.
+    pub native: Option<NativeDetect>,
     /// Ingestion cursor for the detects feed: per core, from one, contiguous, and continuing across
     /// reconnects and a rebuilt core. Assigned by `CoreData` when the row enters the ring; a feed
     /// leaves it 0 and whatever it puts there is overwritten.
@@ -73,10 +75,9 @@ pub struct DetectRow {
     pub is_short: bool,
     /// The detect's own line, as the core wrote it — the text Moonbot prints in its log.
     ///
-    /// Carried rather than dropped because it is the only thing that says WHY the detect fired, and
-    /// the chart prints it beside the coin it fired on. Empty when the core sent none, and bounded
-    /// to [`DETECT_MSG_KEEP`] on the way in: the ring holds two thousand of these per core, and a
-    /// caption cannot show a paragraph anyway.
+    /// The chart and the Station agent use this text to explain why the detect fired. It is empty
+    /// when the SDK supplied none. Desktop retains up to [`DETECT_MSG_KEEP`] characters. Station
+    /// keeps a separate byte limit for redacted text on its agent surface.
     pub msg: String,
     /// Name of the strategy that produced it, resolved from the strategy snapshot the same way the
     /// sound and TTL above are, and bounded to [`DETECT_STRAT_NAME_KEEP`] on one line.
@@ -88,6 +89,54 @@ pub struct DetectRow {
     /// TTL either, so it never becomes a detect card, and the chart caption that reads every row
     /// prints nothing for both.
     pub strat_name: String,
+}
+
+/// Native detect identity and the extent of the SDK text received at ingestion.
+#[derive(Debug, Clone, Copy)]
+pub struct NativeDetect {
+    pub strategy_id: u64,
+    pub is_short: bool,
+    pub kind_bits: u8,
+    pub watcher: bool,
+    pub chart_only: bool,
+    pub alert_uid: Option<u64>,
+    /// Length of the received SDK text after redaction and before local retention, in UTF-8 bytes.
+    pub message_original_bytes: usize,
+}
+
+impl NativeDetect {
+    /// Capture the native fact and its redacted text before placing it in the existing ring.
+    pub(crate) fn from_sdk(
+        event: &moonproto::events::DetectEvent,
+        station_core_key: Option<&str>,
+    ) -> (Self, String) {
+        use crate::applog::redact;
+        use std::borrow::Cow;
+
+        let text = match station_core_key {
+            Some(key) => Cow::Owned(redact::core_diagnostic(&event.msg, key)),
+            None => redact::addresses(&event.msg),
+        };
+        let end = if station_core_key.is_some() {
+            text.floor_char_boundary(STATION_DETECT_MSG_BYTES)
+        } else {
+            text.char_indices()
+                .nth(DETECT_MSG_KEEP)
+                .map_or(text.len(), |(offset, _)| offset)
+        };
+        (
+            Self {
+                strategy_id: event.strategy_id,
+                is_short: event.is_short,
+                kind_bits: event.kind_bits,
+                watcher: event.has_watcher_row(),
+                chart_only: event.is_chart_only(),
+                alert_uid: event.alert_obj_uid,
+                message_original_bytes: text.len(),
+            },
+            text[..end].to_owned(),
+        )
+    }
 }
 
 impl DetectRow {
@@ -106,12 +155,16 @@ impl DetectRow {
     }
 }
 
-/// Longest detect line retained, in characters.
+/// Longest detect line kept for desktop and Telegram, in characters.
 ///
 /// Generous next to what a caption can print — the chart cuts it again to what fits — and small
 /// next to what a core is free to send. The bound is here because the retained ring multiplies it:
 /// two thousand rows per core, on every core.
 pub const DETECT_MSG_KEEP: usize = 200;
+
+/// Byte budget for agent detect text in each row of the existing two-thousand-row ring.
+/// This covers longer diagnostic lines while limiting retained message content to about 2 MiB per core.
+const STATION_DETECT_MSG_BYTES: usize = 1024;
 
 /// The strategy field holding its coin blacklist: coins separated by spaces, commas or a comma
 /// and a space (moonbot.pro, the strategy filters tab), so "ANC GALA" is two coins (#1448). Read

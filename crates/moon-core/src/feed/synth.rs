@@ -297,6 +297,7 @@ fn run_from(
     for w in 1..=windows {
         for m in 0..charts {
             dets.push(DetectRow {
+                native: None,
                 // Numbered by the store on arrival, never zero.
                 seq: 0,
                 market: markets[m % n].clone(),

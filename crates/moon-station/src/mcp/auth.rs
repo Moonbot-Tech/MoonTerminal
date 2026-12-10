@@ -15,6 +15,18 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
+/// A live grant or per-core permission check refused the tool call.
+#[derive(Debug)]
+pub(super) struct Denied(pub String);
+
+impl std::fmt::Display for Denied {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Denied {}
+
 /// Short access tokens limit stolen-bearer exposure; refresh tokens rotate at every exchange.
 const ACCESS_MS: i64 = 10 * 60 * 1000;
 const REFRESH_MS: i64 = 30 * 24 * 60 * 60 * 1000;
@@ -224,6 +236,18 @@ pub(super) struct Auth {
 }
 
 impl Auth {
+    /// Local-only Station has no MCP endpoint or persisted OAuth state.
+    #[cfg(target_os = "linux")]
+    pub(super) fn inactive() -> Self {
+        Self {
+            disk: Disk::default(),
+            path: PathBuf::new(),
+            pending: BTreeMap::new(),
+            codes: BTreeMap::new(),
+            tunnel_pending: BTreeMap::new(),
+        }
+    }
+
     /// Moving the public endpoint changes the token audience: OAuth clients need fresh owner
     /// consent, while ChatGPT accounts paired through the tunnel keep their grants.
     pub fn bind_resource(&mut self, resource: &str) -> Result<()> {
@@ -694,30 +718,31 @@ impl Auth {
             .disk
             .tokens
             .get(&who.token_hash)
-            .context("authorization revoked")?;
+            .context(Denied("authorization revoked".into()))?;
         ensure!(
             self.disk.enabled && token.expires_ms > at && token.grant == who.grant_id,
-            "authorization expired or revoked"
+            Denied("authorization expired or revoked".into())
         );
         let grant = &self
             .disk
             .grants
             .get(&who.grant_id)
-            .context("authorization revoked")?
+            .context(Denied("authorization revoked".into()))?
             .info;
         ensure!(
             !cores.is_empty() || grant.all_scopes().contains(&scope),
-            "permission denied: {}",
-            scope.as_str()
+            Denied(format!("permission denied: {}", scope.as_str()))
         );
         for core in cores {
             let scopes = grant
                 .scopes_on(*core)
-                .context("core is outside the authorization")?;
+                .context(Denied("core is outside the authorization".into()))?;
             ensure!(
                 scopes.contains(&scope),
-                "permission denied on core {core}: {}",
-                scope.as_str()
+                Denied(format!(
+                    "permission denied on core {core}: {}",
+                    scope.as_str()
+                ))
             );
         }
         Ok(grant.clone())

@@ -1884,6 +1884,7 @@ fn raw_server_log_keeps_the_newest_512_of_a_long_batch() {
 
 fn detect_row(seq: u64, market: &str) -> DetectRow {
     DetectRow {
+        native: None,
         seq,
         market: market.to_string(),
         time_ms: 0.0,

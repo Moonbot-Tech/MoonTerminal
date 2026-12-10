@@ -2,6 +2,116 @@
 
 use super::*;
 
+#[test]
+fn shared_response_budget_preserves_large_receipts_and_classifies_lost_apply() {
+    let response = json!({"operation_id":"preview","core":"79","result":{
+        "status":"adjusted","strategies":{"adjusted":["1"]},
+        "adjusted":[{"id":"1","kept_by_core":"x".repeat(crate::mcp::RESPONSE_BUDGET)}]}});
+    let (receipt, bytes) = bound_response(response.clone(), true).unwrap();
+    assert_eq!(receipt["operation_id"], "preview");
+    assert_eq!(receipt["result"]["strategies"]["adjusted"], json!(["1"]));
+    assert_eq!(receipt["result"]["adjusted_details_omitted"], 1);
+    assert_eq!(receipt["details_omitted"], true);
+    assert!(bytes < 1024);
+    let over = bound_response(response, false).unwrap_err();
+    assert!(apply_outcome_unknown(&over));
+    assert!(!apply_outcome_unknown(&anyhow::anyhow!(
+        "Station is busy; no command was admitted"
+    )));
+}
+
+#[tokio::test]
+async fn ready_observation_reply_rechecks_the_exact_returned_core_after_access_changes() {
+    use crate::mcp::OwnerReply;
+    use moon_core::station_api::mcp::AdminRequest;
+
+    let path =
+        std::env::temp_dir().join(format!("station-scoped-reply-{}", auth::random().unwrap()));
+    let mut store = auth::Auth::open(path.clone()).unwrap();
+    let cores = [79, 81];
+    let at = auth::now();
+    let allowed = cores.map(|core| CoreAccess {
+        core,
+        scopes: if core == 79 {
+            vec![Scope::Read, Scope::Trading]
+        } else {
+            vec![Scope::Read]
+        },
+    });
+    store
+        .admin(AdminRequest::SetEnabled { enabled: true }, &cores, at)
+        .unwrap();
+    let code = store.tunnel_pairing("observer", at).unwrap();
+    store
+        .admin(
+            AdminRequest::Approve {
+                code,
+                access: allowed.to_vec(),
+            },
+            &cores,
+            at,
+        )
+        .unwrap();
+    let caller = store.tunnel_caller("observer", at).unwrap();
+    let grant_id = caller.grant_id.clone();
+    let (shared, calls) = Shared::channel(String::new(), store, Default::default());
+    let start = |name, args, read_only| {
+        let server = Server(shared.clone());
+        let caller = Caller::Mcp(caller.clone());
+        tokio::spawn(async move { server.owner_call(caller, name, args, read_only).await })
+    };
+    let events = start("events_read".into(), json!({}), true);
+    let apply = start(
+        "action_apply".into(),
+        json!({"preview_id":"original"}),
+        false,
+    );
+    let scoped_overview = start("station_overview".into(), json!({}), true);
+    let queued = tokio::task::spawn_blocking(move || {
+        [(); 3].map(|_| calls.recv_timeout(Duration::from_secs(2)).unwrap())
+    })
+    .await
+    .unwrap();
+    shared
+        .auth
+        .lock()
+        .unwrap()
+        .admin(
+            AdminRequest::SetAccess {
+                grant_id,
+                expected: allowed.to_vec(),
+                access: vec![allowed[1].clone()],
+            },
+            &cores,
+            auth::now(),
+        )
+        .unwrap();
+    for call in queued {
+        let cores = if call.name == "station_overview" {
+            vec![79, 81]
+        } else {
+            vec![79]
+        };
+        let reply = OwnerReply::ScopedValue {
+            cores,
+            value: json!({"protected":"old scope"}),
+        };
+        assert!(call.reply.send(Ok(reply)).is_ok());
+    }
+    assert!(events.await.unwrap().unwrap_err().is::<auth::Denied>());
+    assert!(
+        scoped_overview
+            .await
+            .unwrap()
+            .unwrap_err()
+            .is::<auth::Denied>()
+    );
+    let ambiguous = apply.await.unwrap().unwrap_err();
+    assert!(ambiguous.is::<ApplyOutcomeUnknown>());
+    assert!(apply_outcome_unknown(&ambiguous));
+    std::fs::remove_file(path).unwrap();
+}
+
 /// Optional invalid values must not silently turn into defaults or truncate across integer widths.
 #[test]
 fn schemas_reject_wrong_types_extra_keys_and_out_of_range_arguments() {
@@ -339,24 +449,43 @@ fn strategy_kind_written_with_a_zero_fraction_is_read_as_that_kind() {
 /// The call validator rejects ambiguous discovery and retains every legacy selector.
 #[test]
 fn strategy_schema_optional_discovery_is_bounded_and_exclusive() {
-    let (_, validator) = catalog()
+    let (tool, validator) = catalog()
         .iter()
         .find(|(tool, _)| tool.name == "strategy_schema")
         .unwrap();
+    let published =
+        jsonschema::validator_for(&Value::Object((*tool.input_schema).clone())).unwrap();
     for valid in [
         json!({"core":"79"}),
         json!({"core":"79","field":"Hook"}),
+        json!({"core":"79","view":"offered"}),
+        json!({"core":"79","offset":1_000_000_000}),
+        json!({"core":"79","view":"unavailable"}),
+        json!({"core":"79","view":"kind","strategy_kind_name":"ChartWall"}),
+        json!({"core":"79","view":"kind","strategy_kind":19.0,"fields":["RedWall","WallSize"]}),
         json!({"core":"79","strategy_kind":20,"field_prefix":"Hook","compact":true,"offset":50}),
     ] {
         assert!(validator.is_valid(&valid), "{valid}");
+        assert!(published.is_valid(&valid), "{valid}");
     }
     for invalid in [
         json!({"core":"79","field_prefix":""}),
         json!({"core":"79","field":"Hook","field_prefix":"Hook"}),
         json!({"core":"79","compact":"true"}),
+        json!({"core":"79","offset":1_000_000_001}),
         json!({"core":"79","field_prefix":7}),
+        json!({"core":"79","view":"kind"}),
+        json!({"core":"79","view":"offered","strategy_kind":19}),
+        json!({"core":"79","view":"offered","compact":false}),
+        json!({"core":"79","view":"defined","offset":0}),
+        json!({"core":"79","view":"unavailable","strategy_kind_name":"ChartWall"}),
+        json!({"core":"79","view":"kind","strategy_kind":19,"strategy_kind_name":"ChartWall"}),
+        json!({"core":"79","strategy_kind_name":"ChartWall"}),
+        json!({"core":"79","view":"kind","strategy_kind":12,"field":"IgnoreTime"}),
+        json!({"core":"79","strategy_kind":19,"fields":["RedWall"]}),
     ] {
         assert!(!validator.is_valid(&invalid), "{invalid}");
+        assert!(!published.is_valid(&invalid), "{invalid}");
     }
 }
 
@@ -412,14 +541,13 @@ fn strategy_read_views_accept_only_compatible_selections() {
     }
 }
 
-/// The wire schema presents the complete object even for clients that flatten logical branches.
+/// Typed properties remain available at the root, with the accepted variants published too.
 #[test]
 fn strategy_selectors_are_listed_as_flat_objects() {
     for name in ["strategy_read", "strategy_schema"] {
         let (tool, _) = catalog().iter().find(|(t, _)| t.name == name).unwrap();
         let schema = &tool.input_schema;
-        assert!(!schema.contains_key("anyOf"));
-        assert!(!schema.contains_key("not"));
+        assert_eq!(schema["oneOf"].as_array().unwrap().len(), 3);
         assert_eq!(schema["type"], "object");
         assert_eq!(schema["additionalProperties"], false);
         assert_eq!(schema["properties"]["core"]["type"], "string");
@@ -428,6 +556,7 @@ fn strategy_selectors_are_listed_as_flat_objects() {
             assert_eq!(schema["properties"]["strategy_id"]["type"], "string");
         } else {
             assert_eq!(schema["required"], json!(["core"]));
+            assert_eq!(schema["not"]["required"], json!(["field", "field_prefix"]));
         }
     }
 }
@@ -505,10 +634,10 @@ async fn expired_owner_queue_calls_use_read_or_mutation_recovery() {
     for (name, read_only) in [("report_chart", true), ("action_apply", false)] {
         let (reply, result) = oneshot::channel();
         let call = Call {
-            who: auth::Principal {
+            who: Caller::Mcp(auth::Principal {
                 token_hash: String::new(),
                 grant_id: String::new(),
-            },
+            }),
             name: name.into(),
             arguments: json!({}),
             expires,
@@ -621,4 +750,163 @@ fn report_tools_read_an_integer_written_as_a_whole_float() {
         fraction,
         json!({"filter":{"cores":["1"],"from_ms":1,"to_ms":2.5},"limit":10.5})
     );
+}
+
+#[test]
+fn agent_market_chart_schema_separates_start_and_poll() {
+    let (tool, schema) = catalog()
+        .iter()
+        .find(|(t, _)| t.name == "market_chart_text")
+        .unwrap();
+    assert!(tool.input_schema.contains_key("oneOf"));
+    assert!(schema.is_valid(&json!({"core":"79","market":"@206"})));
+    assert!(schema.is_valid(&json!({"core":"79","request_id":"r"})));
+    assert!(!schema.is_valid(&json!({"core":"79"})));
+    assert!(!schema.is_valid(&json!({"core":"79","market":"@206","request_id":"r"})));
+    let (stats, _) = catalog()
+        .iter()
+        .find(|(t, _)| t.name == "market_stats_refresh")
+        .unwrap();
+    assert_eq!(
+        stats.annotations.as_ref().unwrap().idempotent_hint,
+        Some(false)
+    );
+}
+
+#[test]
+fn shared_catalogue_includes_every_tool_for_action_capable_grants() {
+    let names: std::collections::BTreeSet<_> =
+        visible_tools(true).map(|tool| tool.name.as_ref()).collect();
+    assert_eq!(names.len(), catalog().len());
+    let read_only: std::collections::BTreeSet<_> = visible_tools(false)
+        .map(|tool| tool.name.as_ref())
+        .collect();
+    assert_eq!(
+        names.difference(&read_only).copied().collect::<Vec<_>>(),
+        vec!["action_apply", "action_preview"]
+    );
+}
+
+/// Both discovery surfaces advertise the same source branches the archive parser accepts.
+#[test]
+fn archive_schema_matches_source_specific_arguments() {
+    let (tool, validator) = catalog()
+        .iter()
+        .find(|(tool, _)| tool.name == "recorded_archive")
+        .unwrap();
+    let schema = Value::Object((*tool.input_schema).clone());
+    let published = jsonschema::validator_for(&schema).unwrap();
+    let trace =
+        json!({"core":"79","source":"traces","report_uid":"33","offset":64,"from_ms":1,"to_ms":2});
+    let tape = json!({"core":"79","source":"tape","market":"BTCUSDT","expected_exchange":"17:12ab34ef",
+        "from_ms":1,"to_ms":2,"view":"prints","offset":25,"limit":25});
+    let prices = json!({"core":"79","source":"prices","market":"BTCUSDT","expected_exchange":"17:12ab34ef",
+        "from_ms":1,"to_ms":2,"view":"states","offset":25,"limit":25});
+    let change = |base: &Value, key: &str, value: Value| {
+        let mut changed = base.clone();
+        changed[key] = value;
+        changed
+    };
+    let mut unpaired = trace.clone();
+    unpaired.as_object_mut().unwrap().remove("to_ms");
+    for (args, valid) in [
+        (trace.clone(), true),
+        (tape.clone(), true),
+        (prices.clone(), true),
+        (change(&trace, "limit", json!(25)), false),
+        (change(&trace, "view", json!("spans")), false),
+        (unpaired, false),
+        (change(&tape, "view", json!("states")), false),
+        (change(&prices, "view", json!("prints")), false),
+        (change(&prices, "view", json!("spans")), false),
+    ] {
+        assert_eq!(validator.is_valid(&args), valid, "{args}");
+        assert_eq!(published.is_valid(&args), valid, "{args}");
+        assert_eq!(
+            super::super::recorded_archive::Selection::parse(&args).is_ok(),
+            valid,
+            "{args}"
+        );
+    }
+}
+
+/// Keep report wire invariants when equivalent integral JSON numbers reach the typed parser.
+#[test]
+fn report_integer_normalization_preserves_exact_values() {
+    let (tool, validator) = catalog()
+        .iter()
+        .find(|(tool, _)| tool.name == "reports_query")
+        .unwrap();
+    let args = |number| {
+        serde_json::from_str::<Value>(
+        &format!(r#"{{"filter":{{"from_ms":{number},"to_ms":2,"hold_ms_min":{number}}},"limit":{number},"offset":{number}}}"#)
+    ).unwrap()
+    };
+    let expected = args("1");
+    for number in ["1", "1.0", "1e0"] {
+        let mut query = args(number);
+        assert!(validator.is_valid(&query));
+        integral_tool_args(tool, &mut query);
+        assert_eq!(query, expected);
+        moon_core::automation::reports::check_args("reports_query", query).unwrap();
+    }
+    for number in ["1.5", "-1", "1001", "1e30"] {
+        assert!(!validator.is_valid(&args(number)));
+    }
+    let mut oversized = expected;
+    oversized["offset"] = json!(1e30);
+    integral_tool_args(tool, &mut oversized);
+    assert!(moon_core::automation::reports::check_args("reports_query", oversized).is_err());
+}
+
+/// Classify authorization using the refusal type, never words from a read failure.
+#[test]
+fn permission_refusal_is_distinct_from_unavailable_data() {
+    let denied = anyhow::Error::new(auth::Denied("core is outside the authorization".into()));
+    assert_eq!(error_class(&denied), "not_authorized");
+    assert_eq!(tool_error(&denied)["error_code"], "PERMISSION_DENIED");
+    let unavailable = anyhow::anyhow!("no saved strategies available on the authorized core");
+    assert_eq!(error_class(&unavailable), "failed");
+    assert!(tool_error(&unavailable).get("error_code").is_none());
+}
+#[test]
+fn selected_book_discovery_describes_only_exact_start_and_bounded_continuations() {
+    let (tool, validator) = catalog()
+        .iter()
+        .find(|(t, _)| t.name == super::super::book_observation::TOOL)
+        .unwrap();
+    let advertised = visible_tools(false)
+        .find(|candidate| candidate.name == tool.name)
+        .expect("read-only clients can discover selected-book observations");
+    assert_eq!(advertised.input_schema, tool.input_schema);
+    assert_eq!(
+        tool.annotations.as_ref().and_then(|a| a.idempotent_hint),
+        Some(false)
+    );
+    let id = "00000000000000000000000000000000";
+    for (arguments, valid) in [
+        (
+            json!({"core":"79","market":"DOGEUSDT","kind":"futures","seconds":20}),
+            true,
+        ),
+        (
+            json!({"core":"79","observation_id":id,"after":"0","wait_ms":2000}),
+            true,
+        ),
+        (json!({"core":"79","observation_id":id,"cancel":true}), true),
+        (
+            json!({"core":"79","observation_id":id,"market":"DOGEUSDT","kind":"futures"}),
+            false,
+        ),
+        (
+            json!({"core":"79","observation_id":id,"after":"0","cancel":true}),
+            false,
+        ),
+        (
+            json!({"core":"79","market":"DOGEUSDT","kind":"futures","seconds":31}),
+            false,
+        ),
+    ] {
+        assert_eq!(validator.is_valid(&arguments), valid, "{arguments}");
+    }
 }

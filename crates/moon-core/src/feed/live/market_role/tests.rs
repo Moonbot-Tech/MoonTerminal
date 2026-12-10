@@ -17,6 +17,7 @@ fn a_new_client_reapplies_the_retained_complete_plan() {
     let mut role = MarketRoleState {
         desired: Some(MarketPlan::new(false, Vec::new(), Vec::new(), None)),
         applied: Some(MarketPlan::new(false, Vec::new(), Vec::new(), None)),
+        ..Default::default()
     };
     role.begin_client();
 
@@ -52,4 +53,45 @@ fn reconcile_orderbook_subs_matches_desired_when_every_call_succeeds() {
     let applied = vec!["BB".to_string(), "CC".to_string()];
     let live = super::reconcile_orderbook_subs(&desired, &applied, |_| true, |_| true);
     assert_eq!(live, desired);
+}
+
+#[test]
+fn exact_agent_book_names_share_ownership_without_enabling_the_market_role() {
+    let mut role = MarketRoleState::default();
+    role.update(false, Vec::new(), Vec::new(), None);
+    role.set_agent_books(
+        ["DOGEUSDT", "ETHUSDT", "DOGEUSDT"]
+            .into_iter()
+            .map(str::to_owned),
+    );
+    assert!(!role.is_provider());
+    assert_eq!(role.desired_books, ["DOGEUSDT", "ETHUSDT"]);
+    let applied = role.desired_books.clone();
+    role.set_agent_books(["ETHUSDT", "DOGEUSDT"].into_iter().map(str::to_owned));
+    let mut released = Vec::new();
+    let unchanged = reconcile_orderbook_subs(
+        &role.desired_books,
+        &applied,
+        |_| panic!("no new owner"),
+        |market| {
+            released.push(market.to_owned());
+            true
+        },
+    );
+    assert!(released.is_empty());
+    assert_eq!(unchanged, applied);
+    role.set_agent_books(["ETHUSDT"].into_iter().map(str::to_owned));
+    let remaining = reconcile_orderbook_subs(
+        &role.desired_books,
+        &unchanged,
+        |_| panic!("no new owner"),
+        |market| {
+            released.push(market.to_owned());
+            true
+        },
+    );
+    assert_eq!(released, ["DOGEUSDT"]);
+    assert_eq!(remaining, ["ETHUSDT"]);
+    role.begin_client();
+    assert!(role.desired_books.is_empty());
 }

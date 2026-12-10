@@ -57,29 +57,41 @@ impl ChartTextWanted {
         })
     }
 
-    /// Send the retained demand and start the repair interval only after a successful send.
-    pub(in crate::feed::live) fn send(&mut self, client: &MoonClient, server_id: u64) {
+    /// One-shot filter demand for a Station client. The regular intent stays intact.
+    pub(in crate::feed::live) fn request_filters(
+        client: &MoonClient,
+        market: &str,
+    ) -> Result<(), moonproto::MoonClientError> {
+        client.chart_text().set_visible_market(market, true, false)
+    }
+
+    /// Apply the regular demand and record SDK queue acceptance for later repair.
+    pub(in crate::feed::live) fn apply_intent(
+        &mut self,
+        client: &MoonClient,
+        now: Instant,
+    ) -> Result<(), moonproto::MoonClientError> {
         let result = if self.need_filters && !self.market.is_empty() {
-            client
-                .chart_text()
-                .set_visible_market(&self.market, true, false)
+            Self::request_filters(client, &self.market)
         } else {
             client.chart_text().clear_visible_market()
         };
-        match result {
-            Ok(()) => {
-                self.applied = true;
-                self.last_sent = Some(Instant::now());
-            }
-            Err(error) => {
-                self.applied = false;
-                log::debug!(
-                    "core {} set chart text market={} filters={} failed: {error}",
-                    crate::feed::core_label(server_id),
-                    self.market,
-                    self.need_filters
-                );
-            }
+        self.applied = result.is_ok();
+        if self.applied {
+            self.last_sent = Some(now);
+        }
+        result
+    }
+
+    /// Send the retained demand through the same coordinator used by restoration.
+    pub(in crate::feed::live) fn send(&mut self, client: &MoonClient, server_id: u64) {
+        if let Err(error) = self.apply_intent(client, Instant::now()) {
+            log::debug!(
+                "core {} set chart text market={} filters={} failed: {error}",
+                crate::feed::core_label(server_id),
+                self.market,
+                self.need_filters
+            );
         }
     }
 }

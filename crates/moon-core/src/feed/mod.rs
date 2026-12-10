@@ -28,6 +28,7 @@ pub use core_label::{clear_core_name, core_label, set_core_name};
 pub use core_order_lines::{CoreLineFigure, CoreLineSegment, CoreOrderLines};
 pub use live::{FieldMask, percentage_stop_price, percentage_take_price};
 pub use mode_advice::{SiblingOutcome, suggest_alternate_mode};
+pub(crate) use moon_strategy_ops::fields::strat_display_name;
 pub use moon_strategy_ops::fields::{
     field_text_is_valid, strat_kind_name, strategy_kind_is_hidden,
 };
@@ -36,6 +37,7 @@ pub use moon_strategy_ops::{folders as folder_tree, path as strategy_path};
 pub use news::{NewsItem, NewsSnapshot};
 pub use order_gate::FeedRx;
 pub use report_traces::{ArchivedLineKind, ArchivedOrderTrace, ReportTracesOutcome};
+pub(crate) use strategies::fmt_field;
 pub use types::*;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -526,6 +528,9 @@ impl OrderStopsForm {
 pub enum CoreCmd {
     /// Owner-authorized automation, checked again by the feed before submission.
     Automation(Box<crate::automation::Submission>),
+    MarketProbe(crate::automation::markets::MarketProbe),
+    /// A finite Station-only order-book observation.
+    ObserveBook(Box<crate::automation::markets::BookRequest>),
     /// Desired market role of the core as full state, not a delta.
     ///
     /// With `provider=true`, the core retains every exchange trade through
@@ -566,7 +571,9 @@ pub enum CoreCmd {
     /// Logically delete one core strategy by `id` using `TStratDelete` with `folder_path=""`. Its
     /// history remains in `strat_db`, and the UI can restore it under the same ID. The UI enforces
     /// that only unchecked strategies can be deleted before sending the command.
-    DeleteStrategy { id: u64 },
+    DeleteStrategy {
+        id: u64,
+    },
     /// Delete one strategy only if both the live snapshot and any full-list sync already queued to
     /// MoonProto still match the caller's complete placements. This prevents a queued move from
     /// changing which folder the purge should clean after the strategy disappears.
@@ -576,7 +583,9 @@ pub enum CoreCmd {
     },
     /// Delete an entire folder by path using `TStratDelete` with `strategy_id=0`.
     /// The server removes the folder and its contents; the calling UI owns any safety checks.
-    DeleteFolder { path: String },
+    DeleteFolder {
+        path: String,
+    },
     /// Delete a folder only if the live snapshot and any full-list sync already queued to MoonProto
     /// still match the caller's placements. The protocol itself has no conditional precondition,
     /// so the handler fails closed when either local view is absent or changed.
@@ -588,7 +597,9 @@ pub enum CoreCmd {
     /// each strategy to the full set through `StrategySnapshot::new`, assigns `max + 1` from the
     /// target core, converts string fields through the schema, sets `last_date=now`, and sends one
     /// `sync_local_strategies` per core.
-    CreateStrategies { specs: Vec<NewStrategySpec> },
+    CreateStrategies {
+        specs: Vec<NewStrategySpec>,
+    },
     /// Restore a deleted strategy under its previous ID, preserving version history and
     /// order-profit joins through `strategyid`. The feed inserts a snapshot carrying that ID into
     /// the full set. `sync_local_strategies` sends the client ID unchanged, and the core accepts
@@ -624,12 +635,16 @@ pub enum CoreCmd {
     /// deletes every empty folder the list omits — and a tree assembled by a window is assembled
     /// from a snapshot that may already be stale, which turns a create into a silent delete of
     /// whatever arrived meanwhile. The feed owns the list; this says only what to add to it.
-    AddFolder { path: String },
+    AddFolder {
+        path: String,
+    },
     /// Remove one folder and everything under it from the core's tree.
     ///
     /// For a folder that holds no strategy; rows are deleted separately and first. Same reasoning
     /// as [`CoreCmd::AddFolder`]: the intent travels, the list is built where it is known.
-    RemoveFolder { path: String },
+    RemoveFolder {
+        path: String,
+    },
     /// Rearrange the core's strategy list. `order` is the complete desired id sequence.
     ///
     /// The sequence itself is the payload: moonproto synchronizes strategy order as the row order
@@ -641,7 +656,9 @@ pub enum CoreCmd {
     /// Ids the core does not have are ignored, and ids the core has but `order` omits keep their
     /// relative places at the end, so a list that raced with a create or a delete still reorders
     /// what it does name instead of dropping anything.
-    ReorderStrategies { order: Vec<u64> },
+    ReorderStrategies {
+        order: Vec<u64>,
+    },
     /// Transfer an asset between wallets of one core through drag and drop in the Assets tree.
     /// `from` and `to` are Spot, Futures, or Quarterly wallets; `qty` is in the base coin.
     TransferAsset {
@@ -703,16 +720,23 @@ pub enum CoreCmd {
     },
     /// Move or replace an existing core order by `uid` at a new price, as when dragging its line.
     /// This becomes moonproto `orders().move_order`.
-    MoveOrder { uid: u64, new_price: f64 },
+    MoveOrder {
+        uid: u64,
+        new_price: f64,
+    },
     /// Cancel a core order by `uid` through moonproto `orders().cancel`.
-    CancelOrder { uid: u64 },
+    CancelOrder {
+        uid: u64,
+    },
     /// Force the cancellation of a stuck order by `uid` through moonproto `orders().force_cancel`
     /// (MoonBot 7.73 N2+). A sibling of [`Self::CancelOrder`], never a flag on it: the core stops
     /// tracking the order after three unconfirmed checks and keeps cancelling in the background,
     /// so the order may stay open on the exchange — a different promise from an ordinary cancel.
     /// The runtime picks the active BUY or SELL leg and sends nothing for any other status; an
     /// older core ignores the request. Offer it only where `CoreFeatures::force_cancel_gate` does.
-    ForceCancelOrder { uid: u64 },
+    ForceCancelOrder {
+        uid: u64,
+    },
     /// Toggle the SL, TS, or VStop flag of one core order by `uid`, as triggered by a cell click in
     /// the Orders table. The feed reads the retained order snapshot and flips the requested flag
     /// while preserving its level, spread, and percentage or fixed mode. It sends
@@ -735,7 +759,10 @@ pub enum CoreCmd {
     /// enabling, disabling, using a fixed price, or returning to the global level. SL, TS, and TP
     /// are combined into one `update_stops`, with untouched groups preserved effectively as in
     /// `SetOrderStop`; VStop uses a separate `update_vstop`. See `feed::order_edit`.
-    UpdateOrderStopsForm { uid: u64, form: OrderStopsForm },
+    UpdateOrderStopsForm {
+        uid: u64,
+        form: OrderStopsForm,
+    },
     /// Soft-delete (`deleted=true`) or restore (`false`) report rows on this core, addressed by
     /// `newrecid` ranges and singles from the Report selection commands. The core commits it to
     /// its report database and echoes `ReportEvent::RowsDeleted` to all subscribers, which flips
@@ -753,12 +780,16 @@ pub enum CoreCmd {
     /// failed outcome after its own timeout. The feed does not send it at once: it goes to the
     /// head of the connection's paced trace queue (`live::trace_backfill`), ahead of the startup
     /// backfill, and the answer is filed in the local archive before it is reported.
-    RequestReportTraces { report_uid: i64 },
+    RequestReportTraces {
+        report_uid: i64,
+    },
     /// Ask the core for the order lines its chart still keeps on one market (MoonBot 7.73 N5+,
     /// `orders().request_lines`). The answer arrives as [`FeedMsg::CoreOrderLines`]; a failure is
     /// only logged. Asked once per chart opening, never on a timer: the core's lines change only
     /// as orders close, and those the terminal sees for itself.
-    RequestOrderLines { market: String },
+    RequestOrderLines {
+        market: String,
+    },
     /// Targeted `ClientSettings` edit from the toolbar, such as TP, SL, or sell-preset selection.
     /// The feed patches the retained settings snapshot through its helper and sends it in full
     /// with `settings().send`.
@@ -784,7 +815,10 @@ pub enum CoreCmd {
     /// A DELTA rather than an edited `CoreConfig`, unlike every other safe-share write: the core
     /// writes this list too, so the state is carried and the list is rebuilt at SEND time — see
     /// `feed::live::shared_config::SharedConfigSequence::enqueue_fav_market`.
-    SetFavMarket { market: String, on: bool },
+    SetFavMarket {
+        market: String,
+        on: bool,
+    },
     /// Synchronize complete visible group exit settings through the per-core serializer.
     SyncGroupExit(crate::config::GroupExitSettings),
     /// Toggle account hedge mode for dual-side positions. This performs a live exchange action
@@ -793,26 +827,39 @@ pub enum CoreCmd {
     /// Set leverage for one market from the toolbar's Lev Apply button. This performs a live
     /// exchange action through the Engine API's `account().set_leverage`; the new value returns in
     /// the market's balance push as `leverage_x` and updates the leverage map in assets.
-    SetLeverage { market: String, leverage: i32 },
+    SetLeverage {
+        market: String,
+        leverage: i32,
+    },
     /// Toggle market-level panic sell from the chart button. This is a live action translated to
     /// moonproto `orders().switch_panic_sell_by_market(market, on)`, which toggles panic sell on
     /// the market's orders.
-    PanicSellMarket { market: String, on: bool },
+    PanicSellMarket {
+        market: String,
+        on: bool,
+    },
     /// Toggle panic sell for one order by `uid` through `TTurnPanicSellCommand`. A sell-line drag
     /// clears this order's panic flag before `move_order`; otherwise the core's panic worker would
     /// restore the previous price. See `AllowedDrop`. This is a live action.
-    TurnOrderPanicSell { uid: u64, on: bool },
+    TurnOrderPanicSell {
+        uid: u64,
+        on: bool,
+    },
     /// Close a market position at market from the Market Sell button on an Assets position row.
     /// moonproto `trade().close_position(ClosePositionParams{market, market_sell:true})`
     /// (`TDoClosePositionCommand`). This performs a live exchange action.
-    MarketSellPosition { market: String },
+    MarketSellPosition {
+        market: String,
+    },
     /// Re-place the closing order of a market position from the Order button on an Assets
     /// position row: moonproto `trade().close_position(ClosePositionParams{market,
     /// market_sell:false})` (`TDoClosePositionCommand`). The core cancels its own sell orders on
     /// the market and places a LIMIT close for the WHOLE current position — the same command as
     /// [`Self::MarketSellPosition`] with the market flag off, and what Moonbot's `Order` button
     /// sends. This performs a live exchange action.
-    LimitClosePosition { market: String },
+    LimitClosePosition {
+        market: String,
+    },
     /// Sell a market's spot token at market from the Market Sell button on an Assets holding row.
     /// This uses moonproto `trade().sell_order(SellOrderParams)` (`TDoSellOrderCommand`), whose
     /// size field carries the account's balance currency rather than the coin — the feed converts
@@ -835,17 +882,28 @@ pub enum CoreCmd {
     /// Cancel pending buy orders for a market from the Cancel Buy button. The feed reads the
     /// retained snapshot, selects the market's pre-fill buy-phase orders in `OS_None` or `BuySet`,
     /// and sends `orders().cancel(uid)` for each. This is a live action.
-    CancelMarketBuys { market: String },
+    CancelMarketBuys {
+        market: String,
+    },
     /// Join all sell orders for a market and position side from a sell-line context menu.
     /// This is a live action translated to moonproto `trade().join_orders(market, side)`.
-    JoinSells { market: String, short: bool },
+    JoinSells {
+        market: String,
+        short: bool,
+    },
     /// Split the specific sell order selected from a line or row into `parts`.
     /// Protocol v4 addresses this live trading action by the server order `uid`.
-    SplitOrder { uid: u64, parts: i32 },
+    SplitOrder {
+        uid: u64,
+        parts: i32,
+    },
     /// Split by market for a hotkey with no selected order.
     /// The feed sends this live trading action only when exactly one active sell
     /// order can be resolved; zero or multiple candidates are a no-op.
-    SplitOrderForMarket { market: String, parts: i32 },
+    SplitOrderForMarket {
+        market: String,
+        parts: i32,
+    },
     /// Shift every live order of one market side by a percent of its price — Moonbot's
     /// "Shift buys/sells ±1%". The core selects the orders (buy phase or sell phase) and does the
     /// arithmetic; this live action carries the market, the side and a WHOLE percent.
@@ -957,7 +1015,9 @@ pub enum CoreCmd {
     ///
     /// `market` is never empty: MoonProto sends an empty name as "every market", so
     /// `SessionManager::reset_market_session` refuses one and the feed drops one too.
-    ResetMarketSession { market: String },
+    ResetMarketSession {
+        market: String,
+    },
     /// Cancel every order for the core from the confirmed core-settings action. This performs a
     /// live exchange action through moonproto `account().cancel_all_orders()`.
     CancelAllOrders,
@@ -975,7 +1035,10 @@ pub enum CoreCmd {
     /// Set the coin blacklist state and text. The feed patches
     /// `use_coins_black_list`/`coins_black_list_text` in the retained settings snapshot and sends
     /// it in full.
-    SetBlacklist { on: bool, text: String },
+    SetBlacklist {
+        on: bool,
+        text: String,
+    },
     /// Edit the core's TEMPORARY blacklist (`TempBL`) as a DELTA, not as a list.
     ///
     /// The wire has no add-one command — the whole settings snapshot is replaced — but the list is
@@ -1009,13 +1072,19 @@ pub enum CoreCmd {
         blob: Vec<u8>,
     },
     /// Disarm and delete a chart alert by `obj_uid` through moonproto `chart_alerts().delete`.
-    ChartAlertDelete { market: String, obj_uid: u64 },
+    ChartAlertDelete {
+        market: String,
+        obj_uid: u64,
+    },
     /// Tell the core which market this client wants strategy-filter chart text for.
     ///
     /// The protocol tracks ONE market per client: `need_filters` asks the core to build the
     /// skip-reason rows MoonBot paints on its own chart; an empty `market` or `need_filters=false`
     /// clears the relay. Ready strings arrive as [`FeedMsg::ChartText`].
-    SetChartText { market: String, need_filters: bool },
+    SetChartText {
+        market: String,
+        need_filters: bool,
+    },
     /// Publish a TEST diagnostic through the core's own detector worker, to prove the channel.
     ///
     /// The only way to see the confirmed-diagnostics path work without waiting for a real fault:
@@ -1029,7 +1098,9 @@ pub enum CoreCmd {
     /// It LEAVES A ROW behind: the first test raises a notification, later ones silently update the
     /// same row, and nothing removes it but [`CoreCmd::ClearProblems`]. That is why the two ship
     /// together; a test button on its own only litters the core.
-    TestProblem { text: String },
+    TestProblem {
+        text: String,
+    },
     /// Clear every confirmed diagnostic and pending hypothesis on one core.
     ///
     /// IRREVERSIBLE, and not scoped to this terminal: the core drops the facts for everyone
@@ -1138,6 +1209,10 @@ impl CoreCmdTx {
             wake,
             latest_market_role,
         }
+    }
+
+    pub(crate) fn wake_sender(&self) -> Sender<()> {
+        self.wake.clone()
     }
 
     /// Queues a command and wakes the live loop.

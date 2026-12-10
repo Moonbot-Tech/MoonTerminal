@@ -189,7 +189,7 @@ pub(super) fn alert_params(s: &StrategySnapshot, schema: Option<&StrategySchema>
 }
 
 /// Formats a strategy field value for read-only display in badges.
-pub(super) fn fmt_field(v: &FieldValue) -> String {
+pub(crate) fn fmt_field(v: &FieldValue) -> String {
     match v {
         FieldValue::Bool(b) => if *b { "Yes" } else { "No" }.to_string(),
         FieldValue::Int32(n) => n.to_string(),
