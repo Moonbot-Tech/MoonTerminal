@@ -39,7 +39,10 @@ pub mod session;
 pub mod settings_diag;
 pub mod station_api;
 pub mod strat_db;
-pub mod strategy_query;
+/// Strategy-name matching shared by report readers and the Strategies window.
+pub mod strategy_query {
+    pub use moon_report_model::strategy_query::*;
+}
 pub mod symbol;
 pub mod telegram;
 pub mod update;

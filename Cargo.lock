@@ -4439,7 +4439,6 @@ dependencies = [
  "toml 0.8.23",
  "toml_edit 0.22.27",
  "touche",
- "unicode-casefold",
  "ureq",
  "uuid",
  "windows-sys 0.61.2",
@@ -4849,6 +4848,7 @@ dependencies = [
  "moon-tape-model",
  "serde",
  "toml 0.8.23",
+ "unicode-casefold",
 ]
 
 [[package]]

@@ -11,6 +11,7 @@ test-fixtures = []
 chrono-tz = "0.10"
 moon-tape-model = { path = "../moon-tape-model" }
 serde = { version = "1", features = ["derive"] }
+unicode-casefold = "0.2"
 
 [dev-dependencies]
 toml = "0.8"

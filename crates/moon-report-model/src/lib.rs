@@ -8,6 +8,7 @@ pub mod report;
 pub mod report_axis;
 pub mod rounding;
 pub mod stats;
+pub mod strategy_query;
 pub mod trade;
 pub mod trade_meta;
 pub mod valuation;
