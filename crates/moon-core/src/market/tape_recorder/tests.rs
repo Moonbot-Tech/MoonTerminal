@@ -3,6 +3,55 @@ use super::*;
 mod queue;
 mod scale;
 
+/// A quick restart keeps trade commands until the stopped writer releases the path.
+#[test]
+fn restart_retries_the_busy_writer_with_trade_commands_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tape.sqlite");
+    let stopped = Recorder::start(path.clone()).unwrap();
+    let writer = stopped.cache.clone();
+    drop(stopped);
+    let trade = TradeId {
+        core: 7,
+        rec_id: 42,
+    };
+    let key = ("CORE_A".to_owned(), "XALPHA".to_owned());
+    let mut pending = vec![
+        Cmd::Opened {
+            exchange: key.0.clone(),
+            market: key.1.clone(),
+            trade,
+            open_ms: 1000,
+            emulator: None,
+        },
+        Cmd::Closed {
+            exchange: key.0.clone(),
+            market: key.1.clone(),
+            venue: None,
+            trade,
+            open_ms: 1000,
+            close_ms: 2000,
+            emulator: None,
+        },
+    ];
+    assert!(start_pending(path.clone(), &mut pending).is_none());
+    assert!(matches!(
+        pending.as_slice(),
+        [Cmd::Opened { .. }, Cmd::Closed { .. }]
+    ));
+    writer.close_fixture(Duration::from_secs(5)).unwrap();
+    let mut restarted = start_pending(path, &mut pending).unwrap();
+    for cmd in pending {
+        restarted.apply(cmd, 2000);
+    }
+    assert!(restarted.tasks[&key].knows(trade));
+    assert!(restarted.peek(trade, 0, 0).is_ok());
+    restarted
+        .cache
+        .close_fixture(Duration::from_secs(5))
+        .unwrap();
+}
+
 /// Build an isolated recorder whose reads and writes share one in-memory cache queue.
 fn chart_recorder() -> Recorder {
     let now = Instant::now();

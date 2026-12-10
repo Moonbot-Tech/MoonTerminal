@@ -512,19 +512,33 @@ fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>) {
         }
         let rec = match recorder.as_mut() {
             Some(rec) => rec,
-            None => match Recorder::start() {
-                Some(rec) => recorder.insert(rec),
-                None => {
-                    pending.clear();
-                    continue;
+            None => {
+                match start_pending(crate::config::paths::tape_recorder_db_path(), &mut pending) {
+                    Some(rec) => recorder.insert(rec),
+                    None => continue,
                 }
-            },
+            }
         };
         let now_ms = crate::util::now_unix_ms_i64();
         for cmd in pending.drain(..) {
             rec.apply(cmd, now_ms);
         }
         rec.tick(Instant::now(), now_ms);
+    }
+}
+
+/// Retry after the previous writer releases its path, keeping the commands for the next pass.
+fn start_pending(path: std::path::PathBuf, pending: &mut Vec<Cmd>) -> Option<Recorder> {
+    match Recorder::start(path) {
+        Ok(recorder) => Some(recorder),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => None,
+        Err(err) => {
+            line(&format!(
+                "not started: could not open the tape store: {err}"
+            ));
+            pending.clear();
+            None
+        }
     }
 }
 
@@ -670,18 +684,14 @@ impl Recorder {
     }
 
     /// Open the recorder's own tape store and initialize catch-up without starting its fetcher.
-    fn start() -> Option<Self> {
-        let path = crate::config::paths::tape_recorder_db_path();
+    fn start(path: std::path::PathBuf) -> std::io::Result<Self> {
         // No size ceiling here: eviction would remove spans before they are compared.
         // Keep them whole until a station runs short of disk
         // ([`free_disk`]), then shrunk by what it must give back.
-        let Ok(cache) = TradeCache::open_evictable(path.clone()) else {
-            line("not started: the database thread could not be spawned");
-            return None;
-        };
+        let cache = TradeCache::open_evictable(path.clone())?;
         line(&format!("started, writing {}", path.display()));
         let now = Instant::now();
-        Some(Self {
+        Ok(Self {
             cache,
             catchup: catchup::RecorderCatchup::default(),
             tasks: HashMap::new(),
