@@ -268,6 +268,21 @@ enum Cmd {
     },
 }
 
+impl Cmd {
+    /// Identify recording work that can justify reopening the store during shutdown.
+    fn records_tape(&self) -> bool {
+        matches!(
+            self,
+            Self::Watch { .. }
+                | Self::Catchup(_)
+                | Self::Backfilled { .. }
+                | Self::CatchupDone(_)
+                | Self::Opened { .. }
+                | Self::Closed { .. }
+        )
+    }
+}
+
 fn cores() -> std::sync::MutexGuard<'static, Vec<Core>> {
     INSTANCE
         .cores
@@ -459,6 +474,7 @@ fn send(cmd: Cmd) {
                 run(
                     &rx,
                     &backfill_rx,
+                    enabled,
                     crate::config::paths::tape_recorder_db_path,
                 )
             })
@@ -481,7 +497,12 @@ fn backfills_first(pending: &mut [Cmd]) {
 }
 
 /// Drain bounded backfills before the settlement event their producer sends afterwards.
-fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>, path: impl Fn() -> std::path::PathBuf) {
+fn run(
+    rx: &Receiver<Cmd>,
+    backfill_rx: &Receiver<Cmd>,
+    enabled: impl Fn() -> bool,
+    path: impl Fn() -> std::path::PathBuf,
+) {
     let mut recorder: Option<Recorder> = None;
     let mut pending = Vec::new();
     loop {
@@ -503,7 +524,7 @@ fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>, path: impl Fn() -> std::
             let Cmd::Shutdown { reply, retry_until } = pending.remove(at) else {
                 return;
             };
-            let drained = drain_shutdown(recorder.take(), pending, path, retry_until);
+            let drained = drain_shutdown(recorder.take(), pending, enabled(), path, retry_until);
             let _ = reply.send(drained);
             return;
         }
@@ -530,16 +551,17 @@ fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>, path: impl Fn() -> std::
     }
 }
 
-/// Wait out a previous writer's lease before applying the final commands in their queue order.
+/// Drain an existing writer. Reopen for pending recording work only while recording is enabled.
 fn drain_shutdown(
     recorder: Option<Recorder>,
     pending: Vec<Cmd>,
+    enabled: bool,
     path: impl FnOnce() -> std::path::PathBuf,
     retry_until: Instant,
 ) -> bool {
     let mut recorder = match recorder {
         Some(recorder) => recorder,
-        None if pending.is_empty() => return true,
+        None if !enabled || !pending.iter().any(Cmd::records_tape) => return true,
         None => {
             let path = path();
             loop {

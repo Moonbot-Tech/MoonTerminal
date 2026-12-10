@@ -4,6 +4,56 @@ mod queue;
 mod retention;
 mod scale;
 
+/// A pending read or a backfill that raced with disabling capture must not open the store.
+#[test]
+fn shutdown_does_not_open_a_store_for_a_pending_peek() {
+    for (enabled, raced_backfill) in [(false, false), (true, false), (false, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tape.sqlite");
+        let (events, rx) = mpsc::channel();
+        let (backfill, backfill_rx) = mpsc::channel();
+        let (peek_reply, peek_done) = mpsc::channel();
+        let (reply, done) = mpsc::channel();
+        if raced_backfill {
+            backfill
+                .send(Cmd::Backfilled {
+                    exchange: "CORE_A".into(),
+                    market: "XALPHA".into(),
+                    file: Coverage::one((1000, 2000)),
+                    ticks: vec![],
+                })
+                .unwrap();
+        }
+        events
+            .send(Cmd::Peek {
+                trade: TradeId {
+                    core: 7,
+                    rec_id: 42,
+                },
+                lead_ms: 0,
+                tail_ms: 0,
+                reply: peek_reply,
+            })
+            .unwrap();
+        events
+            .send(Cmd::Shutdown {
+                reply,
+                retry_until: Instant::now() + SHUTDOWN_SYNC,
+            })
+            .unwrap();
+        run(&rx, &backfill_rx, || enabled, || path.clone());
+        assert!(done.try_recv().unwrap());
+        assert!(
+            !path.exists(),
+            "shutdown opened a tape with enabled={enabled}, raced_backfill={raced_backfill}"
+        );
+        assert!(matches!(
+            peek_done.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+    }
+}
+
 /// A pending backfill is filed before shutdown acknowledges a contended restart.
 #[test]
 fn shutdown_drains_pending_backfill_after_writer_releases_lease() {
@@ -30,10 +80,15 @@ fn shutdown_drains_pending_backfill_after_writer_releases_lease() {
         .unwrap();
     let target = path.clone();
     let worker = std::thread::spawn(move || {
-        run(&rx, &backfill_rx, || {
-            opening.send(()).unwrap();
-            target.clone()
-        });
+        run(
+            &rx,
+            &backfill_rx,
+            || true,
+            || {
+                opening.send(()).unwrap();
+                target.clone()
+            },
+        );
     });
     started.recv_timeout(SHUTDOWN_SYNC).unwrap();
     assert!(matches!(done.try_recv(), Err(mpsc::TryRecvError::Empty)));
