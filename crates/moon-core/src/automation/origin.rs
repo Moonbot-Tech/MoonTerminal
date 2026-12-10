@@ -47,7 +47,7 @@ pub struct ConnectionOrigin {
     // The SDK exposes ServerInfo by reference. Holding one snapshot pins its allocation so an
     // in-place refresh with identical fields still changes identity, without address reuse.
     identity_pin: Option<Arc<MoonStateSnapshot>>,
-    market: MarketIdentity,
+    market: Option<MarketIdentity>,
     account: Option<AccountIdentity>,
     reconnects: u32,
     port_changes: u32,
@@ -63,13 +63,14 @@ impl std::fmt::Debug for ConnectionOrigin {
 }
 
 impl ConnectionOrigin {
-    /// Mint a transport proof only for the process whose identity this feed already published.
+    /// Mint a proof from the feed's current transport and identity allocation.
+    /// A reported venue also requires the SDK's confirmed identity.
     pub(crate) fn capture(
         client: &Arc<MoonClient>,
         feed_identity: &Arc<MoonStateSnapshot>,
     ) -> Option<Self> {
         let status = client.startup_status();
-        let market = MarketIdentity::from_info(feed_identity.server_info())?;
+        let market = MarketIdentity::from_info(feed_identity.server_info());
         let origin = Self {
             client: Arc::downgrade(client),
             market,
@@ -81,6 +82,12 @@ impl ConnectionOrigin {
         (status.state == StartupState::Ready && origin.current(client)).then_some(origin)
     }
 
+    /// Legacy feeds can qualify saved observations without a reported exchange.
+    /// Only a proof with a market identity may authorize a venue-scoped operation.
+    pub(crate) fn has_market_identity(&self) -> bool {
+        self.market.is_some()
+    }
+
     /// Same confirmed identity, venue, transport generation and account as at capture.
     fn same_source(
         &self,
@@ -89,10 +96,11 @@ impl ConnectionOrigin {
         identity_current: bool,
         account: Option<AccountIdentity>,
     ) -> bool {
-        identity_current
-            && self.market.matches(info)
-            && self.same_transport(status)
-            && self.account == account
+        let identity_matches = self.market.as_ref().map_or_else(
+            || info.exchange_code.is_none(),
+            |market| identity_current && market.matches(info),
+        );
+        identity_matches && self.same_transport(status) && self.account == account
     }
 
     /// Still Ready on the transport generation (reconnect and local-port counters) of the capture.

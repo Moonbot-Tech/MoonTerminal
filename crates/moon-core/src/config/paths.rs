@@ -28,6 +28,14 @@ pub fn station_mcp_auth() -> PathBuf {
     data_dir().join("mcp-auth.json")
 }
 
+/// Socket file in the Station's runtime directory for the separately scoped Unix agent.
+pub const STATION_LOCAL_AGENT_SOCKET_FILE: &str = "agent.sock";
+
+/// The local agent's private action journal, separate from existing MCP grants.
+pub fn station_local_agent_audit() -> PathBuf {
+    data_dir().join("local-agent").join("audit.json")
+}
+
 /// Last complete MoonDoc snapshot; replacing one file cannot mix documentation revisions.
 pub fn station_mcp_knowledge() -> PathBuf {
     data_dir().join("mcp-knowledge.json")

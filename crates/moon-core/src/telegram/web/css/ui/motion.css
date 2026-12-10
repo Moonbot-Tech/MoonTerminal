@@ -1,0 +1,58 @@
+/* Tab slides and the pull-to-refresh disc.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+/* A tab change slides the new pane in from the side the user moved toward. */
+section.enter-right {
+    animation: pane-in-right 0.18s ease-out;
+}
+
+section.enter-left {
+    animation: pane-in-left 0.18s ease-out;
+}
+
+@keyframes pane-in-right {
+    from { opacity: 0.4; transform: translateX(18px); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes pane-in-left {
+    from { opacity: 0.4; transform: translateX(-18px); }
+    to { opacity: 1; transform: none; }
+}
+
+/* Pull-to-refresh disc: rises from under the header while the list is pulled down. */
+.pull-refresh {
+    position: fixed;
+    top: var(--header-h, 52px);
+    left: 50%;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--hint);
+    box-shadow: 0 2px 8px var(--shadow-soft);
+    opacity: 0;
+    transform: translate(-50%, -44px);
+    pointer-events: none;
+    transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.pull-refresh.pulling {
+    transition: none;
+}
+
+.pull-refresh.armed {
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+.pull-refresh svg {
+    width: 22px;
+    height: 22px;
+}

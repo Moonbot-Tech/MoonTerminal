@@ -165,6 +165,8 @@ pub struct AutomationTrade<'a> {
     pub profit_pct: Option<f64>,
     /// Entry volume converted to USDT, when both inputs are available.
     pub volume_usdt: Option<f64>,
+    /// Entry notional before applying the valuation rate.
+    pub volume_native: Option<f64>,
     /// Normalized reason the trade closed.
     pub reason: Reason,
     /// Current strategy name or its historical label or id fallback.
@@ -268,6 +270,7 @@ pub fn decode_automation_trade<'a>(
         profit_native: profit_native.number(),
         profit_usdt: profit_usdt.number(),
         profit_pct: profit_pct.number(),
+        volume_native: volume.number(),
         volume_usdt: volume
             .number()
             .zip(rate.number())

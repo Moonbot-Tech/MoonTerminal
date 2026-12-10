@@ -51,6 +51,9 @@ fn brief(stats: &Stats) -> Value {
         "profit_factor_state".into(),
         json!(stats.profit_factor_state()),
     );
+    if let Some(counts) = stats::usdt_coverage(stats) {
+        metrics.insert("usdt_coverage".into(), counts);
+    }
     metrics.into()
 }
 
@@ -85,35 +88,63 @@ pub fn whatif(scope: &Scope, args: WhatIfArgs) -> Result<Value> {
     // The variant is matched on the same trades; its entry values sit at the front of each
     // trade's list, in the order requested above.
     let removed = super::filter::residual(&args.variant, &entry)?;
-    let side = |part: &[Trade]| {
-        let (gone, kept): (Vec<&Trade>, Vec<&Trade>) = part.iter().partition(|&t| {
-            (ids.is_empty() || ids.contains(&(t.sid as i64)))
-                && (args.variant.side.is_none()
-                    || args.variant.side
-                        == Some(if t.short {
-                            super::filter::Side::Short
-                        } else {
-                            super::filter::Side::Long
-                        }))
-                && removed.keeps(t)
-        });
-        json!({"fact": brief(&stats::of(part.iter())), "variant": brief(&stats::of(kept)), "removed": brief(&stats::of(gone))})
+    let matches = |t: &Trade| {
+        (ids.is_empty() || ids.contains(&(t.sid as i64)))
+            && (args.variant.side.is_none()
+                || args.variant.side
+                    == Some(if t.short {
+                        super::filter::Side::Short
+                    } else {
+                        super::filter::Side::Long
+                    }))
+            && removed.keeps(t)
     };
-    let (train, holdout) = split(&loaded.trades, args.holdout_pct);
+    Ok(removal_view(&loaded, args.holdout_pct, matches))
+}
+
+/// Project a removal-only comparison and expose the observed support on both sides.
+fn removal_view(
+    loaded: &trade::Loaded,
+    holdout_pct: u32,
+    matches: impl Fn(&Trade) -> bool,
+) -> Value {
+    let side = |part: &[Trade]| {
+        let (gone, kept): (Vec<&Trade>, Vec<&Trade>) =
+            part.iter().partition(|trade| matches(trade));
+        let fact = stats::of(part.iter());
+        let variant = stats::of(kept.iter().copied());
+        let removed = stats::of(gone.iter().copied());
+        let trade_support = match (fact.trades, variant.trades) {
+            (0, _) => "no_factual_trades",
+            (_, 0) => "all_trades_removed",
+            (_, 1) => "one_trade_retained",
+            _ => "multiple_trades_retained",
+        };
+        json!({"fact":brief(&fact),"variant":brief(&variant),"removed":brief(&removed),
+            "support":{"fact_rows":part.len(),"removed_rows":gone.len(),
+                "retained_rows":kept.len(),"trade_support":trade_support}})
+    };
+    let (train, holdout) = split(&loaded.trades, holdout_pct);
+    let holdout_status = match (holdout_pct, holdout.is_empty()) {
+        (0, _) => "not_requested",
+        (_, true) => "empty",
+        _ => "observed",
+    };
     let totals = stats::of(&loaded.trades);
-    Ok(json!({
+    json!({
         "train": side(train),
         "holdout": side(holdout),
-        "holdout_pct": args.holdout_pct,
+        "holdout_pct": holdout_pct,
+        "holdout_status": holdout_status,
         "split": {
             "rule":"All filtered replica rows ordered by close_utc_ms, core, new_rec_id; holdout has floor(rows * pct / 100) rows before variant removal. Equal close times may straddle the cut; legacy rows can tie on all keys.",
             "train_rows":train.len(), "holdout_rows":holdout.len(),
             "last_train_close_ms":train.last().map(|t| t.close_ms),
             "first_holdout_close_ms":holdout.first().map(|t| t.close_ms)
         },
-        "coverage": super::aggregate::coverage(&loaded, &totals),
-        "model": "Only removes the matching trades; it cannot know which other entry a freed slot would have taken. Trust a gain that holds on the holdout part.",
-    }))
+        "coverage": super::aggregate::coverage(loaded, &totals),
+        "model": "Historical removal-only comparison over available rows. Zero retained rows means the calculation removed every row in that partition. Replacement entries and future applicability are unknown.",
+    })
 }
 
 /// Arguments of `blacklist_candidates`.

@@ -19,9 +19,9 @@ use moon_core::session::{BalanceState, CoreRunState};
 use moon_core::telegram::report::ReportRequest;
 use moon_core::telegram::web::MiniAppApiError;
 use moon_core::telegram::web::dto::{
-    CoinBalanceDto, CoinRefDto, CoreBalanceFigureDto, CoreStatusDto, CoreStrategiesDto, CoresDto,
-    ExchangeBalanceDto, OrdersDto, ReportDto, ReportPeriodDto, StrategiesDto, StrategyDto,
-    StrategyFolderDto, TradesDto,
+    ChartCoreDto, CoinBalanceDto, CoinRefDto, CoreBalanceFigureDto, CoreStatusDto,
+    CoreStrategiesDto, CoresDto, ExchangeBalanceDto, OrdersDto, ReportDto, ReportPeriodDto,
+    StrategiesDto, StrategyDto, StrategyFolderDto, TradesDto,
 };
 use moon_core::util::fmt;
 
@@ -495,11 +495,7 @@ pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, Mi
         let run = data.map(CoreRunState::from_core).unwrap_or_default();
         let (status, sys, fault, reading, coins) = match data {
             Some(core) => {
-                let reading = BalanceFigures {
-                    state: core.balance_state(),
-                    free: core.assets.global.free_usdt,
-                    total: core.assets.global.total_usdt,
-                };
+                let reading = balance_reading(core);
                 let coins = coin_rows(
                     &core.assets,
                     &core.transfer_assets,
@@ -581,6 +577,33 @@ pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, Mi
         excluded: grand.excluded,
         per_exchange,
     })
+}
+
+/// One core's account balance as the Cores tab and the terminal's header read it: free and total
+/// in USDT, with the store's trust state.
+fn balance_reading(core: &CoreData) -> BalanceFigures {
+    BalanceFigures {
+        state: core.balance_state(),
+        free: core.assets.global.free_usdt,
+        total: core.assets.global.total_usdt,
+    }
+}
+
+/// The core a market chart reads, named `name` as the chat's core list names it, with its
+/// balance — the same figure its Cores row shows, so the two never disagree.
+pub(super) fn chart_core(host: &dyn TgHost, core: u64, name: String) -> ChartCoreDto {
+    let reading = host.session().store().core(core).map_or(
+        BalanceFigures {
+            state: BalanceState::Awaiting,
+            free: 0.0,
+            total: 0.0,
+        },
+        balance_reading,
+    );
+    ChartCoreDto {
+        name,
+        balance: core_balance_figure(reading),
+    }
 }
 
 /// Free and total for one core. Empty text when the reading cannot be shown or summed.

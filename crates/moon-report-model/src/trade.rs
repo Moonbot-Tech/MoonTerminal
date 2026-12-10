@@ -86,6 +86,8 @@ pub trait ClosedTrade {
     fn profit_pct(&self) -> Option<f64>;
     /// Valued entry notional when available.
     fn volume_usdt(&self) -> Option<f64>;
+    /// Entry notional in its native quote when available.
+    fn volume_native(&self) -> Option<f64>;
     /// Normalized reason the trade closed.
     fn reason(&self) -> Reason;
     /// Current strategy name or its fallback.
@@ -137,6 +139,8 @@ pub struct TradeFacts {
     pub profit_pct: Option<f64>,
     /// Valued entry notional when available.
     pub volume_usdt: Option<f64>,
+    /// Entry notional in its native quote when available.
+    pub volume_native: Option<f64>,
     /// Normalized reason the trade closed.
     pub reason: Reason,
     /// Current strategy name or its fallback.
@@ -202,6 +206,10 @@ impl ClosedTrade for TradeFacts {
         self.volume_usdt
     }
 
+    fn volume_native(&self) -> Option<f64> {
+        self.volume_native
+    }
+
     fn reason(&self) -> Reason {
         self.reason
     }
@@ -239,6 +247,7 @@ impl TradeFacts {
             profit_usdt: Some(profit),
             profit_pct: Some(profit),
             volume_usdt: Some(100.0),
+            volume_native: Some(100.0),
             reason: Reason::SellPrice,
             name: format!("#{sid}"),
             name_at_trade: None,

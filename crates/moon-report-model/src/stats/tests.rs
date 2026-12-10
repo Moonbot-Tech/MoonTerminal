@@ -68,7 +68,7 @@ fn an_unvalued_funding_row_is_counted_not_summed() {
     funding.profit_usdt = None;
     let stats = of([TradeFacts::sample(1, 7, "ACE", 1, 2.0), funding].iter());
     assert_eq!(stats.value("unvalued"), Some(1.0));
-    assert_eq!(stats.value("funding_usdt"), Some(0.0));
+    assert_eq!(stats.value("funding_usdt"), None);
     assert_eq!(
         stats.value("max_drawdown_usdt"),
         Some(0.0),
@@ -106,7 +106,7 @@ fn issue54_finite_ninety_nine_is_distinct_from_zero_gross_loss() {
         "undefined_zero_over_zero"
     );
     assert_eq!(of([&missing]).value("losses"), None);
-    assert!(of([&missing]).native.is_empty());
+    assert_eq!(of([&missing]).native_stats["USDT"].profit_sum(), None);
 }
 
 /// Fold each group's input subsequence, even when tied close times have unsorted recorder ids.

@@ -1,6 +1,7 @@
 use super::*;
 use moon_core::config::ChartGraphicsCfg;
 use moon_core::feed::{OrderRow, OrderTrace, OrderTracePoint};
+use moon_core::session::order_lines::OrderLineStore;
 use moon_core::util::time::now_unix_ms;
 
 /// Measures geometry for the knot count of a day at one reprice per 5 seconds. Updates are
@@ -23,10 +24,10 @@ fn bench_day_of_order_reprices_geometry() {
     for _ in 0..31 {
         let start = std::time::Instant::now();
         build_order_geometry(
-            &store,
+            store.market_draw_orders("COIN_A", OrdersStyle::default().max_closed_orders as usize),
+            Some(&HashMap::new()),
             &[],
             None,
-            "COIN_A",
             &OrdersStyle::default(),
             &ChartGraphicsCfg::default(),
             true,
@@ -78,6 +79,7 @@ fn scale_probe_order(uid: u64, market: String, closed: bool, points: usize) -> O
         create_time_ms: 1_000.0,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         price: 11.0,
         fill_pct: 0.0,
         strat: "UNIT_01".into(),
@@ -144,10 +146,13 @@ fn bench_goal_b_order_geometry_revision() {
     for _ in 0..30 {
         for store in &stores {
             build_order_geometry(
-                black_box(store),
+                black_box(store).market_draw_orders(
+                    "XALPHAUSDT",
+                    OrdersStyle::default().max_closed_orders as usize,
+                ),
+                Some(&HashMap::new()),
                 &[],
                 None,
-                "XALPHAUSDT",
                 &OrdersStyle::default(),
                 &ChartGraphicsCfg::default(),
                 true,
@@ -208,6 +213,7 @@ fn test_order_with_buy_trace() -> OrderRow {
         create_time_ms: 1_000.0,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         price: 61_000.0,
         fill_pct: 0.0,
         strat: "test".into(),
@@ -285,10 +291,10 @@ fn draw_order_segments(
     let mut segs = Vec::new();
     let mut markers = Vec::new();
     build_order_geometry(
-        store,
+        store.market_draw_orders("BTCUSDT", style.max_closed_orders as usize),
+        Some(&HashMap::new()),
         &[],
         None,
-        "BTCUSDT",
         style,
         graphics,
         true,
@@ -319,10 +325,10 @@ fn draw_order_markers(
     let mut segs = Vec::new();
     let mut markers = Vec::new();
     build_order_geometry(
-        store,
+        store.market_draw_orders("BTCUSDT", style.max_closed_orders as usize),
+        Some(&HashMap::new()),
         &[],
         None,
-        "BTCUSDT",
         style,
         graphics,
         true,
@@ -426,10 +432,10 @@ fn an_order_dated_only_by_its_exit_survives_a_window_before_its_creation() {
     let mut markers = Vec::new();
     // A window that ends before the fallback creation but holds the exit line's start.
     build_order_geometry(
-        &store,
+        store.market_draw_orders("BTCUSDT", OrdersStyle::default().max_closed_orders as usize),
+        Some(&HashMap::new()),
         &[],
         None,
-        "BTCUSDT",
         &OrdersStyle::default(),
         &ChartGraphicsCfg::default(),
         true,
@@ -469,10 +475,10 @@ fn moonshot_zone_keeps_moonbot_fixed_opacity() {
     let mut segs = Vec::new();
     let mut markers = Vec::new();
     build_order_geometry(
-        &store,
+        store.market_draw_orders("BTCUSDT", OrdersStyle::default().max_closed_orders as usize),
+        Some(&HashMap::new()),
         &[],
         None,
-        "BTCUSDT",
         &OrdersStyle::default(),
         &ChartGraphicsCfg::default(),
         true,
@@ -509,10 +515,10 @@ fn server_trace_is_separate_from_active_order_line() {
     let mut segs = Vec::new();
     let mut markers = Vec::new();
     build_order_geometry(
-        &store,
+        store.market_draw_orders("BTCUSDT", OrdersStyle::default().max_closed_orders as usize),
+        Some(&HashMap::new()),
         &[],
         None,
-        "BTCUSDT",
         &OrdersStyle::default(),
         &ChartGraphicsCfg::default(),
         true,
@@ -738,10 +744,10 @@ fn dragging_order_keeps_server_trace_visible() {
     let mut segs = Vec::new();
     let mut markers = Vec::new();
     build_order_geometry(
-        &store,
+        store.market_draw_orders("BTCUSDT", OrdersStyle::default().max_closed_orders as usize),
+        Some(&HashMap::new()),
         &[],
         None,
-        "BTCUSDT",
         &OrdersStyle::default(),
         &ChartGraphicsCfg::default(),
         true,
@@ -875,10 +881,10 @@ fn a_closed_orders_local_staircase_fades_with_the_order() {
     let mut segs = Vec::new();
     let mut markers = Vec::new();
     build_order_geometry(
-        &store,
+        store.market_draw_orders("BTCUSDT", style.max_closed_orders as usize),
+        Some(&HashMap::new()),
         &[],
         None,
-        "BTCUSDT",
         &style,
         &ChartGraphicsCfg::default(),
         true,
@@ -1059,10 +1065,10 @@ fn geometry_for_scaled(
     let mut segs = Vec::new();
     let mut markers = Vec::new();
     build_order_geometry(
-        &store,
+        store.market_draw_orders("BTCUSDT", OrdersStyle::default().max_closed_orders as usize),
+        Some(&HashMap::new()),
         &[],
         None,
-        "BTCUSDT",
         &OrdersStyle::default(),
         graphics,
         true,
@@ -1080,6 +1086,35 @@ fn geometry_for_scaled(
         &mut markers,
     );
     (segs, markers)
+}
+
+/// Closing a session order must draw its entry on the wire fill even if receipt time was earlier.
+#[test]
+fn terminal_session_geometry_keeps_wire_marks_ahead_of_local_time() {
+    let now = now_unix_ms();
+    let graphics = ChartGraphicsCfg {
+        hide_closed_sell_line: false,
+        ..ChartGraphicsCfg::default()
+    };
+    for wire_close in [0.0, now + 5_000.0] {
+        let mut row = filled_order_without_trace(now);
+        row.job_is_done = true;
+        row.entry_fill_time_ms = now + 4_000.0;
+        row.exit_close_time_ms = wire_close;
+        let (segments, markers) = geometry_for_scaled(row, now, 1.0, &graphics);
+        assert!(markers.iter().any(|marker| {
+            marker.price == 60_000.0
+                && marker.shape == MARKER_SHAPE_ARROW_UP
+                && marker.t_rel == 704_000.0
+        }));
+        if wire_close > 0.0 {
+            assert!(
+                segments
+                    .iter()
+                    .any(|line| line.p0 == 61_000.0 && line.t1_rel == 705_000.0)
+            );
+        }
+    }
 }
 
 /// `order_geometry.rs:build_order_geometry` must keep `fill_ms` limited to Buy; applying it to
@@ -1225,10 +1260,10 @@ fn entry_fill_before_a_fallback_creation_is_clamped_to_the_line_start() {
     let mut segs = Vec::new();
     let mut markers = Vec::new();
     build_order_geometry(
-        &store,
+        store.market_draw_orders("BTCUSDT", OrdersStyle::default().max_closed_orders as usize),
+        Some(&HashMap::new()),
         &[],
         None,
-        "BTCUSDT",
         &OrdersStyle::default(),
         &ChartGraphicsCfg::default(),
         true,
@@ -1317,10 +1352,10 @@ fn bright_closed_trades_leave_cancelled_orders_under_closed_alpha() {
     let (mut zones, mut hlines, mut segs, mut markers) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     build_order_geometry(
-        &store,
+        store.market_draw_orders("BTCUSDT", style.max_closed_orders as usize),
+        Some(&HashMap::new()),
         &[],
         None,
-        "BTCUSDT",
         &style,
         &graphics,
         true,
@@ -1457,10 +1492,10 @@ fn filled_repriced_entry_path_stops_at_fill_without_post_fill_risers() {
     let mut segs = Vec::new();
     let mut markers = Vec::new();
     build_order_geometry(
-        &store,
+        store.market_draw_orders("BTCUSDT", OrdersStyle::default().max_closed_orders as usize),
+        Some(&HashMap::new()),
         &[],
         None,
-        "BTCUSDT",
         &OrdersStyle::default(),
         &ChartGraphicsCfg::default(),
         true,
@@ -1640,10 +1675,10 @@ fn moonshot_zone_toggle_hides_only_the_corridor() {
             ..ChartGraphicsCfg::default()
         };
         build_order_geometry(
-            &store,
+            store.market_draw_orders("BTCUSDT", OrdersStyle::default().max_closed_orders as usize),
+            Some(&HashMap::new()),
             &[],
             None,
-            "BTCUSDT",
             &OrdersStyle::default(),
             &graphics,
             true,
@@ -1879,10 +1914,10 @@ fn draw_strategy_segments(
         ..Default::default()
     };
     build_order_geometry(
-        store,
+        store.market_draw_orders("BTCUSDT", style.max_closed_orders as usize),
+        Some(&HashMap::new()),
         rows,
         schema,
-        "BTCUSDT",
         style,
         &graphics,
         true,
@@ -2221,10 +2256,10 @@ fn take_profit_switch_off_hides_only_the_take_profit_line() {
     let draw = |draw_take_profit: bool| {
         let (mut zones, mut hlines, mut segs, mut markers) = Default::default();
         build_order_geometry(
-            &store,
+            store.market_draw_orders("BTCUSDT", OrdersStyle::default().max_closed_orders as usize),
+            Some(&HashMap::new()),
             &[],
             None,
-            "BTCUSDT",
             &OrdersStyle::default(),
             &ChartGraphicsCfg::default(),
             draw_take_profit,

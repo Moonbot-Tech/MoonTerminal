@@ -1,0 +1,6 @@
+{
+  "ok": true,
+  "armed": null,
+  "error": null,
+  "sent": { "side": "long", "price": "0.071200", "size": "700", "usd": 49.84, "planned_sell": "0.071912", "stop_pct": null }
+}

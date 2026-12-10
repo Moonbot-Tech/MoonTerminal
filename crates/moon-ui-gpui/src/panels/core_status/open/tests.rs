@@ -1,7 +1,11 @@
 //! Updates opener routing and one-shot request regressions.
 
-use super::{Route, RouteState, apply_updates_request, route, updates_row_for_core};
+use super::{
+    CommandWindowAction, Route, RouteState, apply_updates_request, command_window_action,
+    dispatch_command_window_action, route, updates_row_for_core,
+};
 use crate::panels::core_status::CoreStatusMode;
+use std::cell::RefCell;
 
 /// Existing docked and detached surfaces must be reused instead of spawning a second panel.
 #[test]
@@ -47,6 +51,64 @@ fn absent_classic_panel_uses_open_route() {
             detached: false,
         }),
         Route::Open
+    );
+}
+
+/// Focusing a docked group must close Commands and minimize Settings, or both owned windows would
+/// remain above Core Status; detached routes must leave the command window alone.
+#[test]
+fn command_window_gets_out_of_the_way_only_for_group_focus() {
+    for state in [
+        RouteState {
+            auto: false,
+            docked: true,
+            detached: false,
+        },
+        RouteState {
+            auto: true,
+            docked: false,
+            detached: true,
+        },
+    ] {
+        assert_eq!(
+            command_window_action(route(state)),
+            CommandWindowAction::CloseAndMinimizeSettings
+        );
+    }
+    for state in [
+        RouteState {
+            auto: false,
+            docked: false,
+            detached: true,
+        },
+        RouteState {
+            auto: false,
+            docked: false,
+            detached: false,
+        },
+    ] {
+        assert_eq!(
+            command_window_action(route(state)),
+            CommandWindowAction::Keep
+        );
+    }
+}
+
+/// Dispatch must issue both Focus requests in order, and must not issue either on other routes.
+#[test]
+fn focus_dispatch_closes_command_then_minimizes_settings() {
+    let calls = RefCell::new(Vec::new());
+    dispatch_command_window_action(
+        CommandWindowAction::CloseAndMinimizeSettings,
+        || calls.borrow_mut().push("close"),
+        || calls.borrow_mut().push("minimize"),
+    );
+    assert_eq!(calls.into_inner(), ["close", "minimize"]);
+
+    dispatch_command_window_action(
+        CommandWindowAction::Keep,
+        || panic!("Keep must not close Commands"),
+        || panic!("Keep must not minimize Settings"),
     );
 }
 

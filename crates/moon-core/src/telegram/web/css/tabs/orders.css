@@ -1,0 +1,105 @@
+/* The open orders pane: order rows, the side badge and their action line.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+/* Order row: the figures on top, the owner's labelled action pair on a line of its own. */
+.order-row {
+    padding-top: var(--sp-2);
+    padding-bottom: var(--sp-2);
+}
+
+.order-main {
+    min-width: 0;
+}
+
+.order-row .order-top {
+    gap: 6px;
+    justify-content: flex-start;
+}
+
+/* Word labels inside the mono figures read in the UI face, without the mono's wide tracking. */
+.order-row .k {
+    font-family: var(--font-ui);
+}
+
+.order-row .order-top .name {
+    flex: 0 1 auto;
+    max-width: none;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: var(--fs-label);
+}
+
+/* Position side badge (LONG / SHORT) on order rows, trade rows and the trade sheet. */
+.order-side {
+    padding: var(--sp-0-25) var(--sp-1);
+    border-radius: var(--r-ctl);
+    background: var(--tint);
+    font-family: var(--font-mono);
+    font-size: var(--fs-mini);
+    font-weight: 600;
+    line-height: 1.4;
+    text-transform: uppercase;
+}
+
+.order-side.pos {
+    color: var(--pos);
+}
+
+.order-side.neg {
+    color: var(--neg);
+}
+
+.order-row .order-change,
+.order-row .order-pnl {
+    font-size: var(--fs-caption);
+}
+
+.order-row .order-change {
+    margin-left: auto;
+}
+
+.order-row .order-pnl {
+    margin-left: 0;
+}
+
+.order-row .order-flow {
+    font-size: var(--fs-small);
+}
+
+/* The action line is its own zone that the row tap never reaches: 12px of dead space above,
+   between and below the buttons keeps them clear of the tappable row and of the next row. */
+.order-row.has-actions {
+    padding-bottom: 0;
+}
+
+.order-row .order-actions {
+    gap: 12px;
+    /* Reach over the row's side padding, so the edges beside the buttons are dead space too. */
+    margin: 0 -16px;
+    padding: var(--sp-3) var(--sp-4);
+    cursor: default;
+}
+
+.order-row .order-actions .cmd {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 var(--sp-3-5);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    border-radius: var(--r-ctl);
+}
+
+/* Side-independent tones: cancel neutral, Panic Sell the danger colour. */
+.order-row .order-actions .cmd-cancel {
+    color: var(--ink);
+    border-color: var(--line);
+    box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.order-row .order-actions .cmd-danger {
+    color: var(--danger);
+    border-color: var(--danger);
+    box-shadow: inset 0 0 0 1px var(--danger);
+}

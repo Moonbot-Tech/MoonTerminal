@@ -3,7 +3,7 @@
 //! One of its six inner tabs is live and five are READ-ONLY, and the difference is worth stating.
 //!
 //! "Orders Controls" is live: its sixteen selectors and one checkbox are
-//! `moon_core::feed::GestureSettings`, which this window both projects and writes — the mouse
+//! `moon_core_settings::GestureSettings`, which this window both projects and writes — the mouse
 //! gestures that place, move and reprice an order, the "move kind" column saying which orders each
 //! gesture addresses, and the switch that makes the short columns follow the long ones.
 //!
@@ -19,7 +19,7 @@
 //! The other five are read-only rather than dead. The terminal DOES project the core's keyboard
 //! bindings (`ManualSettings::core_hotkeys`, `strat_buttons`, `order_sizes`), so what they show are
 //! the core's real ones, decoded through the same `moonbot_import::shortcut` the Settings window
-//! pulls them with. What it may not do is write them back: `moon_core::feed::CORE_FIELDS` — the
+//! pulls them with. What it may not do is write them back: `moon_core_settings::CORE_FIELDS` — the
 //! table every OK of this window is counted and masked from — excludes the whole manual block,
 //! deliberately, so an OK from this window can never touch a manual-trading field. To CHANGE those, the Settings window's Hotkeys tab pulls them into the terminal's own set.
 //!
@@ -38,7 +38,7 @@ use rust_i18n::t;
 
 use moon_core::config::moonbot_import::shortcut;
 use moon_core::config::{MouseGestureBinding, MoveKind};
-use moon_core::feed::{CoreConfig, CoreHotkeyAction, MoveRow};
+use moon_core_settings::{CoreConfig, CoreHotkeyAction, MoveRow};
 
 use crate::design;
 

@@ -9,16 +9,17 @@ use moonproto::{MoonClient, StrategyKind, StrategySchema, StrategySnapshot};
 use super::account_reconciliation::BALANCE_TRACE_LEVEL;
 use super::client_settings::{ClientSettingsSequence, ManualOrder, ManualOrderKind};
 use super::market_role::MarketRoleState;
-use super::shared_config::SharedConfigSequence;
+use super::shared_config::LiveSharedConfig;
 use super::telegram;
 use crate::config::ServerConfig;
 use crate::feed::assets::to_exchange_kind;
 use crate::feed::strategies::{fields_from_text, fv_from_str, storable_edits, strat_kind_name};
 use crate::feed::{
-    CoreCmd, CoreConfigEditEvent, FeedMsg, FeedTx, LatestMarketRole, MarketRoleAssignment,
-    UpdateTarget, order_edit, trade,
+    CoreCmd, FeedMsg, FeedTx, LatestMarketRole, MarketRoleAssignment, UpdateTarget, order_edit,
+    trade,
 };
 use crate::util::now_unix_ms as now_ms;
+use moon_core_settings::CoreConfigEditEvent;
 
 mod automation;
 mod chart_text;
@@ -500,9 +501,8 @@ fn rebuild_sync(
 /// by the caller's own publish block, so a burst of presses costs one snapshot read rather than
 /// one per press. `core_config_events` collects any shared-config edit lifecycle events a queue-drain
 /// send produced; the caller sends them as `FeedMsg::CoreConfigEdit` and stamps their clock, the
-/// same as the events an event-batch-driven `SharedConfigSequence::drive` produces.
-/// `strategy_runtime` is the station automation's proof that a strategy runtime packet arrived on
-/// this connection; only a station `StrategyDelete` reads it, and no terminal command does.
+/// same as the events an event-batch-driven `LiveSharedConfig::drive` produces.
+/// `strategy_proof` carries scoped runtime, saved-list and schema coverage for Station automation.
 pub(super) fn drain_commands(
     cmd_rx: &Receiver<crate::feed::QueuedCmd>,
     tx: &FeedTx,
@@ -516,12 +516,13 @@ pub(super) fn drain_commands(
     local_strat_edits: &mut LocalStratEdits,
     strategy_placements: &mut StrategyPlacementGuard,
     client_settings_sequence: &mut ClientSettingsSequence,
-    shared_config_sequence: &mut SharedConfigSequence,
+    shared_config_sequence: &mut LiveSharedConfig,
     core_config_events: &mut Vec<CoreConfigEditEvent>,
     chart_text: &mut ChartTextWanted,
+    market_probes: &mut super::market_probes::MarketProbes,
     trace_asks: &mut Vec<i64>,
     ready_since: Option<std::time::Instant>,
-    strategy_runtime: Option<&crate::automation::ConnectionOrigin>,
+    strategy_proof: crate::automation::StrategyProofs<'_>,
 ) -> CommandDrain {
     apply_latest_market_role(
         latest_market_role,
@@ -538,11 +539,24 @@ pub(super) fn drain_commands(
             if let CoreCmd::Automation(request) = cmd {
                 let _ = request.reply.try_send(Err(reason.text().into()));
             }
+            if let CoreCmd::MarketProbe(request) = cmd {
+                let _ =
+                    request
+                        .reply
+                        .try_send(crate::automation::markets::MarketProbeReceipt::Failed(
+                            reason.text().into(),
+                        ));
+            }
+            if let CoreCmd::ObserveBook(request) = cmd {
+                request.end("connection_changed", true);
+            }
             if let Some(msg) = super::service::dropped(cmd, reason.text()) {
                 let _ = tx.send(msg);
             }
         };
         match super::stale::recv_fresh(cmd_rx, ready_since, server.id, &mut on_drop) {
+            Ok(CoreCmd::MarketProbe(request)) => market_probes.queued.push(request),
+            Ok(CoreCmd::ObserveBook(request)) => market_probes.queue_book(*request),
             Ok(CoreCmd::Automation(request)) => {
                 if matches!(
                     request.action,
@@ -560,7 +574,7 @@ pub(super) fn drain_commands(
                         client,
                         server.id,
                         &request,
-                        strategy_runtime,
+                        strategy_proof,
                         strategy_placements,
                         local_strat_edits,
                     )
@@ -1128,7 +1142,9 @@ pub(super) fn drain_commands(
                     // One market is selected per core; clear the old store rows before its answer.
                     let _ = tx.send(FeedMsg::ChartText(Vec::new()));
                 }
-                if chart_text.wants(market, need_filters, std::time::Instant::now()) {
+                if chart_text.wants(market, need_filters, std::time::Instant::now())
+                    && !market_probes.chart_active()
+                {
                     chart_text.send(client, server.id);
                 }
             }
@@ -1729,7 +1745,7 @@ pub(super) fn drain_commands(
                     client,
                     server.id,
                 );
-                if chart_text.due(std::time::Instant::now()) {
+                if !market_probes.chart_active() && chart_text.due(std::time::Instant::now()) {
                     chart_text.send(client, server.id);
                 }
                 *orders_mutated |= client_settings_sequence.drive(client, server.id);

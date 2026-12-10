@@ -2064,9 +2064,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der",
  "digest 0.11.3",
@@ -2111,9 +2111,9 @@ checksum = "9e5e8f6c15a24b9a3ee5efec809ccd006d3b30e8b3bb63c39af737c7f87daa1d"
 
 [[package]]
 name = "elliptic-curve"
-version = "0.14.1"
+version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d65aa39b3a5c1c9c1b745c9a019234bb7a21b77abcb4f4d266d706e2d577d65"
+checksum = "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
 dependencies = [
  "base16ct",
  "crypto-bigint",
@@ -4385,6 +4385,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "moon-app"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "moon-core",
+ "moon-core-settings",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "moon-chart"
 version = "0.1.0"
 dependencies = [
@@ -4425,6 +4435,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "moon-core-settings",
  "moon-report-model",
  "moon-tape-model",
  "moonproto",
@@ -4439,11 +4450,21 @@ dependencies = [
  "toml 0.8.23",
  "toml_edit 0.22.27",
  "touche",
+ "tungstenite",
  "ureq",
  "uuid",
  "windows-sys 0.61.2",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "moon-core-settings"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "moonproto",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -4925,6 +4946,7 @@ dependencies = [
  "chrono-tz",
  "flate2",
  "log",
+ "moon-app",
  "moon-core",
  "rusqlite",
  "rust-i18n",
@@ -5035,8 +5057,10 @@ dependencies = [
  "libc",
  "log",
  "metal",
+ "moon-app",
  "moon-chart",
  "moon-core",
+ "moon-core-settings",
  "moon-gpui",
  "moon-gpui-platform",
  "moon-remote",
@@ -9060,6 +9084,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
+]
+
+[[package]]
+name = "tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.10.2",
+ "sha1 0.11.0",
+ "thiserror 2.0.20",
 ]
 
 [[package]]

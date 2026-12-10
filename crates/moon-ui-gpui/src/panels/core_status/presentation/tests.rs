@@ -6,10 +6,9 @@
 use super::{
     BuildParts, LoadLevel, api_expiry_level, api_expiry_text, api_expiry_tooltip, build_parts,
     cpu_level, free_mem_level, group_build_parts, sent_text, status_level, update_tooltip,
-    version_text,
+    version_behind_tooltip, version_text,
 };
-use crate::panels::core_status::model::ApiKeyState;
-use crate::panels::core_status::model::GroupVersion;
+use crate::panels::core_status::model::{ApiKeyState, GroupVersion};
 use moon_core::feed::ConnStatus;
 use moon_core::feed::CoreUpdateStage;
 use moon_core::feed::UpdateTarget;
@@ -426,5 +425,28 @@ fn release_by_number_failures_name_the_versions() {
     assert_eq!(
         update_tooltip(&missing, None),
         "The core did not find build MoonBot-N8 on the MoonBot server"
+    );
+}
+
+/// Version hovers distinguish the core's own package, another core's package, and a newer running
+/// build. Treating all three as the old fleet-maximum sentence would hide where the release is.
+#[test]
+fn version_hover_names_own_and_other_prepared_releases() {
+    let _locale = crate::test_locale::force("en");
+    assert_eq!(
+        version_behind_tooltip(Some(773), Some("N6"), 774, Some(774), Some(774)),
+        "Release 7.74 is downloaded for this core; currently 7.73 N6"
+    );
+    assert_eq!(
+        version_behind_tooltip(Some(773), Some("N6"), 774, None, Some(774)),
+        "Outdated build: 7.73 N6. Your other cores have already downloaded release 7.74"
+    );
+    assert_eq!(
+        version_behind_tooltip(Some(773), Some("N6"), 775, None, Some(774)),
+        "Outdated build: 7.73 N6. Your other cores have already downloaded release 7.74"
+    );
+    assert_eq!(
+        version_behind_tooltip(Some(773), Some("N6"), 774, None, None),
+        "Outdated Moonbot build: 7.73 N6. The newest across your cores is 7.74"
     );
 }

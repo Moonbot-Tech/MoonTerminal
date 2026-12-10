@@ -1,0 +1,22 @@
+[package]
+name = "moon-app"
+version = "0.1.0"
+edition = "2024"
+description = "GUI-free application rules of MoonTerminal, for the desktop terminal and the station."
+publish = false
+
+# No GPUI, no MoonUI, ever: `tests/boundary.rs` fails on either. That absence is what lets a host
+# without a window (the station) link the same rules the terminal draws from.
+[dependencies]
+# Without `desktop`, for the reason moon-tg gives: the station's static musl build cannot carry
+# the OS keyring. The terminal still gets `desktop` through its own moon-core dependency.
+moon-core = { path = "../moon-core", default-features = false }
+moon-core-settings = { path = "../moon-core-settings" }
+log = "0.4"
+
+[dev-dependencies]
+# `tests/boundary.rs` reads this manifest as TOML (already in the lock through moon-core).
+toml = "0.8"
+
+[lints]
+workspace = true

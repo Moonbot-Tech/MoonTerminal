@@ -33,6 +33,7 @@ fn entry(core: u64, uid: u64, coin: &str, size: f64) -> OrderEntry {
             create_time_ms: uid as f64,
             sell_create_time_ms: 0.0,
             entry_fill_time_ms: 0.0,
+            exit_close_time_ms: 0.0,
             price: 11.0,
             fill_pct: 100.0,
             strat: "EMA".to_string(),

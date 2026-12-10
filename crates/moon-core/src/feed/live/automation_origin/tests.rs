@@ -96,50 +96,104 @@ fn a_stale_proof_is_dropped_before_a_new_one_is_minted() {
     assert_eq!(proofs.origin(), Some(&2));
 }
 
-/// A link resume on the same process repeats no runtime packet: the runtime it already reported
-/// vouches for the next proof, as the feed's retained run-state republish does.
+/// Same-process resumes and new MoonBot processes both need fresh native evidence.
 #[test]
-fn a_resume_on_the_same_process_re_mints_the_runtime_proof_without_a_packet() {
-    let mut proofs = ProofLifecycle::default();
-    mint(&mut proofs, 1);
-    proofs.runtime_packet(false, |_| true);
-    proofs.boundary();
-    proofs.resumed(true);
-    let minted = mint(&mut proofs, 2);
-    assert!(minted.runtime);
-    assert_eq!(proofs.runtime(), Some(&2));
-    // Nothing retained, nothing to vouch for.
-    proofs.boundary();
-    proofs.resumed(false);
-    assert!(!mint(&mut proofs, 3).runtime);
+fn resume_and_restart_requalify_only_from_the_new_clients_packets() {
+    for boundary in [ProofLifecycle::boundary, ProofLifecycle::server_restarted] {
+        let mut old = ProofLifecycle::default();
+        mint(&mut old, 1);
+        old.runtime_packet(false, |_| true);
+        old.full_saved_snapshot(false, |_| true);
+        old.schema_packet(true, false, |_| true);
+        boundary(&mut old);
+        // The two SDK queues do not order these packets against the boundary.
+        assert_eq!(old.runtime_packet(true, |_| true), Changed::default());
+        assert!(!old.full_saved_snapshot(true, |_| true));
+        assert!(!old.schema_packet(true, true, |_| true));
+        assert_eq!(
+            (old.runtime(), old.saved(), old.schema()),
+            (None, None, None)
+        );
+
+        let mut fresh = ProofLifecycle::default();
+        assert!(!mint(&mut fresh, 2).runtime);
+        assert_eq!(
+            (fresh.runtime(), fresh.saved(), fresh.schema()),
+            (None, None, None)
+        );
+        assert!(fresh.full_saved_snapshot(false, |origin| *origin == 2));
+        assert!(fresh.schema_packet(true, false, |origin| *origin == 2));
+        assert_eq!((fresh.saved(), fresh.schema()), (Some(&2), Some(&2)));
+        assert_eq!(fresh.runtime(), None);
+    }
 }
 
-/// After a server restart the retained runtime belongs to the departed process, so a resume
-/// cannot vouch for it even though the library still holds it; only a packet from the new process
-/// can, and then a later resume vouches for that one.
+/// Ready, runtime evidence and retained SDK rows cannot prove a new saved snapshot.
 #[test]
-fn a_resume_after_a_restart_keeps_the_predecessors_runtime_out() {
+fn full_saved_snapshot_proof_does_not_cross_restart_or_link_boundary() {
     let mut proofs = ProofLifecycle::default();
-    mint(&mut proofs, 1);
-    proofs.runtime_packet(false, |_| true);
+    assert!(!proofs.full_saved_snapshot(false, |_| unreachable!()));
+    assert!(mint(&mut proofs, 1).origin);
+    assert_eq!(proofs.saved(), Some(&1));
     proofs.server_restarted();
-    proofs.boundary();
-    proofs.resumed(true);
-    assert!(!mint(&mut proofs, 2).runtime);
-    assert_eq!(proofs.runtime(), None);
+    assert!(!proofs.full_saved_snapshot(true, |_| unreachable!()));
+    assert!(mint(&mut proofs, 2).origin);
     assert!(proofs.runtime_packet(false, |_| true).runtime);
+    assert_eq!(proofs.saved(), None);
+    assert!(!proofs.full_saved_snapshot(false, |_| false));
+    assert!(proofs.full_saved_snapshot(false, |_| true));
+    assert_eq!(proofs.saved(), Some(&2));
     proofs.boundary();
-    proofs.resumed(true);
-    assert!(mint(&mut proofs, 3).runtime);
+    assert!(!mint(&mut proofs, 3).runtime);
+    assert_eq!(proofs.saved(), None);
 }
 
-/// A packet drained in a boundary pass may predate the restart, so it does not count as the new
-/// process having reported.
 #[test]
-fn a_packet_in_the_restart_pass_does_not_count_as_reported() {
-    let mut proofs = ProofLifecycle::<u32>::default();
-    proofs.server_restarted();
-    proofs.runtime_packet(true, |_| true);
-    proofs.resumed(true);
-    assert!(!mint(&mut proofs, 1).runtime);
+fn a_retained_schema_cannot_qualify_offers_after_restart_or_parse_failure() {
+    let mut lifecycle = ProofLifecycle::<u8>::default();
+    assert!(!lifecycle.schema_packet(true, false, |_| true));
+    lifecycle.refresh(true, |_| false, || Some(1));
+    assert_eq!(lifecycle.schema(), Some(&1));
+    lifecycle.server_restarted();
+    assert!(!lifecycle.schema_packet(true, true, |_| true));
+    lifecycle.refresh(true, |_| false, || Some(2));
+    assert_eq!(lifecycle.schema(), None);
+    assert!(lifecycle.schema_packet(true, false, |origin| *origin == 2));
+    assert_eq!(lifecycle.schema(), Some(&2));
+    assert!(lifecycle.schema_packet(false, false, |_| true));
+    assert_eq!(lifecycle.schema(), None);
+}
+
+#[test]
+fn explicit_saved_snapshot_request_requires_a_compatible_build() {
+    let supports = super::supports_saved_snapshot_request;
+    assert!(supports(772, Some("L7")));
+    assert!(supports(772, Some("L10")));
+    assert!(supports(774, None));
+    for (version, suffix) in [
+        (771, Some("L10")),
+        (772, Some("L6")),
+        (772, None),
+        (772, Some("L?")),
+    ] {
+        assert!(!supports(version, suffix));
+    }
+}
+
+#[test]
+fn a_full_push_while_a_saved_pull_is_pending_cannot_admit_an_edit() {
+    let mut pull = super::SavedSnapshotPull::Idle;
+    pull.attempted(Some(11));
+    let mut proofs = ProofLifecycle::default();
+    mint(&mut proofs, 2);
+    for (full, reply) in [(true, None), (false, Some(99)), (false, Some(11))] {
+        if pull.full_observed(full, |ticket| reply == Some(*ticket)) {
+            assert!(proofs.full_saved_snapshot(false, |origin| *origin == 2));
+        }
+        assert_eq!(proofs.saved().is_some(), reply == Some(11));
+    }
+    let mut no_full = super::SavedSnapshotPull::Idle;
+    no_full.attempted(Some(13));
+    assert!(!no_full.full_observed(false, |ticket| *ticket == 13));
+    assert!(no_full.full_observed(true, |_| unreachable!()));
 }

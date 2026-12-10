@@ -133,13 +133,8 @@ pub(super) struct OutcomeKey {
 pub(crate) struct TickStage {
     /// Previously published cache answer; every retry must retain at least this tick span.
     pub(super) baseline: Option<TradeReplaySeries>,
-    /// Which venue endpoint to ask, or `None` on a venue with no public trade route — then
-    /// the stage asks nothing and serves what the tile store and its disk already hold for the
-    /// focus (a capture from the core's archive, filed when the trade closed — or, for a tiles
-    /// reader, filed by this stage itself out of the ring, see [`ReplayIntent::files_core`]),
-    /// or prints [`TickStatus::NoRoute`] as before when they hold nothing. A route whose
-    /// retention the whole focus is past is served the same way, printing
-    /// [`TickStatus::OutOfRetention`] instead.
+    /// Public REST trade endpoint. When absent or past retention, the stage serves held tape
+    /// and can fill missing coverage through an eligible daily archive.
     pub(super) route: Option<TradeRoute>,
     /// Daily public archive for focus portions beyond the REST route's reach.
     pub(super) archive: Option<super::venue_caps::ArchiveRoute>,

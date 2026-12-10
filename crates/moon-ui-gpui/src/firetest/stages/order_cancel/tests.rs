@@ -1,7 +1,7 @@
 //! Executable FireTest override regressions using the real shared collateral sizing calculation.
 
 use super::order_cancel_size_override;
-use crate::Backend;
+use crate::backend::ManualTrading;
 use moon_core::market::{MarketQuantityUnit, OrderSizeRules};
 
 /// A quote/price override oversizes linear orders; skipping the shared floor accepts tiny orders.
@@ -12,7 +12,7 @@ fn quote_override_keeps_linear_money_and_checks_both_market_minimums() {
         (MarketQuantityUnit::Contracts(25.0), 80.0, 0.15),
     ] {
         let resolve = |usd| {
-            Backend::manual_order_collateral_size(
+            ManualTrading::manual_order_collateral_size(
                 1,
                 "XALPHA_UNIT",
                 usd,

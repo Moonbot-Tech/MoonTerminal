@@ -129,7 +129,7 @@ impl TradeMetric {
     /// (`Backend::manual_exit_overlay`), which is also what the order carries.
     ///
     /// `sl_locked` is the exception to that last sentence, and the default: while this core follows
-    /// Moonbot's own rule (`Backend::manual_stop_locked`) the stop belongs to the strategy, no
+    /// Moonbot's own rule (`ManualView::manual_stop_locked`) the stop belongs to the strategy, no
     /// per-order override is sent, and an editable SL would be a control whose value never reaches
     /// an order.
     pub fn available_with(

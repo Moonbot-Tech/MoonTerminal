@@ -40,7 +40,7 @@ pub(super) fn tunnel_service(shared: Arc<Shared>, stop: CancellationToken) -> Tu
         .with_legacy_session_mode(false)
         .with_json_response(true)
         .with_allowed_hosts([TUNNEL_HOST])
-        .with_max_request_body_bytes(64 * 1024)
+        .with_max_request_body_bytes(super::REQUEST_ENVELOPE_BYTES)
         .with_cancellation_token(stop);
     StreamableHttpService::new(
         move || Ok(tools::Server(shared.clone())),
@@ -58,7 +58,7 @@ pub(super) fn router(shared: Arc<Shared>, stop: CancellationToken) -> Router {
         .with_json_response(true)
         .with_allowed_hosts([host])
         .with_allowed_origins([format!("{}:443", shared.origin)])
-        .with_max_request_body_bytes(64 * 1024)
+        .with_max_request_body_bytes(super::REQUEST_ENVELOPE_BYTES)
         .with_cancellation_token(stop);
     let service = StreamableHttpService::new(
         move || Ok(tools::Server(factory.clone())),
@@ -69,7 +69,6 @@ pub(super) fn router(shared: Arc<Shared>, stop: CancellationToken) -> Router {
         .route_service("/mcp", service)
         .route_layer(middleware::from_fn_with_state(shared.clone(), bearer));
     Router::new()
-        .merge(mcp)
         .route(
             "/.well-known/oauth-protected-resource/mcp",
             get(resource_metadata),
@@ -87,6 +86,7 @@ pub(super) fn router(shared: Arc<Shared>, stop: CancellationToken) -> Router {
         .route("/oauth/continue", get(continue_authorization))
         .route("/oauth/token", post(token))
         .layer(DefaultBodyLimit::max(64 * 1024))
+        .merge(mcp)
         .layer(middleware::from_fn_with_state(shared.clone(), boundary))
         .with_state(shared)
 }

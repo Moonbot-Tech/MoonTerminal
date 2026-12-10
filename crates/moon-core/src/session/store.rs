@@ -12,17 +12,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::applog::LogLine;
 use crate::feed::{
-    AssetsSnapshot, ChartAlertUpdate, ChartTextRows, ClientSettings, ConnStatus, CoreConfig,
-    CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult, CoreConfigEditRow,
-    CoreConfigState, CoreFeatures, CoreTelegramState, CoreTgEvent, DetectRow, EngineActionKind,
-    EngineActionResult, EntryPriceNotice, FeedMsg, LicenseState, MoonStreamerReport, NewsSnapshot,
-    OrderRow, ProfitState, RuntimeState, STRATEGY_EDIT_NOTE_CAP, STRATEGY_EDIT_NOTE_KEEP_MS,
-    StrategyEditNote, StrategyEditOutcome, StrategyEditPhase, StrategyEditRow, StrategyRow,
-    StrategySchemaModel, TempBlacklistRow, TransferAssetsSnapshot,
+    AssetsSnapshot, ChartAlertUpdate, ChartTextRows, ClientSettings, ConnStatus, CoreFeatures,
+    CoreTelegramState, CoreTgEvent, DetectRow, EngineActionKind, EngineActionResult,
+    EntryPriceNotice, FeedMsg, LicenseState, MoonStreamerReport, NewsSnapshot, OrderRow,
+    RuntimeState, STRATEGY_EDIT_NOTE_CAP, STRATEGY_EDIT_NOTE_KEEP_MS, StrategyEditNote,
+    StrategyEditOutcome, StrategyEditPhase, StrategyEditRow, StrategyRow, StrategySchemaModel,
+    TempBlacklistRow, TransferAssetsSnapshot,
 };
 use crate::session::clock_skew::CoreClockSkew;
 use crate::session::order_lines::OrderLineStore;
 use crate::util::{now_unix_ms, now_unix_ms_i64};
+use moon_core_settings::{
+    CoreConfig, CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult, CoreConfigEditRow,
+    CoreConfigState, ProfitState,
+};
 
 /// Core collection and cross-core activity summaries.
 mod core_store;
@@ -49,8 +52,14 @@ use rows::{
     MAX_TG_OPENED,
 };
 
+static NEXT_INCARNATION: AtomicU64 = AtomicU64::new(1);
+
 /// Retained account-plane and operational state for one configured core.
 pub struct CoreData {
+    /// Process-local identity of this retained core row, distinct after remove/recreate.
+    pub(crate) incarnation: u64,
+    /// Identity of the process that operation receipts on this row describe.
+    operation_incarnation: u64,
     pub status: ConnStatus,
     /// Latest combined core order rows across all markets.
     ///
@@ -183,16 +192,16 @@ pub struct CoreData {
     /// Optional commands the connected build acts on; all `false` until its runtime report proves
     /// the build (see [`CoreFeatures`]).
     ///
-    /// Cleared on any departure from Ready (on the line that clears [`Self::server_version`]) and
-    /// on `FeedMsg::RunStateForgotten` (beside the run-state values), because a different process
-    /// may answer next, and an older one must not inherit a newer one's controls. The feed re-sends it with every runtime report,
+    /// Cleared on any departure from Ready (beside [`Self::server_version`]) and on explicit
+    /// run-state resets, because an older process must not inherit a newer one's controls.
+    /// The feed re-sends it with every runtime report,
     /// including the one replayed after a reconnect.
     ///
     /// It has NO revision counter, for the reason `server_version` gives: its readers (the order
     /// menu) read it when they open, and a counter nothing reads is dead weight.
     pub features: CoreFeatures,
     /// What the core reports about Moon Streamer, by what its build can report. Cleared with
-    /// [`Self::features`] on any departure from Ready and on `RunStateForgotten`: the diagnostic
+    /// [`Self::features`] on any departure from Ready and on explicit run-state resets: the diagnostic
     /// sample describes a link that may have changed while nobody was connected, and a different
     /// process may answer next. The feed re-sends it with every runtime report.
     pub moon_streamer: MoonStreamerReport,
@@ -423,6 +432,14 @@ pub struct CoreData {
     /// Kept across a lost link like [`Self::linux_update`]: the same process keeps its result.
     /// Cleared by a replacement connection, which may point at another core.
     pub core_test_build: Option<crate::feed::CoreTestBuild>,
+    /// Running build used to evaluate `core_test_build` after an ordinary disconnect.
+    ///
+    /// `server_version` is deliberately cleared while not Ready, but the retained publisher result
+    /// still needs its last comparison basis to draw a disabled offline offer. This pair survives
+    /// that disconnect and is cleared only with the retained discovery on a replacement connection.
+    pub test_offer_version: Option<u32>,
+    /// Letter paired with [`Self::test_offer_version`], with the same replacement lifecycle.
+    pub test_offer_version_suffix: Option<String>,
     /// The core's answer to `core_update_request`: its UID and the error text, empty when the
     /// package is ready.
     pub core_update_reply: Option<(u64, String)>,
@@ -508,7 +525,7 @@ pub struct CoreData {
     pub client_settings_rev: u64,
     pub core_config_rev: u64,
     /// Advances when the core's marked-markets list changes — see
-    /// [`crate::feed::CoreConfig::fav_markets`]. Beside [`Self::core_config_rev`] rather than
+    /// [`moon_core_settings::CoreConfig::fav_markets`]. Beside [`Self::core_config_rev`] rather than
     /// inside it so a view drawing that one list is not woken by every other core setting.
     pub fav_markets_rev: u64,
     /// Advances on every FULL-SNAPSHOT arrival of `FeedMsg::CoreConfig`, even when the projected
@@ -526,7 +543,7 @@ pub struct CoreData {
     /// data revision.
     pub core_config_edit_rev: u64,
     /// Advances each time the core's write queue runs empty
-    /// ([`crate::feed::CoreConfigEditEvent::Drained`]).
+    /// ([`moon_core_settings::CoreConfigEditEvent::Drained`]).
     ///
     /// The barrier for a surface that lays what it sent over its next write until the core has
     /// caught up: a write is behind it once this has moved past the value read when the write was
@@ -555,6 +572,8 @@ pub struct CoreData {
     /// and a deletion's "stopped" are vouched for by the process now answering; the terminal
     /// never reads it.
     pub(crate) strategy_runtime_origin: Option<crate::automation::ConnectionOrigin>,
+    pub(crate) strategy_snapshot_origin: Option<crate::automation::ConnectionOrigin>,
+    pub(crate) strategy_schema_origin: Option<crate::automation::ConnectionOrigin>,
     pub hedge_mode_rev: u64,
     /// Advances only when the API-key ANSWER changes — not when the same answer is re-received on
     /// the six-hourly poll, and not on the receipt stamp alone.
@@ -577,9 +596,9 @@ pub struct CoreData {
     /// Advances with every filed entry-price notice; also the source of [`EntryPriceNotice::seq`].
     pub entry_price_rev: u64,
     /// Advances when an archived-trace answer lands in `report_traces`, and when the map is
-    /// cleared on `RunStateForgotten` — a reader waiting on an entry has to wake for both.
+    /// cleared by an explicit run-state reset. A reader waiting on an entry has to wake for both.
     pub report_traces_rev: u64,
-    /// Advances each time `report_traces` is CLEARED (`RunStateForgotten`): a reader that asked
+    /// Advances each time a run-state reset clears `report_traces`. A reader that asked
     /// under an older epoch knows its answer can no longer be filed and must fail or re-ask,
     /// rather than wait for an entry that will never come.
     pub report_traces_epoch: u64,
@@ -647,6 +666,17 @@ fn ban_deadline_ms(at_ms: i64, row: &TempBlacklistRow) -> i64 {
 }
 
 impl CoreData {
+    /// Process-local identity of one retained core row, distinct after remove/recreate.
+    pub fn incarnation(&self) -> u64 {
+        self.incarnation
+    }
+
+    /// Changes on row replacement or a MoonProto-reported process restart.
+    /// An ordinary reconnect of the same process keeps its receipts current.
+    pub fn operation_incarnation(&self) -> u64 {
+        self.operation_incarnation
+    }
+
     /// Whether this connection's core reported itself Compact — what every core list's badge reads.
     ///
     /// Read from the live telemetry on purpose: a replacement feed clears it
@@ -725,7 +755,10 @@ impl CoreData {
     /// Creates an empty connecting core and primes off-thread order-batch retirement.
     pub fn new() -> Self {
         order_retirement::warm_up();
+        let incarnation = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
         Self {
+            incarnation,
+            operation_incarnation: incarnation,
             status: ConnStatus::Connecting,
             orders: Vec::new(),
             order_index: OrderIndex::default(),
@@ -815,6 +848,8 @@ impl CoreData {
             runtime_state_confirmed: false,
             strategies_running_confirmed: false,
             strategy_runtime_origin: None,
+            strategy_snapshot_origin: None,
+            strategy_schema_origin: None,
             hedge_mode_rev: 0,
             api_expiry_rev: 0,
             api_quota_rev: 0,
@@ -850,6 +885,8 @@ impl CoreData {
             core_update_request: None,
             core_update_progress: None,
             core_test_build: None,
+            test_offer_version: None,
+            test_offer_version_suffix: None,
             core_update_reply: None,
             order_line_snapshots: HashMap::new(),
             order_line_snapshots_rev: 0,
@@ -1227,6 +1264,8 @@ impl CoreData {
         self.core_update_progress = None;
         // The discovered test build is the replaced core's; another core may run another platform.
         self.core_test_build = None;
+        self.test_offer_version = None;
+        self.test_offer_version_suffix = None;
         // The order-line snapshots link to order uids of the replaced session; the charts ask the
         // replacement again.
         if !self.order_line_snapshots.is_empty() {
@@ -1397,6 +1436,8 @@ impl CoreData {
                         self.conn_epoch = self.conn_epoch.wrapping_add(1);
                     }
                     self.strategy_runtime_origin = None;
+                    self.strategy_snapshot_origin = None;
+                    self.strategy_schema_origin = None;
                     self.server_version = None;
                     self.server_version_suffix = None;
                     self.features = CoreFeatures::default();
@@ -1628,8 +1669,8 @@ impl CoreData {
                 // or re-punctuates the same markets has changed nothing anyone draws, and waking
                 // the dropdown for it is the cost this revision exists to avoid.
                 let fav_moved = self.core_config.as_ref().is_none_or(|held| {
-                    crate::feed::fav_markets_list(&held.fav_markets)
-                        != crate::feed::fav_markets_list(&config.fav_markets)
+                    moon_core_settings::fav_markets_list(&held.fav_markets)
+                        != moon_core_settings::fav_markets_list(&config.fav_markets)
                 });
                 if self.core_config.as_ref() != Some(&config) {
                     self.core_config = Some(config);
@@ -1743,14 +1784,19 @@ impl CoreData {
                     self.moon_streamer_rev = self.moon_streamer_rev.wrapping_add(1);
                 }
             }
-            FeedMsg::RunStateForgotten => {
+            FeedMsg::RunStateForgotten | FeedMsg::CoreProcessRestarted => {
+                if matches!(msg, FeedMsg::CoreProcessRestarted) {
+                    self.operation_incarnation = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
+                }
                 self.strategy_runtime_origin = None;
-                // A different MoonBot answers now, so the retained halves describe a process that
-                // is gone. Unlike a reconnect this drops the VALUES, not just their confirmation:
-                // there is nothing here for the new instance to be judged by. The build goes with
-                // them: an update from N2 to an older build must not keep N2's controls.
+                self.strategy_snapshot_origin = None;
+                self.strategy_schema_origin = None;
+                // A process restart or market change invalidates both retained halves. The build
+                // goes with them so an older process never inherits the newer one's controls.
                 self.features = CoreFeatures::default();
                 self.forget_moon_streamer();
+                self.test_offer_version = None;
+                self.test_offer_version_suffix = None;
                 if self.runtime_state.take().is_some() || self.runtime_state_confirmed {
                     self.runtime_state_confirmed = false;
                     self.runtime_state_rev = self.runtime_state_rev.wrapping_add(1);
@@ -1804,6 +1850,10 @@ impl CoreData {
             }
             FeedMsg::StrategyRuntimeObserved(origin) => {
                 self.strategy_runtime_origin = origin;
+            }
+            FeedMsg::StrategySnapshotObserved { saved, schema } => {
+                self.strategy_snapshot_origin = saved;
+                self.strategy_schema_origin = schema;
             }
             FeedMsg::StrategiesRunning(running, ids) => {
                 let changed = self.strategies_running != Some(running)
@@ -2142,7 +2192,9 @@ impl CoreData {
             }
             FeedMsg::CoreVersion { version, suffix } => {
                 self.server_version = Some(version);
-                self.server_version_suffix = suffix;
+                self.server_version_suffix = suffix.clone();
+                self.test_offer_version = Some(version);
+                self.test_offer_version_suffix = suffix;
             }
             FeedMsg::CoreUpdateRejected(refusal) => {
                 self.update_rejects = self.update_rejects.wrapping_add(1);

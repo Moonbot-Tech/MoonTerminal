@@ -196,12 +196,12 @@ use crate::account::AccountIdentity;
 use crate::config::{MoveGestureCommand, MoveKind};
 use crate::data::OrderBookModel;
 use crate::feed::{
-    ClientSettingsEdit, CoreCmd, CoreConfig, FeedWakeTx, FieldMask, NewStrategySpec,
-    OrderLinePriceKind, OrderStopKind, OrderStopsForm, ResetProfitKind, TelegramCmd, UpdateTarget,
-    WalletKind, WatchdogCmd,
+    ClientSettingsEdit, CoreCmd, FeedWakeTx, NewStrategySpec, OrderLinePriceKind, OrderStopKind,
+    OrderStopsForm, ResetProfitKind, TelegramCmd, UpdateTarget, WalletKind, WatchdogCmd,
 };
 use crate::market::{MarketDataMode, MarketDataSource};
 use crate::venue::{AccountMergeKey, CoreVenue};
+use moon_core_settings::{CoreConfig, FieldMask};
 
 use super::{CoreId, CoreSession, CoreStore, SessionManager};
 
@@ -231,6 +231,13 @@ impl SessionManager {
             .cmd_tx
             .send(cmd)
             .map_err(|_| anyhow!("канал команд ядра {core} закрыт: {action}"))
+    }
+
+    pub(crate) fn core_command_wake(&self, core: CoreId) -> Option<std::sync::mpsc::Sender<()>> {
+        self.sessions
+            .iter()
+            .find(|session| session.id == core)
+            .map(|session| session.handle.cmd_tx.wake_sender())
     }
 
     /// Send a strategy action from the Strategies window through the per-core command channel.
@@ -1158,7 +1165,7 @@ impl SessionManager {
     /// echo before sending another, so a caller may issue this per OK press or per toolbar edit
     /// without tracking the core's own state. `config` is still the COMPLETE projection — `touched`
     /// only says which of its fields this edit actually asked to change; see
-    /// [`crate::feed::FieldMask`]. The gear popup passes [`FieldMask::RENDERED_SECTIONS`] so an OK
+    /// [`moon_core_settings::FieldMask`]. The gear popup passes [`FieldMask::RENDERED_SECTIONS`] so an OK
     /// can never reach the manual block, checkbox on or off.
     pub fn edit_core_config(
         &self,

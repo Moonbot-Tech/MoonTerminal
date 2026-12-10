@@ -22,8 +22,8 @@ use super::{
 };
 use crate::config::Secret;
 
-const BOT_TOKEN: &str = "123456:authoring-fixture-token";
-const PAIRED_USER: i64 = 41;
+pub(super) const BOT_TOKEN: &str = "123456:authoring-fixture-token";
+pub(super) const PAIRED_USER: i64 = 41;
 /// Documented Mini App launch window. One second past this is not a credential.
 const INIT_DATA_MAX_AGE_SECS: u64 = 3600;
 const MAX_MARKET_BYTES: usize = 64;
@@ -68,7 +68,7 @@ fn signed_init_data(fields: &[(&str, &str)]) -> String {
 }
 
 /// Returns the same signed input with one flipped hash nibble.
-fn with_forged_hash(init_data: &str) -> String {
+pub(super) fn with_forged_hash(init_data: &str) -> String {
     let (fields, hash) = init_data
         .rsplit_once("&hash=")
         .expect("the fixture signer always appends hash last");
@@ -78,7 +78,7 @@ fn with_forged_hash(init_data: &str) -> String {
 
 /// Unix seconds, moved off the last 300 ms of the current second so a one-second
 /// boundary cannot flip an at-limit launch into the next second mid-request.
-fn stable_unix_now() -> u64 {
+pub(super) fn stable_unix_now() -> u64 {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("the test clock is after the Unix epoch");
@@ -92,7 +92,7 @@ fn stable_unix_now() -> u64 {
 }
 
 /// Signs a paired user launch at `auth_date`.
-fn signed_at(auth_date: u64) -> String {
+pub(super) fn signed_at(auth_date: u64) -> String {
     let auth_date = auth_date.to_string();
     signed_init_data(&[
         ("auth_date", auth_date.as_str()),
@@ -120,6 +120,7 @@ fn handler_with_acceptor() -> App {
         token: Arc::new(Secret::new(BOT_TOKEN)),
         events_tx,
         stop: Arc::new(AtomicBool::new(false)),
+        sockets: Arc::default(),
     }
 }
 
@@ -135,22 +136,107 @@ fn accept(event: MiniAppApiRequest) {
         MiniAppApiRequest::CoinTicks { reply, .. } => {
             let _ = reply.send(Ok(super::dto::CoinTicksDto::default()));
         }
+        MiniAppApiRequest::CoinHistory { reply, .. } => {
+            let _ = reply.send(Ok(super::dto::CoinHistoryDto::default()));
+        }
+        MiniAppApiRequest::Detects {
+            show_add_to_chart,
+            reply,
+            ..
+        } => {
+            // The switch the page sent comes back as the run id, so a test can see it arrived.
+            let _ = reply.send(Ok(super::dto::DetectsDto {
+                run: format!("show={show_add_to_chart}"),
+                now_ms: 0,
+                detects: Vec::new(),
+            }));
+        }
         MiniAppApiRequest::CancelOrder { reply, .. } => {
             let _ = reply.send(Ok(super::dto::CommandResultDto {
                 ok: true,
-                armed: None,
-                error: None,
+                ..Default::default()
             }));
         }
         MiniAppApiRequest::PanicSell { reply, .. } => {
             let _ = reply.send(Ok(super::dto::CommandResultDto {
                 ok: true,
                 armed: Some(false),
-                error: None,
+                ..Default::default()
             }));
+        }
+        // The live channel's own tests (`live/tests.rs`) answer it with a feed; here it is refused.
+        MiniAppApiRequest::LiveOpen { reply, .. } => {
+            let _ = reply.send(Err(MiniAppApiError::NotFound));
         }
         MiniAppApiRequest::Session { reply, .. } => {
             let _ = reply.send(Ok(()));
+        }
+        MiniAppApiRequest::ChartMarket { market, reply, .. } if market == "GONEUSDT" => {
+            let _ = reply.send(Err(MiniAppApiError::MarketUnavailable));
+        }
+        MiniAppApiRequest::ChartMarket { market, reply, .. } => {
+            // The market the page sent comes back as the coin, so a test can see it arrived.
+            let _ = reply.send(Ok(super::dto::ChartMarketDto {
+                core: "A".into(),
+                market: market.clone(),
+                coin: market,
+                quote: "USDT".into(),
+                futures: true,
+                short_allowed: true,
+                price_step: "0.01".into(),
+                min_order_usd: Some(5.0),
+                leverage: None,
+                leverage_max: None,
+                last_price: Some("1.5".into()),
+                position: None,
+            }));
+        }
+        MiniAppApiRequest::ChartIntent { intent, reply, .. } => {
+            // An intent named `tap-gone` was never seen; any other has executed.
+            let _ = reply.send(if intent == "tap-gone" {
+                Ok(super::dto::IntentDto {
+                    state: super::dto::IntentStateDto::Absent,
+                    result: None,
+                })
+            } else {
+                Ok(super::dto::IntentDto {
+                    state: super::dto::IntentStateDto::Done,
+                    result: Some(super::dto::CommandResultDto {
+                        ok: true,
+                        ..Default::default()
+                    }),
+                })
+            });
+        }
+        MiniAppApiRequest::MarketsSearch { query, reply, .. } => {
+            let _ = reply.send(Ok(super::dto::MarketsDto {
+                markets: vec![super::dto::MarketHitDto {
+                    market: query,
+                    coin: "X".into(),
+                    quote: "USDT".into(),
+                    futures: false,
+                }],
+            }));
+        }
+        MiniAppApiRequest::ChartTrade {
+            intent,
+            command,
+            reply,
+            ..
+        } => {
+            // The parsed command comes back in `sent`, so a test reads what the route built.
+            let _ = reply.send(Ok(super::dto::CommandResultDto {
+                ok: true,
+                sent: Some(super::dto::OrderSentDto {
+                    side: command.route(),
+                    price: format!("{command:?}"),
+                    size: intent,
+                    usd: 0.0,
+                    planned_sell: None,
+                    stop_pct: None,
+                }),
+                ..Default::default()
+            }));
         }
         MiniAppApiRequest::Report { reply, .. } => {
             let _ = reply.send(Err(MiniAppApiError::Rejected));
@@ -173,8 +259,7 @@ fn accept(event: MiniAppApiRequest) {
         | MiniAppApiRequest::CoreReconnect { reply, .. } => {
             let _ = reply.send(Ok(super::dto::CommandResultDto {
                 ok: true,
-                armed: None,
-                error: None,
+                ..Default::default()
             }));
         }
         MiniAppApiRequest::CoresSwitch { cores, reply, .. } => {
@@ -423,7 +508,7 @@ fn station_trade_row_without_display_id_reaches_the_owner() {
         }
     });
     let fresh = signed_at(stable_unix_now());
-    // Exactly the body app.js builds from a station `TradeDto` row.
+    // Exactly the body the trade sheet (js/tabs/sheets/trade-sheet.js) builds from a station `TradeDto` row.
     let body = r#"{"core":7,"rec_id":0,"new_rec_id":901,"range":"deal"}"#;
     let (status, _) = post(&app, "/api/trade/ticks", Some(&fresh), body);
     assert_eq!(status, 200);
@@ -435,7 +520,7 @@ fn station_trade_row_without_display_id_reaches_the_owner() {
 /// path as sent would let a client write arbitrary text into the station log.
 #[test]
 fn rejected_api_request_has_one_data_free_log_line() {
-    assert_eq!(super::api_route_label("/app.js"), None);
+    assert_eq!(super::api_route_label("/js/app.js"), None);
     assert_eq!(
         super::api_route_label("/api/trade/ticks"),
         Some("/api/trade/ticks")
@@ -993,24 +1078,34 @@ fn admission_changes_reach_the_running_listener() {
     server.stop();
 }
 
-/// The Mini App nav is report, cores, deals, strategies, settings, and the balances tab is gone.
+/// The Mini App bottom bar is cores, deals, detects, strategies, chart; Report and Settings sit in
+/// the header; the balances tab is gone.
 ///
-/// Mutation: put the balances section back, point the page at `/api/balances`, or reorder the
-/// nav buttons. The bottom bar would open a removed screen or hide Settings.
-/// Oracle: the nav buttons' `data-tab` values in document order, and the absence of the
-/// balances tab name and route in `index.html` and `app.js`.
+/// Mutation: put the balances section back, point the page at `/api/balances`, reorder the
+/// nav buttons, or drop Report or Settings from the header. The bottom bar would open a removed
+/// screen, or Report and Settings would be unreachable.
+/// Oracle: the nav buttons' `data-tab` values in document order, the header's, and the absence
+/// of the balances tab name and route in `index.html` and every module.
 #[test]
-fn mini_app_nav_is_report_cores_deals_strategies_settings() {
+fn mini_app_nav_is_cores_deals_detects_strategies_chart() {
     const HTML: &str = include_str!("index.html");
-    const JS: &str = include_str!("app.js");
     assert!(!HTML.contains("data-tab=\"balances\""));
-    assert!(!JS.contains("data-tab=\"balances\""));
     assert!(!HTML.contains("/api/balances"));
-    assert!(!JS.contains("/api/balances"));
+    for asset in super::assets::ASSETS {
+        assert!(
+            !asset.body.contains("data-tab=\"balances\""),
+            "{}",
+            asset.path
+        );
+        assert!(!asset.body.contains("/api/balances"), "{}", asset.path);
+    }
     assert_eq!(
         nav_tabs(HTML),
-        ["report", "cores", "deals", "strategies", "settings"]
+        ["cores", "deals", "detects", "strategies", "chart"]
     );
+    let header = &HTML[HTML.find("<header").expect("index.html has a header")
+        ..HTML.find("</header>").expect("the header is closed")];
+    assert!(header.contains("data-tab=\"report\"") && header.contains("data-tab=\"settings\""));
 }
 
 /// `data-tab` values of the bottom-bar buttons, in document order.
@@ -1033,6 +1128,84 @@ fn nav_tabs(html: &str) -> Vec<&str> {
     tabs
 }
 
+/// GET one path and keep the content type beside the status and body.
+fn get_typed(app: &App, path: &str) -> (u16, String, String) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("http://127.0.0.1{path}"))
+        .header("host", "127.0.0.1")
+        .body(Body::from(Vec::new()))
+        .expect("the fixture request is valid HTTP");
+    let response = app.handle(request);
+    let status = response.status().as_u16();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let cache = response
+        .headers()
+        .get("cache-control")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    assert!(
+        status != 200 || cache == "no-store",
+        "{path} must be served with cache-control: no-store, got `{cache}`"
+    );
+    let mut reader = response.into_body().into_reader();
+    let mut bytes = Vec::new();
+    reader
+        .read_to_end(&mut bytes)
+        .expect("the response body is readable");
+    (
+        status,
+        content_type,
+        String::from_utf8(bytes).expect("UTF-8"),
+    )
+}
+
+/// The page is served whole: every module as JavaScript (a module script refuses any other type),
+/// every stylesheet and the generated theme as CSS, all `no-store` like the API, and the page
+/// itself with a preload line per module and the labels filled in. A path outside the table is a
+/// 404, as before.
+///
+/// Mutation: serve a module as `text/plain`, drop `/theme.css`, forget to fill
+/// `__MODULE_PRELOADS__`, or answer an unknown `/js/` path from the table. The WebView then
+/// refuses the module, loses every chart line colour, waits one round trip per import level, or
+/// serves something the page never asked for.
+#[test]
+fn the_page_modules_stylesheets_and_theme_are_served() {
+    let (app, _rx) = handler_quiet();
+    for asset in super::assets::ASSETS {
+        let (status, content_type, body) = get_typed(&app, asset.path);
+        assert_eq!(status, 200, "{}", asset.path);
+        assert_eq!(content_type, asset.content_type, "{}", asset.path);
+        assert_eq!(body, asset.body, "{}", asset.path);
+        let expect = if asset.path.ends_with(".js") {
+            "text/javascript; charset=utf-8"
+        } else {
+            "text/css; charset=utf-8"
+        };
+        assert_eq!(content_type, expect, "{}", asset.path);
+    }
+    let (status, content_type, theme) = get_typed(&app, "/theme.css");
+    assert_eq!(
+        (status, content_type.as_str()),
+        (200, "text/css; charset=utf-8")
+    );
+    assert!(theme.contains("--term-dark-entry:"));
+    let (status, _, page) = get_typed(&app, "/");
+    assert_eq!(status, 200);
+    assert!(page.contains("<link rel=\"modulepreload\" href=\"/js/app.js\">"));
+    assert!(page.contains("<link rel=\"modulepreload\" href=\"/js/core/api.js\">"));
+    assert!(!page.contains("__MODULE_PRELOADS__") && !page.contains("__TELEGRAM_LABELS__"));
+    assert_eq!(get_typed(&app, "/js/missing.js").0, 404);
+    assert_eq!(get_typed(&app, "/app.js").0, 404);
+    assert_eq!(get_typed(&app, "/app.css").0, 404);
+}
+
 /// Builds a handler whose channel is not consumed, so a request that built an event is visible.
 fn handler_quiet() -> (App, std::sync::mpsc::Receiver<MiniAppApiRequest>) {
     let (events_tx, events_rx) = std::sync::mpsc::sync_channel(8);
@@ -1044,6 +1217,7 @@ fn handler_quiet() -> (App, std::sync::mpsc::Receiver<MiniAppApiRequest>) {
         token: Arc::new(Secret::new(BOT_TOKEN)),
         events_tx,
         stop: Arc::new(AtomicBool::new(false)),
+        sockets: Arc::default(),
     };
     (app, events_rx)
 }
@@ -1226,4 +1400,540 @@ fn notify_dto_default_json_is_the_compact_document() {
         serde_json::to_string(&dto).expect("dto"),
         r#"{"settings":{"trades":{"on":false,"cores":{"kind":"all"},"min_volume_usd":null,"profit_at_least_usd":null,"loss_at_least_usd":null},"down":{"on":false,"after_minutes":5}},"cores":[{"id":1,"name":"A","exchange":"Binance"}],"revision":0,"error":null,"fault":null}"#
     );
+}
+
+/// `/api/detects` is an authenticated read like every other route: no initData, a stale one or
+/// an unknown body field never reaches the consumer, the switch reaches it as sent, an empty body
+/// means the terminal's default (off), and a GET is refused.
+#[test]
+fn detects_route_requires_fresh_paired_init_data_and_carries_the_switch() {
+    let app = handler_with_acceptor();
+    let fresh = signed_at(stable_unix_now());
+    let (status, body) = post(&app, "/api/detects", Some(&fresh), "{}");
+    assert_eq!(status, 200);
+    assert!(body.contains("\"run\":\"show=false\""), "{body}");
+    let (status, body) = post(
+        &app,
+        "/api/detects",
+        Some(&fresh),
+        r#"{"show_add_to_chart":true}"#,
+    );
+    assert_eq!(status, 200);
+    assert!(body.contains("\"run\":\"show=true\""), "{body}");
+    assert_eq!(post(&app, "/api/detects", None, "{}").0, 401);
+    let stale = signed_at(stable_unix_now().saturating_sub(3601));
+    assert_eq!(post(&app, "/api/detects", Some(&stale), "{}").0, 401);
+    assert_eq!(
+        post(&app, "/api/detects", Some(&fresh), r#"{"extra":1}"#).0,
+        400
+    );
+    assert_eq!(
+        post(
+            &app,
+            "/api/detects",
+            Some(&fresh),
+            r#"{"show_add_to_chart":"yes"}"#
+        )
+        .0,
+        400
+    );
+    assert_eq!(get(&app, "/api/detects").0, 405);
+    assert_eq!(super::api_route_label("/api/detects"), Some("/api/detects"));
+}
+
+/// One valid body per chart trading route, each with a well-formed `intent`.
+const CHART_WRITES: [(&str, &str); 7] = [
+    (
+        "/api/chart/order",
+        r#"{"core":3,"market":"BTCUSDT","side":"long","price":"64000.5","usd":25,"take_pct":1.5,"stop_pct":null,"intent":"tap-0001"}"#,
+    ),
+    (
+        "/api/chart/move",
+        r#"{"core":3,"uid":"18446744073709551615","price":"0.00012","line":"stop","intent":"tap-0002"}"#,
+    ),
+    (
+        "/api/chart/take",
+        r#"{"core":3,"market":"BTCUSDT","price":"65000","intent":"tap-0003"}"#,
+    ),
+    (
+        "/api/chart/cancel_buys",
+        r#"{"core":3,"market":"BTCUSDT","intent":"tap-0004"}"#,
+    ),
+    (
+        "/api/chart/join",
+        r#"{"core":3,"market":"BTCUSDT","intent":"tap-0005"}"#,
+    ),
+    (
+        "/api/chart/split",
+        r#"{"core":3,"market":"BTCUSDT","intent":"tap-0006"}"#,
+    ),
+    (
+        "/api/chart/leverage",
+        r#"{"core":3,"market":"BTCUSDT","leverage":10,"intent":"tap-0007"}"#,
+    ),
+];
+
+/// Every chart trading route turns a valid body into exactly the command its fields name — the
+/// price read from its decimal string, the uid losslessly — and carries the page's `intent`.
+///
+/// Mutation: swap two arms of `chart_trade_command` (join answering as split), read the price
+/// through a float that rounds, or drop the intent. The commands asserted here are written out by
+/// hand from the bodies above, not read back from the parser.
+#[test]
+fn chart_trade_routes_build_the_command_they_name() {
+    use super::dto::{ChartTradeDto as C, OrderLineDto, TradeSideDto};
+    let market = || "BTCUSDT".to_string();
+    let expected = [
+        C::Order {
+            core: 3,
+            market: market(),
+            side: TradeSideDto::Long,
+            price: 64000.5,
+            usd: 25.0,
+            take_pct: Some(1.5),
+            stop_pct: None,
+        },
+        C::Move {
+            core: 3,
+            uid: u64::MAX,
+            line: OrderLineDto::Stop,
+            price: 0.00012,
+        },
+        C::Take {
+            core: 3,
+            market: market(),
+            price: 65000.0,
+        },
+        C::CancelBuys {
+            core: 3,
+            market: market(),
+        },
+        C::Join {
+            core: 3,
+            market: market(),
+        },
+        C::Split {
+            core: 3,
+            market: market(),
+        },
+        C::Leverage {
+            core: 3,
+            market: market(),
+            leverage: 10.0,
+        },
+    ];
+    let (app, events) = handler_quiet();
+    let fresh = signed_at(stable_unix_now());
+    for (index, ((path, body), want)) in CHART_WRITES.iter().zip(expected).enumerate() {
+        // Nobody answers on the quiet handler, so the HTTP side times out after the event is
+        // built; the event is what this test reads.
+        let handle = {
+            let app = app.clone();
+            let fresh = fresh.clone();
+            let (path, body) = (path.to_string(), body.to_string());
+            thread::spawn(move || {
+                let request = Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("http://127.0.0.1{path}"))
+                    .header("host", "127.0.0.1")
+                    .header("content-type", "application/json")
+                    .header("x-telegram-init-data", fresh)
+                    .body(Body::from(body.into_bytes()))
+                    .expect("valid request");
+                let _ = app.handle(request);
+            })
+        };
+        let event = events
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("{path} built no event"));
+        match event {
+            MiniAppApiRequest::ChartTrade {
+                chat_id,
+                intent,
+                command,
+                reply,
+                ..
+            } => {
+                assert_eq!(chat_id, PAIRED_USER);
+                assert_eq!(intent, format!("tap-000{}", index + 1), "{path}");
+                assert_eq!(command, want, "{path}");
+                // Answer so the handler thread ends now rather than at its reply timeout.
+                let _ = reply.send(Err(MiniAppApiError::Rejected));
+            }
+            _ => panic!("{path} built another event"),
+        }
+        handle.join().expect("handler thread");
+        assert_eq!(super::api_route_label(path), Some(*path));
+        assert_eq!(get(&app, path).0, 405, "{path} must be POST-only");
+    }
+}
+
+/// A chart trading body that is not exactly a command is refused with `400 json` before any event
+/// is built: an unknown field, a missing or malformed `intent`, a price the parser would have
+/// taken from `str::parse` (`1e5`, `inf`, a sign), an amount or a percent that is not positive, a
+/// market past 64 bytes, a side or line the routes do not name.
+///
+/// Mutation: parse the price with `str::parse::<f64>`, accept a 7-character intent, or let a
+/// zero amount through. A tap then becomes an order at an exponent-read price, a retry key the
+/// host cannot tell apart from another tap, or a zero-size order. Oracle: the status and an empty
+/// event channel.
+#[test]
+fn chart_trade_routes_refuse_a_malformed_body_before_dispatch() {
+    let (app, events) = handler_quiet();
+    let fresh = signed_at(stable_unix_now());
+    let long_market = "M".repeat(MAX_MARKET_BYTES + 1);
+    let bad = [
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":"1","usd":25,"intent":"tap-0001","extra":1}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":"1","usd":25}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":"1","usd":25,"intent":"tap-001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":"1","usd":25,"intent":"tap 00001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":"1e5","usd":25,"intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":"inf","usd":25,"intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":"-1","usd":25,"intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":"0","usd":25,"intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":64000,"usd":25,"intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":"1","usd":0,"intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":"1","usd":25,"take_pct":-1,"intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"long","price":"1","usd":25,"stop_pct":0,"intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            r#"{"core":3,"market":"BTCUSDT","side":"sell","price":"1","usd":25,"intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/order",
+            format!(
+                r#"{{"core":3,"market":"{long_market}","side":"long","price":"1","usd":25,"intent":"tap-0001"}}"#
+            ),
+        ),
+        (
+            "/api/chart/move",
+            r#"{"core":3,"uid":7,"line":"buy","price":"1","intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/move",
+            r#"{"core":3,"uid":"7","line":"entry","price":"1","intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/move",
+            r#"{"core":3,"uid":"7","price":"1","intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/take",
+            r#"{"core":3,"market":"","price":"1","intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/join",
+            r#"{"core":3,"market":"BTCUSDT"}"#.to_string(),
+        ),
+        (
+            "/api/chart/leverage",
+            r#"{"core":3,"market":"BTCUSDT","leverage":"10","intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/markets/search",
+            r#"{"core":3,"query":"   "}"#.to_string(),
+        ),
+        (
+            "/api/chart/market",
+            r#"{"core":3,"market":"BTCUSDT","tf":"1m"}"#.to_string(),
+        ),
+    ];
+    for (path, body) in bad {
+        let (status, text) = post(&app, path, Some(&fresh), &body);
+        assert_eq!(
+            (status, error_code(&text)),
+            (400, Some("json")),
+            "{path} {body}"
+        );
+    }
+    assert!(
+        events.try_recv().is_err(),
+        "a malformed chart body reached the consumer"
+    );
+    // A missing launch is refused before the body is read, like every other route.
+    assert_eq!(
+        post(&app, CHART_WRITES[0].0, None, CHART_WRITES[0].1).0,
+        401
+    );
+}
+
+/// The chart's reads reach the consumer with the market and the trimmed query, and a write's
+/// answer leaves the older routes' JSON alone: `refusal` and `sent` appear only when set.
+///
+/// Mutation: drop `skip_serializing_if` on the two new fields. Every Cancel and Panic answer then
+/// grows two `null` keys the deployed page never asked for.
+#[test]
+fn chart_reads_route_and_command_results_stay_compact() {
+    let app = handler_with_acceptor();
+    let fresh = signed_at(stable_unix_now());
+    let (status, body) = post(
+        &app,
+        "/api/chart/market",
+        Some(&fresh),
+        r#"{"core":3,"market":"ETHUSDT"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"coin\":\"ETHUSDT\""), "{body}");
+    let (status, body) = post(
+        &app,
+        "/api/markets/search",
+        Some(&fresh),
+        r#"{"core":3,"query":"  eth "}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"market\":\"eth\""), "{body}");
+    let plain = serde_json::to_string(&super::dto::CommandResultDto {
+        ok: true,
+        ..Default::default()
+    })
+    .expect("serializes");
+    assert_eq!(plain, r#"{"ok":true,"armed":null,"error":null}"#);
+    let refused = serde_json::to_string(&super::dto::CommandResultDto {
+        ok: false,
+        error: Some(super::dto::CommandErrorDto::Refused),
+        refusal: Some(super::dto::TradeRefusalDto::BelowMinimum),
+        ..Default::default()
+    })
+    .expect("serializes");
+    assert_eq!(
+        refused,
+        r#"{"ok":false,"armed":null,"error":"refused","refusal":"below_minimum"}"#
+    );
+}
+
+/// `POST /api/chart/intent` answers `done` with the stored result or `absent`, refuses a malformed
+/// intent before dispatch, and is POST-only. A chart read's route-level miss is
+/// `404 {"error":"market_unavailable"}`, while an unknown route keeps `404 {"error":"not_found"}`
+/// exactly as every older host sends it — so a page can tell "no such market here" from "this host
+/// has no such route".
+///
+/// Mutation: map `MarketUnavailable` to `not_found`, or answer an unknown route with
+/// `market_unavailable`. The page then reads an old host as a missing market, or the reverse.
+#[test]
+fn intent_read_and_the_two_not_found_shapes() {
+    let app = handler_with_acceptor();
+    let fresh = signed_at(stable_unix_now());
+    let (status, body) = post(
+        &app,
+        "/api/chart/intent",
+        Some(&fresh),
+        r#"{"intent":"tap-0001"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        r#"{"state":"done","result":{"ok":true,"armed":null,"error":null}}"#
+    );
+    let (status, body) = post(
+        &app,
+        "/api/chart/intent",
+        Some(&fresh),
+        r#"{"intent":"tap-gone"}"#,
+    );
+    assert_eq!(
+        (status, body.as_str()),
+        (200, r#"{"state":"absent","result":null}"#)
+    );
+    for bad in [
+        r#"{"intent":"short"}"#,
+        r#"{}"#,
+        r#"{"intent":"tap-0001","x":1}"#,
+    ] {
+        assert_eq!(
+            post(&app, "/api/chart/intent", Some(&fresh), bad).0,
+            400,
+            "{bad}"
+        );
+    }
+    assert_eq!(get(&app, "/api/chart/intent").0, 405);
+    assert_eq!(
+        super::api_route_label("/api/chart/intent"),
+        Some("/api/chart/intent")
+    );
+
+    let (status, body) = post(
+        &app,
+        "/api/chart/market",
+        Some(&fresh),
+        r#"{"core":3,"market":"GONEUSDT"}"#,
+    );
+    assert_eq!(
+        (status, body.as_str()),
+        (404, r#"{"error":"market_unavailable"}"#)
+    );
+    let (status, body) = post(&app, "/api/chart/nosuch", Some(&fresh), "{}");
+    assert_eq!((status, body.as_str()), (404, r#"{"error":"not_found"}"#));
+}
+
+/// `POST /api/coin/ticks` takes the optional `session_from_ms` (an older page omits it) and
+/// carries it to the consumer; a negative one is refused like a negative cursor.
+///
+/// Mutation: drop the field from the body. Every chart from the new page then gets `400 json`.
+#[test]
+fn coin_ticks_take_an_optional_session_start() {
+    let (app, events) = handler_quiet();
+    let fresh = signed_at(stable_unix_now());
+    for (body, want) in [
+        (
+            r#"{"core":1,"market":"BTCUSDT","tf":"1m","since_ms":null}"#,
+            None,
+        ),
+        (
+            r#"{"core":1,"market":"BTCUSDT","tf":"1m","since_ms":null,"session_from_ms":1700000000000}"#,
+            Some(1_700_000_000_000),
+        ),
+    ] {
+        let handle = {
+            let app = app.clone();
+            let fresh = fresh.clone();
+            let body = body.to_string();
+            thread::spawn(move || {
+                let request = Request::builder()
+                    .method(Method::POST)
+                    .uri("http://127.0.0.1/api/coin/ticks")
+                    .header("host", "127.0.0.1")
+                    .header("content-type", "application/json")
+                    .header("x-telegram-init-data", fresh)
+                    .body(Body::from(body.into_bytes()))
+                    .expect("valid request");
+                let _ = app.handle(request);
+            })
+        };
+        match events
+            .recv_timeout(Duration::from_secs(5))
+            .expect("an event")
+        {
+            MiniAppApiRequest::CoinTicks {
+                session_from_ms,
+                reply,
+                ..
+            } => {
+                assert_eq!(session_from_ms, want, "{body}");
+                let _ = reply.send(Err(MiniAppApiError::Rejected));
+            }
+            _ => panic!("another event"),
+        }
+        handle.join().expect("handler thread");
+    }
+    let negative =
+        r#"{"core":1,"market":"BTCUSDT","tf":"1m","since_ms":null,"session_from_ms":-1}"#;
+    assert_eq!(post(&app, "/api/coin/ticks", Some(&fresh), negative).0, 400);
+}
+
+/// Every chart read the listener answers offers its live channel (`"stream":true`), whatever the
+/// consumer put in the reply; an older host's reply has no such key, so its page keeps polling.
+///
+/// Mutation: drop the listener's `offer` from the coin ticks route. The page would never open the
+/// socket and the tape would stay on the poll's batches.
+#[test]
+fn coin_ticks_reply_offers_the_live_channel() {
+    let app = handler_with_acceptor();
+    let fresh = signed_at(stable_unix_now());
+    let (status, body) = post(
+        &app,
+        "/api/coin/ticks",
+        Some(&fresh),
+        r#"{"core":1,"market":"BTCUSDT","tf":"ticks","since_ms":null}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let value: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+    assert_eq!(value["stream"], serde_json::Value::Bool(true), "{body}");
+    let bare = serde_json::to_value(super::dto::CoinTicksDto::default()).expect("JSON");
+    assert!(bare.get("stream").is_none(), "{bare}");
+}
+
+/// `POST /api/coin/history` takes exactly `core` and `market`, carries both to the consumer and
+/// is POST-only and logged under its own route like every chart read.
+///
+/// Mutation: drop the route arm. Every tick chart then gets `404` and draws no minute history;
+/// accept an unknown field, and a page bug sending one is answered instead of refused.
+#[test]
+fn coin_history_takes_core_and_market_only() {
+    let (app, events) = handler_quiet();
+    let fresh = signed_at(stable_unix_now());
+    let handle = {
+        let app = app.clone();
+        let fresh = fresh.clone();
+        thread::spawn(move || {
+            let request = Request::builder()
+                .method(Method::POST)
+                .uri("http://127.0.0.1/api/coin/history")
+                .header("host", "127.0.0.1")
+                .header("content-type", "application/json")
+                .header("x-telegram-init-data", fresh)
+                .body(Body::from(
+                    r#"{"core":7,"market":"BTCUSDT"}"#.as_bytes().to_vec(),
+                ))
+                .expect("valid request");
+            app.handle(request).status().as_u16()
+        })
+    };
+    match events
+        .recv_timeout(Duration::from_secs(5))
+        .expect("an event")
+    {
+        MiniAppApiRequest::CoinHistory {
+            core,
+            market,
+            reply,
+            ..
+        } => {
+            assert_eq!((core, market.as_str()), (7, "BTCUSDT"));
+            let _ = reply.send(Ok(super::dto::CoinHistoryDto::default()));
+        }
+        _ => panic!("another event"),
+    }
+    assert_eq!(handle.join().expect("handler thread"), 200);
+    for body in [
+        r#"{"core":7,"market":"BTCUSDT","tf":"1m"}"#,
+        r#"{"core":7,"market":""}"#,
+        r#"{"core":7}"#,
+    ] {
+        assert_eq!(
+            post(&app, "/api/coin/history", Some(&fresh), body).0,
+            400,
+            "{body}"
+        );
+    }
+    assert_eq!(
+        super::api_route_label("/api/coin/history"),
+        Some("/api/coin/history")
+    );
+    assert_eq!(get(&app, "/api/coin/history").0, 405);
 }

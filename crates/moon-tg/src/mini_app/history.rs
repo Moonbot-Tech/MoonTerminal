@@ -1,0 +1,270 @@
+//! The tick chart's minute history: the pair's 1-minute candles before its first print.
+//!
+//! A pair opened a moment ago has a tape of a few seconds. Its past is still known — the 1m
+//! tab draws it — so the tick chart asks for that same series on its own route
+//! (`POST /api/coin/history`) and draws it to the left of the tape: the page asks once when the
+//! chart opens and about once a minute after (once more early when its tape has outrun the last
+//! answer), never on the tape's half-second poll.
+//!
+//! The series is [`coin_candles_from`] at one minute, the 1m tab's composition (on the station
+//! over the lent cache, which its 1m tab does not read): the candle cache's one-minute rows, then
+//! the prints the host holds (the core's ring with its chart archive, or the
+//! station's recorder). Minutes older than everything the host holds are asked of the venue's
+//! public kline REST ([`kline_fill`]: one worker, the per-host gate, its memo and its retry cap),
+//! in the background, and stored in the candle cache: the terminal's market source keeps one; the
+//! station lends its one `klines.sqlite` handle, shared with its AI tool `market_candles`
+//! ([`TgHost::candle_cache`]). The core is never asked — its CoinCard request spends the core's own
+//! exchange weight and moves the one timeframe it holds. The answer says a fill is out
+//! (`pending`), and the page asks again a few seconds later to pick the bars up.
+
+use std::sync::Arc;
+use std::sync::mpsc::SyncSender;
+use std::time::Instant;
+
+use moon_core::automation::candles;
+use moon_core::market::MarketDataSource;
+use moon_core::market::kline_cache::KlineCache;
+use moon_core::market::kline_fill::{self, FillWindow};
+use moon_core::telegram::web::MiniAppApiError;
+use moon_core::telegram::web::dto::{CoinHistoryDto, CoinTfDto};
+use moon_core::venue::Venue;
+
+use super::charts::{
+    authorize, chart_read, claim_pending, coin_candle_window, coin_candles_from, finish_grant,
+    finish_live_read,
+};
+use super::{mini_access, visible_cores};
+use crate::TgHost;
+
+#[cfg(test)]
+mod tests;
+
+/// Width of one history candle.
+pub(super) const HISTORY_TF_MS: i64 = 60_000;
+
+/// The kline cache's kind for one-minute rows.
+const HISTORY_KIND_MIN: u32 = 1;
+
+/// With no candle held at all, the venue is asked up to the last quarter-hour rather than the
+/// last closed minute: that edge moves every minute, and each new minute would be a request of its
+/// own for a pair the venue has nothing for either.
+const EMPTY_STEP_MS: i64 = 15 * HISTORY_TF_MS;
+
+/// Disk one stored bar may cost, for the reserve check: the estimate the station's candle tool
+/// uses (`automation::candles`, a 28-byte row doubled for the WAL and the day chunk's rewrite).
+const STORED_BAR_BYTES: u64 = 56;
+
+/// Admit one history read: the grant and the core's visibility are checked on the owner thread,
+/// the read runs on the executor, and the answer is dropped if the grant changed meanwhile.
+///
+/// Shares the chart readers' admission budget (`mini_live_pending`), so a history read can never
+/// add to the host's load beyond what four tape polls may. The host's lent candle cache is opened
+/// on the executor too: its first open creates `klines.sqlite`.
+pub(super) fn mini_coin_history(
+    host: &mut dyn TgHost,
+    chat: i64,
+    core: u64,
+    market: String,
+    reply: SyncSender<Result<CoinHistoryDto, MiniAppApiError>>,
+) {
+    let access = match authorize(host, chat, core) {
+        Ok(access) => access,
+        Err(error) => {
+            let _ = reply.try_send(Err(error));
+            return;
+        }
+    };
+    if !claim_pending(&mut host.state_mut().mini_live_pending, 4) {
+        log::info!("[mini-chart] coin history state=Busy source=admission elapsed_ms=0");
+        let _ = reply.try_send(Err(MiniAppApiError::Busy));
+        return;
+    }
+    let source = host.session().market_source();
+    let lend = host.candle_cache();
+    let service = Arc::clone(&host.state().mini_chart_jobs);
+    host.spawn(Box::new(move || {
+        let started = Instant::now();
+        let now = moon_core::util::now_unix_ms_i64();
+        let result = chart_read(|| {
+            Ok(read_history(
+                &source,
+                core,
+                &market,
+                now,
+                lend.and_then(|open| open()),
+            ))
+        });
+        log::info!(
+            "[mini-chart] coin history coin={market} bars={} pending={} elapsed_ms={}",
+            result.as_ref().map_or(0, |dto| dto.candles.len()),
+            result.as_ref().is_ok_and(|dto| dto.pending),
+            started.elapsed().as_millis()
+        );
+        Box::new(move |host: &mut dyn TgHost| {
+            if let Err(error) = finish_live_read(host.state_mut(), &service) {
+                let _ = reply.try_send(Err(error));
+                return;
+            }
+            let current = mini_access(host, chat);
+            let visible = current.as_ref().is_some_and(|grant| {
+                visible_cores(host, grant)
+                    .iter()
+                    .any(|(id, _, _)| *id == core)
+            });
+            let _ = reply.try_send(finish_grant(&access, current, visible).and(result));
+        })
+    }));
+}
+
+/// Where the minutes a series lacks are asked for. One implementation, the venue's REST through
+/// [`kline_fill`]; the seam lets the unit tests stand a fake venue in its place.
+trait TopUp {
+    /// Whether a one-minute window of this market is still queued or being fetched, including one
+    /// waiting out [`kline_fill::RETRY_AFTER`] before its next attempt.
+    fn fetching(&self) -> bool;
+    /// Whether the data disk can take `bytes` more and still keep its reserve.
+    fn room(&self, bytes: u64) -> bool;
+    /// Queue `window`. Never blocks on the network.
+    fn ask(&self, window: FillWindow);
+}
+
+/// The venue's public kline REST through [`kline_fill`], stored into one candle cache.
+struct VenueTopUp<'a> {
+    cache: KlineCache,
+    exchange: String,
+    venue: Venue,
+    market: &'a str,
+}
+
+impl TopUp for VenueTopUp<'_> {
+    fn fetching(&self) -> bool {
+        kline_fill::shared().in_flight(&self.exchange, self.market, HISTORY_KIND_MIN)
+    }
+
+    fn room(&self, bytes: u64) -> bool {
+        candles::disk_has_room(bytes)
+    }
+
+    fn ask(&self, window: FillWindow) {
+        kline_fill::shared().request(&self.cache, &self.exchange, self.venue, self.market, window);
+    }
+}
+
+/// Compose the minute series and ask the venue for the minutes before everything the host holds.
+///
+/// Args:
+///     lent: The host's own candle cache when its market source keeps none (the station).
+fn read_history(
+    source: &MarketDataSource,
+    core: u64,
+    market: &str,
+    now: i64,
+    lent: Option<KlineCache>,
+) -> CoinHistoryDto {
+    // One read of the address: the exchange key, its venue and the source's cache from one lock.
+    let address = source.replay_address(core).ok();
+    // The market source's own cache (the terminal) first, else the one the host lends.
+    let cache = address
+        .as_ref()
+        .and_then(|address| address.cache.clone())
+        .or(lent);
+    let top_up = address.as_ref().and_then(|address| {
+        Some(VenueTopUp {
+            cache: cache.clone()?,
+            exchange: address.exchange_key.clone(),
+            venue: address.venue?,
+            market,
+        })
+    });
+    let (from, _) = coin_candle_window(CoinTfDto::M1, now);
+    compose(
+        top_up.as_ref().map(|top_up| top_up as &dyn TopUp),
+        // No fallback prints: the tape's own window is the page's, and this read takes the
+        // host's prints itself.
+        || {
+            coin_candles_from(
+                source,
+                cache.as_ref(),
+                core,
+                market,
+                CoinTfDto::M1,
+                now,
+                &[],
+            )
+        },
+        from,
+        now,
+    )
+}
+
+/// One answer: the series `read` composes and whether a venue fill is out for it.
+///
+/// A window is asked only while none is in flight, so a failing venue costs [`kline_fill`]'s own
+/// bounded retries ([`kline_fill::MAX_ATTEMPTS`], [`kline_fill::RETRY_AFTER`] apart) and never one
+/// more request per page read. `in_flight` is looked at before the read as well: a fill that
+/// lands between the read and a later look would otherwise answer `pending: false` with candles
+/// missing the bars it just stored. Never below what the cache keeps of one-minute rows
+/// ([`candles::keep_from`]), and never past the disk's reserve.
+fn compose(
+    top_up: Option<&dyn TopUp>,
+    read: impl FnOnce() -> Vec<[f64; 6]>,
+    from: i64,
+    now: i64,
+) -> CoinHistoryDto {
+    let before = top_up.is_some_and(|top_up| top_up.fetching());
+    let candles = read();
+    let after = top_up.is_some_and(|top_up| {
+        if !before {
+            let floor = candles::keep_from(HISTORY_KIND_MIN, now);
+            let floor = floor
+                .div_euclid(HISTORY_TF_MS)
+                .saturating_add(1)
+                .saturating_mul(HISTORY_TF_MS);
+            if let Some(window) = missing_head(&candles, from.max(floor), now) {
+                let bars = ((window.to_ms - window.from_ms) / HISTORY_TF_MS).max(0) as u64;
+                if top_up.room(bars.saturating_mul(STORED_BAR_BYTES)) {
+                    top_up.ask(window);
+                }
+            }
+        }
+        top_up.fetching()
+    });
+    CoinHistoryDto {
+        now_ms: now,
+        tf_ms: HISTORY_TF_MS,
+        candles,
+        pending: before || after,
+    }
+}
+
+/// The closed minutes between the window's start and the series' first candle, or `None` when
+/// the series already reaches back to the window's start.
+///
+/// Only the head: a hole between two candles is a minute nothing traded in, which the venue
+/// cannot fill either, and asking for every quiet minute of an illiquid pair would be a request a
+/// minute. The forming minute is never asked for — it is not history yet. With no candle at all
+/// the window ends at the last quarter-hour ([`EMPTY_STEP_MS`]), so a pair nobody trades costs a
+/// request every fifteen minutes at most, not every minute.
+///
+/// Args:
+///     candles: The composed series, oldest first, each `t_open_ms` aligned to the minute.
+///     from: Open of the window's first minute.
+///     now: The host's clock, UTC ms.
+fn missing_head(candles: &[[f64; 6]], from: i64, now: i64) -> Option<FillWindow> {
+    let closed_end = now.div_euclid(HISTORY_TF_MS).saturating_mul(HISTORY_TF_MS);
+    let first = candles
+        .first()
+        .map_or(
+            closed_end
+                .div_euclid(EMPTY_STEP_MS)
+                .saturating_mul(EMPTY_STEP_MS),
+            |bar| bar[0] as i64,
+        )
+        .min(closed_end);
+    (first.saturating_sub(from) >= HISTORY_TF_MS).then_some(FillWindow {
+        kind_min: HISTORY_KIND_MIN,
+        from_ms: from,
+        to_ms: first,
+        min_ms: HISTORY_TF_MS,
+    })
+}

@@ -8,6 +8,12 @@
 //! selecting the rest — the last one with `unsubscribe_all_trades`, because an empty selection
 //! means ALL markets. No archive is asked again while a pair records.
 //!
+//! # Order books
+//!
+//! A pair a Mini App chart watches (its lease, `watch_market`) also has its order book subscribed
+//! on this client, for as long as the lease runs and no longer ([`Donor::watch_books`]); the chart
+//! reads it through [`Donor::book`]. Nothing else subscribes a book here.
+//!
 //! The terminal's own client of the same core is untouched: the subscription is per client (the
 //! core shares only the trades packet), and the archive merges into this client's rings alone.
 //!
@@ -165,6 +171,15 @@ pub(super) struct Donor {
     events: Vec<Event>,
     lifecycle: Vec<LifecycleEvent>,
     rows: Vec<TradeHistoryRow>,
+    /// Order books subscribed for watched pairs, with the revision a read last saw and when.
+    books: BTreeMap<String, BookSeen>,
+}
+
+/// The last revision of one subscribed book a read saw, and the time it first saw it.
+#[derive(Default)]
+struct BookSeen {
+    revision: Option<u64>,
+    at_ms: i64,
 }
 
 impl Donor {
@@ -190,6 +205,7 @@ impl Donor {
             events: Vec::new(),
             lifecycle: Vec::new(),
             rows: Vec::new(),
+            books: BTreeMap::new(),
         })
     }
 
@@ -303,6 +319,60 @@ impl Donor {
             self.last_used = now;
         }
         Ok(())
+    }
+
+    /// Keep exactly `markets`' order books subscribed: subscribe the new ones, let go of the rest.
+    ///
+    /// A subscription that failed is not recorded, so the next call tries it again; one whose
+    /// release failed is dropped from the set all the same — the lease is over, and the client is
+    /// let go with the donor when it idles.
+    ///
+    /// Returns:
+    ///     The first error met, after every market was tried.
+    pub(super) fn watch_books(&mut self, markets: &BTreeSet<String>) -> Result<(), String> {
+        let mut first_error = None;
+        let gone: Vec<String> = self
+            .books
+            .keys()
+            .filter(|market| !markets.contains(*market))
+            .cloned()
+            .collect();
+        for market in gone {
+            self.books.remove(&market);
+            if let Err(e) = self.client.unsubscribe_orderbook(&market) {
+                first_error.get_or_insert(e);
+            }
+        }
+        for market in markets {
+            if self.books.contains_key(market) {
+                continue;
+            }
+            match self.client.subscribe_orderbook(market) {
+                Ok(()) => {
+                    self.books.insert(market.clone(), BookSeen::default());
+                }
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    /// The order book of a watched `market` and when this donor first saw its current revision,
+    /// or `None` for a market whose book is not subscribed or has not arrived yet.
+    pub(super) fn book(
+        &mut self,
+        market: &str,
+        now_ms: i64,
+    ) -> Option<(crate::feed::OrderBook, i64)> {
+        let seen = self.books.get_mut(market)?;
+        let (book, revision) = self.client.order_book(market)?;
+        if seen.revision != Some(revision) {
+            seen.revision = Some(revision);
+            seen.at_ms = now_ms;
+        }
+        Some((book, seen.at_ms))
     }
 
     /// Request the archive of a selected `market`.

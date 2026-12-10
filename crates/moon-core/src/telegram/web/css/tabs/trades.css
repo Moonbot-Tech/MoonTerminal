@@ -1,0 +1,52 @@
+/* The closed trades pane, names that wrap by part, and list captions.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+/* Closed trades: tap a row for the detail sheet. */
+.trade-row {
+    display: flex;
+    /* A wrapped core name grows downward; the profit stays level with the coin line. */
+    align-items: flex-start;
+    gap: 8px;
+    cursor: pointer;
+}
+
+.trade-result {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: flex-end;
+}
+
+/* Coin, chart glyph and side badge sit together at the left of a trade row's first line. */
+.trade-row .order-top {
+    gap: 6px;
+    justify-content: flex-start;
+}
+
+/* Name lines under a row or the sheet title: the core name in full, wrapped, never cut; the
+   close time (or the exchange) ends the last line in one piece. */
+.trade-meta,
+.trade-row-meta {
+    min-width: 0;
+    white-space: normal;
+    line-height: 1.35;
+}
+
+/* One part of a name between its separators wraps as a unit while it fits a line. */
+.name-part {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.trade-when {
+    white-space: nowrap;
+}
+
+/* A small caption above a list, e.g. how many trades it shows. */
+.list-caption {
+    margin: 0 16px var(--sp-2);
+    color: var(--hint);
+    font-size: var(--fs-caption);
+}

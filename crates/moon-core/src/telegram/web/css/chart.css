@@ -1,0 +1,544 @@
+/* The chart around the canvas: the chart backgrounds' palettes, the deal sheets' chart chrome, the
+   live tag, coin buttons and the market view's captions, cards and drawer content.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+/* Settings → Chart → Background: a grey of its own whatever the theme, with the text, panel and
+   book colours that read on it (moon-mobile's DARK_GRAY and LIGHT_GRAY). */
+.coin-view.chart-bg-dark_gray {
+    --chart-bg: var(--gray-dark-chart-bg);
+    --page: var(--gray-dark-page);
+    --card: var(--gray-dark-card);
+    --card-high: var(--gray-dark-card-high);
+    --ink: var(--gray-dark-ink);
+    --sub: var(--gray-dark-sub);
+    --hint: var(--gray-dark-hint);
+    --line: var(--gray-dark-line);
+    --row-line: var(--gray-dark-row-line);
+    --grid: var(--gray-dark-grid);
+    --book-ask-bg: var(--gray-dark-book-ask-bg);
+    --book-bid-bg: var(--gray-dark-book-bid-bg);
+    --book-ask: var(--gray-dark-book-ask);
+    --book-bid: var(--gray-dark-book-bid);
+    --take-flash: var(--gray-dark-take-flash);
+    background: var(--chart-bg);
+    color: var(--ink);
+}
+
+.coin-view.chart-bg-light_gray {
+    --chart-bg: var(--gray-light-chart-bg);
+    --page: var(--gray-light-page);
+    --accent: var(--gray-light-accent);
+    --warn: var(--gray-light-warn);
+    --pill-on: var(--gray-light-pill-on);
+    --pos: var(--gray-light-pos);
+    --neg: var(--gray-light-neg);
+    --card: var(--gray-light-card);
+    --card-high: var(--gray-light-card-high);
+    --ink: var(--gray-light-ink);
+    --sub: var(--gray-light-sub);
+    --hint: var(--gray-light-hint);
+    --line: var(--gray-light-line);
+    --row-line: var(--gray-light-row-line);
+    --grid: var(--gray-light-grid);
+    --book-ask-bg: var(--gray-light-book-ask-bg);
+    --book-bid-bg: var(--gray-light-book-bid-bg);
+    --book-ask: var(--gray-light-book-ask);
+    --book-bid: var(--gray-light-book-bid);
+    --take-flash: var(--gray-light-take-flash);
+    background: var(--chart-bg);
+    color: var(--ink);
+}
+
+.sheet.chart-sheet {
+    max-height: calc(var(--tg-viewport-stable-height, 100vh) * 0.92 - var(--inset-top));
+    padding-bottom: calc(var(--inset-bottom) + var(--sp-4));
+}
+
+/* Neutral mark beside a row's coin: the row opens a chart. Decoration only, never a target. */
+.chart-glyph {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    fill: none;
+    stroke: var(--hint);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+
+.chart-tf {
+    display: flex;
+    gap: 6px;
+    padding: var(--sp-1) var(--sp-4) var(--sp-2);
+    overflow-x: auto;
+}
+
+.chart-spacer {
+    flex: 1;
+}
+
+.chart-chip {
+    flex: none;
+    min-height: 32px;
+    padding: 0 var(--sp-2-5);
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctl);
+    background: var(--card);
+    color: var(--sub);
+    font: inherit;
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.chart-chip.on {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: var(--tint);
+}
+
+.chart-area {
+    margin: 0 0 4px;
+}
+
+.chart-wrap {
+    position: relative;
+    height: 300px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.chart-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.chart-tip {
+    position: absolute;
+    z-index: 2;
+    padding: var(--sp-1-5) var(--sp-2);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--card-high);
+    color: var(--ink);
+    font-size: var(--fs-mini);
+    line-height: 1.35;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 4px 14px var(--shadow-pop);
+}
+
+.chart-waiting {
+    position: absolute;
+    z-index: 1;
+    left: 16px;
+    right: 74px;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: var(--sp-2-5) var(--sp-3);
+    border: 1px dashed var(--line);
+    border-radius: var(--r-card);
+    background: var(--card-high);
+    color: var(--sub);
+    font-size: var(--fs-small);
+    text-align: center;
+    pointer-events: none;
+}
+
+.chart-state {
+    height: 300px;
+    margin: 0 16px 8px;
+    padding: var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    border: 1px dashed var(--line);
+    border-radius: var(--r-card);
+    color: var(--sub);
+    font-size: var(--fs-label);
+    line-height: 1.4;
+    text-align: center;
+}
+
+.chart-state-title {
+    color: var(--ink);
+    font-size: var(--fs-body);
+    font-weight: 600;
+}
+
+.chart-retry {
+    min-height: 40px;
+    padding: 0 var(--sp-3-5);
+    border: 1px solid var(--accent);
+    border-radius: var(--r-ctl);
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+}
+
+.chart-state.chart-loading {
+    padding: 0;
+    border: 0;
+}
+
+.chart-skeleton {
+    width: 100%;
+    height: 100%;
+    border-radius: var(--r-card);
+    background: linear-gradient(90deg, var(--card-high) 25%, var(--line) 50%, var(--card-high) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.3s linear infinite;
+}
+
+.chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding: var(--sp-0-5) var(--sp-4) var(--sp-2);
+    color: var(--sub);
+    font-size: var(--fs-mini);
+}
+
+.chart-legend i {
+    display: inline-block;
+    width: 14px;
+    height: 0;
+    margin-right: 4px;
+    border-top: 2px dashed;
+    vertical-align: middle;
+}
+
+.chart-legend i.dot {
+    width: 7px;
+    height: 7px;
+    border: 0;
+    border-radius: 50%;
+}
+
+.chart-provenance {
+    padding: 0 var(--sp-4) var(--sp-2-5);
+    color: var(--hint);
+    font-size: var(--fs-mini);
+}
+
+.chart-provenance:empty {
+    display: none;
+}
+
+.chart-details {
+    border-top: 1px solid var(--row-line);
+}
+
+.chart-banner {
+    margin: 0 16px 8px;
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: 6px;
+    background: var(--tint);
+    color: var(--ink);
+    font-size: var(--fs-caption);
+}
+
+.chart-hero {
+    align-items: baseline;
+}
+
+.live-tag {
+    display: flex;
+    align-items: center;
+    color: var(--sub);
+    font-size: var(--fs-small);
+    white-space: nowrap;
+}
+
+.live-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: var(--tick-buy);
+    animation: live-pulse 1.4s infinite;
+}
+
+.live-tag.stale .live-dot {
+    background: var(--warn);
+    animation: none;
+}
+
+@keyframes live-pulse {
+    0% { opacity: 1; }
+    50% { opacity: 0.25; }
+    100% { opacity: 1; }
+}
+
+.chart-actions .order-actions {
+    padding: var(--sp-3) var(--sp-4) var(--sp-1);
+}
+
+.chart-actions .order-actions .cmd {
+    flex: 1;
+    min-height: 44px;
+    padding: 0 var(--sp-3-5);
+    font-size: var(--fs-label);
+    font-weight: 500;
+    border-radius: var(--r-ctl);
+}
+
+.chart-actions .order-actions .cmd-cancel {
+    color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .chart-skeleton,
+    .live-dot {
+        animation: none;
+    }
+}
+
+/* Chart sheets: the side badge sits beside the coin and the result sits flush under it. */
+.chart-sheet .sheet-head .order-top {
+    justify-content: flex-start;
+}
+
+.chart-sheet .sheet-result {
+    min-height: 0;
+    padding-top: 0;
+    border-bottom: 0;
+}
+
+.chart-sheet .sheet-result .hero-value {
+    margin: 0;
+}
+
+/* A coin name that opens its market's live chart: accent text and the chart glyph. It keeps a
+   44px touch height; negative margins stop it from making the row taller. */
+.coin-btn {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+    margin: -10px 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.order-row .order-top .coin-btn,
+.trade-row .order-top .coin-btn {
+    color: var(--accent);
+}
+
+.coin-btn .chart-glyph {
+    stroke: currentColor;
+    stroke-width: 1.6;
+}
+
+/* «In work: XALPHA XBETA» under a strategy's name. */
+.coin-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 6px;
+    margin-top: 6px;
+    color: var(--sub);
+    font-size: var(--fs-caption);
+}
+
+.coin-line .coin-btn {
+    flex: none;
+    margin: -8px 0;
+    padding-right: var(--sp-2);
+    font-family: var(--font-mono);
+    font-size: var(--fs-caption);
+}
+
+.coin-title {
+    font-weight: 600;
+}
+
+.coin-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+    padding: 0 var(--sp-4) var(--sp-1-5);
+}
+
+.coin-price {
+    font-size: var(--fs-price);
+    font-weight: 700;
+}
+
+.coin-price-skel {
+    display: inline-block;
+    width: 132px;
+    height: 28px;
+    vertical-align: middle;
+}
+
+.coin-change {
+    font-size: var(--fs-caption);
+}
+
+.coin-hero .live-tag {
+    margin-left: auto;
+}
+
+.coin-modes .chart-chip {
+    min-height: 44px;
+    min-width: 48px;
+}
+
+.coin-watch-note {
+    margin: 0 16px 6px;
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+    background: var(--tint);
+    color: var(--sub);
+    font-size: var(--fs-caption);
+    line-height: 1.4;
+}
+
+.coin-watch-note b {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--ink);
+    font-size: var(--fs-label);
+}
+
+.coin-watch-note .live-dot {
+    vertical-align: 1px;
+}
+
+.chart-legend i.dot.square {
+    border-radius: 1px;
+}
+
+/* «On this coin»: one card per core with an order or position on the market. */
+.coin-here-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 4px;
+    padding: var(--sp-3) var(--sp-4) var(--sp-0-5);
+    border-top: 1px solid var(--row-line);
+}
+
+.coin-here-title h2 {
+    margin: 0;
+    font-size: var(--fs-body);
+    font-weight: 600;
+}
+
+.coin-here-title span,
+.coin-here-hint {
+    color: var(--hint);
+    font-size: var(--fs-small);
+}
+
+.coin-here-hint {
+    padding: 0 var(--sp-4) var(--sp-2);
+}
+
+.coin-core-card {
+    margin: 0 16px 12px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+}
+
+.coin-core-row {
+    display: flex;
+    gap: 10px;
+    min-height: 56px;
+    padding: var(--sp-2-5) var(--sp-3);
+    border-top: 1px solid var(--row-line);
+    border-left: 3px solid transparent;
+    cursor: pointer;
+}
+
+.coin-core-row:first-child {
+    border-top: 0;
+}
+
+.coin-core-row.hl {
+    border-left-color: var(--accent);
+    background: var(--tint);
+}
+
+.coin-core-name {
+    font-size: var(--fs-label);
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.coin-order {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    margin-top: 5px;
+    color: var(--sub);
+    font-size: var(--fs-small);
+}
+
+.coin-order .order-side.wait {
+    color: var(--entry-pending);
+}
+
+.coin-bit {
+    white-space: nowrap;
+}
+
+.coin-bit .k {
+    margin-right: 3px;
+    color: var(--hint);
+}
+
+.coin-core-pnl {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+    min-width: 64px;
+    font-size: var(--fs-label);
+}
+
+.coin-core-pnl .fine {
+    color: var(--hint);
+    font-size: var(--fs-mini);
+}
+
+.coin-empty {
+    padding: var(--sp-4-5) var(--sp-4);
+    color: var(--sub);
+    font-size: var(--fs-caption);
+    line-height: 1.4;
+    text-align: center;
+}
+
+.coin-empty b {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--ink);
+    font-size: var(--fs-label);
+}

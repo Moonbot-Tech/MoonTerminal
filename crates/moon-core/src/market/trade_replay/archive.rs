@@ -7,7 +7,7 @@ pub(crate) mod transport;
 use std::collections::HashMap;
 use std::io::{BufReader, Read};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -294,6 +294,17 @@ pub fn fill(
     fill_counted(route, market, spans, gate, u64::MAX).0
 }
 
+/// Fill a chart's days until it closes, returning only fully decoded days.
+pub(super) fn fill_cancellable(
+    route: ArchiveRoute,
+    market: &str,
+    spans: &Coverage,
+    gate: &ReplayGate,
+    cancel: &AtomicBool,
+) -> Result<ArchiveFill, ArchiveError> {
+    fill_counted_with_cancel(route, market, spans, gate, u64::MAX, Some(cancel)).0
+}
+
 /// Return only this call's received bytes, including bodies that fail before any day completes.
 pub(crate) fn fill_counted(
     route: ArchiveRoute,
@@ -302,18 +313,32 @@ pub(crate) fn fill_counted(
     gate: &ReplayGate,
     budget: u64,
 ) -> (Result<ArchiveFill, ArchiveError>, u64) {
+    fill_counted_with_cancel(route, market, spans, gate, budget, None)
+}
+
+/// Count the shared transfer path with optional cancellation for chart requests.
+fn fill_counted_with_cancel(
+    route: ArchiveRoute,
+    market: &str,
+    spans: &Coverage,
+    gate: &ReplayGate,
+    budget: u64,
+    cancel: Option<&AtomicBool>,
+) -> (Result<ArchiveFill, ArchiveError>, u64) {
     let bytes = Arc::new(AtomicU64::new(0));
     let now_ms = crate::util::time::now_unix_ms_i64();
     let pending = publication_pending(route, spans, now_ms);
-    let result = fill_with(
+    let result = fill_at(
         route,
         market,
         spans,
         gate,
-        (
-            &day_dir(),
-            utc_days_at(spans, now_ms, route.publish_lag_ms()),
-        ),
+        ArchiveRun {
+            root: &day_dir(),
+            days: utc_days_at(spans, now_ms, route.publish_lag_ms()),
+            now: Instant::now,
+            cancel,
+        },
         (disk_budget, budget),
         |url| {
             let mut response = fetch_day(url)?;
@@ -325,7 +350,7 @@ pub(crate) fn fill_counted(
         },
     );
     let result = result.and_then(|mut fill| {
-        if pending.is_some() && fill.deferred.is_none() {
+        if !cancelled(cancel) && pending.is_some() && fill.deferred.is_none() {
             if fill.covered.is_empty() {
                 return Err(ArchiveError::NotPublished);
             }
@@ -386,6 +411,7 @@ impl Read for CountedRead {
 }
 
 /// Execute the archive pipeline with injectable transport, clock, root and disk guard.
+#[cfg(test)]
 fn fill_with(
     route: ArchiveRoute,
     market: &str,
@@ -400,10 +426,28 @@ fn fill_with(
         market,
         spans,
         gate,
-        (storage.0, storage.1, Instant::now),
+        ArchiveRun {
+            root: storage.0,
+            days: storage.1,
+            now: Instant::now,
+            cancel: None,
+        },
         limits,
         fetch,
     )
+}
+
+/// Per-run inputs shared by production archive downloads and offline fixtures.
+struct ArchiveRun<'a, Clock> {
+    root: &'a std::path::Path,
+    days: Vec<NaiveDate>,
+    now: Clock,
+    cancel: Option<&'a AtomicBool>,
+}
+
+/// Check the chart's close signal without imposing cancellation on other callers.
+fn cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
 }
 
 /// Inject the pass clock so failure expiry can be checked without sleeping.
@@ -412,19 +456,27 @@ fn fill_at(
     market: &str,
     spans: &Coverage,
     gate: &ReplayGate,
-    storage: (&std::path::Path, Vec<NaiveDate>, impl Fn() -> Instant),
+    run: ArchiveRun<'_, impl Fn() -> Instant>,
     limits: (impl Fn() -> Option<u64>, u64),
     fetch: impl Fn(&str) -> Result<DayResponse, ArchiveError>,
 ) -> Result<ArchiveFill, ArchiveError> {
     let mut covered = Coverage::none();
     let mut ticks = Vec::new();
     let mut deferred = None;
-    let requested = storage.1.len();
+    let requested = run.days.len();
     let mut unknown = 0;
     let (guard, mut budget) = limits;
-    let (root, days, now) = storage;
+    let ArchiveRun {
+        root,
+        days,
+        now,
+        cancel,
+    } = run;
     day_cache::sweep_once(root).map_err(transient)?;
     for day in days {
+        if cancelled(cancel) {
+            break;
+        }
         let before = ticks.len();
         let mut latched = false;
         let mut available = None;
@@ -434,6 +486,9 @@ fn fill_at(
         let key = day_cache::in_flight(&day_path);
         let _key = key.lock();
         let result = (|| {
+            if cancelled(cancel) {
+                return Ok(None);
+            }
             if let Some(error) = day_refusal(&paths.file, &guard, now()) {
                 latched = true;
                 return Err(error);
@@ -447,7 +502,13 @@ fn fill_at(
             {
                 let download = download_lock(route.host());
                 let _download = download.lock().unwrap_or_else(|error| error.into_inner());
+                if cancelled(cancel) {
+                    return Ok(None);
+                }
                 let asked_at = gate.pace_at(route.host(), route.page_interval());
+                if cancelled(cancel) {
+                    return Ok(None);
+                }
                 gate.claim(route.host(), Instant::now())
                     .map_err(|seconds| ArchiveError::Throttled {
                         retry_after_s: Some(seconds),
@@ -480,6 +541,10 @@ fn fill_at(
                         return Err(ArchiveError::Http(status));
                     }
                 }
+                // Honor any refusal headers from the request before abandoning its body.
+                if cancelled(cancel) {
+                    return Ok(None);
+                }
                 if response
                     .content_length
                     .is_some_and(|length| length > budget)
@@ -506,10 +571,12 @@ fn fill_at(
                     budget,
                     expected,
                     fits,
+                    cancel,
                 );
                 budget = budget.saturating_sub(day_bytes.load(Ordering::Relaxed));
                 let received = match copied {
-                    Ok(received) => received,
+                    Ok(Some(received)) => received,
+                    Ok(None) => return Ok(None),
                     Err(ArchiveError::NoRoom) => return Err(ArchiveError::NoRoom),
                     Err(error) => {
                         gate.refuse(route.host(), Instant::now());
@@ -535,8 +602,14 @@ fn fill_at(
                 &inside,
                 &mut ticks,
             )?;
-            Ok(inside)
+            Ok(Some(inside))
         })();
+        let result = match result {
+            Ok(Some(inside)) => Ok(inside),
+            // Cleanup drops the incomplete day without recording a transport failure.
+            Ok(None) => break,
+            Err(error) => Err(error),
+        };
         if !latched {
             note_day_result(
                 day_path,
@@ -605,14 +678,15 @@ fn missing_day(route: ArchiveRoute, day: NaiveDate, now_ms: i64) -> ArchiveError
     }
 }
 
-/// Check the captured headroom every 64 MiB and at EOF without probing free space per chunk.
+/// Check cancellation between reads and headroom every 64 MiB and at EOF.
 fn copy_bounded(
     mut reader: impl Read,
     writer: &mut impl std::io::Write,
     budget: u64,
     expected: Option<u64>,
     guard: impl Fn(u64) -> bool,
-) -> Result<u64, ArchiveError> {
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<u64>, ArchiveError> {
     let mut total = 0_u64;
     let limit = budget;
     let mut buffer = [0_u8; 64 * 1024];
@@ -622,18 +696,25 @@ fn copy_bounded(
         return Err(ArchiveError::NoRoom);
     }
     loop {
+        if cancelled(cancel) {
+            return Ok(None);
+        }
         if total == limit {
             return if expected == Some(total) {
-                Ok(total)
+                Ok(Some(total))
             } else {
                 Err(ArchiveError::BudgetDeferred)
             };
         }
         let available = (limit - total).min(buffer.len() as u64) as usize;
-        let count = reader.read(&mut buffer[..available]).map_err(transient)?;
+        let count = reader.read(&mut buffer[..available]);
+        if cancelled(cancel) {
+            return Ok(None);
+        }
+        let count = count.map_err(transient)?;
         if count == 0 {
             return if guard(total) {
-                Ok(total)
+                Ok(Some(total))
             } else {
                 Err(ArchiveError::NoRoom)
             };

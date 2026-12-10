@@ -327,9 +327,10 @@ impl SessionManager {
                 Some(Instant::now() + crate::market::tape_recorder::catchup::ARCHIVE_WAIT),
             )
         }));
-        // The optional local kline cache preserves candle history across restarts. The station
-        // draws no candles, so its market source keeps none; its MCP service opens the file on its
-        // own, for `market_candles` alone (`automation::candles`).
+        // The optional local kline cache preserves candle history across restarts. The station's
+        // market source keeps none; the station opens the file on its own, once and lazily
+        // (`moon-station` `mcp::candle_cache`), for its AI tool `market_candles`
+        // (`automation::candles`) and the Mini App tick chart's minute history.
         if !crate::feed::station::enabled() {
             market_source.init_kline_cache(crate::config::paths::klines_db_path());
         }

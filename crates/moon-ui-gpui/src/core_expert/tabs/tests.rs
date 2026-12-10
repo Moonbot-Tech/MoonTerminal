@@ -2,7 +2,7 @@
 // the built-in attribute and makes `#[test]` expand recursively (CONTRIBUTING.md).
 use super::{DRAWN_ELSEWHERE, ExpertTab, TabSource};
 
-use moon_core::feed::{CORE_FIELDS, CoreConfigArea};
+use moon_core_settings::{CORE_FIELDS, CoreConfigArea};
 
 /// The strip must carry Moonbot's pages in Moonbot's order: a trader reaches for a tab by
 /// POSITION, and a reordered or shortened strip silently sends them to the wrong page.
@@ -63,7 +63,7 @@ fn only_the_wireless_page_is_absent() {
 }
 
 /// `Projected` claims a page can be seeded AND sent today, which is true only of what
-/// `moon_core::feed::CoreConfig` carries and `moon_core::feed::CORE_FIELDS` lists. Widening this
+/// `moon_core_settings::CoreConfig` carries and `moon_core_settings::CORE_FIELDS` lists. Widening this
 /// set without widening the projection is how a page would come to draw controls that silently
 /// cannot be sent — so this list moves only together with `CoreConfig` and that table.
 ///

@@ -64,8 +64,8 @@ use gpui::*;
 use moon_ui::{MoonBackgroundPolicy, MoonNotification, MoonWindowExt as _, Root};
 use rust_i18n::t;
 
-use moon_core::feed::{CoreChangeSet, CoreConfig};
 use moon_core::session::CoreId;
+use moon_core_settings::{CoreChangeSet, CoreConfig};
 
 use crate::Backend;
 use crate::controls::row_selection::RowSelection;
@@ -446,7 +446,7 @@ impl CoreExpertView {
             .filter(|&field| {
                 self.draft
                     .as_ref()
-                    .is_none_or(|page| !moon_core::feed::CORE_FIELDS[field].is_derived(page))
+                    .is_none_or(|page| !moon_core_settings::CORE_FIELDS[field].is_derived(page))
             })
     }
 }

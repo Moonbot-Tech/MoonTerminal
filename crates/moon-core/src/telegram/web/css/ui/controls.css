@@ -1,0 +1,37 @@
+/* Controls: the text button and the chip.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+.text-btn {
+    flex: none;
+    min-height: 44px;
+    padding: 0 var(--sp-2);
+    color: var(--link);
+    font-size: var(--fs-caption);
+    white-space: nowrap;
+}
+
+.chip {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctl);
+    background: var(--card);
+    color: var(--sub);
+    font-family: var(--font-ui);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.chip:disabled {
+    color: var(--hint);
+    opacity: .6;
+}
+
+.chip.cmd-danger,
+.cmd-danger {
+    border-color: var(--neg);
+    color: var(--neg);
+}

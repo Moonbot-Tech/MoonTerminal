@@ -6,18 +6,59 @@
 //! such a proof. It runs on a station only: the terminal never previews automation actions, so its
 //! feed mints nothing and its command paths never consult a proof.
 //!
-//! The lifecycle follows the feed's own restart model (`publish_gate::RestartIdentity`): the
-//! client is kept across a restart on the same market, so the proof cannot be pinned once per
-//! run. It is withdrawn on every boundary (link loss or resume, server restart, market switch, a
-//! status that is not Ready) and on every `Event::IdentityUpdated`, then minted afresh from the
-//! current snapshot at the first point after a lifecycle drain where the core is Ready, its
-//! identity is confirmed and no restart is withheld. Minting after the lifecycle drain, never in
-//! the domain drain that saw the confirmation, matters: MoonProto can publish a restarted
-//! process's identity just before the feed drains that `ServerRestart`, and a proof minted in
-//! between would vouch for the departed process's retained orders.
+//! Proofs are withdrawn on link loss, server restart, market switch or a change to the pinned
+//! identity. The Station replaces its SDK client on resume to obtain fresh schema, saved and
+//! runtime packets. Domain and lifecycle queues are separate, so packets drained in a boundary
+//! pass cannot qualify the next connection. The next proof is minted after a boundary-free
+//! lifecycle drain, once Ready and with confirmed identity where the core supplies it.
 //!
 //! Generic over the proof type so the decisions are testable without a live client.
 
+/// Older Linux cores may crash on an unknown Engine request. The SDK requires 7.72 L7.
+pub(super) fn supports_saved_snapshot_request(version: u32, suffix: Option<&str>) -> bool {
+    match version {
+        773.. => true,
+        772 => suffix
+            .and_then(|suffix| suffix.strip_prefix('L'))
+            .and_then(|build| build.parse::<u32>().ok())
+            .is_some_and(|build| build >= 7),
+        _ => false,
+    }
+}
+
+/// A deliberate full pull replaces SDK state and can clear pending edits. Qualify new saved
+/// evidence only after the SDK finishes that pull, including when a full push raced its reply.
+pub(super) enum SavedSnapshotPull<T> {
+    Idle,
+    Waiting { ticket: T, observed_full: bool },
+    Finished,
+}
+
+impl<T> SavedSnapshotPull<T> {
+    pub(super) fn attempted(&mut self, ticket: Option<T>) {
+        *self = ticket.map_or(Self::Finished, |ticket| Self::Waiting {
+            ticket,
+            observed_full: false,
+        });
+    }
+
+    pub(super) fn full_observed(&mut self, full: bool, completed: impl FnOnce(&T) -> bool) -> bool {
+        let Self::Waiting {
+            ticket,
+            observed_full,
+        } = self
+        else {
+            return full;
+        };
+        *observed_full |= full;
+        if !completed(ticket) {
+            return false;
+        }
+        let observed = *observed_full;
+        *self = Self::Finished;
+        observed
+    }
+}
 /// Which proofs changed, for the caller to publish: the connection proof to the client slot
 /// (`SharedMoonClient::set_automation_origin`), the runtime proof as
 /// `FeedMsg::StrategyRuntimeObserved`.
@@ -40,15 +81,16 @@ pub(super) struct ProofLifecycle<O> {
     /// the first Ready, or while a refreshed identity waited for its mint); the next mint vouches
     /// for it.
     runtime_unbound: bool,
+    /// Proof for the accepted full saved-strategy snapshot on this connection.
+    saved: Option<O>,
+    /// A full snapshot was observed during init before the connection proof could be minted.
+    saved_unbound: bool,
+    /// A successfully decoded strategy schema bound to the current process and client.
+    schema: Option<O>,
+    schema_unbound: bool,
     /// The runtime proof was withdrawn only because the identity refreshed, not by a boundary:
     /// the process that sent the packet is still the one answering, so the next mint restores it.
     runtime_carry: bool,
-    /// The MoonBot process now answering has sent a runtime packet on this client. Cleared only
-    /// when another process answers (`server_restarted`, `retire`), not by a link blip, so a
-    /// resume on the same process can vouch for what it already reported. Kept here rather than
-    /// read from the feed's `RunStateSeen`, which a light station never sets (its event filter
-    /// drops strategy events before that point).
-    reported_by_process: bool,
     /// The core switched market. Nothing is minted again on this client; the respawn the switch
     /// requests replaces the whole run.
     retired: bool,
@@ -60,8 +102,11 @@ impl<O> Default for ProofLifecycle<O> {
             origin: None,
             runtime: None,
             runtime_unbound: false,
+            saved: None,
+            saved_unbound: false,
+            schema: None,
+            schema_unbound: false,
             runtime_carry: false,
-            reported_by_process: false,
             retired: false,
         }
     }
@@ -78,27 +123,22 @@ impl<O: Clone> ProofLifecycle<O> {
         self.runtime.as_ref()
     }
 
-    /// A lifecycle boundary: the link dropped or resumed, a different process answers, or the
-    /// market changed. Both proofs go, and no earlier runtime packet may vouch for the next one.
-    pub(super) fn boundary(&mut self) -> Changed {
-        self.runtime_unbound = false;
-        self.runtime_carry = false;
-        self.withdraw()
+    pub(super) fn saved(&self) -> Option<&O> {
+        self.saved.as_ref()
     }
 
-    /// The link resumed on the same process (`Connected { fresh: false }` once init is done),
-    /// after its boundary was drained.
-    ///
-    /// A resume repeats neither init nor the run-state resync, and the protocol has no request for
-    /// run state, so the core may never send another runtime packet; the feed republishes the
-    /// retained one instead. The same evidence vouches for the next mint here, under the same
-    /// guard: only a runtime state THIS process already reported, never one a restarted core's
-    /// predecessor left in the retained snapshot.
-    ///
-    /// Args:
-    ///     retained: The retained snapshot still holds a runtime state.
-    pub(super) fn resumed(&mut self, retained: bool) {
-        self.runtime_unbound |= retained && self.reported_by_process && !self.retired;
+    pub(super) fn schema(&self) -> Option<&O> {
+        self.schema.as_ref()
+    }
+
+    /// A lifecycle boundary: the link dropped or resumed, a different process answers, or the
+    /// market changed. Retained schema, saved values and runtime packets cannot prove the next one.
+    pub(super) fn boundary(&mut self) -> Changed {
+        self.runtime_unbound = false;
+        self.saved_unbound = false;
+        self.schema_unbound = false;
+        self.runtime_carry = false;
+        self.withdraw()
     }
 
     /// The core switched market: a boundary after which this run never mints again.
@@ -110,11 +150,10 @@ impl<O: Clone> ProofLifecycle<O> {
     /// A different MoonBot process answers (`LifecycleEvent::ServerRestart`): a boundary after
     /// which nothing the predecessor reported, retained by the library, may vouch again.
     pub(super) fn server_restarted(&mut self) -> Changed {
-        self.reported_by_process = false;
         self.boundary()
     }
 
-    /// The status left Ready. Both proofs go; a runtime packet already seen during init is kept
+    /// The status left Ready. Active proofs go; packets already seen during init are kept
     /// for the first mint, since init steps are not Ready and are not boundaries either.
     pub(super) fn not_ready(&mut self) -> Changed {
         self.runtime_carry = false;
@@ -136,7 +175,7 @@ impl<O: Clone> ProofLifecycle<O> {
     /// yet (a restart's lifecycle event) gets one more pass to arrive first.
     ///
     /// Args:
-    ///     eligible: The core is Ready and no restart's identity is withheld.
+    ///     eligible: The core is Ready, this pass crossed no boundary and no restart's identity is withheld.
     ///     stale: Whether a held proof no longer matches the live client.
     ///     capture: Mint a proof from the current snapshot; `None` when the core has no exchange
     ///         code or no confirmed identity.
@@ -163,6 +202,12 @@ impl<O: Clone> ProofLifecycle<O> {
         if runtime {
             self.runtime = Some(origin.clone());
         }
+        if std::mem::take(&mut self.saved_unbound) {
+            self.saved = Some(origin.clone());
+        }
+        if std::mem::take(&mut self.schema_unbound) {
+            self.schema = Some(origin.clone());
+        }
         self.origin = Some(origin);
         Changed {
             origin: true,
@@ -185,7 +230,6 @@ impl<O: Clone> ProofLifecycle<O> {
         if boundary_pass || self.retired {
             return Changed::default();
         }
-        self.reported_by_process = true;
         match &self.origin {
             Some(origin) if current(origin) => {
                 self.runtime = Some(origin.clone());
@@ -202,8 +246,59 @@ impl<O: Clone> ProofLifecycle<O> {
         }
     }
 
-    /// Withdraw both proofs and report which of them were held.
+    /// Bind one SDK full snapshot. Reconnect alone cannot requalify retained strategy rows.
+    pub(super) fn full_saved_snapshot(
+        &mut self,
+        boundary_pass: bool,
+        current: impl FnOnce(&O) -> bool,
+    ) -> bool {
+        if boundary_pass || self.retired || self.saved.is_some() {
+            return false;
+        }
+        match &self.origin {
+            Some(origin) if current(origin) => {
+                self.saved = Some(origin.clone());
+                true
+            }
+            Some(_) => false,
+            None => {
+                self.saved_unbound = true;
+                false
+            }
+        }
+    }
+
+    /// A decoded schema can qualify admission; a parse failure withdraws that coverage.
+    pub(super) fn schema_packet(
+        &mut self,
+        applied: bool,
+        boundary_pass: bool,
+        current: impl FnOnce(&O) -> bool,
+    ) -> bool {
+        if boundary_pass || self.retired {
+            return false;
+        }
+        if !applied {
+            self.schema_unbound = false;
+            return self.schema.take().is_some();
+        }
+        match &self.origin {
+            Some(origin) if current(origin) => {
+                self.schema = Some(origin.clone());
+                true
+            }
+            Some(_) => false,
+            None => {
+                self.schema_unbound = true;
+                false
+            }
+        }
+    }
+
+    /// Withdraw the connection, saved snapshot and runtime proofs.
     fn withdraw(&mut self) -> Changed {
+        self.saved = None;
+        self.schema = None;
         Changed {
             origin: self.origin.take().is_some(),
             runtime: self.runtime.take().is_some(),

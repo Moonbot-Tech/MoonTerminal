@@ -1,5 +1,6 @@
 //! Tick serving and progressive replay upgrades.
 
+use super::super::archive::{self, ArchiveError};
 use super::*;
 
 /// Run one queued tick stage to completion.
@@ -9,6 +10,7 @@ use super::*;
 /// store holds whole sends nothing, claims no permit and paces nothing. Whatever the walk brings
 /// back is filed into the store before the series is composed, so the composition is ONE path,
 /// always from the tiles, whether the prints came from this walk, from an earlier one, or both.
+/// Chart stages with an archive as their only venue route fill missing entry and exit days.
 /// Trade-only tiles use a bounded extended allowance before optional focus margins are fetched.
 ///
 /// Args:
@@ -43,11 +45,18 @@ pub(super) fn serve_ticks(
         stage,
         tiles,
         persisted.as_ref(),
-        super::super::archive::fill,
+        |route, market, spans, gate| match request.intent {
+            ReplayIntent::Chart => {
+                archive::fill_cancellable(route, market, spans, gate, &request.cancel)
+            }
+            ReplayIntent::Model => archive::fill(route, market, spans, gate),
+        },
     )
 }
 
 /// Run the production tick pipeline with injected archive transport and persisted cache.
+///
+/// Charts share the model's archive pipeline when their venue has no REST trade route.
 pub(super) fn serve_ticks_with(
     agent: &ureq::Agent,
     gate: &ReplayGate,
@@ -60,10 +69,7 @@ pub(super) fn serve_ticks_with(
         &str,
         &Coverage,
         &ReplayGate,
-    ) -> Result<
-        super::super::archive::ArchiveFill,
-        super::super::archive::ArchiveError,
-    >,
+    ) -> Result<archive::ArchiveFill, ArchiveError>,
 ) -> Result<(TradeReplaySeries, bool), Option<TickStatus>> {
     // The archive may have arrived while other candle jobs had priority in the worker queue.
     // For a chart, answered straight from the ring and not filed: a thinned answer is not a
@@ -84,7 +90,13 @@ pub(super) fn serve_ticks_with(
         }
     }
     let key: TileKey = (request.address.exchange_key.clone(), request.market.clone());
-    let focus = request.window.focus_spans();
+    let chart_archive =
+        request.intent == ReplayIntent::Chart && stage.route.is_none() && stage.archive.is_some();
+    let focus = if chart_archive {
+        archive_chart_focus(request.window)
+    } else {
+        request.window.focus_spans()
+    };
     // A requester that reads the tiles gets the ring THROUGH them: what the ring holds inside
     // the focus is filed as `Core` tiles before the stage decides what is left to fetch, so a
     // trade the close-time capture missed costs the venue only what the ring does not hold.
@@ -117,10 +129,8 @@ pub(super) fn serve_ticks_with(
             )
         });
     };
-    // No venue to ask — none has a route, or the focus is past the route's retention: the focus
-    // is served from what the tiles hold inside it — a capture from the core's archive, the
-    // tuner's fetch, an earlier window — or the window prints `none`, the reason there is no
-    // venue to ask.
+    // Compose what the tiles hold inside the focus, including prints just filed by the archive
+    // step. With no usable tape, report the reason supplied by the stage.
     let serve_held = |none: TickStatus| {
         let (covered, runs) = {
             let store = lock_tiles(tiles);
@@ -133,7 +143,12 @@ pub(super) fn serve_ticks_with(
         };
         let (ticks, side_slots) = flatten_runs(runs, request.tick_value);
         if ticks.is_empty() {
-            return Err(Some(none));
+            let status = if chart_archive && none == TickStatus::Failed && covered.covers(&focus) {
+                TickStatus::NoTrades
+            } else {
+                none
+            };
+            return Err(Some(status));
         }
         let partial = !covered.contains((request.window.from_ms, request.window.to_ms));
         let (ticks, thinning) = fit_ticks_around(ticks, TICK_BUDGET, &request.window.raw_spans());
@@ -175,16 +190,20 @@ pub(super) fn serve_ticks_with(
     };
     let mut archive_limited = None;
     let mut archive_pending = None;
+    let mut archive_retry = false;
     if let Some(archive) = stage
         .archive
-        .filter(|_| request.intent == ReplayIntent::Model)
+        .filter(|_| request.intent == ReplayIntent::Model || chart_archive)
     {
         let held = held_coverage(&lock_tiles(tiles), &key, &focus, Coverage::none());
         let uncovered = old.minus(&held);
-        archive_pending = super::super::archive::publication_pending(archive, &uncovered, now_ms);
-        let missing = archive_request(archive, &uncovered);
+        archive_pending = archive::publication_pending(archive, &uncovered, now_ms);
+        let missing = archive_request(archive, &uncovered, request.intent);
         if !missing.is_empty() {
-            match fetch_archive(archive, &request.market, &missing, gate) {
+            if chart_archive && request.cancel.load(Ordering::Relaxed) {
+                return Err(None);
+            }
+            let deferred = match fetch_archive(archive, &request.market, &missing, gate) {
                 Ok(fill) => {
                     let covered = fill.covered.clip(&missing);
                     let ticks = fill.ticks;
@@ -220,32 +239,28 @@ pub(super) fn serve_ticks_with(
                             super::super::trade_cache::note_filed(&key.0, &key.1);
                         }
                     }
-                    if fill.deferred == Some(super::super::archive::ArchiveError::NotPublished) {
-                        archive_pending
-                            .get_or_insert_with(|| super::super::archive::next_retry_at(now_ms));
-                    }
-                    if let Some(super::super::archive::ArchiveError::Throttled { retry_after_s }) =
-                        fill.deferred
-                    {
-                        archive_limited = Some(TickStatus::RateLimited {
-                            retry_in_s: retry_after_s
-                                .or_else(|| gate.refused_for(archive.host(), Instant::now()))
-                                .unwrap_or(1),
-                        });
-                    }
+                    fill.deferred
                 }
-                Err(super::super::archive::ArchiveError::Throttled { retry_after_s }) => {
+                Err(error) => Some(error),
+            };
+            if chart_archive && request.cancel.load(Ordering::Relaxed) {
+                return Err(None);
+            }
+            match deferred {
+                Some(ArchiveError::Throttled { retry_after_s }) => {
                     archive_limited = Some(TickStatus::RateLimited {
                         retry_in_s: retry_after_s
                             .or_else(|| gate.refused_for(archive.host(), Instant::now()))
                             .unwrap_or(1),
                     });
                 }
-                Err(super::super::archive::ArchiveError::NotPublished) => {
-                    archive_pending
-                        .get_or_insert_with(|| super::super::archive::next_retry_at(now_ms));
+                Some(ArchiveError::NotPublished) => {
+                    archive_pending.get_or_insert_with(|| archive::next_retry_at(now_ms));
                 }
-                Err(_) => {}
+                Some(ArchiveError::Transient(_) | ArchiveError::Http(_)) if chart_archive => {
+                    archive_retry = true;
+                }
+                _ => {}
             }
         }
     }
@@ -259,17 +274,25 @@ pub(super) fn serve_ticks_with(
         };
     }
     let Some(route) = stage.route else {
-        if let Some(retry_at_ms) = archive_pending {
-            let status = TickStatus::ArchivePending { retry_at_ms };
-            return match serve_held(status) {
-                Ok((mut series, retry)) => {
-                    series.tick_status = status;
-                    Ok((series, retry))
-                }
-                Err(error) => Err(error),
-            };
+        let empty_status = match archive_pending {
+            Some(retry_at_ms) => TickStatus::ArchivePending { retry_at_ms },
+            None if chart_archive => TickStatus::Failed,
+            None => TickStatus::NoRoute,
+        };
+        let held = serve_held(empty_status);
+        if archive_retry && held.is_err() {
+            let mut series = compose(request, request.address.venue, stage.candles.clone());
+            series.tick_status = empty_status;
+            return Ok((series, true));
         }
-        return serve_held(TickStatus::NoRoute);
+        return held.map(|(mut series, retry)| {
+            if matches!(empty_status, TickStatus::ArchivePending { .. }) {
+                series.tick_status = empty_status;
+            } else if chart_archive && stage.fallback.is_some() {
+                series.tick_status = TickStatus::ContextUnavailable;
+            }
+            (series, retry)
+        });
     };
     let deadline = Instant::now() + JOB_DEADLINE;
     let trade_deadline = deadline + (TRADE_DEADLINE - JOB_DEADLINE);
@@ -582,10 +605,32 @@ pub(super) fn serve_ticks_with(
     Ok((series, retry_on_reopen))
 }
 
-/// Admit at most three distinct UTC archive days for one model request, including holed spans.
-fn archive_request(archive: venue_caps::ArchiveRoute, missing: &Coverage) -> Coverage {
-    let days = super::super::archive::utc_days(archive, missing);
-    let admitted = Coverage::from_spans(days.into_iter().take(3).map(|day| {
+/// Use at most two UTC days per trade endpoint and keep any intervening gap as candles.
+fn archive_chart_focus(window: ReplayWindow) -> Coverage {
+    const DAY_MS: i64 = 86_400_000;
+    let max_margin = i64::from(crate::config::storage::MAX_TRADE_MARGIN_S) * 1000;
+    let margin = window.margin_ms.clamp(0, max_margin);
+    let midnight = |ms: i64| ms.div_euclid(DAY_MS).saturating_mul(DAY_MS);
+    let edge_days = Coverage::from_spans([window.open_ms, window.close_ms].map(|edge| {
+        (
+            midnight(edge.saturating_sub(margin)),
+            midnight(edge.saturating_add(margin)).saturating_add(DAY_MS - 1),
+        )
+    }));
+    window.focus_spans().clip(&edge_days)
+}
+
+/// Admit published focus days, keeping the model's three-day limit for batch work.
+fn archive_request(
+    archive: venue_caps::ArchiveRoute,
+    missing: &Coverage,
+    intent: ReplayIntent,
+) -> Coverage {
+    let mut days = archive::utc_days(archive, missing);
+    if intent == ReplayIntent::Model {
+        days.truncate(3);
+    }
+    let admitted = Coverage::from_spans(days.into_iter().map(|day| {
         let start = day
             .and_hms_opt(0, 0, 0)
             .expect("UTC midnight")

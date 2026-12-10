@@ -32,7 +32,7 @@ pub use screener::{ScreenerRow, SharedScreenerRow};
 pub use source::{
     ArbQuote, ArbVenue, CORE_ARCHIVE_RETENTION_MS, CandleReadParams, CatalogLookup,
     ChartHistoryBuffers, ChartHistoryCursor, ChartHistoryRead, CoinTag, DetectSnapshot,
-    LatestPriceError, LiqSpanReadout, LiveTicks, MarketContextReadout, MarketDataSource,
+    LatestPriceError, LiqSpanReadout, LiveMarks, LiveTicks, MarketContextReadout, MarketDataSource,
     MarketFiguresReadout, MarketLabel, MarketLimits, MarketQuantityUnit, MarketRevisions,
     MarketTickerReadout, MarketWindowsReadout, MaxOrder, MaxOrderSource, OrderSizeRules,
     PathPrefixRows, PriceLineUpdate, PriceProfileRow, ProfileWindow, ReplayAddress,
@@ -104,6 +104,9 @@ pub struct MarketView {
     last_tick_ms: Option<f64>,
     ticks_rev: u64,
     book_rev: u64,
+    /// When the book last changed here, true-UTC milliseconds; `0` before the first one. The Mini
+    /// App's chart states it beside the levels (`MarketDataSource::orderbook_top`).
+    book_at_ms: i64,
 }
 
 impl MarketView {
@@ -114,6 +117,7 @@ impl MarketView {
             last_tick_ms: None,
             ticks_rev: 0,
             book_rev: 0,
+            book_at_ms: 0,
         }
     }
 
@@ -128,6 +132,7 @@ impl MarketView {
     fn set_book(&mut self, book: &OrderBook) {
         self.book.update(book);
         self.book_rev = self.book_rev.wrapping_add(1);
+        self.book_at_ms = crate::util::now_unix_ms_i64();
     }
 }
 

@@ -73,6 +73,7 @@ fn crate_sources() -> Vec<PathBuf> {
     let mut out = Vec::new();
     for krate in [
         "moon-core",
+        "moon-core-settings",
         "moon-tape-model",
         "moon-report-model",
         "moon-tg",

@@ -213,6 +213,9 @@ struct Backend {
     /// references retained for an approximately five-second grace period. `desired_orderbook` is the
     /// derived list passed separately to `set_open`, avoiding a subscription after no consumer remains.
     chart_orderbook_refs: HashMap<(CoreId, String), usize>,
+    /// Markets a Mini App chart holds, each until its lease runs out: they count as an open chart
+    /// with its order book (`chart_refs`), renewed by every chart poll and dropped when it lapses.
+    mini_chart_leases: HashMap<(CoreId, String), Instant>,
     desired_orderbook: Vec<(CoreId, String)>,
     desired_open_dirty: bool,
     last_open_sync: Instant,
@@ -384,63 +387,17 @@ struct Backend {
     /// Request to edit a fixed-sell preset inline after an S-button double-click, as
     /// `(group, S1-S6 index)`. Shell writes the visible group value on blur or Enter.
     sell_edit_req: Option<(String, usize)>,
-    /// Last attempted group-exit generation per core as `(settings, snapshot revision, ready)`.
-    ///
-    /// Including the coarse connection phase forces one retry after a feed respawn even when the
-    /// first new snapshot equals the retained pre-reconnect value and therefore keeps its revision.
-    group_exit_sync: HashMap<CoreId, (moon_core::config::GroupExitSettings, u64, bool)>,
-    /// Reusable sorted live-core roster for pruning manual sync bookkeeping.
-    live_core_scratch: Vec<CoreId>,
-    /// Snapshot revisions `(strategies, client_settings)` the manual-strategy settle pass has
-    /// already examined per core, so it re-runs only when one of them actually moves.
-    manual_strat_checked: HashMap<CoreId, crate::backend::SettleKey>,
-    /// Snapshot revisions `(strategies, schema)` the manual-EXIT seed has already examined per core.
-    ///
-    /// Separate from [`Self::manual_strat_checked`] because it answers a different question against
-    /// different inputs: which strategy this core fires versus what that strategy's exits are.
-    manual_exit_checked: HashMap<CoreId, (u64, u64)>,
-    /// In-flight `ignore_strat_sell_price` requests per core, so the checkbox that queued one shows
-    /// it immediately instead of waiting out the slow channel's echo.
-    ignore_sell_local: HashMap<CoreId, crate::backend::IgnoreSellLocal>,
+    /// Manual trading's own state: optimistic Panic Sell and sell-price overrides, the stops
+    /// queued for manual orders, and the bookkeeping of its coordination-tick passes. Kept in one
+    /// GUI-free struct, apart from the GPUI-bound fields here, so the manual-trading logic can run
+    /// without this backend; see `backend::manual_trading`.
+    manual: crate::backend::ManualTrading,
     /// In-flight marks of a market as a favourite, keyed by `(core, market)`, so the star that
     /// queued one shows it immediately instead of waiting out the slow channel's echo.
     fav_local: HashMap<(CoreId, String), crate::backend::FavLocal>,
     /// Bumped whenever a favourite override is queued or settles, so the chart's star repaints on a
     /// press and again when the override ends — the same mechanism `panic_rev` is.
     fav_rev: u64,
-    /// Visible stops waiting for the manual order they belong to, one queue per `(core, market)`
-    /// with one entry per click.
-    ///
-    /// A manual order placed with a strategy takes its stop from that strategy, so the terminal's
-    /// own stop has to be applied to the ORDER once the core publishes it; a bare order's stop is
-    /// pinned at its fill so it is its own rather than the core's shared general level.
-    pending_stops:
-        HashMap<(CoreId, String), std::collections::VecDeque<crate::backend::PendingStop>>,
-    /// Bare manual orders whose stop is pinned once they fill, keyed by `(core, uid)`, with the
-    /// visible stop percent they were placed under (see `Backend::tick_pending_stops`).
-    stops_at_fill: HashMap<(CoreId, u64), f32>,
-    /// Orders a queued stop has already been bound to, so a later click's intent never binds to
-    /// them again; forgotten once the order leaves the snapshot.
-    stop_bound_uids: std::collections::HashSet<(CoreId, u64)>,
-    /// Take profit and stop shown while a manual strategy owns them, keyed by `(core, strategy)`.
-    ///
-    /// An overlay, deliberately: the group's and the core's own saved exits stay untouched while MS
-    /// is on, so switching charts or turning MS off shows what the trader saved rather than what a
-    /// strategy left behind. Seeded from the strategy on selection, and on the coordination tick
-    /// for a mode that was already on at startup.
-    ms_exit_local: HashMap<(CoreId, u64), crate::backend::MsExitOverlay>,
-    /// Optimistic Panic Sell override by `(core, market)`: SYMMETRIC (records both arm and
-    /// disarm), TTL-bounded, and takes precedence over the core snapshot while fresh. Reconciled
-    /// by the coordination tick, which drops an entry the moment the core agrees or the TTL
-    /// elapses so a stale override can never outlive the core's truth.
-    panic_local: HashMap<(CoreId, String), moon_core::session::panic_override::PanicLocal>,
-    /// Bumped by every accepted panic state change from the hotkey or the button, and by the
-    /// reconciliation tick. Compared by the chart panel ahead of its render throttle so the
-    /// Panic Sell / Stop Panic control repaints at once.
-    panic_rev: u64,
-    /// Hotkey-only debounce clock for Panic Sell, keyed per `(core, market)` and shared by every
-    /// window because `hotkeys::apply` has no state of its own. Pruned by the coordination tick.
-    last_panic_press: HashMap<(CoreId, String), Instant>,
     /// Backend-level notify is only for slow GPUI chrome/status/overlays. High-rate chart
     /// data goes straight into retained chart handles and must not dirty the whole tree.
     backend_dirty_since_notify: bool,

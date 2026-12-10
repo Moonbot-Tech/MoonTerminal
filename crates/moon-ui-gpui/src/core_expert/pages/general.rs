@@ -32,8 +32,8 @@ use gpui::*;
 use moon_ui::{MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
-use moon_core::feed::{CoreConfig, OrderRulesSettings};
 use moon_core::util::fmt::round_to;
+use moon_core_settings::{CoreConfig, OrderRulesSettings};
 
 use crate::design::{self, moon_alpha};
 use crate::shell::editors::EditorStore;

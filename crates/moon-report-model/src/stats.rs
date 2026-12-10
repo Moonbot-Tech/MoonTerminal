@@ -27,20 +27,105 @@ pub struct Stats {
     hold: Vec<f64>,
     pub stoploss: i64,
     pub liquidations: i64,
-    pub volume_usdt: f64,
+    volume_usdt: f64,
+    /// Trades whose entry volume could not be valued in USDT.
+    pub volume_unvalued: i64,
     pub max_win: Option<f64>,
     pub max_loss: Option<f64>,
     pub max_losing_run: i64,
     run: i64,
     pub first_ms: Option<i64>,
     pub last_ms: Option<i64>,
-    /// Result per currency in the trades' own money, Funding included.
-    pub native: BTreeMap<&'static str, f64>,
+    /// Per-currency native totals and coverage.
+    pub native_stats: BTreeMap<&'static str, NativeTotals>,
+    /// Trades and funding rows with unknown native currency.
+    pub unknown_currency_rows: i64,
+}
+
+/// The observed native profit, drawdown and volume for one quote.
+#[derive(Debug, Default, Clone)]
+pub struct NativeTotals {
+    tally: Tally,
+    missing_profit: i64,
+    funding: f64,
+    funding_known: i64,
+    funding_missing: i64,
+    volume: f64,
+    volume_known: i64,
+    volume_missing: i64,
+}
+
+impl NativeTotals {
+    /// Update the native totals from one trade or funding row.
+    fn push(&mut self, trade: &impl ClosedTrade) {
+        if trade.reason() == Reason::Funding {
+            if let Some(profit) = trade.profit_native() {
+                self.funding += profit;
+                self.funding_known += 1;
+            } else {
+                self.funding_missing += 1;
+            }
+        } else {
+            if let Some(profit) = trade.profit_native() {
+                self.tally.push(profit);
+            } else {
+                self.missing_profit += 1;
+            }
+            if let Some(volume) = trade.volume_native() {
+                self.volume += volume;
+                self.volume_known += 1;
+            } else {
+                self.volume_missing += 1;
+            }
+        }
+    }
+
+    /// Profit observed in the native quote, including funding when present.
+    pub fn profit_sum(&self) -> Option<f64> {
+        (self.profit_rows() > 0).then_some(self.tally.profit + self.funding)
+    }
+
+    /// Number of rows with native profit.
+    pub fn profit_rows(&self) -> i64 {
+        self.tally.n + self.funding_known
+    }
+
+    /// Number of rows missing native profit.
+    pub fn profit_rows_missing(&self) -> i64 {
+        self.missing_profit + self.funding_missing
+    }
+
+    /// Drawdown over closed trades when every trade has native profit.
+    pub fn closed_trade_drawdown(&self) -> Option<f64> {
+        (self.tally.n > 0 && self.missing_profit == 0).then_some(self.tally.max_dd)
+    }
+
+    /// Observed entry volume in the native quote.
+    pub fn entry_volume(&self) -> Option<f64> {
+        (self.volume_known > 0).then_some(self.volume)
+    }
+
+    /// Number of rows with native entry volume.
+    pub fn entry_volume_rows(&self) -> i64 {
+        self.volume_known
+    }
+
+    /// Number of rows missing native entry volume.
+    pub fn entry_volume_rows_missing(&self) -> i64 {
+        self.volume_missing
+    }
 }
 
 impl Stats {
     /// Interpret the compatibility number using its actual operands (99 can be a finite ratio).
     pub fn profit_factor_state(&self) -> &'static str {
+        if self.unvalued > 0 {
+            return if self.tally.n == 0 {
+                "unavailable"
+            } else {
+                "partial_valued_trades"
+            };
+        }
         if self.tally.lsum > 0.0 {
             "finite"
         } else if self.tally.wsum > 0.0 {
@@ -52,8 +137,10 @@ impl Stats {
 
     /// Add one trade; trades must arrive in close order, as `load` returns them.
     pub fn push(&mut self, trade: &impl ClosedTrade) {
-        if let (Some(currency), Some(profit)) = (trade.currency(), trade.profit_native()) {
-            *self.native.entry(currency).or_default() += profit;
+        if let Some(currency) = trade.currency() {
+            self.native_stats.entry(currency).or_default().push(trade);
+        } else {
+            self.unknown_currency_rows += 1;
         }
         if trade.reason() == Reason::Funding {
             self.funding_rows += 1;
@@ -102,7 +189,10 @@ impl Stats {
             Reason::Liquidation => self.liquidations += 1,
             _ => {}
         }
-        self.volume_usdt += trade.volume_usdt().unwrap_or(0.0);
+        match trade.volume_usdt() {
+            Some(volume) => self.volume_usdt += volume,
+            None => self.volume_unvalued += 1,
+        }
         self.first_ms = Some(
             self.first_ms
                 .map_or(trade.close_ms(), |f| f.min(trade.close_ms())),
@@ -117,6 +207,7 @@ impl Stats {
     pub fn value(&self, metric: &str) -> Option<f64> {
         let n = self.trades;
         let ratio = |a: i64| (n > 0).then(|| a as f64 / n as f64);
+        let observed = |sum, missing, total| (missing == 0 || missing < total).then_some(sum);
         Some(match metric {
             "trades" => n as f64,
             "wins" | "losses" | "winrate_pct" | "max_consecutive_losses"
@@ -127,13 +218,19 @@ impl Stats {
             "wins" => self.wins as f64,
             "losses" => (n - self.wins) as f64,
             "winrate_pct" => winrate(self.wins, n),
-            "profit_usdt_sum" => self.tally.profit + self.funding_usdt,
-            "profit_factor" => self.tally.profit_factor(),
+            "profit_usdt_sum" => {
+                return observed(
+                    self.tally.profit + self.funding_usdt,
+                    self.unvalued + self.funding_unvalued,
+                    self.trades + self.funding_rows,
+                );
+            }
+            "profit_factor" => return observed(self.tally.profit_factor(), self.unvalued, n),
             "stoploss_share" => return ratio(self.stoploss),
             "profit_usdt_avg" => return (self.tally.n > 0).then(|| self.tally.avg()),
             "profit_usdt_median" => return median(&self.usdt),
-            "gross_win_usdt" => self.tally.wsum,
-            "gross_loss_usdt" => -self.tally.lsum,
+            "gross_win_usdt" => return observed(self.tally.wsum, self.unvalued, n),
+            "gross_loss_usdt" => return observed(-self.tally.lsum, self.unvalued, n),
             "profit_pct_avg" => {
                 return (!self.pct.is_empty())
                     .then(|| self.pct.iter().sum::<f64>() / self.pct.len() as f64);
@@ -143,13 +240,15 @@ impl Stats {
             "max_loss_usdt" => return self.max_loss,
             "stoploss_count" => self.stoploss as f64,
             "liquidations" => self.liquidations as f64,
-            "funding_usdt" => self.funding_usdt,
+            "funding_usdt" => {
+                return observed(self.funding_usdt, self.funding_unvalued, self.funding_rows);
+            }
             "avg_hold_sec" => {
                 return (!self.hold.is_empty())
                     .then(|| self.hold.iter().sum::<f64>() / self.hold.len() as f64);
             }
             "median_hold_sec" => return median(&self.hold),
-            "volume_usdt" => self.volume_usdt,
+            "volume_usdt" => return observed(self.volume_usdt, self.volume_unvalued, n),
             "max_consecutive_losses" => self.max_losing_run as f64,
             // The curve skips the unvalued trades, so its fall would be invented.
             "max_drawdown_usdt" => return (self.unvalued == 0).then_some(self.tally.max_dd),

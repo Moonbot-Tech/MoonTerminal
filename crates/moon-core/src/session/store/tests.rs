@@ -3,10 +3,13 @@ use std::sync::Arc;
 
 use super::{BalanceState, ConnStatus, CoreData};
 use crate::feed::{
-    ApiKeyExpiry, ChartTextRows, ConnFault, ConnFaultKind, CoreConfig, CoreConfigArea,
-    CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult, CoreConfigEditRow,
-    CoreConfigRejection, CoreEndpoint, CoreIdentityFacts, CoreLogLine, CoreStartupStatus,
-    CoreSysStatus, DetectRow, FeedMsg, FieldMask, OrderRow, OrderTrace, OrderTracePoint,
+    ApiKeyExpiry, ChartTextRows, ConnFault, ConnFaultKind, CoreEndpoint, CoreIdentityFacts,
+    CoreLogLine, CoreStartupStatus, CoreSysStatus, DetectRow, FeedMsg, OrderRow, OrderTrace,
+    OrderTracePoint,
+};
+use moon_core_settings::{
+    CoreConfig, CoreConfigArea, CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult,
+    CoreConfigEditRow, CoreConfigRejection, FieldMask,
 };
 
 /// Dropping the shared bump, or bumping unchanged messages, must invalidate this fleet cache test.
@@ -173,6 +176,26 @@ fn core_status_version_suffix_follows_the_build_that_reported_it() {
     core.begin_connection_attempt();
     assert_eq!(core.server_version, None);
     assert_eq!(core.server_version_suffix, None);
+}
+
+/// A retained test offer keeps its comparison build across an ordinary disconnect, so the Updates
+/// header can disable it as offline. A replacement connection clears that basis with the discovery.
+#[test]
+fn test_offer_version_survives_disconnect_but_not_replacement() {
+    let mut core = CoreData::new();
+    core.apply(FeedMsg::CoreVersion {
+        version: 773,
+        suffix: Some("N7".to_string()),
+    });
+    core.apply(FeedMsg::Status(ConnStatus::Disconnected));
+
+    assert_eq!(core.server_version, None);
+    assert_eq!(core.test_offer_version, Some(773));
+    assert_eq!(core.test_offer_version_suffix.as_deref(), Some("N7"));
+
+    core.begin_connection_attempt();
+    assert_eq!(core.test_offer_version, None);
+    assert_eq!(core.test_offer_version_suffix, None);
 }
 
 /// `store.rs:CoreData::apply` must replace a letter with `None` when the next handshake omits it.
@@ -536,6 +559,7 @@ fn order_row(uid: u64, create_time_ms: f64) -> OrderRow {
         create_time_ms,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         price: 60_000.0,
         fill_pct: 0.0,
         strat: "test".into(),
@@ -1109,7 +1133,7 @@ fn attempt(drift: bool) -> CoreConfig {
         );
         cfg.trading.multi_orders.buy_move_click = 7;
     }
-    let mut projected = crate::feed::live::core_config_from_proto(&cfg);
+    let mut projected = moon_core_settings::core_config_from_proto(&cfg);
     // The edit itself, identical on every attempt.
     projected.general.take_profit_pct = 7.5;
     projected
@@ -1754,7 +1778,7 @@ fn the_exit_cancel_flag_appearing_or_vanishing_bumps_the_config_revision() {
     let project = |flag: Option<bool>| {
         let mut wire = moonproto::shared_config::SharedConfig::default();
         wire.trading.auto_start_2.cancel_buys_on_exit = flag;
-        crate::feed::live::core_config_from_proto(&wire)
+        moon_core_settings::core_config_from_proto(&wire)
     };
     for (from, to) in [(None, Some(false)), (Some(false), None)] {
         let mut cd = CoreData::new();
@@ -1863,6 +1887,7 @@ fn raw_server_log_keeps_the_newest_512_of_a_long_batch() {
 
 fn detect_row(seq: u64, market: &str) -> DetectRow {
     DetectRow {
+        native: None,
         seq,
         market: market.to_string(),
         time_ms: 0.0,

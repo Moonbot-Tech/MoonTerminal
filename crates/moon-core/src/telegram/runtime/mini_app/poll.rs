@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 
 use crate::telegram::runtime::{Work, WorkSender};
 use crate::telegram::web::dto::{
-    CoinTfDto, CoinTicksDto, CoresDto, LiveTicksDto, NotifyDto, OrdersDto, ReportDto,
+    CoinTfDto, CoinTicksDto, CoresDto, DetectsDto, LiveTicksDto, NotifyDto, OrdersDto, ReportDto,
     ReportPeriodDto, StrategiesDto, TradeTicksDto, TradesDto,
 };
 use crate::telegram::web::{MiniAppApiError, MiniAppApiRequest};
@@ -32,10 +32,15 @@ enum PollKey {
         market: String,
         tf: u8,
         since_ms: Option<i64>,
+        session_from_ms: Option<i64>,
     },
     Report {
         chat: i64,
         period: u8,
+    },
+    Detects {
+        chat: i64,
+        show_add_to_chart: bool,
     },
     Cores(i64),
     Orders(i64),
@@ -92,6 +97,10 @@ enum Poll {
         receiver: Receiver<Result<ReportDto, MiniAppApiError>>,
         replies: Vec<SyncSender<Result<ReportDto, MiniAppApiError>>>,
     },
+    Detects {
+        receiver: Receiver<Result<DetectsDto, MiniAppApiError>>,
+        replies: Vec<SyncSender<Result<DetectsDto, MiniAppApiError>>>,
+    },
     Cores {
         receiver: Receiver<Result<CoresDto, MiniAppApiError>>,
         replies: Vec<SyncSender<Result<CoresDto, MiniAppApiError>>>,
@@ -114,9 +123,16 @@ enum Poll {
     },
 }
 
-/// A read split for coalescing, or an ordinary request that must keep its own Work item.
+/// A read split for coalescing, a read that keeps its own Work item, or a write.
 enum PollSplit {
     Poll((PollKey, MiniAppApiRequest, Poll)),
+    /// A read that is not coalesced — the chart's market read and the market search, which a
+    /// page sends once per open or keystroke, and the intent read, which must queue behind the
+    /// writes before it — and that, being a read, must not start a new write generation and split
+    /// the coalescing of the polls around it.
+    Read(MiniAppApiRequest),
+    /// A write (or the session check): its own Work item, and a new write generation, so no read
+    /// queued after it shares an answer computed before it.
     Other(MiniAppApiRequest),
 }
 
@@ -198,6 +214,7 @@ impl Poll {
                 market,
                 tf,
                 since_ms,
+                session_from_ms,
                 reply,
             } => {
                 let key = PollKey::CoinTicks {
@@ -206,6 +223,7 @@ impl Poll {
                     market: market.clone(),
                     tf: timeframe_key(tf),
                     since_ms,
+                    session_from_ms,
                 };
                 let (shared, receiver) = sync_channel(1);
                 let request = MiniAppApiRequest::CoinTicks {
@@ -215,6 +233,7 @@ impl Poll {
                     market,
                     tf,
                     since_ms,
+                    session_from_ms,
                     reply: shared,
                 };
                 PollSplit::Poll((
@@ -247,6 +266,31 @@ impl Poll {
                     key,
                     request,
                     Self::Report {
+                        receiver,
+                        replies: vec![reply],
+                    },
+                ))
+            }
+            MiniAppApiRequest::Detects {
+                identity,
+                chat_id,
+                show_add_to_chart,
+                reply,
+            } => {
+                let (shared, receiver) = sync_channel(1);
+                let request = MiniAppApiRequest::Detects {
+                    identity,
+                    chat_id,
+                    show_add_to_chart,
+                    reply: shared,
+                };
+                PollSplit::Poll((
+                    PollKey::Detects {
+                        chat: chat_id,
+                        show_add_to_chart,
+                    },
+                    request,
+                    Self::Detects {
                         receiver,
                         replies: vec![reply],
                     },
@@ -352,6 +396,17 @@ impl Poll {
                     },
                 ))
             }
+            // The intent read too: it must see every write sent before it, which a coalesced read
+            // joined to an earlier pending one could not. As its own Work item it lands in the
+            // owner's FIFO queue behind them, and the owner runs each write before the next item.
+            // A live socket's admission as well: each socket hands over a feed of its own. And the
+            // tick chart's minute history, asked about once a minute (once more early when the tape
+            // outruns it).
+            read @ (MiniAppApiRequest::ChartMarket { .. }
+            | MiniAppApiRequest::MarketsSearch { .. }
+            | MiniAppApiRequest::ChartIntent { .. }
+            | MiniAppApiRequest::LiveOpen { .. }
+            | MiniAppApiRequest::CoinHistory { .. }) => PollSplit::Read(read),
             other => PollSplit::Other(other),
         }
     }
@@ -380,6 +435,12 @@ impl Poll {
             (
                 Self::Report { replies, .. },
                 Self::Report {
+                    replies: incoming, ..
+                },
+            ) => replies.extend(incoming),
+            (
+                Self::Detects { replies, .. },
+                Self::Detects {
                     replies: incoming, ..
                 },
             ) => replies.extend(incoming),
@@ -424,6 +485,7 @@ impl Poll {
             Self::OrderTicks { receiver, replies } => awaiting(receiver, replies),
             Self::CoinTicks { receiver, replies } => awaiting(receiver, replies),
             Self::Report { receiver, replies } => awaiting(receiver, replies),
+            Self::Detects { receiver, replies } => awaiting(receiver, replies),
             Self::Cores { receiver, replies } => awaiting(receiver, replies),
             Self::Orders { receiver, replies } => awaiting(receiver, replies),
             Self::Trades { receiver, replies } => awaiting(receiver, replies),
@@ -462,6 +524,10 @@ impl MiniAppPolls {
     pub(super) fn relay(&mut self, tx: &WorkSender, request: MiniAppApiRequest) {
         let (key, request, poll) = match Poll::split(request) {
             PollSplit::Poll(split) => split,
+            PollSplit::Read(request) => {
+                let _ = tx.try_send(Work::MiniApp(request));
+                return;
+            }
             PollSplit::Other(request) => {
                 if tx.try_send(Work::MiniApp(request)) {
                     self.write_generation = self.write_generation.wrapping_add(1);

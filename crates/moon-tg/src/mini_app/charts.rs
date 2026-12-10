@@ -1,7 +1,7 @@
 //! Bounded chart reads; blocking tape and report work stays outside the host owner loop.
 
 use moon_core::db::CoreNamesExt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{
@@ -24,9 +24,9 @@ use moon_core::market::{SIDE_BUCKET_MS, side_slots_of_ticks};
 use moon_core::market::{tape_recorder, trade_replay};
 use moon_core::telegram::web::MiniAppApiError;
 use moon_core::telegram::web::dto::{
-    ChartRangeDto, ChartStateDto, CoinDealDto, CoinLevelDto, CoinPositionDto, CoinTfDto,
-    CoinTicksDto, LevelDto, LevelKindDto, LiveTicksDto, MAX_CHART_TICKS, MAX_LIVE_TICKS,
-    MAX_VOLUME_BUCKETS, TradeTicksDto,
+    BOOK_DEPTH, BookDto, ChartRangeDto, ChartStateDto, CoinDealDto, CoinLevelDto, CoinPositionDto,
+    CoinTfDto, CoinTicksDto, LevelDto, LevelKindDto, LiquidationDto, LiveTicksDto, MAX_CHART_TICKS,
+    MAX_LIVE_TICKS, MAX_VOLUME_BUCKETS, TradeTicksDto,
 };
 use moon_core::util::fmt;
 
@@ -90,7 +90,7 @@ impl ChartJobs {
 }
 
 /// Admission and Finish both require the current grant and visible core.
-fn authorize(
+pub(super) fn authorize(
     host: &dyn TgHost,
     chat: i64,
     core: u64,
@@ -634,7 +634,7 @@ pub(super) fn volume(slots: Option<&[(i64, f64, f64)]>) -> (i64, Vec<(i64, f64, 
 }
 
 /// Convert real prints to the frozen array wire format.
-fn wire_ticks(ticks: Vec<Tick>) -> Vec<(i64, f64, f64, u8)> {
+pub(super) fn wire_ticks(ticks: Vec<Tick>) -> Vec<(i64, f64, f64, u8)> {
     ticks
         .into_iter()
         .map(|tick| {
@@ -838,10 +838,14 @@ pub(super) fn mini_coin_ticks(
     chat: i64,
     core: u64,
     market: String,
-    tf: CoinTfDto,
-    since_ms: Option<i64>,
+    read: CoinRead,
     reply: SyncSender<Result<CoinTicksDto, MiniAppApiError>>,
 ) {
+    let CoinRead {
+        tf,
+        since_ms,
+        session_from_ms,
+    } = read;
     let access = match authorize(host, chat, core) {
         Ok(access) => access,
         Err(error) => {
@@ -849,6 +853,9 @@ pub(super) fn mini_coin_ticks(
             return;
         }
     };
+    // Every poll renews the chart's hold on the market — its order book above all — and a chart
+    // that stops polling lets it go with the lease (`TgHost::watch_chart_market`).
+    host.watch_chart_market(core, &market, CHART_WATCH);
     if !claim_pending(&mut host.state_mut().mini_live_pending, 4) {
         log::info!("[mini-chart] coin ticks state=Busy source=admission elapsed_ms=0");
         let _ = reply.try_send(Err(MiniAppApiError::Busy));
@@ -861,6 +868,11 @@ pub(super) fn mini_coin_ticks(
         .find(|(id, _, _)| *id == core)
         .map(|(_, _, exchange)| exchange.clone())
         .unwrap_or_default();
+    // Read here, on the owner thread, where the Cores tab reads the same store.
+    let chart_core = listed
+        .iter()
+        .find(|(id, _, _)| *id == core)
+        .map(|(_, name, _)| super::reads::chart_core(host, core, name.clone()));
     let mut captures = std::mem::take(&mut host.state_mut().mini_order_captures);
     let captured = coin_snapshot(
         &mut captures,
@@ -878,6 +890,16 @@ pub(super) fn mini_coin_ticks(
     let zone = host.report_zone();
     let names = CoreNames::from_servers(&host.config().servers);
     let service = Arc::clone(&host.state().mini_chart_jobs);
+    // Checked again when the answer is handed over (`finish_grant`): a grant changed meanwhile
+    // drops the whole reply, uids included.
+    let manage = access == TelegramReportAccess::Owner;
+    // Read here, on the owner thread, where `/api/chart/move` reads it too.
+    let online: Vec<u64> = captured
+        .ids
+        .iter()
+        .copied()
+        .filter(|id| host.session().core_run_state(*id).online)
+        .collect();
     host.spawn(Box::new(move || {
         let started = Instant::now();
         let CoinSnapshot { ids, orders } = captured.project(&market);
@@ -913,8 +935,33 @@ pub(super) fn mini_coin_ticks(
                 candles: series.candles,
                 ..Default::default()
             };
+            dto.book = chart_book(&source, core, &market);
+            dto.chart_core = chart_core;
+            let marks = source.live_marks(
+                core,
+                &market,
+                live_from(now, since_ms),
+                now,
+                MAX_LIVE_TICKS,
+            );
+            dto.mark = marks.marks.map(|points| {
+                points
+                    .into_iter()
+                    .map(|(t_ms, price)| (t_ms, format!("{price}")))
+                    .collect()
+            });
+            dto.liquidations = marks.liquidations.map(|prints| {
+                prints.iter().map(liquidation_dto).collect()
+            });
+            dto.session_usd = session_from_ms.and_then(|from_ms| {
+                session_usd(core, &coin, &deal_ids, from_ms, now, zone, &names)
+            });
             for (id, name, row) in &orders {
-                coin_overlays(&source, *id, name, row, mark, &mut dto);
+                let control = LineControl {
+                    manage,
+                    online: online.contains(id),
+                };
+                coin_overlays(&source, *id, name, row, mark, control, &mut dto);
             }
             let window_from = coin_deal_from(tf, now);
             let trades = crate::report::read_mini_trades(
@@ -1010,6 +1057,9 @@ impl CoinCapture {
 
 /// Only the fields consumed by a coin overlay; order traces never leave the owner with it.
 pub(super) struct CoinOrder {
+    uid: u64,
+    filled: bool,
+    fill_pct: f32,
     coin: String,
     market: String,
     market_display: String,
@@ -1021,7 +1071,8 @@ pub(super) struct CoinOrder {
     pending: bool,
     is_short: bool,
     strat_name: String,
-    take_profit: Option<f64>,
+    /// The exit as drawn: the exit order's price once filled.
+    take: Option<f64>,
     stop_loss: Option<f64>,
     levels: Vec<LevelDto>,
 }
@@ -1030,6 +1081,9 @@ impl CoinOrder {
     /// Project the canonical position gate and levels from a frozen row on the executor.
     pub(super) fn new(row: &OrderRow) -> Self {
         Self {
+            uid: row.uid,
+            filled: row.filled,
+            fill_pct: row.fill_pct,
             coin: row.coin.clone(),
             market: row.market.clone(),
             market_display: row.market_display.clone(),
@@ -1041,8 +1095,8 @@ impl CoinOrder {
             pending: row.pending,
             is_short: row.is_short,
             strat_name: row.strat_name.clone(),
-            take_profit: row.take_profit,
-            stop_loss: row.stop_loss,
+            take: drawn_take(row),
+            stop_loss: drawn_stop(row),
             levels: live_levels(row),
         }
     }
@@ -1070,27 +1124,51 @@ pub(super) fn coin_snapshot(
     CoinCapture { ids, cores }
 }
 
+/// What the reading chat may do with one core's order lines on a coin chart.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LineControl {
+    /// The chat may move this core's orders — the owner — and so is handed each line's uid; a
+    /// viewer's lines carry none.
+    pub manage: bool,
+    /// The core was connected when the read was taken. A line is `movable` only for the owner, on
+    /// a connected core, where the order holds that line now — what `/api/chart/move` checks
+    /// (`control::line_open`).
+    pub online: bool,
+}
+
 /// Tag existing level prices and position arithmetic with their originating core.
+///
+/// `control` says what the reading chat may do with this core's lines; see [`LineControl`].
 pub(super) fn coin_overlays(
     source: &MarketDataSource,
     core: u64,
     name: &str,
     row: &CoinOrder,
     mark: f64,
+    control: LineControl,
     dto: &mut CoinTicksDto,
 ) {
+    let LineControl { manage, online } = control;
     dto.levels
         .extend(row.levels.iter().map(|level| CoinLevelDto {
-            kind: if row.pending && level.kind == LevelKindDto::Entry {
-                LevelKindDto::Buy
-            } else {
-                level.kind
-            },
+            // A pending entry is already `Buy` (`live_levels`).
+            kind: level.kind,
             price: level.price,
             core: core.to_string(),
             core_name: name.to_string(),
             is_short: row.is_short,
             pending: row.pending,
+            uid: manage.then(|| row.uid.to_string()),
+            movable: manage
+                && online
+                && move_line(level.kind).is_some_and(|line| {
+                    crate::control::line_open(
+                        row.filled,
+                        row.fill_pct,
+                        row.stop_loss.is_some(),
+                        line,
+                    )
+                }),
         }));
     let volume = source
         .currency_usd_rate(core, &order_quote(&row.quote, &row.market))
@@ -1114,12 +1192,26 @@ pub(super) fn coin_overlays(
         is_short: row.is_short,
         pending: row.pending,
         entry: row.buy_price,
-        take: row.take_profit,
+        // Already as the terminal draws them (`drawn_take`, `drawn_stop`).
+        take: row.take,
         stop: row.stop_loss,
         strategy: row.strat_name.clone(),
         volume_usd: volume,
         pnl_pct,
     });
+}
+
+/// The line `/api/chart/move` names for a chart level: the entry (a pending one included) is
+/// `buy`, the take profit `take`, the stop `stop`.
+fn move_line(kind: LevelKindDto) -> Option<moon_core::telegram::web::dto::OrderLineDto> {
+    use moon_core::telegram::web::dto::OrderLineDto;
+    match kind {
+        LevelKindDto::Entry | LevelKindDto::Buy => Some(OrderLineDto::Buy),
+        LevelKindDto::Take => Some(OrderLineDto::Take),
+        LevelKindDto::Stop => Some(OrderLineDto::Stop),
+        // Trailing's target is no order: nothing moves it.
+        LevelKindDto::TrailTake => None,
+    }
 }
 
 /// Wire series keep incremental prints separate from replacement candle history.
@@ -1162,13 +1254,35 @@ pub(super) fn coin_candles(
     now: i64,
     ticks: &[Tick],
 ) -> Vec<[f64; 6]> {
+    coin_candles_from(
+        source,
+        source.kline_cache().as_ref(),
+        core,
+        market,
+        tf,
+        now,
+        ticks,
+    )
+}
+
+/// [`coin_candles`] over a given candle cache rather than the market source's own: the tick
+/// chart's minute history on the station, whose market source keeps none and whose
+/// `klines.sqlite` the host lends (`TgHost::candle_cache`).
+pub(super) fn coin_candles_from(
+    source: &MarketDataSource,
+    cache: Option<&moon_core::market::kline_cache::KlineCache>,
+    core: u64,
+    market: &str,
+    tf: CoinTfDto,
+    now: i64,
+    ticks: &[Tick],
+) -> Vec<[f64; 6]> {
     if tf == CoinTfDto::Ticks {
         return Vec::new();
     }
     let window = coin_candle_window(tf, now);
     let (from, _) = window;
-    let cached = source
-        .kline_cache()
+    let cached = cache
         .and_then(|cache| {
             let address = source.replay_address(core).ok()?;
             cache.read_range(
@@ -1376,12 +1490,170 @@ pub(super) fn handoff_state(known: bool, matched: bool) -> ChartStateDto {
     }
 }
 
-/// Return current entry, take and stop only when their source prices are usable.
+/// What one coin-chart poll asks for beside its market: the timeframe, its cursor, and the
+/// start of the chart's session when the page wants its result.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CoinRead {
+    pub tf: CoinTfDto,
+    pub since_ms: Option<i64>,
+    pub session_from_ms: Option<i64>,
+}
+
+/// One liquidation print for the chart: the POSITION it closed is the opposite of the
+/// liquidation order's side — a sell order liquidates a long.
+pub(super) fn liquidation_dto(print: &Tick) -> LiquidationDto {
+    LiquidationDto {
+        t_ms: print.time_ms as i64,
+        price: format!("{}", print.price),
+        qty: format!("{}", print.qty).parse().unwrap_or(0.0),
+        side: match print.side {
+            Side::Sell => "long",
+            Side::Buy => "short",
+        },
+    }
+}
+
+/// How long a session result is reused for the same `(core, market, from)`: the chart polls
+/// about once a second, and the replica changes only when a trade closes.
+const SESSION_TTL: Duration = Duration::from_secs(5);
+
+/// The summed result of the session asked last, per `(core, coin, from_ms)`: when read and
+/// what it was. Pruned of entries past [`SESSION_TTL`] on every insert.
+type SessionCache = Mutex<HashMap<(u64, String, i64), (Instant, Option<f64>)>>;
+
+static SESSIONS: std::sync::OnceLock<SessionCache> = std::sync::OnceLock::new();
+
+/// The summed USDT result of `core`'s closed trades on this chart's coin since `from_ms`, from
+/// the report replica through the Mini App's own trades read — each row's recorded
+/// `profit_usdt`, nothing computed anew.
+///
+/// Only for a core whose rows the chart's deals already take (`deal_ids`, the same quote as the
+/// chart): another quote's trades of the same coin are another market. `None` when the replica
+/// holds no valued row since then, or cannot be read.
+fn session_usd(
+    core: u64,
+    coin: &str,
+    deal_ids: &[u64],
+    from_ms: i64,
+    now_ms: i64,
+    zone: chrono_tz::Tz,
+    names: &CoreNames,
+) -> Option<f64> {
+    if !deal_ids.contains(&core) {
+        return None;
+    }
+    let key = (core, coin.to_string(), from_ms);
+    let cache = SESSIONS.get_or_init(Default::default);
+    let now = Instant::now();
+    if let Some((_, value)) = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)
+        .copied()
+        .filter(|(at, _)| now.duration_since(*at) < SESSION_TTL)
+    {
+        return value;
+    }
+    let trades = crate::report::read_mini_trades(
+        zone,
+        TelegramReportAccess::Viewer(vec![core]),
+        names.clone(),
+        SESSION_ROWS,
+        Some(crate::report::MiniTradeWindow {
+            coin: coin.to_string(),
+            from: from_ms.div_euclid(1000),
+            to: now_ms.div_euclid(1000),
+        }),
+    )
+    .ok();
+    let value = trades.and_then(|trades| {
+        let valued: Vec<f64> = trades
+            .iter()
+            .filter(|trade| trade.core_uid == core && trade.close_utc_ms >= from_ms)
+            .filter_map(|trade| trade.profit_usdt)
+            .collect();
+        (!valued.is_empty()).then(|| valued.iter().sum())
+    });
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.retain(|_, (at, _)| now.duration_since(*at) < SESSION_TTL);
+    cache.insert(key, (now, value));
+    value
+}
+
+/// Most closed trades a session sum reads: far past a day's manual trading on one market, and a
+/// bound on the read all the same.
+const SESSION_ROWS: usize = 10_000;
+
+/// How long one coin-chart poll holds its market — the order book above all — for the chart:
+/// renewed by every poll, so a closed chart lets it go within this.
+pub(crate) const CHART_WATCH: Duration = Duration::from_secs(30);
+
+/// How long a chart read waits for the station's recorder to hand over a book.
+const BOOK_WAIT: Duration = Duration::from_millis(300);
+
+/// The order book the chart shows for `core`'s `market`: the one the host's own session stores
+/// (the terminal, whose chart subscription keeps it), else the one the station's recorder keeps
+/// for a watched pair.
+///
+/// Returns:
+///     The book, or `None` while neither holds one.
+pub(super) fn chart_book(source: &MarketDataSource, core: u64, market: &str) -> Option<BookDto> {
+    // The stored book is pulled from the client by whoever draws it — a terminal chart does it per
+    // frame; with only the Mini App holding the market, this read is that puller. Paced by the
+    // source's own book cadence, and a no-op where nothing is stored (the station).
+    source.refresh_market(core, market);
+    // One level past the depth: `BookDto::from_book` then tells a cut side from one that ends.
+    let (book, at_ms) = source
+        .orderbook_top(core, market, BOOK_DEPTH + 1)
+        .or_else(|| {
+            let address = source.replay_address(core).ok()?;
+            tape_recorder::market_book(&address.exchange_key, market, BOOK_WAIT)
+        })?;
+    BookDto::from_book(&book, at_ms)
+}
+
+/// The stop the terminal's chart draws for `row`: only once the entry has filled — a stop
+/// protects a position, and an order still waiting for its fill holds none
+/// (`session::order_lines`: the stop line is `go(filled, stop_loss)`). A strategy's pending buy
+/// otherwise put a stop line on the phone beside an entry nobody holds yet.
+pub(super) fn drawn_stop(row: &OrderRow) -> Option<f64> {
+    row.stop_loss.filter(|_| row.filled)
+}
+
+/// The exit the terminal's chart draws for `row`: its Sell line, the exit order's own price, once
+/// the entry has filled (`session::order_lines`: `g(filled, sell_price)`). This is the line
+/// `/api/chart/move` with `line: "take"` moves (`move_order` on the exit leg).
+pub(super) fn drawn_take(row: &OrderRow) -> Option<f64> {
+    (row.filled && row.sell_price.is_finite() && row.sell_price > 0.0).then_some(row.sell_price)
+}
+
+/// The price trailing waits for, as the terminal's chart draws it: once filled and only while the
+/// order's own trailing is on (`go(filled && ts_on, take_profit)`) — with trailing off nothing
+/// uses that price (#1409).
+pub(super) fn drawn_trail_take(row: &OrderRow) -> Option<f64> {
+    row.take_profit.filter(|_| row.filled && row.ts_on)
+}
+
+/// Return current entry, exit, trailing target and stop only when their source prices are
+/// usable, each as the terminal's chart draws it ([`drawn_take`], [`drawn_trail_take`],
+/// [`drawn_stop`]). An entry held by a pending buy condition (`row.pending`) and not filled is
+/// `Buy`: the order the terminal dashes (`pending_dashed` applies to exactly that flag, moon-chart
+/// `order_geometry`), which the page draws with the pending pen and colour. A filled entry is
+/// `Entry` whatever the flag still says, as is any other. The live order sheet and the coin chart
+/// both read it from here.
 pub(super) fn live_levels(row: &OrderRow) -> Vec<LevelDto> {
+    let entry = if row.pending && !row.filled {
+        LevelKindDto::Buy
+    } else {
+        LevelKindDto::Entry
+    };
     [
-        (LevelKindDto::Take, row.take_profit),
-        (LevelKindDto::Entry, Some(row.buy_price)),
-        (LevelKindDto::Stop, row.stop_loss),
+        (LevelKindDto::Take, drawn_take(row)),
+        (LevelKindDto::TrailTake, drawn_trail_take(row)),
+        (entry, Some(row.buy_price)),
+        (LevelKindDto::Stop, drawn_stop(row)),
     ]
     .into_iter()
     .filter_map(|(kind, price)| {
@@ -1551,8 +1823,9 @@ fn fill_mark(source: &MarketDataSource, core: u64, row: &OrderRow, dto: &mut Liv
             })
             .unwrap_or_default()
     };
-    dto.take_dist_text = distance(row.take_profit);
-    dto.stop_dist_text = distance(row.stop_loss);
+    // As the terminal draws them: the exit order's price once filled, no stop before the fill.
+    dto.take_dist_text = distance(drawn_take(row));
+    dto.stop_dist_text = distance(drawn_stop(row));
 }
 
 /// Use the order table's signed percent precision for live figures.

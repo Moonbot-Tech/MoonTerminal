@@ -198,18 +198,34 @@ fn mini_app_strategies_projection_scale() {
     });
 }
 
-/// Empty synthetic host used to time the real order-row formatter without any live data source.
-struct ScaleHost {
-    config: AppConfig,
-    session: SessionManager,
-    state: TelegramState,
+/// Empty synthetic host used to time the real order-row formatter without any live data source;
+/// with [`ScaleHost::with_servers`] it also hosts real (synthetic) cores for an end-to-end route
+/// drive.
+pub(in crate::mini_app) struct ScaleHost {
+    pub(in crate::mini_app) config: AppConfig,
+    pub(in crate::mini_app) session: SessionManager,
+    pub(in crate::mini_app) state: TelegramState,
     root: PathBuf,
-    job: Option<crate::Job>,
+    pub(in crate::mini_app) job: Option<crate::Job>,
 }
 
 impl ScaleHost {
     /// Start only an empty session against a fresh temporary data root.
     fn new() -> Self {
+        Self::with_servers(Vec::new(), None)
+    }
+
+    /// Start a session over `servers` against a fresh temporary data root, chat 7 the owner.
+    ///
+    /// Installs the process's data-root override, so one test process builds one such host.
+    ///
+    /// Args:
+    ///     servers: Cores the session starts; synthetic ones need no network.
+    ///     feed_wake: Wake the feeds send when a message waits for the drain.
+    pub(in crate::mini_app) fn with_servers(
+        servers: Vec<moon_core::config::ServerConfig>,
+        feed_wake: Option<moon_core::feed::FeedWakeTx>,
+    ) -> Self {
         let root = std::env::temp_dir().join(format!(
             "moon-tg-mini-scale-{}-{}",
             std::process::id(),
@@ -221,11 +237,11 @@ impl ScaleHost {
         assert!(moon_core::config::paths::set_data_dir_override(
             root.clone()
         ));
-        let mut config = AppConfig::headless(Vec::new());
+        let mut config = AppConfig::headless(servers);
         config.telegram.mini_app_enabled = true;
         config.telegram.owner_chat_id = Some(7);
         config.telegram.authorized_chat_ids = vec![7];
-        let session = SessionManager::start(&config, 0.0, None, None);
+        let session = SessionManager::start(&config, 0.0, None, feed_wake);
         let state = TelegramState::new(&config.telegram, HostKind::Station);
         Self {
             config,
@@ -308,6 +324,11 @@ impl TgHost for ScaleHost {
     /// Money commands are outside this probe.
     fn toggle_panic_sell(&mut self, _: u64, _: String) -> bool {
         unreachable!()
+    }
+
+    /// The bot's own desk, as on the station.
+    fn stop_desk(&mut self) -> moon_app::manual_trading::StopDesk<'_> {
+        self.state.stop_desk(&self.session)
     }
 
     /// Reconnects are outside this probe.

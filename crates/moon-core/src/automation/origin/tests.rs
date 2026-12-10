@@ -14,7 +14,7 @@ fn generation(info: &ServerInfo, reconnects: u32) -> ConnectionOrigin {
     ConnectionOrigin {
         client: Weak::new(),
         identity_pin: None,
-        market: MarketIdentity::from_info(info).unwrap(),
+        market: MarketIdentity::from_info(info),
         account: None,
         reconnects,
         port_changes: 0,
@@ -81,4 +81,21 @@ fn a_published_identity_refresh_cannot_revalidate_or_remint_a_feed_proof() {
     // existing proofs must match the pinned feed identity allocation.
     assert!(same_identity_allocation(&previous, &old_snapshot));
     assert!(!same_identity_allocation(&previous, &refreshed));
+}
+
+/// A full saved snapshot can qualify on a legacy transport without minting venue authority.
+#[test]
+fn legacy_transport_proof_requires_its_own_ready_generation() {
+    let legacy = ServerInfo::default();
+    let proof = generation(&legacy, 0);
+    let mut status = StartupStatus::default();
+    status.state = StartupState::Ready;
+    assert!(!proof.has_market_identity());
+    assert!(proof.same_source(&legacy, status, false, None));
+    assert!(!proof.same_source(&venue("new"), status, true, None));
+    status.reconnect_count = 1;
+    assert!(!proof.same_source(&legacy, status, false, None));
+    status.reconnect_count = 0;
+    status.state = StartupState::Reconnecting;
+    assert!(!proof.same_source(&legacy, status, false, None));
 }

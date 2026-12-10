@@ -214,6 +214,11 @@ static TX: OnceLock<Option<RecorderTx>> = OnceLock::new();
 enum Cmd {
     /// A live sheet keeps this market selected until its lease expires.
     Watch { key: Key, until_ms: i64 },
+    /// The order book of a watched market ([`market_book`]).
+    Book {
+        key: Key,
+        reply: Sender<Option<(crate::feed::OrderBook, i64)>>,
+    },
     /// Read by market key even after the closed-trade id has expired from memory.
     PeekKey {
         key: Key,
@@ -386,6 +391,29 @@ pub fn watch_market(exchange_key: &str, market: &str, until_ms: i64) {
             until_ms,
         });
     }
+}
+
+/// The order book of `exchange_key`/`market` while a chart watches it ([`watch_market`]): its
+/// levels and when the recorder first saw this revision of it (true-UTC milliseconds).
+///
+/// The book is subscribed on the pair's donor only for the lease, and let go with it; a market
+/// nobody watches, a book whose first snapshot has not come, or a recorder that is off or busy
+/// past `timeout` all answer `None`.
+pub fn market_book(
+    exchange_key: &str,
+    market: &str,
+    timeout: Duration,
+) -> Option<(crate::feed::OrderBook, i64)> {
+    let Some(Some(tx)) = TX.get() else {
+        return None;
+    };
+    let (reply, answer) = mpsc::channel();
+    tx.send(Cmd::Book {
+        key: (exchange_key.to_owned(), market.to_owned()),
+        reply,
+    })
+    .ok()?;
+    answer.recv_timeout(timeout).ok().flatten()
 }
 
 /// A trade closed on `exchange_key`/`market` (true UTC). `venue` is `None` for a venue the
@@ -705,6 +733,14 @@ impl Recorder {
     fn apply(&mut self, cmd: Cmd, now_ms: i64) {
         match cmd {
             Cmd::Watch { key, until_ms } => self.watch_key(key, until_ms, now_ms),
+            Cmd::Book { key, reply } => {
+                let book = self
+                    .routes
+                    .get(&key)
+                    .and_then(|core| self.donors.get_mut(core))
+                    .and_then(|donor| donor.book(&key.1, now_ms));
+                let _ = reply.send(book);
+            }
             Cmd::Listed { core, generation } => catchup::listing_applied(core, generation),
             Cmd::Catchup(trades) => {
                 self.closed.listed(&trades);
@@ -1238,6 +1274,25 @@ impl Recorder {
                     markets.len()
                 ));
                 continue;
+            }
+            // A watched pair — a Mini App chart holding it — keeps its order book, and only while
+            // the lease runs: `expire_watches` ran at the top of this tick, so a lapsed one is out.
+            let books: BTreeSet<String> = markets
+                .iter()
+                .filter(|market| {
+                    self.tasks
+                        .get(&(donor.exchange.clone(), (*market).clone()))
+                        .is_some_and(|task| task.watch_until().is_some())
+                })
+                .cloned()
+                .collect();
+            if let Err(e) = donor.watch_books(&books) {
+                line(&format!(
+                    "order books {} core={} ({} wanted): {e}",
+                    donor.exchange,
+                    crate::feed::core_label(core),
+                    books.len()
+                ));
             }
             for market in markets {
                 if in_flight >= MAX_IN_FLIGHT {

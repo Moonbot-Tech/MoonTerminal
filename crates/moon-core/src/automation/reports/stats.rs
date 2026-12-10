@@ -62,8 +62,8 @@ pub enum Unit {
 /// Errors:
 ///     An unknown or non-numeric metric.
 pub fn numeric_metric(name: &str) -> Result<()> {
-    if name == "native_profit" {
-        bail!("native_profit is per currency and cannot be compared; use profit_usdt_sum");
+    if matches!(name, "native_profit" | "native_totals") {
+        bail!("{name} is per currency and cannot be compared; use profit_usdt_sum");
     }
     metric_names(&[name.to_string()]).map(drop)
 }
@@ -77,10 +77,12 @@ pub fn metric_names(asked: &[String]) -> Result<Vec<String>> {
         return Ok(DEFAULT_METRICS.iter().map(|m| m.to_string()).collect());
     }
     for name in asked {
-        if name != "native_profit" && !METRICS.iter().any(|(m, _)| m == name) {
+        if !matches!(name.as_str(), "native_profit" | "native_totals")
+            && !METRICS.iter().any(|(m, _)| m == name)
+        {
             let known: Vec<_> = METRICS.iter().map(|(m, _)| *m).collect();
             bail!(
-                "unknown metric {name}; known: {}, native_profit",
+                "unknown metric {name}; known: {}, native_profit, native_totals",
                 known.join(", ")
             );
         }
@@ -91,7 +93,39 @@ pub fn metric_names(asked: &[String]) -> Result<Vec<String>> {
 /// One metric as an answer prints it, rounded by its unit.
 pub(super) fn output(stats: &Stats, metric: &str) -> Value {
     if metric == "native_profit" {
-        return json!(stats.native);
+        return Value::Object(
+            stats
+                .native_stats
+                .iter()
+                .filter_map(|(currency, totals)| {
+                    totals
+                        .profit_sum()
+                        .map(|sum| ((*currency).to_owned(), json!(sum)))
+                })
+                .collect(),
+        );
+    }
+    if metric == "native_totals" {
+        return Value::Object(
+            stats
+                .native_stats
+                .iter()
+                .map(|(currency, totals)| {
+                    (
+                        (*currency).to_owned(),
+                        json!({
+                            "profit_sum": totals.profit_sum(),
+                            "profit_rows": totals.profit_rows(),
+                            "profit_rows_missing": totals.profit_rows_missing(),
+                            "closed_trade_drawdown": totals.closed_trade_drawdown(),
+                            "entry_volume": totals.entry_volume(),
+                            "entry_volume_rows": totals.entry_volume_rows(),
+                            "entry_volume_rows_missing": totals.entry_volume_rows_missing(),
+                        }),
+                    )
+                })
+                .collect(),
+        );
     }
     let unit = METRICS
         .iter()
@@ -106,6 +140,18 @@ pub(super) fn output(stats: &Stats, metric: &str) -> Value {
             Unit::Ratio => json!(round(v, 3)),
         },
     }
+}
+
+/// Distinguish incomplete USDT valuations for profit, funding and entry volume.
+pub(super) fn usdt_coverage(stats: &Stats) -> Option<Value> {
+    (stats.unvalued + stats.funding_unvalued + stats.volume_unvalued > 0).then(|| {
+        let counts = |observed, missing| json!({"observed_rows":observed,"missing_rows":missing});
+        json!({
+            "trade_profit":counts(stats.trades - stats.unvalued, stats.unvalued),
+            "funding_profit":counts(stats.funding_rows - stats.funding_unvalued, stats.funding_unvalued),
+            "entry_volume":counts(stats.trades - stats.volume_unvalued, stats.volume_unvalued),
+        })
+    })
 }
 
 #[cfg(test)]

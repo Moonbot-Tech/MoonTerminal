@@ -1,0 +1,177 @@
+// The bottom sheet: open, close, drag to close, and its generation token.
+//
+// Owns: the sheet node, its backdrop, whether it is open, and the token a newer sheet bumps.
+// Exports: sheet, sheetOpen, sheetToken, resetSheet, showSheet, closeSheet, sheetHead, whereOf,
+//   chartSheet, bindSheetDrag, and the hooks onSheetReset and onSheetToggle.
+// Must not: know what fills it: whoever fills it stops its own timers through onSheetReset.
+
+import { clear, el, ownsHorizontalTouch } from "../core/dom.js";
+import { sideClass, sideLabel } from "../core/format.js";
+import { hapticImpact } from "../core/haptics.js";
+import { tr } from "../core/i18n.js";
+import { button } from "./button.js";
+import { fullName } from "./name.js";
+
+export const sheet = document.getElementById("sheet");
+
+let sheetBackdrop = null;
+
+export let sheetOpen = false;
+
+// Every sheet open and close bumps it; a reply or timer of an older sheet sees the change and stops.
+export let sheetToken = 0;
+
+// Whoever fills the sheet stops its own timers and charts here (onSheetReset), in order.
+const sheetTeardowns = [];
+
+// Run after the sheet opens or closes (onSheetToggle): the Back button follows it.
+const sheetListeners = [];
+
+/** Run `teardown()` whenever the sheet's content is torn down. */
+export function onSheetReset(teardown) {
+    sheetTeardowns.push(teardown);
+}
+
+/** Run `listener()` after the sheet opens or closes. */
+export function onSheetToggle(listener) {
+    sheetListeners.push(listener);
+}
+
+function sheetToggled() {
+    var i;
+    for (i = 0; i < sheetListeners.length; i++) sheetListeners[i]();
+}
+
+// Stop the previous sheet's chart and timers, empty the sheet and start a new generation.
+export function resetSheet() {
+    sheetToken += 1;
+    var i;
+    for (i = 0; i < sheetTeardowns.length; i++) sheetTeardowns[i]();
+    if (sheet) clear(sheet);
+    return sheetToken;
+}
+
+export function sheetHead(coin, side, where) {
+    var head = el("div", "sheet-head");
+    var titleBox = el("div", "grow");
+    var top = el("div", "order-top");
+    var title = el("span", "name order-coin", coin || "");
+    title.id = "sheet-title";
+    top.appendChild(title);
+    top.appendChild(el("span", "badge order-side " + sideClass(side), sideLabel(side)));
+    titleBox.appendChild(top);
+    // The core name in full, then the exchange; wraps, never cut.
+    var meta = el("div", "sub trade-meta");
+    if (where.length) fullName(meta, where[0]);
+    if (where.length > 1) {
+        meta.appendChild(document.createTextNode(" "));
+        meta.appendChild(el("span", "trade-when", "· " + where.slice(1).join(" · ")));
+    }
+    titleBox.appendChild(meta);
+    head.appendChild(titleBox);
+    var closeBtn = button("cmd text-btn sheet-close", tr("mini_close"), closeSheet);
+    head.appendChild(closeBtn);
+    sheet.appendChild(head);
+    return closeBtn;
+}
+
+export function whereOf(item) {
+    var where = [];
+    if (item.core_name) where.push(item.core_name);
+    if (item.exchange) where.push(item.exchange);
+    return where;
+}
+
+export function showSheet(focus) {
+    if (!sheetBackdrop) {
+        sheetBackdrop = el("div", "sheet-backdrop");
+        sheetBackdrop.addEventListener("click", closeSheet);
+        document.body.appendChild(sheetBackdrop);
+    }
+    sheetBackdrop.hidden = false;
+    sheet.setAttribute("aria-labelledby", "sheet-title");
+    sheet.hidden = false;
+    sheetOpen = true;
+    document.body.style.overflow = "hidden";
+    focus.focus();
+    sheetToggled();
+}
+
+export function closeSheet() {
+    if (!sheetOpen) return;
+    sheetOpen = false;
+    resetSheet();
+    if (sheet) {
+        sheet.hidden = true;
+        sheet.classList.remove("chart-sheet", "dragging");
+        sheet.style.transform = "";
+    }
+    if (sheetBackdrop) sheetBackdrop.hidden = true;
+    document.body.style.overflow = "";
+    sheetToggled();
+}
+
+/** Open the sheet with `build(body)` under a title, for the pickers and editors. */
+export function chartSheet(titleText, build) {
+    resetSheet();
+    var head = el("div", "sheet-head");
+    var title = el("div", "name grow", titleText);
+    title.id = "sheet-title";
+    head.appendChild(title);
+    var closeBtn = button("cmd text-btn sheet-close", tr("mini_close"), closeSheet);
+    head.appendChild(closeBtn);
+    sheet.appendChild(head);
+    var body = sheet.appendChild(el("div", "chart-sheet-body"));
+    build(body);
+    showSheet(closeBtn);
+    return body;
+}
+
+// A sheet dragged down this far, or flicked, closes.
+const SHEET_CLOSE_PX = 96;
+
+const SHEET_FLICK = 0.6;
+
+const SHEET_FLICK_MIN_PX = 24;
+
+/**
+ * Drag the open sheet down by its head or any spot outside the chart; far enough or a flick
+ * closes it, anything less springs back. Only from the sheet's own top, so scrolling the
+ * sheet's content up is never a close.
+ */
+export function bindSheetDrag() {
+    if (!sheet) return;
+    var d = null;
+    sheet.addEventListener("touchstart", function (e) {
+        d = null;
+        if (e.touches.length !== 1 || sheet.scrollTop > 0) return;
+        if (e.target.closest && e.target.closest(".chart-wrap")) return;
+        if (ownsHorizontalTouch(e.target, sheet)) return;
+        d = { y: e.touches[0].clientY, x: e.touches[0].clientX, at: Date.now(), dy: 0, axis: null };
+    }, { passive: true });
+    sheet.addEventListener("touchmove", function (e) {
+        if (!d) return;
+        var dy = e.touches[0].clientY - d.y;
+        var dx = e.touches[0].clientX - d.x;
+        if (!d.axis && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) d.axis = dy > 0 && Math.abs(dy) > Math.abs(dx) ? "down" : "other";
+        if (d.axis !== "down" || sheet.scrollTop > 0) return;
+        d.dy = Math.max(0, dy);
+        sheet.classList.add("dragging");
+        sheet.style.transform = "translateY(" + d.dy.toFixed(1) + "px)";
+        if (e.cancelable) e.preventDefault();
+    }, { passive: false });
+    function end(ok) {
+        var s = d;
+        d = null;
+        if (!s || s.axis !== "down") return;
+        sheet.classList.remove("dragging");
+        sheet.style.transform = "";
+        var speed = s.dy / Math.max(1, Date.now() - s.at);
+        if (ok && (s.dy >= SHEET_CLOSE_PX || (s.dy >= SHEET_FLICK_MIN_PX && speed >= SHEET_FLICK))) {
+            hapticImpact("light");
+            closeSheet();
+        }
+    }
+    sheet.addEventListener("touchend", function () { end(true); });
+    sheet.addEventListener("touchcancel", function () { end(false); });
+}

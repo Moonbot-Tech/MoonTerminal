@@ -7,7 +7,7 @@ pub(super) struct Served {
     pub(super) outcome: TradeReplayOutcome,
     /// `Some` when the CANDLE outcome above was `Ready` and the window was not cancelled, so
     /// `run` may queue it onto the BACK of the deque; see [`tick_stage_for`]. Also `Some` behind
-    /// a bar-less answer, to serve the held tape alone; see [`held_tape_stage`].
+    /// a bar-less answer, to serve its tape independently; see [`held_tape_stage`].
     pub(super) tick_stage: Option<TickStage>,
 }
 
@@ -63,7 +63,7 @@ pub(super) fn arm_native_wait(
     prepare_native_wait(served, now)
 }
 
-/// Arm native observation whenever no public tick job can complete this candle/failed answer.
+/// Arm native observation for incomplete answers while keeping a deferred venue day visible.
 pub(super) fn prepare_native_wait(served: &mut Served, now: Instant) -> Option<NativeWait> {
     if served.tick_stage.is_some()
         || matches!(&served.outcome, TradeReplayOutcome::Ready(series)
@@ -74,10 +74,10 @@ pub(super) fn prepare_native_wait(served: &mut Served, now: Instant) -> Option<N
     }
     let wait = NativeWait::new(served.outcome.clone(), now);
     if let TradeReplayOutcome::Ready(series) = &mut served.outcome {
-        series.tick_status = if series.source.is_ticks() {
-            TickStatus::Streaming
-        } else {
-            TickStatus::AwaitingCore
+        series.tick_status = match series.tick_status {
+            pending @ TickStatus::ArchivePending { .. } => pending,
+            _ if series.source.is_ticks() => TickStatus::Streaming,
+            _ => TickStatus::AwaitingCore,
         };
     }
     Some(wait)
@@ -280,8 +280,9 @@ fn remembered_answer(
 }
 
 /// A bar-less candle answer — the venue answered the window empty or refused it as out of its
-/// retention — with a tick stage that asks no venue and serves the tape the terminal holds for
-/// the focus (tiles, the persisted trade cache, the core's ring).
+/// retention — with a tick stage that serves the tape the terminal holds for
+/// the focus (tiles, the persisted trade cache, the core's ring). A venue offering its
+/// tape exclusively as a daily archive can still supply prints independently of its bars.
 ///
 /// The bars of an old window can be gone from the venue (Hyperliquid serves only its last
 /// 5 000 one-minute bars) while its prints are still on disk: the close-time capture keeps them
@@ -314,7 +315,10 @@ pub(super) fn held_tape_stage(
         tick_stage: Some(TickStage {
             baseline: None,
             route: None,
-            archive: None,
+            archive: key
+                .venue
+                .filter(|&venue| trade_route(venue).is_none())
+                .and_then(|venue| venue_caps::archive_route(venue, &key.market)),
             key: key.clone(),
             candles: Vec::new(),
             fallback: Some(outcome),
@@ -627,7 +631,7 @@ pub(super) fn serve(
 
 /// The tick stage for a just-built candle series ([`tick_stage_for`]), with the series stamped
 /// to match: a tick series already in hand becomes the stage's baseline and reads `Streaming`;
-/// a candle series keeps the `Pending` [`compose`] gave it.
+/// a candle series starts `Pending` again so a reopened view can accept the new stage's result.
 ///
 /// One helper for every site in [`serve`] that produces a fresh candle answer: the
 /// ring-hit-but-not-settled branch, the unlisted-venue branch, the SQLite-cache-hit branch, the
@@ -639,8 +643,8 @@ pub(super) fn serve(
 /// Args:
 ///     venue: Venue the candles came from.
 ///     key: The ring key this stage would replace on success.
-///     series: The just-built series; its `tick_status` reads `Streaming` when it already carries
-///         ticks.
+///     series: The outgoing series, stamped `Streaming` when it already carries ticks and
+///         `Pending` when it only carries candles.
 ///
 /// Returns:
 ///     The stage to queue.
@@ -653,6 +657,8 @@ pub(super) fn stage_and_stamp(
     if series.source.is_ticks() {
         stage.baseline = Some(series.clone());
         series.tick_status = TickStatus::Streaming;
+    } else {
+        series.tick_status = TickStatus::Pending;
     }
     stage
 }
@@ -665,8 +671,9 @@ pub(super) fn stage_and_stamp(
 ///
 /// Neither a venue with no public route nor a window older than the route's retention is a
 /// refusal: the stage is what reads the tile store and its disk — what an earlier window, the
-/// tuner's fetch or the close-time capture filed — and it runs against them alone, printing
-/// `NoRoute` / `OutOfRetention` itself when they hold nothing for the focus ([`serve_ticks`]).
+/// tuner's fetch or the close-time capture filed. It can also fill uncovered focus days from
+/// an archive. With neither usable tape nor a venue route it prints `NoRoute` or
+/// `OutOfRetention` ([`serve_ticks`]).
 /// The retention refusal used to be decided here, before the stage was queued, and every trade
 /// older than it (48 h on Binance futures) showed candles alone however much of its tape the
 /// terminal held (2026-09-23).

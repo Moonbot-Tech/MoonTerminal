@@ -25,6 +25,7 @@ fn row(uid: u64, create_time_ms: f64) -> OrderRow {
         create_time_ms,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         price: 60_000.0,
         fill_pct: 0.0,
         strat: "test".into(),
@@ -269,6 +270,7 @@ fn correct_shifts_only_the_scalars_and_first_trace_points() {
     let mut r = row(1, 10_000_000.0);
     r.sell_create_time_ms = 9_000_000.0;
     r.entry_fill_time_ms = 8_000_000.0;
+    r.exit_close_time_ms = 11_000_000.0;
     r.buy_trace = Some(OrderTrace {
         points: vec![
             OrderTracePoint {
@@ -295,6 +297,7 @@ fn correct_shifts_only_the_scalars_and_first_trace_points() {
     assert_eq!(r.create_time_ms, 10_000_000.0 - 7_200_000.0);
     assert_eq!(r.sell_create_time_ms, 9_000_000.0 - 7_200_000.0);
     assert_eq!(r.entry_fill_time_ms, 8_000_000.0 - 7_200_000.0);
+    assert_eq!(r.exit_close_time_ms, 11_000_000.0 - 7_200_000.0);
     let trace = r.buy_trace.as_ref().expect("buy trace must remain");
     assert_eq!(trace.points[0].time_ms, 10_000_000.0 - 7_200_000.0);
     assert_eq!(
@@ -325,11 +328,13 @@ fn correct_leaves_absent_fields_at_zero() {
     let mut rows = [row(1, 10_000_000.0)];
     assert_eq!(rows[0].sell_create_time_ms, 0.0);
     assert_eq!(rows[0].entry_fill_time_ms, 0.0);
+    assert_eq!(rows[0].exit_close_time_ms, 0.0);
 
     skew.correct(&mut rows);
 
     assert_eq!(rows[0].sell_create_time_ms, 0.0);
     assert_eq!(rows[0].entry_fill_time_ms, 0.0);
+    assert_eq!(rows[0].exit_close_time_ms, 0.0);
 }
 
 /// HIGH 4's pin, and the most important test in this file: `create_time_ms - now_ms` feeding LOOSE

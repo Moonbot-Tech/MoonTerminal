@@ -23,8 +23,9 @@ use loop_helpers::{
 use publish_gate::{
     ORDER_LINES_PERIOD, ORDERS_TABLE_PERIOD, OrderDebts, OrdersPublish, order_waits,
 };
+pub(super) use run_guards::RequalifyStrategies;
 pub(in crate::feed) use run_guards::{EndpointUnusable, KeyUnreadable, NeverOperational};
-use run_guards::{reconnect_is_operational, run_failed, startup_poll_settled};
+use run_guards::{StrategyReconnect, reconnect_is_operational, run_failed, startup_poll_settled};
 use strategy_publish::{
     apply_strategy_delivery_ack, record_strategy_edit_resolution, strategy_db_export_due,
     strategy_edit_sig,
@@ -39,6 +40,7 @@ mod capture;
 mod client_settings;
 mod commands;
 mod compact_expand;
+mod market_probes;
 // The format a new strategy is sent in; the automation create stamps through it too.
 pub(crate) use commands::revision_stamp;
 mod convert;
@@ -54,6 +56,7 @@ mod ping_clock;
 mod report_sync;
 mod service;
 mod shared_config;
+mod shared_config_diag;
 mod stale;
 mod startup_watchdog;
 mod telegram;
@@ -68,6 +71,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, sync_channel};
 use std::time::{Duration, Instant, SystemTime};
 
+use moon_core_settings::{CoreConfigEditEvent, core_config_from_proto};
 use moonproto::state::{
     AccountEvent, MarketHistorySizing, OrderEvent, ServiceSettingsState, SettingsEvent, StratEvent,
     StrategyEditStatus,
@@ -85,10 +89,9 @@ use super::strategies::{
     strat_db_dump, strat_display_name, strat_field_bool, strat_kind_name, tg_detect,
 };
 use super::{
-    ChartTextRows, ConnStatus, CoreConfigEditEvent, CoreLogLine, CoreStartupStatus, CoreTgEvent,
-    CoreTimeOffsetStatus, DetectRow, ExchangeId, FeedMsg, FeedTx, LatestMarketRole,
-    SharedMoonClient, StrategyEditPhase, StrategyEditResolution, StrategyEditResult,
-    StrategyEditRow, StrategyEditSnapshot, StrategyRow,
+    ChartTextRows, ConnStatus, CoreLogLine, CoreStartupStatus, CoreTgEvent, CoreTimeOffsetStatus,
+    DetectRow, ExchangeId, FeedMsg, FeedTx, LatestMarketRole, SharedMoonClient, StrategyEditPhase,
+    StrategyEditResolution, StrategyEditResult, StrategyEditRow, StrategyEditSnapshot, StrategyRow,
 };
 use crate::config::{ServerConfig, TransportVersion};
 use crate::db::order_traces::{AskSink, TraceDbMsg};
@@ -122,15 +125,7 @@ use deadline::CoalescedDeadline;
 pub(in crate::feed) use default_settings::default_core_settings;
 pub(crate) use dirty::market_dirty_from_events;
 pub(in crate::feed) use market_role::MarketRoleState;
-pub use shared_config::FieldMask;
-pub(in crate::feed) use shared_config::SharedConfigSequence;
-/// The only way to build a [`crate::feed::CoreConfig`] — it deliberately has no `Default` — which
-/// the session store's own tests need to drive its edit-row rules with.
-///
-/// Behind `cfg(test)` because nothing in a shipping build has any business making a projection:
-/// the wire makes them and the UI reads them.
-#[cfg(test)]
-pub(crate) use shared_config::core_config_from_proto;
+pub(super) use shared_config::LiveSharedConfig;
 use startup_watchdog::{StartupStalled, StartupWatchdog};
 
 /// Combines the snapshot with the last event turn, replaying only earlier turns separately.
@@ -160,7 +155,16 @@ fn publish_station_proofs(
     tx: &FeedTx,
 ) {
     if changed.origin {
-        slot.set_automation_origin(proofs.origin().cloned());
+        slot.set_automation_origin(
+            proofs
+                .origin()
+                .filter(|origin| origin.has_market_identity())
+                .cloned(),
+        );
+        let _ = tx.send(FeedMsg::StrategySnapshotObserved {
+            saved: proofs.saved().cloned(),
+            schema: proofs.schema().cloned(),
+        });
     }
     if changed.runtime {
         let _ = tx.send(FeedMsg::StrategyRuntimeObserved(proofs.runtime().cloned()));
@@ -205,7 +209,7 @@ pub(super) fn run(
     reports: Option<&ReportTx>,
     client_slot: SharedMoonClient,
     client_settings_sequence: &mut ClientSettingsSequence,
-    shared_config_sequence: &mut SharedConfigSequence,
+    shared_config_sequence: &mut LiveSharedConfig,
     market_role: &mut MarketRoleState,
     latest_market_role: &LatestMarketRole,
     chart_text: &mut ChartTextWanted,
@@ -218,6 +222,7 @@ pub(super) fn run(
     let account = station.is_none_or(crate::feed::station::Profile::runs_account);
     market_role.begin_client();
     chart_text.begin_client();
+    let mut market_probes = market_probes::MarketProbes::default();
 
     // 1. Decode the key into master/MAC keys and its suggested network.
     let raw = server.key.expose();
@@ -376,6 +381,8 @@ pub(super) fn run(
     // station only: the terminal previews no automation action, and its commands consult none.
     let mut station_proofs =
         automation_origin::ProofLifecycle::<crate::automation::ConnectionOrigin>::default();
+    let mut strategy_reconnect = StrategyReconnect::default();
+    let mut saved_snapshot_pull = automation_origin::SavedSnapshotPull::Idle;
     // Which run-state halves the MoonBot instance CURRENTLY on the other end has reported.
     //
     // Not "has the terminal ever seen them": MoonProto keeps its retained state across a server
@@ -538,7 +545,7 @@ pub(super) fn run(
     // for it.
     let mut init_completed = false;
     let mut startup_watchdog = StartupWatchdog::default();
-    // Stamps each `Submitted` row's wall-clock time (`SharedConfigSequence` has none of its own)
+    // Stamps each `Submitted` row's wall-clock time (the shared-config writer has none of its own)
     // and forwards the batch as `FeedMsg::CoreConfigEdit`. Returns `false` on a closed channel, the
     // same break-on-send-error idiom every other publication in this loop follows.
     let send_core_config_events = |batch: Vec<CoreConfigEditEvent>| -> bool {
@@ -587,9 +594,14 @@ pub(super) fn run(
             shared_config_sequence,
             &mut core_config_events,
             chart_text,
+            &mut market_probes,
             &mut trace_asks,
             ready_since,
-            station_proofs.runtime(),
+            crate::automation::StrategyProofs {
+                runtime: station_proofs.runtime(),
+                saved: station_proofs.saved(),
+                schema: station_proofs.schema(),
+            },
         );
         if command_drain == CommandDrain::Disconnected {
             return Ok(());
@@ -783,6 +795,7 @@ pub(super) fn run(
         // A pass that drained a lifecycle boundary: a strategy runtime packet drained after it may
         // predate the boundary (see `automation_origin`).
         let mut boundary_pass = false;
+        let mut requalifying = false;
         for ev in lifecycle_events.drain(..) {
             if matches!(
                 &ev,
@@ -810,6 +823,31 @@ pub(super) fn run(
                     crate::feed::core_label(server.id)
                 );
             }
+            if station.is_some()
+                && !requalifying
+                && strategy_reconnect.reinitialize(init_completed, &ev)
+            {
+                // This SDK requests the strategy schema only during initialization. A resume
+                // carries retained rows and has no schema refresh API. Stop the old client at the
+                // first observed loss and use the existing retry path with an empty SDK client.
+                let _ = client.disconnect();
+                requalifying = true;
+                let changed = station_proofs.boundary();
+                publish_station_proofs(changed, &station_proofs, &client_slot, tx);
+                market_probes.connection_lost();
+                if tx
+                    .send(FeedMsg::Status(ConnStatus::Stage(
+                        "refreshing strategy snapshot…".into(),
+                    )))
+                    .is_err()
+                {
+                    return Ok(());
+                }
+            }
+            // Honor a co-drained process reset. No other old-client event can make it ready again.
+            if requalifying && !matches!(&ev, LifecycleEvent::ServerRestart) {
+                continue;
+            }
             // A market switch, including a restarted process that came back on another market,
             // replaced the venue this run published once: only a respawn can publish the new one.
             if let Some(cause) = identity_refresh::stale_on_lifecycle(&ev) {
@@ -827,7 +865,9 @@ pub(super) fn run(
             if request_license_state {
                 // A resumed transport may have lost the overlay even though MoonClient survived.
                 chart_text.begin_client();
-                chart_text.send(&client, server.id);
+                if !market_probes.chart_active() {
+                    chart_text.send(&client, server.id);
+                }
             }
             // Captured before `match ev` moves `ev`. Same predicate as the Ready mapping: an
             // in-loop reconnect is operational only once init has finished.
@@ -845,15 +885,6 @@ pub(super) fn run(
                     | LifecycleEvent::Disconnected => station_proofs.boundary(),
                     _ => automation_origin::Changed::default(),
                 };
-                // A resume on the same process: what it already reported vouches again, as the
-                // run-state republish below the license request does (`resumed`).
-                if reconnected && matches!(&ev, LifecycleEvent::Connected { fresh: false }) {
-                    station_proofs.resumed(
-                        client
-                            .snapshot()
-                            .is_some_and(|state| state.strats().strategies_running().is_some()),
-                    );
-                }
                 boundary_pass |= matches!(
                     &ev,
                     LifecycleEvent::MarketChanged { .. }
@@ -862,6 +893,9 @@ pub(super) fn run(
                         | LifecycleEvent::ServerRestart
                         | LifecycleEvent::Disconnected
                 );
+                if boundary_pass {
+                    market_probes.connection_lost();
+                }
                 publish_station_proofs(changed, &station_proofs, &client_slot, tx);
             }
             let st = match ev {
@@ -915,7 +949,7 @@ pub(super) fn run(
                     // retained settings and strategy state across the event — it clears only news
                     // and session profits — so everything known about the run state belongs to the
                     // process that just went away, and the republish below must not resurrect it.
-                    let _ = tx.send(FeedMsg::RunStateForgotten);
+                    let _ = tx.send(FeedMsg::CoreProcessRestarted);
                     run_state_seen = RunStateSeen::default();
                     // Queued settings describe the process that went away. This event does not
                     // return from `run`, so `prepare_reconnect` never fires for it — without this
@@ -1036,6 +1070,7 @@ pub(super) fn run(
                 // Lost, including a moonproto reconnect inside this run: no echo or stale price
                 // from the old connection may reach the next Ready.
                 if ready_since.take().is_some() {
+                    market_probes.connection_lost();
                     client_settings_sequence.drop_lost_connection(server.id);
                     shared_config_sequence
                         .cancel_automation("connection lost before settings confirmation");
@@ -1200,12 +1235,15 @@ pub(super) fn run(
                 }
             }
         }
+        if requalifying {
+            return Err(run_failed(init_completed, RequalifyStrategies));
+        }
         restart_identity.lifecycle_drained();
         // After the lifecycle drain and before the domain drain: a proof is minted only once every
         // boundary queued ahead of the current identity has been seen (see `automation_origin`).
         if station.is_some() {
             let changed = station_proofs.refresh(
-                is_ready && !restart_identity.withholds(),
+                is_ready && !boundary_pass && !restart_identity.withholds(),
                 |origin| !origin.current(&client),
                 || {
                     client.snapshot().and_then(|snap| {
@@ -1225,11 +1263,29 @@ pub(super) fn run(
         // only after an actual event instead of polling continuously every 8 ms.
         events.clear();
         event_queue.drain_events_into(&mut events);
+        market_probes.drive_books(
+            &client,
+            &events,
+            ready_since.is_some() && !boundary_pass,
+            market_role,
+            server.id,
+        );
+        market_probes.drive(
+            &client,
+            chart_text,
+            &events,
+            ready_since.is_some(),
+            server.key.expose(),
+        );
         // Read before the station filter, which keeps no identity event: a restart's build is
         // withheld on every host until MoonProto confirms the new process's version and account.
         let mut restart_confirmed_in_batch = false;
         if station.is_some() {
-            if events.iter().any(|ev| matches!(ev, Event::IdentityUpdated)) {
+            if events.iter().any(|ev| matches!(ev, Event::IdentityUpdated))
+                && station_proofs
+                    .origin()
+                    .is_some_and(|origin| !origin.current(&client))
+            {
                 let changed = station_proofs.identity_updated();
                 publish_station_proofs(changed, &station_proofs, &client_slot, tx);
             }
@@ -1240,6 +1296,69 @@ pub(super) fn run(
                 let changed =
                     station_proofs.runtime_packet(boundary_pass, |origin| origin.current(&client));
                 publish_station_proofs(changed, &station_proofs, &client_slot, tx);
+            }
+            let full = !boundary_pass
+                && events
+                    .iter()
+                    .any(|event| matches!(event, Event::Strat(StratEvent::SnapshotFull { .. })));
+            let saved = saved_snapshot_pull.full_observed(full, |ticket: &moonproto::EngineActionTicket| {
+                events.iter().any(|event| matches!(event, Event::EngineAction(action) if ticket.matches(action)))
+            })
+                && station_proofs
+                    .full_saved_snapshot(boundary_pass, |origin| origin.current(&client));
+            let schema = events
+                .iter()
+                .rev()
+                .find_map(|event| match event {
+                    Event::Strat(StratEvent::SchemaApplied { .. }) => Some(true),
+                    Event::Strat(StratEvent::SchemaParseFailed { .. }) => Some(false),
+                    _ => None,
+                })
+                .is_some_and(|applied| {
+                    station_proofs
+                        .schema_packet(applied, boundary_pass, |origin| origin.current(&client))
+                });
+            if saved || schema {
+                let _ = tx.send(FeedMsg::StrategySnapshotObserved {
+                    saved: station_proofs.saved().cloned(),
+                    schema: station_proofs.schema().cloned(),
+                });
+            }
+            // Some cores send a full saved snapshot during init. For a known capable core
+            // without one, ask once on this client. Only the SDK's applied SnapshotFull can
+            // qualify it, whether pushed by the core or returned in answer to this read.
+            if matches!(
+                saved_snapshot_pull,
+                automation_origin::SavedSnapshotPull::Idle
+            ) && station_proofs.saved().is_none()
+            {
+                if let Some((origin, snap)) = station_proofs.origin().zip(client.snapshot()) {
+                    let info = snap.server_info();
+                    if let Some(version) = info
+                        .server_version
+                        .filter(|_| origin.matches(&client, &snap))
+                    {
+                        let ticket = if automation_origin::supports_saved_snapshot_request(
+                            version,
+                            info.version_suffix.as_deref(),
+                        ) && snap.strats().strategy_edits().next().is_none()
+                        {
+                            match client.strategies().request_snapshot() {
+                                Ok(ticket) => Some(ticket),
+                                Err(error) => {
+                                    log::warn!(
+                                        "core {} request saved strategy snapshot failed: {error}",
+                                        crate::feed::core_label(server.id)
+                                    );
+                                    None
+                                }
+                            }
+                        } else {
+                            None
+                        };
+                        saved_snapshot_pull.attempted(ticket);
+                    }
+                }
             }
         }
         if events.iter().any(|ev| matches!(ev, Event::IdentityUpdated)) {
@@ -1956,10 +2075,10 @@ pub(super) fn run(
         if let Some(raw) = raw_shared.as_ref() {
             shared_config_sequence.note_settings_text(server.id, raw);
         }
-        let core_config = raw_shared.map(|cfg| shared_config::core_config_from_proto(&cfg));
+        let core_config = raw_shared.map(|cfg| core_config_from_proto(&cfg));
         if let Some(config) = core_config {
             // What the core actually holds in its marked-markets list, for `channels.settings`;
-            // see `SharedConfigSequence::note_fav_markets`.
+            // see `LiveSharedConfig::note_fav_markets`.
             shared_config_sequence.note_fav_markets(server.id, &config);
             // Only a FULL snapshot lifts the write barrier. The core re-broadcasts both snapshots
             // after applying a write, and the compact one can arrive in an earlier batch: treating
@@ -2520,6 +2639,11 @@ pub(super) fn run(
                         // strategy still names itself by id, so neither the card nor the chart
                         // caption has to guess which of the two it is looking at.
                         let strat_name = detect_strat_name(strat);
+                        let strat_name = if station.is_some() {
+                            crate::applog::redact::core_diagnostic(&strat_name, server.key.expose())
+                        } else {
+                            strat_name
+                        };
                         if crate::detect_diag::enabled() {
                             crate::detect_diag::line(&format!(
                                 "[feed] detect market={} strat_id={} strat_found={} strat_name={strat_name:?} sound_alert={} sound={:?} is_alert={}",
@@ -2531,7 +2655,12 @@ pub(super) fn run(
                                 d.is_alert_fire(),
                             ));
                         }
+                        let (native, msg) = crate::feed::NativeDetect::from_sdk(
+                            d,
+                            station.map(|_| server.key.expose()),
+                        );
                         detects.push(DetectRow {
+                            native: Some(native),
                             // Numbered by the store on arrival, which outlives this run.
                             seq: 0,
                             market: d.market_name.clone(),
@@ -2548,13 +2677,7 @@ pub(super) fn run(
                                 .map(|st| st.kind().ordinal())
                                 .unwrap_or(if d.is_alert_fire() { 22 } else { 0 }),
                             is_short: strat.map(|st| st.is_short()).unwrap_or(false),
-                            // Core text, and the same redaction the server log gets: a detect line
-                            // can name the machine the core runs on, and this one is drawn on a
-                            // chart that gets screenshotted.
-                            msg: crate::applog::redact::addresses(&d.msg)
-                                .chars()
-                                .take(crate::feed::DETECT_MSG_KEEP)
-                                .collect(),
+                            msg,
                             strat_name,
                         });
                     }
@@ -3470,7 +3593,10 @@ pub(super) fn run(
             startup_wait,
             strat_edit_wait,
             trace_wait,
-            chart_text.repair_wait(wait_now),
+            (!market_probes.chart_active())
+                .then(|| chart_text.repair_wait(wait_now))
+                .flatten(),
+            market_probes.wait(wait_now, ready_since.is_some()),
             Some(ping_clock.wait(wait_now)),
             publish_build_now.then_some(Duration::ZERO),
             restart_identity.wait(wait_now),

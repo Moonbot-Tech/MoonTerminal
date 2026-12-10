@@ -51,6 +51,8 @@ pub struct Trade {
     pub profit_pct: Option<f64>,
     /// Entry notional in USDT, under the Report's volume rules.
     pub volume_usdt: Option<f64>,
+    /// Reconstructed entry notional in native settlement currency where Report supports it.
+    pub volume_native: Option<f64>,
     pub reason: Reason,
     /// Current name, resolved through the live list, the archive, the row, then `#id`.
     pub name: Arc<str>,
@@ -141,6 +143,10 @@ impl ClosedTrade for Trade {
         self.volume_usdt
     }
 
+    fn volume_native(&self) -> Option<f64> {
+        self.volume_native
+    }
+
     fn reason(&self) -> Reason {
         self.reason
     }
@@ -181,6 +187,7 @@ impl Trade {
             profit_usdt: Some(profit),
             profit_pct: Some(profit),
             volume_usdt: Some(100.0),
+            volume_native: Some(100.0),
             reason: Reason::SellPrice,
             name: Arc::from(format!("#{sid}").as_str()),
             name_at_trade: None,
@@ -442,6 +449,7 @@ impl Builder<'_> {
             profit_usdt: typed.profit_usdt,
             profit_pct: typed.profit_pct,
             volume_usdt: typed.volume_usdt,
+            volume_native: typed.volume_native,
             reason: typed.reason,
             name: Self::intern(&mut self.interned, &typed.name),
             name_at_trade: typed

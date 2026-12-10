@@ -134,7 +134,35 @@ impl Backend {
         self.rebuild_orderbook_wanted();
     }
 
-    /// Rebuild `desired_orderbook` from markets with at least one enabled order-book consumer.
+    /// Hold `core`'s `market` for a Mini App chart until `until`: it counts as one more open chart
+    /// with its order book, through the same subscription the terminal's own charts use, and
+    /// lapses on its own when no poll renews it (`expire_mini_chart_leases`).
+    pub(crate) fn lease_mini_chart(&mut self, core: CoreId, market: &str, until: Instant) {
+        if market.is_empty() {
+            return;
+        }
+        let key = (core, market.to_string());
+        let fresh = !self.mini_chart_leases.contains_key(&key);
+        let lease = self.mini_chart_leases.entry(key).or_insert(until);
+        *lease = (*lease).max(until);
+        if fresh {
+            self.rebuild_desired_markets();
+            self.rebuild_orderbook_wanted();
+        }
+    }
+
+    /// Drop the Mini App leases that ran out by `now`, and the subscriptions they held.
+    fn expire_mini_chart_leases(&mut self, now: Instant) {
+        let before = self.mini_chart_leases.len();
+        self.mini_chart_leases.retain(|_, until| *until > now);
+        if self.mini_chart_leases.len() != before {
+            self.rebuild_desired_markets();
+            self.rebuild_orderbook_wanted();
+        }
+    }
+
+    /// Rebuild `desired_orderbook` from markets with at least one enabled order-book consumer —
+    /// a chart, or a Mini App chart's lease.
     ///
     /// A changed list marks the open-market request set dirty for resending.
     pub(crate) fn rebuild_orderbook_wanted(&mut self) {
@@ -143,22 +171,28 @@ impl Backend {
             .iter()
             .filter(|&((_core, _market), count)| *count > 0)
             .map(|((core, market), _count)| (*core, market.clone()))
+            .chain(self.mini_chart_leases.keys().cloned())
             .collect();
         want.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        want.dedup();
         if self.desired_orderbook != want {
             self.desired_orderbook = want;
             self.desired_open_dirty = true;
         }
     }
 
+    /// Rebuild `desired` from markets with at least one open chart — a terminal one, or a Mini App
+    /// chart's lease.
     pub(crate) fn rebuild_desired_markets(&mut self) {
         let mut desired: Vec<(CoreId, String)> = self
             .chart_market_refs
             .iter()
             .filter(|&((_core, _market), count)| *count > 0)
             .map(|((core, market), _count)| (*core, market.clone()))
+            .chain(self.mini_chart_leases.keys().cloned())
             .collect();
         desired.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        desired.dedup();
         if self.desired != desired {
             self.desired = desired;
             self.desired_open_dirty = true;
@@ -172,6 +206,11 @@ impl Backend {
         // wall-clock based. The hot path itself is the boolean dirty flag; we no
         // longer hash the whole desired market list every 100ms.
         let due = now.duration_since(self.last_open_sync) >= Duration::from_secs(1);
+        if due {
+            // On the same once-a-second clock as the provider linger: a lapsed lease leaves
+            // `desired` here, and `set_open` lets its market and book go after their linger.
+            self.expire_mini_chart_leases(now);
+        }
         if self.desired_open_dirty || due {
             self.desired_open_dirty = false;
             self.last_open_sync = now;

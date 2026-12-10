@@ -10,8 +10,9 @@ use std::time::Instant;
 
 use gpui::*;
 
-use moon_core::feed::{ConnStatus, CoreConfigState};
+use moon_core::feed::ConnStatus;
 use moon_core::session::CoreId;
+use moon_core_settings::CoreConfigState;
 
 use crate::Backend;
 
@@ -131,7 +132,7 @@ impl CoreExpertView {
     ///     Whether anything the window draws changed.
     fn take_page(
         &mut self,
-        latest: &moon_core::feed::CoreConfig,
+        latest: &moon_core_settings::CoreConfig,
         rev: u64,
         entry: Option<&moon_core::session::store::CoreData>,
     ) -> bool {
@@ -254,7 +255,7 @@ impl CoreExpertView {
         }
         let targets = cores::targets(&self.selection, &self.roster);
         self.diff_key = cores::diff_key(b, &targets);
-        self.diff = moon_core::feed::differing_fields(&cores::live_pages(b, &targets));
+        self.diff = moon_core_settings::differing_fields(&cores::live_pages(b, &targets));
         true
     }
 

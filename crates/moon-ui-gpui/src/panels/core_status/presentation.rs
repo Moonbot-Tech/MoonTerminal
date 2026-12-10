@@ -271,17 +271,11 @@ pub(super) fn build_key(version: u32, suffix: Option<&str>) -> (u32, Option<Stri
 
 /// Split a server row's rolled-up build the same way [`build_parts`] splits one core.
 ///
-/// `Mixed` is an ellipsis rather than a number or a dash: it carries exactly one instruction to the
-/// user — expand the group — and neither a number nor a blank would. The glyph lives here rather
-/// than in the dictionaries, per `locales/README.md`, the same reason `∞` lives in
-/// [`api_expiry_text`]. A mixed or absent group has no letter to agree on, so it gets no tag.
-///
 /// Args:
-///     version: The group's agreement state.
+///     version: The server's agreement state.
 ///
 /// Returns:
-///     The agreed number plus its letter when every core agreed on one, otherwise the ellipsis
-///     or the unavailable marker and no tag.
+///     The uniform build's number and letter; mixed and absent states carry no letter.
 pub(super) fn group_build_parts(version: &GroupVersion) -> BuildParts {
     match version {
         GroupVersion::Uniform { number, suffix } => build_parts(Some(*number), suffix.as_deref()),
@@ -586,7 +580,7 @@ pub(super) fn card_attention_color(p: MoonPalette) -> u32 {
 /// today.
 ///
 /// Args:
-///     behind: Whether this cell's build is behind the fleet's newest reported build.
+///     behind: Whether this cell's build is behind the fleet's newest running or prepared build.
 ///     reported: Whether there is a build to show at all.
 ///     p: Active Moon palette.
 ///
@@ -603,20 +597,44 @@ pub(super) fn version_color(behind: bool, reported: bool, p: MoonPalette) -> u32
     }
 }
 
-/// Hover text for a per-core reported build that is behind the fleet's newest.
+/// Hover text for a per-core reported build that is behind the fleet's newest basis.
 ///
 /// Args:
 ///     have: This core's own reported build, when it has one.
 ///     suffix: The letter reported with `have`. The newest build stays a bare number.
-///     newest: The newest build currently reported across the fleet.
+///     newest: The newest running or prepared build across the fleet.
+///     prepared: This core's own prepared release, when reported.
+///     fleet_prepared: Highest confirmed prepared release anywhere in the fleet.
 ///
 /// Returns:
-///     Localized hover text naming both builds.
+///     Localized hover text naming this build and the relevant prepared or running release.
 pub(super) fn version_behind_tooltip(
     have: Option<u32>,
     suffix: Option<&str>,
     newest: u32,
+    prepared: Option<u32>,
+    fleet_prepared: Option<u32>,
 ) -> String {
+    let own_prepared = prepared
+        .filter(|prepared| *prepared > 0 && have.is_some_and(|running| *prepared > running));
+    if let Some(prepared) = own_prepared {
+        return t!(
+            "core_status.version_prepared",
+            prepared = moon_core::util::fmt::core_build(prepared),
+            have = version_text(have, suffix)
+        )
+        .to_string();
+    }
+    if let Some(prepared) = fleet_prepared
+        .filter(|prepared| *prepared > 0 && have.is_some_and(|running| *prepared > running))
+    {
+        return t!(
+            "core_status.version_behind_prepared",
+            have = version_text(have, suffix),
+            newest = moon_core::util::fmt::core_build(prepared)
+        )
+        .to_string();
+    }
     t!(
         "core_status.version_behind",
         have = version_text(have, suffix),

@@ -1,0 +1,188 @@
+/* The Detects tab: detect cards and their lifetime bar, and its page in Settings.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+/* Detects: one card per live detect, newest first; two columns once the page is wide. */
+.detect-list {
+    display: grid;
+    gap: var(--sp-2);
+    margin: var(--sp-1) var(--sp-4) var(--sp-3);
+}
+
+@media (min-width: 720px) {
+    .detect-list {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.detect-long {
+    --detect-tone: var(--pill-on);
+    --detect-fill: var(--pill-on-fill);
+}
+
+.detect-short {
+    --detect-tone: var(--neg);
+    --detect-fill: color-mix(in srgb, var(--neg) 14%, transparent);
+}
+
+.detect-alert {
+    --detect-tone: var(--warn);
+    --detect-fill: color-mix(in srgb, var(--warn) 16%, transparent);
+}
+
+.detect-card {
+    position: relative;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: var(--sp-3) var(--sp-3-5) var(--sp-3-5);
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--detect-tone);
+    border-radius: var(--r-card);
+    background: var(--card);
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+}
+
+.detect-card:active {
+    background: var(--card-high);
+}
+
+.detect-card:disabled {
+    cursor: default;
+    opacity: 0.7;
+}
+
+.detect-card.fresh {
+    animation: detect-arrive 1.6s ease-out;
+}
+
+@keyframes detect-arrive {
+    0% { background: var(--detect-fill); box-shadow: 0 0 0 2px var(--detect-tone); }
+    100% { background: var(--card); box-shadow: 0 0 0 0 transparent; }
+}
+
+.detect-top {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-width: 0;
+}
+
+.detect-coin {
+    flex: 0 1 auto;
+    font-size: var(--fs-title);
+    font-weight: 700;
+}
+
+.detect-kind {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: var(--sp-1);
+    min-width: 0;
+    padding: var(--sp-0-5) var(--sp-2);
+    border-radius: 999px;
+    background: var(--detect-fill);
+    color: var(--detect-tone);
+    font-size: var(--fs-small);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.detect-kind span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.detect-alert .detect-kind {
+    box-shadow: inset 0 0 0 1px var(--detect-tone);
+}
+
+.detect-glyph {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    fill: currentColor;
+}
+
+.detect-alert .detect-glyph {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.2;
+    stroke-linejoin: round;
+}
+
+.detect-age {
+    flex: none;
+    margin-left: auto;
+    color: var(--hint);
+    font-size: var(--fs-caption);
+    white-space: nowrap;
+}
+
+.detect-src {
+    display: block;
+    margin-top: var(--sp-1);
+    color: var(--sub);
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+}
+
+.detect-text {
+    display: -webkit-box;
+    margin-top: var(--sp-1);
+    overflow: hidden;
+    color: var(--ink);
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+}
+
+/* Remaining lifetime: full when the detect arrives, empty when the station lets it go. */
+.detect-life {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: color-mix(in srgb, var(--hint) 18%, transparent);
+}
+
+.detect-life-bar {
+    display: block;
+    height: 100%;
+    background: var(--detect-tone);
+    transform-origin: left center;
+    transition: transform 1s linear;
+}
+
+/* The Detects page in Settings: one labelled switch with its explanation. */
+.settings-row {
+    gap: var(--sp-3);
+    padding: var(--sp-3) var(--sp-4);
+}
+
+.settings-row .settings-caption {
+    padding: var(--sp-1) 0 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sheet,
+    .sheet-backdrop,
+    section.enter-right,
+    section.enter-left,
+    .detect-card.fresh {
+        animation: none;
+    }
+
+    .detect-life-bar,
+    .pull-refresh,
+    .sheet {
+        transition: none;
+    }
+}

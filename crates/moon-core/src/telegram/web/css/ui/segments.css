@@ -1,0 +1,42 @@
+/* The segmented switch (report periods, Closed | Open).
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+.segments {
+    display: flex;
+    gap: 2px;
+    margin: 0 16px 12px;
+    padding: var(--sp-0-5);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+}
+
+/* Each option sizes from its own label, so "Last month" gets the room it needs and every
+   label stays on one line. */
+.segments button {
+    flex: 1 1 auto;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: var(--r-ctl);
+    padding: var(--sp-1) var(--sp-1-5);
+    color: var(--hint);
+    font-size: var(--fs-caption);
+    line-height: 1.1;
+    white-space: nowrap;
+    hyphens: none;
+    text-align: center;
+    box-shadow: inset 0 0 0 1px transparent;
+}
+
+.segments button.active {
+    background: var(--tint);
+    color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+@media (max-width: 399px) {
+    .segments button {
+        font-size: var(--fs-small);
+    }
+}

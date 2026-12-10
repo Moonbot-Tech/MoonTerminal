@@ -974,6 +974,14 @@ pub(crate) fn restored_window_bounds(
     )
 }
 
+/// Minimize Settings without closing it, preserving any unsaved draft for the user's return.
+pub(crate) fn minimize_settings(backend: &Entity<crate::Backend>, cx: &mut App) {
+    let handle = backend.read(cx).settings_window;
+    if let Some(handle) = handle {
+        let _ = handle.update(cx, |_, window, _| window.minimize_window());
+    }
+}
+
 /// Activate a newly created window in response to an explicit user action.
 ///
 /// On macOS a window created on another display — owned or independent — may otherwise remain
