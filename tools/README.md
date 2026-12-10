@@ -13,12 +13,17 @@
 
 ## Telegram Mini App preview
 
-`node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>]`
+`node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>] [--viewports WxH,WxH]`
 renders every Mini App screen from the synthetic payloads in `miniapp_preview/fixtures/` (shaped
 like `crates/moon-core/src/telegram/web/dto.rs`) at 421x900, 390x844, 320x740 and 1024x768, light and dark, into
-`<dir>` (default `tools/miniapp_preview/out/`, ignored). The tick-chart screens — closed trades, open
-positions, coin sheets, long core names — render at 390x844 only (light and dark), from the
-seeded payloads in `miniapp_preview/tick_fixtures.mjs`. It then checks the owner commands the page
+`<dir>` (default `tools/miniapp_preview/out/`, ignored); `--viewports` replaces that default set.
+The tick-chart screens carry their own sizes, from the seeded payloads in
+`miniapp_preview/tick_fixtures.mjs`: closed trades, open positions, coin sheets and long core names
+at 390x844 only; the Chart tab (trade buttons, presets, minute history, top bar, rows) at phone,
+tablet and desktop-window sizes up to 1920x1080. It serves only the scripts and stylesheets
+`crates/moon-core/src/telegram/web/assets.rs` lists, and `/theme.css` from the committed
+`theme.snapshot.css`, which a `moon-core` test pins to the host's generated theme (refresh command
+in that test's doc comment, `telegram/web/theme/tests.rs`). It then checks the owner commands the page
 sends and exits non-zero on a failure or a page error. No core or bot is needed. Install its two
 packages once with `npm install` run inside `tools/miniapp_preview` (`playwright-core`, `js-yaml`;
 nothing is committed); it drives the system Chrome from the standard install path on Windows,
