@@ -101,6 +101,29 @@ fn start_twice_returns_already_running() {
     assert!(!second.path().join("db").exists());
 }
 
+/// A failed quote open must leave an oversized trade file byte-for-byte intact.
+#[test]
+fn failed_start_does_not_prune_trades() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = tempfile::tempdir().unwrap();
+    let mut recorder = Recorder::start(config(root.path())).unwrap();
+    recorder
+        .poll_trades_at("ALPHA", &FakeTrades::default(), NOW)
+        .unwrap();
+    recorder.shutdown().unwrap();
+    let mut retry = config(root.path());
+    let quotes = retry.db_dir.join(MARKET_PRICES_DB_FILE);
+    std::fs::remove_file(&quotes).unwrap();
+    std::fs::create_dir(&quotes).unwrap();
+    retry.caps.trade_bytes = Some(0);
+    let trades = retry.db_dir.join(TRADES_DB_FILE);
+    let before = std::fs::read(&trades).unwrap();
+    assert!(matches!(Recorder::start(retry), Err(StartError::Failed(_))));
+    assert_eq!(std::fs::read(&trades).unwrap(), before);
+}
+
 /// Exhaust data reads through the public types both before and after the writer is gone.
 #[test]
 fn reads_typed_inputs_and_shutdown_flushes_to_a_fresh_recorder() {

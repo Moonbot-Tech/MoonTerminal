@@ -169,6 +169,9 @@ impl Recorder {
                         return Ok(());
                     }
                 };
+                if let Err(error) = stores.trades.prune_ceiling() {
+                    log::warn!("headless trade byte maintenance failed: {error:#}");
+                }
                 for work in rx {
                     work(&mut stores);
                 }
@@ -506,6 +509,10 @@ impl Stores {
         let quotes = QuoteStore::open(&quote_path)?;
         let bars = KlineCache::open(root.join(crate::kline::cache::FILE_NAME))
             .context("candle store could not open")?;
+        if let Err(error) = trades.initialize() {
+            bars.close()?;
+            return Err(error);
+        }
         Ok(Self {
             trades,
             quotes,

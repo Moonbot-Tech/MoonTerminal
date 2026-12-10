@@ -357,15 +357,25 @@ impl LocalTradeStore {
     pub(crate) fn open(path: &Path, ceiling: Option<i64>) -> anyhow::Result<Self> {
         let lease = PathLease::acquire(path)?;
         let conn = rusqlite::Connection::open(path)?;
-        init_schema(&conn)?;
-        if ceiling.is_some() {
-            prune(&conn, ceiling)?;
-        }
+        validated_version(&conn)?;
         Ok(Self {
             conn,
             _lease: lease,
             ceiling,
         })
+    }
+
+    /// Begin schema maintenance only after the facade has opened the other stores.
+    pub(crate) fn initialize(&self) -> anyhow::Result<()> {
+        Ok(init_schema(&self.conn)?)
+    }
+
+    /// Apply the packed-byte ceiling once the stores are ready and after writes.
+    pub(crate) fn prune_ceiling(&self) -> anyhow::Result<()> {
+        if self.ceiling.is_some() {
+            prune(&self.conn, self.ceiling)?;
+        }
+        Ok(())
     }
 
     /// Commit the supplied evidence atomically, filling holes without replacing held spans.
@@ -391,10 +401,7 @@ impl LocalTradeStore {
             )?;
         }
         tx.commit()?;
-        if self.ceiling.is_some() {
-            prune(&self.conn, self.ceiling)?;
-        }
-        Ok(())
+        self.prune_ceiling()
     }
 
     /// Decode both persisted tile formats and clip retained evidence to the requested window.
