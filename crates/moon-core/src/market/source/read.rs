@@ -703,6 +703,29 @@ impl MarketDataSource {
         inner.clients.get(&core).and_then(SharedMoonClient::get)
     }
 
+    /// The newest live-trade stamp across every market of `core`'s own client.
+    ///
+    /// MoonProto stamps a market (`MarketTradeState::last_got_all_trades_ms` for futures,
+    /// `last_got_spot_trades_ms` for spot) with its receive clock on every trade row it applies
+    /// from the stream, and only for markets its trade scope keeps. Only a change is meaningful:
+    /// the caller compares two readings and never the clock, so the stamp's units do not matter —
+    /// and the clock is the client's own, restarting with every new client.
+    ///
+    /// Returns:
+    ///     The maximum stamp, or `None` while the core has no client or its catalog lists nothing.
+    pub(crate) fn trade_tail_mark(&self, core: CoreId) -> Option<i64> {
+        let snapshot = self.core_client(core)?.snapshot()?;
+        snapshot
+            .markets()
+            .iter()
+            .map(|handle| {
+                let tail = handle.trade_state();
+                tail.last_got_all_trades_ms
+                    .max(tail.last_got_spot_trades_ms)
+            })
+            .max()
+    }
+
     /// Connection proof accepted by the owning feed after its lifecycle validation.
     pub(crate) fn core_automation_origin(
         &self,

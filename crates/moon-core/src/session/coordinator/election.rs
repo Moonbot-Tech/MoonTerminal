@@ -58,6 +58,9 @@ pub(crate) struct ElectionCore<'a> {
     /// loads only its checked strategies' whitelisted markets, `None` until the first Ping and
     /// for every build older than MoonBot 7.73 N6, which never reports it.
     pub(crate) compact: Option<bool>,
+    /// The core held its group's whole trade stream and delivered no trade for
+    /// `silence::SILENCE_LIMIT` while Ready (`silence::SilentProviders`).
+    pub(crate) silent: bool,
 }
 
 /// How strongly a core claims its group's tape; lower wins.
@@ -68,16 +71,27 @@ pub(crate) struct ElectionCore<'a> {
 /// because a build older than 7.73 N6 never reports the mode and is a full core. Splitting
 /// confirmed-full from unknown would move a group with no Compact core at all at every first Ping
 /// and in every mix of old and new builds — a provider switch costs the outgoing tape.
+///
+/// A silent core ranks after the cores of its own kind only: a silent full core after every Ready
+/// full core, a silent Compact core after every Ready Compact core. Its mark lasts until its feed
+/// is rebuilt, because an account-only core receives no trades to prove itself with; ranked within
+/// its kind, a core marked by a quiet spell costs nothing — a sibling of the same coverage serves
+/// instead. Ranked against the other kind it would hand a full core's group to a Compact core for
+/// the rest of the session and empty every chart outside the Compact whitelist. A silent core
+/// still ranks before a core that is not Ready, so a group whose only Ready core is silent keeps
+/// it, and a group whose every Ready core is silent keeps its current provider instead of rotating.
 fn rank(core: &ElectionCore<'_>) -> u8 {
-    match (core.ready, core.compact) {
-        (true, Some(true)) => 1,
-        (true, _) => 0,
-        (false, _) => NOT_READY,
+    match (core.ready, core.compact == Some(true), core.silent) {
+        (true, false, false) => 0,
+        (true, false, true) => 1,
+        (true, true, false) => 2,
+        (true, true, true) => 3,
+        (false, _, _) => NOT_READY,
     }
 }
 
 /// [`rank`] of a core that is not Ready, whatever its mode.
-const NOT_READY: u8 = 2;
+const NOT_READY: u8 = 4;
 
 /// How long a provider that stopped being Ready keeps its role before its group fails over.
 ///
@@ -163,7 +177,8 @@ impl ReadyLapses {
 /// The best [`rank`] wins first, so a Ready non-Compact core takes the group from a Compact provider
 /// as soon as it is Ready, and gives it back when it leaves — the price of that rule is two
 /// provider switches per outage of the full core longer than [`FAILOVER_GRACE`]; readiness comes
-/// through [`ReadyLapses`], so a shorter one moves nothing. Within that rank the exact key's provider wins
+/// through [`ReadyLapses`], so a shorter one moves nothing. A provider marked silent loses the group
+/// the same way to a Ready core of its own kind. Within that rank the exact key's provider wins
 /// before providers moving from another key; remaining ties follow the supplied core order,
 /// preserving a healthy tape when a currency first arrives. A group without a Compact core elects
 /// exactly as before ranks existed.

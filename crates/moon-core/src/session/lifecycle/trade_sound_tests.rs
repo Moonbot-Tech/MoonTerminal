@@ -44,6 +44,7 @@ pub(super) fn fixture() -> (SessionManager, FeedTx) {
         core_provider: HashMap::new(),
         providers: HashMap::new(),
         ready_lapses: Default::default(),
+        silent_providers: Default::default(),
         wanted: HashMap::new(),
         pending_drop: HashMap::new(),
         wanted_orderbook: HashMap::new(),
