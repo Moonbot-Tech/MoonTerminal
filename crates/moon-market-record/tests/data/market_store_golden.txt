@@ -1,4 +1,4 @@
-a7b0a20e1acf874121a311ebfd76b7c9b6f4bc7f227a5667c73bbbebeba4fbad
+b679afcd1369fca3ea6544c6c8793dd045eed883fb52ee41d7c340c1c5592e08
 sqlite "klines.sqlite"
 user_version 2
 auto_vacuum 0
@@ -44,7 +44,7 @@ schema index "sqlite_autoindex_packs_1" "packs" None
 schema index "sqlite_autoindex_repairs_1" "repairs" None
 schema index "sqlite_autoindex_spans_1" "spans" None
 table "packs"
- text:"4:00000000" text:"AAAUSDT" int:1797999360000 int:1797999360999 blob:02dbf4e0f9c42b1987981918541c1918348098c18181e1803d1300 int:2 int:2 int:1798000000000
+ text:"4:00000000" text:"AAAUSDT" int:1797999360000 int:1797999360999 blob:02b2e0e791d468c2030000244100002841000000400000c03f02 int:2 int:2 int:1798000000000
  text:"4:00000000" text:"BBBUSDT" int:1797999360000 int:1797999360999 blob:00 int:0 int:2 int:1798000000000
 table "repairs"
  text:"gate-futures-offset-pager" int:0
@@ -65,7 +65,7 @@ schema index "sqlite_autoindex_packs_1" "packs" None
 schema index "sqlite_autoindex_repairs_1" "repairs" None
 schema index "sqlite_autoindex_spans_1" "spans" None
 table "packs"
- text:"4:00000000" text:"AAAUSDT" int:1797999360000 int:1797999360999 blob:02dbf4e0f9c42b1987981918541c1918348098c18181e1803d1300 int:2 int:1 int:1798000000000
+ text:"4:00000000" text:"AAAUSDT" int:1797999360000 int:1797999360999 blob:02b2e0e791d468c2030000244100002841000000400000c03f02 int:2 int:1 int:1798000000000
  text:"4:00000000" text:"BBBUSDT" int:1797999360000 int:1797999360999 blob:00 int:0 int:1 int:1798000000000
 table "repairs"
  text:"gate-futures-offset-pager" int:0
