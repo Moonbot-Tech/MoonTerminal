@@ -486,9 +486,16 @@ fn validate(config: &Config) -> Result<()> {
                 && symbol.bar_minutes > 0,
             "invalid recording symbol"
         );
+        // Quote inserts deduplicate all qualified keys in a coarse exchange family.
+        let coarse = symbol
+            .exchange_key
+            .split('|')
+            .next()
+            .unwrap_or(&symbol.exchange_key);
+        ensure!(names.insert(&symbol.name), "duplicate recording symbol");
         ensure!(
-            names.insert(&symbol.name) && keys.insert((&symbol.exchange_key, &symbol.market)),
-            "duplicate recording symbol"
+            keys.insert((coarse, &symbol.market)),
+            "recording symbols share a quote storage key"
         );
     }
     Ok(())

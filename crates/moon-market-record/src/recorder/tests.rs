@@ -157,6 +157,26 @@ fn quotes_clip_compatible_segments_and_carry_the_lower_edge() {
     );
 }
 
+/// One market cannot be named twice in the quote store's coarse exchange family.
+#[test]
+fn rejects_aliases_that_would_deduplicate_each_others_quotes() {
+    let root = tempfile::tempdir().unwrap();
+    for (first, second) in [("EX-XX", "EX-XX|USD"), ("EX-XX|USD", "EX-XX|USDT")] {
+        let mut cfg = config(root.path());
+        cfg.symbols[0].exchange_key = first.into();
+        let mut alias = cfg.symbols[0].clone();
+        alias.name = "OTHER".into();
+        alias.exchange_key = second.into();
+        cfg.symbols.push(alias);
+        assert!(
+            validate(&cfg)
+                .unwrap_err()
+                .to_string()
+                .contains("share a quote storage key")
+        );
+    }
+}
+
 /// Any live host writer prevents the facade from opening the other files in its directory.
 #[test]
 fn host_price_and_kline_writers_exclude_the_facade_before_mutation() {
