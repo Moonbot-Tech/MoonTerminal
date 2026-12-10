@@ -2147,6 +2147,8 @@ impl SessionManager {
         self.wanted_orderbook.clear();
         self.pending_ob_drop.clear();
         self.last_cmd.clear();
+        // A mark ranks a core inside a Dedup group; the plan it was earned in is gone.
+        self.silent_providers = Default::default();
     }
 }
 

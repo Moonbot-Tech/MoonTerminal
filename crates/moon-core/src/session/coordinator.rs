@@ -13,6 +13,7 @@ use crate::market::MarketDataMode;
 
 pub(crate) mod compact_split;
 pub(crate) mod election;
+pub(crate) mod silence;
 
 /// Keep serving a market for this long after its last chart closes so a quick reopen does not
 /// interrupt subscriptions or reads and reload history from scratch.
@@ -269,11 +270,15 @@ impl SessionManager {
     /// instead (`compact_split`): each becomes its own catalog provider and every market goes to
     /// one owner, re-assigned on every pass. A provider — elected or split owner — that stops
     /// being Ready keeps its role for `election::FAILOVER_GRACE` before failover or hand-over
-    /// runs; the pass after the grace, at most a fallback tick later, moves it. In `PerCore`, every
+    /// runs; the pass after the grace, at most a fallback tick later, moves it. A provider that
+    /// stays Ready but delivers no trade for `silence::SILENCE_LIMIT` is ranked after its group's
+    /// other Ready cores of its kind (full or Compact) from that pass on
+    /// ([`Self::watch_silent_providers`]). In `PerCore`, every
     /// core is its own provider.
     /// Returns whether effective catalog or quote-group routing changed.
     fn reconcile_providers(&mut self) -> bool {
         let now = Instant::now();
+        self.watch_silent_providers(now);
         let serving: HashSet<CoreId> = self
             .providers
             .values()
@@ -310,6 +315,7 @@ impl SessionManager {
                     // Read on every pass like readiness, so the Ping that first reports the mode
                     // re-elects within the next `set_open` without a trigger of its own.
                     compact: data.and_then(|d| d.sys.extreme_memory_mode),
+                    silent: self.silent_providers.is_silent(s.id),
                 }
             })
             .collect();
@@ -419,6 +425,42 @@ impl SessionManager {
             self.core_provider != new_core_provider || overrides_changed || owners_changed;
         self.core_provider = new_core_provider;
         changed
+    }
+
+    /// Feed this pass's trade marks to `silence::SilentProviders`, before the election reads them.
+    ///
+    /// Watched are the Ready cores whose last role subscribed them to their core's whole trade
+    /// stream: in `Dedup` mode, an elected provider outside a Compact split. A split owner keeps
+    /// only its own markets' trades (`retain`), so its client stamps only those, and a handful of
+    /// quiet markets would read as a silent core whose markets no other core holds. In `PerCore`
+    /// mode every core serves only itself, so there is nothing to prefer instead.
+    fn watch_silent_providers(&mut self, now: Instant) {
+        let sessions: HashSet<CoreId> = self.sessions.iter().map(|s| s.id).collect();
+        self.silent_providers
+            .retain(|core| sessions.contains(&core));
+        let watched: Vec<CoreId> = if self.mode == MarketDataMode::Dedup {
+            self.sessions
+                .iter()
+                .map(|s| s.id)
+                .filter(|id| {
+                    self.last_cmd
+                        .get(id)
+                        .is_some_and(|(provider, _, _, retain)| *provider && retain.is_none())
+                        && self
+                            .store
+                            .core(*id)
+                            .is_some_and(|d| matches!(d.status, ConnStatus::Ready))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.silent_providers
+            .watch_only(|core| watched.contains(&core));
+        for core in watched {
+            let mark = self.market_source.trade_tail_mark(core);
+            self.silent_providers.observe(core, mark, now);
+        }
     }
 }
 

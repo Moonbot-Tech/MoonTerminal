@@ -210,6 +210,9 @@ pub struct SessionManager {
     /// When each provider lapsed from Ready, so failover waits out its grace; see
     /// `coordinator::election::FAILOVER_GRACE`.
     ready_lapses: coordinator::election::ReadyLapses,
+    /// Providers that stay Ready yet deliver no trades, which the election ranks after the other
+    /// Ready cores of their group and kind; see `coordinator::silence`.
+    silent_providers: coordinator::silence::SilentProviders,
     /// Provider-to-served-markets mapping: the union of open charts and lingering markets.
     wanted: HashMap<CoreId, HashSet<String>>,
     /// Deadline for releasing each `(provider, market)` after its last chart closes.

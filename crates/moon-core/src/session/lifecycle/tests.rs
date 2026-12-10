@@ -786,3 +786,56 @@ fn a_toast_queued_on_a_ping_wakes_the_ui() {
         "an undrained toast does not wake the UI on every Ping"
     );
 }
+
+/// #1650: a provider that stays Ready but delivers no trade hands its group to the other Ready
+/// core once `silence::SILENCE_LIMIT` passes, and a group whose every core is silent then stays
+/// put instead of rotating.
+#[test]
+fn a_silent_provider_hands_its_group_over_once() {
+    use crate::session::coordinator::silence::SILENCE_LIMIT;
+
+    let (mut session, tx) = super::trade_sound_tests::fixture();
+    session.set_market_mode(crate::market::MarketDataMode::Dedup);
+    let (second_tx, handle) = crate::feed::trade_sound_test_feed();
+    session.store.ensure(2);
+    session.sessions.push(CoreSession {
+        id: 2,
+        name: "second".into(),
+        group: String::new(),
+        conn_sig: 0,
+        handle,
+    });
+    for sender in [&tx, &second_tx] {
+        sender
+            .send(FeedMsg::Identity {
+                id: crate::feed::ExchangeId::new(1),
+                dex: String::new(),
+                reported: "Binance".into(),
+            })
+            .unwrap();
+        sender.send(FeedMsg::Status(ConnStatus::Ready)).unwrap();
+    }
+    session.drain();
+    session.set_open(&[], &[]);
+    assert_eq!(session.core_provider.get(&2), Some(&1));
+    // The pass after the role went out starts the watch; the fixture's cores have no client, so
+    // their trade mark never moves.
+    assert!(!session.set_open(&[], &[]));
+    session.silent_providers.backdate(SILENCE_LIMIT);
+    assert!(
+        session.set_open(&[], &[]),
+        "the hand-over must invalidate the silent provider's catalog"
+    );
+    assert_eq!(session.core_provider.get(&1), Some(&2));
+    assert_eq!(session.core_provider.get(&2), Some(&2));
+    assert_eq!(
+        session.last_cmd.get(&1).map(|role| role.0),
+        Some(false),
+        "the silent core goes account-only"
+    );
+    // The new provider is silent too: both are now, and the group stays where it is.
+    assert!(!session.set_open(&[], &[]));
+    session.silent_providers.backdate(SILENCE_LIMIT);
+    assert!(!session.set_open(&[], &[]));
+    assert_eq!(session.core_provider.get(&1), Some(&2));
+}
