@@ -268,7 +268,8 @@ const coinPos = (n, isShort, pending, entry, take, stop, pnl) => ({
 const COIN_POSITIONS = [
     coinPos(0, false, false, 0.07098, 0.07165, 0.07012, 0.37),
     coinPos(1, true, false, 0.07151, 0.07088, 0.07230, 0.38),
-    coinPos(2, false, true, 0.07071, null, null, null),
+    // A plain limit buy: no buy condition, nothing filled — the solid unfilled entry line.
+    { ...coinPos(2, false, false, 0.07071, null, null, null), placed: true },
     coinPos(3, false, false, 0.07110, 0.07158, 0.07040, 0.20),
     // A pending entry the host sends with a stop: the chart must not draw that stop.
     coinPos(4, false, true, 0.07060, null, 0.06990, null),
@@ -280,8 +281,10 @@ function coinLevelsOf(positions) {
         const base = { core: p.core, core_name: p.core_name, is_short: p.is_short, pending: p.pending };
         // Each line names its order (decimal uid), as a chat that may manage it receives it.
         const uid = String(70000 + Number(p.core) % 100 * 10);
-        // `movable`: the host offers the line for dragging; this fixture's stops are not.
-        out.push({ ...base, uid, kind: p.pending ? "buy" : "entry", price: p.entry, movable: !!p.pending });
+        // `movable`: the host offers the line for dragging; this fixture's stops are not. An
+        // unfilled entry is `buy` while a condition holds it, `buy_placed` as a plain limit.
+        const unfilled = !!p.pending || !!p.placed;
+        out.push({ ...base, uid, kind: p.placed ? "buy_placed" : p.pending ? "buy" : "entry", price: p.entry, movable: unfilled });
         if (p.take != null) out.push({ ...base, uid, kind: "take", price: p.take, movable: true });
         if (p.stop != null) out.push({ ...base, uid, kind: "stop", price: p.stop, movable: false });
         // A filled order with trailing on: its target, never movable; then a kind no page knows.

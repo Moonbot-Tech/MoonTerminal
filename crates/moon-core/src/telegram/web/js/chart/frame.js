@@ -60,10 +60,14 @@ export function chartLegend(host, items) {
 }
 
 // Levels on the wire by kind, in the terminal's colour for that line and the order's side
-// (`short`); a closed trade's stop is drawn but never stretches the scale.
+// (`short`); a closed trade's stop is drawn but never stretches the scale. An unfilled entry
+// comes as `buy` (held by a buy condition: the pending dash) or `buy_placed` (a plain limit:
+// solid); both are the page's one `buy` line, told apart by their colour token, which also
+// names the pen (`lineStyle`).
 export function chartLevels(levels, fitStop, short) {
     var names = {
         buy: ["mini_chart_level_buy", short ? "--short-pending" : "--entry-pending"],
+        buy_placed: ["mini_chart_level_buy", short ? "--short-placed" : "--entry-placed", "buy"],
         entry: ["mini_chart_level_entry", short ? "--short" : "--entry"],
         take: ["mini_chart_level_take", short ? "--take-short" : "--take"],
         // The price the order's own trailing waits for: a mark of the core's, never moved.
@@ -77,7 +81,7 @@ export function chartLevels(levels, fitStop, short) {
         var level = levels[i];
         var name = level && names[level.kind];
         if (!name || !finiteNumber(level.price)) continue;
-        out.push({ kind: level.kind, label: tr(name[0]), price: level.price, color: name[1], fit: level.kind !== "stop" || fitStop });
+        out.push({ kind: name[2] || level.kind, label: tr(name[0]), price: level.price, color: name[1], fit: level.kind !== "stop" || fitStop });
     }
     return out;
 }

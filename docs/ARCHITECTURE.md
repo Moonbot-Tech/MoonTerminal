@@ -1298,7 +1298,7 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   cursor like a touchpad, with the book's quantity and the distance from the last price beside
   the book and the tape's bought/sold quantities over the volume interval; a double tap there is
   Long (Buy), a two-finger tap Short. Long-press an own line and drag it; hold Cancel Buy or Panic
-  Sell 0.6 s. A pending entry draws no stop line; a trailing target (`trail_take`) is a thin line that is never dragged, and a level kind the page does not know is left out. Every write
+  Sell 0.6 s. An unfilled entry is drawn as the terminal draws it: in the unfilled entry colour, dashed while a buy condition holds it (`buy`) and solid as a plain limit (`buy_placed`); a filled one is `entry`. A pending entry draws no stop line; a trailing target (`trail_take`) is a thin line that is never dragged, and a level kind the page does not know is left out. Every write
   (`/api/chart/order|move|take|cancel_buys|join|split|leverage`) carries a fresh `intent`, is sent
   once and never retried in the queue; its outcome is a toast over the chart (the host's `sent`
   report in green, a refusal in red, a check in amber) with a haptic. A write whose reply is lost

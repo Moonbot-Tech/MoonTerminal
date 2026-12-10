@@ -656,8 +656,9 @@ const refOf = (p) => p.evaluate(() => +(document.querySelector("#sheet:not([hidd
 const COIN_ORDER = { ...CHART_ORDER, coin: COIN.coin, market: COIN.market, core: COIN.core };
 /**
  * Wrap a coin feed so the tab's own core (`COIN.core`) holds nothing on the coin until
- * `handler.placed` is set; from then on it holds one manual pending buy with no strategy, as an
- * order placed from the chart arrives. The other cores answer as `feed` does.
+ * `handler.placed` is set; from then on it holds one plain limit buy with no strategy and no buy
+ * condition, not filled, as an order placed from the chart arrives (`buy_placed`). The other cores
+ * answer as `feed` does.
  */
 function ownOrderLater(feed) {
     const own = String(COIN.core);
@@ -668,13 +669,35 @@ function ownOrderLater(feed) {
         body.positions = (body.positions || []).filter((p) => p.core !== own);
         body.levels = (body.levels || []).filter((l) => l.core !== own);
         if (handler.placed) {
-            body.positions = [{ core: own, core_name: "CORE_A", is_short: false, pending: true, entry, take: null, stop: null, strategy: "", volume_usd: 50, pnl_pct: null }, ...body.positions];
-            body.levels.push({ core: own, core_name: "CORE_A", is_short: false, pending: true, uid: "70010", kind: "buy", price: entry, movable: true });
+            body.positions = [{ core: own, core_name: "CORE_A", is_short: false, pending: false, entry, take: null, stop: null, strategy: "", volume_usd: 50, pnl_pct: null }, ...body.positions];
+            body.levels.push({ core: own, core_name: "CORE_A", is_short: false, pending: false, uid: "70010", kind: "buy_placed", price: entry, movable: true });
         }
         return reply;
     };
     handler.placed = false;
     return handler;
+}
+/**
+ * Wrap a coin feed so the tab's own core (`COIN.core`, CORE_A) holds, beside its filled long,
+ * the two unfilled entry states the terminal tells apart: a long buy held by a buy condition
+ * (`buy`, dashed) and plain limit buys with no condition (`buy_placed`, solid), one long and one
+ * short. All three entry states then stand side by side on one chart.
+ */
+function ownEntryStates(feed) {
+    const own = String(COIN.core);
+    const base = { core: own, core_name: "CORE_A" };
+    const orders = [
+        { uid: "70011", is_short: false, pending: true, kind: "buy", entry: +(COIN_PRICE * 0.9950).toFixed(6) },
+        { uid: "70012", is_short: false, pending: false, kind: "buy_placed", entry: +(COIN_PRICE * 0.9930).toFixed(6) },
+        { uid: "70013", is_short: true, pending: false, kind: "buy_placed", entry: +(COIN_PRICE * 1.0040).toFixed(6) },
+    ];
+    return (raw) => {
+        const reply = feed(raw);
+        const body = reply.body;
+        body.positions = [...(body.positions || []), ...orders.map((o) => ({ ...base, is_short: o.is_short, pending: o.pending, entry: o.entry, take: null, stop: null, strategy: "", volume_usd: 50, pnl_pct: null }))];
+        body.levels = [...(body.levels || []), ...orders.map((o) => ({ ...base, is_short: o.is_short, pending: o.pending, uid: o.uid, kind: o.kind, price: o.entry, movable: true }))];
+        return reply;
+    };
 }
 const coinApi = (feed) => ({
     "/api/orders": { orders: [COIN_ORDER], can_control: true },
@@ -989,6 +1012,26 @@ const CHART_SCREENS = [
         await labelOverlaps(p, 3);
         await pickedLines(p, 3);
         await dealMarkProblems(p, 2);
+        await p.locator("#coin-view .chart-wrap").scrollIntoViewIfNeeded();
+    } },
+    // The three entry states on one chart, as the terminal draws them: the filled entry in the
+    // entry colour, an unfilled entry in the unfilled colour — dashed while a buy condition holds
+    // it, solid as a plain limit.
+    { name: "coin-entry-states", api: () => coinApi(ownEntryStates(coinFeed())), run: async (p) => {
+        await openCoinFromOrder(p); await coinDrawn(p); await settle(p);
+        await pickedLines(p, 6);
+        await labelOverlaps(p, 6);
+        const tokens = await p.evaluate(() => {
+            const at = getComputedStyle(document.querySelector("#coin-view"));
+            const root = getComputedStyle(document.documentElement);
+            const v = (s, n) => s.getPropertyValue(n).trim();
+            return {
+                entry: v(at, "--entry"), pending: v(at, "--entry-pending"), placed: v(at, "--entry-placed"),
+                pendingPen: v(root, "--term-line-entry-pending"), placedPen: v(root, "--term-line-entry-placed"), shortPlacedPen: v(root, "--term-line-short-placed"),
+            };
+        });
+        if (!tokens.placed || tokens.placed !== tokens.pending || tokens.placed === tokens.entry) throw new Error(`a placed entry wears the unfilled colour, not the filled one: ${JSON.stringify(tokens)}`);
+        if (!/dashed$/.test(tokens.pendingPen) || !/solid$/.test(tokens.placedPen) || !/solid$/.test(tokens.shortPlacedPen)) throw new Error(`only a conditional entry is dashed: ${JSON.stringify(tokens)}`);
         await p.locator("#coin-view .chart-wrap").scrollIntoViewIfNeeded();
     } },
     { name: "coin-not-watching", api: () => coinApi(coinFeed({ mode: "no_tape" })), run: async (p, t) => {
@@ -1318,7 +1361,7 @@ const TRADE_SCREENS = [
         await assertNoOverlays(p);
     } },
     // The tab's own core holds nothing on the coin when the chart opens, the socket is up, and
-    // then an order is placed on it (a manual pending buy, no strategy): its line is drawn within
+    // then an order is placed on it (a plain limit buy, no strategy): its line is drawn within
     // one poll, with nothing picked by hand.
     (() => {
         let feed = null;
@@ -3130,6 +3173,32 @@ async function tradeInteractions(browser, html, texts) {
         .catch(() => failures.push("a lost move on another core's line must show the checking state on its market"));
     await dragOther();
     expect(sent("/api/chart/move").length === 1, "a line whose last move is still being checked must not be dragged again");
+    await context.close();
+
+    // A plain limit buy (`buy_placed`, CORE_C) is the same entry line as a conditional one: it is
+    // drawn, and dragged it moves the entry as `line: "buy"`, never as the wire's kind. Its solid
+    // pen and colour are read off the coin screens' frames, not here.
+    ({ page, context } = await open());
+    await openCores(page);
+    await page.click('#coin-view .coin-core-row[data-core="2003"]');
+    await closeCores(page);
+    await settle(page);
+    log.sent.length = 0;
+    const placed = await page.evaluate(() => (document.querySelector("#coin-view canvas").drawnBoxes || { labels: [] }).labels.length);
+    expect(placed === 1, `CORE_C draws its one placed entry line, got ${placed}`);
+    {
+        const y0 = await chartYOf(page, 0.07071);
+        const b = await page.locator("#coin-view .chart-wrap").boundingBox();
+        const lx = b.x + b.width * 0.5;
+        await pointerAt(page, "#coin-view canvas", "pointerdown", 8, lx, y0);
+        await page.waitForTimeout(650);
+        await pointerAt(page, "#coin-view canvas", "pointermove", 8, lx, y0 - 30);
+        await pointerAt(page, "#coin-view canvas", "pointerup", 8, lx, y0 - 30);
+        await page.waitForTimeout(500);
+    }
+    const placedMove = sent("/api/chart/move").map((x) => JSON.parse(x.raw));
+    expect(placedMove.length === 1 && placedMove[0].core === 2003 && placedMove[0].uid === "70030" && placedMove[0].line === "buy",
+        `a placed entry moves once as the buy line: ${JSON.stringify(placedMove)}`);
     await context.close();
 
     // Search on a core the chat cannot reach now: that state, not "update the host".

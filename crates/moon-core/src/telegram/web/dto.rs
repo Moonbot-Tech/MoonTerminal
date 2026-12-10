@@ -43,11 +43,20 @@ pub enum ChartStateDto {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LevelKindDto {
+    /// On a live chart, an entry held by a buy condition (`pending_buy_cond_price`) and not filled
+    /// yet: the terminal draws it in the unfilled entry colour with the pending dash. On a closed
+    /// trade's chart, the price its buy order last stood at.
     Buy,
+    /// An entry limit placed with no buy condition and not filled yet, live charts only: the
+    /// terminal draws it in the same unfilled entry colour as [`Self::Buy`] but with a solid pen,
+    /// since the dash belongs to the condition alone (moon-chart `order_geometry`).
+    /// `/api/chart/move` moves it as the `buy` line, like [`Self::Buy`].
+    BuyPlaced,
     /// The position's exit: on a live chart, the exit order's own price (the terminal's Sell
     /// line), which `/api/chart/move` with `line: "take"` moves.
     Take,
     Stop,
+    /// An entry that has filled (or partly filled): the terminal's entry colour, solid.
     Entry,
     /// The price trailing waits for (`take_profit`), drawn only while the order's own trailing is
     /// on; a mark, not an order — it cannot be moved. Live order charts only.

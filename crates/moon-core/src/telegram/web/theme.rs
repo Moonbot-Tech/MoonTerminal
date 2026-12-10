@@ -16,18 +16,33 @@ use crate::config::theme::{ChartTheme, ChartThemeSet};
 /// Picks one order line's style out of an [`OrdersStyle`].
 type LinePick = fn(&OrdersStyle) -> &LineStyle;
 
-/// The order lines the page draws, by the name its tokens carry: which style each takes, and
-/// whether it is an entry still waiting for its fill (drawn in `pending_color`, dashed by
-/// `pending_dashed`).
-const ORDER_LINES: [(&str, LinePick, bool); 8] = [
-    ("entry", |o| &o.buy, false),
-    ("entry-pending", |o| &o.buy, true),
-    ("short", |o| &o.buy_short, false),
-    ("short-pending", |o| &o.buy_short, true),
-    ("take", |o| &o.sell, false),
-    ("take-short", |o| &o.sell_short, false),
-    ("trail-take", |o| &o.take_profit, false),
-    ("stop", |o| &o.stop, false),
+/// The state of the order a line is drawn for, as the terminal's chart tells an entry's states
+/// apart (moon-chart `order_geometry`): the colour follows the fill — `pending_color` while
+/// nothing has filled — and the dash follows the buy condition alone (`pending_dashed`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// A filled entry, or any line that is not an entry: `color`, its own pen.
+    Filled,
+    /// An entry placed with no buy condition and not filled: `pending_color`, its own pen.
+    Placed,
+    /// An entry held by a buy condition and not filled: `pending_color`, dashed by
+    /// `pending_dashed`.
+    Conditional,
+}
+
+/// The order lines the page draws, by the name its tokens carry: which style each takes, and the
+/// state of the order it is drawn for.
+const ORDER_LINES: [(&str, LinePick, Phase); 10] = [
+    ("entry", |o| &o.buy, Phase::Filled),
+    ("entry-pending", |o| &o.buy, Phase::Conditional),
+    ("entry-placed", |o| &o.buy, Phase::Placed),
+    ("short", |o| &o.buy_short, Phase::Filled),
+    ("short-pending", |o| &o.buy_short, Phase::Conditional),
+    ("short-placed", |o| &o.buy_short, Phase::Placed),
+    ("take", |o| &o.sell, Phase::Filled),
+    ("take-short", |o| &o.sell_short, Phase::Filled),
+    ("trail-take", |o| &o.take_profit, Phase::Filled),
+    ("stop", |o| &o.stop, Phase::Filled),
 ];
 
 /// The stylesheet served at `/theme.css`, rendered once from the defaults.
@@ -41,20 +56,21 @@ fn hex(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-/// The colour of `line` in `orders`: a pending entry wears `pending_color` when the set has one.
-fn line_color(orders: &OrdersStyle, pick: LinePick, pending: bool) -> [u8; 3] {
+/// The colour of `line` in `orders`: an entry nothing has filled yet, with or without a buy
+/// condition, wears `pending_color` when the set has one.
+fn line_color(orders: &OrdersStyle, pick: LinePick, phase: Phase) -> [u8; 3] {
     let style = pick(orders);
-    if pending {
-        style.pending_color.unwrap_or(style.color)
-    } else {
-        style.color
+    match phase {
+        Phase::Placed | Phase::Conditional => style.pending_color.unwrap_or(style.color),
+        Phase::Filled => style.color,
     }
 }
 
-/// The pen of `line` in `orders` as the page reads it: `<width>px solid|dashed`.
-fn line_pen(orders: &OrdersStyle, pick: LinePick, pending: bool) -> String {
+/// The pen of `line` in `orders` as the page reads it: `<width>px solid|dashed`. Only an entry
+/// held by a buy condition takes the pending dash.
+fn line_pen(orders: &OrdersStyle, pick: LinePick, phase: Phase) -> String {
     let style = pick(orders);
-    let dashed = style.dashed || (pending && orders.pending_dashed);
+    let dashed = style.dashed || (phase == Phase::Conditional && orders.pending_dashed);
     format!(
         "{}px {}",
         style.thickness,
@@ -88,22 +104,22 @@ fn render(orders: &OrdersStyleSet, theme: &ChartThemeSet) -> String {
         ("dark", &orders.dark, &theme.dark),
         ("light", &orders.light, &theme.light),
     ] {
-        for (line, pick, pending) in ORDER_LINES {
+        for (line, pick, phase) in ORDER_LINES {
             let _ = writeln!(
                 css,
                 "    --term-{set}-{line}: {};",
-                hex(line_color(o, pick, pending))
+                hex(line_color(o, pick, phase))
             );
         }
         let _ = writeln!(css, "    --term-{set}-mark: {};", hex(t.mark_line));
         let _ = writeln!(css, "    --term-{set}-liq: {};", hex(t.tick_liq));
         let _ = writeln!(css, "    --term-{set}-grid-share: {:.2};", grid_share(t));
     }
-    for (line, pick, pending) in ORDER_LINES {
+    for (line, pick, phase) in ORDER_LINES {
         let _ = writeln!(
             css,
             "    --term-line-{line}: {};",
-            line_pen(&orders.dark, pick, pending)
+            line_pen(&orders.dark, pick, phase)
         );
     }
     css.push_str("}\n");

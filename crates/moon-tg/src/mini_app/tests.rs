@@ -170,8 +170,9 @@ fn coin_chart_two_core_overlays_exclude_other_markets_and_venues() {
 }
 
 /// Frozen pre-projection overlay mapping catches omitted levels, quantity gates and quote fields.
-/// The level kinds come from `live_levels` as they are (a pending entry is already `Buy` there,
-/// pinned by `a_pending_entry_is_the_buy_level_until_it_fills`).
+/// The level kinds come from `live_levels` as they are (the entry's state is already in its kind
+/// there, pinned by `a_pending_entry_is_the_buy_level_until_it_fills` and
+/// `a_plain_unfilled_limit_is_the_placed_buy_level_until_it_fills`).
 fn frozen_coin_overlays(
     source: &moon_core::market::MarketDataSource,
     core: u64,
@@ -3277,6 +3278,59 @@ fn a_pending_entry_is_the_buy_level_until_it_fills() {
     // A filled entry is never drawn as pending, even while the flag still lags behind.
     row.pending = true;
     assert_eq!(entry(&row), Some((LevelKindDto::Entry, 100.0)));
+}
+
+/// A plain limit buy — no buy condition, nothing filled — is drawn by the terminal in the unfilled
+/// entry colour with a solid pen (`order_geometry`: the colour follows `fill_pct <= 0`, the dash
+/// follows `pending`), so it is neither the filled `Entry` nor the dashed `Buy`; it is
+/// `BuyPlaced`, until any part of it fills. On a coin chart the owner may move it as the `buy`
+/// line, as the terminal drags an unfilled entry through `move_order`.
+///
+/// Mutation: fold the unfilled plain entry back into `Entry`. The phone then draws a resting limit
+/// order in the colour of a position already held. Or key it on `pending` alone: it comes out
+/// dashed, as if it waited on a condition.
+#[test]
+fn a_plain_unfilled_limit_is_the_placed_buy_level_until_it_fills() {
+    use moon_core::telegram::web::dto::LevelKindDto;
+    let entry = |row: &moon_core::feed::OrderRow| {
+        super::charts::live_levels(row)
+            .into_iter()
+            .find(|level| {
+                matches!(
+                    level.kind,
+                    LevelKindDto::Buy | LevelKindDto::BuyPlaced | LevelKindDto::Entry
+                )
+            })
+            .map(|level| (level.kind, level.price))
+    };
+    let mut row = resting_order(100.0, 110.0);
+    row.pending = false;
+    row.filled = false;
+    row.fill_pct = 0.0;
+    assert_eq!(entry(&row), Some((LevelKindDto::BuyPlaced, 100.0)));
+    // A first partial fill holds part of the position: the entry is history from then on.
+    row.filled = true;
+    row.fill_pct = 30.0;
+    assert_eq!(entry(&row), Some((LevelKindDto::Entry, 100.0)));
+    // The owner's coin chart offers the placed entry for dragging, as a `buy` line.
+    row.filled = false;
+    row.fill_pct = 0.0;
+    let source =
+        moon_core::market::MarketDataSource::new(moon_core::market::MarketStore::shared(0.0));
+    let mut dto = moon_core::telegram::web::dto::CoinTicksDto::default();
+    let owner = super::charts::LineControl {
+        manage: true,
+        online: true,
+    };
+    let order = super::charts::CoinOrder::new(&row);
+    super::charts::coin_overlays(&source, 1, "CORE_A", &order, 110.0, owner, &mut dto);
+    assert_eq!(
+        dto.levels
+            .iter()
+            .map(|level| (level.kind, level.pending, level.movable))
+            .collect::<Vec<_>>(),
+        vec![(LevelKindDto::BuyPlaced, false, true)]
+    );
 }
 
 /// A liquidation print names the POSITION it closed: a sell liquidation order closes a long, a

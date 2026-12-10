@@ -21,7 +21,8 @@ fn hex(c: [u8; 3]) -> String {
 /// up on the phone with no copy to update, and a generator that dropped or swapped a line fails.
 ///
 /// Mutation: write the light set's colours under the dark names, take the entry's colour for its
-/// pending line, write `solid` for the pending entry, or average the grid share over two channels.
+/// pending or placed line, write `solid` for the pending entry or `dashed` for the placed one, or
+/// average the grid share over two channels.
 #[test]
 fn the_theme_carries_the_terminals_lines_and_grid() {
     let css = theme_css();
@@ -34,9 +35,14 @@ fn the_theme_carries_the_terminals_lines_and_grid() {
         let lines = [
             ("entry", o.buy.color),
             ("entry-pending", o.buy.pending_color.unwrap_or(o.buy.color)),
+            ("entry-placed", o.buy.pending_color.unwrap_or(o.buy.color)),
             ("short", o.buy_short.color),
             (
                 "short-pending",
+                o.buy_short.pending_color.unwrap_or(o.buy_short.color),
+            ),
+            (
+                "short-placed",
                 o.buy_short.pending_color.unwrap_or(o.buy_short.color),
             ),
             ("take", o.sell.color),
@@ -74,6 +80,17 @@ fn the_theme_carries_the_terminals_lines_and_grid() {
             orders.dark.buy.thickness,
             orders.dark.buy.dashed || orders.dark.pending_dashed,
         ),
+        // A placed entry with no buy condition: the unfilled colour, but the entry's own pen.
+        (
+            "entry-placed",
+            orders.dark.buy.thickness,
+            orders.dark.buy.dashed,
+        ),
+        (
+            "short-placed",
+            orders.dark.buy_short.thickness,
+            orders.dark.buy_short.dashed,
+        ),
         ("stop", orders.dark.stop.thickness, orders.dark.stop.dashed),
         (
             "trail-take",
@@ -100,10 +117,10 @@ fn the_theme_carries_the_terminals_lines_and_grid() {
 #[test]
 fn both_sets_draw_each_line_with_one_pen() {
     let orders = OrdersStyleSet::default();
-    for (line, pick, pending) in ORDER_LINES {
+    for (line, pick, phase) in ORDER_LINES {
         assert_eq!(
-            line_pen(&orders.dark, pick, pending),
-            line_pen(&orders.light, pick, pending),
+            line_pen(&orders.dark, pick, phase),
+            line_pen(&orders.light, pick, phase),
             "the `{line}` pen differs between the sets; /theme.css holds one for both"
         );
     }
