@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::ReportAxisLoad;
 
 /// Stable source/core/row identity for pending and prepared values.
 ///

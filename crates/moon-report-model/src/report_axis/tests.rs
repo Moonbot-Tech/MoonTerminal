@@ -2,6 +2,76 @@ use std::collections::HashMap;
 
 use super::*;
 
+/// An absent offset history uses identity conversion in the selected display zone.
+#[test]
+fn absent_history_is_a_valid_identity_axis() {
+    let history = std::iter::empty::<Result<_, &'static str>>();
+    let axis = ReportAxis::try_from_history(history, chrono_tz::Europe::Warsaw).unwrap();
+    assert_eq!(axis.zone(), chrono_tz::Europe::Warsaw);
+    assert_eq!(axis.offset_secs(17, 100), None);
+    assert_eq!(axis.to_utc(100, 17), 100);
+}
+
+/// Segment keys include the core UID, so different cores may adopt offsets at the same instant.
+#[test]
+fn valid_history_keeps_segments_for_each_core() {
+    let history: [Result<_, ()>; 3] = [
+        Ok((17, 100, -3_600)),
+        Ok((18, 100, 7_200)),
+        Ok((17, 200, 3_600)),
+    ];
+    let axis = ReportAxis::try_from_history(history, Tz::UTC).unwrap();
+    assert_eq!(axis.offset_secs(17, 199), Some(-3_600));
+    assert_eq!(axis.offset_secs(17, 200), Some(3_600));
+    assert_eq!(axis.offset_secs(18, 200), Some(7_200));
+}
+
+/// A read error after a valid segment must not yield a partial or empty axis.
+#[test]
+fn unreadable_history_rejects_the_entire_axis() {
+    let history = [Ok((17, 100, 3_600)), Err("failed to decode row")];
+    assert_eq!(
+        ReportAxis::try_from_history(history, Tz::UTC),
+        Err(OffsetHistoryError::Unreadable("failed to decode row"))
+    );
+}
+
+/// Duplicate and descending keys for one core must fail instead of being sorted or dropped.
+#[test]
+fn bad_history_rejects_non_ascending_segment_keys() {
+    for bad_start in [100, 99] {
+        let history: [Result<_, ()>; 3] = [
+            Ok((17, 100, 3_600)),
+            Ok((18, 100, 3_600)),
+            Ok((17, bad_start, 3_600)),
+        ];
+        assert_eq!(
+            ReportAxis::try_from_history(history, Tz::UTC),
+            Err(OffsetHistoryError::InvalidSegment(
+                OffsetSegmentError::NonAscendingSegment
+            ))
+        );
+    }
+}
+
+/// A stored offset outside the model's representation or zone band fails the whole read.
+#[test]
+fn bad_history_rejects_invalid_offsets() {
+    for (offset, error) in [
+        (i64::MAX, OffsetSegmentError::OffsetDoesNotFit),
+        (
+            i64::from(MAX_OFFSET_SECS) + 1,
+            OffsetSegmentError::OffsetOutsideZoneBand,
+        ),
+    ] {
+        let history: [Result<_, ()>; 1] = [Ok((17, 100, offset))];
+        assert_eq!(
+            ReportAxis::try_from_history(history, Tz::UTC),
+            Err(OffsetHistoryError::InvalidSegment(error))
+        );
+    }
+}
+
 /// `ReportAxis::identity_core_local` -- adding a default offset or display-zone conversion would
 /// shift a replicated timestamp away from the wall clock MoonBot itself reports.
 #[test]
@@ -284,7 +354,7 @@ fn shift_bound_adds_the_offset_to_move_a_true_utc_bound_into_core_local_terms() 
     assert_eq!(ReportAxis::shift_bound(true_utc, -3_600), 1_700_006_400);
 }
 
-/// `db/report_axis.rs:ReportAxis::to_utc_ms` -- replacing Euclidean splitting with `/` and `%`,
+/// `report_axis.rs:ReportAxis::to_utc_ms` -- replacing Euclidean splitting with `/` and `%`,
 /// or dropping the millisecond scale after offset conversion, puts pre-epoch or skewed-core chart
 /// marks on a different instant from the one the core reported.
 #[test]
@@ -328,7 +398,7 @@ fn millisecond_stamps_correct_the_seconds_axis_once_and_preserve_the_remainder()
     assert_eq!(axis.to_utc_ms(1_700_000_000_766, 8), 1_700_000_000_766);
 }
 
-/// `db/report_axis.rs:ReportStamp::resolve` -- accepting `CloseDateMs = 0` as milliseconds
+/// `report_axis.rs:ReportStamp::resolve` -- accepting `CloseDateMs = 0` as milliseconds
 /// would draw an open trade's exit at 1970, while rejecting a positive millisecond loses the
 /// exact chart timestamp the core supplied.
 #[test]

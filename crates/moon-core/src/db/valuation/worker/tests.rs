@@ -1,7 +1,9 @@
 //! Valuation worker invalidation regression tests.
 
+use moon_report_model::valuation::{rates::identity_rate, source::SpotCandle};
+
 use super::*;
-use crate::db::valuation::{RateOrientation, RatePriceBasis, ResolvedRate};
+use crate::db::valuation::{RateOrientation, RatePriceBasis, ResolvedRate, trade_source_from_code};
 
 /// Disambiguate parallel report fixtures whose creation stamps share one millisecond.
 static REPORT_FIXTURE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -10,7 +12,7 @@ static REPORT_FIXTURE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 fn deferred_snapshot(store: &Connection) -> BTreeMap<(i64, i64, i64), TradeInput> {
     store.prepare("SELECT source_kind,core_uid,row_id,closedate,quote_ordinal,profit_quote,spent_quote FROM temp.deferred_trades").unwrap()
         .query_map([],|row| {
-            let input=TradeInput { source:TradeSource::from_code(row.get(0)?)?,core_uid:row.get(1)?,row_id:row.get(2)?,closedate:row.get(3)?,quote_ordinal:row.get(4)?,profit_quote:row.get(5)?,spent_quote:row.get(6)? };
+            let input=TradeInput { source:trade_source_from_code(row.get(0)?)?,core_uid:row.get(1)?,row_id:row.get(2)?,closedate:row.get(3)?,quote_ordinal:row.get(4)?,profit_quote:row.get(5)?,spent_quote:row.get(6)? };
             Ok((trade_key(&input),input))
         }).unwrap().collect::<rusqlite::Result<BTreeMap<_,_>>>().unwrap()
 }
@@ -670,7 +672,7 @@ impl SpotRateSource for NoNetwork {
         _symbol: &str,
         _start_minute_utc: i64,
         _end_minute_utc: i64,
-    ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+    ) -> Result<Vec<SpotCandle>, FetchFailure> {
         panic!("invalidation events must not request market data")
     }
 }
@@ -695,7 +697,7 @@ impl SpotRateSource for MissingSource {
         _symbol: &str,
         _start_minute_utc: i64,
         _end_minute_utc: i64,
-    ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+    ) -> Result<Vec<SpotCandle>, FetchFailure> {
         Err(FetchFailure::Missing)
     }
 }
@@ -1914,13 +1916,13 @@ impl SpotRateSource for DenseSource {
         symbol: &str,
         start: i64,
         end: i64,
-    ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+    ) -> Result<Vec<SpotCandle>, FetchFailure> {
         if symbol != "USDCUSDT" {
             return Err(FetchFailure::Missing);
         }
         Ok((start..=end)
             .step_by(60)
-            .map(|minute| super::super::provider::SpotCandle {
+            .map(|minute| SpotCandle {
                 open_ms: minute * 1000,
                 close_ms: minute * 1000 + 59_999,
                 open: 1.001,
@@ -1998,7 +2000,7 @@ impl SpotRateSource for CountingSource {
         symbol: &str,
         start_minute_utc: i64,
         end_minute_utc: i64,
-    ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+    ) -> Result<Vec<SpotCandle>, FetchFailure> {
         self.calls.lock().expect("call log").push((
             provider,
             symbol.to_string(),
@@ -2013,7 +2015,7 @@ impl SpotRateSource for CountingSource {
             return Err(FetchFailure::Missing);
         }
         match self.prices.get(symbol) {
-            Some(&close) => Ok(vec![super::super::provider::SpotCandle {
+            Some(&close) => Ok(vec![SpotCandle {
                 open_ms: candle_minute * 1000,
                 close_ms: candle_minute * 1000 + 59_999,
                 open: close,
@@ -2631,7 +2633,7 @@ fn current_failures_leave_healthy_currencies_eligible_for_every_refresh() {
             symbol: &str,
             start: i64,
             end: i64,
-        ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+        ) -> Result<Vec<SpotCandle>, FetchFailure> {
             if symbol.contains("ETH") {
                 return Err(if self.outage {
                     FetchFailure::Unavailable("offline".into())
@@ -2641,7 +2643,7 @@ fn current_failures_leave_healthy_currencies_eligible_for_every_refresh() {
             }
             assert!(symbol.contains("BTC"));
             assert!(start <= end);
-            Ok(vec![super::super::provider::SpotCandle {
+            Ok(vec![SpotCandle {
                 open_ms: end * 1000,
                 close_ms: end * 1000 + 59_999,
                 open: 60_000.0,
@@ -2959,7 +2961,7 @@ fn provider_batch_prefetch_precedes_the_write_transaction() {
             symbol: &str,
             start: i64,
             end: i64,
-        ) -> Result<Vec<super::super::provider::SpotCandle>, FetchFailure> {
+        ) -> Result<Vec<SpotCandle>, FetchFailure> {
             EVENTS.with_borrow_mut(|events| events.push("provider"));
             if self.calls.fetch_add(1, Ordering::Relaxed) == 0
                 || start == end
@@ -2969,7 +2971,7 @@ fn provider_batch_prefetch_precedes_the_write_transaction() {
             }
             Ok((start..=end)
                 .step_by(60)
-                .map(|minute| super::super::provider::SpotCandle {
+                .map(|minute| SpotCandle {
                     open_ms: minute * 1_000,
                     close_ms: minute * 1_000 + 59_999,
                     open: 1.001,
@@ -3056,7 +3058,7 @@ fn transient_ready_membership_matches_the_linear_reference() {
     let minutes = (0..1_000).map(|index| index * 60).collect::<Vec<_>>();
     let ready = minutes[..500]
         .iter()
-        .map(|minute| super::super::identity_rate(8, *minute))
+        .map(|minute| identity_rate(8, *minute))
         .collect::<Vec<_>>();
     let expected = minutes
         .iter()
@@ -3121,7 +3123,7 @@ fn transient_ready_membership_scale_probe() {
     let minutes = (0..1_000).map(|index| index * 60).collect::<Vec<_>>();
     let ready = minutes[..500]
         .iter()
-        .map(|minute| super::super::identity_rate(8, *minute))
+        .map(|minute| identity_rate(8, *minute))
         .collect::<Vec<_>>();
     for _ in 0..3 {
         let started = std::time::Instant::now();

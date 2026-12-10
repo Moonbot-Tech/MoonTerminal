@@ -23,6 +23,7 @@ moonproto-diagnostics = ["moonproto/diagnostics"]
 moon-core-settings = { path = "../moon-core-settings" }
 moon-strategy-ops = { path = "../moon-strategy-ops" }
 moon-tape-model = { path = "../moon-tape-model" }
+moon-report-model = { path = "../moon-report-model" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 schemars = "1"
@@ -39,8 +40,6 @@ log = "0.4"
 # dependency, so this direct edge adds no crate and no build time.
 toml_edit = "0.22"
 
-# Full non-Turkic Unicode case folding for literal strategy-name masks in Reports.
-unicode-casefold = "0.2"
 
 # Application-wide display-time conversion. Unix timestamps remain UTC at storage/protocol
 # boundaries; chrono-tz supplies historical IANA transitions for user-selected civil time.
@@ -137,6 +136,7 @@ windows-sys = { version = "0.61", features = [
 libc = "0.2"
 
 [dev-dependencies]
+moon-report-model = { path = "../moon-report-model", features = ["test-fixtures"] }
 moon-strategy-ops = { path = "../moon-strategy-ops", features = ["test-support"] }
 moon-tape-model = { path = "../moon-tape-model", features = ["test-support"] }
 

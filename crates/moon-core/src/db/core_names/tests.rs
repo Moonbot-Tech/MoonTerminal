@@ -4,7 +4,7 @@ fn names() -> CoreNames {
     CoreNames::from_pairs([(1, "core-a-renamed"), (3, "  "), (4, "o'core")])
 }
 
-/// Evaluate `CoreNames::sql` over one synthetic row.
+/// Evaluate `core_names_sql` over one synthetic row.
 fn displayed(names: &CoreNames, uid: i64, stored: &str) -> String {
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE t (core_uid INTEGER, core_name TEXT)")
@@ -14,9 +14,11 @@ fn displayed(names: &CoreNames, uid: i64, stored: &str) -> String {
         rusqlite::params![uid, stored],
     )
     .unwrap();
-    conn.query_row(&format!("SELECT {} FROM t r", names.sql("r")), [], |row| {
-        row.get(0)
-    })
+    conn.query_row(
+        &format!("SELECT {} FROM t r", core_names_sql(names, "r")),
+        [],
+        |row| row.get(0),
+    )
     .unwrap()
 }
 

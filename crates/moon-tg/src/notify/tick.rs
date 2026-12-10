@@ -3,6 +3,7 @@
 //! `decide` and `DownTracker::step` stay pure. This module reads the
 //! report replica and writes the durable outbox.
 
+use moon_core::db::CoreNamesExt;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};

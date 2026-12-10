@@ -15,7 +15,7 @@ use super::Query;
 /// value is what stops a future caller of [`Query::where_branches`] from emitting a predicate that
 /// names a function nobody installed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::db::analytics) enum StrategyMask {
+pub(in crate::db) enum StrategyMask {
     /// Text that parses to an empty query: no predicate, no probe, no registration, no cost.
     Off,
     /// A mask was asked for, but the strategy metadata cannot answer it. Fails CLOSED.

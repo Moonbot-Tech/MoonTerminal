@@ -11,7 +11,7 @@
 //! call sites agreeing. This module is the canonical statement of that reasoning; the render file
 //! documents only what it alone knows, which is how the split is expressed in flex.
 
-use moon_core::db::{self, valuation::ValuationStatus};
+use moon_core::db::{self, QuoteTotalDisplay, valuation::ValuationStatus};
 use moon_core::util::fmt::{self, DeltaSign};
 use rust_i18n::t;
 

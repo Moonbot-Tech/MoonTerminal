@@ -19,17 +19,11 @@ use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use moon_report_model::basis::{BasisProbe, MATCH_TOLERANCE};
 use rusqlite::Connection;
 
 use super::super::ReadResult;
 use super::super::read_fail::read_fail_on;
-
-/// How close `spentbtc × leverage` must sit to the notional to count as a margin row.
-///
-/// Wide on purpose: the two candidates differ by the leverage factor (5× at the least), so any
-/// tolerance below that separates them completely, while a tight one would reject the fee already
-/// baked into `spentbtc` and the rounding of a small position.
-const MATCH_TOLERANCE: f64 = 0.02;
 
 /// How long a probe result is trusted before the next reader re-measures.
 ///
@@ -132,20 +126,14 @@ fn probe(conn: &Connection) -> ReadResult<HashSet<u64>> {
         );
         let mut stmt = conn.prepare(&sql).map_err(|e| read_fail_on(conn, CTX, e))?;
         let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                ))
-            })
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .map_err(|e| read_fail_on(conn, CTX, e))?;
+        let mut vote = BasisProbe::default();
         for row in rows {
             let (core_uid, margin_like, total) = row.map_err(|e| read_fail_on(conn, CTX, e))?;
-            if margin_like * 2 > total {
-                out.insert(core_uid as u64);
-            }
+            vote.observe_counts(core_uid, margin_like, total);
         }
+        out.extend(vote.margin_cores());
     }
     Ok(out)
 }

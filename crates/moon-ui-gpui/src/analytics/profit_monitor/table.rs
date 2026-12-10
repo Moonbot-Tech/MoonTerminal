@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_core::db::ProfitUnit;
+use moon_core::db::{ProfitUnit, QuoteTotalDisplay};
 use moon_core::session::CoreId;
 use moon_ui::{
     MoonAlert, MoonPalette, MoonScrollbarVisibility, MoonVirtualList, MoonVirtualListScrollHandle,

@@ -19,6 +19,7 @@
 //! pair, and an empty frame is not a picture of the trade. So does a trade whose
 //! picture was decided but not drawn when the process stopped: the queue lives in memory.
 
+use moon_core::db::CoreNamesExt;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};

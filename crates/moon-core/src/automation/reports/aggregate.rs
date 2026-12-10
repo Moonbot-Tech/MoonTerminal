@@ -1,9 +1,8 @@
 //! `reports_aggregate`: group the filtered trades, compute metrics, keep and order the groups.
 
-use std::collections::BTreeMap;
-
 use anyhow::{Result, bail, ensure};
 use chrono::{Datelike, TimeZone, Timelike};
+use moon_report_model::stats::{GroupKey, group_stats};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -213,20 +212,18 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
         bucket: args.bucket_size.unwrap_or(BucketSize::Day),
         bounds: bounds.as_deref(),
     };
-    let mut groups: BTreeMap<Vec<String>, Stats> = BTreeMap::new();
-    for trade in &loaded.trades {
-        groups.entry(keys.of(trade)).or_default().push(trade);
-    }
-    let mut kept: Vec<(Vec<String>, Stats)> = groups
-        .into_iter()
-        .filter(|(_, stats)| {
-            args.having.iter().all(|h| {
-                stats
-                    .value(&h.metric)
-                    .is_some_and(|v| h.op.holds(v, h.value))
+    let mut kept: Vec<(Vec<String>, Stats)> =
+        group_stats(&loaded.trades, |trade| GroupKey(keys.of(trade)))
+            .into_iter()
+            .map(|(key, stats)| (key.0, stats))
+            .filter(|(_, stats)| {
+                args.having.iter().all(|h| {
+                    stats
+                        .value(&h.metric)
+                        .is_some_and(|v| h.op.holds(v, h.value))
+                })
             })
-        })
-        .collect();
+            .collect();
     order(&mut kept, &args.sort, &args.group_by)?;
     let limit = args.limit.unwrap_or(50).clamp(1, 1000);
     let mut columns: Vec<&str> = args.group_by.iter().map(|g| g.name()).collect();
@@ -240,11 +237,9 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
             .zip(&args.group_by)
             .map(|(part, by)| key_value(*by, part))
             .collect();
-        row.extend(metrics.iter().map(|m| stats.output(m)));
+        row.extend(metrics.iter().map(|m| stats::output(stats, m)));
         let row = Value::Array(row);
-        let valuation = stats
-            .usdt_coverage()
-            .map(|counts| json!([rows.len(), counts]));
+        let valuation = stats::usdt_coverage(stats).map(|counts| json!([rows.len(), counts]));
         size += row.to_string().len() + 1;
         size += valuation
             .as_ref()
@@ -263,9 +258,9 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
         "total_groups": kept.len(),
         "has_more": next < kept.len(),
         "next_offset": next,
-        "totals": metrics.iter().map(|m| (m.clone(), totals.output(m))).collect::<serde_json::Map<_, _>>(),
+        "totals": metrics.iter().map(|m| (m.clone(), stats::output(&totals, m))).collect::<serde_json::Map<_, _>>(),
         "coverage": coverage(&loaded, &totals),
-        "native_totals": totals.output("native_totals"),
+        "native_totals": stats::output(&totals, "native_totals"),
         "native_totals_source":"Report row settlement currency and native profit; entry volume is the qualified Report quantity times price projection. Drawdown uses only closed trades in source order. No currency conversion in these totals.",
     });
     if !row_usdt_coverage.is_empty() {
@@ -301,12 +296,12 @@ pub(super) fn window_coverage(loaded: &Loaded, totals: &Stats, from: i64, to: i6
         "unvalued": totals.unvalued + totals.funding_unvalued,
         "funding_rows": totals.funding_rows,
         "trades_missing_native_outcome":totals.unknown_native_outcomes,
-        "rows_missing_native_currency":totals.unknown_currency_rows,
+        "rows_missing_native_currency":totals.unknown_currency_rows(),
         "window_utc_ms": [from, to],
         "window_is": "from_ms inclusive, to_ms exclusive; row times have millisecond or legacy whole-second resolution",
         "emulator_filter":"The standard exclusion drops rows marked emulator; absent historical flags can pass this filter. Request emulator in reports_query to verify each row.",
     });
-    if let Some(counts) = totals.usdt_coverage() {
+    if let Some(counts) = stats::usdt_coverage(totals) {
         coverage["usdt"] = counts;
         coverage["unvalued_means"] = json!(
             "USDT figures with missing observations describe the observed subtotal. A sum with only missing observations is null. USDT drawdown is unknown if any closed trade lacks valuation. See native_totals for original units."

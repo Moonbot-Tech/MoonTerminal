@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::ValueDecode;
 
 /// How many minutes a discovered quote-ordinal set is reused before the report is re-scanned.
 ///

@@ -5,9 +5,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
+use moon_report_model::report::row::{Cell, RawRow, decode_automation_trade};
+use moon_report_model::trade::ClosedTrade;
 use rusqlite::types::Value;
 
-use super::filter::{self, Reason, Residual, TradeFilter};
+use crate::db::ReportAxisLoad;
+use crate::db::report_cell::report_cell;
+
+use super::filter::{self, Reason, TradeFilter};
 use super::{Scope, read_error};
 
 /// Most trades one call may hold; past it the filter must be narrowed. A year of the largest
@@ -68,12 +73,9 @@ pub struct Trade {
 }
 
 impl Trade {
-    /// Recorded interval between entry completion and close. A funding stamp describes creation.
+    /// Recorded interval between entry completion and close.
     pub fn hold_ms(&self) -> Option<i64> {
-        (self.reason != Reason::Funding)
-            .then(|| self.close_ms.checked_sub(self.open_ms?))
-            .flatten()
-            .filter(|ms| *ms >= 0)
+        ClosedTrade::hold_ms(self)
     }
 
     /// Resolution of [`Self::hold_ms`]: the coarser of its two endpoint columns.
@@ -89,6 +91,76 @@ impl Trade {
             filter::DateField::Buy => self.open_ms.is_some_and(|ms| range.contains(&ms)),
             filter::DateField::Close => range.contains(&self.close_ms),
         }
+    }
+}
+
+impl ClosedTrade for Trade {
+    fn sid(&self) -> u64 {
+        self.sid
+    }
+
+    fn coin(&self) -> &str {
+        &self.coin
+    }
+
+    fn coin_key(&self) -> &str {
+        &self.coin_key
+    }
+
+    fn lev(&self) -> f64 {
+        self.lev
+    }
+
+    fn open_ms(&self) -> Option<i64> {
+        self.open_ms
+    }
+
+    fn close_ms(&self) -> i64 {
+        self.close_ms
+    }
+
+    fn hold_sec(&self) -> Option<i64> {
+        self.hold_sec
+    }
+
+    fn currency(&self) -> Option<&'static str> {
+        self.currency
+    }
+
+    fn profit_native(&self) -> Option<f64> {
+        self.profit_native
+    }
+
+    fn profit_usdt(&self) -> Option<f64> {
+        self.profit_usdt
+    }
+
+    fn profit_pct(&self) -> Option<f64> {
+        self.profit_pct
+    }
+
+    fn volume_usdt(&self) -> Option<f64> {
+        self.volume_usdt
+    }
+
+    fn volume_native(&self) -> Option<f64> {
+        self.volume_native
+    }
+
+    fn reason(&self) -> Reason {
+        self.reason
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn name_at_trade(&self) -> Option<&str> {
+        self.name_at_trade.as_deref()
+    }
+
+    fn entry(&self) -> &[Option<f64>] {
+        &self.entry
     }
 }
 
@@ -207,7 +279,7 @@ pub fn load<T>(
             entry_fields.push(field);
         }
     }
-    let residual = Residual::new(filter, &entry_fields)?;
+    let residual = filter::residual(filter, &entry_fields)?;
     let sids = filter::strategy_ids(filter)?;
     let mut conn = crate::db::open_reader().map_err(read_error)?;
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -260,11 +332,12 @@ pub fn load<T>(
         want,
         entry_len: entry_fields.len(),
         interned: HashMap::new(),
+        projected: Vec::new(),
     };
     // Shared by the visit and the reset: a retry after a corrupt valuation cache starts over.
     let collected = std::cell::RefCell::new((Vec::new(), false));
     let mut no_offset = BTreeSet::new();
-    let mut visit = |core: u64, rec: i64, sid: i64, cells: &[Value]| {
+    let mut visit = |core: u64, rec: i64, sid: i64, cells: &mut [Value]| {
         if axis.offset_secs(core, to_ms / 1000).is_none() {
             no_offset.insert(core);
         }
@@ -286,7 +359,7 @@ pub fn load<T>(
         true
     };
     let mut reset = || *collected.borrow_mut() = (Vec::new(), false);
-    crate::db::scan_closed_trades(&snapshot, &report, &cols, &mut visit, &mut reset)
+    crate::db::scan_closed_trades_moving(&snapshot, &report, &cols, &mut visit, &mut reset)
         .map_err(read_error)?;
     let (mut trades, overflow) = collected.into_inner();
     if overflow {
@@ -313,128 +386,88 @@ struct Builder<'a> {
     want: &'a Want,
     entry_len: usize,
     interned: HashMap<String, Arc<str>>,
+    projected: Vec<Cell>,
 }
 
 impl Builder<'_> {
     /// One string shared by every trade that carries it.
-    fn intern(&mut self, text: &str) -> Arc<str> {
-        if let Some(found) = self.interned.get(text) {
+    fn intern(interned: &mut HashMap<String, Arc<str>>, text: &str) -> Arc<str> {
+        if let Some(found) = interned.get(text) {
             return found.clone();
         }
         let shared: Arc<str> = Arc::from(text);
-        self.interned.insert(text.to_string(), shared.clone());
+        interned.insert(text.to_string(), shared.clone());
         shared
     }
 
-    /// The trade of one row, or `None` for a row without a close time.
-    fn build(&mut self, core: u64, rec: i64, sid: u64, cells: &[Value]) -> Option<Trade> {
-        let num = |i: usize| match cells.get(i) {
-            Some(Value::Integer(v)) => Some(*v as f64),
-            Some(Value::Real(v)) => Some(*v),
-            _ => None,
-        };
-        let int = |i: usize| match cells.get(i) {
-            Some(Value::Integer(v)) => Some(*v),
-            Some(Value::Real(v)) => Some(*v as i64),
-            _ => None,
-        };
-        let text = |i: usize| match cells.get(i) {
-            Some(Value::Text(v)) => Some(v.as_str()),
-            _ => None,
-        };
-        let close = int(0).filter(|s| *s > 0)?;
-        let open = int(1).filter(|s| *s > 0);
-        let close_stamp = crate::db::ReportStamp::resolve(close, int(18));
-        let open_stamp = open.map(|s| crate::db::ReportStamp::resolve(s, int(17)));
-        // Research windows and hold use each recorded endpoint at its own precision.
-        let open_ms = open_stamp.map(|stamp| self.axis.stamp_to_utc_ms(stamp, core));
-        let close_ms = self.axis.stamp_to_utc_ms(close_stamp, core);
-        let precision = |stamp| match stamp {
-            crate::db::ReportStamp::Seconds(_) => 1000,
-            crate::db::ReportStamp::Millis(_) => 1,
-        };
-        let coin = text(2).unwrap_or_default().to_string();
-        let coin_key = crate::symbol::coin_match_key(&coin);
-        let channel = text(5);
-        let at_trade = channel.and_then(name_in_channel).map(str::to_string);
-        let reason_text = text(6).unwrap_or_default();
-        let name = self
-            .scope
-            .live_names
-            .get(&(core, sid))
-            .cloned()
-            .or_else(|| self.archive.get(&(core, sid as i64)).cloned())
-            .or_else(|| at_trade.clone())
-            // Ids repeat across cores, so a nameless strategy keeps its core in the label.
-            .unwrap_or_else(|| format!("#{sid}@{core}"));
-        let volume = num(15).zip(num(16)).map(|(native, rate)| native * rate);
-        let currency = int(7)
-            .and_then(crate::db::QuoteCurrency::from_report_ordinal)
-            .map(|c| c.ticker());
-        let reason = Reason::classify(reason_text);
-        let market = currency
-            .filter(|_| reason != Reason::Funding)
-            .and_then(|currency| self.scope.markets.resolve(core, &coin, currency));
-        let trade = Trade {
+    /// Build a trade if the row has the requested projection and a usable close time.
+    fn build(&mut self, core: u64, rec: i64, sid: u64, cells: &mut [Value]) -> Option<Trade> {
+        let source_start = COLUMNS.len() + self.entry_len;
+        cells.get(..source_start + self.want.source.len())?;
+        let (header, source) = cells.split_at_mut(source_start);
+        self.projected.clear();
+        self.projected.extend(
+            header
+                .iter_mut()
+                .map(|cell| report_cell(std::mem::replace(cell, Value::Null))),
+        );
+        let names = [
+            self.scope.live_names.get(&(core, sid)).map(String::as_str),
+            self.archive.get(&(core, sid as i64)).map(String::as_str),
+        ];
+        let typed = decode_automation_trade(
+            RawRow(&self.projected),
+            self.axis,
+            core,
+            sid,
+            names,
+            self.want.text,
+        )?;
+        let market = typed
+            .currency
+            .filter(|_| typed.reason != Reason::Funding)
+            .and_then(|currency| self.scope.markets.resolve(core, typed.coin, currency));
+        Some(Trade {
             core,
             rec,
             sid,
-            coin: self.intern(&coin),
-            coin_key: self.intern(&coin_key),
-            short: int(3).is_some_and(|v| v != 0),
-            lev: num(4).unwrap_or(0.0),
-            open_ms,
-            open_precision_ms: open_stamp.map(precision),
-            close_ms,
-            close_precision_ms: precision(close_stamp),
-            // Preserve whole-second duration on older rows; a mixed same-second inversion
-            // cannot establish a duration.
-            hold_sec: open
-                .zip(open_ms)
-                .filter(|(_, ms)| *ms <= close_ms)
-                .map(|(seconds, _)| close - seconds)
-                .filter(|h| *h >= 0),
-            currency,
+            coin: Self::intern(&mut self.interned, typed.coin),
+            coin_key: Self::intern(
+                &mut self.interned,
+                &crate::symbol::coin_match_key(typed.coin),
+            ),
+            short: typed.short,
+            lev: typed.lev,
+            open_ms: typed.open_ms,
+            open_precision_ms: typed.open_precision_ms,
+            close_ms: typed.close_ms,
+            close_precision_ms: typed.close_precision_ms,
+            hold_sec: typed.hold_sec,
+            currency: typed.currency,
             market,
-            profit_native: num(8),
-            profit_usdt: num(9),
-            profit_pct: num(10),
-            volume_usdt: volume,
-            volume_native: num(15),
-            reason,
-            name: self.intern(&name),
-            name_at_trade: at_trade.map(|n| self.intern(&n)),
-            buy_price: num(11),
-            sell_price: num(12),
-            record_id: int(13),
-            source: cells[COLUMNS.len() + self.entry_len..].to_vec(),
-            sell_reason: self.want.text.then(|| reason_text.to_string()),
-            channel_name: self
-                .want
-                .text
-                .then(|| channel.map(str::to_string))
-                .flatten(),
-            comment: self
-                .want
-                .text
-                .then(|| text(14).map(str::to_string))
-                .flatten(),
-            entry: (0..self.entry_len)
-                .map(|i| num(COLUMNS.len() + i))
+            profit_native: typed.profit_native,
+            profit_usdt: typed.profit_usdt,
+            profit_pct: typed.profit_pct,
+            volume_usdt: typed.volume_usdt,
+            volume_native: typed.volume_native,
+            reason: typed.reason,
+            name: Self::intern(&mut self.interned, &typed.name),
+            name_at_trade: typed
+                .name_at_trade
+                .map(|name| Self::intern(&mut self.interned, name)),
+            buy_price: typed.buy_price,
+            sell_price: typed.sell_price,
+            record_id: typed.record_id,
+            source: source
+                .iter_mut()
+                .map(|cell| std::mem::replace(cell, Value::Null))
                 .collect(),
-        };
-        Some(trade)
+            sell_reason: typed.sell_reason.map(str::to_owned),
+            channel_name: typed.channel_name.map(str::to_owned),
+            comment: typed.comment.map(str::to_owned),
+            entry: typed.entry,
+        })
     }
-}
-
-/// The strategy name a row's `channelname` recorded: the text in its last `<…>`.
-///
-/// Two shapes are known, `(strategy <NAME>)` on 99.9 % of a year's rows and `JoinKey: 17 <NAME>`.
-pub fn name_in_channel(channel: &str) -> Option<&str> {
-    let open = channel.rfind('<')?;
-    let close = open + channel[open..].find('>')?;
-    let name = channel[open + 1..close].trim();
-    (!name.is_empty()).then_some(name)
 }
 
 #[cfg(test)]

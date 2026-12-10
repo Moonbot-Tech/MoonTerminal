@@ -8,7 +8,6 @@
 mod current;
 mod health;
 mod provider;
-mod resolver;
 mod worker;
 
 #[cfg(test)]
@@ -20,11 +19,13 @@ mod tests;
 // consumer could otherwise read the class without being able to name its type.
 pub(crate) use current::current_rate_sql;
 use current::publish_current_rates;
-pub(crate) use current::{CurrentRate, CurrentRates, FRESHNESS_MS};
-pub use current::{RatePin, ValuationMode, pin_current_rates};
+pub use current::{RatePin, pin_current_rates};
 pub(crate) use health::FaultCause;
 pub use health::{FailureKind, StageHealth, ValuationFault, ValuationStage, ValuationStatus};
-pub(crate) use provider::{HttpSpotRateSource, SpotRateSource};
+pub use moon_report_model::valuation::current::ValuationMode;
+pub(crate) use moon_report_model::valuation::current::{CurrentRate, CurrentRates, FRESHNESS_MS};
+pub(crate) use moon_report_model::valuation::source::SpotRateSource;
+pub(crate) use provider::HttpSpotRateSource;
 pub use worker::{ValuationHandle, spawn_worker};
 
 use std::path::{Path, PathBuf};
@@ -102,8 +103,24 @@ pub(crate) use coverage::*;
 mod outbox;
 pub(crate) use outbox::*;
 
-mod rate_types;
-pub(crate) use rate_types::*;
+pub(crate) use moon_report_model::valuation::rates::{
+    RateOrientation, RatePriceBasis, ResolvedRate, TradeInput, TradeSource, rate_search_retry_ms,
+};
+
+/// Decode one persisted source partition.
+///
+/// Args:
+///     value: Integer stored in the report outbox or valuation table.
+///
+/// Returns:
+///     Typed or legacy source, or a SQLite conversion error for corrupted data.
+fn trade_source_from_code(value: i64) -> rusqlite::Result<TradeSource> {
+    match value {
+        0 => Ok(TradeSource::Typed),
+        1 => Ok(TradeSource::Legacy),
+        value => Err(rusqlite::Error::IntegralValueOutOfRange(1, value)),
+    }
+}
 
 mod store;
 pub use store::attach_epoch;

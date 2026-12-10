@@ -71,7 +71,7 @@ fn a_core_appearing_later_is_examined_when_it_appears() {
 
     insert(&conn, 2, 1, true);
     learn_from(&conn, true);
-    assert_eq!(cores(), BTreeSet::from([2]));
+    assert_eq!(cores(), CoinMCores::from([2]));
 }
 
 /// The span, not the core, is what gets marked examined. A core whose FIRST COIN-M row arrives
@@ -88,7 +88,7 @@ fn rows_arriving_above_an_examined_span_are_examined() {
 
     insert(&conn, 1, 3, true);
     learn_from(&conn, true);
-    assert_eq!(cores(), BTreeSet::from([1]));
+    assert_eq!(cores(), CoinMCores::from([1]));
 }
 
 /// Both ends of the span are examined, because a resumed history download fills in BELOW it —
@@ -104,7 +104,7 @@ fn rows_arriving_below_an_examined_span_are_examined() {
 
     insert(&conn, 1, 4, true);
     learn_from(&conn, true);
-    assert_eq!(cores(), BTreeSet::from([1]));
+    assert_eq!(cores(), CoinMCores::from([1]));
 }
 
 /// The steady state reads nothing: a row REWRITTEN inside an examined span is not seen again.
@@ -149,7 +149,7 @@ fn a_settled_catch_up_makes_the_module_look_inside_the_span_again() {
 
     reexamine_core(1);
     learn_from(&conn, true);
-    assert_eq!(cores(), BTreeSet::from([1]));
+    assert_eq!(cores(), CoinMCores::from([1]));
 }
 
 /// A recreated replica serves a DIFFERENT database, so the verdict it produced goes with it —
@@ -161,7 +161,7 @@ fn a_recreated_replica_forgets_the_verdict() {
     let conn = replica();
     insert(&conn, 1, 1, true);
     learn_from(&conn, true);
-    assert_eq!(cores(), BTreeSet::from([1]));
+    assert_eq!(cores(), CoinMCores::from([1]));
 
     conn.execute("DELETE FROM orders_rep", []).unwrap();
     forget_core(1);
@@ -181,11 +181,11 @@ fn a_proven_core_is_never_re_examined() {
     let conn = replica();
     insert(&conn, 1, 1, true);
     learn_from(&conn, true);
-    assert_eq!(cores(), BTreeSet::from([1]));
+    assert_eq!(cores(), CoinMCores::from([1]));
 
     conn.execute("DELETE FROM orders_rep", []).unwrap();
     learn_from(&conn, true);
-    assert_eq!(cores(), BTreeSet::from([1]));
+    assert_eq!(cores(), CoinMCores::from([1]));
 }
 
 /// Without a row id there is no span to bound anything with, so the core is read end to end once
@@ -208,7 +208,7 @@ fn a_source_without_row_ids_is_read_once() {
     // A core that never appeared is still examined, since only the examined ones are skipped.
     insert(&conn, 2, 1, true);
     learn_from(&conn, false);
-    assert_eq!(cores(), BTreeSet::from([2]));
+    assert_eq!(cores(), CoinMCores::from([2]));
 }
 
 /// The legacy table carries no row id and is only ever purged from, so it is swept exactly once.
@@ -232,7 +232,7 @@ fn the_legacy_source_is_swept_once() {
         legacy: true,
     }];
     learn_coin_m_cores(&conn, &sources);
-    assert_eq!(cores(), BTreeSet::from([5]));
+    assert_eq!(cores(), CoinMCores::from([5]));
 
     conn.execute(
         "INSERT INTO closed_sell_reports (core_uid, fname, coin)
@@ -241,7 +241,11 @@ fn the_legacy_source_is_swept_once() {
     )
     .unwrap();
     learn_coin_m_cores(&conn, &sources);
-    assert_eq!(cores(), BTreeSet::from([5]), "the sweep does not run twice");
+    assert_eq!(
+        cores(),
+        CoinMCores::from([5]),
+        "the sweep does not run twice"
+    );
 }
 
 /// A wipe drops the verdict, and a core still on the legacy table was PROVEN by that table — so
@@ -267,13 +271,13 @@ fn a_wipe_re_arms_the_legacy_sweep() {
         legacy: true,
     }];
     learn_coin_m_cores(&conn, &sources);
-    assert_eq!(cores(), BTreeSet::from([5]));
+    assert_eq!(cores(), CoinMCores::from([5]));
 
     forget_core(5);
     learn_coin_m_cores(&conn, &sources);
     assert_eq!(
         cores(),
-        BTreeSet::from([5]),
+        CoinMCores::from([5]),
         "the legacy rows prove it again"
     );
 }

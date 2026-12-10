@@ -1,3 +1,5 @@
+use moon_report_model::valuation::source::HYPERLIQUID_GENUINE_TICKERS;
+
 use super::*;
 use crate::config::paths::is_plain_directory;
 
@@ -509,12 +511,12 @@ const STORE_SCHEMA_VERSION: i64 = 1;
 /// Build the SQL predicate matching a rate with a Hyperliquid leg outside the allow-list.
 ///
 /// Hyperliquid symbols are persisted as `BASE/QUOTE`; any such leg whose pair is not made of two
-/// distinct `resolver::HYPERLIQUID_GENUINE_TICKERS` was produced by a ticker collision.
+/// distinct `HYPERLIQUID_GENUINE_TICKERS` was produced by a ticker collision.
 ///
 /// Returns:
 ///     SQL boolean expression over the `rates` columns.
 fn hyperliquid_poison_predicate() -> String {
-    let tickers = resolver::HYPERLIQUID_GENUINE_TICKERS;
+    let tickers = HYPERLIQUID_GENUINE_TICKERS;
     let list = tickers
         .iter()
         .flat_map(|base| {

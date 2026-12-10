@@ -4436,6 +4436,7 @@ dependencies = [
  "libc",
  "log",
  "moon-core-settings",
+ "moon-report-model",
  "moon-strategy-ops",
  "moon-tape-model",
  "moonproto",
@@ -4451,7 +4452,6 @@ dependencies = [
  "toml_edit 0.22.27",
  "touche",
  "tungstenite",
- "unicode-casefold",
  "ureq",
  "uuid",
  "windows-sys 0.61.2",
@@ -4860,6 +4860,17 @@ dependencies = [
  "toml 0.8.23",
  "ureq",
  "zeroize",
+]
+
+[[package]]
+name = "moon-report-model"
+version = "0.1.0"
+dependencies = [
+ "chrono-tz",
+ "moon-tape-model",
+ "serde",
+ "toml 0.8.23",
+ "unicode-casefold",
 ]
 
 [[package]]

@@ -76,6 +76,7 @@ fn crate_sources() -> Vec<PathBuf> {
         "moon-core-settings",
         "moon-strategy-ops",
         "moon-tape-model",
+        "moon-report-model",
         "moon-tg",
         "moon-ui-gpui",
     ] {

@@ -63,6 +63,23 @@ pub fn scan_closed_trades(
     visit: &mut dyn FnMut(u64, i64, i64, &[Value]) -> bool,
     reset: &mut dyn FnMut(),
 ) -> ReadResult<()> {
+    scan_closed_trades_moving(
+        conn,
+        f,
+        cols,
+        &mut |core, rec, sid, cells| visit(core, rec, sid, cells),
+        reset,
+    )
+}
+
+/// Stream closed rows with access to the reusable owned cells so readers can move payloads.
+pub(crate) fn scan_closed_trades_moving(
+    conn: &Connection,
+    f: &ReportFilter,
+    cols: &[String],
+    visit: &mut dyn FnMut(u64, i64, i64, &mut [Value]) -> bool,
+    reset: &mut dyn FnMut(),
+) -> ReadResult<()> {
     let _money = super::super::pin_money_read(conn);
     let closed = ReportFilter {
         rows: RowScope::Closed,
@@ -137,7 +154,7 @@ pub fn scan_closed_trades(
                         cells.push(row.get::<_, Value>(index + 3)?);
                     }
                     let core = row.get::<_, i64>(0)? as u64;
-                    if !(visit.borrow_mut())(core, row.get(1)?, row.get(2)?, &cells) {
+                    if !(visit.borrow_mut())(core, row.get(1)?, row.get(2)?, &mut cells) {
                         return Ok(());
                     }
                 }

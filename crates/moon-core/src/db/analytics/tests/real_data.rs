@@ -18,7 +18,7 @@ use super::super::{self as analytics, Query};
 use crate::config::paths;
 use crate::db::trace::{self, ProfiledStatement};
 use crate::db::valuation::ValuationMode;
-use crate::db::{self, ProfitMetric, ReadResult, ReportAxis, SideFilter, tuner};
+use crate::db::{self, ProfitMetric, ReadResult, ReportAxis, ReportAxisLoad, SideFilter, tuner};
 
 static CAPTURED: Mutex<Vec<ProfiledStatement>> = Mutex::new(Vec::new());
 static CAPTURING: AtomicBool = AtomicBool::new(false);
