@@ -184,26 +184,10 @@ impl ChartEngine {
             .figure_snap
             .candles_near(left, right, rendered.candle_style.tf_rel_ms)
             .iter()
-            .inspect(|_| {
-                #[cfg(test)]
-                FIGURE_SNAP_VISITED.with(|n| n.set(n.get() + 1));
-            })
             .flat_map(|row| candle_nodes(row, epoch, rendered.candle_style))
             .filter(|node| node.time_ms >= epoch + left && node.time_ms <= epoch + right);
         nearest_point(ticks.chain(candles), pointer, plot, projection, tolerance)
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    static FIGURE_SNAP_VISITED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Candle rows `nearest_figure_snap` inspected on this thread since the last call; resets it.
-#[cfg(test)]
-#[allow(dead_code)] // read by the prover's before/after measurement
-pub(crate) fn take_figure_snap_visited() -> u64 {
-    FIGURE_SNAP_VISITED.with(|n| n.replace(0))
 }
 
 #[cfg(test)]
