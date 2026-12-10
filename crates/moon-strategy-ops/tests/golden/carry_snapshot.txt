@@ -1,0 +1,72 @@
+[
+    SyncWithFolders {
+        rows: [
+            StrategySnapshot {
+                strategy_id: 10,
+                strategy_ver: 12,
+                last_date: 50,
+                checked: true,
+                kind: 0,
+                path: "dir/a",
+                fields: StrategyFields {
+                    names: [
+                        "StrategyName",
+                    ],
+                    entries: [
+                        (
+                            0,
+                            String(
+                                "alpha",
+                            ),
+                        ),
+                    ],
+                    unknown: None,
+                },
+            },
+            StrategySnapshot {
+                strategy_id: 20,
+                strategy_ver: 12,
+                last_date: 50,
+                checked: false,
+                kind: 0,
+                path: "",
+                fields: StrategyFields {
+                    names: [
+                        "StrategyName",
+                    ],
+                    entries: [
+                        (
+                            0,
+                            String(
+                                "beta",
+                            ),
+                        ),
+                    ],
+                    unknown: None,
+                },
+            },
+        ],
+        paths: [
+            "dir",
+            "dir/a",
+            "dir/empty",
+        ],
+    },
+    SetChecked {
+        strategy_id: 10,
+        checked: true,
+    },
+    SetChecked {
+        strategy_id: 20,
+        checked: false,
+    },
+    SendCheckedDelta,
+    Delete {
+        strategy_id: 30,
+        folder_path: "",
+    },
+    Delete {
+        strategy_id: 40,
+        folder_path: "",
+    },
+]

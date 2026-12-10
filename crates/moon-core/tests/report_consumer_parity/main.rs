@@ -1,4 +1,4 @@
-//! Old application paths compared with the shared pinned consumer snapshot.
+//! The `moon_core` re-export surface and the model crate render the same pinned snapshot.
 
 use moon_core::db::{
     OffsetSegment, QuoteBreakdown, QuoteCurrency, ReportAxis, ReportStamp, ValuationPart,
@@ -15,7 +15,7 @@ use moon_report_model::valuation::{
 
 mod fixture;
 
-/// Compare the old application paths with the snapshot shared by both consumers.
+/// Verify that the `moon_core` re-exports render the pinned model snapshot.
 #[test]
 fn report_consumer_matches_application_paths() {
     assert_eq!(fixture::render(), include_str!("expected.txt"));

@@ -49,8 +49,7 @@ impl StrategyMetadata {
     /// Returns:
     ///     The name EXACTLY as stored when it is not all whitespace, or `None` when it is. The
     ///     blank test trims; the returned value never does — a strategy name is what the user
-    ///     typed, and the same filter-without-rewrite shape is what `feed::strategies`'
-    ///     `strat_display_name` already uses.
+    ///     typed. `moon_strategy_ops::fields::strat_display_name` uses the same blank check.
     pub(super) fn display_name(&self) -> Option<String> {
         self.name
             .as_deref()

@@ -118,7 +118,7 @@ pub fn sanitize_core_groups(groups: &mut Vec<CoreGroup>) -> bool {
 ///
 /// Lives here beside the sanitizer rather than in the UI: it is the constructive half of the same
 /// uniqueness rule, and splitting the two across crates is how they drift apart. Deliberately NOT
-/// shared with `strategies::tree::ops::unique_name`, which leads with the ordinal (`(2) Base`)
+/// shared with `moon_strategy_ops::names::unique_name`, which leads with the ordinal (`(2) Base`)
 /// because the strategy column truncates from the right; here the trailing form reads better and
 /// the length cap is this type's own.
 ///

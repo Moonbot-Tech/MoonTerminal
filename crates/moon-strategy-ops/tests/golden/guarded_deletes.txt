@@ -1,0 +1,6 @@
+[
+    Delete {
+        strategy_id: 30,
+        folder_path: "",
+    },
+]

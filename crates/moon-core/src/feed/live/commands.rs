@@ -3,8 +3,7 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use moonproto::state::StratsState;
-use moonproto::{MoonClient, StrategyKind, StrategySchema, StrategySnapshot};
+use moonproto::MoonClient;
 
 use super::account_reconciliation::BALANCE_TRACE_LEVEL;
 use super::client_settings::{ClientSettingsSequence, ManualOrder, ManualOrderKind};
@@ -13,73 +12,40 @@ use super::shared_config::LiveSharedConfig;
 use super::telegram;
 use crate::config::ServerConfig;
 use crate::feed::assets::to_exchange_kind;
-use crate::feed::strategies::{fields_from_text, fv_from_str, storable_edits, strat_kind_name};
 use crate::feed::{
-    CoreCmd, FeedMsg, FeedTx, LatestMarketRole, MarketRoleAssignment, UpdateTarget, order_edit,
-    trade,
+    CoreCmd, FeedMsg, FeedTx, LatestMarketRole, MarketRoleAssignment, NewStrategySpec,
+    UpdateTarget, order_edit, trade,
 };
 use crate::util::now_unix_ms as now_ms;
 use moon_core_settings::CoreConfigEditEvent;
+use moon_strategy_ops::fields::{FieldOmission, OmittedField};
+use moon_strategy_ops::ops::{
+    self,
+    checked::CheckedFailure,
+    create::RestoreStrategy,
+    delete::{
+        DeleteRefused, delete_empty_folder as handle_delete_empty_folder,
+        delete_folder as handle_delete_folder, delete_if_unchanged as handle_delete_if_unchanged,
+    },
+    edit::{EditRefusal, StrategyFieldEdits},
+    folders::FolderOutcome,
+};
+use moon_strategy_ops::wire::StrategyWire;
 
 mod automation;
 mod chart_text;
 mod local_edits;
 mod moon_streamer;
-mod placement;
 
 pub(in crate::feed) use chart_text::ChartTextWanted;
 pub(super) use local_edits::LocalStratEdits;
-use local_edits::signaltype_to_kind_ordinal;
-pub(super) use placement::StrategyPlacementGuard;
-pub(crate) use placement::revision_stamp;
-#[cfg(test)]
-use placement::strategy_placements_unchanged;
-use placement::{anchor_on_core, plan_insert_positions};
+pub(super) use moon_strategy_ops::placement::PlacementGuard;
+pub(crate) use moon_strategy_ops::stamp::revision_stamp;
 
+#[cfg(test)]
+mod golden_drain;
 #[cfg(test)]
 mod tests;
-
-/// Guard every single-strategy deletion against the latest core state before queueing it.
-///
-/// Args:
-///     client: Live client whose snapshot is checked and through which the delete is sent.
-///     id: Strategy to delete.
-///
-/// Returns:
-///     `Ok` once moonproto took the delete; otherwise why it did not leave, for the log and for
-///     [`DeleteNotSent::report`].
-fn delete_stopped_strategy(client: &MoonClient, id: u64) -> Result<(), DeleteNotSent> {
-    let fail = |name: Option<String>, stop_first: bool, error: String| DeleteNotSent {
-        name: name.unwrap_or_else(|| format!("strat {id}")),
-        stop_first,
-        error,
-    };
-    let Some(snap) = client.snapshot() else {
-        return Err(fail(None, false, "no live strategy snapshot".into()));
-    };
-    // A strategy the core no longer lists also fails the guard below, but "stop it and uncheck
-    // it" would be the wrong remedy for it: it is gone already, deleted elsewhere or twice.
-    let Some(name) = snap
-        .strats()
-        .snapshot(id)
-        .map(crate::feed::strategies::strat_display_name)
-    else {
-        return Err(fail(
-            None,
-            false,
-            "the core no longer has this strategy".into(),
-        ));
-    };
-    let name = Some(name);
-    if let Err(error) = crate::automation::require_deletable(snap.strats(), id) {
-        return Err(fail(name, true, error.to_string()));
-    }
-    client
-        .strategies()
-        .delete(id, "")
-        .map_err(|error| fail(name, false, error.to_string()))?;
-    Ok(())
-}
 
 /// A single-strategy deletion that never left for the core.
 ///
@@ -88,25 +54,14 @@ fn delete_stopped_strategy(client: &MoonClient, id: u64) -> Result<(), DeleteNot
 /// would simply stay in the tree with no word why, only a log line. Only the user's own
 /// `CoreCmd::DeleteStrategy` reports it; the Analytics purge shows its own failure.
 #[derive(Debug)]
-struct DeleteNotSent {
-    /// Display name of the strategy, or `strat <id>` when the snapshot had no row for it.
-    name: String,
-    /// Whether the stopped-and-unchecked guard refused it, rather than the send failing.
-    stop_first: bool,
-    /// Why, as the log states it.
-    error: String,
-}
+struct DeleteNotSent(DeleteRefused);
 
 impl std::fmt::Display for DeleteNotSent {
-    /// The log text: the reason alone, since the caller's line already names the strategy id.
+    /// Forward the operation's reason to the terminal log.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.error)
+        self.0.fmt(f)
     }
 }
-
-/// Lets the station's MCP delete (`commands/automation.rs`) return it through `anyhow` as the
-/// tool's error, where no toast belongs.
-impl std::error::Error for DeleteNotSent {}
 
 impl DeleteNotSent {
     /// Queue the failure for the UI's Engine-action toast.
@@ -117,10 +72,10 @@ impl DeleteNotSent {
         let _ = tx.send(FeedMsg::EngineActions(vec![
             crate::feed::EngineActionResult::not_sent(
                 crate::feed::EngineActionKind::DeleteStrategy {
-                    name: self.name,
-                    stop_first: self.stop_first,
+                    name: self.0.name,
+                    stop_first: self.0.stop_first,
                 },
-                self.error,
+                self.0.error,
             ),
         ]));
     }
@@ -186,310 +141,206 @@ fn apply_latest_market_role(
     market_role.apply_if_needed(client, server_id);
 }
 
-/// Start the outgoing full-list sync from CONFIRMED state with every still-open edit's
-/// DESIRED snapshot laid back over it, and every still-open create/restore appended.
-///
-/// Since MoonProto 9c7b3d73 `stage_local_strategies_owned` no longer overwrites local state,
-/// `strats.snapshots()` is strictly core-confirmed. This guards against TWO distinct failure
-/// modes, and a reader who has only seen the first must not "simplify" the second step away:
-///
-/// - **Reverted field.** Rebuilding from confirmed state alone would re-send the PRE-EDIT value
-///   for every strategy whose previous edit has not yet been echoed, silently reverting the
-///   user's change on the wire.
-/// - **Vanished create/restore.** A still-open create or restore has, by construction, no
-///   confirmed counterpart yet — it exists only as an entry in `strategy_edits()` — so it is
-///   absent from `strats.snapshots()` entirely. Omitting step 2 below would drop it from the
-///   NEXT unrelated outgoing sync altogether, since `stage_local_snapshot_batch` rebuilds its
-///   whole `strategy_edits` map from whatever list this sends: a strategy missing from that list
-///   is not merely reverted, it stops existing.
-///
-/// Applies to a `Pending` edit and a `TimedOut` one alike, in both steps: a timeout is
-/// explicitly not a rejection in the upstream contract (a late core echo still confirms), so
-/// dropping a timed-out desired value here would convert a lost echo into a real revert or a
-/// real disappearance.
-///
-/// Returns the list, and whether the queued order it was given has been satisfied and can be
-/// retired.
-///
-/// Appended entries are sorted by `(submitted_at, strategy_id)` because `strategy_edits()` is a
-/// `HashMap` iterator with no stable order — an unsorted append would make the outgoing list
-/// order vary between runs.
-///
-/// One accepted side effect: re-staging resets `submitted_at` and `deadline` for every still-
-/// open edit, so an unrelated edit EXTENDS another's 45 s confirmation window. It can only ever
-/// extend, never cause a false `TimedOut`. It is not fixed here — the fix belongs upstream.
-fn overlay_pending_edits(
-    strats: &StratsState,
-    order: Option<&[u64]>,
-) -> (Vec<StrategySnapshot>, bool) {
-    let mut full: Vec<StrategySnapshot> = strats
-        .snapshots()
-        .map(
-            |confirmed| match strats.strategy_edit(confirmed.strategy_id) {
-                Some(edit) => edit.desired().clone(),
-                None => confirmed.clone(),
-            },
-        )
-        .collect();
-
-    let mut unconfirmed: Vec<_> = strats
-        .strategy_edits()
-        .filter(|(id, _)| strats.snapshot(*id).is_none())
-        .map(|(_, edit)| (edit.submitted_at(), edit.desired().clone()))
-        .collect();
-    unconfirmed.sort_by_key(|(submitted_at, snapshot)| (*submitted_at, snapshot.strategy_id));
-    full.extend(unconfirmed.into_iter().map(|(_, snapshot)| snapshot));
-
-    // The order this terminal last sent and the core has not answered yet. Without it every command
-    // here would rebuild the list in the CONFIRMED order and quietly undo a reorder still in
-    // flight — see [`QueuedOrder`].
-    if let Some(order) = order {
-        let ranks: std::collections::HashMap<u64, usize> = order
-            .iter()
-            .enumerate()
-            .map(|(rank, id)| (*id, rank))
-            .collect();
-        if crate::feed::strategy_order::resequence(&mut full, |sc| {
-            ranks.get(&sc.strategy_id).copied()
-        }) == 0
-        {
-            // The confirmed list already holds this sequence, so there is nothing left to owe. The
-            // second retirement rule, and the one that covers a core whose Full carries no order
-            // version at all: `last_modified` then never moves, and the version test alone would
-            // keep re-asserting a sequence the core had already applied.
-            return (full, true);
-        }
-    }
-
-    (full, false)
-}
-
-/// Apply one folder-tree edit and send it, choosing the base and refusing what cannot be sent.
-///
-/// The base is the newest tree this terminal knows: the one it last sent while the core has not
-/// answered, otherwise the core's confirmed one. That is the whole reason folder edits arrive here
-/// as intents — a tree assembled upstream is assembled from a snapshot that may already be stale,
-/// and the wire form deletes every folder it omits.
-///
-/// Refuses to send a tree moonproto would reject rather than discovering it as an error: some real
-/// MoonBot folder names cannot survive its validator at all (see [`crate::feed::CoreFolders`]), and
-/// on such a core a submission would be refused whole.
-///
-/// Args:
-///     client: The core's client.
-///     server_id: Core id, for the log.
-///     action: Log label.
-///     strategy_placements: Guard holding the tree this terminal last sent.
-///     edit: Rewrites the base into the desired tree.
-///
-/// Returns:
-///     Nothing; every refusal is logged where it happens.
-fn folder_edit(
-    client: &MoonClient,
-    server_id: u64,
-    action: &str,
-    subject: &str,
-    strategy_placements: &mut StrategyPlacementGuard,
-    edit: impl FnOnce(&[String]) -> Vec<String>,
-) {
-    let Some(snap) = client.snapshot() else {
-        log::warn!(
-            "core {} {action} folder {subject:?} skipped: strategy state is not ready",
-            crate::feed::core_label(server_id)
-        );
-        return;
-    };
-    let strats = snap.strats();
-    let last_modified = strats.folders_last_modified();
-    if last_modified == 0 {
-        log::info!(
-            "core {} {action} folder {subject:?} skipped: this core keeps no folder tree",
-            crate::feed::core_label(server_id)
-        );
-        return;
-    }
-    let confirmed: Vec<String> = strats.folder_paths().map(str::to_string).collect();
-    let base = strategy_placements.folder_base(confirmed, last_modified);
-    let desired = edit(&base);
-    // Validated the way moonproto validates it: a folder submission carries the tree, and the
-    // library checks every current strategy path alongside it.
-    let rows = strats.snapshots().map(|sc| sc.path.as_ref());
-    if !crate::feed::folder_tree::sendable(desired.iter().map(String::as_str).chain(rows)) {
-        log::warn!(
-            "core {} {action} folder {subject:?} skipped: this core's tree holds a path              MoonProto refuses",
-            crate::feed::core_label(server_id)
-        );
-        return;
-    }
-    let count = desired.len();
-    match client.strategies().sync_local_folders(desired.clone()) {
-        Ok(()) => {
-            strategy_placements.note_queued_folders(desired, last_modified);
-            log::info!(
-                "core {} {action} folder {subject:?}, {count} in the tree",
-                crate::feed::core_label(server_id)
-            );
-        }
-        Err(error) => log::warn!(
-            "core {} {action} folder {subject:?} failed: {error}",
+/// Report the same terminal log line for a shared full-list submission.
+fn log_sync(server_id: u64, action: &str, outcome: ops::SyncOutcome) {
+    match outcome.submission {
+        Some(Ok(())) => log::info!(
+            "core {} {action} {} strategies",
+            crate::feed::core_label(server_id),
+            outcome.changed
+        ),
+        Some(Err(error)) => log::warn!(
+            "core {} {action} strategies failed: {error}",
             crate::feed::core_label(server_id)
         ),
+        None => {}
     }
 }
 
-/// Join every relocated row to the run its destination folder ALREADY occupies.
-///
-/// Called after a move has rewritten `path`, so a folder the operator dropped rows into stays one
-/// contiguous group rather than two — the core asks for that (moonproto `docs/strats.md`, "Strategy
-/// Order"), and the tree places a folder where its first strategy appears, so a row left at its old
-/// index can drag a whole folder to a new place from a gesture that named neither.
-///
-/// Three rules keep it from moving anything it was not asked to:
-///
-///   * Only rows whose path actually CHANGED are considered. A drag that includes rows already in
-///     the destination leaves those exactly where they are.
-///   * The anchor is a row that was NOT part of this move. So a folder RENAME — where every row
-///     carrying the new name is one of the renamed ones — relocates nothing at all, and neither
-///     does a move into a folder that does not exist yet.
-///   * Rows joining the same run are placed in the order they were given, one after another.
-///
-/// Built as one rebuilding pass rather than a sequence of `remove`/`insert` calls. That is not a
-/// matter of cost: every removal shifts every later index, so a plan expressed in positions goes
-/// stale the moment two destinations interleave — which `ops::move_folder` and `ops::rename_folder`
-/// both produce — and the rows then land one slot early, splitting the very runs this repairs.
-/// Positions here are only ever read from the ORIGINAL list, and each row is emitted exactly once.
-///
-/// Args:
-///     full: The complete strategy set, already carrying the new paths.
-///     relocated: `(strategy id, new folder path)` for the rows whose folder actually changed.
-///
-/// Returns:
-///     Nothing; a row with no existing destination run to join is left untouched.
-fn regroup_moved(full: &mut Vec<StrategySnapshot>, relocated: &[(u64, String)]) {
-    let moved: std::collections::HashSet<u64> = relocated.iter().map(|(id, _)| *id).collect();
-    let index_of: std::collections::HashMap<u64, usize> = full
-        .iter()
-        .enumerate()
-        .map(|(at, sc)| (sc.strategy_id, at))
-        .collect();
-
-    // Per anchor row, the ids that follow it. The anchor is the LAST row of that destination this
-    // move did not touch; without one there is no run to join and the row is left alone.
-    let mut following: std::collections::HashMap<usize, Vec<u64>> =
-        std::collections::HashMap::new();
-    let mut joining: std::collections::HashSet<u64> = std::collections::HashSet::new();
-    for (id, path) in relocated {
-        if !index_of.contains_key(id) {
-            continue;
-        }
-        let anchor = full
-            .iter()
-            .rposition(|sc| sc.path.as_ref() == path && !moved.contains(&sc.strategy_id));
-        if let Some(anchor) = anchor {
-            following.entry(anchor).or_default().push(*id);
-            joining.insert(*id);
+/// Stage checkbox edits and report any individual wire refusals.
+fn handle_strategies_action(
+    wire: &impl StrategyWire,
+    server_id: u64,
+    checks: &[(u64, bool)],
+    start_stop: Option<bool>,
+) {
+    for failure in ops::checked::strategies_action(wire, checks, start_stop) {
+        let label = crate::feed::core_label(server_id);
+        match failure {
+            CheckedFailure::Set { id, checked, error } => {
+                log::warn!("core {label} set strategy {id} checked={checked} failed: {error}")
+            }
+            CheckedFailure::Delta(error) => {
+                log::warn!("core {label} send checked delta failed: {error}")
+            }
+            CheckedFailure::Start(error) => {
+                log::warn!("core {label} start strategies failed: {error}")
+            }
+            CheckedFailure::Stop(error) => {
+                log::warn!("core {label} stop strategies failed: {error}")
+            }
         }
     }
-    if joining.is_empty() {
+}
+
+/// Report field refusals, mark accepted edits, and return the number of missing IDs handled.
+fn handle_edit_fields(
+    wire: &impl StrategyWire,
+    server_id: u64,
+    strategy_placements: &mut PlacementGuard,
+    now: u64,
+    edits: &StrategyFieldEdits,
+    apply_to_orders: bool,
+    local_strat_edits: &mut LocalStratEdits,
+) -> usize {
+    let outcome = ops::edit::edit_fields(wire, strategy_placements, now, edits, apply_to_orders);
+    let mut missing = 0;
+    for refusal in outcome.refusals {
+        let label = crate::feed::core_label(server_id);
+        match refusal {
+            EditRefusal::Missing { id } => {
+                log::warn!(
+                    "core {label} edit strategy {id}: not sent, the core no longer has this strategy"
+                );
+                missing += 1;
+            }
+            EditRefusal::AbsentFields { id, names } => log::warn!(
+                "core {label} edit strategy {id}: not sent, the core's schema has no such field for this kind: {}",
+                names.join(", ")
+            ),
+            EditRefusal::InvalidValue { id, name, value } => log::warn!(
+                "core {label} edit strategy {id}: field {name} kept, {value:?} is not a value of its type"
+            ),
+        }
+    }
+    log_sync(server_id, "edit", outcome.sync);
+    for id in outcome.edited_ids {
+        local_strat_edits.mark(id);
+    }
+    missing
+}
+
+/// Wrap a refused delete so the user command can emit its Engine-action report.
+fn handle_delete(wire: &impl StrategyWire, id: u64) -> Result<(), DeleteNotSent> {
+    ops::delete::delete_stopped(wire, id).map_err(DeleteNotSent)
+}
+
+/// Create the requested rows and log the shared submission outcome.
+fn handle_create(
+    wire: &impl StrategyWire,
+    server_id: u64,
+    strategy_placements: &mut PlacementGuard,
+    now: u64,
+    specs: &[NewStrategySpec],
+) {
+    let outcome = ops::create::create_batch(wire, server_id, strategy_placements, now, specs);
+    for (spec, item) in specs.iter().zip(&outcome.items) {
+        if *item == ops::create::CreateItem::FolderPathTooLong {
+            let label = crate::feed::core_label(server_id);
+            log::warn!(
+                "core {label} create strategy: not sent, folder path is {} bytes (maximum 255)",
+                spec.folder_path.len()
+            );
+        }
+    }
+    for refusal in outcome.refusals {
+        log_omitted_fields(server_id, "create", refusal.id, &refusal.fields);
+    }
+    log_sync(server_id, "create", outcome.sync);
+}
+
+/// Log the restore attempt and let the drain mark local origin only on acceptance.
+fn handle_restore(
+    wire: &impl StrategyWire,
+    server_id: u64,
+    strategy_placements: &mut PlacementGuard,
+    now: u64,
+    restore: RestoreStrategy<'_>,
+) -> bool {
+    let id = restore.id;
+    let outcome = ops::create::restore(wire, strategy_placements, now, restore);
+    log_omitted_fields(server_id, "restore", id, &outcome.refusals);
+    let queued = outcome.sync.queued();
+    log_sync(server_id, "restore", outcome.sync);
+    queued
+}
+
+/// Keep conversion diagnostics at the core boundary with the historical levels and wording.
+fn log_omitted_fields(server_id: u64, operation: &str, id: u64, fields: &[OmittedField]) {
+    if fields.is_empty() {
         return;
     }
-
-    let mut slots: Vec<Option<StrategySnapshot>> =
-        std::mem::take(full).into_iter().map(Some).collect();
-    let mut rebuilt: Vec<StrategySnapshot> = Vec::with_capacity(slots.len());
-    for at in 0..slots.len() {
-        let Some(id) = slots[at].as_ref().map(|sc| sc.strategy_id) else {
-            continue;
-        };
-        if joining.contains(&id) {
-            // Emitted behind its anchor instead, wherever that sits.
-            continue;
-        }
-        let Some(row) = slots[at].take() else {
-            continue;
-        };
-        rebuilt.push(row);
-        let Some(ids) = following.get(&at) else {
-            continue;
-        };
-        for id in ids {
-            if let Some(row) = index_of.get(id).and_then(|from| slots[*from].take()) {
-                rebuilt.push(row);
-            }
+    let label = crate::feed::core_label(server_id);
+    let mut dropped = Vec::new();
+    let mut service = Vec::new();
+    for OmittedField {
+        name,
+        value,
+        reason,
+    } in fields
+    {
+        match reason {
+            FieldOmission::Absent => dropped.push(name.as_str()),
+            FieldOmission::Service => service.push(name.as_str()),
+            FieldOmission::InvalidValue if !value.trim().is_empty() => log::warn!(
+                "core {label} {operation} strategy {id}: field {name} omitted, {value:?} is not a value of its type"
+            ),
+            FieldOmission::InvalidValue => {}
         }
     }
-    *full = rebuilt;
+    if !dropped.is_empty() {
+        log::info!(
+            "core {label} {operation} strategy {id}: dropped fields the schema does not show: {}",
+            dropped.join(", ")
+        );
+    }
+    if !service.is_empty() {
+        log::debug!(
+            "core {label} {operation} strategy {id}: dropped Moonbot service fields: {}",
+            service.join(", ")
+        );
+    }
 }
 
-/// Shared strategy-sync path: load the COMPLETE current set, let `build` edit it (patch fields,
-/// change paths, or add entries), and send ONE `sync_local_strategies` plus a log entry if
-/// anything changed. `build` returns the number of affected entries and increments `last_date`
-/// (the Delphi rollback guard) on changed snapshots itself.
-/// Returns whether the sync was actually ACCEPTED by the client queue: a caller that records the
-/// change somewhere else — `local_strat_edits`, say — must not claim it happened when the send
-/// failed or when `build` changed nothing.
-/// `apply_to_orders` selects the one-shot flagged sync for field edits, which carry no folders.
-#[must_use]
-fn rebuild_sync(
-    client: &MoonClient,
+/// Report any omitted folder rebase and the row submission result.
+fn handle_move(
+    wire: &impl StrategyWire,
     server_id: u64,
-    action: &str,
-    strategy_placements: &mut StrategyPlacementGuard,
-    folders: Option<Vec<String>>,
-    apply_to_orders: bool,
-    build: impl FnOnce(&mut Vec<StrategySnapshot>, Option<&StrategySchema>, u64) -> usize,
-) -> bool {
-    if let Some(snap) = client.snapshot() {
-        let strats = snap.strats();
-        let schema = strats.strategy_schema();
-        let now = now_ms() as u64;
-        // Read before the list is built: it is both the baseline the queued order is judged against
-        // and the one recorded with the next send.
-        let last_modified = strats.last_modified();
-        let (mut full, order_satisfied) =
-            overlay_pending_edits(strats, strategy_placements.pending_order(last_modified));
-        if order_satisfied {
-            strategy_placements.retire_order();
+    strategy_placements: &mut PlacementGuard,
+    now: u64,
+    moves: &[(u64, String)],
+    rebase: Option<(String, String)>,
+) {
+    let outcome = ops::folders::move_strategies(wire, strategy_placements, now, moves, rebase);
+    if let Some((old_key, new_key)) = outcome.omitted_rebase {
+        log::warn!(
+            "core {} move {old_key:?} -> {new_key:?}: folder tree left out, a                              path MoonProto refuses",
+            crate::feed::core_label(server_id)
+        );
+    }
+    log_sync(server_id, "move", outcome.sync);
+}
+
+/// Report a standalone folder-tree operation using the terminal's action text.
+fn log_folder_edit(server_id: u64, action: &str, subject: &str, outcome: FolderOutcome) {
+    let label = crate::feed::core_label(server_id);
+    match outcome {
+        FolderOutcome::StateUnavailable => log::warn!(
+            "core {label} {action} folder {subject:?} skipped: strategy state is not ready"
+        ),
+        FolderOutcome::Unversioned => log::info!(
+            "core {label} {action} folder {subject:?} skipped: this core keeps no folder tree"
+        ),
+        FolderOutcome::InvalidPath => log::warn!(
+            "core {label} {action} folder {subject:?} skipped: this core's tree holds a path              MoonProto refuses"
+        ),
+        FolderOutcome::Submitted(count) => {
+            log::info!("core {label} {action} folder {subject:?}, {count} in the tree")
         }
-        let changed = build(&mut full, schema, now);
-        // A folder tree is worth a snapshot on its own: a rename whose rows all vanished between
-        // queueing and here still has to take the emptied folder with it.
-        if changed > 0 || folders.is_some() {
-            let placements = full
-                .iter()
-                .map(|strategy| (strategy.strategy_id, strategy.path.to_string()))
-                .collect();
-            let sequence: Vec<u64> = full.iter().map(|strategy| strategy.strategy_id).collect();
-            // One snapshot for both when a folder tree comes along: the core applies the
-            // strategy changes first and the newer tree second, which is what removes a folder the
-            // strategies have just left. Sent as two commands they could arrive the other way
-            // round, and the core would then refuse to drop a folder that still held rows.
-            let queued = match folders {
-                Some(paths) => client
-                    .strategies()
-                    .sync_local_strategies_with_folders(full, paths),
-                None if apply_to_orders => client
-                    .strategies()
-                    .sync_local_strategies_and_apply_to_orders(full),
-                None => client.strategies().sync_local_strategies(full),
-            };
-            match queued {
-                Ok(()) => {
-                    strategy_placements.note_queued_sync(placements, sequence, last_modified);
-                    log::info!(
-                        "core {} {action} {changed} strategies",
-                        crate::feed::core_label(server_id)
-                    );
-                    return true;
-                }
-                Err(error) => log::warn!(
-                    "core {} {action} strategies failed: {error}",
-                    crate::feed::core_label(server_id)
-                ),
-            }
+        FolderOutcome::Rejected(error) => {
+            log::warn!("core {label} {action} folder {subject:?} failed: {error}")
         }
     }
-    false
 }
 
 /// Drains one bounded coordinator-command batch while applying the latest market role separately.
@@ -514,7 +365,7 @@ pub(super) fn drain_commands(
     orders_mutated: &mut bool,
     problems_relist: &mut bool,
     local_strat_edits: &mut LocalStratEdits,
-    strategy_placements: &mut StrategyPlacementGuard,
+    strategy_placements: &mut PlacementGuard,
     client_settings_sequence: &mut ClientSettingsSequence,
     shared_config_sequence: &mut LiveSharedConfig,
     core_config_events: &mut Vec<CoreConfigEditEvent>,
@@ -585,43 +436,7 @@ pub(super) fn drain_commands(
             }
             Ok(CoreCmd::SetMarket { .. }) => {}
             Ok(CoreCmd::StrategiesAction { checks, start_stop }) => {
-                // Start/Stop carries the pending checkbox edits in the same command.
-                for (id, checked) in &checks {
-                    if let Err(error) = client.strategies().set_checked(*id, *checked) {
-                        log::warn!(
-                            "core {} set strategy {id} checked={checked} failed: {error}",
-                            crate::feed::core_label(server.id)
-                        );
-                    }
-                }
-                if start_stop.is_none() && !checks.is_empty() {
-                    if let Err(error) = client.strategies().send_checked_delta() {
-                        log::warn!(
-                            "core {} send checked delta failed: {error}",
-                            crate::feed::core_label(server.id)
-                        );
-                    }
-                }
-                // With no engine action the checkbox sync above is sufficient.
-                match start_stop {
-                    Some(true) => {
-                        if let Err(error) = client.strategies().start() {
-                            log::warn!(
-                                "core {} start strategies failed: {error}",
-                                crate::feed::core_label(server.id)
-                            );
-                        }
-                    }
-                    Some(false) => {
-                        if let Err(error) = client.strategies().stop() {
-                            log::warn!(
-                                "core {} stop strategies failed: {error}",
-                                crate::feed::core_label(server.id)
-                            );
-                        }
-                    }
-                    None => {}
-                }
+                handle_strategies_action(client, server.id, &checks, start_stop);
                 log::info!(
                     "core {} strategies action: checks={} start_stop={:?}",
                     crate::feed::core_label(server.id),
@@ -633,113 +448,17 @@ pub(super) fn drain_commands(
                 edits,
                 apply_to_orders,
             }) => {
-                // Which strategies this command actually changed, filled inside the rebuild below.
-                // Claiming an id as locally edited before knowing that would hand `strat_db` a
-                // 30 s window in which a genuinely EXTERNAL change is stamped `origin = "local"`.
-                let mut edited_ids: Vec<u64> = Vec::new();
-                // `sync_local_strategies` SYNCHRONIZES THE ENTIRE local set (moonproto calls
-                // replace_with_snapshots). Patch EVERY entry listed in `edits` in one pass and
-                // issue one sync; separate commands for one core's strategies would overwrite
-                // each other.
-                let queued = rebuild_sync(
+                handle_edit_fields(
                     client,
                     server.id,
-                    "edit",
                     strategy_placements,
-                    // No folder tree: these edit rows, never the set of folders.
-                    None,
+                    now_ms() as u64,
+                    &edits,
                     apply_to_orders,
-                    |full, schema, now| {
-                        let mut edited = 0usize;
-                        for sc in full.iter_mut() {
-                            let Some((_, changes)) =
-                                edits.iter().find(|(id, _)| *id == sc.strategy_id)
-                            else {
-                                continue;
-                            };
-                            let mut applied = 0usize;
-                            // Visibility follows the kind the strategy has once this edit lands.
-                            let kind = changes
-                                .iter()
-                                .find(|(n, _)| n.eq_ignore_ascii_case("SignalType"))
-                                .and_then(|(_, sig)| signaltype_to_kind_ordinal(schema, sig))
-                                .map_or(sc.kind(), StrategyKind::from_ordinal);
-                            let (storable, dropped) = storable_edits(schema, kind, changes);
-                            if !dropped.is_empty() {
-                                log::warn!(
-                                    "core {} edit strategy {}: not sent, the core's schema has no such field for this kind: {}",
-                                    crate::feed::core_label(server.id),
-                                    sc.strategy_id,
-                                    dropped.join(", ")
-                                );
-                            }
-                            for (name, val) in storable {
-                                let existing = sc.fields.get(&name).cloned();
-                                let stype = schema.and_then(|s| s.field(&name)).map(|f| f.type_id);
-                                let Some(value) = fv_from_str(existing.as_ref(), stype, val) else {
-                                    // Leave the field at its current value. Inserting a fallback
-                                    // here would send a number the user never typed, and the core
-                                    // would answer with its own default for it.
-                                    log::warn!(
-                                        "core {} edit strategy {}: field {name} kept, {val:?} is not a value of its type",
-                                        crate::feed::core_label(server.id),
-                                        sc.strategy_id
-                                    );
-                                    continue;
-                                };
-                                sc.fields.insert(name.as_str(), value);
-                                applied += 1;
-                            }
-                            // Every field was rejected: this strategy is untouched, so it must not
-                            // claim a new `last_date` and must not make the batch look changed.
-                            if applied == 0 {
-                                continue;
-                            }
-                            edited_ids.push(sc.strategy_id);
-                            // Changing SignalType changes the strategy kind. The snapshot stores the
-                            // kind in a separate `pub(crate)` byte rather than a field, so rebuild it
-                            // with the new `kind`; otherwise the tree's kind badge stays stale.
-                            if let Some((_, sig)) = changes
-                                .iter()
-                                .find(|(n, _)| n.eq_ignore_ascii_case("SignalType"))
-                            {
-                                if let Some(ord) = signaltype_to_kind_ordinal(schema, sig) {
-                                    if ord != sc.kind().ordinal() {
-                                        *sc = StrategySnapshot::new(
-                                            sc.strategy_id,
-                                            sc.strategy_ver,
-                                            sc.last_date,
-                                            sc.checked,
-                                            StrategyKind::from_ordinal(ord),
-                                            sc.path.clone(),
-                                            sc.fields.clone(),
-                                        );
-                                    }
-                                }
-                            }
-                            // Deliberately not bumping `strategy_ver`: moonproto's `same_revision`
-                            // compares `last_date` AND `strategy_ver`. We send back the last
-                            // core-confirmed `strategy_ver` untouched, so if the core preserves it
-                            // the echo matches and the edit resolves to `Confirmed`. Bumping it
-                            // locally would be strictly worse — if the core does not preserve it,
-                            // the echo matches neither `same_revision` nor
-                            // `revision_strictly_dominates`, the edit resolves to nothing, and every
-                            // successful edit would sit `Pending` until it reported `TimedOut` at
-                            // 45 s. The Delphi rollback guard is `>=` on both fields, so bumping
-                            // `last_date` alone already wins it.
-                            sc.last_date = now.max(sc.last_date + 1);
-                            edited += 1;
-                        }
-                        edited
-                    },
+                    local_strat_edits,
                 );
-                if queued {
-                    for id in edited_ids {
-                        local_strat_edits.mark(id);
-                    }
-                }
             }
-            Ok(CoreCmd::DeleteStrategy { id }) => match delete_stopped_strategy(client, id) {
+            Ok(CoreCmd::DeleteStrategy { id }) => match handle_delete(client, id) {
                 Ok(()) => log::info!(
                     "core {} delete strategy {id}",
                     crate::feed::core_label(server.id)
@@ -756,8 +475,10 @@ pub(super) fn drain_commands(
                 id,
                 expected_placements,
             }) => {
-                if strategy_placements.allows(client, expected_placements) {
-                    if let Err(error) = delete_stopped_strategy(client, id) {
+                if let Some(result) =
+                    handle_delete_if_unchanged(client, strategy_placements, id, expected_placements)
+                {
+                    if let Err(error) = result {
                         log::warn!(
                             "core {} delete unchanged strategy {id} failed: {error}",
                             crate::feed::core_label(server.id)
@@ -778,9 +499,7 @@ pub(super) fn drain_commands(
                 }
             }
             Ok(CoreCmd::DeleteFolder { path }) => {
-                // `TStratDelete(strategy_id=0, folder_path=path)` deletes an EMPTY folder; a
-                // populated one is refused by the core with a log line and no reply event.
-                if let Err(error) = client.strategies().delete(0, path.as_str()) {
+                if let Err(error) = handle_delete_folder(client, &path) {
                     log::warn!(
                         "core {} delete folder {path} failed: {error}",
                         crate::feed::core_label(server.id)
@@ -795,11 +514,13 @@ pub(super) fn drain_commands(
                 path,
                 expected_placements,
             }) => {
-                if strategy_placements.allows(client, expected_placements) {
-                    // MoonProto has no atomic delete-if-empty precondition. This last local guard
-                    // covers both its live snapshot and queued full-list syncs; an external client
-                    // can still change the folder after this check.
-                    if let Err(error) = client.strategies().delete(0, path.as_str()) {
+                if let Some(result) = handle_delete_empty_folder(
+                    client,
+                    strategy_placements,
+                    &path,
+                    expected_placements,
+                ) {
+                    if let Err(error) = result {
                         log::warn!(
                             "core {} delete empty folder {path} failed: {error}",
                             crate::feed::core_label(server.id)
@@ -820,61 +541,12 @@ pub(super) fn drain_commands(
             Ok(CoreCmd::CreateStrategies { specs }) => {
                 // New ids are assigned inside `rebuild_sync` (max + 1), so mark an edit to any id.
                 local_strat_edits.mark_all();
-                // Add new snapshots to the complete set. The id is max + 1 for the TARGET core,
-                // which is safe for cross-core paste. Parse fields from strings according to the
-                // schema type, as `fv_from_str` does for edits, with `existing=None`.
-                //
-                // The answer is ignored deliberately: `mark_all` above cannot be narrowed to ids
-                // that do not exist yet, so there is nothing here to withhold on a failed send.
-                let _ = rebuild_sync(
+                handle_create(
                     client,
                     server.id,
-                    "create",
                     strategy_placements,
-                    // No folder tree: these edit rows, never the set of folders.
-                    None,
-                    false,
-                    |full, schema, now| {
-                        let mut next_id = full.iter().map(|s| s.strategy_id).max().unwrap_or(0) + 1;
-                        let ver = revision_stamp(full);
-                        // Plan the whole batch before insertion because each insertion shifts every
-                        // later position; id assignment still scans the complete vector.
-                        let ids: Vec<u64> = full.iter().map(|s| s.strategy_id).collect();
-                        // The drain knows the destination core authoritatively, so it is the safe
-                        // boundary for rejecting a foreign placement anchor.
-                        let anchors: Vec<Option<u64>> = specs
-                            .iter()
-                            .map(|spec| anchor_on_core(spec.insert_after, server.id))
-                            .collect();
-                        let positions = plan_insert_positions(&ids, &anchors);
-                        // `next_id` is the next strategy id, not a loop index. The suggested zip
-                        // recomputes that start and is harder to see fail closed.
-                        #[allow(clippy::explicit_counter_loop)]
-                        for (spec, at) in specs.iter().zip(positions) {
-                            let id = next_id;
-                            next_id += 1;
-                            let fields = fields_from_text(
-                                schema,
-                                StrategyKind::from_ordinal(spec.kind_ordinal),
-                                &spec.fields,
-                                server.id,
-                                &format!("create strategy {id}"),
-                            );
-                            full.insert(
-                                at,
-                                StrategySnapshot::new(
-                                    id,
-                                    ver,
-                                    now,
-                                    false,
-                                    StrategyKind::from_ordinal(spec.kind_ordinal),
-                                    spec.folder_path.clone(),
-                                    fields,
-                                ),
-                            );
-                        }
-                        specs.len()
-                    },
+                    now_ms() as u64,
+                    &specs,
                 );
             }
             Ok(CoreCmd::RestoreStrategy {
@@ -883,160 +555,42 @@ pub(super) fn drain_commands(
                 folder_path,
                 fields,
             }) => {
-                let queued = rebuild_sync(
+                if handle_restore(
                     client,
                     server.id,
-                    "restore",
                     strategy_placements,
-                    // No folder tree: these edit rows, never the set of folders.
-                    None,
-                    false,
-                    |full, schema, now| {
-                        // It is already live (double-click in the menu or an echo), so do not duplicate it.
-                        if full.iter().any(|s| s.strategy_id == id) {
-                            return 0;
-                        }
-                        let f = fields_from_text(
-                            schema,
-                            StrategyKind::from_ordinal(kind_ordinal),
-                            &fields,
-                            server.id,
-                            &format!("restore strategy {id}"),
-                        );
-                        full.push(StrategySnapshot::new(
-                            id,
-                            revision_stamp(full),
-                            now,
-                            false, // A restored strategy is always UNCHECKED and must be enabled deliberately.
-                            StrategyKind::from_ordinal(kind_ordinal),
-                            folder_path.clone(),
-                            f,
-                        ));
-                        1
+                    now_ms() as u64,
+                    RestoreStrategy {
+                        id,
+                        kind_ordinal,
+                        folder_path: &folder_path,
+                        fields: &fields,
                     },
-                );
-                if queued {
+                ) {
                     local_strat_edits.mark(id);
                 }
             }
             Ok(CoreCmd::MoveStrategies { moves, rebase }) => {
-                // The folder half, built HERE from the newest tree this terminal knows. Declined
-                // whole — leaving the strategies to travel alone — when the result is something
-                // MoonProto would refuse, because it validates the bundle as one: a tree it will
-                // not take would otherwise turn a working rename into a refusal that moves nothing.
-                let planned = rebase.and_then(|(old_key, new_key)| {
-                    let snap = client.snapshot()?;
-                    let strats = snap.strats();
-                    let last_modified = strats.folders_last_modified();
-                    if last_modified == 0 {
-                        return None;
-                    }
-                    let confirmed: Vec<String> =
-                        strats.folder_paths().map(str::to_string).collect();
-                    let base = strategy_placements.folder_base(confirmed, last_modified);
-                    let desired = crate::feed::folder_tree::rebase(&base, &old_key, &new_key);
-                    // Every path the submission carries goes through the same validator as the
-                    // tree — the folders, the rows as they stand, and the paths this move is about
-                    // to give them, which is where a name the operator just typed shows up.
-                    let rows = strats.snapshots().map(|sc| sc.path.as_ref());
-                    let targets = moves.iter().map(|(_, path)| path.as_str());
-                    let sendable = crate::feed::folder_tree::sendable(
-                        desired
-                            .iter()
-                            .map(String::as_str)
-                            .chain(rows)
-                            .chain(targets),
-                    );
-                    if !sendable {
-                        log::warn!(
-                            "core {} move {old_key:?} -> {new_key:?}: folder tree left out, a                              path MoonProto refuses",
-                            crate::feed::core_label(server.id)
-                        );
-                        return None;
-                    }
-                    Some((desired, last_modified))
-                });
-                let folders = planned.as_ref().map(|(desired, _)| desired.clone());
-                // Change `path` and increment `last_date` for the selected strategies in one sync.
-                let queued = rebuild_sync(
+                handle_move(
                     client,
                     server.id,
-                    "move",
                     strategy_placements,
-                    folders,
-                    false,
-                    |full, _schema, now| {
-                        let mut changed = 0usize;
-                        let mut relocated: Vec<(u64, String)> = Vec::new();
-                        for sc in full.iter_mut() {
-                            if let Some((_, new_path)) =
-                                moves.iter().find(|(id, _)| *id == sc.strategy_id)
-                            {
-                                if sc.path.as_ref() != new_path.as_str() {
-                                    relocated.push((sc.strategy_id, new_path.clone()));
-                                }
-                                sc.path = new_path.as_str().into();
-                                sc.last_date = now.max(sc.last_date + 1);
-                                changed += 1;
-                            }
-                        }
-                        regroup_moved(full, &relocated);
-                        changed
-                    },
+                    now_ms() as u64,
+                    &moves,
+                    rebase,
                 );
-                // Recorded only once the queue has taken it. A tree noted before the send would
-                // become the base of the NEXT folder edit while the core never received it.
-                if let (true, Some((desired, base))) = (queued, planned) {
-                    strategy_placements.note_queued_folders(desired, base);
-                }
             }
             Ok(CoreCmd::AddFolder { path }) => {
-                folder_edit(
-                    client,
-                    server.id,
-                    "add",
-                    &path,
-                    strategy_placements,
-                    |base| crate::feed::folder_tree::with_added(base, &path),
-                );
+                let outcome = ops::folders::add_folder(client, strategy_placements, &path);
+                log_folder_edit(server.id, "add", &path, outcome);
             }
             Ok(CoreCmd::RemoveFolder { path }) => {
-                folder_edit(
-                    client,
-                    server.id,
-                    "remove",
-                    &path,
-                    strategy_placements,
-                    |base| crate::feed::folder_tree::without(base, &path),
-                );
+                let outcome = ops::folders::remove_folder(client, strategy_placements, &path);
+                log_folder_edit(server.id, "remove", &path, outcome);
             }
             Ok(CoreCmd::ReorderStrategies { order }) => {
-                // The new SEQUENCE is the whole edit: no field is patched and no `last_date` moves,
-                // because moonproto versions strategy order separately from per-strategy edit
-                // dates and reads the order off the row sequence of the Full snapshot this sends.
-                let _ = rebuild_sync(
-                    client,
-                    server.id,
-                    "reorder",
-                    strategy_placements,
-                    None,
-                    false,
-                    |full, _schema, _now| {
-                        let ranks: std::collections::HashMap<u64, usize> = order
-                            .iter()
-                            .enumerate()
-                            .map(|(rank, id)| (*id, rank))
-                            .collect();
-                        // Counted against the list as this terminal last left it — `full`
-                        // arrives already carrying any order still owed to the core — so pressing
-                        // Down and then Up inside one round trip is seen for what it is: a real
-                        // change back, rather than a no-op against a confirmed order the core is
-                        // no longer holding.
-                        crate::feed::strategy_order::resequence(full, |sc| {
-                            ranks.get(&sc.strategy_id).copied()
-                        })
-                    },
-                );
+                let outcome = ops::reorder::reorder(client, strategy_placements, &order);
+                log_sync(server.id, "reorder", outcome);
             }
             Ok(CoreCmd::TransferAsset {
                 asset,

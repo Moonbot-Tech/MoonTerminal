@@ -1,0 +1,15 @@
+[
+    SyncFolders {
+        paths: [
+            "dir",
+            "dir/a",
+            "dir/b",
+        ],
+    },
+    SyncFolders {
+        paths: [
+            "dir",
+            "dir/b",
+        ],
+    },
+]

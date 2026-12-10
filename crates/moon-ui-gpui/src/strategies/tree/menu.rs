@@ -5,6 +5,7 @@ use super::super::*;
 use super::ops;
 use super::ui::{ContextMenu, MenuTarget};
 use moon_core::feed::strategy_path;
+use moon_strategy_ops::plan::{MoveStep, rows_under};
 use moon_ui::{MoonContextMenuWindowExt as _, MoonWindowExt as _};
 use rust_i18n::t;
 
@@ -18,7 +19,7 @@ const MENU_MAX_WIDTH: f32 = 560.0;
 
 /// Pure reorder-menu model shared by folder and strategy rows.
 struct ReorderEntry {
-    step: ops::MoveStep,
+    step: MoveStep,
     key: &'static str,
     label: String,
     right_label: String,
@@ -80,14 +81,14 @@ fn folder_delete_entry(
 fn reorder_entries(up: bool, down: bool, empty_folder: bool) -> [ReorderEntry; 2] {
     [
         (
-            ops::MoveStep::Up,
+            MoveStep::Up,
             "move-up",
             "strat.menu_move_up",
             "strat.move_up_chord",
             up,
         ),
         (
-            ops::MoveStep::Down,
+            MoveStep::Down,
             "move-down",
             "strat.menu_move_down",
             "strat.move_down_chord",
@@ -342,7 +343,7 @@ impl StrategiesView {
                     let store = self.backend.read(cx).session.store();
                     store
                         .core(core)
-                        .map(|cd| ops::delete_block(&ops::rows_under(&cd.strategies, path)))
+                        .map(|cd| ops::delete_block(&rows_under(&cd.strategies, path)))
                         .unwrap_or(None)
                 };
                 let delete_entry = folder_delete_entry(

@@ -335,7 +335,7 @@ pub(super) fn build_core_root(
         // neighbours — so ordering the filtered list would draw an arrangement the planner, which
         // reads the whole one, does not agree with.
         let mut all: Vec<&StrategyRow> = cd.strategies.iter().collect();
-        moon_core::feed::strategy_order::resequence(&mut all, |row| pending.rank(row.id));
+        moon_strategy_ops::order::resequence(&mut all, |row| pending.rank(row.id));
         // Folder headings must follow the sent order too, including when their first row is hidden.
         counts = FolderCounts::default();
         row_ranks.clear();

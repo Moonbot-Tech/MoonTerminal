@@ -39,6 +39,7 @@ feature — a row in the map, a new user word — a row in the dictionary.
 - `crates/moon-tape-model` — the Tuner's trade model: replays closed trades on recorded tape,
   compares the replay with the reported fills, and searches strategy settings; the terminal reads
   reports, ticks, quotes and candles and passes them in (`moon-core` re-exports its API).
+- `crates/moon-strategy-ops` — plans changes to strategy sets, submits them through MoonProto, transfers snapshots, and copies strategies between cores.
 - `crates/moon-tg` — Telegram bot reports, navigation and Mini App routes,
   shared by the terminal and the station through `TgHost`; transport stays in
   `moon-core::telegram`.

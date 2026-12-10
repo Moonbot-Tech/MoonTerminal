@@ -12,7 +12,7 @@ fn split_and_join_roundtrip() {
 
 /// A slash surrounded by folder-name whitespace remains part of that segment.
 ///
-/// Plausible edit this catches: replacing `strategy_path.rs:path_segments` with an unconditional split
+/// Plausible edit this catches: replacing `path_segments` with an unconditional split
 /// produces three segments for the real path below, making tree operations address folders that
 /// MoonBot does not have. The owning function documents the complete separator rule.
 #[test]

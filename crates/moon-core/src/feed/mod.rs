@@ -6,7 +6,6 @@ mod conn_verdict;
 mod core_label;
 pub mod core_order_lines;
 pub mod fault_keys;
-pub mod folder_tree;
 pub mod live;
 mod mode_advice;
 pub mod news;
@@ -19,8 +18,6 @@ mod retry;
 pub mod station;
 mod strategies;
 pub mod strategy_deps;
-pub mod strategy_order;
-pub mod strategy_path;
 pub mod synth;
 pub(crate) mod trade;
 pub mod trade_sound;
@@ -32,11 +29,16 @@ pub use core_order_lines::{CoreLineFigure, CoreLineSegment, CoreOrderLines};
 pub use live::{percentage_stop_price, percentage_take_price};
 pub use mode_advice::{SiblingOutcome, suggest_alternate_mode};
 pub use moon_core_settings::FieldMask;
+pub(crate) use moon_strategy_ops::fields::strat_display_name;
+pub use moon_strategy_ops::fields::{
+    field_text_is_valid, strat_kind_name, strategy_kind_is_hidden,
+};
+pub use moon_strategy_ops::plan::NewStrategySpec;
+pub use moon_strategy_ops::{folders as folder_tree, path as strategy_path};
 pub use news::{NewsItem, NewsSnapshot};
 pub use order_gate::FeedRx;
 pub use report_traces::{ArchivedLineKind, ArchivedOrderTrace, ReportTracesOutcome};
-pub use strategies::{field_text_is_valid, strat_kind_name, strategy_kind_is_hidden};
-pub(crate) use strategies::{fmt_field, strat_display_name};
+pub(crate) use strategies::fmt_field;
 pub use types::*;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -381,32 +383,6 @@ impl FeedTx {
     }
 }
 
-/// Specification for a new strategy created or pasted by the UI.
-///
-/// `fields` contains UI-formatted strings, as in `EditStrategyFields`, and the strategy name is
-/// stored in the `"StrategyName"` field. The feed converts the strings to `FieldValue` entries
-/// using the kind schema and assigns a new `strategy_id`.
-#[derive(Debug, Clone)]
-pub struct NewStrategySpec {
-    pub kind_ordinal: u8,
-    pub folder_path: String,
-    pub fields: Vec<(String, String)>,
-    /// `(core, strategy id)` this strategy should sit immediately after; `None` appends.
-    ///
-    /// A copy belongs beside its source, not at the bottom of a list that can run to a hundred
-    /// strategies. A PLACEMENT REQUEST, not a durable guarantee: moonproto keeps the snapshot
-    /// order it is handed and an echo never reorders an id it already knows, so the position
-    /// holds for the session — but a core reconnect or a terminal restart rebuilds the list in
-    /// the server's own wire order, which is the Delphi core's and outside this terminal's say.
-    ///
-    /// CORE-QUALIFIED on purpose. Strategy ids are small per-core sequences, so an id borrowed
-    /// from another core almost certainly EXISTS on the destination — it just belongs to an
-    /// unrelated strategy, and the copy would land silently beside that one. Carrying the core
-    /// lets the drain drop a foreign anchor where `server.id` is known, instead of asking every
-    /// producer to remember the rule.
-    pub insert_after: Option<(u64, u64)>,
-}
-
 /// Whether an order holds a position, which is also when the core owns its stops.
 ///
 /// Moonbot materializes a stop INTO the order at the fill (`StopLoss applied` from
@@ -586,7 +562,7 @@ pub enum CoreCmd {
     /// clones the full snapshot, patches every listed strategy, and sends one
     /// `sync_local_strategies`. Separate commands are unsafe because each sync replaces the full
     /// set, so the second sync would overwrite the first edit. A name the core's schema does not
-    /// show for the strategy's kind is not sent (`strategies::storable_edits`, #1160): the core
+    /// show for the strategy's kind is not sent (`moon_strategy_ops::fields::storable_edits`, #1160): the core
     /// could not store it, and its absence from the echo would resolve the edit `Adjusted`.
     EditStrategyFields {
         edits: Vec<(u64, Vec<(String, String)>)>,

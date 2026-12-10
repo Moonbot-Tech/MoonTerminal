@@ -27,6 +27,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::feed::live::wire::StrategyWire;
 use crate::feed::{ConnStatus, CoreCmd};
 use crate::session::{CoreId, SessionManager};
 use crate::station_api::mcp::Scope;
@@ -1081,7 +1082,7 @@ fn check_price(price: f64, limits: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Submit non-strategy actions through typed ActiveLib methods; success is only queue admission.
+/// Submit actions outside full strategy synchronization; success is only queue admission.
 pub(crate) fn execute(
     client: &moonproto::MoonClient,
     action: &Action,
@@ -1089,13 +1090,7 @@ pub(crate) fn execute(
 ) -> Result<Receipt> {
     use moonproto::{ClosePositionParams, NewOrderParams, OrderSide};
     match action {
-        Action::Trading { running } => {
-            if *running {
-                client.strategies().start()?;
-            } else {
-                client.strategies().stop()?;
-            }
-        }
+        Action::Trading { running } => submit_trading(client, *running)?,
         Action::Autodetect { enabled } => client.settings().set_auto_detect_active(*enabled)?,
         Action::OrderPlace {
             market,
@@ -1175,6 +1170,16 @@ pub(crate) fn execute(
         _ => anyhow::bail!("strategy action requires the strategy synchronization owner"),
     }
     Ok(json!({"status":"submitted","execution_confirmed":false}).into())
+}
+
+/// Submit the strategy engine state selected by a validated automation Trading action.
+pub(crate) fn submit_trading(wire: &impl StrategyWire, running: bool) -> Result<()> {
+    if running {
+        wire.start()?;
+    } else {
+        wire.stop()?;
+    }
+    Ok(())
 }
 
 pub(crate) use strategies::{apply as apply_strategy, require_deletable};

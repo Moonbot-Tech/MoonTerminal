@@ -157,6 +157,40 @@ pub struct StrategyRow {
     pub fields: Vec<(String, String)>,
 }
 
+impl moon_strategy_ops::plan::PlacedRow for StrategyRow {
+    /// Use the original strategy ID for placement anchors.
+    fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Keep the core spelling until the planner applies its path rules.
+    fn path(&self) -> &str {
+        &self.folder_path
+    }
+
+    /// Keep the name already resolved by the feed.
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl moon_strategy_ops::plan::CopyRow for StrategyRow {
+    /// Forward the row's strategy kind.
+    fn kind_ordinal(&self) -> u8 {
+        self.kind_ordinal
+    }
+
+    /// Keep the original display kind in clipboard data.
+    fn kind_name(&self) -> &str {
+        &self.kind
+    }
+
+    /// Copy the field text that the feed already formatted for this row.
+    fn fields(&self) -> &[(String, String)] {
+        &self.fields
+    }
+}
+
 impl StrategyRow {
     /// A selected or still-running strategy cannot be removed from the tree.
     pub fn blocks_deletion(&self) -> bool {

@@ -14,10 +14,9 @@ use moon_core::venue::CoreVenue;
 
 use super::filter::PreparedFilter;
 use super::rules::{Rules, Values};
-use super::tree::ops;
 use super::{Key, StrategiesView};
 use crate::Backend;
-use moon_core::feed::strategy_path::path_segments;
+use moon_strategy_ops::path::{path_segments, path_starts_with};
 
 /// Return whether one core belongs to the singleton's effective Strategies scope.
 ///
@@ -526,8 +525,7 @@ fn displayed_field(row: &StrategyRow, fields: &[(String, String)], f: &SchemaFie
     if moon_core::feed::strategy_kind_is_hidden(row.kind_ordinal)
         && f.name.eq_ignore_ascii_case("SignalType")
     {
-        let hidden_name = value.trim().eq_ignore_ascii_case("ChartWall")
-            || value.trim().eq_ignore_ascii_case("Chart Wall");
+        let hidden_name = moon_strategy_ops::fields::hidden_kind_name(&value);
         if hidden_name || value == resolved_field(&row.fields, f) {
             return "Unknown".to_string();
         }
@@ -737,7 +735,7 @@ pub(super) fn picklist_row_is(f: &SchemaField, row: &str, value: &str) -> bool {
 
 /// Whether the text a field currently shows is one the core would refuse to store.
 ///
-/// `moon_core::feed::strategies::fv_from_str` leaves a field untouched when its text is not a value
+/// `moon_strategy_ops::fields::fv_from_str` leaves a field untouched when its text is not a value
 /// of that field's type — a decimal comma is accepted, but a stray letter, an out-of-range number
 /// or a fraction in an integer field are not. Without this marker the edit would look applied,
 /// quietly do nothing, and the old value would come back with no explanation, which is the same
@@ -1163,7 +1161,7 @@ pub(super) fn subtree_check_targets(
     // swallowing `"testing"`. Filtering before the map keeps one pass and one allocation for a
     // click that can cover a whole account.
     rows.iter()
-        .filter(|row| ops::path_starts_with(&row.folder_path, path) && filter.matches(row))
+        .filter(|row| path_starts_with(&row.folder_path, path) && filter.matches(row))
         .map(|row| (row.id, row.checked))
         .collect()
 }
@@ -1215,7 +1213,7 @@ pub(super) fn subtree_folder_paths(
 ) -> Vec<String> {
     let mut out = std::collections::BTreeSet::new();
     for row in rows {
-        if !ops::path_starts_with(&row.folder_path, path) || !filter.matches(row) {
+        if !path_starts_with(&row.folder_path, path) || !filter.matches(row) {
             continue;
         }
         let segments: Vec<&str> = path_segments(&row.folder_path).collect();

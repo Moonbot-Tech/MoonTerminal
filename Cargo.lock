@@ -4437,6 +4437,7 @@ dependencies = [
  "log",
  "moon-core-settings",
  "moon-report-model",
+ "moon-strategy-ops",
  "moon-tape-model",
  "moonproto",
  "rayon",
@@ -4917,6 +4918,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "moon-strategy-ops"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "moonproto",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "moon-sum-tree"
 version = "0.0.0"
 source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#1f1999594cf11a3b08aa15f6816f0a23825006d6"
@@ -5064,6 +5074,7 @@ dependencies = [
  "moon-gpui",
  "moon-gpui-platform",
  "moon-remote",
+ "moon-strategy-ops",
  "moon-tg",
  "moon-ui",
  "moon-ui-components",

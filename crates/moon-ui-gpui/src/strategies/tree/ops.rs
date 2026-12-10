@@ -1,19 +1,27 @@
 //! Pure strategy-tree operation logic for create, rename, copy, paste, move, and delete workflows.
 //! It has no UI or `cx`, only calculations over `StrategyRow` and kind schemas (`SchemaKind`).
-//! Results are intents (`NewStrategy` or `(id, new path)` lists) that the dispatch layer converts
+//! Results are intents (`NewStrategySpec` or `(id, new path)` lists) that the dispatch layer converts
 //! into `moon-core` commands.
 //!
 //! Most folder operations edit the `folder_path` prefix of a row set; cores and the window can also
 //! hold explicitly empty folders, which bulk cleanup deletes without touching any row. That prefix
 //! arrives as ONE flat, unescaped string, so where its segment boundaries fall is decided in exactly
-//! one place — [`path_segments`] in `moon_core::feed::strategy_path`. Nothing else in the window may
+//! one place — [`path_segments`] in `moon_strategy_ops::path`. Nothing else in the window may
 //! split a `folder_path` by hand.
 
 use std::collections::HashSet;
 
-use moon_core::feed::strategy_path::{join_path, path_segments, split_path};
 use moon_core::feed::{SchemaKind, StrategyRow};
 use moon_core::session::CoreId;
+use moon_strategy_ops::names::{STRATEGY_NAME_FIELD, set_field};
+use moon_strategy_ops::path::{
+    join_path, path_segments, path_starts_with, split_path, starts_with,
+};
+pub use moon_strategy_ops::plan::CopyItem as ClipItem;
+use moon_strategy_ops::plan::copy_item_is_hidden as clip_item_is_hidden;
+use moon_strategy_ops::plan::{
+    NewStrategySpec, copy_folder, copy_rows, move_folder, move_to, rows_under,
+};
 
 pub(in crate::strategies) mod moonbot_text;
 
@@ -98,20 +106,6 @@ pub fn clipboard_matches_internal(internal: Option<&Clipboard>, text: Option<&st
     })
 }
 
-/// Whether clipboard data identifies the hidden kind by ordinal, display name, or `SignalType`.
-fn clip_item_is_hidden(item: &ClipItem) -> bool {
-    let hidden_name = |value: &str| {
-        let value = value.trim();
-        value.eq_ignore_ascii_case("ChartWall") || value.eq_ignore_ascii_case("Chart Wall")
-    };
-    moon_core::feed::strategy_kind_is_hidden(item.kind_ordinal)
-        || hidden_name(&item.kind)
-        || item
-            .fields
-            .iter()
-            .any(|(name, value)| name.eq_ignore_ascii_case("SignalType") && hidden_name(value))
-}
-
 /// Resolve current clipboard text, retaining placement anchors only for an unchanged local copy.
 /// MoonBot exports need the destination schema to resolve their textual SignalType. Internal-only
 /// kinds never resolve into a create request, including from an existing in-app copy.
@@ -131,9 +125,6 @@ pub fn resolve_clipboard(
     };
     items.filter(|items| items.iter().all(|item| !clip_item_is_hidden(item)))
 }
-
-/// Field name through which moonproto stores `StrategySnapshot::strategy_name`.
-pub const STRATEGY_NAME_FIELD: &str = "StrategyName";
 
 /// Field name of the read-only «Дата последней правки» string, `yyyy-mm-dd hh:nn`.
 pub const LAST_EDIT_DATE_FIELD: &str = "LastEditDate";
@@ -171,30 +162,6 @@ pub fn split_folder_names<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<S
         .flat_map(path_segments)
         .filter(|name| name.contains(['/', '\\']) && seen.insert(*name))
         .map(str::to_string)
-        .collect()
-}
-
-/// Returns whether `path` starts with `prefix` segment by segment, preserving data case.
-fn starts_with(path: &[String], prefix: &[String]) -> bool {
-    path.len() >= prefix.len() && prefix.iter().zip(path).all(|(a, b)| a == b)
-}
-
-/// Returns whether a strategy's flat `folder_path` lies at or below a segment prefix.
-///
-/// The allocation-free form of [`starts_with`], for callers holding the raw wire path: it walks
-/// [`path_segments`] instead of materializing a `Vec<String>` per row, which is what a prefix
-/// tested against every row of a core costs otherwise.
-pub fn path_starts_with(folder_path: &str, prefix: &[String]) -> bool {
-    let mut segments = path_segments(folder_path);
-    prefix
-        .iter()
-        .all(|want| segments.next() == Some(want.as_str()))
-}
-
-/// Returns every row at or below a path prefix.
-pub fn rows_under<'a>(rows: &'a [StrategyRow], prefix: &[String]) -> Vec<&'a StrategyRow> {
-    rows.iter()
-        .filter(|r| path_starts_with(&r.folder_path, prefix))
         .collect()
 }
 
@@ -277,30 +244,6 @@ pub fn delete_block(rows: &[&StrategyRow]) -> Option<DeleteBlock> {
 
 // --- Creation -------------------------------------------------------------
 
-/// New strategy intent containing its kind, folder, and fields, with its name in `StrategyName`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewStrategy {
-    pub kind_ordinal: u8,
-    pub folder_path: String,
-    pub fields: Vec<(String, String)>,
-    /// `(core, strategy id)` to sit immediately after; `None` appends. Mirrors
-    /// `moon_core::feed::NewStrategySpec::insert_after`, which this becomes.
-    pub insert_after: Option<(CoreId, u64)>,
-}
-
-impl From<NewStrategy> for moon_core::feed::NewStrategySpec {
-    /// One converter for both dispatch paths — the create dialog and paste/drop — so a field
-    /// added to the intent cannot reach the core through one of them and not the other.
-    fn from(n: NewStrategy) -> Self {
-        Self {
-            kind_ordinal: n.kind_ordinal,
-            folder_path: n.folder_path,
-            fields: n.fields,
-            insert_after: n.insert_after,
-        }
-    }
-}
-
 /// Returns schema defaults for every field in a kind, using an empty string when absent.
 pub fn default_fields(kind: &SchemaKind) -> Vec<(String, String)> {
     kind.sections
@@ -310,17 +253,8 @@ pub fn default_fields(kind: &SchemaKind) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Replaces a named field value or appends it when absent.
-pub fn set_field(fields: &mut Vec<(String, String)>, name: &str, value: &str) {
-    if let Some(slot) = fields.iter_mut().find(|(n, _)| n == name) {
-        slot.1 = value.to_string();
-    } else {
-        fields.push((name.to_string(), value.to_string()));
-    }
-}
-
 /// Builds a named strategy of the requested kind from its schema defaults.
-pub fn new_strategy(kind: &SchemaKind, name: &str, folder_path: &str) -> NewStrategy {
+pub fn new_strategy(kind: &SchemaKind, name: &str, folder_path: &str) -> NewStrategySpec {
     let mut fields = default_fields(kind);
     set_field(&mut fields, STRATEGY_NAME_FIELD, name);
     // Moonbot represents the strategy kind in `SignalType`; during sync the server reconstructs
@@ -328,201 +262,13 @@ pub fn new_strategy(kind: &SchemaKind, name: &str, folder_path: &str) -> NewStra
     // newly created Volumes strategy returned with the schema's default SignalType, Drops, ignoring
     // the kind selected in the dialog.
     set_field(&mut fields, "SignalType", &kind.name);
-    NewStrategy {
+    NewStrategySpec {
         kind_ordinal: kind.ordinal,
         folder_path: folder_path.to_string(),
         fields,
         // A brand-new strategy has no source to sit beside.
         insert_after: None,
     }
-}
-
-// --- Copy and paste -------------------------------------------------------
-
-/// Clipboard item containing source strategy data rather than a core reference, plus a path
-/// relative to the copy base so it can be pasted into any core or folder.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClipItem {
-    pub kind_ordinal: u8,
-    /// Kind name the source row displays; the former `[Strategy]` text carried it as `Kind`.
-    pub kind: String,
-    pub name: String,
-    /// Path below the copy base; empty means the clipboard root.
-    pub rel_path: Vec<String>,
-    pub fields: Vec<(String, String)>,
-    /// `(core, strategy id)` this was copied FROM, so a paste back onto that same core can put
-    /// the copy beside its source instead of at the end of a hundred-strategy list.
-    ///
-    /// Meaningful only on that core: ids are per-core, so the feed command drain drops it when
-    /// applying the paste to any other core. `None` for a folder copy — a folder's rows have no
-    /// single anchor, and anchoring each one individually would interleave the copies through the
-    /// original.
-    /// The clipboard text deliberately does not carry it: a strategy shared as text arrives on a
-    /// different machine where that id belongs to something else entirely.
-    pub src: Option<(CoreId, u64)>,
-}
-
-fn clip_with_base(rows: &[&StrategyRow], base: &[String]) -> Vec<ClipItem> {
-    rows.iter()
-        .map(|r| {
-            let path = split_path(&r.folder_path);
-            let rel = path.get(base.len()..).unwrap_or(&[]).to_vec();
-            ClipItem {
-                kind_ordinal: r.kind_ordinal,
-                kind: r.kind.clone(),
-                name: r.name.clone(),
-                rel_path: rel,
-                fields: r.fields.clone(),
-                src: None,
-            }
-        })
-        .collect()
-}
-
-/// Copies selected strategies flat, with an empty `rel_path` for every item.
-///
-/// Paste therefore places each copy directly in the target folder. Original paths are discarded
-/// because a multi-selection can span folders and users expect copies at the chosen destination.
-/// Each item retains its source `(core, id)` so the feed can honor same-core placement and reject
-/// a foreign anchor at the destination drain.
-pub fn copy_rows(rows: &[(CoreId, &StrategyRow)]) -> Vec<ClipItem> {
-    rows.iter()
-        .map(|(core, r)| ClipItem {
-            kind_ordinal: r.kind_ordinal,
-            kind: r.kind.clone(),
-            name: r.name.clone(),
-            rel_path: Vec::new(),
-            fields: r.fields.clone(),
-            src: Some((*core, r.id)),
-        })
-        .collect()
-}
-
-/// Copies a folder relative to its parent so paste preserves the folder name like a file manager.
-pub fn copy_folder(rows: &[StrategyRow], folder_prefix: &[String]) -> Vec<ClipItem> {
-    let under = rows_under(rows, folder_prefix);
-    let parent_len = folder_prefix.len().saturating_sub(1);
-    clip_with_base(&under, &folder_prefix[..parent_len])
-}
-
-/// Returns whether the text between brackets marks a copy rather than being part of the name.
-///
-/// ASCII digits only: a full-width `（2）` or an Arabic-Indic `٢` is somebody's actual name,
-/// not an ordinal this code wrote.
-fn is_copy_marker(inner: &str) -> bool {
-    inner == "copy" || (!inner.is_empty() && inner.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// Strips one LEADING `(N) ` or `(copy) ` marker, returning the rest of the name.
-///
-/// `None` when the name does not open with a bare marker (`(v2) Grid` is a version tag,
-/// `((2)) S` nests a bracket inside the marker) or when stripping would leave nothing.
-///
-/// The separating space is NOT required. This code only ever writes `"(N) Base"`, but the copy
-/// dialog's name box is user-editable: deleting that space must not make the next copy nest into
-/// `(2) (2)Grid`. The price is that a name deliberately authored as `(2)Grid` is reduced to
-/// `Grid` when copied — a cosmetic loss, chosen over an accumulating one.
-fn strip_leading_affix(s: &str) -> Option<&str> {
-    let rest = s.strip_prefix('(')?;
-    let close = rest.find(')')?;
-    let inner = &rest[..close];
-    // A bracket inside the marker means the first `)` is not the marker's own.
-    if inner.contains('(') || !is_copy_marker(inner) {
-        return None;
-    }
-    let tail = rest[close + 1..].trim_start();
-    (!tail.is_empty()).then_some(tail)
-}
-
-/// Strips one trailing ` (N)` or ` (copy)` marker.
-///
-/// Accepting both leading and trailing forms keeps existing names from collecting a marker at
-/// each end when copied.
-fn strip_trailing_affix(s: &str) -> Option<&str> {
-    let open = s.rfind(" (")?;
-    let inner = s[open + 2..].strip_suffix(')')?;
-    if !is_copy_marker(inner) {
-        return None;
-    }
-    let head = s[..open].trim_end();
-    (!head.is_empty()).then_some(head)
-}
-
-/// Returns a name with every copy marker removed, from either end.
-///
-/// `(2) (3) www` and `(2) S (3)` reduce to `www` and `S`; `(v2) Grid` and `Grid (v2 beta)` are
-/// left alone, and so is a name made entirely of markers.
-fn base_name(name: &str) -> &str {
-    let mut s = name.trim();
-    loop {
-        // No re-trim: `s` starts trimmed, and neither stripper can reintroduce whitespace —
-        // the leading one `trim_start`s its tail and keeps the already-trimmed end, the
-        // trailing one `trim_end`s its head and keeps the already-trimmed start.
-        if let Some(rest) = strip_leading_affix(s) {
-            s = rest;
-        } else if let Some(head) = strip_trailing_affix(s) {
-            s = head;
-        } else {
-            break;
-        }
-    }
-    s
-}
-
-/// Returns `desired` unchanged when it is free.
-///
-/// On collision, reduces the name through [`base_name`] and returns `(N) Base` with the
-/// smallest free `N` starting at two. The ordinal leads because the strategy column is narrow
-/// and truncates from the right: a trailing `(4)` is the first thing lost, which is exactly
-/// the part that tells two copies apart.
-pub fn unique_name(taken: &HashSet<String>, desired: &str) -> String {
-    if !taken.contains(desired) {
-        return desired.to_string();
-    }
-    let base = base_name(desired);
-    for n in 2.. {
-        let cand = format!("({n}) {base}");
-        if !taken.contains(&cand) {
-            return cand;
-        }
-    }
-    unreachable!()
-}
-
-/// Plans clipboard paste into a target folder, creating a uniquely named strategy per item.
-///
-/// Collisions within the batch are included. `taken_names` contains names already used anywhere
-/// in the target core because Moonbot strategy names are global across its folders.
-///
-/// An item's remembered source travels through as the anchor: a strategy pasted back onto its
-/// OWN core lands directly after the row it was copied from. The cross-core case needs no guard
-/// here — the anchor is core-qualified and the feed's command drain drops a foreign one where
-/// the destination core is known for certain.
-pub fn paste_plan(
-    clip: &[ClipItem],
-    target: &[String],
-    taken_names: &HashSet<String>,
-) -> Vec<NewStrategy> {
-    if clip.iter().any(clip_item_is_hidden) {
-        return Vec::new();
-    }
-    let mut taken = taken_names.clone();
-    let mut out = Vec::with_capacity(clip.len());
-    for item in clip {
-        let name = unique_name(&taken, &item.name);
-        taken.insert(name.clone());
-        let mut full = target.to_vec();
-        full.extend(item.rel_path.iter().cloned());
-        let mut fields = item.fields.clone();
-        set_field(&mut fields, STRATEGY_NAME_FIELD, &name);
-        out.push(NewStrategy {
-            kind_ordinal: item.kind_ordinal,
-            folder_path: join_path(&full),
-            fields,
-            insert_after: item.src,
-        });
-    }
-    out
 }
 
 // --- The terminal's former text clipboard, still accepted on paste ----------
@@ -591,217 +337,6 @@ pub fn clip_from_text(text: &str) -> Option<Vec<ClipItem>> {
         out.push(item);
     }
     (!out.is_empty() && out.iter().all(|i| !i.name.is_empty())).then_some(out)
-}
-
-// --- Rename and move existing `folder_path` values ------------------------
-
-/// Plans a folder rename as `(id, new folder_path)` for rows under `old_prefix`.
-/// Replaces the last prefix segment with `new_name` and leaves other rows untouched.
-pub fn rename_folder(
-    rows: &[StrategyRow],
-    old_prefix: &[String],
-    new_name: &str,
-) -> Vec<(u64, String)> {
-    if old_prefix.is_empty() {
-        return Vec::new();
-    }
-    let idx = old_prefix.len() - 1;
-    rows.iter()
-        .filter_map(|r| {
-            let path = split_path(&r.folder_path);
-            if !starts_with(&path, old_prefix) {
-                return None;
-            }
-            let mut np = path.clone();
-            np[idx] = new_name.to_string();
-            Some((r.id, join_path(&np)))
-        })
-        .collect()
-}
-
-/// Plans dragging a folder beneath a new parent as `(id, new folder_path)` entries.
-///
-/// Preserves the folder name and rebases its subtree under `target_parent + name + suffix`.
-/// Returns no edits when the target is the folder itself or its descendant, preventing cycles.
-pub fn move_folder(
-    rows: &[StrategyRow],
-    folder_path: &[String],
-    target_parent: &[String],
-) -> Vec<(u64, String)> {
-    if folder_path.is_empty() || starts_with(target_parent, folder_path) {
-        return Vec::new();
-    }
-    let name = folder_path[folder_path.len() - 1].clone();
-    rows_under(rows, folder_path)
-        .iter()
-        .map(|r| {
-            let path = split_path(&r.folder_path);
-            let rel = path.get(folder_path.len()..).unwrap_or(&[]).to_vec();
-            let mut np = target_parent.to_vec();
-            np.push(name.clone());
-            np.extend(rel);
-            (r.id, join_path(&np))
-        })
-        .collect()
-}
-
-/// Plans a flat move of selected strategies directly into `target`, discarding their original
-/// paths because the multi-selection may span folders.
-pub fn move_to(rows: &[&StrategyRow], target: &[String]) -> Vec<(u64, String)> {
-    let path = join_path(target);
-    rows.iter().map(|r| (r.id, path.clone())).collect()
-}
-
-// --- Reordering inside a folder -------------------------------------------
-
-/// Which way one reorder step moves the selection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MoveStep {
-    /// One place towards the start of the folder.
-    Up,
-    /// One place towards its end.
-    Down,
-}
-
-/// Move every selected strategy one place inside its own folder, and return the core's new order.
-///
-/// A core's strategy list is an ORDER the operator arranged in MoonBot, and moonproto synchronizes
-/// it as the row sequence of a Full snapshot (`docs/strats.md`, "Strategy Order"). So a reorder is
-/// not a local view preference: the whole list goes back to the core in its new sequence.
-///
-/// Two rules keep it behaving like every other list reorder:
-///
-///   * A row moves only inside its own folder. The protocol asks that one folder's strategies stay
-///     a contiguous group, and a row that could walk out the top of its folder would silently
-///     change what folder it is in — that is what dragging is for.
-///   * Only rows the tree currently DRAWS take part. With a filter on, "up" therefore means above
-///     the row visibly above it, while a hidden strategy keeps the slot it holds in the core's own
-///     list. Moving against invisible neighbours instead would spend a press on nothing.
-///
-/// A block of adjacent selected rows moves together and stops at its folder's edge, one row at a
-/// time, which is the usual behaviour of such a control.
-///
-/// Args:
-///     rows: The core's complete strategy list, in the order the tree currently shows it.
-///     selected: Strategy ids the operator is moving.
-///     visible: Whether one row is drawn under the active filter.
-///     step: Direction to move the selection.
-///
-/// Returns:
-///     The core's complete new id sequence, or `None` when nothing in the selection can move —
-///     an empty selection, or a block already sitting against the edge of its folder.
-pub fn reorder_step(
-    rows: &[&StrategyRow],
-    selected: &HashSet<u64>,
-    visible: impl Fn(&StrategyRow) -> bool,
-    step: MoveStep,
-) -> Option<Vec<u64>> {
-    // Per folder, the INDEXES of the rows that folder draws. Indexes rather than ids because the
-    // permutation is written back into exactly these slots, which leaves every hidden row and every
-    // other folder's row untouched wherever it sits.
-    let mut slots_by_folder: Vec<Vec<usize>> = Vec::new();
-    let mut folder_at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for (at, row) in rows.iter().enumerate() {
-        if !visible(row) {
-            continue;
-        }
-        // The tree's own folder identity, so a row groups with the folder it is drawn under even
-        // when the wire spelled the path with a backslash or a doubled separator.
-        let folder = join_path(&split_path(&row.folder_path));
-        let group = match folder_at.get(&folder) {
-            Some(&group) => group,
-            None => {
-                folder_at.insert(folder, slots_by_folder.len());
-                slots_by_folder.push(Vec::new());
-                slots_by_folder.len() - 1
-            }
-        };
-        slots_by_folder[group].push(at);
-    }
-
-    let mut order: Vec<u64> = rows.iter().map(|row| row.id).collect();
-    let mut moved = false;
-    for slots in &slots_by_folder {
-        let mut ids: Vec<u64> = slots.iter().map(|&at| order[at]).collect();
-        match step {
-            // Front to back going up, back to front going down: each selected row is swapped with
-            // the neighbour beyond it only when that neighbour is NOT itself selected, so a block
-            // shifts by one and cannot pass through its own members.
-            MoveStep::Up => {
-                for at in 1..ids.len() {
-                    if selected.contains(&ids[at]) && !selected.contains(&ids[at - 1]) {
-                        ids.swap(at - 1, at);
-                        moved = true;
-                    }
-                }
-            }
-            MoveStep::Down => {
-                for at in (0..ids.len().saturating_sub(1)).rev() {
-                    if selected.contains(&ids[at]) && !selected.contains(&ids[at + 1]) {
-                        ids.swap(at, at + 1);
-                        moved = true;
-                    }
-                }
-            }
-        }
-        for (&at, id) in slots.iter().zip(ids) {
-            order[at] = id;
-        }
-    }
-    moved.then_some(order)
-}
-
-/// Swap a populated folder's complete subtree with its adjacent sibling block.
-///
-/// `rows` is the complete displayed order, including filtered-out strategies. A sibling is
-/// either a child folder of the same parent (all descendants) or one strategy directly in that
-/// parent. Empty folders have no ids and therefore no movable position. Nested moves rewrite
-/// only their parent's slots; every block retains its current internal order.
-///
-/// Args:
-///     rows: Complete displayed strategy order, including rows hidden by the active filter.
-///     folder: Canonical segments of the folder to move.
-///     step: Direction in which to swap the folder subtree.
-///
-/// Returns:
-///     The complete id sequence, or `None` for an empty folder, root, or boundary move.
-pub fn reorder_folder_step(
-    rows: &[&StrategyRow],
-    folder: &[String],
-    step: MoveStep,
-) -> Option<Vec<u64>> {
-    let (name, parent) = folder.split_last()?;
-    let mut slots = Vec::new();
-    let mut blocks: Vec<Vec<u64>> = Vec::new();
-    let mut folders = std::collections::HashMap::new();
-    for (at, row) in rows.iter().enumerate() {
-        if !path_starts_with(&row.folder_path, parent) {
-            continue;
-        }
-        slots.push(at);
-        let block = match path_segments(&row.folder_path).nth(parent.len()) {
-            Some(child) => *folders.entry(child).or_insert_with(|| {
-                blocks.push(Vec::new());
-                blocks.len() - 1
-            }),
-            None => {
-                blocks.push(Vec::new());
-                blocks.len() - 1
-            }
-        };
-        blocks[block].push(row.id);
-    }
-    let at = *folders.get(name.as_str())?;
-    let neighbor = match step {
-        MoveStep::Up => at.checked_sub(1)?,
-        MoveStep::Down => (at + 1 < blocks.len()).then_some(at + 1)?,
-    };
-    blocks.swap(at, neighbor);
-    let mut order: Vec<u64> = rows.iter().map(|row| row.id).collect();
-    for (slot, id) in slots.into_iter().zip(blocks.into_iter().flatten()) {
-        order[slot] = id;
-    }
-    Some(order)
 }
 
 // --- Keyboard navigation over the drawn rows ------------------------------
@@ -1035,7 +570,7 @@ pub struct MoveIntent {
 ///
 /// Keeping the ids is the whole difference between a cut and a copy — versions and order profit
 /// are joined to a strategy through its id, so a "move" that created new rows would silently
-/// detach both. Nothing here ever produces a [`NewStrategy`].
+/// detach both. Nothing here ever produces a [`NewStrategySpec`].
 ///
 /// Args:
 ///     rows: The destination core's complete live strategy list.
@@ -1334,14 +869,11 @@ pub fn copy_folders(
         let Some((_, rows)) = rows_by_core.iter().find(|(c, _)| c == core) else {
             continue;
         };
-        match path.is_empty() {
-            // The core root: every row, keeping its full path so the whole tree is recreated.
-            true => {
-                let all: Vec<&StrategyRow> = rows.iter().collect();
-                out.extend(clip_with_base(&all, &[]).into_iter().map(|i| (*core, i)));
-            }
-            false => out.extend(copy_folder(rows, path).into_iter().map(|i| (*core, i))),
-        }
+        out.extend(
+            copy_folder(rows, path)
+                .into_iter()
+                .map(|item| (*core, item)),
+        );
     }
     out
 }
@@ -1472,8 +1004,8 @@ pub fn move_to_folder_plan(
 
 /// Whether a strategy name is already used on this core, ignoring the strategy being renamed.
 ///
-/// Names are global per core (see [`paste_plan`]), so the check spans every folder. Exact match,
-/// the same rule [`unique_name`] encodes: the core distinguishes names that differ only in case,
+/// Names are global per core (see [`moon_strategy_ops::plan::paste_plan`]), so the check spans every folder. Exact match,
+/// the same rule [`moon_strategy_ops::names::unique_name`] encodes: the core distinguishes names that differ only in case,
 /// and folding them here would refuse a rename the core would have accepted.
 pub fn name_taken(rows: &[StrategyRow], own_id: u64, name: &str) -> bool {
     rows.iter().any(|r| r.id != own_id && r.name == name)
