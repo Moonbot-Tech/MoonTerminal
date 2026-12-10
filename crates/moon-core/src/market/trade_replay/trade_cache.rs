@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 pub use moon_market_record::store::trade::{
     Compact, CompactFail, Inventory, KeepMap, StoredSpan, TRADES_MAX_MB, TapeFile, TradeCache,
-    TrimOutcome, TrimProgress, TrimReport, decode_prints, encode_prints, filed_since,
+    TrimReport, decode_prints, encode_prints, filed_since,
 };
 pub(super) use moon_market_record::store::trade::{market_revision, note_filed};
 

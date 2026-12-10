@@ -11,7 +11,7 @@ use crate::session::CoreId;
 
 pub mod remote;
 
-pub use price::{FundingRate, PriceSample, PriceSpan, StoredPriceLines, StoredPriceSpan};
+pub use price::{PriceSample, PriceSpan, StoredPriceLines, StoredPriceSpan};
 
 #[cfg(feature = "test-support")]
 pub(super) use price::{read_at as read_golden_fixture, write_golden_fixture};

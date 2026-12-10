@@ -87,8 +87,6 @@ pub(crate) use moon_market_record::fetch::paging::TickObserver;
 pub(crate) use moon_market_record::fetch::paging::paginate_ticks;
 pub(crate) use outcome::rows_for_cache;
 pub use serve::inside_retention;
-#[doc(hidden)]
-pub use types::TRADE_PAGE_BUDGET;
 pub use types::{CaptureRequest, TickAnswer, TickQuery, TradeReplayRequest};
 pub(crate) use types::{
     Job, NativeWait, TICK_BUDGET, TickAbandon, TickHarvest, TickStage, TickVerdict,

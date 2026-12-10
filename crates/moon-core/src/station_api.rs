@@ -13,9 +13,9 @@
 //! holds of what the terminal lacks. Nothing here deletes data.
 
 pub use moon_market_record::wire::{
-    CatchupFailReason, CatchupSwitches, DEFAULT_MAX_AGE_DAYS, MAX_AGE_DAYS_RANGE, PriceHeld,
-    PriceIndex, PriceKey, PricePiece, Prices, PurgeFail, Tape, TapeAge, TapeCatchup, TapeKeep,
-    TapePiece, TapePurge, TapeResume, TapeWant, TapeWindow, clamp_max_age_days,
+    CatchupFailReason, CatchupSwitches, DEFAULT_MAX_AGE_DAYS, PriceHeld, PriceIndex, PriceKey,
+    PricePiece, Prices, PurgeFail, Tape, TapeAge, TapeCatchup, TapeKeep, TapePiece, TapePurge,
+    TapeResume, TapeWant, TapeWindow,
 };
 use serde::{Deserialize, Serialize};
 pub mod mcp;

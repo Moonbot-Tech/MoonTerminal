@@ -2,8 +2,6 @@
 
 use super::*;
 
-#[doc(hidden)]
-pub use moon_market_record::fetch::paging::TRADE_PAGE_BUDGET;
 pub(crate) use moon_market_record::fetch::paging::{
     TICK_BUDGET, TickAbandon, TickHarvest, TickObserver, TickVerdict,
 };
@@ -56,7 +54,7 @@ pub(super) const OUTCOME_CACHE_MAX_TICKS: usize = 4 * TICK_BUDGET;
 /// than the one-or-two wide ones this constant was first sized against, and a quiet-market tile
 /// still costs one round trip apiece, so the true page count for a given window depends on how
 /// many tiles it takes as much as on how much data each holds.
-/// Protected trade tiles use [`TRADE_PAGE_BUDGET`].
+/// Protected trade tiles use [`TRADE_PAGE_BUDGET`](moon_market_record::fetch::paging::TRADE_PAGE_BUDGET).
 pub(super) const TICK_PAGE_BUDGET: usize = 60;
 
 /// What one answered question is remembered as.

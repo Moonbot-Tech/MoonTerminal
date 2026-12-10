@@ -10,7 +10,7 @@ pub(crate) use moon_market_record::clock::FrozenClock;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use moon_market_record::clock::freeze_clock;
 pub use moon_market_record::clock::{
-    now, now_unix_ms, now_unix_ms_i64, now_unix_secs, pin_clock, unix_ms_i64_of,
+    now, now_unix_ms, now_unix_ms_i64, now_unix_secs, unix_ms_i64_of,
 };
 
 /// Format minutes as zero-padded `HH:MM` without wrapping at midnight.

@@ -5,8 +5,6 @@ use moon_market_record::price::remote;
 use crate::config::paths::market_prices_db_path;
 use crate::station_api::{PriceHeld, PriceIndex, PriceKey, Prices, TapeWant};
 
-pub use remote::{PULL_EDGE_MS, encode_piece};
-
 /// List price stretches from the station database, preserving host path initialization.
 pub fn index(
     since_ms: i64,

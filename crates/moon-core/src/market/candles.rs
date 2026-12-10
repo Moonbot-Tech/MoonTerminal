@@ -20,8 +20,8 @@ use moon_market_record::candles::candle_from_tick;
 
 pub use moon_market_record::candles::{
     BasePart, ChartCandle, aggregate_trades, bucket_open_ms, deep_kind_min_for_tf,
-    estimate_quote_volume, first_full_bucket_ms, first_part_only_keys, has_holes, merge_bases,
-    normalize_ohlc, orient_range_rows, resample,
+    estimate_quote_volume, first_part_only_keys, merge_bases, normalize_ohlc, orient_range_rows,
+    resample,
 };
 pub(crate) use moon_market_record::candles::{aggregate_trade, split_wire_volume, thin_ticks};
 
