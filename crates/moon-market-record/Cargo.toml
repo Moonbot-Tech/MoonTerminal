@@ -24,9 +24,18 @@ rusqlite = { version = "0.41.1", features = ["bundled", "trace"] }
 libc = "0.2"
 
 [dev-dependencies]
+sha2 = "0.10"
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 tempfile = "3"
 toml = "0.8"
+
+[[test]]
+name = "store_golden"
+required-features = ["test-support"]
+
+[[test]]
+name = "store_upgrade"
+required-features = ["test-support"]
 
 [lints]
 workspace = true
