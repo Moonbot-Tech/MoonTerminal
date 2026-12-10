@@ -200,7 +200,7 @@ make build | run | release | check | fmt
 - **Never wrap a build in `2>&1`.** `vcvars64.bat` writes to stderr on a healthy run, and
   PowerShell 5.1 turns that into a terminating error — it reads as "the code does not compile"
   when nothing is wrong. Judge by the exit code.
-- Tests: `cargo test -p moon-core` / `-p moon-ui-gpui`. A single test:
+- Tests: `cargo test -p moon-core` / `-p moon-report-model` / `-p moon-ui-gpui`. A single test:
   `cargo test -p <crate> <name> -- --exact --nocapture`. The full suite, fast: `make test`
   runs every test in its own process in parallel with cargo-nextest
   (`cargo install cargo-nextest --locked`), then the doc-tests, which nextest skips.
