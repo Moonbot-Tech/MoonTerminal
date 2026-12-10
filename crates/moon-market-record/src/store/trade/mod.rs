@@ -504,7 +504,7 @@ impl TradeCache {
                         return;
                     }
                 };
-                if let Err(e) = init_schema(&conn) {
+                if let Err(e) = initialize_schema(&conn, supported_version) {
                     log::warn!(target: LOG_TARGET, "trade cache schema failed {}: {e}", path.display());
                     return;
                 }
@@ -766,14 +766,22 @@ impl TradeCache {
     }
 }
 
-/// Open both archive layouts and add range-read indexes without changing the archive version.
+/// Check the headless layout again before applying archive schema changes.
 fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-    validated_version(conn)?;
+    initialize_schema(conn, validated_version)
+}
+
+/// Open both archive layouts with the caller's ownership policy before touching payload tables.
+fn initialize_schema(
+    conn: &rusqlite::Connection,
+    check_version: fn(&rusqlite::Connection) -> rusqlite::Result<i32>,
+) -> rusqlite::Result<()> {
+    check_version(conn)?;
     crate::sqlite::wal::enable(conn)?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let conn = &tx;
-    let version = validated_version(conn)?;
+    let version = check_version(conn)?;
     if version != SCHEMA_VERSION {
         if version != 0 {
             log::info!(target: LOG_TARGET, "trade cache: layout {version} → {SCHEMA_VERSION}, resetting spans");
@@ -828,9 +836,23 @@ fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// Identify a fresh database or a layout belonging to the trade store before touching tables.
-fn validated_version(conn: &rusqlite::Connection) -> rusqlite::Result<i32> {
+/// The application owns this path and can reset older payloads, but cannot open a newer layout.
+fn supported_version(conn: &rusqlite::Connection) -> rusqlite::Result<i32> {
     let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOTADB),
+            Some(format!(
+                "refused trade store version {version} (maximum supported version {SCHEMA_VERSION})"
+            )),
+        ));
+    }
+    Ok(version)
+}
+
+/// Verify that a caller-provided headless database belongs to the trade store before resetting it.
+fn validated_version(conn: &rusqlite::Connection) -> rusqlite::Result<i32> {
+    let version = supported_version(conn)?;
     let foreign = || {
         rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOTADB),
@@ -839,7 +861,7 @@ fn validated_version(conn: &rusqlite::Connection) -> rusqlite::Result<i32> {
             )),
         )
     };
-    if !(0..=SCHEMA_VERSION).contains(&version) {
+    if version < 0 {
         return Err(foreign());
     }
     let mut statement = conn.prepare(

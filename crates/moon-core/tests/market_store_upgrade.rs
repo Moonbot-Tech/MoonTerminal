@@ -15,6 +15,101 @@ const WAIT: Duration = Duration::from_secs(30);
 const EXCHANGE: &str = "4:00000000";
 const MARKET: &str = "AAAUSDT";
 
+/// Reset historical replay payloads even when an unrelated table shares the file.
+#[test]
+fn replay_host_resets_old_payloads_beside_unrelated_tables() -> anyhow::Result<()> {
+    for schema_version in [0, 2, -1] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("trades.sqlite");
+        create_trade_fixture(&path, schema_version)?;
+        let conn = Connection::open(&path)?;
+        conn.execute_batch(
+            "CREATE TABLE unrelated(note TEXT); INSERT INTO unrelated VALUES('UNIT_01');",
+        )?;
+        let store = TradeCache::open_fixture(path)?;
+        assert!(
+            store.sync(WAIT),
+            "replay did not open version {schema_version}"
+        );
+        store.close_fixture(WAIT)?;
+        assert_eq!(version(&conn)?, 3);
+        for table in ["spans", "packs"] {
+            let count: i64 =
+                conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })?;
+            assert_eq!(count, 0, "version {schema_version} left old {table}");
+        }
+        let note: String = conn.query_row("SELECT note FROM unrelated", [], |row| row.get(0))?;
+        assert_eq!(note, "UNIT_01");
+    }
+    Ok(())
+}
+
+/// The legacy reset does not depend on the columns in a v2 payload table.
+#[test]
+fn replay_host_resets_an_unrecognized_v2_payload_shape() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("trades.sqlite");
+    let conn = Connection::open(&path)?;
+    conn.execute_batch("CREATE TABLE spans(marker TEXT); INSERT INTO spans VALUES('UNIT_01'); PRAGMA user_version=2;")?;
+    let store = TradeCache::open_fixture(path)?;
+    assert!(store.sync(WAIT), "replay refused a resettable v2 payload");
+    store.close_fixture(WAIT)?;
+    assert_eq!(version(&conn)?, 3);
+    assert_eq!(
+        conn.query_row("SELECT count(exchange) FROM spans", [], |row| row
+            .get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}
+
+/// Capture warning lines on the asynchronous replay writer without changing its logger.
+struct ReplayWarnings(std::sync::Mutex<Vec<String>>);
+
+impl log::Log for ReplayWarnings {
+    /// Record only warnings for the replay store.
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() == log::Level::Warn && metadata.target().ends_with("::trade_cache")
+    }
+
+    /// Collect the worker's warning so the test can check context and severity.
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            self.0.lock().unwrap().push(record.args().to_string());
+        }
+    }
+
+    /// Recording is synchronous and needs no flush.
+    fn flush(&self) {}
+}
+
+/// Refusing a future archive preserves its rows and identifies the path and version in a warning.
+#[test]
+fn replay_host_refuses_a_future_trade_file_with_a_warning() -> anyhow::Result<()> {
+    static WARNINGS: ReplayWarnings = ReplayWarnings(std::sync::Mutex::new(Vec::new()));
+    log::set_logger(&WARNINGS).expect("install fixture logger");
+    log::set_max_level(log::LevelFilter::Warn);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("trades.sqlite");
+    let conn = Connection::open(&path)?;
+    conn.execute_batch("CREATE TABLE spans(marker TEXT); INSERT INTO spans VALUES('UNIT_01'); PRAGMA user_version=4;")?;
+    let store = TradeCache::open_fixture(path.clone())?;
+    assert!(!store.sync(WAIT));
+    assert_eq!(version(&conn)?, 4);
+    let marker: String = conn.query_row("SELECT marker FROM spans", [], |row| row.get(0))?;
+    assert_eq!(marker, "UNIT_01");
+    let warnings = WARNINGS.0.lock().unwrap().clone();
+    assert!(
+        warnings.iter().any(|message| message.contains("refused")
+            && message.contains(&*path.to_string_lossy())
+            && message.contains("version 4")),
+        "warnings: {warnings:?}"
+    );
+    Ok(())
+}
+
 /// A v2 mismatch discards both payload tables, but leaves unrelated data and repairs in place.
 #[test]
 fn v2_trade_layout_discards_payloads_on_open() -> anyhow::Result<()> {
