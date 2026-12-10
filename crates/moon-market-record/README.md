@@ -68,33 +68,18 @@ prints are filed in the trade store. Temporary archive files are cleaned up by t
 
 ## Exchange limits
 
-The route catalog is [`venue_caps.rs`](src/fetch/venue_caps.rs). Its two rules apply to
-the recorder and the host.
-
-> - **An UNVERIFIED endpoint is [`None`], not an optimistic guess.** A capability table is
->   precisely the place where "this probably works" must not be written down: a wrong arm spends
->   the user's request budget on a 404 loop and can get their address limited. Every route named
->   here was read off the vendor's own documentation.
-> - **A venue with no route degrades HONESTLY.** The window says which venue it cannot reach and
->   offers no retry, because retrying cannot help. That is a supported outcome, not a failure —
->   see the host `TradeReplayEmpty::NoEndpoint`.
+The [route catalog](src/fetch/venue_caps.rs) lists verified public endpoints. A poll that needs
+an unavailable route reports that the venue is unsupported without sending a request.
 
 Trades, candles, archives and the supported book ticker use the process-wide request gate.
 Endpoint row and time-range limits, request weights, and host pacing come from the catalog.
 Separate processes still share the venue's IP allowance.
 
-The catalog records the Binance trade weights in its paging policy.
-
-> Binance's futures `aggTrades` weigh 20 against an IP budget of 2 400 per minute (both
-> arms' `exchangeInfo`, read 2026-09-26). The planned pace stays at or under 75% of that
-> budget, 1 800 weight per minute, which is one page every 670 ms: 90 pages in a minute
-> spend exactly 1 800, and 667 ms would not. Kline pages on the same host are not free —
-> a 1 500-row page weighs 10 — and [`super::gate::ReplayGate::pace_weighted`] counts both
-> against that 1 800, so the floor alone is not the whole budget. Spot aggTrades weigh 4
-> (spot rest-api.md, 2026-09-26) and the default floor already sits under 75% of spot's
-> 6 000. Every other route's documented limit is met by the gate's default floor.
-
-[`super::gate::ReplayGate::pace_weighted`]: src/fetch/gate.rs
+The catalog assigns Binance futures `aggTrades` a weight of 20 against an IP budget of
+2,400 per minute. The gate uses at most 1,800 weight per minute (75%) and spaces those trade
+requests at least 670 ms apart. A 1,500-row futures kline page costs 10 from the same budget.
+Spot `aggTrades` costs 4 per request, and the default pacing stays below 75% of the spot budget
+of 6,000 per minute. The default pacing also satisfies the other documented route limits.
 
 ## Minimal headless example
 
