@@ -8,6 +8,9 @@
 //! makes each core its own provider (see `MarketDataMode`).
 
 pub mod candles;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod golden;
 pub mod kline_cache;
 pub mod kline_fill;
 pub mod listing;
@@ -16,7 +19,6 @@ mod screener;
 mod source;
 pub mod tape_recorder;
 pub mod trade_replay;
-mod varint;
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};

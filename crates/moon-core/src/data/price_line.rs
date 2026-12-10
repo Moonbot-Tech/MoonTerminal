@@ -1,10 +1,6 @@
 //! GPU-side price-line point format for chart rendering.
 
-/// The price a line point carries to say "no data here": the segments on either side of it are
-/// not drawn, so a stretch nothing was recorded for stays empty instead of being bridged by a
-/// straight line. Negative because a drawn price is always positive — every reader filters to
-/// `price > 0` — and not NaN because shader compilers may fold a NaN test away under fast math.
-pub const PRICE_LINE_GAP: f32 = -1.0;
+pub use moon_market_record::ids::PRICE_LINE_GAP;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

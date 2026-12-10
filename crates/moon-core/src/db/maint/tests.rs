@@ -85,24 +85,6 @@ fn daily_trades_compaction_uses_the_worker_or_skips() {
     compact_daily_trades(Some(cache)).unwrap();
 }
 
-/// Omitting either the temporary copy or WAL write-back would admit VACUUM below its budget.
-#[test]
-fn vacuum_room_counts_two_main_files_and_wal() {
-    let fixture = Fixture::new();
-    let db = fixture.0.join("sized.sqlite");
-    std::fs::write(&db, [0; 100]).unwrap();
-    std::fs::write(fixture.0.join("sized.sqlite-wal"), [0; 30]).unwrap();
-    let total = 20 * 1024_u64.pow(3);
-    let needed = 2 * 1024_u64.pow(3) + 230;
-    assert!(!crate::disk_reserve::vacuum_has_room_with(&db, |_| Some((
-        needed - 1,
-        total
-    ))));
-    assert!(crate::disk_reserve::vacuum_has_room_with(&db, |_| Some((
-        needed, total
-    ))));
-}
-
 /// A refused reports lease must not prevent peer maintenance or leave the slot overdue.
 #[test]
 fn refused_reports_access_skips_only_reports_and_advances_slot() {

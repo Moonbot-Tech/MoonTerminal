@@ -93,12 +93,7 @@ const ARCHIVE_MAX_REFUSALS: u32 = 20;
 /// few hundred milliseconds of history arriving later and keeps the live tail moving.
 const ARCHIVE_SEND_SPACING: Duration = Duration::from_millis(200);
 
-/// Longest a tape reader waits for a market's first archive answer.
-///
-/// The core answers in 0.3–2.3 s (27.09, 25 answers across six venues); the spacing above queues a
-/// burst of markets behind each other at five a second. Past this the ring is copied as it stands
-/// and the venue asked for the rest, as before the wait existed.
-pub(crate) const ARCHIVE_WAIT: Duration = Duration::from_secs(5);
+pub(crate) use moon_market_record::ids::ARCHIVE_WAIT;
 
 /// How long [`ArchiveGate::request_and_wait`] sleeps between looks at its own client: an answer
 /// wakes it at once, a reconnect only shows on the next look.

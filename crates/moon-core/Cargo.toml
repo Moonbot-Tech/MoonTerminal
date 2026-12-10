@@ -18,8 +18,11 @@ desktop = ["dep:keyring"]
 # Explicit debug/test bridge for the terminal debug button. Default builds must
 # not enable MoonProto diagnostics; see tests/moonproto_feature_guard.rs.
 moonproto-diagnostics = ["moonproto/diagnostics"]
+# Opt-in frozen clock and market store fixtures for integration tests.
+test-support = ["moon-market-record/test-support"]
 
 [dependencies]
+moon-market-record = { path = "../moon-market-record" }
 moon-core-settings = { path = "../moon-core-settings" }
 moon-strategy-ops = { path = "../moon-strategy-ops" }
 moon-tape-model = { path = "../moon-tape-model" }
@@ -136,9 +139,21 @@ windows-sys = { version = "0.61", features = [
 libc = "0.2"
 
 [dev-dependencies]
+# Enable the golden integration targets during ordinary test and nextest runs.
+moon-core = { path = ".", features = ["test-support"] }
+moon-market-record = { path = "../moon-market-record", features = ["test-support"] }
 moon-report-model = { path = "../moon-report-model", features = ["test-fixtures"] }
 moon-strategy-ops = { path = "../moon-strategy-ops", features = ["test-support"] }
 moon-tape-model = { path = "../moon-tape-model", features = ["test-support"] }
+tempfile = "3"
+
+[[test]]
+name = "market_store_golden"
+required-features = ["test-support"]
+
+[[test]]
+name = "market_store_upgrade"
+required-features = ["test-support"]
 
 [lints]
 workspace = true

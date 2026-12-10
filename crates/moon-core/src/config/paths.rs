@@ -21,6 +21,7 @@
 
 use std::path::{Path, PathBuf};
 
+use moon_market_record::price::MARKET_PRICES_DB_FILE;
 use sha2::{Digest, Sha256};
 
 /// Private MCP grants and hashed tokens, separate from published knowledge.
@@ -794,7 +795,7 @@ pub fn report_recovery_finalized_path(snapshot: &Path) -> PathBuf {
 
 /// SQLite database for the local kline cache (see `market::kline_cache`), separate from reports.
 pub fn klines_db_path() -> PathBuf {
-    db_dir().join("klines.sqlite")
+    db_dir().join(moon_market_record::kline::cache::FILE_NAME)
 }
 
 /// SQLite database of persisted trade prints for replays (see `market::trade_replay::trade_cache`).
@@ -802,7 +803,7 @@ pub fn klines_db_path() -> PathBuf {
 /// Its own file rather than a table beside the bars: prints are a different volume, keep their
 /// own retention, and are the one cache the reader may switch off or delete on their own.
 pub fn trades_db_path() -> PathBuf {
-    db_dir().join("trades.sqlite")
+    db_dir().join(moon_market_record::store::trade::TRADES_DB_FILE)
 }
 
 /// SQLite database the tape recorder files into (see `market::tape_recorder`): the layout of
@@ -826,9 +827,6 @@ pub fn tape_recorder_db_path_no_create() -> PathBuf {
 pub fn market_prices_db_path() -> PathBuf {
     db_dir().join(MARKET_PRICES_DB_FILE)
 }
-
-/// The station price recorder's store, under the data root.
-const MARKET_PRICES_DB_FILE: &str = "market_prices.sqlite";
 
 /// The same recorder address without initializing the DB directory or running migrations.
 pub fn market_prices_db_path_no_create() -> PathBuf {

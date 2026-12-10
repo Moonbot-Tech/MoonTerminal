@@ -12,6 +12,8 @@ experimental migration plans.
 - `moon-report-model` — report row decoding, valuation, filtering and aggregation over supplied facts.
   `moon-core` owns SQLite reads and supplies offsets and rate sources.
 - `moon-tape-model` — trade replay, verification, and strategy fitting from caller-supplied market data.
+- `moon-market-record` — shared trade tape, quote and candle stores, public venue routes and a
+  headless recorder using caller-supplied paths and market types.
 - `moon-strategy-ops` — strategy-set planning, MoonProto submissions, snapshot transfer, and cross-core copies.
 - `moon-app` — GUI-free app rules: the Detects feed's admission rule (`moon_app::detects`) and
   manual trading (`moon_app::manual_trading` — order sizing and terms, exits, per-order stops,

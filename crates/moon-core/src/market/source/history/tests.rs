@@ -319,7 +319,7 @@ fn poll_stalled(cursor: &mut ChartHistoryCursor, cache: &crate::market::kline_ca
     );
 }
 
-/// Breakage: `kline_cache.rs` `PendingPrefixRead::poll` turned from `try_recv()` into a
+/// Breakage: `PendingPrefixRead::poll` in `moon-market-record/src/kline/cache.rs` turned from `try_recv()` into a
 /// `recv_timeout(READ_TIMEOUT)` wait. Consequence: every chart frame with a read in flight blocks
 /// the UI thread for up to 250 ms again instead of drawing the rows it already holds.
 #[test]

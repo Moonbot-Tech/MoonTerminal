@@ -319,7 +319,7 @@ pub fn record(caption: &str, depth: &ProviderDepth, now_ms: i64) {
 /// pass, beside the per-provider depth lines; nothing is written while the channel is off.
 ///
 /// A steady pass reads `markets=0`: only a connect, a reconnect or a new snapshot brings rows (the
-/// recorder's `refresh/ring.rs` says why the live seals in between are not stored). `stored` below
+/// `moon_market_record::kline::sealed` module says why the live seals in between are not stored). `stored` below
 /// `markets` is a failed write; those markets are taken whole again by the next pass.
 ///
 /// Args:

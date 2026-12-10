@@ -53,7 +53,7 @@ pub struct ReportTracesEntry {
 /// drawing surface keeps alive by its own `Arc` regardless.
 pub(super) const MAX_REPORT_TRACES: usize = 256;
 
-pub type CoreId = u64;
+pub use moon_market_record::ids::CoreId;
 
 /// The store's best available trust classification for a core's USD balance figures.
 ///

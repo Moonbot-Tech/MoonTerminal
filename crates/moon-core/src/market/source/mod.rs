@@ -5,8 +5,7 @@ mod archive;
 mod catalog_lookup;
 mod compact_catalog;
 pub(crate) use archive::ARCHIVE_WAIT;
-/// How far back a core's chart archive serves trade prints.
-pub const CORE_ARCHIVE_RETENTION_MS: i64 = 48 * 3_600_000;
+pub use moon_market_record::ids::CORE_ARCHIVE_RETENTION_MS;
 mod history;
 mod open_path;
 pub use catalog_lookup::CatalogLookup;
@@ -26,9 +25,9 @@ pub(super) mod routing;
 mod tests;
 mod volume;
 
+pub(crate) use moon_market_record::tape::catchup::executor::CoreReplayTicks;
 pub(crate) use read::listed_names;
 pub use read::{ReplayAddress, ReplayAddressError};
-pub(crate) use replay::CoreReplayTicks;
 pub use replay::{LiveMarks, LiveTicks};
 pub use volume::{
     LiqSpanReadout, PriceProfileRow, ProfileWindow, SIDE_BUCKET_MS, SideSlot, SideVolumeBucket,

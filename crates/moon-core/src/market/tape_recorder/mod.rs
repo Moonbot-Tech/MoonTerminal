@@ -67,24 +67,26 @@
 //! Nothing here depends on the GUI, so it moves into the station crate as it is.
 
 pub mod catchup;
-mod compare;
 mod donor;
 mod peek;
-mod plan;
-mod retention;
 mod route;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use donor::{Donor, Reply};
+pub use moon_market_record::ids::TradeId;
+use moon_market_record::tape::{Key, compare, plan};
 pub use peek::{RecorderSpan, TapeMiss, TradeTape, market_tape, trade_tape};
-pub use plan::TradeId;
+pub use plan::tail_settles_at_ms;
 use plan::{Filing, KeyTask, QUIET_TAIL_MS};
-pub(crate) use retention::phase_name as retention_phase;
+/// Active retention phase of the host writer, for resource diagnostics.
+pub(crate) fn retention_phase() -> Option<&'static str> {
+    INSTANCE.control.phase_name()
+}
 
 use crate::config::ServerConfig;
 use crate::feed::Tick;
@@ -117,21 +119,6 @@ const OPEN_HORIZON_MS: i64 = 24 * 3_600_000;
 /// (re)connect the core resends every open row (the open-row check), and the feed's tracker,
 /// rebuilt with the connection, sees them for the first time.
 const FRESH_OPEN_MS: i64 = 120_000;
-/// The first moment a closed trade's post-close tape is final for the recorder: the tail has
-/// run out and the live recording has had [`plan::GIVE_UP_MS`] to arrive. The catch-up touches
-/// no trade before it, and a reader that finds the tape short before it has asked too early —
-/// the trade is still being written, not missing.
-///
-/// Args:
-///     close_ms: The trade's close, true UTC milliseconds.
-///     margin_ms: The tape margin the trade is recorded with.
-///     tail_ms: The post-close tail it is recorded with.
-pub fn tail_settles_at_ms(close_ms: i64, margin_ms: i64, tail_ms: i64) -> i64 {
-    close_ms
-        .saturating_add(margin_ms.max(tail_ms).max(0))
-        .saturating_add(plan::GIVE_UP_MS)
-}
-
 /// How long a stopping recorder waits for its last writes.
 const SHUTDOWN_SYNC: Duration = Duration::from_secs(5);
 /// How often the summary line is written.
@@ -140,17 +127,19 @@ const SUMMARY_EVERY: Duration = Duration::from_secs(60);
 /// trail on its settle pass (`margin + 5 s` after the exit) through a queue of its own.
 const COMPARE_DELAY: Duration = Duration::from_secs(30);
 
-/// Set by a host that records always — the station — whatever the diagnostics file says.
-static ALWAYS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 /// Whether the recorder is switched on (`channels.tape_recorder`, or [`set_always_on`]).
 pub fn enabled() -> bool {
-    ALWAYS_ON.load(std::sync::atomic::Ordering::Relaxed) || crate::diagnostics::tape_recorder()
+    INSTANCE
+        .always_on
+        .load(std::sync::atomic::Ordering::Relaxed)
+        || crate::diagnostics::tape_recorder()
 }
 
 /// Record whatever `channels.tape_recorder` says: for a host whose whole job this is.
 pub fn set_always_on() {
-    ALWAYS_ON.store(true, std::sync::atomic::Ordering::Relaxed);
+    INSTANCE
+        .always_on
+        .store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// A configured core the recorder may take as a donor.
@@ -186,7 +175,6 @@ fn prefer(cores: impl Iterator<Item = (CoreId, Option<bool>)>) -> Option<CoreId>
 }
 
 /// Every running core, whether or not the recorder is on: switching it on must find them.
-static CORES: Mutex<Vec<Core>> = Mutex::new(Vec::new());
 /// Tick-bearing backfills admitted at once; producers wait only on the catch-up thread.
 const BACKFILL_QUEUE: usize = 64;
 
@@ -207,8 +195,18 @@ impl RecorderTx {
     }
 }
 
-/// The recorder thread's queues, started by the first event that finds the switch on.
-static TX: OnceLock<Option<RecorderTx>> = OnceLock::new();
+/// Process-lifetime host recorder. Its queues start lazily and are never recreated.
+#[derive(Default)]
+struct HostRecorder {
+    /// Set by a host that records regardless of the diagnostics setting.
+    always_on: std::sync::atomic::AtomicBool,
+    cores: Mutex<Vec<Core>>,
+    /// Started by the first event that finds the switch on.
+    tx: OnceLock<Option<RecorderTx>>,
+    control: Arc<moon_market_record::tape::catchup::control::Control>,
+}
+
+static INSTANCE: LazyLock<HostRecorder> = LazyLock::new(HostRecorder::default);
 
 /// Live events and off-thread recovery results, applied by the recorder's single cache owner.
 enum Cmd {
@@ -262,7 +260,10 @@ enum Cmd {
     /// The server is short of this many bytes: evict the oldest prints.
     FreeDisk(i64),
     /// The process is stopping: file what is drained, and answer once it is on disk.
-    Shutdown(Sender<()>),
+    Shutdown {
+        reply: Sender<bool>,
+        retry_until: Instant,
+    },
     /// What the recorder holds of a closed trade ([`trade_tape`]).
     Peek {
         trade: TradeId,
@@ -272,8 +273,24 @@ enum Cmd {
     },
 }
 
+impl Cmd {
+    /// Identify recording work that can justify reopening the store during shutdown.
+    fn records_tape(&self) -> bool {
+        matches!(
+            self,
+            Self::Watch { .. }
+                | Self::Catchup(_)
+                | Self::Backfilled { .. }
+                | Self::CatchupDone(_)
+                | Self::Opened { .. }
+                | Self::Closed { .. }
+        )
+    }
+}
+
 fn cores() -> std::sync::MutexGuard<'static, Vec<Core>> {
-    CORES
+    INSTANCE
+        .cores
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -404,9 +421,7 @@ pub fn market_book(
     market: &str,
     timeout: Duration,
 ) -> Option<(crate::feed::OrderBook, i64)> {
-    let Some(Some(tx)) = TX.get() else {
-        return None;
-    };
+    let tx = INSTANCE.tx.get()?.as_ref()?;
     let (reply, answer) = mpsc::channel();
     tx.send(Cmd::Book {
         key: (exchange_key.to_owned(), market.to_owned()),
@@ -458,28 +473,37 @@ pub fn free_disk(bytes: i64) {
 ///     Whether everything was on disk in time.
 pub fn shutdown(timeout: Duration) -> bool {
     catchup::stop_worker();
-    let Some(Some(tx)) = TX.get() else {
+    let Some(Some(tx)) = INSTANCE.tx.get() else {
         return true;
     };
     let (reply, done) = mpsc::channel();
-    tx.send(Cmd::Shutdown(reply)).is_ok() && done.recv_timeout(timeout).is_ok()
+    let retry_until = Instant::now() + timeout.min(SHUTDOWN_SYNC);
+    tx.send(Cmd::Shutdown { reply, retry_until }).is_ok()
+        && done.recv_timeout(timeout).unwrap_or(false)
 }
 
 /// Send to a thread that is already running; never starts one.
 fn notify(cmd: Cmd) {
-    if let Some(Some(tx)) = TX.get() {
+    if let Some(Some(tx)) = INSTANCE.tx.get() {
         let _ = tx.send(cmd);
     }
 }
 
 /// Send, starting the thread on first use.
 fn send(cmd: Cmd) {
-    let tx = TX.get_or_init(|| {
+    let tx = INSTANCE.tx.get_or_init(|| {
         let (events, rx) = mpsc::channel();
         let (backfills, backfill_rx) = mpsc::sync_channel(BACKFILL_QUEUE);
         std::thread::Builder::new()
             .name("tape-recorder".into())
-            .spawn(move || run(&rx, &backfill_rx))
+            .spawn(move || {
+                run(
+                    &rx,
+                    &backfill_rx,
+                    enabled,
+                    crate::config::paths::tape_recorder_db_path,
+                )
+            })
             .map_err(|e| log::warn!("tape recorder thread not started: {e}"))
             .ok()?;
         Some(RecorderTx { events, backfills })
@@ -499,7 +523,12 @@ fn backfills_first(pending: &mut [Cmd]) {
 }
 
 /// Drain bounded backfills before the settlement event their producer sends afterwards.
-fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>) {
+fn run(
+    rx: &Receiver<Cmd>,
+    backfill_rx: &Receiver<Cmd>,
+    enabled: impl Fn() -> bool,
+    path: impl Fn() -> std::path::PathBuf,
+) {
     let mut recorder: Option<Recorder> = None;
     let mut pending = Vec::new();
     loop {
@@ -514,38 +543,30 @@ fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>) {
         // CatchupDone is sent after every Backfilled command; application order must match it.
         pending.extend(backfill_rx.try_iter());
         backfills_first(&mut pending);
-        if let Some(at) = pending.iter().position(|c| matches!(c, Cmd::Shutdown(_))) {
-            let Cmd::Shutdown(reply) = pending.remove(at) else {
+        if let Some(at) = pending
+            .iter()
+            .position(|c| matches!(c, Cmd::Shutdown { .. }))
+        {
+            let Cmd::Shutdown { reply, retry_until } = pending.remove(at) else {
                 return;
             };
-            if let Some(mut rec) = recorder.take() {
-                // What arrived in the same wake still counts: a trade that closed as the stop was
-                // asked is filed with its close.
-                let now_ms = crate::util::now_unix_ms_i64();
-                for cmd in pending.drain(..) {
-                    rec.apply(cmd, now_ms);
-                }
-                rec.shutdown();
-            }
-            let _ = reply.send(());
+            let drained = drain_shutdown(recorder.take(), pending, enabled(), path, retry_until);
+            let _ = reply.send(drained);
             return;
         }
         if !enabled() {
             if let Some(stopped) = recorder.take() {
                 stopped.summary("stopped");
-                retention::publish(0);
+                INSTANCE.control.publish_phase(0);
             }
             pending.clear();
             continue;
         }
         let rec = match recorder.as_mut() {
             Some(rec) => rec,
-            None => match Recorder::start() {
+            None => match start_pending(path(), &mut pending) {
                 Some(rec) => recorder.insert(rec),
-                None => {
-                    pending.clear();
-                    continue;
-                }
+                None => continue,
             },
         };
         let now_ms = crate::util::now_unix_ms_i64();
@@ -553,6 +574,60 @@ fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>) {
             rec.apply(cmd, now_ms);
         }
         rec.tick(Instant::now(), now_ms);
+    }
+}
+
+/// Drain an existing writer. Reopen for pending recording work only while recording is enabled.
+fn drain_shutdown(
+    recorder: Option<Recorder>,
+    pending: Vec<Cmd>,
+    enabled: bool,
+    path: impl FnOnce() -> std::path::PathBuf,
+    retry_until: Instant,
+) -> bool {
+    let mut recorder = match recorder {
+        Some(recorder) => recorder,
+        None if !enabled || !pending.iter().any(Cmd::records_tape) => return true,
+        None => {
+            let path = path();
+            loop {
+                match Recorder::start(path.clone()) {
+                    Ok(recorder) => break recorder,
+                    Err(error) => {
+                        let remaining = retry_until.saturating_duration_since(Instant::now());
+                        if error.kind() != std::io::ErrorKind::AlreadyExists || remaining.is_zero()
+                        {
+                            line(&format!(
+                                "stopped without applying {} queued tape commands: {error}",
+                                pending.len()
+                            ));
+                            return false;
+                        }
+                        std::thread::sleep(remaining.min(TICK));
+                    }
+                }
+            }
+        }
+    };
+    let now_ms = crate::util::now_unix_ms_i64();
+    for cmd in pending {
+        recorder.apply(cmd, now_ms);
+    }
+    recorder.shutdown()
+}
+
+/// Retry after the previous writer releases its path, keeping the commands for the next pass.
+fn start_pending(path: std::path::PathBuf, pending: &mut Vec<Cmd>) -> Option<Recorder> {
+    match Recorder::start(path) {
+        Ok(recorder) => Some(recorder),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => None,
+        Err(err) => {
+            line(&format!(
+                "not started: could not open the tape store: {err}"
+            ));
+            pending.clear();
+            None
+        }
     }
 }
 
@@ -598,8 +673,6 @@ struct PendingCompare {
     close_ms: i64,
     needed: Coverage,
 }
-
-type Key = (String, String);
 
 /// Own the station tape cache and coordinate live recording with serial historical recovery.
 struct Recorder {
@@ -693,25 +766,21 @@ impl Recorder {
         }
         self.tasks
             .entry(key)
-            .or_insert_with(KeyTask::new)
+            .or_default()
             .watch(now_ms.saturating_sub(900_000), until_ms);
     }
 
     /// Open the recorder's own tape store and initialize catch-up without starting its fetcher.
-    fn start() -> Option<Self> {
-        let path = crate::config::paths::tape_recorder_db_path();
+    fn start(path: std::path::PathBuf) -> std::io::Result<Self> {
         // No size ceiling here: eviction would remove spans before they are compared.
         // Keep them whole until a station runs short of disk
         // ([`free_disk`]), then shrunk by what it must give back.
-        let Some(cache) = TradeCache::open_evictable(path.clone()) else {
-            line("not started: the database thread could not be spawned");
-            return None;
-        };
+        let cache = TradeCache::open_evictable(path.clone())?;
         line(&format!("started, writing {}", path.display()));
         let now = Instant::now();
-        Some(Self {
+        Ok(Self {
             cache,
-            catchup: catchup::RecorderCatchup::default(),
+            catchup: catchup::new_recorder_catchup(),
             tasks: HashMap::new(),
             donors: HashMap::new(),
             routes: HashMap::new(),
@@ -788,7 +857,7 @@ impl Recorder {
                 open_ms,
                 emulator,
             } => {
-                let shape = catchup::Shape::current();
+                let shape = catchup::current_shape();
                 if emulator == Some(true) && !catchup::record_emulator() {
                     return;
                 }
@@ -814,7 +883,7 @@ impl Recorder {
                 if verdict == OpenVerdict::Resume {
                     self.prime(&key, open_ms.saturating_sub(shape.margin_ms), now_ms);
                 }
-                let task = self.tasks.entry(key).or_insert_with(KeyTask::new);
+                let task = self.tasks.entry(key).or_default();
                 task.opened(trade, open_ms, &shape, emulator);
             }
             Cmd::Closed {
@@ -826,7 +895,7 @@ impl Recorder {
                 close_ms,
                 emulator,
             } => {
-                let shape = catchup::Shape::current();
+                let shape = catchup::current_shape();
                 line(&format!("close {exchange} {market} {open_ms}..{close_ms}"));
                 let key = (exchange, market);
                 self.closed.closed(trade, &key, open_ms, close_ms);
@@ -843,7 +912,7 @@ impl Recorder {
                         close_ms.saturating_add(shape.tail_ms),
                     );
                 }
-                let task = self.tasks.entry(key.clone()).or_insert_with(KeyTask::new);
+                let task = self.tasks.entry(key.clone()).or_default();
                 task.closed(trade, open_ms, close_ms, &shape, emulator);
                 if !catchup::record_emulator() {
                     task.discard_emulator();
@@ -868,7 +937,7 @@ impl Recorder {
                 }
             }
             // Taken by `run` before a command reaches here.
-            Cmd::Shutdown(_) => {}
+            Cmd::Shutdown { .. } => {}
             Cmd::Peek {
                 trade,
                 lead_ms,
@@ -927,7 +996,7 @@ impl Recorder {
         if let Some(spans) = held {
             self.tasks
                 .entry(key.clone())
-                .or_insert_with(KeyTask::new)
+                .or_default()
                 .filed_before(&spans);
         }
     }
@@ -937,7 +1006,7 @@ impl Recorder {
         self.expire_watches(now_ms);
         self.drop_emulator_tasks();
         sync_live(&self.tasks, &mut self.live_revisions, &mut self.live);
-        let shape = catchup::Shape::current();
+        let shape = catchup::current_shape();
         let purging = self
             .catchup
             .retention_tick(&self.cache, now_ms, &self.live, &shape);
@@ -1509,15 +1578,17 @@ impl Recorder {
 
     /// File every recording up to its frontier, disconnect the donors, write the summary, and
     /// wait for the file to take it all.
-    fn shutdown(&mut self) {
+    fn shutdown(&mut self) -> bool {
         let cores: Vec<CoreId> = self.donors.keys().copied().collect();
         for core in cores {
             self.drop_donor(core, "stopping");
         }
         self.summary("stopped");
-        if !self.cache.sync(SHUTDOWN_SYNC) {
+        let synced = self.cache.sync(SHUTDOWN_SYNC);
+        if !synced {
             line("stopped before the last writes reached the file");
         }
+        synced
     }
 
     /// Compare every settled trade whose delay ran out.

@@ -214,7 +214,8 @@ struct MoonClientSlot {
     ///
     /// On the monotonic clock, because the only question asked of it is "how long ago": a step
     /// of the system clock, or the application clock a capture build pins in the past
-    /// (`util::time::pin_clock`), must not make a connection look older or younger than it is.
+    /// with [`pin_clock`](moon_market_record::clock::pin_clock), must not make a connection look
+    /// older or younger than it is.
     catalog_since: Option<std::time::Instant>,
     /// The station automation's proof for the installed client (`feed::live::automation_origin`),
     /// cleared with the client. Always `None` on a terminal, whose feed mints none.

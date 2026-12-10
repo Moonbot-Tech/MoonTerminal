@@ -210,9 +210,17 @@ fn every_settings_enum_goes_through_the_tolerant_adapter() {
     let core_src = crate_dir.join("src");
     let settings_src = crate_dir.join("../moon-core-settings/src");
     let model_src = crate_dir.join("../moon-tape-model/src");
+    let record_src = crate_dir.join("../moon-market-record/src");
     let report_model_src = crate_dir.join("../moon-report-model/src");
-    let (structs, enums) =
-        index_sources(&[&core_src, &settings_src, &model_src, &report_model_src]);
+    let strategy_ops_src = crate_dir.join("../moon-strategy-ops/src");
+    let (structs, enums) = index_sources(&[
+        &core_src,
+        &settings_src,
+        &model_src,
+        &report_model_src,
+        &record_src,
+        &strategy_ops_src,
+    ]);
 
     let mut visited = BTreeSet::new();
     let mut queue = vec!["SettingsFile".to_string()];

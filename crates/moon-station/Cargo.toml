@@ -51,4 +51,5 @@ terminal-config = ["moon-core/desktop"]
 workspace = true
 
 [dev-dependencies]
+moon-core = { path = "../moon-core", default-features = false, features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }

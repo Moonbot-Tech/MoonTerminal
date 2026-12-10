@@ -58,7 +58,7 @@ use super::kline_walk::{WalkEnd, walk_klines};
 use super::tick_tiles::{TickTileStore, TileKey, TileSource, residual_plan};
 use super::venue_caps::{TradeRoute, bybit_category, kline_route, trade_route};
 use super::{
-    Coverage, ReplayIntent, ReplayWindow, TickPlan, TickStatus, TickThinning, TradeReplayEmpty,
+    Coverage, ReplayIntent, ReplayWindow, TickStatus, TickThinning, TradeReplayEmpty,
     TradeReplayFailure, TradeReplayOutcome, TradeReplaySeries, TradeReplaySource, fit_ticks_around,
     pages, rest, tick_plan,
 };
@@ -67,6 +67,8 @@ use crate::market::candles::ChartCandle;
 use crate::market::kline_cache::{KlineCache, MergeItem};
 use crate::market::source::{CoreReplayTicks, ReplayAddress};
 
+#[cfg(test)]
+use super::TickPlan;
 use super::{cache_covers, gate, trade_cache, venue_caps};
 #[cfg(doc)]
 use super::{long_position_ms, margin_ms};
@@ -75,25 +77,26 @@ mod capture;
 mod held;
 mod ingress;
 mod outcome;
-mod paging;
 mod serve;
 mod ticks;
 mod types;
 
 pub use ingress::{capture, file_saved_prints, forget_tiles, query_held, request};
+#[cfg(test)]
+pub(crate) use moon_market_record::fetch::paging::TickObserver;
+pub(crate) use moon_market_record::fetch::paging::paginate_ticks;
 pub(crate) use outcome::rows_for_cache;
-pub(crate) use paging::paginate_ticks;
 pub use serve::inside_retention;
 pub use types::{CaptureRequest, TickAnswer, TickQuery, TradeReplayRequest};
 pub(crate) use types::{
-    Job, NativeWait, TICK_BUDGET, TickAbandon, TickHarvest, TickObserver, TickStage, TickVerdict,
+    Job, NativeWait, TICK_BUDGET, TickAbandon, TickHarvest, TickStage, TickVerdict,
 };
 
 use capture::*;
 use held::*;
-use outcome::*;
 #[cfg(test)]
-use paging::walked_part;
+use moon_market_record::fetch::paging::walked_part;
+use outcome::*;
 use serve::*;
 use ticks::*;
 use types::*;

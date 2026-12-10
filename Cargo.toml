@@ -6,7 +6,7 @@
 # offscreen→readback; rendering now uses an own-pass DX11 implementation (chartdx). See
 # docs/ARCHITECTURE.md (the "Rendering" section).
 [workspace]
-members = ["crates/moon-core", "crates/moon-core-settings", "crates/moon-strategy-ops", "crates/moon-tape-model", "crates/moon-report-model", "crates/moon-app", "crates/moon-chart", "crates/moon-tg", "crates/moon-ui-gpui", "crates/moon-station", "crates/moon-remote"]
+members = ["crates/moon-core", "crates/moon-market-record", "crates/moon-core-settings", "crates/moon-strategy-ops", "crates/moon-tape-model", "crates/moon-report-model", "crates/moon-app", "crates/moon-chart", "crates/moon-tg", "crates/moon-ui-gpui", "crates/moon-station", "crates/moon-remote"]
 resolver = "2"
 
 [profile.release]
@@ -44,6 +44,10 @@ opt-level = 2
 
 # Keep the extracted replay and fitting loops at the same optimization level as moon-core.
 [profile.dev.package.moon-tape-model]
+opt-level = 2
+
+# Keep market recording and its storage codecs at the same optimization level.
+[profile.dev.package.moon-market-record]
 opt-level = 2
 
 [profile.dev.package.moon-core-settings]

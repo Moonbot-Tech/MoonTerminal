@@ -4435,7 +4435,9 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "moon-core",
  "moon-core-settings",
+ "moon-market-record",
  "moon-report-model",
  "moon-strategy-ops",
  "moon-tape-model",
@@ -4448,6 +4450,7 @@ dependencies = [
  "sha2 0.10.9",
  "sys-locale",
  "sysinfo 0.33.1",
+ "tempfile",
  "toml 0.8.23",
  "toml_edit 0.22.27",
  "touche",
@@ -4803,6 +4806,28 @@ dependencies = [
  "serde_json",
  "serde_urlencoded",
  "url",
+]
+
+[[package]]
+name = "moon-market-record"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "flate2",
+ "libc",
+ "log",
+ "moon-tape-model",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sysinfo 0.33.1",
+ "tempfile",
+ "toml 0.8.23",
+ "ureq",
+ "zip",
 ]
 
 [[package]]

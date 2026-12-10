@@ -1,14 +1,205 @@
 use super::*;
 
 mod queue;
+mod retention;
 mod scale;
+
+/// A pending read or a backfill that raced with disabling capture must not open the store.
+#[test]
+fn shutdown_does_not_open_a_store_for_a_pending_peek() {
+    for (enabled, raced_backfill) in [(false, false), (true, false), (false, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tape.sqlite");
+        let (events, rx) = mpsc::channel();
+        let (backfill, backfill_rx) = mpsc::channel();
+        let (peek_reply, peek_done) = mpsc::channel();
+        let (reply, done) = mpsc::channel();
+        if raced_backfill {
+            backfill
+                .send(Cmd::Backfilled {
+                    exchange: "CORE_A".into(),
+                    market: "XALPHA".into(),
+                    file: Coverage::one((1000, 2000)),
+                    ticks: vec![],
+                })
+                .unwrap();
+        }
+        events
+            .send(Cmd::Peek {
+                trade: TradeId {
+                    core: 7,
+                    rec_id: 42,
+                },
+                lead_ms: 0,
+                tail_ms: 0,
+                reply: peek_reply,
+            })
+            .unwrap();
+        events
+            .send(Cmd::Shutdown {
+                reply,
+                retry_until: Instant::now() + SHUTDOWN_SYNC,
+            })
+            .unwrap();
+        run(&rx, &backfill_rx, || enabled, || path.clone());
+        assert!(done.try_recv().unwrap());
+        assert!(
+            !path.exists(),
+            "shutdown opened a tape with enabled={enabled}, raced_backfill={raced_backfill}"
+        );
+        assert!(matches!(
+            peek_done.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+    }
+}
+
+/// Drain a backfill received with the shutdown command before the first recorder tick.
+#[test]
+fn shutdown_files_backfill_before_the_first_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tape.sqlite");
+    let (events, rx) = mpsc::channel();
+    let (backfill, backfill_rx) = mpsc::channel();
+    let (reply, done) = mpsc::channel();
+    backfill
+        .send(Cmd::Backfilled {
+            exchange: "CORE_A".into(),
+            market: "XALPHA".into(),
+            file: Coverage::one((1000, 2000)),
+            ticks: vec![],
+        })
+        .unwrap();
+    events
+        .send(Cmd::Shutdown {
+            reply,
+            retry_until: Instant::now() + SHUTDOWN_SYNC,
+        })
+        .unwrap();
+    run(&rx, &backfill_rx, || true, || path.clone());
+    assert!(done.try_recv().unwrap());
+    assert!(
+        path.is_file(),
+        "shutdown acknowledged without filing its first backfill"
+    );
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let persisted = conn
+        .query_row(
+            "SELECT from_ms, to_ms FROM packs WHERE market = 'XALPHA'",
+            [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .unwrap();
+    assert_eq!(persisted, (1000, 2000));
+}
+
+/// A pending backfill is filed before shutdown acknowledges a contended restart.
+#[test]
+fn shutdown_drains_pending_backfill_after_writer_releases_lease() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tape.sqlite");
+    let previous = TradeCache::open_evictable(path.clone()).unwrap();
+    let (events, rx) = mpsc::channel();
+    let (backfill, backfill_rx) = mpsc::channel();
+    let (reply, done) = mpsc::channel();
+    let (opening, started) = mpsc::channel();
+    backfill
+        .send(Cmd::Backfilled {
+            exchange: "CORE_A".into(),
+            market: "XALPHA".into(),
+            file: Coverage::one((1000, 2000)),
+            ticks: vec![],
+        })
+        .unwrap();
+    events
+        .send(Cmd::Shutdown {
+            reply,
+            retry_until: Instant::now() + SHUTDOWN_SYNC,
+        })
+        .unwrap();
+    let target = path.clone();
+    let worker = std::thread::spawn(move || {
+        run(
+            &rx,
+            &backfill_rx,
+            || true,
+            || {
+                opening.send(()).unwrap();
+                target.clone()
+            },
+        );
+    });
+    started.recv_timeout(SHUTDOWN_SYNC).unwrap();
+    assert!(matches!(done.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    previous.close_fixture(SHUTDOWN_SYNC).unwrap();
+    assert!(done.recv_timeout(SHUTDOWN_SYNC).unwrap());
+    worker.join().unwrap();
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let held = conn
+        .query_row(
+            "SELECT from_ms, to_ms FROM packs WHERE market = 'XALPHA'",
+            [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .unwrap();
+    assert_eq!(held, (1000, 2000));
+}
+
+/// A quick restart keeps trade commands until the stopped writer releases the path.
+#[test]
+fn restart_retries_the_busy_writer_with_trade_commands_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tape.sqlite");
+    let stopped = Recorder::start(path.clone()).unwrap();
+    let writer = stopped.cache.clone();
+    drop(stopped);
+    let trade = TradeId {
+        core: 7,
+        rec_id: 42,
+    };
+    let key = ("CORE_A".to_owned(), "XALPHA".to_owned());
+    let mut pending = vec![
+        Cmd::Opened {
+            exchange: key.0.clone(),
+            market: key.1.clone(),
+            trade,
+            open_ms: 1000,
+            emulator: None,
+        },
+        Cmd::Closed {
+            exchange: key.0.clone(),
+            market: key.1.clone(),
+            venue: None,
+            trade,
+            open_ms: 1000,
+            close_ms: 2000,
+            emulator: None,
+        },
+    ];
+    assert!(start_pending(path.clone(), &mut pending).is_none());
+    assert!(matches!(
+        pending.as_slice(),
+        [Cmd::Opened { .. }, Cmd::Closed { .. }]
+    ));
+    writer.close_fixture(Duration::from_secs(5)).unwrap();
+    let mut restarted = start_pending(path, &mut pending).unwrap();
+    for cmd in pending {
+        restarted.apply(cmd, 2000);
+    }
+    assert!(restarted.tasks[&key].knows(trade));
+    assert!(restarted.peek(trade, 0, 0).is_ok());
+    restarted
+        .cache
+        .close_fixture(Duration::from_secs(5))
+        .unwrap();
+}
 
 /// Build an isolated recorder whose reads and writes share one in-memory cache queue.
 fn chart_recorder() -> Recorder {
     let now = Instant::now();
     Recorder {
         cache: TradeCache::open_evictable(":memory:".into()).unwrap(),
-        catchup: catchup::RecorderCatchup::default(),
+        catchup: catchup::new_recorder_catchup(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
         routes: HashMap::new(),
@@ -211,7 +402,7 @@ fn recorder_span_prefers_fresh_coverage_after_a_gap() {
 /// The read API must not start a recorder as a side effect of a chart request.
 #[test]
 fn market_tape_without_running_recorder_is_unknown() {
-    assert!(TX.get().is_none_or(Option::is_none));
+    assert!(INSTANCE.tx.get().is_none_or(Option::is_none));
     assert!(matches!(
         market_tape("CORE_A", "XALPHA", 0, 1000, Duration::from_millis(1)),
         Err(TapeMiss::Unknown)
@@ -229,7 +420,7 @@ fn emulator_known_only_at_close_is_closed_and_dropped() {
     let now = Instant::now();
     let mut recorder = Recorder {
         cache: TradeCache::open_evictable(":memory:".into()).unwrap(),
-        catchup: catchup::RecorderCatchup::default(),
+        catchup: catchup::new_recorder_catchup(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
         routes: HashMap::new(),
@@ -306,7 +497,7 @@ fn recorder_drops_emulator_tasks_when_turned_off() {
     let now = Instant::now();
     let mut recorder = Recorder {
         cache: TradeCache::open_evictable(std::path::PathBuf::from(":memory:")).unwrap(),
-        catchup: catchup::RecorderCatchup::default(),
+        catchup: catchup::new_recorder_catchup(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
         routes: HashMap::new(),
@@ -448,7 +639,7 @@ fn a_close_on_an_unknown_venue_is_recorded_and_known_to_catchup() {
     let now = Instant::now();
     let mut recorder = Recorder {
         cache: TradeCache::open_evictable(":memory:".into()).unwrap(),
-        catchup: catchup::RecorderCatchup::default(),
+        catchup: catchup::new_recorder_catchup(),
         tasks: HashMap::new(),
         donors: HashMap::new(),
         routes: HashMap::new(),

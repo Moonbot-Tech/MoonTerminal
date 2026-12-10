@@ -67,11 +67,7 @@ fn unlisted_core_recovers_full_gap_and_finalizes_expired_remainder() {
     let mut row = trade(205, Brand::Binance, MarketKind::Futures, 10 * hour);
     row.venue = None;
     row.exchange = crate::fixture::unlisted::EXCHANGE_KEY.into();
-    row.core = Some(
-        crate::fixture::unlisted::source(row.id.core)
-            .replay_address(row.id.core)
-            .unwrap(),
-    );
+    row.core = Some(test_archive(crate::fixture::unlisted::EXCHANGE_KEY));
     let shape = Shape {
         margin_ms: 0,
         long_ms: 100 * DAY,
@@ -96,7 +92,7 @@ fn unlisted_core_recovers_full_gap_and_finalizes_expired_remainder() {
             no_rest,
             no_archive,
             Some(std::sync::Arc::new(move |ask| {
-                assert_eq!((ask.from_ms, ask.to_ms), recent);
+                assert_eq!((ask.span.from_ms, ask.span.to_ms), recent);
                 (
                     Some(crate::market::source::CoreReplayTicks {
                         ticks: vec![],
@@ -174,18 +170,12 @@ fn unlisted_core_recovers_full_gap_and_finalizes_expired_remainder() {
 /// A skipped second core ask is a budget deferral rather than a second failed network attempt.
 #[test]
 fn stopped_core_defers_without_a_failed_attempt() {
-    use crate::market::{MarketDataSource, MarketStore};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let mut first = job(203, Brand::Bybit, MarketKind::Futures);
     first.source = Source::Core;
     first.tail_start_ms = NOW - 100_000;
     first.missing = Coverage::one((NOW - 90_000, NOW - 60_000));
-    first.trade.core = Some(crate::market::source::ReplayAddress {
-        history: MarketDataSource::new(MarketStore::shared(0.0)),
-        venue: None,
-        exchange_key: "CORE_A".into(),
-        cache: None,
-    });
+    first.trade.core = Some(test_archive("CORE_A"));
     let mut second = first.clone();
     second.trade.id.rec_id += 1;
     let result = executor::run_pass_with_core(
@@ -218,11 +208,7 @@ fn core_archive_clips_a_span_crossing_retention() {
     row.trade.venue = None;
     row.tail_start_ms = NOW;
     row.missing = Coverage::one((edge - 100, edge + 100));
-    row.trade.core = Some(
-        crate::fixture::unlisted::source(row.trade.id.core)
-            .replay_address(row.trade.id.core)
-            .unwrap(),
-    );
+    row.trade.core = Some(test_archive(crate::fixture::unlisted::EXCHANGE_KEY));
     let result = executor::run_pass_with_core(
         vec![row],
         || NOW,
@@ -231,11 +217,11 @@ fn core_archive_clips_a_span_crossing_retention() {
             no_rest,
             no_archive,
             Some(std::sync::Arc::new(move |ask| {
-                assert_eq!((ask.from_ms, ask.to_ms), (edge, edge + 100));
+                assert_eq!((ask.span.from_ms, ask.span.to_ms), (edge, edge + 100));
                 (
                     Some(crate::market::source::CoreReplayTicks {
                         ticks: vec![],
-                        covered: (ask.from_ms, ask.to_ms),
+                        covered: (ask.span.from_ms, ask.span.to_ms),
                         archive_answered: true,
                     }),
                     false,
@@ -252,17 +238,11 @@ fn core_archive_clips_a_span_crossing_retention() {
 /// A dead core must cost one ask per pass, and its outage must preserve a venue's permanent refusal.
 #[test]
 fn core_outage_stops_repeated_asks_and_preserves_permanent_refusal() {
-    use crate::market::{MarketDataSource, MarketStore};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let mut row = job(201, Brand::Gate, MarketKind::Spot);
     row.tail_start_ms = NOW - 100_000;
     row.missing = Coverage::one((NOW - 90_000, NOW - 60_000));
-    row.trade.core = Some(crate::market::source::ReplayAddress {
-        history: MarketDataSource::new(MarketStore::shared(0.0)),
-        venue: None,
-        exchange_key: "CORE_A".into(),
-        cache: None,
-    });
+    row.trade.core = Some(test_archive("CORE_A"));
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
     let mut second = row.clone();
@@ -301,18 +281,12 @@ fn core_outage_stops_repeated_asks_and_preserves_permanent_refusal() {
 /// Answering cores must still obey the pass cap so disjoint spans cannot monopolize backfill.
 #[test]
 fn core_archive_asks_are_capped_per_pass() {
-    use crate::market::{MarketDataSource, MarketStore};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let mut row = job(202, Brand::Bybit, MarketKind::Futures);
     row.source = Source::Core;
     row.tail_start_ms = NOW - 100_000;
     row.missing = Coverage::one((NOW - 90_000, NOW - 60_000));
-    row.trade.core = Some(crate::market::source::ReplayAddress {
-        history: MarketDataSource::new(MarketStore::shared(0.0)),
-        venue: None,
-        exchange_key: "CORE_A".into(),
-        cache: None,
-    });
+    row.trade.core = Some(test_archive("CORE_A"));
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
     let jobs = (0..41)
@@ -334,7 +308,7 @@ fn core_archive_asks_are_capped_per_pass() {
                 (
                     Some(crate::market::source::CoreReplayTicks {
                         ticks: vec![],
-                        covered: (ask.from_ms, ask.to_ms),
+                        covered: (ask.span.from_ms, ask.span.to_ms),
                         archive_answered: true,
                     }),
                     false,
@@ -362,8 +336,7 @@ fn core_archive_asks_are_capped_per_pass() {
 /// A core-only short tail must use the core only inside retention and preserve failed reads.
 #[test]
 fn core_archive_tail_respects_retention_coverage_and_venue_priority() {
-    use crate::market::source::{CoreReplayTicks, ReplayAddress};
-    use crate::market::{MarketDataSource, MarketStore};
+    use crate::market::source::CoreReplayTicks;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -376,12 +349,7 @@ fn core_archive_tail_respects_retention_coverage_and_venue_priority() {
     };
     let mut row = trade(99, Brand::Bybit, MarketKind::Futures, DAY);
     row.venue = None;
-    row.core = Some(ReplayAddress {
-        history: MarketDataSource::new(MarketStore::shared(0.0)),
-        venue: None,
-        exchange_key: row.exchange.clone(),
-        cache: None,
-    });
+    row.core = Some(test_archive(&row.exchange));
     let held = Coverage::one((row.open_ms - 30_000, row.close_ms + 30_000));
     let planned = plan(
         &[row.clone()],
@@ -425,7 +393,7 @@ fn core_archive_tail_respects_retention_coverage_and_venue_priority() {
         (
             Some(CoreReplayTicks {
                 ticks: vec![],
-                covered: (ask.from_ms, ask.to_ms),
+                covered: (ask.span.from_ms, ask.span.to_ms),
                 archive_answered: true,
             }),
             false,
@@ -546,18 +514,12 @@ fn core_archive_tail_respects_retention_coverage_and_venue_priority() {
 /// Filing a core's print hull as exhaustive would hide the still-uncovered quiet tail edge.
 #[test]
 fn core_archive_tail_files_only_reported_coverage() {
-    use crate::market::{MarketDataSource, MarketStore};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let mut job = job(100, Brand::Bybit, MarketKind::Futures);
     job.source = Source::Core;
     job.tail_start_ms = NOW - 100_000;
     job.missing = Coverage::one((NOW - 90_000, NOW - 60_000));
-    job.trade.core = Some(crate::market::source::ReplayAddress {
-        history: MarketDataSource::new(MarketStore::shared(0.0)),
-        venue: None,
-        exchange_key: "synthetic".into(),
-        cache: None,
-    });
+    job.trade.core = Some(test_archive("synthetic"));
     let result = executor::run_pass_with_core(
         vec![job],
         || NOW,
@@ -693,7 +655,7 @@ impl RestoreKeep {
         Self(
             max_age_days(),
             record_emulator(),
-            PURGE_WANTED.load(Ordering::Relaxed),
+            control().purge_wanted_for_test(),
             tuner_only(),
         )
     }
@@ -703,7 +665,7 @@ impl Drop for RestoreKeep {
     fn drop(&mut self) {
         set_keep(self.0, self.1);
         set_tuner_only(self.3);
-        PURGE_WANTED.store(self.2, Ordering::Relaxed);
+        control().restore_purge_wanted_for_test(self.2);
     }
 }
 
@@ -715,12 +677,12 @@ fn set_keep_flags_a_purge_only_when_narrowing() {
     set_keep(0, true);
     take_purge_wanted();
     let generation = relist_gen();
-    let switch_generation = switches().0;
+    let switch_generation = control().generation_for_test();
     set_keep(90, true);
     assert!(take_purge_wanted());
     assert!(!take_purge_wanted());
     assert_eq!(relist_gen(), generation + 1);
-    assert_eq!(switches().0, switch_generation + 1);
+    assert_eq!(control().generation_for_test(), switch_generation + 1);
     assert_eq!(status().max_age_days, Some(90));
     set_keep(180, true);
     assert!(!take_purge_wanted());
@@ -729,10 +691,10 @@ fn set_keep_flags_a_purge_only_when_narrowing() {
     assert!(take_purge_wanted());
     assert_eq!(relist_gen(), generation + 3);
     assert_eq!(status().record_emulator, Some(false));
-    let switch_generation = switches().0;
+    let switch_generation = control().generation_for_test();
     set_keep(180, false);
     assert!(!take_purge_wanted());
-    assert_eq!(switches().0, switch_generation);
+    assert_eq!(control().generation_for_test(), switch_generation);
     set_keep(0, true);
     assert!(!take_purge_wanted());
 }
@@ -861,9 +823,9 @@ fn catchup_skips_emulator_trades_when_off() {
         },
     );
     assert!(result.jobs.is_empty());
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![emulated]);
-    assert_eq!(state.known.len(), 1);
+    assert_eq!(state.sizes().0, 1);
     assert_eq!(status().pending, 0);
     assert!(
         state
@@ -959,7 +921,7 @@ fn catchup_skips_untunable_trades_only_when_tuner_only_is_on() {
         "on: only the stamped trade is fetched"
     );
 
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(both.to_vec());
     assert!(
         state.knows(unstamped.id),
@@ -1272,7 +1234,7 @@ fn rest_retention_crossing_keeps_only_reachable_missing_tape() {
 fn no_route_is_latched_by_recorder_and_absent_on_resubmit() {
     let _guard = SWITCH_LOCK.lock().unwrap();
     let row = trade(1, Brand::Htx, MarketKind::Spot, DAY);
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![row.clone()]);
     let first = state.prepare(
         |_| Coverage::none(),
@@ -1308,7 +1270,7 @@ fn clipped_away_missing_window_is_out_of_reach_and_latched() {
     let mut row = trade(1, Brand::Gate, MarketKind::Spot, 28 * DAY);
     row.open_ms = NOW - 31 * DAY;
     let earliest = NOW - 29 * DAY + venue_caps::RETENTION_SAFETY_MS;
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![row.clone()]);
     let result = state.prepare(
         |_| Coverage::one((earliest, NOW)),
@@ -1348,7 +1310,7 @@ fn complete_ids_skip_resubmission_and_old_settlements_are_pruned() {
     let _restore = RestoreKeep::new();
     set_keep(365, true);
     let row = trade(1, Brand::Gate, MarketKind::Spot, DAY);
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![row.clone()]);
     assert_eq!(
         state
@@ -1416,7 +1378,7 @@ fn complete_ids_skip_resubmission_and_old_settlements_are_pruned() {
     );
 
     let refused = trade(2, Brand::Htx, MarketKind::Spot, DAY);
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![refused.clone()]);
     assert_eq!(
         state
@@ -1965,7 +1927,7 @@ fn deferred_day_does_not_spend_an_hourly_budget() {
     assert_eq!(result.finished[1].failure, Some(Failure::Retry));
     assert_eq!(result.finished[2].failure, None);
     let jobs = vec![first, rest];
-    let next = state::admissible(jobs);
+    let next = tape::catchup::state::admissible(jobs);
     assert_eq!(
         next.iter()
             .map(|job| job.trade.id.rec_id)
@@ -2184,7 +2146,7 @@ fn same_route_market_day_trades_share_one_archive_fill() {
 fn eviction_rechecks_previously_complete_trade() {
     let _guard = SWITCH_LOCK.lock().unwrap();
     let row = trade(1, Brand::Gate, MarketKind::Spot, DAY);
-    let mut state = state::RecorderCatchup::default();
+    let mut state = new_recorder_catchup();
     state.submit(vec![row.clone()]);
     assert_eq!(
         state
@@ -2424,7 +2386,7 @@ fn archive_trade_latches_only_when_every_day_is_unknown() {
         |_, _| {},
     );
     assert_eq!(partial.finished[0].failure, Some(Failure::Retry));
-    let mut partial_state = state::RecorderCatchup::default();
+    let mut partial_state = new_recorder_catchup();
     partial_state.submit(vec![trade.clone()]);
     partial_state.finish(&cache, partial, NOW);
     partial_state.submit(vec![trade.clone()]);
@@ -2454,7 +2416,7 @@ fn archive_trade_latches_only_when_every_day_is_unknown() {
         |_, _| {},
     );
     assert_eq!(all.finished[0].failure, Some(Failure::Permanent));
-    let mut all_state = state::RecorderCatchup::default();
+    let mut all_state = new_recorder_catchup();
     all_state.submit(vec![trade.clone()]);
     all_state.finish(&cache, all, NOW);
     all_state.submit(vec![trade]);
@@ -2689,4 +2651,68 @@ fn failed_jobs_carry_their_reason_out_of_the_executor() {
     let fault = outcome.fault.expect("corrupt archive names a fault");
     assert_eq!(fault.reason, R::Corrupt);
     assert_eq!(fault.detail, "synthetic malformed row");
+}
+/// The real host setter updates both recorder reads and invalidates catch-up exactly once.
+#[test]
+fn live_margin_edit_reaches_catchup_and_price_without_restart() {
+    use crate::market::{price_recorder::live_price_window, trade_replay};
+
+    const FIXTURE_ROOT: &str = "MOON_LIVE_WINDOW_TEST_ROOT";
+    if let Some(root) = std::env::var_os(FIXTURE_ROOT) {
+        assert!(crate::config::paths::set_data_dir_override(root.into()));
+        let generation = control().generation_for_test();
+        let shared = trade_replay::live_window().clone();
+        let before = current_shape();
+        assert_eq!(live_price_window().margin_ms, before.margin_ms);
+        assert_ne!(before.margin_ms, 180_000);
+        assert_eq!(control().generation_for_test(), generation);
+
+        trade_replay::set_margin_s(180);
+        let shape = current_shape();
+        let price = live_price_window();
+        assert_eq!(shared.margin_ms(), 180_000);
+        assert_eq!((shape.margin_ms, shape.tail_ms), (180_000, 180_000));
+        assert_eq!((price.margin_ms, price.tail_ms), (180_000, 180_000));
+        assert_eq!(control().generation_for_test(), generation + 1);
+
+        trade_replay::set_margin_s(181);
+        assert_eq!(current_shape().margin_ms, shape.margin_ms);
+        assert_eq!(control().generation_for_test(), generation + 1);
+
+        trade_replay::set_long_position_min(120);
+        let clamped_generation = control().generation_for_test();
+        let threshold = current_shape().long_ms;
+        trade_replay::set_long_position_min(999);
+        assert_eq!(current_shape().long_ms, threshold);
+        assert_eq!(control().generation_for_test(), clamped_generation);
+        return;
+    }
+
+    // The configuration initializer and catch-up generation are process-wide.
+    let temp = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "market::tape_recorder::catchup::tests::live_margin_edit_reaches_catchup_and_price_without_restart",
+        ])
+        .env(FIXTURE_ROOT, temp.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Create a core address for a pass whose synthetic transport supplies its answer.
+fn test_archive(exchange_key: &str) -> tape::catchup::executor::CoreArchive {
+    tape::catchup::executor::CoreArchive {
+        key: moon_market_record::ids::ArchiveKey {
+            venue: None,
+            exchange_key: exchange_key.into(),
+        },
+        read: std::sync::Arc::new(|_, _| (None, false)),
+    }
 }
