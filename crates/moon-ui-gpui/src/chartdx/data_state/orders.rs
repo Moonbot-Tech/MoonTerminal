@@ -645,16 +645,15 @@ impl ChartDataState {
                         markers,
                     );
                     pr.ud_scratch = scratch;
-                    let quote_usd = self
-                        .market_source
-                        .as_ref()
-                        .and_then(|s| s.quote_usd_rate(pane.core, &pane.market));
+                    let (quote_usd, inverse) =
+                        caption_money(self.market_source.as_ref(), pane.core, &pane.market);
                     if rebuild_pane_order_labels(
                         pr,
                         order_lines,
                         &pane.market,
                         &self.theme,
                         quote_usd,
+                        inverse,
                         fee_pct,
                         drag_preview,
                         highlight_uid,
@@ -685,16 +684,15 @@ impl ChartDataState {
                     // table only with the next `Orders` batch, and that batch moves no order-line
                     // revision: the line store already had it. So the ages catch up here, through
                     // the captions alone — the geometry did not move.
-                    let quote_usd = self
-                        .market_source
-                        .as_ref()
-                        .and_then(|s| s.quote_usd_rate(pane.core, &pane.market));
+                    let (quote_usd, inverse) =
+                        caption_money(self.market_source.as_ref(), pane.core, &pane.market);
                     if rebuild_pane_order_labels(
                         pr,
                         order_lines,
                         &pane.market,
                         &self.theme,
                         quote_usd,
+                        inverse,
                         fee_pct,
                         drag_preview,
                         highlight_uid,
@@ -842,6 +840,37 @@ fn refresh_position_fills(
     changed
 }
 
+/// The USD rate a pane's order captions price their sizes with, and whether the market counts
+/// contracts (coin-margined).
+///
+/// The quantity unit is asked for only when there is a rate: it decides nothing but which price
+/// turns a size into dollars, and without a rate the captions print the size itself. That keeps a
+/// second source lookup off the rebuild of a market priced in no known currency.
+///
+/// Args:
+///     source: The market source, absent before the terminal hands it over.
+///     core: The pane's core.
+///     market: The pane's market.
+///
+/// Returns:
+///     `(rate, inverse)`; `inverse` is false whenever the unit is not known.
+fn caption_money(
+    source: Option<&MarketDataSource>,
+    core: CoreId,
+    market: &str,
+) -> (Option<f64>, bool) {
+    let Some(source) = source else {
+        return (None, false);
+    };
+    let rate = source.quote_usd_rate(core, market);
+    let inverse = rate.is_some()
+        && matches!(
+            source.market_quantity_unit(core, market),
+            Some(moon_core::market::MarketQuantityUnit::Contracts(_))
+        );
+    (rate, inverse)
+}
+
 /// Rebuild one pane's order-line captions from the store and its cached position fills.
 ///
 /// Shared by the full order rebuild and the captions-only catch-up of the position ages, so the two
@@ -858,6 +887,7 @@ fn rebuild_pane_order_labels(
     market: &str,
     theme: &ChartTheme,
     quote_usd: Option<f64>,
+    inverse: bool,
     fee_pct: f32,
     drag_preview: Option<(u64, LineKind, f32)>,
     highlight_uid: Option<u64>,
@@ -871,6 +901,7 @@ fn rebuild_pane_order_labels(
         market,
         theme,
         quote_usd,
+        inverse,
         fee_pct,
         drag_preview,
         highlight_uid,
@@ -904,9 +935,12 @@ fn rebuild_pane_order_labels(
 /// The entry line of an order named in `position_fills` states how long it has held its position
 /// instead of the bare tag — `12м 03с [4]` (#1402) — spelled against `age_now_ms` and re-spelled
 /// from then on by the caption clock (`text::step_order_ages`).
-// Ten arguments, and they are ten separate facts a label needs: the two sinks, the store and
-// market it reads, the theme it colours from, the rate it converts with, the two pointer states
-// (`drag_preview`, `highlight_uid`) that decide which labels are privileged, and the position fills
+///
+/// `inverse` says the market counts contracts (coin-margined): its exit size is coins at the ENTRY,
+/// so the take-profit caption prices it at the entry to show the contracts' fixed USD value.
+// Twelve arguments, and they are separate facts a label needs: the two sinks, the store and
+// market it reads, the theme it colours from, the rate and unit it converts with, the two pointer
+// states (`drag_preview`, `highlight_uid`) that decide which labels are privileged, the position fills
 // with the clock their ages are read against. Bundling them would invent a type for one call site.
 // `build_order_geometry` next door carries the same allow.
 #[allow(clippy::too_many_arguments)]
@@ -917,6 +951,7 @@ fn build_order_labels(
     market: &str,
     theme: &ChartTheme,
     quote_usd: Option<f64>,
+    inverse: bool,
     fee_pct: f32,
     drag_preview: Option<(u64, LineKind, f32)>,
     highlight_uid: Option<u64>,
@@ -1026,8 +1061,8 @@ fn build_order_labels(
             );
         }
         // For a sell line, show profit percentage from entry using a sign-dependent color and the
-        // dollar-notional sell size (remaining * sell price * rate) on the opposite side, matching
-        // Moonbot. The primary percentage is always drawn; the remaining caption uses YTextFill.
+        // dollar-notional sell size (remaining * sell price * rate; at the entry on a coin-margined
+        // market, see below) on the opposite side, matching Moonbot. The primary percentage is always drawn; the remaining caption uses YTextFill.
         if let Some(sp) = sell {
             if sp.is_finite() && sp > 0.0 {
                 book_out.push(OrderBookLabel {
@@ -1054,8 +1089,23 @@ fn build_order_labels(
             }
             let remaining = o.exit_size();
             if remaining > 0.0 && sp > 0.0 {
+                // A coin-margined exit size is coins at the ENTRY (contracts × contract value /
+                // entry, #1593), so the entry turns it back into the contracts' fixed USD value;
+                // the take would read a profitable take as a bigger order. The STORED entry, not a
+                // dragged preview: the contracts do not change while the line moves. An order with
+                // no entry yet was converted at the take, so the take prices it back.
+                let notional_price = if inverse {
+                    o.lines[LineKind::Buy as usize]
+                        .current_price()
+                        .filter(|p| p.is_finite() && *p > 0.0)
+                        .unwrap_or(sp)
+                } else {
+                    sp
+                };
                 let amount = match quote_usd {
-                    Some(rate) if rate > 0.0 => fmt_usd(remaining as f64 * sp as f64 * rate),
+                    Some(rate) if rate > 0.0 => {
+                        fmt_usd(remaining as f64 * notional_price as f64 * rate)
+                    }
                     _ => fmt_amount(remaining),
                 };
                 push(

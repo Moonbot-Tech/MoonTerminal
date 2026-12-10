@@ -310,6 +310,68 @@ fn strategy_stop_flags(snap: &moonproto::MoonStateSnapshot, strat_id: u64) -> (b
     }
 }
 
+/// Convert a leg quantity the core reports into coins.
+///
+/// Coin-margined (inverse) futures report quantity in CONTRACTS rather than the base coin; each
+/// contract is a fixed quote/USD amount (BTCUSD = $100, other *USD contracts = $10), so the coin
+/// size is `contracts * contract_size / price`. That lets the size label (coins) and its USD
+/// notional (coins * price = contracts * contract_size) share one formula with linear markets.
+///
+/// `contract_size != 1` alone does NOT mean inverse. On LINEAR quanto futures on Gate
+/// (ASTEROID_USDT: 10000 coins per contract) the core already reports legs IN COINS; dividing by
+/// the tiny price inflated a quantity to 7e14 and a PnL to -71 million for an actual -$1 result.
+/// A true coin-margined contract is denominated in USD and reports an EMPTY quote currency, which
+/// is how `build_assets` tells them apart too, so only that case converts.
+///
+/// Args:
+///     qty: The quantity as the wire reports it.
+///     price: The price to convert at; a non-positive or non-finite one leaves `qty` as is.
+///     contract_size: The market's contract size; `1` means linear or spot.
+///     quote_is_empty: The market reports no quote currency.
+///
+/// Returns:
+///     The quantity in coins.
+pub(super) fn contract_qty_in_coins(
+    qty: f64,
+    price: f64,
+    contract_size: f64,
+    quote_is_empty: bool,
+) -> f64 {
+    if quote_is_empty
+        && contract_size != 1.0
+        && contract_size > 0.0
+        && price.is_finite()
+        && price > 0.0
+    {
+        qty * contract_size / price
+    } else {
+        qty
+    }
+}
+
+/// The price an order's remaining exit leg is converted from contracts into coins at.
+///
+/// The ENTRY, as for the entry leg and as the Assets panel converts a position (#1593): every PnL
+/// reader multiplies `remaining_size` by a price move from the entry, and on an inverse contract
+/// `(mark - entry) * contracts * contract_size / entry` is the inverse PnL in USD. Converting at the
+/// take-profit instead made the Orders panel, the chart's PnL summary and the Mini App read the
+/// open PnL low by `entry / take` against Assets. Only an order whose entry is not known yet falls
+/// back to the take-profit, which still gives the leg a coin size.
+///
+/// Args:
+///     entry: The order's resolved entry price.
+///     sell_price: The take-profit price the core reports.
+///
+/// Returns:
+///     The price to hand to [`contract_qty_in_coins`].
+pub(super) fn exit_leg_conversion_price(entry: f64, sell_price: f64) -> f64 {
+    if entry.is_finite() && entry > 0.0 {
+        entry
+    } else {
+        sell_price
+    }
+}
+
 /// Project one retained MoonProto order into a UI row.
 ///
 /// This conversion has no report-database side effects; protocol-v4 reports are
@@ -465,30 +527,10 @@ fn build_order_row(
         .unwrap_or(o.buy_price);
     let valid_entry = entry.is_finite() && entry > 0.0;
 
-    // Coin-margined (inverse) futures report quantity in CONTRACTS rather than the base coin
-    // (`contract_size != 1`; contract notional is fixed in quote/USD, e.g. BTCUSD = $100 and other
-    // *USD contracts = $10). Actual coin size = contracts * contract_size / entry_price. This lets
-    // both the size label (coins) and its USD notional (coins * price = contracts * cs) use the
-    // shared formula correctly. `contract_size == 1` means linear/spot and size is already in coins.
-    //
-    // IMPORTANT: `contract_size != 1` alone does NOT mean inverse. For LINEAR quanto futures on
-    // Gate (ASTEROID_USDT: cs=10000 coins/contract), the core already reports legs IN COINS;
-    // dividing by the tiny price inflated quantity to 7e14 and PnL to -71 million for an actual
-    // -$1 result. A true coin-margined contract has an EMPTY QUOTE CURRENCY because the contract is
-    // denominated in USD; `build_assets` distinguishes it the same way (`quote_is_empty` above).
-    // Convert only in that case.
-    let convert_contract_qty = |qty: f64, price: f64| {
-        if quote_is_empty
-            && contract_size != 1.0
-            && contract_size > 0.0
-            && price.is_finite()
-            && price > 0.0
-        {
-            qty * contract_size / price
-        } else {
-            qty
-        }
-    };
+    // Coin-margined (inverse) contracts become coins at the entry; see `contract_qty_in_coins` for
+    // which markets count as inverse.
+    let convert_contract_qty =
+        |qty: f64, price: f64| contract_qty_in_coins(qty, price, contract_size, quote_is_empty);
     let size = if valid_entry {
         convert_contract_qty(raw_size, entry)
     } else {
@@ -521,11 +563,7 @@ fn build_order_row(
     } else {
         raw_size
     };
-    let remaining_price = if o.sell_price.is_finite() && o.sell_price > 0.0 {
-        o.sell_price
-    } else {
-        entry
-    };
+    let remaining_price = exit_leg_conversion_price(entry, o.sell_price);
     let remaining_size = if sell_remaining_raw.is_finite() && sell_remaining_raw > 0.0 {
         convert_contract_qty(sell_remaining_raw, remaining_price)
     } else {

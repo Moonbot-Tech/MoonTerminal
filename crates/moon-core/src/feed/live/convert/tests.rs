@@ -1171,3 +1171,49 @@ fn a_fixed_or_strategy_owned_stop_keeps_the_wire_reading() {
         .expect("armed stop");
     assert!((pending - 96.4).abs() < 1e-6, "unfilled stop {pending}");
 }
+
+/// Regression target (#1593): on a coin-margined market the open-order PnL disagreed with the
+/// Assets panel by the factor entry / take-profit. The remaining exit leg was converted from
+/// contracts into coins at the take-profit price, while the entry leg and Assets convert at the
+/// entry. Ten BTCUSD contracts ($100 each) long from 100 000 with the take at 110 000 earn
+/// `10 × 100 × (110 000 / 100 000 − 1)` = $100 at the take: the inverse PnL formula, which owes
+/// nothing to this code.
+///
+/// Mutation: make `exit_leg_conversion_price` prefer the take-profit again and PNL TP reads $90.91.
+/// The test covers that helper and `order_math`, not `build_order_row`'s call to it.
+#[test]
+fn an_inverse_exit_leg_converts_at_the_entry_like_assets() {
+    let (entry, take, contracts, contract_usd) = (100_000.0, 110_000.0, 10.0, 100.0);
+    let mut row = overlay_row(1, 0);
+    row.is_short = false;
+    row.filled = true;
+    row.fill_pct = 100.0;
+    row.buy_price = entry;
+    row.sell_price = take;
+    row.size = contract_qty_in_coins(contracts, entry, contract_usd, true);
+    row.remaining_size = contract_qty_in_coins(
+        contracts,
+        exit_leg_conversion_price(entry, take),
+        contract_usd,
+        true,
+    );
+    let pnl_tp = crate::feed::order_math::order_pnl_at_tp(&row).expect("a position with a take");
+    let inverse_pnl = contracts * contract_usd * (take / entry - 1.0);
+    assert!(
+        (pnl_tp - inverse_pnl).abs() < 1e-9,
+        "PNL TP {pnl_tp}, inverse formula {inverse_pnl}"
+    );
+}
+
+/// Only a coin-margined market converts contracts: a Gate quanto contract names its quote and the
+/// core already counts it in coins, and a Hyperliquid linear market reports no quote but a contract
+/// size of one. An exit leg whose entry is not known yet still converts at the take-profit.
+///
+/// Mutation: drop the empty-quote or the `contract_size != 1` test, or the take-profit fallback.
+#[test]
+fn only_an_inverse_market_converts_contracts() {
+    assert_eq!(contract_qty_in_coins(3.0, 0.0001, 10_000.0, false), 3.0);
+    assert_eq!(contract_qty_in_coins(3.0, 50.0, 1.0, true), 3.0);
+    assert_eq!(exit_leg_conversion_price(0.0, 110.0), 110.0);
+    assert_eq!(exit_leg_conversion_price(f64::NAN, 110.0), 110.0);
+}
