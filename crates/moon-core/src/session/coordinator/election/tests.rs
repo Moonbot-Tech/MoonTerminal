@@ -15,6 +15,7 @@ fn core(id: CoreId, currency: Option<&str>, ready: bool) -> ElectionCore<'_> {
         currency,
         ready,
         compact: None,
+        silent: false,
     }
 }
 
@@ -26,6 +27,7 @@ fn core_mode(id: CoreId, ready: bool, compact: Option<bool>) -> ElectionCore<'st
         currency: Some("USDT"),
         ready,
         compact,
+        silent: false,
     }
 }
 
@@ -416,6 +418,7 @@ fn spot_crypto_and_predict_books_elect_separate_providers() {
             currency: Some("USDC"),
             ready: true,
             compact: None,
+            silent: false,
         },
         ElectionCore {
             id: CORE_B,
@@ -423,6 +426,7 @@ fn spot_crypto_and_predict_books_elect_separate_providers() {
             currency: Some("USDC"),
             ready: true,
             compact: None,
+            silent: false,
         },
     ];
     let (_, mapping) = elect(&cores, &HashMap::new());
@@ -562,4 +566,89 @@ fn a_removed_core_forgets_its_readiness() {
         true,
         t0 + Duration::from_millis(1)
     ));
+}
+
+/// The same fixture marked silent or not, as `silence::SilentProviders` reports it.
+fn core_silent(id: CoreId, compact: Option<bool>, silent: bool) -> ElectionCore<'static> {
+    ElectionCore {
+        silent,
+        ..core_mode(id, true, compact)
+    }
+}
+
+/// A silent provider loses its group to another Ready core of its kind, though the current
+/// provider is otherwise sticky: #1650 kept every Binance chart empty for the terminal's whole
+/// life because a core that sent nothing stayed Ready and so stayed elected.
+#[test]
+fn a_silent_provider_loses_its_group_to_another_ready_core() {
+    let current = HashMap::from([(key(Some("USDT")), CORE_A)]);
+    let (providers, mapping) = elect(
+        &[
+            core_silent(CORE_A, None, true),
+            core_silent(CORE_B, None, false),
+        ],
+        &current,
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+    assert_eq!(mapping, HashMap::from([(CORE_A, CORE_B), (CORE_B, CORE_B)]));
+}
+
+/// A silent full core keeps its group against a Compact core: its mark outlives a quiet spell
+/// (an account-only core cannot prove itself), and handing the group to a Compact core would
+/// empty every chart outside its whitelist for the rest of the session.
+#[test]
+fn a_silent_full_core_keeps_its_group_against_a_compact_core() {
+    let current = HashMap::from([(key(Some("USDT")), CORE_A)]);
+    let (providers, _) = elect(
+        &[
+            core_silent(CORE_A, Some(false), true),
+            core_silent(CORE_B, Some(true), false),
+        ],
+        &current,
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_A)]));
+}
+
+/// Between Compact cores the mark moves the group like between full ones.
+#[test]
+fn a_silent_compact_provider_loses_to_a_live_compact_core() {
+    let current = HashMap::from([(key(Some("USDT")), CORE_A)]);
+    let (providers, _) = elect(
+        &[
+            core_silent(CORE_A, Some(true), true),
+            core_silent(CORE_B, Some(true), false),
+        ],
+        &current,
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+}
+
+/// A silent core still serves when no other core is Ready: a lapsed sibling must not take the
+/// group, and the silent one may only be quiet.
+#[test]
+fn a_silent_core_keeps_the_group_when_no_other_core_is_ready() {
+    let (providers, _) = elect(
+        &[
+            core_mode(CORE_A, false, None),
+            core_silent(CORE_B, None, true),
+        ],
+        &HashMap::new(),
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+}
+
+/// When every Ready core is silent the group keeps its current provider: on a venue whose whole
+/// stream is quiet, rotating would cost each core's tape in turn and gain nothing.
+#[test]
+fn an_all_silent_group_keeps_its_current_provider() {
+    let current = HashMap::from([(key(Some("USDT")), CORE_B)]);
+    let (providers, _) = elect(
+        &[
+            core_silent(CORE_A, None, true),
+            core_silent(CORE_B, None, true),
+            core_silent(CORE_C, Some(true), true),
+        ],
+        &current,
+    );
+    assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
 }

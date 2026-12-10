@@ -347,6 +347,7 @@ impl SessionManager {
             core_provider: HashMap::new(),
             providers: HashMap::new(),
             ready_lapses: Default::default(),
+            silent_providers: Default::default(),
             wanted: HashMap::new(),
             pending_drop: HashMap::new(),
             wanted_orderbook: HashMap::new(),
@@ -466,6 +467,8 @@ impl SessionManager {
         self.core_spot_currencies.remove(&id);
         self.core_provider.remove(&id);
         self.providers.retain(|_, prov| *prov != id);
+        // A new client is a fresh chance: the silence belonged to the connection just dropped.
+        self.silent_providers.forget(id);
         self.last_cmd.remove(&id);
     }
 
