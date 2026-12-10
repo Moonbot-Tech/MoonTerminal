@@ -310,6 +310,7 @@ struct Tx {
     prices: SyncSender<Batch>,
     config: RuntimeConfig,
     path: Arc<OnceLock<PathBuf>>,
+    worker: std::thread::JoinHandle<()>,
 }
 
 static TX: OnceLock<Option<Tx>> = OnceLock::new();
@@ -361,7 +362,7 @@ fn tx(slot: &OnceLock<Option<Tx>>, config: RuntimeConfig) -> std::io::Result<&Tx
         let writer_path = path.clone();
         #[cfg(any(test, feature = "test-support"))]
         let clock = crate::clock::frozen_clock();
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("price-recorder".into())
             .spawn(move || {
                 #[cfg(any(test, feature = "test-support"))]
@@ -371,7 +372,7 @@ fn tx(slot: &OnceLock<Option<Tx>>, config: RuntimeConfig) -> std::io::Result<&Tx
             })
             .map_err(|e| log::warn!(target: LOG_TARGET, "price recorder thread not started: {e}"))
             .ok()?;
-        Some(Tx { events, prices, config, path })
+        Some(Tx { events, prices, config, path, worker })
     })
     .as_ref()
     .ok_or_else(|| std::io::Error::other("price recorder thread not started"))?;
@@ -404,6 +405,14 @@ fn resolve_config_path(config: RuntimeConfig) -> PathBuf {
 fn same_path(left: &std::path::Path, right: &std::path::Path) -> bool {
     left == right
         || matches!((left.canonicalize(), right.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Whether the caller is reading the file whose in-flight ground the writer owns.
+fn owns_path(path: &std::path::Path) -> bool {
+    TX.get().and_then(Option::as_ref).is_some_and(|active| {
+        !active.worker.is_finished()
+            && active.path.get().is_some_and(|current| same_path(current, path))
+    })
 }
 
 /// Send a trade or retention event without dropping it on a full price queue.

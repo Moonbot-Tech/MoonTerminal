@@ -23,7 +23,7 @@ pub fn fetch(items: &[TapeWant], budget: usize) -> rusqlite::Result<Prices> {
 
 /// Compare the station listing with the configured local database.
 pub fn lacking(held: Vec<PriceHeld>, now_ms: i64) -> rusqlite::Result<Vec<TapeWant>> {
-    remote::lacking_at(&market_prices_db_path(), held, now_ms)
+    remote::lacking_for_host_at(&market_prices_db_path(), held, now_ms)
 }
 
 /// The station-price importer bound to the host's configured database.

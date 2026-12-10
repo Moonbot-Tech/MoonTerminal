@@ -314,3 +314,44 @@ fn lacking_is_what_the_station_holds_minus_what_is_here_before_the_edge() {
         }]
     );
 }
+/// Only the active writer's file withholds the ranges that may still reach its queue.
+#[test]
+fn price_pull_watermark_only_clips_the_running_database() {
+    use super::super::{RuntimeConfig, Window, shutdown};
+    use std::path::PathBuf;
+    use std::sync::{Arc, OnceLock};
+    use std::time::Duration;
+
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    let temp = tempfile::tempdir().unwrap();
+    let live = temp.path().join("live.sqlite");
+    let offline = temp.path().join("offline.sqlite");
+    drop(Store::open(&live).unwrap());
+    Store::open(&offline)
+        .unwrap()
+        .write(&[filed("UNIT_01", 11_000, 12_000, &[(11_000, 1.0)])])
+        .unwrap();
+    PATH.set(live.clone()).unwrap();
+
+    let config = RuntimeConfig {
+        database_path: || PATH.get().unwrap().clone(),
+        window: || Window { margin_ms: 0, long_ms: 0, tail_ms: 0 },
+        retention_edge_ms: |_| None,
+    };
+    config.start().unwrap();
+    // The second start also waits for the writer's resolved path to be available.
+    let runtime = config.start().unwrap();
+    runtime.record_prices(Arc::from(EX), 15_000, Vec::new());
+
+    let held = || vec![PriceHeld {
+        exchange: EX.into(),
+        market: "UNIT_01".into(),
+        spans: vec![(10_000, 20_000)],
+    }];
+    assert_eq!(lacking_at(&live, held(), 20_000).unwrap()[0].spans, [(10_000, 14_000)]);
+    assert_eq!(
+        lacking_at(&offline, held(), 20_000).unwrap()[0].spans,
+        [(10_000, 10_999), (12_001, 20_000)]
+    );
+    assert!(shutdown(Duration::from_secs(10)));
+}

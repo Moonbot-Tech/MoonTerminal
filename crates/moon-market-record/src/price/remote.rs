@@ -230,8 +230,8 @@ pub(super) fn fetch_conn(
     Ok(out)
 }
 
-/// What the terminal's file lacks of what the station listed, cut at [`pull_edge_ms`]; one want
-/// per market, its stretches ascending.
+/// What the local file lacks of what the station listed. Only the running recorder's database
+/// uses its in-flight watermark.
 ///
 /// Args:
 ///     held: The station's listing, every page; a market may come on several.
@@ -241,10 +241,33 @@ pub fn lacking_at(
     held: Vec<PriceHeld>,
     now_ms: i64,
 ) -> rusqlite::Result<Vec<TapeWant>> {
+    lacking_db(path, held, now_ms, super::owns_path(path))
+}
+
+/// Keep the host pull's settling window even when its lazy recorder has yet to receive a list.
+#[doc(hidden)]
+pub fn lacking_for_host_at(
+    path: &Path,
+    held: Vec<PriceHeld>,
+    now_ms: i64,
+) -> rusqlite::Result<Vec<TapeWant>> {
+    lacking_db(path, held, now_ms, true)
+}
+
+/// Subtract the file's held ranges, optionally respecting the active recorder's watermark.
+fn lacking_db(
+    path: &Path,
+    held: Vec<PriceHeld>,
+    now_ms: i64,
+    respect_watermark: bool,
+) -> rusqlite::Result<Vec<TapeWant>> {
     let conn = store::open_read(path)?;
     lacking_with(
         held,
         |exchange, market| {
+            if !respect_watermark {
+                return i64::MAX;
+            }
             let coarse = exchange.split('|').next().unwrap_or(exchange);
             let group = super::source::market_key(coarse, market);
             pull_edge_ms(now_ms, super::recording_since_ms(&group))
