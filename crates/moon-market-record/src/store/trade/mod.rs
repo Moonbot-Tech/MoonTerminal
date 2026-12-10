@@ -48,6 +48,16 @@
 //! this file after a newer one finds version 3 and a `spans` table it can read — emptier, never
 //! garbage — and writes its prints there; the next newer build moves them over.
 
+/// Keep the root and child logging targets compatible with existing application filters.
+macro_rules! legacy_log_target {
+    () => {
+        "moon_core::market::trade_replay::trade_cache"
+    };
+    ($child:literal) => {
+        concat!(legacy_log_target!(), "::", $child)
+    };
+}
+
 mod codec;
 mod evict;
 mod filed;
@@ -161,7 +171,7 @@ const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(600);
 pub const TRADES_DB_FILE: &str = "trades.sqlite";
 
 /// Retain the application log filter path after extraction.
-const LOG_TARGET: &str = "moon_core::market::trade_replay::trade_cache";
+const LOG_TARGET: &str = legacy_log_target!();
 
 /// Built-in packed-print cap; the terminal also preserves the shared filesystem reserve.
 pub const TRADES_MAX_MB: u32 = 131_072;
@@ -351,8 +361,12 @@ impl PathLease {
         let canonical = match absolute.canonicalize() {
             Ok(existing) => existing,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let parent = absolute.parent().ok_or_else(|| std::io::Error::other("missing database parent"))?;
-                let name = absolute.file_name().ok_or_else(|| std::io::Error::other("missing database filename"))?;
+                let parent = absolute
+                    .parent()
+                    .ok_or_else(|| std::io::Error::other("missing database parent"))?;
+                let name = absolute
+                    .file_name()
+                    .ok_or_else(|| std::io::Error::other("missing database filename"))?;
                 if absolute.symlink_metadata().is_ok() {
                     return Err(error);
                 }
@@ -362,9 +376,14 @@ impl PathLease {
         };
         #[cfg(windows)]
         let canonical = PathBuf::from(canonical.as_os_str().to_ascii_lowercase());
-        let mut open = OPEN_PATHS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut open = OPEN_PATHS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !open.insert(canonical.clone()) {
-            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "trade store already has a writer"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "trade store already has a writer",
+            ));
         }
         Ok(Some(Self(canonical)))
     }
@@ -373,7 +392,10 @@ impl PathLease {
 impl Drop for PathLease {
     /// Release only after the worker finishes queued writes and closes SQLite.
     fn drop(&mut self) {
-        OPEN_PATHS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.0);
+        OPEN_PATHS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.0);
     }
 }
 
@@ -766,10 +788,14 @@ fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
 /// Identify a fresh database or a layout belonging to the trade store before touching tables.
 fn validated_version(conn: &rusqlite::Connection) -> rusqlite::Result<i32> {
     let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    let foreign = || rusqlite::Error::SqliteFailure(
-        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOTADB),
-        Some(format!("unrecognized trade store schema (version {version})")),
-    );
+    let foreign = || {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOTADB),
+            Some(format!(
+                "unrecognized trade store schema (version {version})"
+            )),
+        )
+    };
     if !matches!(version, 0 | LEGACY_SCHEMA_VERSION | SCHEMA_VERSION) {
         return Err(foreign());
     }
@@ -795,10 +821,17 @@ fn validated_version(conn: &rusqlite::Connection) -> rusqlite::Result<i32> {
 }
 
 /// Check column names, declared types and key order against the layouts the worker can own.
-fn trade_table_matches(conn: &rusqlite::Connection, table: &str, version: i32) -> rusqlite::Result<bool> {
+fn trade_table_matches(
+    conn: &rusqlite::Connection,
+    table: &str,
+    version: i32,
+) -> rusqlite::Result<bool> {
     const KEY: &[(&str, &str, i64)] = &[
-        ("exchange", "TEXT", 1), ("market", "TEXT", 2), ("from_ms", "INTEGER", 3),
-        ("to_ms", "INTEGER", 0), ("ticks", "BLOB", 0),
+        ("exchange", "TEXT", 1),
+        ("market", "TEXT", 2),
+        ("from_ms", "INTEGER", 3),
+        ("to_ms", "INTEGER", 0),
+        ("ticks", "BLOB", 0),
     ];
     const STAMP: (&str, &str, i64) = ("updated_ms", "INTEGER", 0);
     const SOURCE: (&str, &str, i64) = ("source", "INTEGER", 0);
@@ -811,14 +844,30 @@ fn trade_table_matches(conn: &rusqlite::Connection, table: &str, version: i32) -
     let mut statement = conn.prepare(
         "SELECT name, upper(type), pk, hidden FROM pragma_table_xinfo(?1, 'main') ORDER BY cid",
     )?;
-    let actual = statement.query_map([table], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?))
-    })?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let actual = actual.iter().map(|(name, ty, pk, hidden)| (name.as_str(), ty.as_str(), *pk, *hidden));
+    let actual = statement
+        .query_map([table], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let actual = actual
+        .iter()
+        .map(|(name, ty, pk, hidden)| (name.as_str(), ty.as_str(), *pk, *hidden));
     if table == "spans" && version == LEGACY_SCHEMA_VERSION && expected.len() == actual.len() + 1 {
-        return Ok(actual.eq(KEY.iter().copied().chain([STAMP]).map(|(name, ty, pk)| (name, ty, pk, 0))));
+        return Ok(actual.eq(KEY
+            .iter()
+            .copied()
+            .chain([STAMP])
+            .map(|(name, ty, pk)| (name, ty, pk, 0))));
     }
-    Ok(actual.eq(expected.iter().copied().map(|(name, ty, pk)| (name, ty, pk, 0))))
+    Ok(actual.eq(expected
+        .iter()
+        .copied()
+        .map(|(name, ty, pk)| (name, ty, pk, 0))))
 }
 
 /// The one-off repair recorded in the file so it runs once: `(name, spans dropped)`.

@@ -152,8 +152,10 @@ pub fn trade_opened(
     open_ms: i64,
     emulator: Option<bool>,
 ) {
-    if enabled() && !excluded(emulator)
-        && let Some(runtime) = runtime() {
+    if !enabled() || excluded(emulator) {
+        return;
+    }
+    if let Some(runtime) = runtime() {
         runtime.trade_opened(exchange_key, market, trade, open_ms);
     }
 }
@@ -184,7 +186,10 @@ pub fn trade_closed(
 /// The station's tape retention built `keep` — per market, the ground its tape keeps — under a
 /// narrowed emulator or tuner-only switch: drop the price history of the same trades.
 pub fn apply_keep(keep: Arc<KeepMap>) {
-    if enabled() && let Some(runtime) = runtime() {
+    if !enabled() {
+        return;
+    }
+    if let Some(runtime) = runtime() {
         runtime.apply_keep(keep);
     }
 }

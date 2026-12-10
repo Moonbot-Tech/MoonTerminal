@@ -51,7 +51,7 @@ pub fn load_lines_at(
 ) -> rusqlite::Result<StoredPriceLines> {
     let lines = lines_of(&store::read_at(path, exchange_key, market, from_ms, to_ms)?);
     log::info!(
-        target: "moon_core::market::price_recorder::lines",
+        target: legacy_log_target!("lines"),
         "price recorder: {market} on {exchange_key} [{from_ms}, {to_ms}]: {} stretch(es), {} last / {} mark point(s)",
         lines.spans.len(),
         lines.spans.iter().map(|s| s.last.len()).sum::<usize>(),

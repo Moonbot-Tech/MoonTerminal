@@ -335,7 +335,11 @@ fn price_pull_watermark_only_clips_the_running_database() {
 
     let config = RuntimeConfig {
         database_path: || PATH.get().unwrap().clone(),
-        window: || Window { margin_ms: 0, long_ms: 0, tail_ms: 0 },
+        window: || Window {
+            margin_ms: 0,
+            long_ms: 0,
+            tail_ms: 0,
+        },
         retention_edge_ms: |_| None,
     };
     config.start().unwrap();
@@ -343,12 +347,17 @@ fn price_pull_watermark_only_clips_the_running_database() {
     let runtime = config.start().unwrap();
     runtime.record_prices(Arc::from(EX), 15_000, Vec::new());
 
-    let held = || vec![PriceHeld {
-        exchange: EX.into(),
-        market: "UNIT_01".into(),
-        spans: vec![(10_000, 20_000)],
-    }];
-    assert_eq!(lacking_at(&live, held(), 20_000).unwrap()[0].spans, [(10_000, 14_000)]);
+    let held = || {
+        vec![PriceHeld {
+            exchange: EX.into(),
+            market: "UNIT_01".into(),
+            spans: vec![(10_000, 20_000)],
+        }]
+    };
+    assert_eq!(
+        lacking_at(&live, held(), 20_000).unwrap()[0].spans,
+        [(10_000, 14_000)]
+    );
     assert_eq!(
         lacking_at(&offline, held(), 20_000).unwrap()[0].spans,
         [(10_000, 10_999), (12_001, 20_000)]

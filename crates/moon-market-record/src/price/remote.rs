@@ -194,7 +194,7 @@ pub(super) fn fetch_conn(
                     Ok(None) => continue,
                     Err(e) => {
                         log::warn!(
-                            target: "moon_core::market::price_recorder::remote",
+                            target: legacy_log_target!("remote"),
                             "price pull: unreadable segment {} {} at {seg_from}: {e:?}",
                             want.exchange,
                             want.market
@@ -210,7 +210,7 @@ pub(super) fn fetch_conn(
                         return Ok(out);
                     }
                     log::warn!(
-                        target: "moon_core::market::price_recorder::remote",
+                        target: legacy_log_target!("remote"),
                         "price pull: the segment {} {} at {seg_from} ({size} bytes) does not fit one answer; left out",
                         want.exchange,
                         want.market
@@ -375,7 +375,7 @@ impl Importer {
             None => {
                 self.refused += 1;
                 log::warn!(
-                    target: "moon_core::market::price_recorder::remote",
+                    target: legacy_log_target!("remote"),
                     "price pull: refused a piece of {} {} at {}: not a segment of its bounds",
                     want.exchange,
                     want.market,

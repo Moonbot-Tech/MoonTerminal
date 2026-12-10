@@ -500,7 +500,7 @@ fn read_key(
             Ok(decoded) => decoded,
             Err(e) => {
                 log::warn!(
-                    target: "moon_core::market::price_recorder::store",
+                    target: legacy_log_target!("store"),
                     "price recorder: unreadable segment {exchange_key} {market} at {seg_from}: {e:?}"
                 );
                 broken = true;

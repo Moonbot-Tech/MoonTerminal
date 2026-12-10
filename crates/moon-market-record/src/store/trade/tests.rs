@@ -1270,11 +1270,14 @@ fn foreign_trade_files_are_rejected_without_dropping_tables() {
         conn.pragma_update(None, "user_version", version).unwrap();
         assert!(init_schema(&conn).is_err());
         assert_eq!(
-            conn.query_row("SELECT marker FROM spans", [], |row| row.get::<_, String>(0)).unwrap(),
+            conn.query_row("SELECT marker FROM spans", [], |row| row
+                .get::<_, String>(0))
+                .unwrap(),
             "UNIT_01"
         );
         assert_eq!(
-            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0)).unwrap(),
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))
+                .unwrap(),
             version
         );
     }
@@ -1283,7 +1286,8 @@ fn foreign_trade_files_are_rejected_without_dropping_tables() {
     conn.pragma_update(None, "user_version", 99).unwrap();
     assert!(init_schema(&conn).is_err());
     assert_eq!(
-        conn.query_row("SELECT count(*) FROM packs", [], |row| row.get::<_, i64>(0)).unwrap(),
+        conn.query_row("SELECT count(*) FROM packs", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
         0
     );
 }
@@ -1995,11 +1999,14 @@ fn duplicate_trade_open_is_rejected_until_the_worker_drops() {
     let first = TradeCache::open(path.clone()).unwrap();
     let last = first.clone();
     drop(first);
+    assert!(last.sync(Duration::from_secs(10)));
     assert_eq!(
-        TradeCache::open_evictable(alias.clone()).err().unwrap().kind(),
+        TradeCache::open_evictable(alias.clone())
+            .err()
+            .unwrap()
+            .kind(),
         std::io::ErrorKind::AlreadyExists
     );
-    assert!(last.sync(Duration::from_secs(10)));
     drop(last);
 
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -2007,7 +2014,8 @@ fn duplicate_trade_open_is_rejected_until_the_worker_drops() {
         match TradeCache::open(alias.clone()) {
             Ok(cache) => break cache,
             Err(error)
-                if error.kind() == std::io::ErrorKind::AlreadyExists && Instant::now() < deadline =>
+                if error.kind() == std::io::ErrorKind::AlreadyExists
+                    && Instant::now() < deadline =>
             {
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -2021,7 +2029,25 @@ fn duplicate_trade_open_is_rejected_until_the_worker_drops() {
 fn custom_trade_ceiling_is_gated_to_test_support() {
     let source = include_str!("mod.rs");
     let before = source.split_once("pub fn open_with_ceiling(").unwrap().0;
-    assert!(before.trim_end().ends_with(
-        "#[cfg(any(test, feature = \"test-support\"))]\n    #[doc(hidden)]"
-    ));
+    assert!(
+        before
+            .trim_end()
+            .ends_with("#[cfg(any(test, feature = \"test-support\"))]\n    #[doc(hidden)]")
+    );
+}
+
+/// Child modules inherit the filter prefix and keep their historical suffixes.
+#[test]
+fn legacy_log_targets_share_the_parent_prefix() {
+    assert_eq!(LOG_TARGET, "moon_core::market::trade_replay::trade_cache");
+    assert_eq!(
+        legacy_log_target!("trim"),
+        "moon_core::market::trade_replay::trade_cache::trim"
+    );
+    assert!(!include_str!("trim.rs").contains("moon_core::market::trade_replay::trade_cache::"));
+    assert_eq!(
+        legacy_log_target!("remote"),
+        "moon_core::market::trade_replay::trade_cache::remote"
+    );
+    assert!(!include_str!("remote.rs").contains("moon_core::market::trade_replay::trade_cache::"));
 }

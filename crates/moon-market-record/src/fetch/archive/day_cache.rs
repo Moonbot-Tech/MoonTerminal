@@ -51,7 +51,11 @@ pub(super) fn paths(
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    Ok(Paths { file, part, root: root.to_owned() })
+    Ok(Paths {
+        file,
+        part,
+        root: root.to_owned(),
+    })
 }
 
 /// Keep an existing route or final-file link within the resolved archive root.
@@ -59,7 +63,9 @@ fn check_destination(root: &Path, file: &Path) -> std::io::Result<()> {
     let route = file.parent().expect("route directory");
     match std::fs::symlink_metadata(route) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        result => { result?; }
+        result => {
+            result?;
+        }
     }
     let root = root.canonicalize()?;
     let route = route.canonicalize()?;
@@ -201,7 +207,9 @@ pub(super) fn sweep_with_remove(
     match std::fs::symlink_metadata(root) {
         Ok(meta) if linked_directory(&meta) => return Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        result => { result?; }
+        result => {
+            result?;
+        }
     }
     let entries = match std::fs::read_dir(root) {
         Ok(entries) => entries,

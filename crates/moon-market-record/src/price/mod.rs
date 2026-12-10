@@ -41,6 +41,16 @@
 //! A station records while the terminal is off. Once per run the terminal asks it for what its
 //! own file lacks and files the answer beside its own segments ([`remote`]).
 
+/// Keep the root and child logging targets compatible with existing application filters.
+macro_rules! legacy_log_target {
+    () => {
+        "moon_core::market::price_recorder"
+    };
+    ($child:literal) => {
+        concat!(legacy_log_target!(), "::", $child)
+    };
+}
+
 mod codec;
 mod lines;
 mod plan;
@@ -61,7 +71,7 @@ pub use store::{FundingRate, PriceSample, PriceSpan, read_at, read_bounded_at};
 pub const MARKET_PRICES_DB_FILE: &str = "market_prices.sqlite";
 
 /// Keep the established application diagnostic target when embedded by the host.
-const LOG_TARGET: &str = "moon_core::market::price_recorder";
+const LOG_TARGET: &str = legacy_log_target!();
 
 /// File two samples and a funding change using the live store's encoder and transaction.
 #[cfg(feature = "test-support")]
@@ -256,8 +266,6 @@ impl Runtime {
     pub fn apply_keep(self, keep: Arc<KeepMap>) {
         send(self.0, Cmd::Keep(keep));
     }
-
-
 }
 
 /// File what is due up to now and stop, as the process exits. Returns whether the file took it
@@ -354,33 +362,44 @@ fn note_recording(exchange: &Arc<str>, t_ms: i64) {
 /// Start the writer once. Later callers must match its file and policy before receiving its queues.
 fn tx(slot: &OnceLock<Option<Tx>>, config: RuntimeConfig) -> std::io::Result<&Tx> {
     let mut started = false;
-    let active = slot.get_or_init(|| {
-        started = true;
-        let (events, events_rx) = mpsc::channel();
-        let (prices, prices_rx) = mpsc::sync_channel(PRICE_QUEUE);
-        let path = Arc::new(OnceLock::new());
-        let writer_path = path.clone();
-        #[cfg(any(test, feature = "test-support"))]
-        let clock = crate::clock::frozen_clock();
-        let worker = std::thread::Builder::new()
-            .name("price-recorder".into())
-            .spawn(move || {
-                #[cfg(any(test, feature = "test-support"))]
-                let _clock = crate::clock::freeze_clock(clock);
-                let path = writer_path.get_or_init(|| resolve_config_path(config));
-                run(&events_rx, &prices_rx, config, path.clone());
+    let active = slot
+        .get_or_init(|| {
+            started = true;
+            let (events, events_rx) = mpsc::channel();
+            let (prices, prices_rx) = mpsc::sync_channel(PRICE_QUEUE);
+            let path = Arc::new(OnceLock::new());
+            let writer_path = path.clone();
+            #[cfg(any(test, feature = "test-support"))]
+            let clock = crate::clock::frozen_clock();
+            let worker = std::thread::Builder::new()
+                .name("price-recorder".into())
+                .spawn(move || {
+                    #[cfg(any(test, feature = "test-support"))]
+                    let _clock = crate::clock::freeze_clock(clock);
+                    let path = writer_path.get_or_init(|| resolve_config_path(config));
+                    run(&events_rx, &prices_rx, config, path.clone());
+                })
+                .map_err(
+                    |e| log::warn!(target: LOG_TARGET, "price recorder thread not started: {e}"),
+                )
+                .ok()?;
+            Some(Tx {
+                events,
+                prices,
+                config,
+                path,
+                worker,
             })
-            .map_err(|e| log::warn!(target: LOG_TARGET, "price recorder thread not started: {e}"))
-            .ok()?;
-        Some(Tx { events, prices, config, path, worker })
-    })
-    .as_ref()
-    .ok_or_else(|| std::io::Error::other("price recorder thread not started"))?;
+        })
+        .as_ref()
+        .ok_or_else(|| std::io::Error::other("price recorder thread not started"))?;
     if !started
         && (!std::ptr::fn_addr_eq(active.config.window, config.window)
             || !std::ptr::fn_addr_eq(active.config.retention_edge_ms, config.retention_edge_ms)
             || !same_path(
-                active.path.get_or_init(|| resolve_config_path(active.config)),
+                active
+                    .path
+                    .get_or_init(|| resolve_config_path(active.config)),
                 &resolve_config_path(config),
             ))
     {
@@ -403,15 +422,17 @@ fn resolve_config_path(config: RuntimeConfig) -> PathBuf {
 
 /// Match the configured path or an alias of the same existing file.
 fn same_path(left: &std::path::Path, right: &std::path::Path) -> bool {
-    left == right
-        || matches!((left.canonicalize(), right.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    left == right || matches!((left.canonicalize(), right.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Whether the caller is reading the file whose in-flight ground the writer owns.
 fn owns_path(path: &std::path::Path) -> bool {
     TX.get().and_then(Option::as_ref).is_some_and(|active| {
         !active.worker.is_finished()
-            && active.path.get().is_some_and(|current| same_path(current, path))
+            && active
+                .path
+                .get()
+                .is_some_and(|current| same_path(current, path))
     })
 }
 

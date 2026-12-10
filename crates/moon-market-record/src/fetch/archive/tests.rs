@@ -1221,14 +1221,24 @@ fn link_archive_directory(target: &std::path::Path, link: &std::path::Path) {
     #[cfg(unix)]
     std::os::unix::fs::symlink(target, link).unwrap();
     #[cfg(windows)]
-    assert!(std::process::Command::new("cmd.exe")
-        .args(["/d", "/c", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
-        .output()
-        .unwrap()
-        .status
-        .success());
+    {
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "New-Item -ItemType Junction -Path $env:MOON_ARCHIVE_TEST_LINK -Target $env:MOON_ARCHIVE_TEST_TARGET -ErrorAction Stop | Out-Null",
+            ])
+            .env("MOON_ARCHIVE_TEST_LINK", link)
+            .env("MOON_ARCHIVE_TEST_TARGET", target)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 /// Sweeping a linked root or route leaves the destination alone, while a linked root can fill.

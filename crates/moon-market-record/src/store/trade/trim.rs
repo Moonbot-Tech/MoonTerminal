@@ -339,7 +339,7 @@ fn clip_rows(
             Err(e) => {
                 // Unreadable is unkeepable: it goes whole, and the next request refetches.
                 log::warn!(
-                    target: "moon_core::market::trade_replay::trade_cache::trim",
+                    target: legacy_log_target!("trim"),
                     "trade cache cleanup: a {} span of {}/{} does not decode ({e}), dropped whole",
                     row.table.name(),
                     row.exchange,

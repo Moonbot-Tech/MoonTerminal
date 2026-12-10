@@ -146,7 +146,7 @@ impl TapeFile {
                         source: TileSource::from_code(row.get(1)?),
                     }),
                     Err(e) => log::warn!(
-                        target: "moon_core::market::trade_replay::trade_cache::remote",
+                        target: legacy_log_target!("remote"),
                         "trade cache: a {} span of {exchange}/{market} does not decode ({e}); skipped",
                         table.name()
                     ),
