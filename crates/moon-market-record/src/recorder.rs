@@ -339,8 +339,17 @@ impl Recorder {
 
     /// Poll and file a snapshot from the book-ticker route.
     pub fn poll_quote(&self, symbol: &str, source: &RestQuotePoll) -> Result<()> {
+        self.poll_quote_with(symbol, |symbol| source.poll(symbol))
+    }
+
+    /// File only an available snapshot, regardless of which transport supplied it.
+    fn poll_quote_with(
+        &self,
+        symbol: &str,
+        fetch: impl FnOnce(&Symbol) -> Result<Option<PriceSample>>,
+    ) -> Result<()> {
         self.running.as_ref().context("recorder is shut down")?;
-        if let Some(sample) = source.poll(self.symbol(symbol)?)? {
+        if let Some(sample) = fetch(self.symbol(symbol)?)? {
             self.ingest_quotes_for(symbol, &[sample])?;
         }
         Ok(())
@@ -358,8 +367,20 @@ impl Recorder {
 
     /// Poll public candles and fill their holes while preserving existing recorded bars.
     pub fn poll_bars(&self, symbol: &str, span: Span, source: &RestKlinePoll) -> Result<()> {
+        self.poll_bars_with(symbol, span, |symbol, span, pages| {
+            source.poll(symbol, span, pages)
+        })
+    }
+
+    /// Route any polled candle response through the same fill-only storage path.
+    fn poll_bars_with(
+        &self,
+        symbol: &str,
+        span: Span,
+        fetch: impl FnOnce(&Symbol, Span, usize) -> Result<Vec<ChartCandle>>,
+    ) -> Result<()> {
         self.running.as_ref().context("recorder is shut down")?;
-        let candles = source.poll(self.symbol(symbol)?, span, self.config.caps.kline_pages)?;
+        let candles = fetch(self.symbol(symbol)?, span, self.config.caps.kline_pages)?;
         self.file_bars(symbol, &candles, true)
     }
 

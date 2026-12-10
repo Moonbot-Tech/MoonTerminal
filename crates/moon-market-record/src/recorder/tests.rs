@@ -336,6 +336,210 @@ fn book_poll_rechecks_retry_after_following_pacing() {
     assert!(error.to_string().contains("blocked"));
 }
 
+/// Any HTTP answer clears expired curve history; only real service failures establish a new wait.
+#[test]
+fn quote_poll_sets_backoff_only_for_real_refusals() {
+    use crate::fetch::rest::{ExchangeNotice, FetchError};
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = tempfile::tempdir().unwrap();
+    let recorder = Recorder::start(config(root.path())).unwrap();
+    let host = venue_caps::KlineRoute::BinanceSpot.host();
+    let gate = gate::ReplayGate::new();
+    gate.refuse(host, Instant::now() - Duration::from_secs(31));
+    recorder
+        .poll_quote_with("ALPHA", |symbol| {
+            RestQuotePoll::poll_with(
+                symbol,
+                &gate,
+                |_| {},
+                || {
+                    (
+                        Ok(None),
+                        ExchangeNotice {
+                            status: 200,
+                            ..Default::default()
+                        },
+                    )
+                },
+            )
+        })
+        .unwrap();
+    assert!(
+        recorder
+            .quotes("ALPHA", (NOW - 20, NOW))
+            .unwrap()
+            .is_empty()
+    );
+    recorder
+        .poll_quote_with("ALPHA", |symbol| {
+            RestQuotePoll::poll_with(
+                symbol,
+                &gate,
+                |_| {},
+                || {
+                    (
+                        Err(FetchError::Transient("offline".into())),
+                        ExchangeNotice::default(),
+                    )
+                },
+            )
+        })
+        .unwrap_err();
+    assert_eq!(gate.refused_for(host, Instant::now()), Some(30));
+
+    for (status, error, wait) in [
+        (
+            429,
+            FetchError::Throttled {
+                retry_after_s: Some(90),
+                diagnostic: "rate limited".into(),
+            },
+            Some(90),
+        ),
+        (
+            418,
+            FetchError::Throttled {
+                retry_after_s: Some(90),
+                diagnostic: "ip banned".into(),
+            },
+            Some(90),
+        ),
+        (400, FetchError::RequestFault("bad request".into()), None),
+        (503, FetchError::Transient("unavailable".into()), Some(30)),
+    ] {
+        let isolated = super::gate::ReplayGate::new();
+        recorder
+            .poll_quote_with("ALPHA", |symbol| {
+                RestQuotePoll::poll_with(
+                    symbol,
+                    &isolated,
+                    |_| {},
+                    || {
+                        (
+                            Err(error),
+                            ExchangeNotice {
+                                status,
+                                retry_after_s: (status == 429 || status == 418).then_some(90),
+                                ..Default::default()
+                            },
+                        )
+                    },
+                )
+            })
+            .unwrap_err();
+        assert_eq!(isolated.refused_for(host, Instant::now()), wait);
+    }
+}
+
+/// Polling fills a genuine candle hole without overwriting an authoritative bar.
+#[test]
+fn bar_poll_keeps_the_ingested_bar_and_fills_the_hole() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _clock = freeze_clock(Some(UNIX_EPOCH + Duration::from_millis(NOW as u64)));
+    let root = tempfile::tempdir().unwrap();
+    let recorder = Recorder::start(config(root.path())).unwrap();
+    let original = ChartCandle {
+        t_open_ms: (NOW - 2 * MINUTE) as f64,
+        open: 40.0,
+        close: 42.0,
+        high: 44.0,
+        low: 38.0,
+        ..Default::default()
+    };
+    recorder.ingest_bars(&[original]).unwrap();
+    let span = (NOW - 2 * MINUTE, NOW - MINUTE);
+    recorder
+        .poll_bars_with("ALPHA", span, |_, requested, pages| {
+            assert_eq!((requested, pages), (span, 1));
+            Ok(vec![
+                ChartCandle {
+                    close: 39.0,
+                    ..original
+                },
+                ChartCandle {
+                    t_open_ms: (NOW - MINUTE) as f64,
+                    close: 43.0,
+                    ..original
+                },
+            ])
+        })
+        .unwrap();
+    let values = recorder
+        .bars("ALPHA", span)
+        .unwrap()
+        .into_iter()
+        .map(|bar| (bar.from_ms, bar.close))
+        .collect::<Vec<_>>();
+    assert_eq!(values, [(span.0, 42.0), (span.1, 43.0)]);
+}
+
+/// A deferred archive with no coverage reports the refusal, while completed days survive.
+#[test]
+fn archive_poll_reports_empty_deferred_answers_and_keeps_confirmed_days() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = tempfile::tempdir().unwrap();
+    let recorder = Recorder::start(config(root.path())).unwrap();
+    let span = (NOW - 100, NOW);
+    let error = recorder
+        .poll_archive_with("ALPHA", span, |_, _, _, _| {
+            Ok(archive::ArchiveFill {
+                covered: Coverage::none(),
+                ticks: vec![],
+                deferred: Some(archive::ArchiveError::BudgetDeferred),
+            })
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("BudgetDeferred"));
+    let completed = (span.0, span.0 + 1);
+    recorder
+        .poll_archive_with("ALPHA", span, |_, _, _, _| {
+            Ok(archive::ArchiveFill {
+                covered: Coverage::one(completed),
+                ticks: vec![],
+                deferred: Some(archive::ArchiveError::NotPublished),
+            })
+        })
+        .unwrap();
+    let spans = recorder.ticks("ALPHA", span).unwrap();
+    assert_eq!(
+        spans
+            .iter()
+            .map(|s| (s.from_ms, s.to_ms))
+            .collect::<Vec<_>>(),
+        [completed]
+    );
+}
+
+/// Invalid batch members cannot leave the valid quote before them partially committed.
+#[test]
+fn quote_ingest_rejects_nonfinite_values_atomically() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = tempfile::tempdir().unwrap();
+    let recorder = Recorder::start(config(root.path())).unwrap();
+    let good = PriceSample {
+        t_ms: NOW - 1,
+        bid: 40.0,
+        ask: 42.0,
+        mark: 41.0,
+        funding: None,
+    };
+    let bad = PriceSample {
+        t_ms: NOW,
+        ask: f64::NAN,
+        ..good
+    };
+    assert!(recorder.ingest_quotes(&[good, bad]).is_err());
+    assert!(recorder.quotes("ALPHA", (NOW - 1, NOW)).unwrap().is_empty());
+}
+
 /// Any live host writer prevents the facade from opening the other files in its directory.
 #[test]
 fn host_price_and_kline_writers_exclude_the_facade_before_mutation() {
