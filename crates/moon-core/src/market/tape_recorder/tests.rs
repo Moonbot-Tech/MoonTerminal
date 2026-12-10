@@ -261,7 +261,7 @@ fn recorder_span_prefers_fresh_coverage_after_a_gap() {
 /// The read API must not start a recorder as a side effect of a chart request.
 #[test]
 fn market_tape_without_running_recorder_is_unknown() {
-    assert!(TX.get().is_none_or(Option::is_none));
+    assert!(INSTANCE.tx.get().is_none_or(Option::is_none));
     assert!(matches!(
         market_tape("CORE_A", "XALPHA", 0, 1000, Duration::from_millis(1)),
         Err(TapeMiss::Unknown)

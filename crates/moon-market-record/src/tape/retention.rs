@@ -5,12 +5,7 @@ use crate::ids::KeepMap;
 use crate::store::trade::{CompactFail, Inventory, TrimOutcome, TrimProgress};
 use moon_tape_model::coverage::Coverage;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, mpsc::Receiver};
-
-/// The retention phase the recorder thread last entered, as an index into [`PHASE_NAMES`]; read
-/// by the resource line on the metrics thread ([`phase_name`]).
-static PHASE: AtomicU8 = AtomicU8::new(0);
 
 /// What [`phase_name`] prints for each published phase; 0 is idle and prints nothing.
 const PHASE_NAMES: [&str; 6] = [
@@ -26,14 +21,9 @@ const PHASE_NAMES: [&str; 6] = [
 /// a large protection set it is a phase of its own as far as memory is concerned.
 pub const KEEP_MAP: u8 = 3;
 
-/// Say which phase the recorder is in, for the resource line.
-pub fn publish(code: u8) {
-    PHASE.store(code, Ordering::Relaxed);
-}
-
-/// The retention phase in progress, `None` while idle or when no recorder runs.
-pub fn phase_name() -> Option<&'static str> {
-    match PHASE.load(Ordering::Relaxed) {
+/// Resolve an active phase code for the resource line.
+pub(super) fn phase_name(code: u8) -> Option<&'static str> {
+    match code {
         0 => None,
         code => PHASE_NAMES.get(usize::from(code)).copied(),
     }

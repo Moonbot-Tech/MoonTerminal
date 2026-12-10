@@ -57,7 +57,7 @@ pub(super) fn fetch_rest(
     to: i64,
     cursor: Option<rest::TradeCursor>,
 ) -> Result<rest::TradePage, rest::FetchError> {
-    super::pacing::wait(crate::metrics::system_cpu_pct);
+    super::control().pacing.wait(crate::metrics::system_cpu_pct);
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     rest::fetch_trades(
         AGENT.get_or_init(rest::agent),
@@ -77,7 +77,7 @@ pub(super) fn fetch_archive(
     budget: u64,
 ) -> (Result<archive::ArchiveFill, archive::ArchiveError>, u64) {
     archive::with_pacing(
-        || super::pacing::wait(crate::metrics::system_cpu_pct),
+        || super::control().pacing.wait(crate::metrics::system_cpu_pct),
         || archive::fill_counted(route, market, spans, gate::shared(), budget),
     )
 }

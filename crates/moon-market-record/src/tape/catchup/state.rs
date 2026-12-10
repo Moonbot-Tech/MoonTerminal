@@ -8,7 +8,7 @@ use std::sync::{
     mpsc::{self, Sender},
 };
 
-use super::control::STATUS;
+use super::control::Control;
 use super::executor::{Failure, Fault, PassResult};
 use super::{CatchupJob, CatchupPlan, CatchupTrade, Latch, PlanningWindow, Shape};
 use super::{control, known::Known, tail_only};
@@ -124,7 +124,8 @@ pub struct Pass {
 
 /// Host services used at their original call sites, without coupling to the session queue.
 pub struct Host {
-    pub window: &'static LiveWindow,
+    pub window: LiveWindow,
+    pub control: Arc<Control>,
     pub line: fn(&str),
     pub memory_now: fn() -> String,
     pub apply_price_keep: fn(Arc<KeepMap>),
@@ -179,10 +180,10 @@ impl RecorderCatchup {
             shape,
             PlanningWindow {
                 now_ms,
-                edge: control::edge_ms(self.host.window, now_ms),
+                edge: control::edge_ms(&self.host.window, now_ms),
                 archives,
             },
-            control::skipped,
+            |trade| self.host.control.skipped(trade),
         )
     }
 
@@ -272,21 +273,26 @@ impl RecorderCatchup {
         use crate::tape::retention::{self, Phase};
         use crate::wire::{PurgeFail, TapePurge};
         use std::sync::mpsc::TryRecvError;
-        if !control::enabled() {
+        if !self.host.control.enabled() {
             return false;
         }
-        let wanted = control::take_purge_wanted();
+        let wanted = self.host.control.take_purge_wanted();
         if wanted {
-            STATUS
+            self.host
+                .control
+                .status
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .purge = Some(TapePurge::Running { done: 0, total: 0 });
         }
-        if control::record_emulator() && !control::tuner_only() {
+        if self.host.control.record_emulator() && !self.host.control.tuner_only() {
             self.retention.attributed_deferred = false;
         }
         let deferred = self.retention.attributed_deferred
-            && control::listings_complete(control::relist_gen())
+            && self
+                .host
+                .control
+                .listings_complete(self.host.control.relist_gen())
             && self.retention.retry_at.is_none_or(|at| now >= at);
         let hourly = self.host.window.retention_edge_ms(now).is_some()
             && self.retention.hour != Some(now.div_euclid(HOUR_MS))
@@ -296,11 +302,11 @@ impl RecorderCatchup {
             if matches!(self.retention.phase, Phase::Idle) {
                 self.retention.phase = Phase::Listing {
                     since: now,
-                    generation: control::relist_gen(),
+                    generation: self.host.control.relist_gen(),
                 };
             } else if wanted {
                 // Preserve a narrowing request arriving during maintenance for the next pass.
-                control::request_purge();
+                self.host.control.request_purge();
             }
         }
         let phase = std::mem::replace(&mut self.retention.phase, Phase::Idle);
@@ -308,21 +314,21 @@ impl RecorderCatchup {
         self.retention.phase = match phase {
             Phase::Idle => Phase::Idle,
             Phase::Listing { since, generation } => {
-                let since = if generation == control::relist_gen() {
+                let since = if generation == self.host.control.relist_gen() {
                     since
                 } else {
                     now
                 };
-                let generation = if generation == control::relist_gen() {
+                let generation = if generation == self.host.control.relist_gen() {
                     generation
                 } else {
-                    control::relist_gen()
+                    self.host.control.relist_gen()
                 };
-                let complete = control::listings_complete(generation);
+                let complete = self.host.control.listings_complete(generation);
                 if !self.active && (complete || now.saturating_sub(since) >= 600_000) {
                     if !complete {
                         // This pass keeps all tape of every market; say which cores held it.
-                        let cores = control::unlisted(generation).map_or_else(
+                        let cores = self.host.control.unlisted(generation).map_or_else(
                             || "core list not received yet".to_string(),
                             |cores| format!("cores not listed: {cores:?}"),
                         );
@@ -348,9 +354,9 @@ impl RecorderCatchup {
                 generation,
                 complete,
             } => match rx.try_recv() {
-                Ok(Ok(inventory)) if generation == control::relist_gen() => {
-                    self.retention.attributed_deferred =
-                        !complete && (!control::record_emulator() || control::tuner_only());
+                Ok(Ok(inventory)) if generation == self.host.control.relist_gen() => {
+                    self.retention.attributed_deferred = !complete
+                        && (!self.host.control.record_emulator() || self.host.control.tuner_only());
                     let incomplete = if complete {
                         HashSet::new()
                     } else {
@@ -368,7 +374,7 @@ impl RecorderCatchup {
                     };
                     // Borrowed, not cloned: a copy of the whole set here was the hourly step
                     // toward the out-of-memory kill on a 70-core station (#1081).
-                    retention::publish(retention::KEEP_MAP);
+                    self.host.control.publish_phase(retention::KEEP_MAP);
                     let built = std::time::Instant::now();
                     let keep = retention::keep_map(
                         &inventory,
@@ -377,9 +383,9 @@ impl RecorderCatchup {
                         &incomplete,
                         retention::KeepPolicy {
                             edge: self.host.window.retention_edge_ms(now),
-                            listed_from: control::edge_ms(self.host.window, now),
-                            record_emulator: control::record_emulator(),
-                            tuner_only: control::tuner_only(),
+                            listed_from: control::edge_ms(&self.host.window, now),
+                            record_emulator: self.host.control.record_emulator(),
+                            tuner_only: self.host.control.tuner_only(),
                             shape: *shape,
                         },
                     );
@@ -394,7 +400,10 @@ impl RecorderCatchup {
                     let keep = Arc::new(keep);
                     // The price history follows the tape's switches: once the listing is whole,
                     // a narrowed rule drops the same trades' prices.
-                    let rule = (control::record_emulator(), control::tuner_only());
+                    let rule = (
+                        self.host.control.record_emulator(),
+                        self.host.control.tuner_only(),
+                    );
                     if complete && (!rule.0 || rule.1) {
                         (self.host.apply_price_keep)(Arc::clone(&keep));
                     }
@@ -404,7 +413,7 @@ impl RecorderCatchup {
                 }
                 Ok(Ok(_)) => Phase::Listing {
                     since: now,
-                    generation: control::relist_gen(),
+                    generation: self.host.control.relist_gen(),
                 },
                 Err(TryRecvError::Empty) => Phase::Inventory {
                     rx,
@@ -559,8 +568,8 @@ impl RecorderCatchup {
                         .filter(|(id, t)| {
                             !self.complete.contains(id)
                                 && self.latched.get(id) != Some(&Latch::Permanent)
-                                && !control::skipped(t)
-                                && t.close_ms >= control::edge_ms(self.host.window, now)
+                                && !self.host.control.skipped(t)
+                                && t.close_ms >= control::edge_ms(&self.host.window, now)
                         })
                         .map(|(id, _)| (*id, None))
                         .collect();
@@ -593,18 +602,21 @@ impl RecorderCatchup {
             self.publish_storage(now);
             self.retention.summary_minute = Some(now.div_euclid(60_000));
         }
-        let purging = !matches!(self.retention.phase, Phase::Idle) || control::purge_wanted();
+        let purging =
+            !matches!(self.retention.phase, Phase::Idle) || self.host.control.purge_wanted();
         if purging && !matches!(status, Some(TapePurge::Running { .. })) {
             // Listing, inventory, recount and queued passes must not expose a prior Done.
             status = Some(TapePurge::Running { done: 0, total: 0 });
         }
         if let Some(purge) = status {
-            STATUS
+            self.host
+                .control
+                .status
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .purge = Some(purge);
         }
-        retention::publish(self.retention.phase.code());
+        self.host.control.publish_phase(self.retention.phase.code());
         if !self.maintenance_busy() {
             if let Some((result, at)) = self.deferred_finish.take() {
                 self.finish(cache, result, at);
@@ -671,7 +683,10 @@ impl RecorderCatchup {
             .filter_map(|p| std::fs::metadata(p).ok())
             .map(|m| m.len())
             .sum();
-        let mut status = STATUS
+        let mut status = self
+            .host
+            .control
+            .status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         status.db_bytes = Some(bytes);
@@ -692,7 +707,7 @@ impl RecorderCatchup {
         }
         for trade in trades {
             let id = trade.id;
-            if control::skipped(&trade) {
+            if self.host.control.skipped(&trade) {
                 self.pending.remove(&id);
                 self.skipped.insert(id, None);
                 self.known.insert(id, trade);
@@ -825,7 +840,10 @@ impl RecorderCatchup {
             });
         }
         if filled > 0 {
-            let mut status = STATUS
+            let mut status = self
+                .host
+                .control
+                .status
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             status.filled = status.filled.saturating_add(filled);
@@ -848,7 +866,7 @@ impl RecorderCatchup {
 
     /// Reconsider permanent refusals and completed IDs when source choices change.
     fn sync_switches(&mut self) -> (bool, bool) {
-        let (generation, auto, archives) = control::switches();
+        let (generation, auto, archives) = self.host.control.switches();
         if self.switch_gen != generation {
             self.latched
                 .retain(|_, latch| matches!(latch, Latch::RetryAfter(_)));
@@ -872,7 +890,10 @@ impl RecorderCatchup {
     /// Walks both queues only when the skip rule changed or a refill asked for it
     /// ([`Self::routed`]); otherwise every entry already sits where this walk would put it.
     fn route_skipped(&mut self) {
-        let rule = (control::record_emulator(), control::tuner_only());
+        let rule = (
+            self.host.control.record_emulator(),
+            self.host.control.tuner_only(),
+        );
         if self.routed == Some(rule) {
             return;
         }
@@ -880,7 +901,7 @@ impl RecorderCatchup {
             .skipped
             .iter()
             .filter(|(id, entry)| {
-                queued(&self.known, id, entry).is_some_and(|t| !control::skipped(t))
+                queued(&self.known, id, entry).is_some_and(|t| !self.host.control.skipped(t))
             })
             .map(|(id, _)| *id)
             .collect();
@@ -892,7 +913,7 @@ impl RecorderCatchup {
         let known = &self.known;
         let skipped = &mut self.skipped;
         self.pending.retain(|id, entry| {
-            if queued(known, id, entry).is_some_and(control::skipped) {
+            if queued(known, id, entry).is_some_and(|trade| self.host.control.skipped(trade)) {
                 skipped.insert(*id, entry.take());
                 false
             } else {
@@ -909,7 +930,7 @@ impl RecorderCatchup {
             .window
             .retention_edge_ms(now_ms)
             .unwrap_or(i64::MIN);
-        let catchup_cutoff = control::edge_ms(self.host.window, now_ms);
+        let catchup_cutoff = control::edge_ms(&self.host.window, now_ms);
         // The close index visits only trades past the edge, the same ones a filter over the
         // whole set selected; this runs on every 250 ms tick.
         for trade in self.known.closed_before(catchup_cutoff) {
@@ -945,13 +966,13 @@ impl RecorderCatchup {
         now_ms: i64,
         shape: &Shape,
     ) -> Vec<(String, String, std::rc::Rc<Coverage>)> {
-        let edge = control::edge_ms(self.host.window, now_ms);
+        let edge = control::edge_ms(&self.host.window, now_ms);
         let mut bounds = HashMap::<(&str, &str), (i64, i64)>::new();
         for (id, entry) in &self.pending {
             let Some(trade) = queued(&self.known, id, entry) else {
                 continue;
             };
-            if control::skipped(trade)
+            if self.host.control.skipped(trade)
                 || trade.close_ms < edge
                 || self.latched.get(id).is_some_and(|latch| match latch {
                     Latch::Permanent => true,
@@ -1015,7 +1036,10 @@ impl RecorderCatchup {
             archives,
         );
         {
-            let mut status = STATUS
+            let mut status = self
+                .host
+                .control
+                .status
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             status.filled = status.filled.saturating_add(batch.complete);
@@ -1056,7 +1080,10 @@ impl RecorderCatchup {
             self.in_flight = in_flight;
             self.counted_early.clear();
             self.rate_started.get_or_insert(now_ms);
-            let mut status = STATUS
+            let mut status = self
+                .host
+                .control
+                .status
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             // `failed` keeps describing the last settled pass until this one settles.
@@ -1220,7 +1247,10 @@ impl RecorderCatchup {
         // trade stays queued; a changed rule makes this call walk both queues again.
         self.sync_switches();
         let pending = self.pending.len().min(u32::MAX as usize) as u32;
-        let mut status = STATUS
+        let mut status = self
+            .host
+            .control
+            .status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         status.filled = status
@@ -1237,11 +1267,13 @@ impl RecorderCatchup {
 
     /// Keep queued and retrying trades visible while a pass is running or waiting for its hour.
     fn publish_pending(&self) {
-        control::TAIL_FINAL.store(
+        self.host.control.tail_final.store(
             self.tail_final.len().min(u32::MAX as usize) as u32,
             std::sync::atomic::Ordering::Relaxed,
         );
-        STATUS
+        self.host
+            .control
+            .status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pending = self.pending.len().min(u32::MAX as usize) as u32;

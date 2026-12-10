@@ -655,7 +655,7 @@ impl RestoreKeep {
         Self(
             max_age_days(),
             record_emulator(),
-            control::purge_wanted_for_test(),
+            control().purge_wanted_for_test(),
             tuner_only(),
         )
     }
@@ -665,7 +665,7 @@ impl Drop for RestoreKeep {
     fn drop(&mut self) {
         set_keep(self.0, self.1);
         set_tuner_only(self.3);
-        control::restore_purge_wanted_for_test(self.2);
+        control().restore_purge_wanted_for_test(self.2);
     }
 }
 
@@ -677,12 +677,12 @@ fn set_keep_flags_a_purge_only_when_narrowing() {
     set_keep(0, true);
     take_purge_wanted();
     let generation = relist_gen();
-    let switch_generation = control::generation_for_test();
+    let switch_generation = control().generation_for_test();
     set_keep(90, true);
     assert!(take_purge_wanted());
     assert!(!take_purge_wanted());
     assert_eq!(relist_gen(), generation + 1);
-    assert_eq!(control::generation_for_test(), switch_generation + 1);
+    assert_eq!(control().generation_for_test(), switch_generation + 1);
     assert_eq!(status().max_age_days, Some(90));
     set_keep(180, true);
     assert!(!take_purge_wanted());
@@ -691,10 +691,10 @@ fn set_keep_flags_a_purge_only_when_narrowing() {
     assert!(take_purge_wanted());
     assert_eq!(relist_gen(), generation + 3);
     assert_eq!(status().record_emulator, Some(false));
-    let switch_generation = control::generation_for_test();
+    let switch_generation = control().generation_for_test();
     set_keep(180, false);
     assert!(!take_purge_wanted());
-    assert_eq!(control::generation_for_test(), switch_generation);
+    assert_eq!(control().generation_for_test(), switch_generation);
     set_keep(0, true);
     assert!(!take_purge_wanted());
 }
@@ -2660,12 +2660,12 @@ fn live_margin_edit_reaches_catchup_and_price_without_restart() {
     const FIXTURE_ROOT: &str = "MOON_LIVE_WINDOW_TEST_ROOT";
     if let Some(root) = std::env::var_os(FIXTURE_ROOT) {
         assert!(crate::config::paths::set_data_dir_override(root.into()));
-        let generation = control::generation_for_test();
+        let generation = control().generation_for_test();
         let shared = trade_replay::live_window().clone();
         let before = current_shape();
         assert_eq!(live_price_window().margin_ms, before.margin_ms);
         assert_ne!(before.margin_ms, 180_000);
-        assert_eq!(control::generation_for_test(), generation);
+        assert_eq!(control().generation_for_test(), generation);
 
         trade_replay::set_margin_s(180);
         let shape = current_shape();
@@ -2673,18 +2673,18 @@ fn live_margin_edit_reaches_catchup_and_price_without_restart() {
         assert_eq!(shared.margin_ms(), 180_000);
         assert_eq!((shape.margin_ms, shape.tail_ms), (180_000, 180_000));
         assert_eq!((price.margin_ms, price.tail_ms), (180_000, 180_000));
-        assert_eq!(control::generation_for_test(), generation + 1);
+        assert_eq!(control().generation_for_test(), generation + 1);
 
         trade_replay::set_margin_s(181);
         assert_eq!(current_shape().margin_ms, shape.margin_ms);
-        assert_eq!(control::generation_for_test(), generation + 1);
+        assert_eq!(control().generation_for_test(), generation + 1);
 
         trade_replay::set_long_position_min(120);
-        let clamped_generation = control::generation_for_test();
+        let clamped_generation = control().generation_for_test();
         let threshold = current_shape().long_ms;
         trade_replay::set_long_position_min(999);
         assert_eq!(current_shape().long_ms, threshold);
-        assert_eq!(control::generation_for_test(), clamped_generation);
+        assert_eq!(control().generation_for_test(), clamped_generation);
         return;
     }
 

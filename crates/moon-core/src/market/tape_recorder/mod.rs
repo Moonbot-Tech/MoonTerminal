@@ -74,16 +74,19 @@ mod route;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use donor::{Donor, Reply};
 pub use moon_market_record::ids::TradeId;
-use moon_market_record::tape::{Key, compare, plan, retention};
+use moon_market_record::tape::{Key, compare, plan};
 pub use peek::{RecorderSpan, TapeMiss, TradeTape, market_tape, trade_tape};
 pub use plan::tail_settles_at_ms;
 use plan::{Filing, KeyTask, QUIET_TAIL_MS};
-pub(crate) use retention::phase_name as retention_phase;
+/// Active retention phase of the host writer, for resource diagnostics.
+pub(crate) fn retention_phase() -> Option<&'static str> {
+    INSTANCE.control.phase_name()
+}
 
 use crate::config::ServerConfig;
 use crate::feed::Tick;
@@ -124,17 +127,19 @@ const SUMMARY_EVERY: Duration = Duration::from_secs(60);
 /// trail on its settle pass (`margin + 5 s` after the exit) through a queue of its own.
 const COMPARE_DELAY: Duration = Duration::from_secs(30);
 
-/// Set by a host that records always — the station — whatever the diagnostics file says.
-static ALWAYS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 /// Whether the recorder is switched on (`channels.tape_recorder`, or [`set_always_on`]).
 pub fn enabled() -> bool {
-    ALWAYS_ON.load(std::sync::atomic::Ordering::Relaxed) || crate::diagnostics::tape_recorder()
+    INSTANCE
+        .always_on
+        .load(std::sync::atomic::Ordering::Relaxed)
+        || crate::diagnostics::tape_recorder()
 }
 
 /// Record whatever `channels.tape_recorder` says: for a host whose whole job this is.
 pub fn set_always_on() {
-    ALWAYS_ON.store(true, std::sync::atomic::Ordering::Relaxed);
+    INSTANCE
+        .always_on
+        .store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// A configured core the recorder may take as a donor.
@@ -170,7 +175,6 @@ fn prefer(cores: impl Iterator<Item = (CoreId, Option<bool>)>) -> Option<CoreId>
 }
 
 /// Every running core, whether or not the recorder is on: switching it on must find them.
-static CORES: Mutex<Vec<Core>> = Mutex::new(Vec::new());
 /// Tick-bearing backfills admitted at once; producers wait only on the catch-up thread.
 const BACKFILL_QUEUE: usize = 64;
 
@@ -191,8 +195,18 @@ impl RecorderTx {
     }
 }
 
-/// The recorder thread's queues, started by the first event that finds the switch on.
-static TX: OnceLock<Option<RecorderTx>> = OnceLock::new();
+/// Process-lifetime host recorder. Its queues start lazily and are never recreated.
+#[derive(Default)]
+struct HostRecorder {
+    /// Set by a host that records regardless of the diagnostics setting.
+    always_on: std::sync::atomic::AtomicBool,
+    cores: Mutex<Vec<Core>>,
+    /// Started by the first event that finds the switch on.
+    tx: OnceLock<Option<RecorderTx>>,
+    control: Arc<moon_market_record::tape::catchup::control::Control>,
+}
+
+static INSTANCE: LazyLock<HostRecorder> = LazyLock::new(HostRecorder::default);
 
 /// Live events and off-thread recovery results, applied by the recorder's single cache owner.
 enum Cmd {
@@ -252,7 +266,8 @@ enum Cmd {
 }
 
 fn cores() -> std::sync::MutexGuard<'static, Vec<Core>> {
-    CORES
+    INSTANCE
+        .cores
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -414,7 +429,7 @@ pub fn free_disk(bytes: i64) {
 ///     Whether everything was on disk in time.
 pub fn shutdown(timeout: Duration) -> bool {
     catchup::stop_worker();
-    let Some(Some(tx)) = TX.get() else {
+    let Some(Some(tx)) = INSTANCE.tx.get() else {
         return true;
     };
     let (reply, done) = mpsc::channel();
@@ -423,14 +438,14 @@ pub fn shutdown(timeout: Duration) -> bool {
 
 /// Send to a thread that is already running; never starts one.
 fn notify(cmd: Cmd) {
-    if let Some(Some(tx)) = TX.get() {
+    if let Some(Some(tx)) = INSTANCE.tx.get() {
         let _ = tx.send(cmd);
     }
 }
 
 /// Send, starting the thread on first use.
 fn send(cmd: Cmd) {
-    let tx = TX.get_or_init(|| {
+    let tx = INSTANCE.tx.get_or_init(|| {
         let (events, rx) = mpsc::channel();
         let (backfills, backfill_rx) = mpsc::sync_channel(BACKFILL_QUEUE);
         std::thread::Builder::new()
@@ -489,7 +504,7 @@ fn run(rx: &Receiver<Cmd>, backfill_rx: &Receiver<Cmd>) {
         if !enabled() {
             if let Some(stopped) = recorder.take() {
                 stopped.summary("stopped");
-                retention::publish(0);
+                INSTANCE.control.publish_phase(0);
             }
             pending.clear();
             continue;

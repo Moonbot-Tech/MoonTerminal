@@ -3,11 +3,17 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-static STOPPED: AtomicBool = AtomicBool::new(false);
+/// Shutdown affects only this recorder's pacing waits.
+#[derive(Default)]
+pub struct Pacing {
+    stopped: AtomicBool,
+}
 
-/// Release pacing waits when the recorder host starts shutting down.
-pub fn stop() {
-    STOPPED.store(true, Ordering::Relaxed);
+impl Pacing {
+    /// Release pacing waits when this recorder starts shutting down.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Catch-up yields above this percentage of all machine cores.
@@ -23,19 +29,21 @@ pub(super) fn paused(was_paused: bool, cpu: f32) -> bool {
         }
 }
 
-/// Yield for at most thirty seconds so sustained load cannot starve recovery indefinitely.
-pub fn wait(sample: impl FnMut() -> f32) {
-    thread_local! { static PAUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-    let start = Instant::now();
-    PAUSED.with(|p| {
-        p.set(wait_with(
-            p.get(),
-            sample,
-            || start.elapsed(),
-            || std::thread::sleep(Duration::from_millis(250)),
-            || STOPPED.load(Ordering::Relaxed),
-        ))
-    });
+impl Pacing {
+    /// Yield for at most thirty seconds so sustained load cannot starve recovery indefinitely.
+    pub fn wait(&self, sample: impl FnMut() -> f32) {
+        thread_local! { static PAUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+        let start = Instant::now();
+        PAUSED.with(|p| {
+            p.set(wait_with(
+                p.get(),
+                sample,
+                || start.elapsed(),
+                || std::thread::sleep(Duration::from_millis(250)),
+                || self.stopped.load(Ordering::Relaxed),
+            ))
+        });
+    }
 }
 
 /// Injectable sampling and elapsed time pin bounded pauses without a thirty-second test.

@@ -1,8 +1,8 @@
 //! Exercise close events across the host queue and the recording retention machine.
 
+use super::super::catchup::control;
 use super::*;
 use catchup::tests::SWITCH_LOCK;
-use moon_market_record::tape::catchup::control;
 
 const DAY: i64 = 86_400_000;
 const NOW: i64 = 500 * DAY;
@@ -19,7 +19,7 @@ impl RestoreHostRetention {
     fn capture() -> Self {
         Self {
             enabled: catchup::enabled(),
-            required: control::required_cores_for_test(),
+            required: control().required_cores_for_test(),
             progress: catchup::status(),
         }
     }
@@ -28,9 +28,9 @@ impl RestoreHostRetention {
 impl Drop for RestoreHostRetention {
     /// Avoid leaving station-specific visibility or retention in other host tests.
     fn drop(&mut self) {
-        control::swap_enabled_for_test(self.enabled);
-        control::restore_required_cores_for_test(self.required.take());
-        control::restore_progress_for_test(std::mem::take(&mut self.progress));
+        control().swap_enabled_for_test(self.enabled);
+        control().restore_required_cores_for_test(self.required.take());
+        control().restore_progress_for_test(std::mem::take(&mut self.progress));
     }
 }
 
@@ -85,7 +85,7 @@ fn review_terminal_closes_do_not_accumulate_retention_rows() {
     };
     let trade = retention_row();
     for enabled in [false, true] {
-        control::swap_enabled_for_test(enabled);
+        control().swap_enabled_for_test(enabled);
         recorder.apply(
             Cmd::Closed {
                 exchange: trade.exchange.clone(),

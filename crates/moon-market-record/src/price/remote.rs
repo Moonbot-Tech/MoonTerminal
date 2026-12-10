@@ -241,17 +241,30 @@ pub fn lacking_at(
     held: Vec<PriceHeld>,
     now_ms: i64,
 ) -> rusqlite::Result<Vec<TapeWant>> {
-    lacking_db(path, held, now_ms, super::owns_path(path))
+    lacking_db(path, held, now_ms, None)
+}
+
+impl super::Writer {
+    /// Apply this writer's watermark only when reading its own active file.
+    pub fn lacking_at(
+        &self,
+        path: &Path,
+        held: Vec<PriceHeld>,
+        now_ms: i64,
+    ) -> rusqlite::Result<Vec<TapeWant>> {
+        lacking_db(path, held, now_ms, self.owns_path(path).then_some(self))
+    }
 }
 
 /// Keep the host pull's settling window even when its lazy recorder has yet to receive a list.
 #[doc(hidden)]
 pub fn lacking_for_host_at(
+    writer: &super::Writer,
     path: &Path,
     held: Vec<PriceHeld>,
     now_ms: i64,
 ) -> rusqlite::Result<Vec<TapeWant>> {
-    lacking_db(path, held, now_ms, true)
+    lacking_db(path, held, now_ms, Some(writer))
 }
 
 /// Subtract the file's held ranges, optionally respecting the active recorder's watermark.
@@ -259,18 +272,18 @@ fn lacking_db(
     path: &Path,
     held: Vec<PriceHeld>,
     now_ms: i64,
-    respect_watermark: bool,
+    writer: Option<&super::Writer>,
 ) -> rusqlite::Result<Vec<TapeWant>> {
     let conn = store::open_read(path)?;
     lacking_with(
         held,
         |exchange, market| {
-            if !respect_watermark {
+            let Some(writer) = writer else {
                 return i64::MAX;
-            }
+            };
             let coarse = exchange.split('|').next().unwrap_or(exchange);
             let group = super::source::market_key(coarse, market);
-            pull_edge_ms(now_ms, super::recording_since_ms(&group))
+            pull_edge_ms(now_ms, writer.recording_since_ms(&group))
         },
         |exchange, market, from_ms, to_ms| match &conn {
             Some(conn) => store::market_bounds(conn, exchange, market, from_ms, to_ms),

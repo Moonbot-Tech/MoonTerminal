@@ -106,6 +106,7 @@ fn a_silent_currency_does_not_borrow_another_groups_validity() {
 /// Reusing the primary's coarse storage key must not reuse the former primary's listening run.
 #[test]
 fn a_new_primary_cannot_inherit_the_previous_currency_run() {
+    let state = PriceState::default();
     let exchange = "rec-primary:00000000";
     let (usdc, usdt) = (9_200_011, 9_200_012);
     source::set_exchange(usdc, exchange, Some("USDC".into()));
@@ -114,9 +115,9 @@ fn a_new_primary_cannot_inherit_the_previous_currency_run() {
     let mut batch = list(0, 10.0);
     batch.exchange = first.ring_key();
     rec.list(batch);
-    note_recording(&first.ring_key(), 0);
+    state.note_recording(&first.ring_key(), 0);
     source::set_exchange(usdt, exchange, Some("USDT".into()));
-    assert_eq!(recording_since_ms(exchange), None);
+    assert_eq!(state.recording_since_ms(exchange), None);
     rec.plan((exchange.into(), "XUSDT".into()))
         .closed(trade(1), 0, 6_000);
     rec.flush(
@@ -140,7 +141,10 @@ fn a_new_primary_cannot_inherit_the_previous_currency_run() {
         .is_empty()
     );
     // The USDC group keeps its own run after changing from primary to secondary.
-    assert_eq!(recording_since_ms("rec-primary:00000000|USDC"), Some(0));
+    assert_eq!(
+        state.recording_since_ms("rec-primary:00000000|USDC"),
+        Some(0)
+    );
     source::forget(usdc);
     source::forget(usdt);
 }
@@ -148,11 +152,12 @@ fn a_new_primary_cannot_inherit_the_previous_currency_run() {
 /// A dropped list and the first-list timestamp must affect only the batch's physical group.
 #[test]
 fn broken_lists_and_recording_starts_are_per_group() {
+    let state = PriceState::default();
     let primary: Arc<str> = Arc::from("rec-broken:00000000");
     let secondary: Arc<str> = Arc::from("rec-broken:00000000|USDC");
     let mut rec = Recorder::new(None);
     for (key, first) in [(&primary, 0), (&secondary, 1_000)] {
-        note_recording(key, first);
+        state.note_recording(key, first);
         for t in [first, 6_000] {
             let mut batch = list(t, 10.0);
             batch.exchange = key.clone();
@@ -160,8 +165,8 @@ fn broken_lists_and_recording_starts_are_per_group() {
             rec.list(batch);
         }
     }
-    assert_eq!(recording_since_ms(&primary), Some(0));
-    assert_eq!(recording_since_ms(&secondary), Some(1_000));
+    assert_eq!(state.recording_since_ms(&primary), Some(0));
+    assert_eq!(state.recording_since_ms(&secondary), Some(1_000));
     assert_eq!(rec.rings[&*primary].valid(8_000).spans(), &[(0, 8_000)]);
     assert_eq!(
         rec.rings[&*secondary].valid(8_000).spans(),
@@ -334,7 +339,7 @@ fn a_compact_owner_yields_its_group_to_a_full_core() {
 /// An incompatible start must never obtain the existing writer's queues.
 #[test]
 fn repeated_start_checks_path_and_policy() {
-    let slot = OnceLock::new();
+    let slot = Writer::default();
     let config = RuntimeConfig {
         database_path: || ":memory:".into(),
         window: || Window {

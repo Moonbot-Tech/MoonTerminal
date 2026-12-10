@@ -2,20 +2,19 @@
 
 use super::*;
 
+pub(super) static CONTROL: LazyLock<Arc<Control>> = LazyLock::new(|| Arc::new(Control::default()));
+
 static WINDOW: LazyLock<LiveWindow> = LazyLock::new(|| {
-    LiveWindow::new(
-        600,
-        60,
-        30,
-        crate::wire::DEFAULT_MAX_AGE_DAYS,
-        control::window_changed,
-    )
+    LiveWindow::new(600, 60, 30, crate::wire::DEFAULT_MAX_AGE_DAYS, || {
+        CONTROL.window_changed()
+    })
 });
 
 /// Provide no-op host services so tests cannot reach live storage, feeds, or logs.
 pub(super) fn fixture_state() -> RecorderCatchup {
     RecorderCatchup::new(Host {
-        window: &WINDOW,
+        window: WINDOW.clone(),
+        control: CONTROL.clone(),
         line: |_| {},
         memory_now: String::new,
         apply_price_keep: |_| {},
@@ -61,13 +60,6 @@ pub(super) mod replay {
 /// Bind recovery and retention settings to the test window.
 pub(super) mod catchup {
     use super::*;
-    pub(in crate::tape::catchup) use control::{
-        ENABLED, PURGE_WANTED, RECORD_EMU, REQUIRED_CORES, TAIL_FINAL, TUNER_ONLY,
-    };
-    pub(in crate::tape::catchup) use control::{
-        enable, enabled, listing_applied, listing_started, record_emulator, relist_gen,
-        require_listings, switches, tail_final, take_purge_wanted, window_changed,
-    };
     pub(crate) use tape::{Shape, Source, needed};
 
     /// Read the fixture's current retention horizon.
@@ -76,13 +68,49 @@ pub(super) mod catchup {
     }
     /// Read progress with the fixture's current settings.
     pub(crate) fn status() -> crate::wire::TapeCatchup {
-        control::status(&WINDOW)
+        CONTROL.status(&WINDOW)
     }
     /// Apply retention choices through the same switches as the host.
     pub(crate) fn set_keep(days: u16, emulator: bool) {
-        control::set_keep(&WINDOW, days, emulator);
+        CONTROL.set_keep(&WINDOW, days, emulator);
     }
-    pub(in crate::tape::catchup) use control::set_switches;
+
+    pub(in crate::tape::catchup::state::tests) fn enable() {
+        CONTROL.enable()
+    }
+    pub(in crate::tape::catchup::state::tests) fn enabled() -> bool {
+        CONTROL.enabled()
+    }
+    pub(in crate::tape::catchup::state::tests) fn listing_applied(core: u64, generation: u64) {
+        CONTROL.listing_applied(core, generation)
+    }
+    pub(in crate::tape::catchup::state::tests) fn listing_started(core: u64, generation: u64) {
+        CONTROL.listing_started(core, generation)
+    }
+    pub(in crate::tape::catchup::state::tests) fn record_emulator() -> bool {
+        CONTROL.record_emulator()
+    }
+    pub(in crate::tape::catchup::state::tests) fn relist_gen() -> u64 {
+        CONTROL.relist_gen()
+    }
+    pub(in crate::tape::catchup::state::tests) fn require_listings(cores: Vec<u64>) {
+        CONTROL.require_listings(cores)
+    }
+    pub(in crate::tape::catchup::state::tests) fn set_switches(auto: bool, archives: bool) {
+        CONTROL.set_switches(auto, archives)
+    }
+    pub(in crate::tape::catchup::state::tests) fn switches() -> (u64, bool, bool) {
+        CONTROL.switches()
+    }
+    pub(in crate::tape::catchup::state::tests) fn tail_final() -> u32 {
+        CONTROL.tail_final()
+    }
+    pub(in crate::tape::catchup::state::tests) fn take_purge_wanted() -> bool {
+        CONTROL.take_purge_wanted()
+    }
+    pub(in crate::tape::catchup::state::tests) fn window_changed() {
+        CONTROL.window_changed()
+    }
 
     /// Plan owned fixture rows against the same filters and retention horizon as the scheduler.
     pub(crate) fn plan(
@@ -102,7 +130,7 @@ pub(super) mod catchup {
                 edge: control::edge_ms(&WINDOW, now_ms),
                 archives: true,
             },
-            control::skipped,
+            |trade| CONTROL.skipped(trade),
         )
     }
 }

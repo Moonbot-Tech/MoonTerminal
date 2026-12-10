@@ -10,7 +10,7 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::{Cmd, Key, Recorder, TX, TradeId};
+use super::{Cmd, INSTANCE, Key, Recorder, TradeId};
 use moon_market_record::tape::peek::{Buffered, SETTLE_LAG_MS, read_window};
 pub use moon_market_record::tape::peek::{ClosedTrades, RecorderSpan, TapeMiss, TradeTape};
 
@@ -21,7 +21,7 @@ pub fn trade_tape(
     tail_ms: i64,
     timeout: Duration,
 ) -> Result<TradeTape, TapeMiss> {
-    let Some(Some(tx)) = TX.get() else {
+    let Some(Some(tx)) = INSTANCE.tx.get() else {
         return Err(TapeMiss::Unknown);
     };
     let (reply, answer) = mpsc::channel();
@@ -49,7 +49,7 @@ pub fn market_tape(
     to_ms: i64,
     timeout: Duration,
 ) -> Result<RecorderSpan, TapeMiss> {
-    let Some(Some(tx)) = TX.get() else {
+    let Some(Some(tx)) = INSTANCE.tx.get() else {
         return Err(TapeMiss::Unknown);
     };
     let (reply, answer) = mpsc::channel();

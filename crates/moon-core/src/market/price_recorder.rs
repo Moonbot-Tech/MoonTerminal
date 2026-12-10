@@ -1,9 +1,9 @@
 //! MoonTerminal feed, settings and path adapters for the shared price recorder.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use moon_market_record::ids::{KeepMap, TradeId};
-use moon_market_record::price::{self, Row, Runtime, RuntimeConfig, Window, source::Claim};
+use moon_market_record::price::{self, Row, Runtime, RuntimeConfig, Window, Writer, source::Claim};
 use moonproto::state::MarketsState;
 
 use crate::config::paths::{market_prices_db_path, market_prices_db_path_no_create};
@@ -11,10 +11,7 @@ use crate::session::CoreId;
 
 pub mod remote;
 
-pub use price::{
-    FundingRate, PriceSample, PriceSpan, StoredPriceLines, StoredPriceSpan, recording_since_ms,
-    shutdown,
-};
+pub use price::{FundingRate, PriceSample, PriceSpan, StoredPriceLines, StoredPriceSpan};
 
 #[cfg(feature = "test-support")]
 pub(super) use price::{read_at as read_golden_fixture, write_golden_fixture};
@@ -45,10 +42,22 @@ pub(super) fn live_price_window() -> Window {
     (RUNTIME_CONFIG.window)()
 }
 
+static WRITER: LazyLock<Writer> = LazyLock::new(Writer::default);
+
+/// Stop the configured host writer without starting a new one.
+pub fn shutdown(timeout: std::time::Duration) -> bool {
+    WRITER.shutdown(timeout)
+}
+
+/// Read the first list stamp recorded by the host for the market's currency group.
+pub fn recording_since_ms(exchange_key: &str) -> Option<i64> {
+    WRITER.recording_since_ms(exchange_key)
+}
+
 /// Lazily bind the host to its single recorder without resolving the path on every feed update.
-fn runtime() -> Option<Runtime> {
-    static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
-    *RUNTIME.get_or_init(|| RUNTIME_CONFIG.start().ok())
+fn runtime() -> Option<Runtime<'static>> {
+    static RUNTIME: OnceLock<Option<Runtime<'static>>> = OnceLock::new();
+    *RUNTIME.get_or_init(|| WRITER.start(RUNTIME_CONFIG).ok())
 }
 
 /// Read the held price stretches after resolving the original terminal database directory.

@@ -48,11 +48,11 @@ fn a_rule_change_routes_without_a_generation_bump() {
     let mut state = fixture_state();
     state.submit(vec![emulated.clone()]);
     assert!(state.pending.contains_key(&emulated.id));
-    catchup::RECORD_EMU.store(false, Ordering::Relaxed);
+    CONTROL.record_emu.store(false, Ordering::Relaxed);
     state.sync_switches();
     assert!(!state.pending.contains_key(&emulated.id));
     assert!(state.skipped.contains_key(&emulated.id));
-    catchup::RECORD_EMU.store(true, Ordering::Relaxed);
+    CONTROL.record_emu.store(true, Ordering::Relaxed);
     state.sync_switches();
     assert!(state.pending.contains_key(&emulated.id));
     assert!(!state.skipped.contains_key(&emulated.id));
@@ -100,7 +100,7 @@ fn protect_keeps_the_version_a_skipped_row_was_listed_with() {
     state.submit(vec![listed.clone()]);
     assert!(state.skipped.contains_key(&listed.id));
     state.protect(vec![live.clone()]);
-    catchup::RECORD_EMU.store(true, Ordering::Relaxed);
+    CONTROL.record_emu.store(true, Ordering::Relaxed);
     let batch = state.prepare(|_| Coverage::none(), NOW, &shape, true);
     assert_eq!(batch.jobs.len(), 1);
     assert_eq!(batch.jobs[0].trade.open_ms, listed.open_ms);
@@ -113,7 +113,9 @@ struct TunerOnlyOff;
 impl Drop for TunerOnlyOff {
     /// Leave the process default for the fixtures that follow.
     fn drop(&mut self) {
-        catchup::TUNER_ONLY.store(false, std::sync::atomic::Ordering::Relaxed);
+        CONTROL
+            .tuner_only
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -131,11 +133,11 @@ fn a_tuner_only_change_routes_without_a_generation_bump() {
     let mut state = fixture_state();
     state.submit(vec![untunable.clone()]);
     assert!(state.pending.contains_key(&untunable.id));
-    catchup::TUNER_ONLY.store(true, Ordering::Relaxed);
+    CONTROL.tuner_only.store(true, Ordering::Relaxed);
     state.sync_switches();
     assert!(!state.pending.contains_key(&untunable.id));
     assert!(state.skipped.contains_key(&untunable.id));
-    catchup::TUNER_ONLY.store(false, Ordering::Relaxed);
+    CONTROL.tuner_only.store(false, Ordering::Relaxed);
     state.sync_switches();
     assert!(state.pending.contains_key(&untunable.id));
 }

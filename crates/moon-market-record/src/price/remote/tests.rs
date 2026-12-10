@@ -317,7 +317,7 @@ fn lacking_is_what_the_station_holds_minus_what_is_here_before_the_edge() {
 /// Only the active writer's file withholds the ranges that may still reach its queue.
 #[test]
 fn price_pull_watermark_only_clips_the_running_database() {
-    use super::super::{RuntimeConfig, Window, shutdown};
+    use super::super::{RuntimeConfig, Window, Writer};
     use std::path::PathBuf;
     use std::sync::{Arc, OnceLock};
     use std::time::Duration;
@@ -342,9 +342,10 @@ fn price_pull_watermark_only_clips_the_running_database() {
         },
         retention_edge_ms: |_| None,
     };
-    config.start().unwrap();
+    let writer = Writer::default();
+    writer.start(config).unwrap();
     // The second start also waits for the writer's resolved path to be available.
-    let runtime = config.start().unwrap();
+    let runtime = writer.start(config).unwrap();
     runtime.record_prices(Arc::from(EX), 15_000, Vec::new());
 
     let held = || {
@@ -355,12 +356,12 @@ fn price_pull_watermark_only_clips_the_running_database() {
         }]
     };
     assert_eq!(
-        lacking_at(&live, held(), 20_000).unwrap()[0].spans,
+        writer.lacking_at(&live, held(), 20_000).unwrap()[0].spans,
         [(10_000, 14_000)]
     );
     assert_eq!(
-        lacking_at(&offline, held(), 20_000).unwrap()[0].spans,
+        writer.lacking_at(&offline, held(), 20_000).unwrap()[0].spans,
         [(10_000, 10_999), (12_001, 20_000)]
     );
-    assert!(shutdown(Duration::from_secs(10)));
+    assert!(writer.shutdown(Duration::from_secs(10)));
 }

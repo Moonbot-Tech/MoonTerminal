@@ -9,7 +9,7 @@ use crate::venue::{Brand, MarketKind, Venue};
 use std::sync::{LazyLock, Mutex};
 
 mod fixture;
-use fixture::{catchup, fixture_state, replay};
+use fixture::{CONTROL, catchup, fixture_state, replay};
 
 static SWITCH_LOCK: Mutex<()> = Mutex::new(());
 
@@ -315,11 +315,11 @@ fn review_purge_requests_survive_every_busy_phase() {
             }
         ));
         assert!(
-            catchup::PURGE_WANTED.load(Ordering::Relaxed),
+            CONTROL.purge_wanted.load(Ordering::Relaxed),
             "phase {phase} lost the request"
         );
         // A later busy tick must replace even a stale terminal status with Running.
-        STATUS.lock().unwrap().purge = Some(crate::wire::TapePurge::Done {
+        CONTROL.status.lock().unwrap().purge = Some(crate::wire::TapePurge::Done {
             at_ms: NOW - 1,
             freed_bytes: 0,
         });
@@ -613,8 +613,8 @@ impl RetentionSettings {
             enabled: catchup::enabled(),
             days: catchup::max_age_days(),
             emulator: catchup::record_emulator(),
-            wanted: catchup::PURGE_WANTED.load(Ordering::Relaxed),
-            required: catchup::REQUIRED_CORES.lock().unwrap().clone(),
+            wanted: CONTROL.purge_wanted.load(Ordering::Relaxed),
+            required: CONTROL.required_cores.lock().unwrap().clone(),
         };
         catchup::enable();
         catchup::require_listings(vec![]);
@@ -627,9 +627,9 @@ impl Drop for RetentionSettings {
     fn drop(&mut self) {
         use std::sync::atomic::Ordering;
         catchup::set_keep(self.days, self.emulator);
-        catchup::ENABLED.store(self.enabled, Ordering::Relaxed);
-        catchup::PURGE_WANTED.store(self.wanted, Ordering::Relaxed);
-        *catchup::REQUIRED_CORES.lock().unwrap() = self.required.clone();
+        CONTROL.enabled.store(self.enabled, Ordering::Relaxed);
+        CONTROL.purge_wanted.store(self.wanted, Ordering::Relaxed);
+        *CONTROL.required_cores.lock().unwrap() = self.required.clone();
     }
 }
 
@@ -883,7 +883,8 @@ fn done_is_published_after_the_queue_recount() {
         failure: None,
         freed: 123,
     };
-    STATUS.lock().unwrap().purge = Some(crate::wire::TapePurge::Running { done: 1, total: 1 });
+    CONTROL.status.lock().unwrap().purge =
+        Some(crate::wire::TapePurge::Running { done: 1, total: 1 });
     assert!(state.retention_tick(
         &cache,
         NOW,
@@ -1038,8 +1039,10 @@ impl Drop for Restore {
         replay::set_margin_s(self.margin_s);
         replay::set_long_position_min(self.long_min);
         replay::set_min_tail_s(self.min_tail_s);
-        catchup::TAIL_FINAL.store(self.tail_final, std::sync::atomic::Ordering::Relaxed);
-        *STATUS.lock().unwrap() = self.status.clone();
+        CONTROL
+            .tail_final
+            .store(self.tail_final, std::sync::atomic::Ordering::Relaxed);
+        *CONTROL.status.lock().unwrap() = self.status.clone();
     }
 }
 

@@ -12,7 +12,8 @@ pub(in crate::market::tape_recorder) type RecorderCatchup =
 /// Bind host resources without starting the serial catch-up worker.
 pub(in crate::market::tape_recorder) fn new_recorder_catchup() -> RecorderCatchup {
     RecorderCatchup::new(Host {
-        window: crate::market::trade_replay::live_window(),
+        window: crate::market::trade_replay::live_window().clone(),
+        control: super::super::INSTANCE.control.clone(),
         line: super::super::line,
         memory_now: crate::metrics::memory_now,
         apply_price_keep: crate::market::price_recorder::apply_keep,
@@ -38,7 +39,7 @@ fn start_worker() -> Option<Sender<Pass>> {
                     |job, _, _, rest, archive| super::run_job(job, rest, archive),
                     |job, outcome| {
                         if !outcome.file.is_empty() {
-                            super::pacing::wait(crate::metrics::system_cpu_pct);
+                            super::control().pacing.wait(crate::metrics::system_cpu_pct);
                             super::super::notify(super::super::Cmd::Backfilled {
                                 exchange: job.trade.exchange.clone(),
                                 market: job.trade.market.clone(),

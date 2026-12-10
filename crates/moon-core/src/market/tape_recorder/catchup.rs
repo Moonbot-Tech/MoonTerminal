@@ -19,33 +19,108 @@ use crate::market::trade_replay::venue_caps::{self, ArchiveRoute, TradeRoute};
 use crate::station_api::TapeCatchup;
 #[cfg(test)]
 use crate::venue::Venue;
-pub(super) use control::listing_applied;
-#[cfg(test)]
-use control::skipped;
-pub use control::{
-    all_listed, enable, enabled, record_emulator, relist_gen, set_switches, set_tuner_only,
-    tail_final, take_purge_wanted, tuner_only,
-};
-pub(crate) use control::{
-    listing_generation, listing_started, note_no_route, require_listings, window_changed,
-};
 use moon_market_record::tape;
 pub(super) use tape::catchup::Shape;
 #[cfg(test)]
 use tape::catchup::Source;
+use tape::catchup::control::{self, Control};
 #[cfg(test)]
 pub(super) use tape::catchup::needed;
 #[cfg(test)]
 use tape::catchup::{Latch, PlanningWindow};
-use tape::catchup::{control, pacing};
 
 pub(crate) use crate::market::source::ARCHIVE_WAIT;
 pub(super) use executor::PassResult;
 pub(super) use state::{RecorderCatchup, new_recorder_catchup};
 
+/// Access the control plane of the host's one recorder without starting its queues.
+pub(super) fn control() -> &'static Control {
+    &super::INSTANCE.control
+}
+
+/// Whether every required core completed a listing for the still-current generation.
+pub fn all_listed(cores: &[u64], generation: u64) -> bool {
+    control().all_listed(cores, generation)
+}
+
+/// Enable recovery for the station without changing the terminal's recording settings.
+pub fn enable() {
+    control().enable()
+}
+
+/// Whether this host opted into closed-trade recovery.
+pub fn enabled() -> bool {
+    control().enabled()
+}
+
+/// Whether emulator trades should contribute recorded tape.
+pub fn record_emulator() -> bool {
+    control().record_emulator()
+}
+
+/// Generation of trade listings requested by retention changes.
+pub fn relist_gen() -> u64 {
+    control().relist_gen()
+}
+
+/// Apply reloadable switches atomically with respect to status readers and recorder snapshots.
+pub fn set_switches(auto: bool, archives: bool) {
+    control().set_switches(auto, archives)
+}
+
+/// Args:
+pub fn set_tuner_only(on: bool) {
+    control().set_tuner_only(on)
+}
+
+/// Final incomplete tails in the recorder's current settings generation, for station status.
+pub fn tail_final() -> u32 {
+    control().tail_final()
+}
+
+/// Consume the request to purge tape after a narrower retention choice.
+pub fn take_purge_wanted() -> bool {
+    control().take_purge_wanted()
+}
+
+/// Whether only trades the tuner can replay keep and fetch tape.
+pub fn tuner_only() -> bool {
+    control().tuner_only()
+}
+
+/// Last spawned generation; a mismatch retries after any older listing exits.
+pub(crate) fn listing_generation(core: u64) -> Option<u64> {
+    control().listing_generation(core)
+}
+
+/// Remember the generation captured by a successfully spawned listing, including stale ones.
+pub(crate) fn listing_started(core: u64, generation: u64) {
+    control().listing_started(core, generation)
+}
+
+/// Count a session-latched unknown coin without creating an unresolved recorder job.
+pub(crate) fn note_no_route() {
+    control().note_no_route()
+}
+
+/// Refresh the sessions whose reports can protect shared tape.
+pub(crate) fn require_listings(cores: Vec<u64>) {
+    control().require_listings(cores)
+}
+
+/// Invalidate settled source decisions when the effective tape window changes.
+pub(crate) fn window_changed() {
+    control().window_changed()
+}
+
+/// Apply a successful completion only when its retention generation is still current.
+pub(super) fn listing_applied(core: u64, generation: u64) {
+    control().listing_applied(core, generation)
+}
+
 /// Wake CPU pacing promptly when the recorder host is shutting down.
 pub(super) fn stop_worker() {
-    pacing::stop();
+    control().pacing.stop();
 }
 
 use tape::catchup::CatchupJob;
@@ -93,7 +168,7 @@ pub fn submit(trades: Vec<CatchupTrade>) {
 
 /// Apply host retention limits to the recorder's shared settings.
 pub fn set_keep(max_age_days: u16, record_emulator: bool) {
-    control::set_keep(live_window(), max_age_days, record_emulator);
+    control().set_keep(live_window(), max_age_days, record_emulator);
 }
 
 /// Effective retention limit in days.
@@ -113,7 +188,7 @@ pub fn retention_edge_ms(now_ms: i64) -> Option<i64> {
 
 /// Read the latest progress snapshot without touching either tape database.
 pub fn status() -> TapeCatchup {
-    control::status(live_window())
+    control().status(live_window())
 }
 
 /// Prefer expiring REST-only tape, omit held or latched rows, and leave live tails alone.
@@ -162,7 +237,7 @@ fn plan_refs<H: Borrow<Coverage>>(
             edge: edge_ms(now_ms),
             archives,
         },
-        skipped,
+        |trade| control().skipped(trade),
     )
 }
 

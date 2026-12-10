@@ -187,11 +187,6 @@ pub struct RuntimeConfig {
 }
 
 impl RuntimeConfig {
-    /// Start the process writer or reuse it when its path and live policy agree.
-    pub fn start(self) -> std::io::Result<Runtime> {
-        tx(&TX, self).map(Runtime)
-    }
-
     /// Read the latest tape window and keep the price writer's extra tail.
     fn current_window(self) -> Window {
         let mut window = (self.window)();
@@ -203,9 +198,9 @@ impl RuntimeConfig {
 /// Access to the queues of the configured process writer.
 #[derive(Clone, Copy)]
 #[doc(hidden)]
-pub struct Runtime(&'static Tx);
+pub struct Runtime<'a>(&'a Tx);
 
-impl Runtime {
+impl Runtime<'_> {
     /// Queue the elected group's rows while keeping full-queue gap tracking in the writer.
     pub fn record_prices(self, exchange: Arc<str>, t_ms: i64, rows: Vec<Row>) {
         send_prices(
@@ -268,16 +263,6 @@ impl Runtime {
     }
 }
 
-/// File what is due up to now and stop, as the process exits. Returns whether the file took it
-/// within `timeout`; a recorder that never started returns at once.
-pub fn shutdown(timeout: Duration) -> bool {
-    let Some(Some(tx)) = TX.get() else {
-        return true;
-    };
-    let (reply, done) = mpsc::channel();
-    tx.events.send(Cmd::Shutdown(reply)).is_ok() && done.recv_timeout(timeout).is_ok()
-}
-
 /// `(exchange key, market)`.
 type Key = (String, String);
 
@@ -319,56 +304,92 @@ struct Tx {
     config: RuntimeConfig,
     path: Arc<OnceLock<PathBuf>>,
     worker: std::thread::JoinHandle<()>,
+    shared: Arc<PriceState>,
 }
 
-static TX: OnceLock<Option<Tx>> = OnceLock::new();
-/// Currency groups whose list a full queue dropped: their next queued list is marked broken.
-static DROPPED: Mutex<Vec<Arc<str>>> = Mutex::new(Vec::new());
-/// Lists a full queue dropped since the last summary line.
-static DROPPED_LISTS: AtomicU64 = AtomicU64::new(0);
-/// Per exchange and currency group, the earliest stamp queued for its recorder.
-static RECORDING_SINCE: Mutex<Vec<(Arc<str>, i64)>> = Mutex::new(Vec::new());
-
-/// The earliest queued stamp for the currency group addressed by this storage key.
-/// A coarse key denotes the current primary group; `None` means no list for that group yet.
-///
-/// A list is stamped by the process clock when it arrives, an exchange's ring vouches only from
-/// its own first list, and a filed segment starts at one of its points or later — so nothing this
-/// process files for that exchange speaks for ground before this moment. The price pull reads it
-/// to take everything older from the station, rather than leave the stretch between its own edge
-/// and this start empty for the whole run. Per exchange: one whose core connects later starts
-/// later. The underlying timestamps use stable currency identities even when the primary changes.
-pub fn recording_since_ms(exchange_key: &str) -> Option<i64> {
-    let group = source::recording_key(exchange_key);
-    RECORDING_SINCE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .iter()
-        .find(|(exchange, _)| exchange.as_ref() == group.as_str())
-        .map(|&(_, since)| since)
+/// A lazily started writer and the watermarks of its own queue.
+#[derive(Default)]
+pub struct Writer {
+    tx: OnceLock<Option<Tx>>,
+    shared: Arc<PriceState>,
 }
 
-/// Note a list of `exchange` stamped `t_ms` as queued.
-fn note_recording(exchange: &Arc<str>, t_ms: i64) {
-    let mut since = RECORDING_SINCE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match since.iter_mut().find(|(e, _)| e == exchange) {
-        Some((_, first)) => *first = (*first).min(t_ms),
-        None => since.push((exchange.clone(), t_ms)),
+impl Writer {
+    /// Start this writer or reopen its handle under the same policy.
+    pub fn start(&self, config: RuntimeConfig) -> std::io::Result<Runtime<'_>> {
+        tx(self, config).map(Runtime)
+    }
+
+    /// The oldest list queued by this writer for the requested currency group.
+    pub fn recording_since_ms(&self, exchange_key: &str) -> Option<i64> {
+        self.shared.recording_since_ms(exchange_key)
+    }
+
+    /// File what is due up to now and stop, as the process exits. Returns whether the file took it
+    /// within `timeout`; a recorder that never started returns at once.
+    pub fn shutdown(&self, timeout: Duration) -> bool {
+        let Some(Some(tx)) = self.tx.get() else {
+            return true;
+        };
+        let (reply, done) = mpsc::channel();
+        tx.events.send(Cmd::Shutdown(reply)).is_ok() && done.recv_timeout(timeout).is_ok()
+    }
+}
+
+/// Queue metadata shared by a writer and its producers.
+#[derive(Default)]
+struct PriceState {
+    dropped: Mutex<Vec<Arc<str>>>,
+    dropped_lists: AtomicU64,
+    recording_since: Mutex<Vec<(Arc<str>, i64)>>,
+}
+
+impl PriceState {
+    /// The earliest queued stamp for the currency group addressed by this storage key.
+    /// A coarse key denotes the current primary group; `None` means no list for that group yet.
+    ///
+    /// A list is stamped by the process clock when it arrives, an exchange's ring vouches only from
+    /// its own first list, and a filed segment starts at one of its points or later — so nothing this
+    /// process files for that exchange speaks for ground before this moment. The price pull reads it
+    /// to take everything older from the station, rather than leave the stretch between its own edge
+    /// and this start empty for the whole run. Per exchange: one whose core connects later starts
+    /// later. The underlying timestamps use stable currency identities even when the primary changes.
+    pub fn recording_since_ms(&self, exchange_key: &str) -> Option<i64> {
+        let group = source::recording_key(exchange_key);
+        self.recording_since
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|(exchange, _)| exchange.as_ref() == group.as_str())
+            .map(|&(_, since)| since)
+    }
+
+    /// Note a list of `exchange` stamped `t_ms` as queued.
+    fn note_recording(&self, exchange: &Arc<str>, t_ms: i64) {
+        let mut since = self
+            .recording_since
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match since.iter_mut().find(|(e, _)| e == exchange) {
+            Some((_, first)) => *first = (*first).min(t_ms),
+            None => since.push((exchange.clone(), t_ms)),
+        }
     }
 }
 
 /// Start the writer once. Later callers must match its file and policy before receiving its queues.
-fn tx(slot: &OnceLock<Option<Tx>>, config: RuntimeConfig) -> std::io::Result<&Tx> {
+fn tx(writer: &Writer, config: RuntimeConfig) -> std::io::Result<&Tx> {
     let mut started = false;
-    let active = slot
+    let active = writer
+        .tx
         .get_or_init(|| {
             started = true;
             let (events, events_rx) = mpsc::channel();
             let (prices, prices_rx) = mpsc::sync_channel(PRICE_QUEUE);
             let path = Arc::new(OnceLock::new());
             let writer_path = path.clone();
+            let shared = writer.shared.clone();
+            let run_shared = shared.clone();
             #[cfg(any(test, feature = "test-support"))]
             let clock = crate::clock::frozen_clock();
             let worker = std::thread::Builder::new()
@@ -377,7 +398,7 @@ fn tx(slot: &OnceLock<Option<Tx>>, config: RuntimeConfig) -> std::io::Result<&Tx
                     #[cfg(any(test, feature = "test-support"))]
                     let _clock = crate::clock::freeze_clock(clock);
                     let path = writer_path.get_or_init(|| resolve_config_path(config));
-                    run(&events_rx, &prices_rx, config, path.clone());
+                    run(&events_rx, &prices_rx, config, path.clone(), &run_shared);
                 })
                 .map_err(
                     |e| log::warn!(target: LOG_TARGET, "price recorder thread not started: {e}"),
@@ -389,6 +410,7 @@ fn tx(slot: &OnceLock<Option<Tx>>, config: RuntimeConfig) -> std::io::Result<&Tx
                 config,
                 path,
                 worker,
+                shared,
             })
         })
         .as_ref()
@@ -426,14 +448,19 @@ fn same_path(left: &std::path::Path, right: &std::path::Path) -> bool {
 }
 
 /// Whether the caller is reading the file whose in-flight ground the writer owns.
-fn owns_path(path: &std::path::Path) -> bool {
-    TX.get().and_then(Option::as_ref).is_some_and(|active| {
-        !active.worker.is_finished()
-            && active
-                .path
-                .get()
-                .is_some_and(|current| same_path(current, path))
-    })
+impl Writer {
+    fn owns_path(&self, path: &std::path::Path) -> bool {
+        self.tx
+            .get()
+            .and_then(Option::as_ref)
+            .is_some_and(|active| {
+                !active.worker.is_finished()
+                    && active
+                        .path
+                        .get()
+                        .is_some_and(|current| same_path(current, path))
+            })
+    }
 }
 
 /// Send a trade or retention event without dropping it on a full price queue.
@@ -445,7 +472,9 @@ fn send(tx: &Tx, cmd: Cmd) {
 fn send_prices(tx: &Tx, mut batch: Batch) {
     // The mark rides on the first list that gets through after the loss, so the run breaks at
     // the seam where lists are actually missing, not at whatever the queue held before.
-    let mut dropped = DROPPED
+    let mut dropped = tx
+        .shared
+        .dropped
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let marked = dropped.iter().position(|e| *e == batch.exchange);
@@ -453,7 +482,7 @@ fn send_prices(tx: &Tx, mut batch: Batch) {
     let (exchange, t_ms) = (batch.exchange.clone(), batch.t_ms);
     match tx.prices.try_send(batch) {
         Ok(()) => {
-            note_recording(&exchange, t_ms);
+            tx.shared.note_recording(&exchange, t_ms);
             if let Some(at) = marked {
                 dropped.swap_remove(at);
             }
@@ -462,7 +491,7 @@ fn send_prices(tx: &Tx, mut batch: Batch) {
             if marked.is_none() {
                 dropped.push(batch.exchange);
             }
-            DROPPED_LISTS.fetch_add(1, Ordering::Relaxed);
+            tx.shared.dropped_lists.fetch_add(1, Ordering::Relaxed);
         }
         Err(TrySendError::Disconnected(_)) => {}
     }
@@ -478,7 +507,13 @@ fn ring_depth_ms(margin_ms: i64) -> i64 {
 }
 
 /// Own the rings and store on the worker thread and read the host policy lazily.
-fn run(events: &Receiver<Cmd>, prices: &Receiver<Batch>, config: RuntimeConfig, path: PathBuf) {
+fn run(
+    events: &Receiver<Cmd>,
+    prices: &Receiver<Batch>,
+    config: RuntimeConfig,
+    path: PathBuf,
+    shared: &PriceState,
+) {
     let store = match Store::open(&path) {
         Ok(store) => {
             log::info!(target: LOG_TARGET, "price recorder: started ({})", path.display());
@@ -528,7 +563,7 @@ fn run(events: &Receiver<Cmd>, prices: &Receiver<Batch>, config: RuntimeConfig, 
                 Cmd::Keep(keep) => rec.apply_keep(&keep),
                 Cmd::Shutdown(reply) => {
                     rec.flush(now_ms, now_ms, config.current_window());
-                    rec.summary(true);
+                    rec.summary(true, &shared.dropped_lists);
                     let _ = reply.send(());
                     return;
                 }
@@ -545,7 +580,7 @@ fn run(events: &Receiver<Cmd>, prices: &Receiver<Batch>, config: RuntimeConfig, 
         }
         if now >= next_summary {
             next_summary = now + SUMMARY_EVERY;
-            rec.summary(false);
+            rec.summary(false, &shared.dropped_lists);
         }
     }
 }
@@ -766,7 +801,7 @@ impl Recorder {
     /// One line on what the rings hold and what was filed since the last line; while nothing is
     /// recorded and nothing went wrong, one line an hour. `last` writes it whatever: the process
     /// is stopping.
-    fn summary(&mut self, last: bool) {
+    fn summary(&mut self, last: bool, dropped_lists: &AtomicU64) {
         let s = &self.stats;
         let idle = self.keys.is_empty()
             && self.unfiled.is_empty()
@@ -774,7 +809,7 @@ impl Recorder {
             && s.lost_ms == 0
             && s.write_failed == 0
             && s.unfiled_lost == 0
-            && DROPPED_LISTS.load(Ordering::Relaxed) == 0;
+            && dropped_lists.load(Ordering::Relaxed) == 0;
         if !last && idle && self.idle_periods + 1 < IDLE_SUMMARY_EVERY {
             self.idle_periods += 1;
             return;
@@ -787,7 +822,7 @@ impl Recorder {
             points += p;
         }
         let s = std::mem::take(&mut self.stats);
-        let dropped = DROPPED_LISTS.swap(0, Ordering::Relaxed);
+        let dropped = dropped_lists.swap(0, Ordering::Relaxed);
         log::info!(
             target: LOG_TARGET,
             "price recorder: {} exchanges, {markets} markets, {points} points held (~{} MB), \
