@@ -65,7 +65,7 @@ impl ClosedTrades {
 
     /// A listing page arrived: each row replaces an earlier close of the same trade, as when the
     /// page's copy overwrote it here.
-    pub fn listed<A>(&mut self, trades: &[CatchupTrade<A>]) {
+    pub fn listed(&mut self, trades: &[CatchupTrade]) {
         let now = Instant::now();
         for trade in trades {
             self.live.remove(&trade.id);
@@ -75,7 +75,7 @@ impl ClosedTrades {
 
     /// The protection set dropped `row` past the retention edge. A listed row still inside its
     /// hour keeps answering from a copy of its own here until that hour ends, as its copy did.
-    pub fn expired<A>(&mut self, row: CatchupTrade<A>, now: Instant) {
+    pub fn expired(&mut self, row: CatchupTrade, now: Instant) {
         let Some(at) = self.listed.remove(&row.id) else {
             return;
         };
@@ -97,10 +97,10 @@ impl ClosedTrades {
     /// written by the same page, and since overwritten only by a live close, which takes the
     /// trade back into `live`; when the protection set drops it, [`Self::expired`] moves it
     /// into `live` first.
-    pub fn lookup<A>(
+    pub fn lookup(
         &self,
         trade: TradeId,
-        row: Option<&CatchupTrade<A>>,
+        row: Option<&CatchupTrade>,
         now: Instant,
     ) -> Option<(Key, i64, i64)> {
         if let Some(closed) = self.live.get(&trade) {

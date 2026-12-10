@@ -1,6 +1,6 @@
 //! Preserve the host archive, sampling and session registrations for the tape executor.
 
-use super::{CatchupJob, ReplayAddress, Source};
+use super::CatchupJob;
 use crate::market::trade_replay::venue_caps::{ArchiveRoute, TradeRoute};
 use crate::market::trade_replay::{Coverage, archive, gate, rest};
 use moon_market_record::tape::catchup::executor;
@@ -13,18 +13,11 @@ pub(crate) use executor::run_pass_with_core;
 pub(crate) use executor::{Failure, Fault, archive_fault, rest_fault};
 pub(crate) use executor::{FetchArchive, FetchRest, JobOutcome};
 
-pub(crate) type CoreSpanFetch = executor::CoreSpanFetch<ReplayAddress>;
-pub(crate) type PassResult = executor::PassResult<ReplayAddress>;
+#[cfg(test)]
+pub(crate) use executor::CoreSpanFetch;
+pub(crate) use executor::PassResult;
 
-/// Take a snapshot before doing any work so the session hook is never called under its lock.
-fn registered_core_fetch() -> Option<CoreSpanFetch> {
-    super::CORE_FETCH
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-}
-
-/// Execute with the registered session fallback only when a combined job can use it.
+/// Execute with the archive reader carried by the job.
 pub(super) fn run_job_at(
     job: &CatchupJob,
     now_ms: i64,
@@ -32,12 +25,7 @@ pub(super) fn run_job_at(
     fetch_rest: FetchRest,
     fetch_archive: FetchArchive,
 ) -> JobOutcome {
-    let core_fetch = if matches!(job.source, Source::Both(..)) {
-        registered_core_fetch()
-    } else {
-        None
-    };
-    executor::run_job_at(job, now_ms, gate, fetch_rest, fetch_archive, core_fetch)
+    executor::run_job_at(job, now_ms, gate, fetch_rest, fetch_archive, None)
 }
 
 /// Walk all REST portions before grouped archive downloads, refreshing the clock for each job.
@@ -50,12 +38,11 @@ pub(super) fn run_pass_with(
     run: impl Fn(&CatchupJob, i64, &gate::ReplayGate, FetchRest, FetchArchive) -> JobOutcome,
     file: impl FnMut(&CatchupJob, &JobOutcome),
 ) -> PassResult {
-    let core_fetch = registered_core_fetch();
     executor::run_pass_with_core(
         jobs,
         now,
         gate,
-        (transports.0, transports.1, core_fetch),
+        (transports.0, transports.1, None),
         already_downloaded,
         run,
         file,

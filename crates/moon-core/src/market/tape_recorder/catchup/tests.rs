@@ -67,11 +67,7 @@ fn unlisted_core_recovers_full_gap_and_finalizes_expired_remainder() {
     let mut row = trade(205, Brand::Binance, MarketKind::Futures, 10 * hour);
     row.venue = None;
     row.exchange = crate::fixture::unlisted::EXCHANGE_KEY.into();
-    row.core = Some(
-        crate::fixture::unlisted::source(row.id.core)
-            .replay_address(row.id.core)
-            .unwrap(),
-    );
+    row.core = Some(test_archive(crate::fixture::unlisted::EXCHANGE_KEY));
     let shape = Shape {
         margin_ms: 0,
         long_ms: 100 * DAY,
@@ -96,7 +92,7 @@ fn unlisted_core_recovers_full_gap_and_finalizes_expired_remainder() {
             no_rest,
             no_archive,
             Some(std::sync::Arc::new(move |ask| {
-                assert_eq!((ask.from_ms, ask.to_ms), recent);
+                assert_eq!((ask.span.from_ms, ask.span.to_ms), recent);
                 (
                     Some(crate::market::source::CoreReplayTicks {
                         ticks: vec![],
@@ -174,18 +170,12 @@ fn unlisted_core_recovers_full_gap_and_finalizes_expired_remainder() {
 /// A skipped second core ask is a budget deferral rather than a second failed network attempt.
 #[test]
 fn stopped_core_defers_without_a_failed_attempt() {
-    use crate::market::{MarketDataSource, MarketStore};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let mut first = job(203, Brand::Bybit, MarketKind::Futures);
     first.source = Source::Core;
     first.tail_start_ms = NOW - 100_000;
     first.missing = Coverage::one((NOW - 90_000, NOW - 60_000));
-    first.trade.core = Some(crate::market::source::ReplayAddress {
-        history: MarketDataSource::new(MarketStore::shared(0.0)),
-        venue: None,
-        exchange_key: "CORE_A".into(),
-        cache: None,
-    });
+    first.trade.core = Some(test_archive("CORE_A"));
     let mut second = first.clone();
     second.trade.id.rec_id += 1;
     let result = executor::run_pass_with_core(
@@ -218,11 +208,7 @@ fn core_archive_clips_a_span_crossing_retention() {
     row.trade.venue = None;
     row.tail_start_ms = NOW;
     row.missing = Coverage::one((edge - 100, edge + 100));
-    row.trade.core = Some(
-        crate::fixture::unlisted::source(row.trade.id.core)
-            .replay_address(row.trade.id.core)
-            .unwrap(),
-    );
+    row.trade.core = Some(test_archive(crate::fixture::unlisted::EXCHANGE_KEY));
     let result = executor::run_pass_with_core(
         vec![row],
         || NOW,
@@ -231,11 +217,11 @@ fn core_archive_clips_a_span_crossing_retention() {
             no_rest,
             no_archive,
             Some(std::sync::Arc::new(move |ask| {
-                assert_eq!((ask.from_ms, ask.to_ms), (edge, edge + 100));
+                assert_eq!((ask.span.from_ms, ask.span.to_ms), (edge, edge + 100));
                 (
                     Some(crate::market::source::CoreReplayTicks {
                         ticks: vec![],
-                        covered: (ask.from_ms, ask.to_ms),
+                        covered: (ask.span.from_ms, ask.span.to_ms),
                         archive_answered: true,
                     }),
                     false,
@@ -252,17 +238,11 @@ fn core_archive_clips_a_span_crossing_retention() {
 /// A dead core must cost one ask per pass, and its outage must preserve a venue's permanent refusal.
 #[test]
 fn core_outage_stops_repeated_asks_and_preserves_permanent_refusal() {
-    use crate::market::{MarketDataSource, MarketStore};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let mut row = job(201, Brand::Gate, MarketKind::Spot);
     row.tail_start_ms = NOW - 100_000;
     row.missing = Coverage::one((NOW - 90_000, NOW - 60_000));
-    row.trade.core = Some(crate::market::source::ReplayAddress {
-        history: MarketDataSource::new(MarketStore::shared(0.0)),
-        venue: None,
-        exchange_key: "CORE_A".into(),
-        cache: None,
-    });
+    row.trade.core = Some(test_archive("CORE_A"));
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
     let mut second = row.clone();
@@ -301,18 +281,12 @@ fn core_outage_stops_repeated_asks_and_preserves_permanent_refusal() {
 /// Answering cores must still obey the pass cap so disjoint spans cannot monopolize backfill.
 #[test]
 fn core_archive_asks_are_capped_per_pass() {
-    use crate::market::{MarketDataSource, MarketStore};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let mut row = job(202, Brand::Bybit, MarketKind::Futures);
     row.source = Source::Core;
     row.tail_start_ms = NOW - 100_000;
     row.missing = Coverage::one((NOW - 90_000, NOW - 60_000));
-    row.trade.core = Some(crate::market::source::ReplayAddress {
-        history: MarketDataSource::new(MarketStore::shared(0.0)),
-        venue: None,
-        exchange_key: "CORE_A".into(),
-        cache: None,
-    });
+    row.trade.core = Some(test_archive("CORE_A"));
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
     let jobs = (0..41)
@@ -334,7 +308,7 @@ fn core_archive_asks_are_capped_per_pass() {
                 (
                     Some(crate::market::source::CoreReplayTicks {
                         ticks: vec![],
-                        covered: (ask.from_ms, ask.to_ms),
+                        covered: (ask.span.from_ms, ask.span.to_ms),
                         archive_answered: true,
                     }),
                     false,
@@ -362,8 +336,7 @@ fn core_archive_asks_are_capped_per_pass() {
 /// A core-only short tail must use the core only inside retention and preserve failed reads.
 #[test]
 fn core_archive_tail_respects_retention_coverage_and_venue_priority() {
-    use crate::market::source::{CoreReplayTicks, ReplayAddress};
-    use crate::market::{MarketDataSource, MarketStore};
+    use crate::market::source::CoreReplayTicks;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -376,12 +349,7 @@ fn core_archive_tail_respects_retention_coverage_and_venue_priority() {
     };
     let mut row = trade(99, Brand::Bybit, MarketKind::Futures, DAY);
     row.venue = None;
-    row.core = Some(ReplayAddress {
-        history: MarketDataSource::new(MarketStore::shared(0.0)),
-        venue: None,
-        exchange_key: row.exchange.clone(),
-        cache: None,
-    });
+    row.core = Some(test_archive(&row.exchange));
     let held = Coverage::one((row.open_ms - 30_000, row.close_ms + 30_000));
     let planned = plan(
         &[row.clone()],
@@ -425,7 +393,7 @@ fn core_archive_tail_respects_retention_coverage_and_venue_priority() {
         (
             Some(CoreReplayTicks {
                 ticks: vec![],
-                covered: (ask.from_ms, ask.to_ms),
+                covered: (ask.span.from_ms, ask.span.to_ms),
                 archive_answered: true,
             }),
             false,
@@ -546,18 +514,12 @@ fn core_archive_tail_respects_retention_coverage_and_venue_priority() {
 /// Filing a core's print hull as exhaustive would hide the still-uncovered quiet tail edge.
 #[test]
 fn core_archive_tail_files_only_reported_coverage() {
-    use crate::market::{MarketDataSource, MarketStore};
     let _lock = SWITCH_LOCK.lock().unwrap();
     let mut job = job(100, Brand::Bybit, MarketKind::Futures);
     job.source = Source::Core;
     job.tail_start_ms = NOW - 100_000;
     job.missing = Coverage::one((NOW - 90_000, NOW - 60_000));
-    job.trade.core = Some(crate::market::source::ReplayAddress {
-        history: MarketDataSource::new(MarketStore::shared(0.0)),
-        venue: None,
-        exchange_key: "synthetic".into(),
-        cache: None,
-    });
+    job.trade.core = Some(test_archive("synthetic"));
     let result = executor::run_pass_with_core(
         vec![job],
         || NOW,
@@ -2742,4 +2704,15 @@ fn live_margin_edit_reaches_catchup_and_price_without_restart() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// Create a core address for a pass whose synthetic transport supplies its answer.
+fn test_archive(exchange_key: &str) -> tape::catchup::executor::CoreArchive {
+    tape::catchup::executor::CoreArchive {
+        key: moon_market_record::ids::ArchiveKey {
+            venue: None,
+            exchange_key: exchange_key.into(),
+        },
+        read: std::sync::Arc::new(|_, _| (None, false)),
+    }
 }

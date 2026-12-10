@@ -11,19 +11,19 @@ use std::collections::{BTreeSet, HashMap};
 use super::{CatchupTrade, TradeId};
 
 /// Resolved closed trades keyed by id, plus `(close_ms, core, rec_id)` of each, ordered.
-pub struct Known<A = ()> {
-    by_id: HashMap<TradeId, CatchupTrade<A>>,
+pub struct Known {
+    by_id: HashMap<TradeId, CatchupTrade>,
     /// One entry per `by_id` entry, holding that entry's current `close_ms`; every mutation
     /// below keeps the two in step.
     by_close: BTreeSet<(i64, u64, i64)>,
 }
 
 /// The index key of `trade`.
-fn close_key<A>(trade: &CatchupTrade<A>) -> (i64, u64, i64) {
+fn close_key(trade: &CatchupTrade) -> (i64, u64, i64) {
     (trade.close_ms, trade.id.core, trade.id.rec_id)
 }
 
-impl<A> Default for Known<A> {
+impl Default for Known {
     /// Start with empty identity and close-time indexes.
     fn default() -> Self {
         Self {
@@ -33,7 +33,7 @@ impl<A> Default for Known<A> {
     }
 }
 
-impl<A> Known<A> {
+impl Known {
     /// Store `trade` under `id`, replacing an earlier entry and its index key.
     ///
     /// Args:
@@ -42,7 +42,7 @@ impl<A> Known<A> {
     ///
     /// Returns:
     ///     The entry this one replaced.
-    pub fn insert(&mut self, id: TradeId, trade: CatchupTrade<A>) -> Option<CatchupTrade<A>> {
+    pub fn insert(&mut self, id: TradeId, trade: CatchupTrade) -> Option<CatchupTrade> {
         debug_assert_eq!(id, trade.id);
         let key = close_key(&trade);
         let old = self.by_id.insert(id, trade);
@@ -54,14 +54,14 @@ impl<A> Known<A> {
     }
 
     /// Forget `id` and its index key.
-    pub fn remove(&mut self, id: &TradeId) -> Option<CatchupTrade<A>> {
+    pub fn remove(&mut self, id: &TradeId) -> Option<CatchupTrade> {
         let old = self.by_id.remove(id)?;
         self.by_close.remove(&close_key(&old));
         Some(old)
     }
 
     /// The trade stored under `id`.
-    pub fn get(&self, id: &TradeId) -> Option<&CatchupTrade<A>> {
+    pub fn get(&self, id: &TradeId) -> Option<&CatchupTrade> {
         self.by_id.get(id)
     }
 
@@ -77,12 +77,12 @@ impl<A> Known<A> {
     }
 
     /// Every stored trade, in no particular order.
-    pub fn values(&self) -> impl Iterator<Item = &CatchupTrade<A>> {
+    pub fn values(&self) -> impl Iterator<Item = &CatchupTrade> {
         self.by_id.values()
     }
 
     /// Every stored id and trade, in no particular order.
-    pub fn iter(&self) -> impl Iterator<Item = (&TradeId, &CatchupTrade<A>)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&TradeId, &CatchupTrade)> {
         self.by_id.iter()
     }
 
@@ -93,7 +93,7 @@ impl<A> Known<A> {
 
     /// Every stored trade whose `close_ms` is strictly below `cutoff`, oldest first: the same
     /// trades a full walk filtered by `close_ms < cutoff` finds, without visiting the rest.
-    pub fn closed_before(&self, cutoff: i64) -> impl Iterator<Item = &CatchupTrade<A>> {
+    pub fn closed_before(&self, cutoff: i64) -> impl Iterator<Item = &CatchupTrade> {
         self.by_close
             .range(..(cutoff, u64::MIN, i64::MIN))
             .filter_map(|&(_, core, rec_id)| self.by_id.get(&TradeId { core, rec_id }))

@@ -2,12 +2,12 @@
 
 use std::sync::mpsc::{self, Sender};
 
-use super::{ReplayAddress, executor};
+use super::executor;
 use crate::market::trade_replay::gate;
 use moon_market_record::tape::catchup::state::{Host, Pass};
 
 pub(in crate::market::tape_recorder) type RecorderCatchup =
-    moon_market_record::tape::catchup::state::RecorderCatchup<ReplayAddress>;
+    moon_market_record::tape::catchup::state::RecorderCatchup;
 
 /// Bind host resources without starting the serial catch-up worker.
 pub(in crate::market::tape_recorder) fn new_recorder_catchup() -> RecorderCatchup {
@@ -22,8 +22,8 @@ pub(in crate::market::tape_recorder) fn new_recorder_catchup() -> RecorderCatchu
 }
 
 /// Start the serial fetcher without giving it a database handle or another writer path.
-fn start_worker() -> Option<Sender<Pass<ReplayAddress>>> {
-    let (sender, receiver) = mpsc::channel::<Pass<ReplayAddress>>();
+fn start_worker() -> Option<Sender<Pass>> {
+    let (sender, receiver) = mpsc::channel::<Pass>();
     std::thread::Builder::new()
         .name("tape-catchup".into())
         .spawn(move || {

@@ -54,14 +54,14 @@ pub struct KeepPolicy {
 ///
 /// `trades` is borrowed so the recorder can pass its protection set as it stands: copying
 /// millions of trades for this one pass was the hourly memory spike of #1081.
-pub fn keep_map<'a, A: 'a>(
+pub fn keep_map<'a>(
     inventory: &Inventory,
-    trades: impl IntoIterator<Item = &'a catchup::CatchupTrade<A>>,
+    trades: impl IntoIterator<Item = &'a catchup::CatchupTrade>,
     live: &HashMap<Key, Coverage>,
     incomplete: &HashSet<Key>,
     policy: KeepPolicy,
 ) -> KeepMap {
-    let mut grouped = HashMap::<(&str, &str), Vec<&catchup::CatchupTrade<A>>>::new();
+    let mut grouped = HashMap::<(&str, &str), Vec<&catchup::CatchupTrade>>::new();
     for trade in trades {
         grouped
             .entry((trade.exchange.as_str(), trade.market.as_str()))

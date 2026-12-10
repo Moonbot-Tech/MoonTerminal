@@ -46,11 +46,7 @@ fn read_spans(
 
 /// The version a queue entry plans with: its own copy, else the protection set's. `None` only
 /// for an entry whose trade the protection set no longer holds, which no path creates.
-fn queued<'a, A>(
-    known: &'a Known<A>,
-    id: &TradeId,
-    entry: &'a Queued<A>,
-) -> Option<&'a CatchupTrade<A>> {
+fn queued<'a>(known: &'a Known, id: &TradeId, entry: &'a Queued) -> Option<&'a CatchupTrade> {
     entry.as_deref().or_else(|| known.get(id))
 }
 
@@ -61,12 +57,12 @@ fn queued<'a, A>(
 /// keeps its own copy only where the protection set has since been overwritten with a different
 /// version of that trade (a live close's `protect` after the listing queued it), so what the
 /// queue plans with stays exactly what it was queued with.
-type Queued<A> = Option<Box<CatchupTrade<A>>>;
+type Queued = Option<Box<CatchupTrade>>;
 
 /// Pending rows and refusals are owned by the recorder, alongside its sole cache handle.
-pub struct RecorderCatchup<A> {
-    host: Host<A>,
-    pending: HashMap<TradeId, Queued<A>>,
+pub struct RecorderCatchup {
+    host: Host,
+    pending: HashMap<TradeId, Queued>,
     latched: HashMap<TradeId, Latch>,
     complete: HashSet<TradeId>,
     /// Cap clean core answers for tails and unlisted gaps independently of hourly retries.
@@ -76,15 +72,15 @@ pub struct RecorderCatchup<A> {
     /// Retained coverage can outlive catch-up's shorter archive-reach settlement horizon.
     tape_complete: HashSet<TradeId>,
     /// Resolved identities also protect retained tape during later purge planning.
-    known: Known<A>,
+    known: Known,
     /// Skipped trades ([`control::skipped`]) remain known but never enter the fetch queue.
-    skipped: HashMap<TradeId, Queued<A>>,
+    skipped: HashMap<TradeId, Queued>,
     /// The skip rule (`record_emulator`, `tuner_only`) the queues were last routed under; `None`
     /// forces the next [`Self::route_skipped`] to walk them. Every row entering a queue is routed
     /// as it enters, so only a rule change or a wholesale refill can leave one in the wrong
     /// queue — walking both queues on every 250 ms tick found nothing to move otherwise.
     routed: Option<(bool, bool)>,
-    worker: Option<Sender<Pass<A>>>,
+    worker: Option<Sender<Pass>>,
     active: bool,
     hour: Option<i64>,
     archive_bytes: u64,
@@ -98,11 +94,11 @@ pub struct RecorderCatchup<A> {
     completions: std::collections::VecDeque<(i64, u32)>,
     rate_started: Option<i64>,
     /// Settlements cannot synchronously read coverage behind cache maintenance.
-    deferred_finish: Option<(PassResult<A>, i64)>,
+    deferred_finish: Option<(PassResult, i64)>,
     /// Rows [`Self::prune`] dropped from the protection set since the recorder last took them
     /// ([`Self::take_expired`]): a listed row may still owe a deal-chart reader the rest of its
     /// hour, which the recorder's closed-trade map then serves from its own copy.
-    expired_rows: Vec<CatchupTrade<A>>,
+    expired_rows: Vec<CatchupTrade>,
     /// The running pass's trades not counted as filled yet, with their missing windows, by
     /// market: a window stored while the pass is still out counts at once ([`Self::filed`]).
     in_flight: HashMap<(String, String), Vec<(TradeId, Coverage)>>,
@@ -121,24 +117,24 @@ type FiledRead = (
 );
 
 /// One serial fetch pass; continuation pages in the same UTC hour share the archive budget.
-pub struct Pass<A> {
-    pub jobs: Vec<CatchupJob<A>>,
+pub struct Pass {
+    pub jobs: Vec<CatchupJob>,
     pub archive_bytes: u64,
 }
 
 /// Host services used at their original call sites, without coupling to the session queue.
-pub struct Host<A> {
+pub struct Host {
     pub window: &'static LiveWindow,
     pub line: fn(&str),
     pub memory_now: fn() -> String,
     pub apply_price_keep: fn(Arc<KeepMap>),
     pub db_path: fn() -> std::path::PathBuf,
-    pub start_worker: fn() -> Option<Sender<Pass<A>>>,
+    pub start_worker: fn() -> Option<Sender<Pass>>,
 }
 
-impl<A: Clone> RecorderCatchup<A> {
+impl RecorderCatchup {
     /// Create an idle scheduler without opening storage or starting a fetcher.
-    pub fn new(host: Host<A>) -> Self {
+    pub fn new(host: Host) -> Self {
         Self {
             host,
             pending: Default::default(),
@@ -170,12 +166,12 @@ impl<A: Clone> RecorderCatchup<A> {
     /// Plan against the captured address policy and the current retention horizon.
     fn plan_refs<H: std::borrow::Borrow<Coverage>>(
         &self,
-        trades: &[&CatchupTrade<A>],
-        held: impl Fn(&CatchupTrade<A>) -> H,
+        trades: &[&CatchupTrade],
+        held: impl Fn(&CatchupTrade) -> H,
         now_ms: i64,
         shape: &Shape,
         archives: bool,
-    ) -> CatchupPlan<A> {
+    ) -> CatchupPlan {
         super::plan_refs(
             trades,
             held,
@@ -198,7 +194,7 @@ impl<A: Clone> RecorderCatchup<A> {
 
     /// The protection set's row for `id`, which answers a deal-chart reader for a listed trade
     /// through the tape peek path.
-    pub fn known_trade(&self, id: &TradeId) -> Option<&CatchupTrade<A>> {
+    pub fn known_trade(&self, id: &TradeId) -> Option<&CatchupTrade> {
         self.known.get(id)
     }
 
@@ -209,12 +205,12 @@ impl<A: Clone> RecorderCatchup<A> {
     }
 
     /// Hand over the rows the protection set dropped past the retention edge since the last call.
-    pub fn take_expired(&mut self) -> Vec<CatchupTrade<A>> {
+    pub fn take_expired(&mut self) -> Vec<CatchupTrade> {
         std::mem::take(&mut self.expired_rows)
     }
 
     /// Merge live closes into the protection set independently of the fetch queue.
-    pub fn protect(&mut self, trades: Vec<CatchupTrade<A>>) {
+    pub fn protect(&mut self, trades: Vec<CatchupTrade>) {
         let busy = self.maintenance_busy();
         for trade in trades {
             if busy {
@@ -230,7 +226,7 @@ impl<A: Clone> RecorderCatchup<A> {
     /// version being replaced first takes its own copy of it, so the overwrite changes what
     /// retention protects and never what the queue plans with — as when every queue held its
     /// own clone.
-    fn set_known(&mut self, trade: CatchupTrade<A>) {
+    fn set_known(&mut self, trade: CatchupTrade) {
         let id = trade.id;
         let shared = matches!(self.pending.get(&id), Some(None))
             || matches!(self.skipped.get(&id), Some(None));
@@ -690,7 +686,7 @@ impl<A: Clone> RecorderCatchup<A> {
             .collect();
     }
     /// Merge session pages without duplicating a trade already waiting for recovery.
-    pub fn submit(&mut self, trades: Vec<CatchupTrade<A>>) {
+    pub fn submit(&mut self, trades: Vec<CatchupTrade>) {
         if !self.active {
             self.sync_switches();
         }
@@ -719,22 +715,22 @@ impl<A: Clone> RecorderCatchup<A> {
     #[doc(hidden)]
     pub fn prepare(
         &mut self,
-        held: impl Fn(&CatchupTrade<A>) -> Coverage,
+        held: impl Fn(&CatchupTrade) -> Coverage,
         now_ms: i64,
         shape: &Shape,
         archives: bool,
-    ) -> CatchupPlan<A> {
+    ) -> CatchupPlan {
         self.prepare_with(held, now_ms, shape, archives)
     }
 
     /// Plan with reference-counted coverage shared by every trade of one market.
     pub(super) fn prepare_shared(
         &mut self,
-        held: impl Fn(&CatchupTrade<A>) -> std::rc::Rc<Coverage>,
+        held: impl Fn(&CatchupTrade) -> std::rc::Rc<Coverage>,
         now_ms: i64,
         shape: &Shape,
         archives: bool,
-    ) -> CatchupPlan<A> {
+    ) -> CatchupPlan {
         self.prepare_with(held, now_ms, shape, archives)
     }
 
@@ -742,11 +738,11 @@ impl<A: Clone> RecorderCatchup<A> {
     /// `archives` comes from the caller's switch snapshot, so one tick never mixes generations.
     fn prepare_with<H: std::borrow::Borrow<Coverage>>(
         &mut self,
-        held: impl Fn(&CatchupTrade<A>) -> H,
+        held: impl Fn(&CatchupTrade) -> H,
         now_ms: i64,
         shape: &Shape,
         archives: bool,
-    ) -> CatchupPlan<A> {
+    ) -> CatchupPlan {
         self.prune(now_ms);
         self.route_skipped();
         let ready: Vec<_> = self
@@ -1078,7 +1074,7 @@ impl<A: Clone> RecorderCatchup<A> {
     }
 
     /// Settle after filing; cap clean unfilled core-only gaps while keeping failed writes retryable.
-    pub fn finish(&mut self, cache: &TradeCache, result: PassResult<A>, now_ms: i64) {
+    pub fn finish(&mut self, cache: &TradeCache, result: PassResult, now_ms: i64) {
         if self.maintenance_busy() {
             self.deferred_finish = Some((result, now_ms));
             return;
@@ -1264,10 +1260,10 @@ pub(super) struct PassReport {
 
 /// Count the pass's failed jobs by reason and word its bounded log; a job failed with no named
 /// fault (fetched in full, yet not held after filing) counts as `other`.
-pub(super) fn pass_report<A>(
+pub(super) fn pass_report(
     filled: u32,
     pending: u32,
-    failures: &[(CatchupJob<A>, Option<Fault>)],
+    failures: &[(CatchupJob, Option<Fault>)],
 ) -> PassReport {
     let mut counts = std::collections::BTreeMap::<CatchupFailReason, u32>::new();
     let mut warns = Vec::new();
@@ -1322,7 +1318,7 @@ fn ascii(text: &str) -> String {
 }
 
 /// Take at most one pass of jobs in plan order, independent of downloaded byte telemetry.
-pub fn admissible<A>(jobs: Vec<CatchupJob<A>>) -> Vec<CatchupJob<A>> {
+pub fn admissible(jobs: Vec<CatchupJob>) -> Vec<CatchupJob> {
     jobs.into_iter().take(PASS_JOBS).collect()
 }
 

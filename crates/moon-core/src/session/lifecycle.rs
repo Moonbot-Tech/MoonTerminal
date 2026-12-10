@@ -317,16 +317,6 @@ impl SessionManager {
     ) -> Self {
         let market = MarketStore::shared(epoch_ms);
         let market_source = MarketDataSource::new(market.clone());
-        let catchup_source = market_source.clone();
-        crate::market::tape_recorder::catchup::set_core_fetch(Arc::new(move |ask| {
-            catchup_source.capture_core_span_answer(
-                &ask.address,
-                &ask.market,
-                ask.from_ms,
-                ask.to_ms,
-                Some(Instant::now() + crate::market::tape_recorder::catchup::ARCHIVE_WAIT),
-            )
-        }));
         // The optional local kline cache preserves candle history across restarts. The station
         // draws no candles, so its market source keeps none; its MCP service opens the file on its
         // own, for `market_candles` alone (`automation::candles`).
@@ -977,6 +967,23 @@ impl SessionManager {
         };
         // Known trade windows protect tape even when public venue addressing is unavailable.
         let venue = address.venue;
+        let archive = moon_market_record::tape::catchup::executor::CoreArchive {
+            key: moon_market_record::ids::ArchiveKey {
+                venue,
+                exchange_key: address.exchange_key.clone(),
+            },
+            read: Arc::new(move |key, span| {
+                debug_assert_eq!(key.exchange_key, address.exchange_key);
+                debug_assert_eq!(key.venue, address.venue);
+                address.history.capture_core_span_answer(
+                    &address,
+                    &span.market,
+                    span.from_ms,
+                    span.to_ms,
+                    Some(Instant::now() + crate::market::tape_recorder::catchup::ARCHIVE_WAIT),
+                )
+            }),
+        };
         let catalog_ready = self.market_source.tradable_coins(core).is_some();
         if !catalog_ready {
             return false;
@@ -1089,10 +1096,10 @@ impl SessionManager {
                     };
                     trades.push(crate::market::tape_recorder::catchup::CatchupTrade {
                         id,
-                        exchange: address.exchange_key.clone(),
+                        exchange: archive.key.exchange_key.clone(),
                         market,
                         venue,
-                        core: Some(address.clone()),
+                        core: Some(archive.clone()),
                         open_ms,
                         close_ms,
                         emulator: row.emulator,

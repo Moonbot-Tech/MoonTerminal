@@ -10,7 +10,7 @@ use crate::fetch::paging::{
 };
 use crate::fetch::venue_caps::{ArchiveRoute, RETENTION_SAFETY_MS, TradeRoute};
 use crate::fetch::{archive, gate, rest};
-use crate::ids::CORE_ARCHIVE_RETENTION_MS;
+use crate::ids::{ArchiveKey, CORE_ARCHIVE_RETENTION_MS};
 use crate::wire::CatchupFailReason;
 use moon_tape_model::coverage::Coverage;
 use moon_tape_model::tape::Tick;
@@ -20,17 +20,34 @@ use moon_tape_model::window::ReplayWindow;
 pub const CORE_ASKS_PER_PASS: usize = 40;
 const DAY_MS: i64 = 86_400_000;
 
-/// One inclusive post-close stretch addressed to the trade's captured core exchange.
-pub struct CoreSpanAsk<A> {
-    pub address: A,
+/// A retained core query, with both bounds inclusive.
+pub struct ArchiveSpan {
     pub market: String,
     pub from_ms: i64,
     pub to_ms: i64,
 }
 
-/// Session-backed tape and a separate flag for clean answered window misses.
-pub type CoreSpanFetch<A> =
-    std::sync::Arc<dyn Fn(&CoreSpanAsk<A>) -> (Option<CoreReplayTicks>, bool) + Send + Sync>;
+/// A core's archive reader operates on a stable value key and returns owned tape.
+pub type ArchiveReader = std::sync::Arc<
+    dyn Fn(&ArchiveKey, &ArchiveSpan) -> (Option<CoreReplayTicks>, bool) + Send + Sync,
+>;
+
+/// A stable address captured with its reader when the host listed the trade.
+#[derive(Clone)]
+pub struct CoreArchive {
+    pub key: ArchiveKey,
+    pub read: ArchiveReader,
+}
+
+/// One inclusive stretch and its captured core archive.
+pub struct CoreSpanAsk {
+    pub archive: CoreArchive,
+    pub span: ArchiveSpan,
+}
+
+/// Optional transport override for synthetic passes.
+pub type CoreSpanFetch =
+    std::sync::Arc<dyn Fn(&CoreSpanAsk) -> (Option<CoreReplayTicks>, bool) + Send + Sync>;
 
 /// One contiguous retained span from a single core; never assembled across unrelated donors.
 pub struct CoreReplayTicks {
@@ -203,7 +220,7 @@ impl TickObserver for CatchupObserver<'_> {
 }
 
 /// Build an exact missing-only REST plan, preserving the paginator's slice priority and direction.
-fn rest_plan<A>(job: &CatchupJob<A>, route: TradeRoute, now_ms: i64) -> TickPlan {
+fn rest_plan(job: &CatchupJob, route: TradeRoute, now_ms: i64) -> TickPlan {
     let Some((from, to)) = job.missing.hull() else {
         return TickPlan {
             slices: Vec::new(),
@@ -255,8 +272,8 @@ fn rest_plan<A>(job: &CatchupJob<A>, route: TradeRoute, now_ms: i64) -> TickPlan
 }
 
 /// Run the real paginator through an offline page seam and settle its shared-gate verdict.
-fn run_rest<A>(
-    job: &CatchupJob<A>,
+fn run_rest(
+    job: &CatchupJob,
     route: TradeRoute,
     now_ms: i64,
     gate: &gate::ReplayGate,
@@ -381,8 +398,8 @@ fn clip(outcome: &mut JobOutcome, missing: &Coverage) {
 }
 
 /// Fetch one archive portion and classify content refusals separately from recoverable outages.
-fn run_archive<A>(
-    job: &CatchupJob<A>,
+fn run_archive(
+    job: &CatchupJob,
     route: ArchiveRoute,
     fetch: FetchArchive,
     budget: u64,
@@ -437,8 +454,8 @@ fn archive_failure(error: archive::ArchiveError) -> Failure {
 }
 
 /// Partition missing tape at the REST boundary; archives receive only the older portion.
-fn portions<A>(
-    job: &CatchupJob<A>,
+fn portions(
+    job: &CatchupJob,
     now_ms: i64,
 ) -> (Option<TradeRoute>, Coverage, Option<ArchiveRoute>, Coverage) {
     match job.source {
@@ -464,13 +481,13 @@ fn portions<A>(
 }
 
 /// Execute one job at an injected clock and gate, preserving paid-for REST tape on archive errors.
-pub fn run_job_at<A: Clone>(
-    job: &CatchupJob<A>,
+pub fn run_job_at(
+    job: &CatchupJob,
     now_ms: i64,
     gate: &gate::ReplayGate,
     fetch_rest: FetchRest,
     fetch_archive: FetchArchive,
-    core_fetch: Option<CoreSpanFetch<A>>,
+    core_fetch: Option<CoreSpanFetch>,
 ) -> JobOutcome {
     match job.source {
         Source::Core => JobOutcome::default(),
@@ -493,8 +510,8 @@ pub fn run_job_at<A: Clone>(
 }
 
 /// Lightweight settlement metadata sent after all backfilled commands on the same queue.
-pub struct FinishedJob<A> {
-    pub job: CatchupJob<A>,
+pub struct FinishedJob {
+    pub job: CatchupJob,
     pub failure: Option<Failure>,
     /// Why `failure` happened, for the pass summary and its log.
     pub fault: Option<Fault>,
@@ -505,8 +522,8 @@ pub struct FinishedJob<A> {
 }
 
 /// Pass accounting includes deferred jobs so they remain pending until the next hourly retry.
-pub struct PassResult<A> {
-    pub finished: Vec<FinishedJob<A>>,
+pub struct PassResult {
+    pub finished: Vec<FinishedJob>,
     pub archive_bytes: u64,
 }
 
@@ -538,15 +555,15 @@ fn day_parts(route: ArchiveRoute, market: &str, spans: &Coverage) -> Vec<(DayKey
 }
 
 /// Execute venue sources first, then offer only still-missing retained tails to the core.
-pub fn run_pass_with_core<A: Clone>(
-    jobs: Vec<CatchupJob<A>>,
+pub fn run_pass_with_core(
+    jobs: Vec<CatchupJob>,
     now: impl Fn() -> i64,
     gate: &gate::ReplayGate,
-    transports: (FetchRest, FetchArchive, Option<CoreSpanFetch<A>>),
+    transports: (FetchRest, FetchArchive, Option<CoreSpanFetch>),
     already_downloaded: u64,
-    run: impl Fn(&CatchupJob<A>, i64, &gate::ReplayGate, FetchRest, FetchArchive) -> JobOutcome,
-    mut file: impl FnMut(&CatchupJob<A>, &JobOutcome),
-) -> PassResult<A> {
+    run: impl Fn(&CatchupJob, i64, &gate::ReplayGate, FetchRest, FetchArchive) -> JobOutcome,
+    mut file: impl FnMut(&CatchupJob, &JobOutcome),
+) -> PassResult {
     let (fetch_rest, fetch_archive, core_fetch) = transports;
     let mut downloaded = already_downloaded;
     let mut groups = HashMap::<DayKey, (Coverage, usize)>::new();
@@ -689,7 +706,7 @@ pub fn run_pass_with_core<A: Clone>(
         }
         let mut core_filed = false;
         let mut core_unclean = false;
-        if let Some(address) = &job.trade.core {
+        if let Some(archive) = &job.trade.core {
             for &(from_ms, to_ms) in core_missing.spans() {
                 let from_ms = from_ms.max(now().saturating_sub(CORE_ARCHIVE_RETENTION_MS));
                 if from_ms > to_ms {
@@ -715,15 +732,19 @@ pub fn run_pass_with_core<A: Clone>(
                     continue;
                 }
                 attempted = true;
-                let (answer, answered_miss) = core_fetch.as_ref().map_or((None, false), |fetch| {
-                    core_asks += 1;
-                    fetch(&CoreSpanAsk {
-                        address: address.clone(),
+                let ask = CoreSpanAsk {
+                    archive: archive.clone(),
+                    span: ArchiveSpan {
                         market: job.trade.market.clone(),
                         from_ms,
                         to_ms,
-                    })
-                });
+                    },
+                };
+                core_asks += 1;
+                let (answer, answered_miss) = match &core_fetch {
+                    Some(fetch) => fetch(&ask),
+                    None => (ask.archive.read)(&ask.archive.key, &ask.span),
+                };
                 if let Some(answer) = answer {
                     if !answer.archive_answered {
                         core_unclean = true;
@@ -796,7 +817,7 @@ pub fn run_pass_with_core<A: Clone>(
 /// Whether missing tape includes an archive portion at the fixture's clock.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-pub fn needs_archive<A>(job: &CatchupJob<A>, now_ms: i64) -> bool {
+pub fn needs_archive(job: &CatchupJob, now_ms: i64) -> bool {
     let (_, _, archive, old) = portions(job, now_ms);
     archive.is_some() && !old.is_empty()
 }

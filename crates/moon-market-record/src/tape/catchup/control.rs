@@ -177,7 +177,7 @@ pub fn tuner_only() -> bool {
 ///
 /// Returns:
 ///     `true` when the trade must not enter the fetch queue.
-pub fn skipped<A>(trade: &CatchupTrade<A>) -> bool {
+pub fn skipped(trade: &CatchupTrade) -> bool {
     (trade.emulator && !record_emulator()) || (!trade.tunable && tuner_only())
 }
 

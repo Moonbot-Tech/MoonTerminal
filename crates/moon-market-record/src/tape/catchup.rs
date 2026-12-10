@@ -18,13 +18,13 @@ use moon_tape_model::window::ReplayWindow;
 
 /// One resolved closed trade supplied by the session, with true-UTC entry and exit stamps.
 #[derive(Clone)]
-pub struct CatchupTrade<A = ()> {
+pub struct CatchupTrade {
     pub id: TradeId,
     pub exchange: String,
     pub market: String,
     pub venue: Option<Venue>,
     /// Captured exchange identity for the core archive fallback.
-    pub core: Option<A>,
+    pub core: Option<executor::CoreArchive>,
     pub open_ms: i64,
     pub close_ms: i64,
     /// Whether this listed trade was emulated.
@@ -34,20 +34,7 @@ pub struct CatchupTrade<A = ()> {
     pub tunable: bool,
 }
 
-/// Describe a core archive address without exposing its worker handles.
-pub trait ArchiveAddress {
-    /// Exchange key reported in catch-up diagnostics.
-    fn exchange_key(&self) -> &str;
-}
-
-impl ArchiveAddress for () {
-    /// Pure planning fixtures do not carry a printable archive address.
-    fn exchange_key(&self) -> &str {
-        ""
-    }
-}
-
-impl<A: ArchiveAddress> std::fmt::Debug for CatchupTrade<A> {
+impl std::fmt::Debug for CatchupTrade {
     /// Describe the trade without formatting the address's worker handles.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CatchupTrade")
@@ -57,7 +44,7 @@ impl<A: ArchiveAddress> std::fmt::Debug for CatchupTrade<A> {
             .field("venue", &self.venue)
             .field(
                 "core",
-                &self.core.as_ref().map(ArchiveAddress::exchange_key),
+                &self.core.as_ref().map(|archive| &archive.key.exchange_key),
             )
             .field("open_ms", &self.open_ms)
             .field("close_ms", &self.close_ms)
@@ -78,8 +65,8 @@ pub enum Source {
 
 /// One bounded recovery request, ordered by the first missing REST stretch's expiry.
 #[derive(Clone)]
-pub struct CatchupJob<A = ()> {
-    pub trade: CatchupTrade<A>,
+pub struct CatchupJob {
+    pub trade: CatchupTrade,
     pub missing: Coverage,
     pub expires_at_ms: i64,
     pub source: Source,
@@ -87,7 +74,7 @@ pub struct CatchupJob<A = ()> {
     pub tail_start_ms: i64,
 }
 
-impl<A: ArchiveAddress> std::fmt::Debug for CatchupJob<A> {
+impl std::fmt::Debug for CatchupJob {
     /// Include the trade and requested spans without exposing its worker handles.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CatchupJob")
@@ -109,8 +96,8 @@ pub struct Shape {
 }
 
 /// A pure planning pass and the reasons trades did not require a request.
-pub struct CatchupPlan<A = ()> {
-    pub jobs: Vec<CatchupJob<A>>,
+pub struct CatchupPlan {
+    pub jobs: Vec<CatchupJob>,
     pub complete: u32,
     pub no_route: u32,
     pub out_of_reach: u32,
@@ -123,7 +110,7 @@ pub struct CatchupPlan<A = ()> {
     pub tail_final_ids: Vec<TradeId>,
 }
 
-impl<A> Default for CatchupPlan<A> {
+impl Default for CatchupPlan {
     /// Start a planning pass with no jobs or settled trades.
     fn default() -> Self {
         Self {
@@ -150,7 +137,7 @@ pub enum Latch {
 }
 
 /// Shape exactly the same focus as live recording, using the settings of this planning pass.
-pub fn needed<A>(trade: &CatchupTrade<A>, shape: &Shape) -> Coverage {
+pub fn needed(trade: &CatchupTrade, shape: &Shape) -> Coverage {
     let margin = shape.margin_ms.max(0);
     let window = ReplayWindow {
         from_ms: trade.open_ms.saturating_sub(margin),
@@ -180,14 +167,14 @@ pub struct PlanningWindow {
 }
 
 /// Plan borrowed rows against shared coverage and the choices captured for this pass.
-pub fn plan_refs<A: Clone, H: Borrow<Coverage>>(
-    trades: &[&CatchupTrade<A>],
-    held: impl Fn(&CatchupTrade<A>) -> H,
+pub fn plan_refs<H: Borrow<Coverage>>(
+    trades: &[&CatchupTrade],
+    held: impl Fn(&CatchupTrade) -> H,
     latched: &HashMap<TradeId, Latch>,
     shape: &Shape,
     window: PlanningWindow,
-    skipped: impl Fn(&CatchupTrade<A>) -> bool,
-) -> CatchupPlan<A> {
+    skipped: impl Fn(&CatchupTrade) -> bool,
+) -> CatchupPlan {
     let PlanningWindow {
         now_ms,
         edge,

@@ -133,7 +133,7 @@ pub(super) fn run_pass(
         executor::FetchArchive,
     ) -> executor::JobOutcome,
     file: impl FnMut(&CatchupJob, &executor::JobOutcome),
-) -> PassResult<()> {
+) -> PassResult {
     executor::run_pass_with_core(
         jobs,
         now,
@@ -143,4 +143,15 @@ pub(super) fn run_pass(
         run,
         file,
     )
+}
+
+/// Address a fixture core whose answers are supplied by the injected transport.
+pub(super) fn test_archive(exchange_key: &str) -> executor::CoreArchive {
+    executor::CoreArchive {
+        key: crate::ids::ArchiveKey {
+            venue: None,
+            exchange_key: exchange_key.into(),
+        },
+        read: Arc::new(|_, _| (None, false)),
+    }
 }

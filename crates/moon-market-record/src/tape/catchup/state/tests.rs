@@ -12,7 +12,6 @@ mod fixture;
 use fixture::{catchup, fixture_state, replay};
 
 static SWITCH_LOCK: Mutex<()> = Mutex::new(());
-type RecorderCatchup = super::RecorderCatchup<()>;
 
 mod queue;
 mod recount;
@@ -538,7 +537,7 @@ fn unlisted_mixed_age_settlement_never_replans_expired_entry() {
     trade.exchange = "CORE_A".into();
     trade.open_ms = NOW - 49 * HOUR_MS;
     trade.close_ms = NOW - HOUR_MS;
-    trade.core = Some(());
+    trade.core = Some(fixture::test_archive(&trade.exchange));
     let shape = catchup::Shape {
         margin_ms: 1_000,
         long_ms: HOUR_MS,
@@ -559,7 +558,7 @@ fn unlisted_mixed_age_settlement_never_replans_expired_entry() {
             |_, _, _, _, _| panic!("unlisted REST"),
             |_, _, _, _| panic!("unlisted archive"),
             Some(Arc::new(move |ask| {
-                assert_eq!((ask.from_ms, ask.to_ms), recent);
+                assert_eq!((ask.span.from_ms, ask.span.to_ms), recent);
                 (
                     Some(CoreReplayTicks {
                         ticks: vec![],
@@ -1260,7 +1259,7 @@ fn timed_out_partial_core_answers_do_not_finalise_a_tail() {
     };
     let mut trade = row();
     trade.venue = None;
-    trade.core = Some(());
+    trade.core = Some(fixture::test_archive(&trade.exchange));
     let held = Coverage::one((trade.open_ms - 30_000, trade.close_ms + 30_000));
     let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
     cache.insert(
@@ -1289,7 +1288,7 @@ fn timed_out_partial_core_answers_do_not_finalise_a_tail() {
                     (
                         Some(CoreReplayTicks {
                             ticks: vec![],
-                            covered: (ask.from_ms, ask.from_ms + 100),
+                            covered: (ask.span.from_ms, ask.span.from_ms + 100),
                             archive_answered: false,
                         }),
                         false,
@@ -1424,7 +1423,7 @@ fn unlisted_answered_misses_do_not_stop_core_and_finalise_after_two_passes() {
     let mut trade = row();
     trade.venue = None;
     trade.exchange = "CORE_A".into();
-    trade.core = Some(());
+    trade.core = Some(fixture::test_archive(&trade.exchange));
     let mut second = trade.clone();
     second.id.rec_id += 1;
     let shape = catchup::Shape {
@@ -1489,7 +1488,7 @@ fn unlisted_non_tail_gap_finalises_after_two_clean_answers() {
     let mut trade = row();
     trade.venue = None;
     trade.exchange = "CORE_A".into();
-    trade.core = Some(());
+    trade.core = Some(fixture::test_archive(&trade.exchange));
     let shape = catchup::Shape {
         margin_ms: 30_000,
         long_ms: DAY,
@@ -2164,7 +2163,7 @@ fn pass_report_counts_every_failure_but_logs_a_bounded_few() {
     assert!(report.warns[0].contains("synthetic SYNUSDT"));
     assert!(report.warns[0].ends_with("binance HTTP 503"));
     assert_eq!(
-        pass_report::<()>(2, 0, &[]).summary,
+        pass_report(2, 0, &[]).summary,
         "catch-up pass: filled 2, failed 0, pending 0"
     );
 }

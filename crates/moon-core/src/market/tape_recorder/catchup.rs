@@ -7,12 +7,10 @@ mod state;
 use std::borrow::Borrow;
 #[cfg(test)]
 use std::collections::HashMap;
-use std::sync::RwLock;
 
 use super::Cmd;
 #[cfg(test)]
 use super::TradeId;
-use crate::market::source::ReplayAddress;
 #[cfg(test)]
 use crate::market::trade_replay::Coverage;
 use crate::market::trade_replay::live_window;
@@ -34,13 +32,14 @@ pub(crate) use control::{
 use moon_market_record::tape;
 pub(super) use tape::catchup::Shape;
 #[cfg(test)]
+use tape::catchup::Source;
+#[cfg(test)]
 pub(super) use tape::catchup::needed;
 #[cfg(test)]
 use tape::catchup::{Latch, PlanningWindow};
-use tape::catchup::{Source, control, pacing};
+use tape::catchup::{control, pacing};
 
 pub(crate) use crate::market::source::ARCHIVE_WAIT;
-pub(crate) use executor::CoreSpanFetch;
 pub(super) use executor::PassResult;
 pub(super) use state::{RecorderCatchup, new_recorder_catchup};
 
@@ -49,18 +48,10 @@ pub(super) fn stop_worker() {
     pacing::stop();
 }
 
-/// Closed trade paired with the host's captured core archive address.
-pub type CatchupTrade = tape::catchup::CatchupTrade<ReplayAddress>;
-type CatchupJob = tape::catchup::CatchupJob<ReplayAddress>;
+use tape::catchup::CatchupJob;
 #[cfg(test)]
-type CatchupPlan = tape::catchup::CatchupPlan<ReplayAddress>;
-
-impl tape::catchup::ArchiveAddress for ReplayAddress {
-    /// Report just the exchange key for this captured core address.
-    fn exchange_key(&self) -> &str {
-        &self.exchange_key
-    }
-}
+use tape::catchup::CatchupPlan;
+pub use tape::catchup::CatchupTrade;
 
 /// Capture one consistent set of settings for recording and retention.
 pub(super) fn current_shape() -> Shape {
@@ -86,15 +77,6 @@ pub(crate) fn run_job(
         fetch_rest,
         fetch_archive,
     )
-}
-
-static CORE_FETCH: RwLock<Option<CoreSpanFetch>> = RwLock::new(None);
-
-/// Install the session's archive reader; the catch-up worker invokes it outside this lock.
-pub(crate) fn set_core_fetch(fetch: CoreSpanFetch) {
-    *CORE_FETCH
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(fetch);
 }
 
 /// Queue completion after every submitted page so purge planning cannot outrun known trades.
