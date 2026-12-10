@@ -1392,8 +1392,14 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   scale fitted to the candles in view only, and the zoom-out limit raised to the history's two
   hours while it is held. The candles come from their own route, `POST /api/coin/history`
   (`moon-tg` `mini_app/history.rs`), never the tape's half-second poll: the page asks after the
-  chart's first ticks answer and then once a minute, and stops for good on a 404 (an older host:
-  the tape alone, as before). On a busy pair the held prints can span less than a minute: once the
+  chart's first ticks answer and then once a minute. Any failed read, a 404 included, leaves the
+  chart the tape alone until a retry `HISTORY_RETRY_MS` (30 s) later — never a loop. A market the
+  core's catalog does not list is refused `404 market_unavailable` on the owner thread, right after
+  the grant check and before the admission slot, the read, any venue request and any `kline_fill`
+  memo key (`trade::market_listed`, the lookup `/api/chart/market` uses); while a host's catalog has
+  not arrived yet (right after a restart, or an offline core) every market reads as unlisted, so
+  the history comes back with the catalog — a known trade-off, since waving an empty catalog
+  through would reopen the hole. On a busy pair the held prints can span less than a minute: once the
   tape's first print has passed the last candle's end it asks again at once — once per answer, and
   never inside a failed read's 30 s backoff or a pending answer's 3 s wait. The answer is the 1m tab's composition at one minute — on the
   station over the lent cache, which its 1m tab does not read — (`coin_candles_from`: the kline cache's 1-minute rows, then the prints the host holds — the
