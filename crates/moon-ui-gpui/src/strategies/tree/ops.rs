@@ -153,14 +153,14 @@ pub fn edit_date_now(now_ms: i64, core_offset_secs: Option<i32>) -> String {
 }
 
 /// Return distinct folder names the core will split, in first-seen order.
-/// Paths are planned destinations; only separators retained INSIDE a `path_segments` segment
-/// warn, so ordinary nested paths stay silent. No path is rewritten.
+/// Warn when `path_segments` retains a slash inside a destination folder name. MoonProto
+/// recognizes backslashes as literal characters in the name.
 pub fn split_folder_names<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut seen = HashSet::new();
     paths
         .into_iter()
         .flat_map(path_segments)
-        .filter(|name| name.contains(['/', '\\']) && seen.insert(*name))
+        .filter(|name| name.contains('/') && seen.insert(*name))
         .map(str::to_string)
         .collect()
 }
@@ -615,10 +615,8 @@ pub fn cut_move_plan(
         // the no-op move, but the whole list travels with it and a paste that changes nothing
         // should cost the core nothing.
         //
-        // Compared through the tree's OWN path identity, never against the raw wire string: the
-        // same folder can arrive spelled `a\b` and be drawn as `a/b`, so a raw `!=` would call a
-        // row "elsewhere" and send a move that relocates it to where it already is.
-        // `reorder_step` normalizes for the same reason.
+        // Compare the tree's folder keys. A raw wire path can include doubled slashes that the
+        // tree skips, so comparing raw strings would queue a move to the row's current folder.
         let loose: Vec<&StrategyRow> = rows
             .iter()
             .filter(|r| {
@@ -1004,9 +1002,7 @@ pub fn move_to_folder_plan(
 
 /// Whether a strategy name is already used on this core, ignoring the strategy being renamed.
 ///
-/// Names are global per core (see [`moon_strategy_ops::plan::paste_plan`]), so the check spans every folder. Exact match,
-/// the same rule [`moon_strategy_ops::names::unique_name`] encodes: the core distinguishes names that differ only in case,
-/// and folding them here would refuse a rename the core would have accepted.
+/// Names are global per core, so the exact match for a manual rename spans every folder.
 pub fn name_taken(rows: &[StrategyRow], own_id: u64, name: &str) -> bool {
     rows.iter().any(|r| r.id != own_id && r.name == name)
 }

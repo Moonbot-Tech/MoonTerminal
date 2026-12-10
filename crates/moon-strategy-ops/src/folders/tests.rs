@@ -49,12 +49,17 @@ fn a_rename_onto_an_existing_folder_lists_it_once() {
     assert_eq!(rebase(&tree, "Old", "New"), vec!["New"]);
 }
 
-/// Nothing to rewrite leaves the tree exactly as it stands, including the case-only rename the
-/// protocol states is not a distinct folder-tree change at all.
+/// Changing only case would restyle the tree the core still recognizes as the same tree.
+#[test]
+fn a_case_only_rename_keeps_the_original_tree_spelling() {
+    let tree = vec!["Research".to_string(), "Research/Deep".to_string()];
+    assert_eq!(rebase(&tree, "Research", "RESEARCH"), tree);
+}
+
+/// A root or missing source cannot move any branch in the tree.
 #[test]
 fn a_tree_with_nothing_to_rebase_comes_back_unchanged() {
     let tree = vec!["Alpha".to_string(), "Alpha/Deep".to_string()];
-    assert_eq!(rebase(&tree, "Alpha", "alpha"), tree);
     assert_eq!(rebase(&tree, "", "Beta"), tree);
     assert_eq!(rebase(&tree, "Missing", "X"), tree);
 }
@@ -129,15 +134,39 @@ fn removing_a_folder_takes_its_subtree_and_nothing_else() {
     assert_eq!(without(&tree, "Missing"), tree);
 }
 
-/// The two spellings of one folder fold together everywhere: a path stored with `\` names the same
-/// folder as one with `/`, and the core's own compare ignores case. An edit that missed either
-/// would look for a folder the core has under a name it does not.
+/// Treating a backslash as a separator would remove a distinct folder from the desired tree.
 #[test]
-fn one_folder_spelled_two_ways_is_one_folder() {
-    let tree = vec![r"Deep\Inner".to_string()];
-    assert_eq!(without(&tree, "deep/inner"), Vec::<String>::new());
-    assert_eq!(with_added(&tree, "DEEP/inner"), tree);
-    assert_eq!(rebase(&tree, "deep", "Box"), vec!["Box/Inner"]);
+fn removal_preserves_the_folder_with_a_literal_backslash() {
+    let tree = vec!["Research/Deep".to_string(), r"Research\Deep".to_string()];
+    assert_eq!(without(&tree, "research/deep"), vec![r"Research\Deep"]);
+}
+
+/// Treating a backslash as a separator would suppress creation of a distinct folder path.
+#[test]
+fn addition_distinguishes_a_slash_from_a_backslash() {
+    let tree = vec![r"Research\Deep".to_string()];
+    assert_eq!(
+        with_added(&tree, "Research/Deep"),
+        vec![r"Research\Deep", "Research/Deep"]
+    );
+}
+
+/// Splitting on backslashes would move a sibling and rewrite the spelling of a real descendant.
+#[test]
+fn rebase_preserves_literal_backslashes_and_subtree_boundaries() {
+    let tree = vec![
+        "Research".to_string(),
+        r"Research\Deep".to_string(),
+        r"Research/Deep\Leaf".to_string(),
+    ];
+    assert_eq!(
+        rebase(&tree, "research", "Archive"),
+        vec!["Archive", r"Research\Deep", r"Archive/Deep\Leaf"]
+    );
+    assert_eq!(
+        rebase(&tree, r"research\deep", "Archive"),
+        vec!["Research", "Archive", r"Research/Deep\Leaf"]
+    );
 }
 
 /// A folder name whose lowercase form is LONGER than the name itself. `İ` (U+0130) lowercases to

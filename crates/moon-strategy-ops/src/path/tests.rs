@@ -4,7 +4,6 @@ use super::*;
 
 #[test]
 fn split_and_join_roundtrip() {
-    assert_eq!(split_path("a/b\\c"), vec!["a", "b", "c"]);
     assert_eq!(split_path("/a//b/"), vec!["a", "b"]);
     assert_eq!(split_path(""), Vec::<String>::new());
     assert_eq!(join_path(&split_path("a/b")), "a/b");
@@ -39,7 +38,13 @@ fn a_slash_with_whitespace_beside_it_belongs_to_the_folder_name() {
     // The edges obey the same rule, a missing neighbour counting as non-whitespace.
     assert_eq!(split_path("/a"), vec!["a"]);
     assert_eq!(split_path("/ a"), vec!["/ a"]);
-    // `\` is a separator on the same terms as `/`; pinned so the two cannot silently diverge.
-    assert_eq!(split_path("a\\ b"), vec!["a\\ b"]);
-    assert_eq!(split_path("a\\b"), vec!["a", "b"]);
+}
+
+/// Splitting on backslashes would make the desktop submit a different folder than it displayed.
+#[test]
+fn a_backslash_survives_the_display_path_roundtrip() {
+    let path = r"Research\Deep/Archive";
+    let parts = split_path(path);
+    assert_eq!(parts, vec![r"Research\Deep", "Archive"]);
+    assert_eq!(join_path(&parts), path);
 }

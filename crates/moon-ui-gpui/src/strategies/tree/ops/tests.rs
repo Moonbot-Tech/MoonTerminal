@@ -50,20 +50,20 @@ fn kind() -> SchemaKind {
 ///
 /// Plausible edit this catches: dropping the `seen` set while collecting warning names. The
 /// create warning would repeat one folder for every pasted strategy and obscure the actionable
-/// folder name.
+/// folder name. Warning on a literal backslash would also flag a valid destination.
 #[test]
-fn split_folder_names_deduplicates_spaced_separators_in_first_seen_order() {
+fn split_folder_names_warns_once_per_embedded_slash() {
     let paths = [
-        "Dest/STRIKE / ALL COINS",
-        "Other/STRIKE / ALL COINS",
+        "Dest/Research / Deep",
+        "Other/Research / Deep",
         "A/B",
-        "Dest\\STRIKE \\ ALL COINS",
+        r"Dest/Research \ Deep",
+        "Dest/Market / Review",
     ];
 
     assert_eq!(
         split_folder_names(paths),
-        vec!["STRIKE / ALL COINS", "STRIKE \\ ALL COINS"],
-        "ordinary nested paths are safe, while each spaced slash or backslash folder is warned once"
+        vec!["Research / Deep", "Market / Review"]
     );
 }
 
@@ -271,7 +271,12 @@ fn cut_retire_plan_retires_only_unchanged_disabled_carried_rows() {
     let rows = vec![
         row(11, "unchanged", "source/folder", false),
         row(12, "still-running", "source/folder", true),
-        row(13, "same-folder", "source\\folder/nested", false),
+        row(
+            13,
+            "different-folder-spelling",
+            r"source\folder/nested",
+            false,
+        ),
         row(14, "renamed-after-copy", "source/folder", false),
         row(15, "moved-after-copy", "elsewhere", false),
         row(16, "created-after-copy", "source/folder/new", false),
@@ -289,7 +294,7 @@ fn cut_retire_plan_retires_only_unchanged_disabled_carried_rows() {
         },
         CarriedRow {
             id: 13,
-            name: "same-folder".to_string(),
+            name: "different-folder-spelling".to_string(),
             folder_path: "source/folder/nested".to_string(),
         },
         CarriedRow {
@@ -305,14 +310,14 @@ fn cut_retire_plan_retires_only_unchanged_disabled_carried_rows() {
     ];
     let retire = cut_retire_plan(&rows, &carried, &[split_path("source/folder")]);
 
-    assert_eq!(retire.delete_rows, vec![11, 13]);
+    assert_eq!(retire.delete_rows, vec![11]);
     assert_eq!(
         retire.kept_enabled, 1,
         "the running row stays at the source"
     );
     assert_eq!(
-        retire.kept_changed, 2,
-        "the renamed and moved rows must not be deleted from the newer source state"
+        retire.kept_changed, 3,
+        "the renamed row and rows with different folder identities must stay at the source"
     );
     assert!(
         retire.empty_folders.is_empty(),

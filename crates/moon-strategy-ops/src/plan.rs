@@ -273,7 +273,7 @@ pub fn reorder_step<R: PlacedRow>(
             continue;
         }
         // The tree's own folder identity, so a row groups with the folder it is drawn under even
-        // when the wire spelled the path with a backslash or a doubled separator.
+        // when the wire path contains repeated separators.
         let folder = join_path(&split_path(row.path()));
         let group = match folder_at.get(&folder) {
             Some(&group) => group,

@@ -80,18 +80,22 @@ fn base_name(name: &str) -> &str {
 
 /// Returns `desired` unchanged when it is free.
 ///
+/// Uses Unicode lowercase keys for both the requested name and each copy candidate,
+/// so their original spelling survives even when collision checks ignore case.
+///
 /// On collision, strips the existing copy markers and returns `(N) Base` with the
 /// smallest free `N` starting at two. The ordinal leads because the strategy column is narrow
 /// and truncates from the right: a trailing `(4)` is the first thing lost, which is exactly
 /// the part that tells two copies apart.
 pub fn unique_name(taken: &HashSet<String>, desired: &str) -> String {
-    if !taken.contains(desired) {
+    let taken_keys: HashSet<_> = taken.iter().map(|name| name.to_lowercase()).collect();
+    if !taken_keys.contains(&desired.to_lowercase()) {
         return desired.to_string();
     }
     let base = base_name(desired);
     for n in 2.. {
         let cand = format!("({n}) {base}");
-        if !taken.contains(&cand) {
+        if !taken_keys.contains(&cand.to_lowercase()) {
             return cand;
         }
     }

@@ -74,20 +74,9 @@ pub fn sendable<'a>(paths: impl Iterator<Item = &'a str>) -> bool {
     folders.len() < usize::from(u16::MAX)
 }
 
-/// Fold one path into the form two spellings of the same folder share.
-///
-/// Lowercased because the core compares folder paths case-insensitively, and `\` read as `/`
-/// because a strategy's stored path may carry either while the tree the core reports uses `/`. Two
-/// spellings that fold alike name one folder, and an edit that missed that would look for a folder
-/// the core has under a name it does not.
-///
-/// Args:
-///     path: A folder path in any of those spellings.
-///
-/// Returns:
-///     Its comparison form.
+/// Return the MoonProto folder key, preserving literal backslashes in the path.
 fn fold(path: &str) -> String {
-    path.replace('\\', "/").to_lowercase()
+    path.to_lowercase()
 }
 
 /// Add one folder to a tree, or return it unchanged when the tree already holds it.
@@ -109,14 +98,10 @@ pub fn with_added(paths: &[String], path: &str) -> Vec<String> {
 
 /// Split one path into the segments the CORE reads it as.
 ///
-/// On every separator, which is the core's own rule for the tree it reports — deliberately NOT the
-/// Strategies window's rule, which keeps a `/` with whitespace beside it inside a folder name. The
-/// two disagree only for a name the core could never accept an edit to anyway, and on such a core
-/// folder editing is switched off whole (`CoreFolders::editable`).
+/// MoonProto splits on every `/`. The Strategies window preserves a slash beside whitespace
+/// inside a displayed folder name, which MoonProto's folder-tree validator would reject.
 fn segments(path: &str) -> Vec<&str> {
-    path.split(['/', '\\'])
-        .filter(|part| !part.is_empty())
-        .collect()
+    path.split('/').filter(|part| !part.is_empty()).collect()
 }
 
 /// Rewrite a tree for a subtree that was renamed or moved.
@@ -130,6 +115,9 @@ fn segments(path: &str) -> Vec<&str> {
 /// is case-insensitive because the core's own is; the surviving spelling is the one the caller
 /// asked for, since that is what the operator typed, with the untouched tail kept as the core
 /// spelled it.
+///
+/// A case-only rename returns the original tree because MoonProto's `docs/strats.md` defines it
+/// as the same folder tree.
 ///
 /// Compared segment by segment rather than by slicing the raw path at the length of a folded
 /// prefix. That shortcut is wrong twice over: `to_lowercase` does not preserve byte length for

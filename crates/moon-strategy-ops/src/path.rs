@@ -17,11 +17,14 @@
 /// The edges follow the same rule, the missing neighbour counting as non-whitespace: `"/a"` splits
 /// and its empty leading segment is filtered, while `"/ a"` stays one segment named `"/ a"`.
 ///
-/// [`join_path`] inverts this only for canonical paths: nonempty segments joined with `/`.
-/// It does not restore doubled, leading, or trailing separators or replace an input `\`.
+/// A backslash belongs to the folder name. Preserving it keeps `A\B` distinct from `A/B`
+/// when the tree builds a folder key or an edit target.
+///
+/// [`join_path`] inverts this for canonical paths: nonempty segments joined with `/`.
+/// Doubled, leading, or trailing separators are discarded.
 pub fn path_segments(path: &str) -> impl Iterator<Item = &str> {
     let mut start = 0usize;
-    path.match_indices(['/', '\\'])
+    path.match_indices('/')
         .filter(|&(i, _)| {
             !path[..i]
                 .chars()
