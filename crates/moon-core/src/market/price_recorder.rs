@@ -1,9 +1,9 @@
 //! MoonTerminal feed, settings and path adapters for the shared price recorder.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use moon_market_record::ids::{KeepMap, TradeId};
-use moon_market_record::price::{self, Row, RuntimeConfig, Window, source::Claim};
+use moon_market_record::price::{self, Row, Runtime, RuntimeConfig, Window, source::Claim};
 use moonproto::state::MarketsState;
 
 use crate::config::paths::{market_prices_db_path, market_prices_db_path_no_create};
@@ -20,7 +20,7 @@ pub use price::{
 pub(super) use price::{read_at as read_golden_fixture, write_golden_fixture};
 
 /// Resolve the database on the recorder thread and sample live settings on every use.
-const RUNTIME: RuntimeConfig = RuntimeConfig {
+const RUNTIME_CONFIG: RuntimeConfig = RuntimeConfig {
     database_path: market_prices_db_path,
     window: || Window {
         margin_ms: crate::market::trade_replay::margin_ms(),
@@ -35,6 +35,12 @@ const RUNTIME: RuntimeConfig = RuntimeConfig {
         }
     },
 };
+
+/// Lazily bind the host to its single recorder without resolving the path on every feed update.
+fn runtime() -> Option<Runtime> {
+    static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
+    *RUNTIME.get_or_init(|| RUNTIME_CONFIG.start().ok())
+}
 
 /// Read the held price stretches after resolving the original terminal database directory.
 pub fn read(
@@ -130,7 +136,9 @@ pub fn on_prices_updated(core: CoreId, included_funding: bool, client: &moonprot
     };
     let rows = rows_of(snapshot.markets(), included_funding, &claim);
     drop(snapshot);
-    RUNTIME.record_prices(claim.ring_key(), now_ms, rows);
+    if let Some(runtime) = runtime() {
+        runtime.record_prices(claim.ring_key(), now_ms, rows);
+    }
 }
 
 /// A trade opened on `exchange_key`/`market` at `open_ms` (true UTC).
@@ -144,8 +152,9 @@ pub fn trade_opened(
     open_ms: i64,
     emulator: Option<bool>,
 ) {
-    if enabled() && !excluded(emulator) {
-        RUNTIME.trade_opened(exchange_key, market, trade, open_ms);
+    if enabled() && !excluded(emulator)
+        && let Some(runtime) = runtime() {
+        runtime.trade_opened(exchange_key, market, trade, open_ms);
     }
 }
 
@@ -162,18 +171,21 @@ pub fn trade_closed(
     if !enabled() {
         return;
     }
-    if excluded(emulator) {
-        RUNTIME.drop_trade(exchange_key, market, trade);
-    } else {
-        RUNTIME.trade_closed(exchange_key, market, trade, open_ms, close_ms);
+    let excluded = excluded(emulator);
+    if let Some(runtime) = runtime() {
+        if excluded {
+            runtime.drop_trade(exchange_key, market, trade);
+        } else {
+            runtime.trade_closed(exchange_key, market, trade, open_ms, close_ms);
+        }
     }
 }
 
 /// The station's tape retention built `keep` — per market, the ground its tape keeps — under a
 /// narrowed emulator or tuner-only switch: drop the price history of the same trades.
 pub fn apply_keep(keep: Arc<KeepMap>) {
-    if enabled() {
-        RUNTIME.apply_keep(keep);
+    if enabled() && let Some(runtime) = runtime() {
+        runtime.apply_keep(keep);
     }
 }
 

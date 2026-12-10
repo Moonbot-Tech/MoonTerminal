@@ -331,3 +331,25 @@ fn a_compact_owner_yields_its_group_to_a_full_core() {
     source::forget(compact);
     source::forget(full);
 }
+/// An incompatible start must never obtain the existing writer's queues.
+#[test]
+fn repeated_start_checks_path_and_policy() {
+    let slot = OnceLock::new();
+    let config = RuntimeConfig {
+        database_path: || ":memory:".into(),
+        window: || Window { margin_ms: 10, long_ms: 20, tail_ms: 30 },
+        retention_edge_ms: |_| None,
+    };
+    let first = tx(&slot, config).unwrap();
+    assert!(std::ptr::eq(first, tx(&slot, config).unwrap()));
+    for different in [
+        RuntimeConfig { database_path: || "UNIT_01.sqlite".into(), ..config },
+        RuntimeConfig { window: || Window { margin_ms: 11, long_ms: 20, tail_ms: 30 }, ..config },
+        RuntimeConfig { retention_edge_ms: Some, ..config },
+    ] {
+        assert_eq!(
+            tx(&slot, different).err().unwrap().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+    }
+}

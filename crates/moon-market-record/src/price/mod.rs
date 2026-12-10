@@ -26,7 +26,7 @@
 //! is older than its tape's age limit, and either host drops the oldest first only when its disk
 //! reaches the shared reserve ([`crate::disk`]), as the tape does — so the file holds as far back
 //! as the tape. Emulator trades are recorded only while the tape records them, and when a switch
-//! narrows, the tape's own retention pass hands its keep map here ([`RuntimeConfig::apply_keep`]), so the price
+//! narrows, the tape's own retention pass hands its keep map here ([`Runtime::apply_keep`]), so the price
 //! history of the trades the tape drops goes with it.
 //!
 //! # Hosts
@@ -177,10 +177,29 @@ pub struct RuntimeConfig {
 }
 
 impl RuntimeConfig {
+    /// Start the process writer or reuse it when its path and live policy agree.
+    pub fn start(self) -> std::io::Result<Runtime> {
+        tx(&TX, self).map(Runtime)
+    }
+
+    /// Read the latest tape window and keep the price writer's extra tail.
+    fn current_window(self) -> Window {
+        let mut window = (self.window)();
+        window.tail_ms = window.tail_ms.saturating_add(TAIL_EXTRA_MS);
+        window
+    }
+}
+
+/// Access to the queues of the configured process writer.
+#[derive(Clone, Copy)]
+#[doc(hidden)]
+pub struct Runtime(&'static Tx);
+
+impl Runtime {
     /// Queue the elected group's rows while keeping full-queue gap tracking in the writer.
     pub fn record_prices(self, exchange: Arc<str>, t_ms: i64, rows: Vec<Row>) {
         send_prices(
-            self,
+            self.0,
             Batch {
                 exchange,
                 t_ms,
@@ -193,7 +212,7 @@ impl RuntimeConfig {
     /// Keep a trade's pre-entry run once an open event reaches the writer.
     pub fn trade_opened(self, exchange: &str, market: &str, trade: TradeId, open_ms: i64) {
         send(
-            self,
+            self.0,
             Cmd::Opened {
                 key: (exchange.to_owned(), market.to_owned()),
                 trade,
@@ -212,7 +231,7 @@ impl RuntimeConfig {
         close_ms: i64,
     ) {
         send(
-            self,
+            self.0,
             Cmd::Closed {
                 key: (exchange.to_owned(), market.to_owned()),
                 trade,
@@ -225,7 +244,7 @@ impl RuntimeConfig {
     /// Forget a trade the active host policy excludes.
     pub fn drop_trade(self, exchange: &str, market: &str, trade: TradeId) {
         send(
-            self,
+            self.0,
             Cmd::Dropped {
                 key: (exchange.to_owned(), market.to_owned()),
                 trade,
@@ -235,15 +254,10 @@ impl RuntimeConfig {
 
     /// Apply the tape retention pass's keep map from the ordered event queue.
     pub fn apply_keep(self, keep: Arc<KeepMap>) {
-        send(self, Cmd::Keep(keep));
+        send(self.0, Cmd::Keep(keep));
     }
 
-    /// Read the latest tape window and keep the price writer's extra tail.
-    fn current_window(self) -> Window {
-        let mut window = (self.window)();
-        window.tail_ms = window.tail_ms.saturating_add(TAIL_EXTRA_MS);
-        window
-    }
+
 }
 
 /// File what is due up to now and stop, as the process exits. Returns whether the file took it
@@ -294,6 +308,8 @@ enum Cmd {
 struct Tx {
     events: Sender<Cmd>,
     prices: SyncSender<Batch>,
+    config: RuntimeConfig,
+    path: Arc<OnceLock<PathBuf>>,
 }
 
 static TX: OnceLock<Option<Tx>> = OnceLock::new();
@@ -334,11 +350,15 @@ fn note_recording(exchange: &Arc<str>, t_ms: i64) {
     }
 }
 
-/// The thread's queues, starting it on first use.
-fn tx(config: RuntimeConfig) -> Option<&'static Tx> {
-    TX.get_or_init(|| {
+/// Start the writer once. Later callers must match its file and policy before receiving its queues.
+fn tx(slot: &OnceLock<Option<Tx>>, config: RuntimeConfig) -> std::io::Result<&Tx> {
+    let mut started = false;
+    let active = slot.get_or_init(|| {
+        started = true;
         let (events, events_rx) = mpsc::channel();
         let (prices, prices_rx) = mpsc::sync_channel(PRICE_QUEUE);
+        let path = Arc::new(OnceLock::new());
+        let writer_path = path.clone();
         #[cfg(any(test, feature = "test-support"))]
         let clock = crate::clock::frozen_clock();
         std::thread::Builder::new()
@@ -346,27 +366,53 @@ fn tx(config: RuntimeConfig) -> Option<&'static Tx> {
             .spawn(move || {
                 #[cfg(any(test, feature = "test-support"))]
                 let _clock = crate::clock::freeze_clock(clock);
-                run(&events_rx, &prices_rx, config);
+                let path = writer_path.get_or_init(|| resolve_config_path(config));
+                run(&events_rx, &prices_rx, config, path.clone());
             })
             .map_err(|e| log::warn!(target: LOG_TARGET, "price recorder thread not started: {e}"))
             .ok()?;
-        Some(Tx { events, prices })
+        Some(Tx { events, prices, config, path })
     })
     .as_ref()
+    .ok_or_else(|| std::io::Error::other("price recorder thread not started"))?;
+    if !started
+        && (!std::ptr::fn_addr_eq(active.config.window, config.window)
+            || !std::ptr::fn_addr_eq(active.config.retention_edge_ms, config.retention_edge_ms)
+            || !same_path(
+                active.path.get_or_init(|| resolve_config_path(active.config)),
+                &resolve_config_path(config),
+            ))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "price recorder is already running with a different configuration",
+        ));
+    }
+    Ok(active)
+}
+
+/// Pin a relative path to the working directory when the resolver is evaluated.
+fn resolve_config_path(config: RuntimeConfig) -> PathBuf {
+    let path = (config.database_path)();
+    if path == std::path::Path::new(":memory:") {
+        return path;
+    }
+    std::path::absolute(&path).unwrap_or(path)
+}
+
+/// Match the configured path or an alias of the same existing file.
+fn same_path(left: &std::path::Path, right: &std::path::Path) -> bool {
+    left == right
+        || matches!((left.canonicalize(), right.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Send a trade or retention event without dropping it on a full price queue.
-fn send(config: RuntimeConfig, cmd: Cmd) {
-    if let Some(tx) = tx(config) {
-        let _ = tx.events.send(cmd);
-    }
+fn send(tx: &Tx, cmd: Cmd) {
+    let _ = tx.events.send(cmd);
 }
 
 /// Queue a list without stalling the feed and mark the next list if this one drops.
-fn send_prices(config: RuntimeConfig, mut batch: Batch) {
-    let Some(tx) = tx(config) else {
-        return;
-    };
+fn send_prices(tx: &Tx, mut batch: Batch) {
     // The mark rides on the first list that gets through after the loss, so the run breaks at
     // the seam where lists are actually missing, not at whatever the queue held before.
     let mut dropped = DROPPED
@@ -402,8 +448,7 @@ fn ring_depth_ms(margin_ms: i64) -> i64 {
 }
 
 /// Own the rings and store on the worker thread and read the host policy lazily.
-fn run(events: &Receiver<Cmd>, prices: &Receiver<Batch>, config: RuntimeConfig) {
-    let path = (config.database_path)();
+fn run(events: &Receiver<Cmd>, prices: &Receiver<Batch>, config: RuntimeConfig, path: PathBuf) {
     let store = match Store::open(&path) {
         Ok(store) => {
             log::info!(target: LOG_TARGET, "price recorder: started ({})", path.display());
