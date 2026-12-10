@@ -887,7 +887,8 @@ pub fn push_telegram(
 }
 
 /// Allocate fresh station identities for CLI adds to an existing station, then restart.
-/// A failed config write leaves credentials untouched; failed credential writes leave reserved uids.
+/// A failed config write leaves credentials untouched; a failed credential write takes the added
+/// entries back out of the file while it is still this terminal's write ([`write_cores`]).
 pub fn push_cores(
     target: &Target,
     cores: &[CoreKey],
@@ -1009,6 +1010,16 @@ pub fn push_cores_with_add_flags(
     // Read before anything is written: an old helper or an unreadable file stops the push here,
     // not between the credentials and the configuration. No file yet is the first push.
     let status = current_helper_status(&conn)?;
+    // Before this push reads the file: the take-back a dropped connection left owed.
+    settle_unfinished(
+        &target.addr(),
+        || match api::call(&conn, &Request::Status) {
+            Ok(Answer::Status(status)) => status.core_uid_high_water,
+            _ => None,
+        },
+        &mut |command, stdin| conn.run(command, stdin, STEP_TIMEOUT),
+        say,
+    )?;
     // `peer_cores` drops the addresses an older binary would refuse; the user who ticked one for
     // the station is told rather than left to find the core on its key's address.
     for name in endpoints_not_sent(cores, &status) {
@@ -1036,20 +1047,31 @@ pub fn push_cores_with_add_flags(
         None
     };
     merge_cores_with_add_flags(current.as_deref(), cores, adds, tape, high_water)?;
-    write_cores(
+    let mut unfinished = None;
+    let written = write_cores(
         &mut |command, stdin| conn.run(command, stdin, STEP_TIMEOUT),
         exists,
         cores,
         adds,
         tape,
         high_water,
+        &mut unfinished,
         say,
-    )?;
+    );
+    if let Some(undo) = unfinished {
+        unfinished_list().push((target.addr(), undo));
+    }
+    written?;
     restart_and_report(&conn, say)
 }
 
 /// Reserve this push's uids with a guarded config edit before publishing their credentials.
 /// A competing add rejected on a re-read or CAS retry must never replace the winner's key.
+///
+/// A credential write that fails after the commit takes this push's added entries back out
+/// ([`undo_add`]): the running station never read them, and while they stay in the file every
+/// retry of the same add is refused as stale (#1025). When the take-back cannot reach the server
+/// it lands in `unfinished`, for the caller to settle at its next push to this station.
 fn write_cores(
     run: &mut impl FnMut(&str, &[u8]) -> anyhow::Result<crate::ssh::Output>,
     exists: bool,
@@ -1057,23 +1079,202 @@ fn write_cores(
     adds: &[bool],
     tape: Option<TapeWindow>,
     high_water: Option<u64>,
+    unfinished: &mut Option<UnfinishedAdd>,
     say: &mut dyn FnMut(Progress),
 ) -> anyhow::Result<()> {
+    // The file each attempt read and the one it built: after the loop, the pair that was written.
+    let mut committed: Option<(Option<String>, String)> = None;
     edit_config_using(run, exists, |current| {
-        merge_cores_with_add_flags(current, cores, adds, tape, high_water).map(Some)
+        let new = merge_cores_with_add_flags(current, cores, adds, tape, high_water)?;
+        committed = Some((current.map(str::to_owned), new.clone()));
+        Ok(Some(new))
     })?;
     for core in cores {
         let uid = core.uid.to_string();
-        run(
+        let written = run(
             &script::helper("put-cred", &[&uid]),
             core.key.expose().as_bytes(),
         )
         .and_then(script::checked)
-        .with_context(|| format!("credential of {}", core.name))?;
+        .with_context(|| format!("credential of {}", core.name));
+        if let Err(e) = written {
+            let added: Vec<u64> = cores
+                .iter()
+                .zip(adds)
+                .filter(|(_, add)| **add)
+                .map(|(core, _)| core.uid)
+                .collect();
+            // No file before this push (a first install) has nothing to go back to: as before.
+            if let Some((Some(previous), written)) = &committed {
+                if let Some(undo) = unfinished_add(previous, written, &added) {
+                    match undo_add(run, &undo) {
+                        Undo::Restored => say(Progress::Diagnostic(
+                            "station.toml: the new cores of this push were taken back out".into(),
+                        )),
+                        Undo::Foreign => say(Progress::Diagnostic(
+                            "station.toml changed after this push wrote it: its new cores stay; \
+                             the station was asked to re-read it"
+                                .into(),
+                        )),
+                        Undo::Unreached(why) => {
+                            say(Progress::Diagnostic(format!(
+                                "station.toml: the new cores of this push could not be taken back \
+                                 yet ({why:#}); the next push to this station does it first"
+                            )));
+                            *unfinished = Some(undo);
+                        }
+                    }
+                }
+            }
+            return Err(e);
+        }
         say(Progress::step(
             Step::CoreWritten,
             format!("core {} ({}): credential written", core.name, core.uid),
         ));
+    }
+    Ok(())
+}
+
+/// This terminal's own `station.toml` commit whose added cores never got all their credentials:
+/// the sha256 of the file exactly as it was written, and that file with the added cores taken
+/// back out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnfinishedAdd {
+    /// The digest the helper's compare-and-swap checks: the take-back writes only over this file.
+    written: String,
+    /// The file to write instead.
+    undone: String,
+    /// The lowest uid the commit added: a station reporting a uid floor at or above it has read
+    /// the commit, and from then on the entries are its own.
+    lowest: u64,
+}
+
+/// Build the take-back of a commit that added `added`; `None` when it added nothing or a file does
+/// not parse (then the failure stays as it always was).
+///
+/// Only the added entries leave, and `core_uid_high_water` returns to what `previous` held: the
+/// push itself starts or reloads the station only after the credentials, so the running station
+/// has not read those uids, and no core and no report data lived under them. A take-back owed
+/// across a dropped connection checks that against the station's live floor first
+/// ([`settle_unfinished`]). An update in the same push keeps its new entry, as it did before: its
+/// credential may already be the new one, and its retry is an update again.
+fn unfinished_add(previous: &str, written: &str, added: &[u64]) -> Option<UnfinishedAdd> {
+    let lowest = *added.iter().min()?;
+    let previous: toml::Table = toml::from_str(previous).ok()?;
+    let mut file: toml::Table = toml::from_str(written).ok()?;
+    file.get_mut("core")
+        .and_then(toml::Value::as_array_mut)?
+        .retain(|entry| {
+            entry
+                .get("uid")
+                .and_then(toml::Value::as_integer)
+                .and_then(|uid| u64::try_from(uid).ok())
+                .is_none_or(|uid| !added.contains(&uid))
+        });
+    match previous.get("core_uid_high_water") {
+        Some(floor) => file.insert("core_uid_high_water".into(), floor.clone()),
+        None => file.remove("core_uid_high_water"),
+    };
+    Some(UnfinishedAdd {
+        written: format!("{:x}", Sha256::digest(written.as_bytes())),
+        undone: toml::to_string_pretty(&file).ok()?,
+        lowest,
+    })
+}
+
+/// What one take-back attempt did.
+enum Undo {
+    /// The file was still this terminal's write and now holds no entry for the added cores.
+    Restored,
+    /// Someone wrote the file since: nothing was overwritten, and the station was asked to
+    /// re-read it, so the next status lists the entries as they are and a retry allocates past them.
+    Foreign,
+    /// The server could not be asked; the take-back is still owed.
+    Unreached(anyhow::Error),
+}
+
+/// Write `undo.undone` only while `station.toml` is still exactly the file this terminal wrote
+/// (the helper's compare-and-swap on its sha256), so an entry or a credential another terminal
+/// committed since is never touched — the case #998 closed.
+fn undo_add(
+    run: &mut impl FnMut(&str, &[u8]) -> anyhow::Result<crate::ssh::Output>,
+    undo: &UnfinishedAdd,
+) -> Undo {
+    let out = match run(
+        &script::helper("put-config", &[&undo.written]),
+        undo.undone.as_bytes(),
+    ) {
+        Ok(out) => out,
+        Err(e) => return Undo::Unreached(e),
+    };
+    if script::value(&out.stdout_text(), "config") == Some("changed") {
+        // Best effort: a stopped station reads the file at its next start anyway, and a failed
+        // reload leaves the push failing exactly as it already does.
+        let _ = run(&script::helper("reload", &[]), &[]).and_then(script::checked);
+        return Undo::Foreign;
+    }
+    match script::checked(out) {
+        Ok(_) => Undo::Restored,
+        Err(e) => Undo::Unreached(e),
+    }
+}
+
+/// Take-backs owed to a station whose connection failed right after the credential write did,
+/// by its address. In memory only: a terminal restarted meanwhile leaves the entries to be retried
+/// by hand, as before.
+static UNFINISHED: std::sync::Mutex<Vec<(String, UnfinishedAdd)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// The owed take-back list, even after a panic elsewhere held its lock: each entry stands alone.
+fn unfinished_list() -> std::sync::MutexGuard<'static, Vec<(String, UnfinishedAdd)>> {
+    UNFINISHED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Settle a take-back owed to `station` before a new push reads it. A server that still cannot be
+/// reached keeps it owed and stops this push too: the push would fail on the same connection.
+///
+/// `station_floor` is the running station's reported uid floor, `None` when it cannot say. The
+/// station persists that floor at every start (`uid_history`), so a floor at or above the added
+/// uids means it read the commit meanwhile — a restart, an update, another terminal's reload — and
+/// may run a core under them: the entries then stay, as they did before #1025. An unreadable floor
+/// leaves them too.
+fn settle_unfinished(
+    station: &str,
+    station_floor: impl FnOnce() -> Option<u64>,
+    run: &mut impl FnMut(&str, &[u8]) -> anyhow::Result<crate::ssh::Output>,
+    say: &mut dyn FnMut(Progress),
+) -> anyhow::Result<()> {
+    let owed = {
+        let mut list = unfinished_list();
+        let Some(index) = list.iter().position(|(addr, _)| addr == station) else {
+            return Ok(());
+        };
+        list.remove(index).1
+    };
+    if !station_floor().is_some_and(|floor| floor < owed.lowest) {
+        say(Progress::Diagnostic(
+            "station.toml: the station may have read the unfinished cores of the previous push \
+             already; they stay"
+                .into(),
+        ));
+        return Ok(());
+    }
+    match undo_add(run, &owed) {
+        Undo::Restored => say(Progress::Diagnostic(
+            "station.toml: the unfinished cores of the previous push were taken back out".into(),
+        )),
+        Undo::Foreign => say(Progress::Diagnostic(
+            "station.toml changed since the previous push: its unfinished cores stay; the station \
+             was asked to re-read it"
+                .into(),
+        )),
+        Undo::Unreached(e) => {
+            unfinished_list().push((station.to_owned(), owed));
+            return Err(e.context("take back the unfinished cores of the previous push"));
+        }
     }
     Ok(())
 }
