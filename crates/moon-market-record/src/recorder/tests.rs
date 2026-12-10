@@ -124,6 +124,39 @@ fn failed_start_does_not_prune_trades() {
     assert_eq!(std::fs::read(&trades).unwrap(), before);
 }
 
+/// A compatible host segment can cross both edges and still carry its latest known quote.
+#[test]
+fn quotes_clip_compatible_segments_and_carry_the_lower_edge() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = tempfile::tempdir().unwrap();
+    let cfg = config(root.path());
+    std::fs::create_dir(&cfg.db_dir).unwrap();
+    crate::price::write_golden_fixture(
+        &cfg.db_dir.join(MARKET_PRICES_DB_FILE),
+        "EX-XX",
+        "XALPHAUSD",
+        NOW,
+    )
+    .unwrap();
+    let recorder = Recorder::start(cfg).unwrap();
+    let from = NOW + 1000;
+    let to = NOW + 2000;
+    let spans = recorder.quotes("ALPHA", (from, to)).unwrap();
+    let [span] = spans.as_slice() else {
+        panic!("expected one clipped span")
+    };
+    assert_eq!((span.from_ms, span.to_ms), (from, to));
+    assert_eq!(
+        span.samples
+            .iter()
+            .map(|sample| (sample.t_ms, sample.mark))
+            .collect::<Vec<_>>(),
+        [(from, 10.25), (to, 11.25)]
+    );
+}
+
 /// Any live host writer prevents the facade from opening the other files in its directory.
 #[test]
 fn host_price_and_kline_writers_exclude_the_facade_before_mutation() {

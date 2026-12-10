@@ -74,7 +74,7 @@ pub const MARKET_PRICES_DB_FILE: &str = "market_prices.sqlite";
 const LOG_TARGET: &str = legacy_log_target!();
 
 /// File two samples and a funding change using the live store's encoder and transaction.
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn write_golden_fixture(
     path: &std::path::Path,
@@ -129,6 +129,17 @@ use store::{Filed, Packed, Store};
 pub(crate) struct QuoteStore(Store);
 
 impl QuoteStore {
+    /// Keep the carried quote at the lower bound and no sample past either edge.
+    pub(crate) fn read(
+        &self,
+        exchange: &str,
+        market: &str,
+        from: i64,
+        to: i64,
+    ) -> rusqlite::Result<Vec<PriceSpan>> {
+        self.0.read_clipped(exchange, market, from, to)
+    }
+
     /// Open the same schema as the hosted price recorder.
     pub(crate) fn open(path: &std::path::Path) -> rusqlite::Result<Self> {
         Store::open(path).map(Self)

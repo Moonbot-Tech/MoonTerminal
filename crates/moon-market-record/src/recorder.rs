@@ -361,13 +361,9 @@ impl Recorder {
     pub fn quotes(&self, symbol: &str, (from, to): Span) -> Result<Vec<PriceSpan>> {
         let symbol = self.symbol(symbol)?.clone();
         self.work(move |stores| {
-            Ok(crate::price::read_at(
-                &stores.quote_path,
-                &symbol.exchange_key,
-                &symbol.market,
-                from,
-                to,
-            )?)
+            Ok(stores
+                .quotes
+                .read(&symbol.exchange_key, &symbol.market, from, to)?)
         })
     }
 
@@ -508,7 +504,6 @@ struct Stores {
     trades: LocalTradeStore,
     quotes: QuoteStore,
     bars: KlineCache,
-    quote_path: PathBuf,
     _lease: crate::sqlite::lease::PathLease,
 }
 
@@ -537,7 +532,6 @@ impl Stores {
             trades,
             quotes,
             bars,
-            quote_path,
             _lease: lease,
         })
     }

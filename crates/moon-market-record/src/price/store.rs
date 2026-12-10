@@ -65,6 +65,17 @@ pub(super) struct Store {
 }
 
 impl Store {
+    /// Read exactly the requested window on the headless writer's own connection.
+    pub(super) fn read_clipped(
+        &self,
+        exchange: &str,
+        market: &str,
+        from: i64,
+        to: i64,
+    ) -> rusqlite::Result<Vec<PriceSpan>> {
+        read_conn_within(&self.conn, exchange, market, from, to, Some((from, to)))
+    }
+
     /// Open or create the file at `path`.
     pub(super) fn open(path: &Path) -> rusqlite::Result<Self> {
         Self::init(Connection::open(path)?)
@@ -442,12 +453,29 @@ pub(super) fn read_conn(
     from_ms: i64,
     to_ms: i64,
 ) -> rusqlite::Result<Vec<PriceSpan>> {
+    read_conn_within(conn, exchange_key, market, from_ms, to_ms, None)
+}
+
+/// Apply optional clipping before merging covered ranges and reconstruct the state at each start.
+fn read_conn_within(
+    conn: &Connection,
+    exchange_key: &str,
+    market: &str,
+    from_ms: i64,
+    to_ms: i64,
+    bounds: Option<(i64, i64)>,
+) -> rusqlite::Result<Vec<PriceSpan>> {
     let keys = storage_keys(conn, exchange_key, market)?;
     let mut spans = Vec::new();
     let mut covered = Coverage::none();
     for key in keys {
         for span in read_key(conn, &key, market, from_ms, to_ms)? {
-            let uncovered = Coverage::one((span.from_ms, span.to_ms)).minus(&covered);
+            let (mut from, mut to) = (span.from_ms, span.to_ms);
+            if let Some((lower, upper)) = bounds {
+                from = from.max(lower);
+                to = to.min(upper);
+            }
+            let uncovered = Coverage::one((from, to)).minus(&covered);
             for &(from, to) in uncovered.spans() {
                 let mut samples = Vec::new();
                 if let Some(sample) = span.samples.iter().rev().find(|sample| sample.t_ms <= from) {
