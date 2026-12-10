@@ -55,23 +55,43 @@ impl PathLease {
 
 /// Resolve aliases before creating a database, including case-folding on Windows.
 fn physical_path(path: &Path) -> io::Result<PathBuf> {
+    physical_path_with(path, Path::canonicalize)
+}
+
+/// Resolve the physical path, retrying when the entry appears after the initial lookup.
+fn physical_path_with(
+    path: &Path,
+    mut canonicalize: impl FnMut(&Path) -> io::Result<PathBuf>,
+) -> io::Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
-    let canonical = match absolute.canonicalize() {
-        Ok(existing) => existing,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let parent = absolute
-                .parent()
-                .ok_or_else(|| io::Error::other("missing database parent"))?;
-            let name = absolute
-                .file_name()
-                .ok_or_else(|| io::Error::other("missing database filename"))?;
-            if absolute.symlink_metadata().is_ok() {
-                return Err(error);
-            }
-            parent.canonicalize()?.join(name)
+    let mut resolved = canonicalize(&absolute);
+    // Two retries are enough to observe a concurrent creation without spinning on a changing path.
+    for _ in 0..2 {
+        if !matches!(&resolved, Err(error) if error.kind() == io::ErrorKind::NotFound) {
+            break;
         }
-        Err(error) => return Err(error),
-    };
+        match absolute.symlink_metadata() {
+            Ok(entry) if entry.is_file() => {}
+            Ok(entry) if entry.is_symlink() => {
+                // A dangling alias must not reserve its own name in place of its target.
+                absolute.metadata()?;
+            }
+            Ok(_) => break,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let parent = absolute
+                    .parent()
+                    .ok_or_else(|| io::Error::other("missing database parent"))?;
+                let name = absolute
+                    .file_name()
+                    .ok_or_else(|| io::Error::other("missing database filename"))?;
+                resolved = Ok(parent.canonicalize()?.join(name));
+                break;
+            }
+            Err(error) => return Err(error),
+        }
+        resolved = canonicalize(&absolute);
+    }
+    let canonical = resolved?;
     #[cfg(windows)]
     let canonical = PathBuf::from(canonical.as_os_str().to_ascii_lowercase());
     Ok(canonical)
@@ -88,3 +108,6 @@ impl Drop for Reserved {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -549,8 +549,11 @@ fn host_price_and_kline_writers_exclude_the_facade_before_mutation() {
     let root = tempfile::tempdir().unwrap();
     let cfg = config(root.path());
     std::fs::create_dir(&cfg.db_dir).unwrap();
+    // Keep the path stable while the writer opens SQLite on its worker thread.
+    let quotes = cfg.db_dir.join(MARKET_PRICES_DB_FILE);
+    std::fs::File::create_new(&quotes).unwrap();
     static QUOTES: OnceLock<PathBuf> = OnceLock::new();
-    QUOTES.set(cfg.db_dir.join(MARKET_PRICES_DB_FILE)).unwrap();
+    QUOTES.set(quotes).unwrap();
     let policy = crate::price::RuntimeConfig {
         database_path: || QUOTES.get().unwrap().clone(),
         window: || crate::price::Window {
