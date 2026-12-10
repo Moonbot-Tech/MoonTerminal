@@ -1116,6 +1116,10 @@ fn write_cores(
                              the station was asked to re-read it"
                                 .into(),
                         )),
+                        Undo::Refused(why) => say(Progress::Diagnostic(format!(
+                            "station.toml: the server refused to take the new cores of this push \
+                             back out ({why:#}): they stay; the station was asked to re-read it"
+                        ))),
                         Undo::Unreached(why) => {
                             say(Progress::Diagnostic(format!(
                                 "station.toml: the new cores of this push could not be taken back \
@@ -1190,8 +1194,20 @@ enum Undo {
     /// Someone wrote the file since: nothing was overwritten, and the station was asked to
     /// re-read it, so the next status lists the entries as they are and a retry allocates past them.
     Foreign,
+    /// The helper answered and refused the write (its `die`: a lock it could not take, a file it
+    /// rejects). Asking again would get the same answer, so the take-back is not owed: the file
+    /// stays as written, as it did before #1025, and the station was asked to re-read it.
+    Refused(anyhow::Error),
     /// The server could not be asked; the take-back is still owed.
     Unreached(anyhow::Error),
+}
+
+/// Ask the station to re-read `station.toml` after a take-back that left the entries in place, so
+/// its next status lists them and a retry allocates past them. Best effort: a stopped station
+/// reads the file at its next start anyway, and a failed reload leaves the push failing exactly as
+/// it did before the take-back existed.
+fn ask_reload(run: &mut impl FnMut(&str, &[u8]) -> anyhow::Result<crate::ssh::Output>) {
+    let _ = run(&script::helper("reload", &[]), &[]).and_then(script::checked);
 }
 
 /// Write `undo.undone` only while `station.toml` is still exactly the file this terminal wrote
@@ -1209,14 +1225,19 @@ fn undo_add(
         Err(e) => return Undo::Unreached(e),
     };
     if script::value(&out.stdout_text(), "config") == Some("changed") {
-        // Best effort: a stopped station reads the file at its next start anyway, and a failed
-        // reload leaves the push failing exactly as it already does.
-        let _ = run(&script::helper("reload", &[]), &[]).and_then(script::checked);
+        ask_reload(run);
         return Undo::Foreign;
     }
+    // Only a lost transport stays owed — an error above, or a channel that closed without an exit
+    // status (the helper never answered): an answered refusal is final.
+    let answered = out.status.is_some();
     match script::checked(out) {
         Ok(_) => Undo::Restored,
-        Err(e) => Undo::Unreached(e),
+        Err(e) if !answered => Undo::Unreached(e),
+        Err(e) => {
+            ask_reload(run);
+            Undo::Refused(e)
+        }
     }
 }
 
@@ -1271,6 +1292,10 @@ fn settle_unfinished(
              was asked to re-read it"
                 .into(),
         )),
+        Undo::Refused(why) => say(Progress::Diagnostic(format!(
+            "station.toml: the server refused to take the unfinished cores of the previous push \
+             back out ({why:#}): they stay; the station was asked to re-read it"
+        ))),
         Undo::Unreached(e) => {
             unfinished_list().push((station.to_owned(), owed));
             return Err(e.context("take back the unfinished cores of the previous push"));

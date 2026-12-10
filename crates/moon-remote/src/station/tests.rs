@@ -652,6 +652,106 @@ fn a_take_back_a_dropped_connection_owed_is_settled_by_the_next_push() {
     assert_eq!(fixture.credentials[&81], b"synthetic-key-A");
 }
 
+/// A take-back the helper answered with a refusal is final, not owed: retrying it would get the
+/// same answer and block every later push to the station. The file stays as written, the station
+/// is asked to re-read it, and the next push goes on — on the immediate and the deferred path.
+#[test]
+fn a_refused_take_back_is_not_owed_and_never_blocks_the_next_push() {
+    /// The helper's `die` on a take-back file it rejects.
+    fn refused() -> crate::ssh::Output {
+        crate::ssh::Output {
+            status: Some(1),
+            stdout: Vec::new(),
+            stderr: b"station.toml lists no [[core]]".to_vec(),
+        }
+    }
+    let a = keyed_core(81, "CORE_A", "synthetic-key-A");
+    // Immediate: the take-back right after the failed credential write is refused.
+    let mut fixture = CorePushFixture {
+        config: Some(ONE_CORE.into()),
+        ..Default::default()
+    };
+    let mut puts = 0;
+    let mut unfinished = None;
+    write_cores(
+        &mut |command, stdin| {
+            if command == script::helper("put-cred", &["81"]) {
+                return Ok(failed_cred());
+            }
+            if command.starts_with(&script::helper("put-config", &[])) {
+                puts += 1;
+                if puts == 2 {
+                    return Ok(refused());
+                }
+            }
+            fixture.run(command, stdin)
+        },
+        true,
+        std::slice::from_ref(&a),
+        &[true],
+        None,
+        Some(80),
+        &mut unfinished,
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(unfinished, None);
+    assert_eq!(fixture.reloads, 1);
+    assert_eq!(
+        core_entries(fixture.config.as_ref().unwrap()),
+        [(80, "UNIT_01".to_owned()), (81, "CORE_A".to_owned())]
+    );
+
+    // Deferred: a take-back owed across a dropped connection is refused at the next push.
+    let station = "take-back-refused.invalid:22";
+    let mut fixture = CorePushFixture {
+        config: Some(ONE_CORE.into()),
+        ..Default::default()
+    };
+    let mut dropped = false;
+    let mut unfinished = None;
+    write_cores(
+        &mut |command, stdin| {
+            dropped |= command == script::helper("put-cred", &["81"]);
+            anyhow::ensure!(!dropped, "connection lost");
+            fixture.run(command, stdin)
+        },
+        true,
+        std::slice::from_ref(&a),
+        &[true],
+        None,
+        Some(80),
+        &mut unfinished,
+        &mut |_| {},
+    )
+    .unwrap_err();
+    let written = fixture.config.clone();
+    unfinished_list().push((station.to_owned(), unfinished.expect("take-back owed")));
+    settle_unfinished(
+        station,
+        || Some(80),
+        &mut |command, stdin| {
+            if command.starts_with(&script::helper("put-config", &[])) {
+                return Ok(refused());
+            }
+            fixture.run(command, stdin)
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(!unfinished_list().iter().any(|(addr, _)| addr == station));
+    assert_eq!(fixture.config, written);
+    assert_eq!(fixture.reloads, 1);
+    // The next push is not stopped by a debt: nothing is asked of the server before it.
+    settle_unfinished(
+        station,
+        || panic!("no debt left to check"),
+        &mut |command, _| panic!("no debt left to settle: {command}"),
+        &mut |_| {},
+    )
+    .unwrap();
+}
+
 /// An owed take-back is dropped, not written, once the station reports a floor at or above the
 /// added uids (it started or reloaded on the commit meanwhile and may run a core there) or cannot
 /// report one: the entries stay, as before #1025.
