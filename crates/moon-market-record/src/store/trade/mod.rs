@@ -244,9 +244,8 @@ impl DiskCeiling {
     }
 }
 
-/// The current store layout. Version 2 is the only supported destructive migration.
+/// The current store layout. Other versions with recognized tables are reset on open.
 const SCHEMA_VERSION: i32 = 3;
-const LEGACY_SCHEMA_VERSION: i32 = 2;
 
 /// One persisted span, as read back.
 #[derive(Clone, Debug)]
@@ -733,8 +732,10 @@ fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let conn = &tx;
     let version = validated_version(conn)?;
-    if version == LEGACY_SCHEMA_VERSION {
-        log::info!(target: LOG_TARGET, "trade cache: layout {version} → {SCHEMA_VERSION}, spans dropped");
+    if version != SCHEMA_VERSION {
+        if version != 0 {
+            log::info!(target: LOG_TARGET, "trade cache: layout {version} → {SCHEMA_VERSION}, resetting spans");
+        }
         conn.execute_batch("DROP TABLE IF EXISTS spans; DROP TABLE IF EXISTS packs;")?;
     }
     // A first open of a large file builds the range indexes; say how long that took, once.
@@ -796,10 +797,6 @@ fn validated_version(conn: &rusqlite::Connection) -> rusqlite::Result<i32> {
             )),
         )
     };
-    if !matches!(version, 0 | LEGACY_SCHEMA_VERSION | SCHEMA_VERSION) {
-        return Err(foreign());
-    }
-
     let mut statement = conn.prepare(
         "SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view', 'trigger')
          AND name NOT GLOB 'sqlite_*'",
@@ -809,12 +806,12 @@ fn validated_version(conn: &rusqlite::Connection) -> rusqlite::Result<i32> {
     while let Some(row) = rows.next()? {
         let name: String = row.get(0)?;
         let kind: String = row.get(1)?;
-        if version == 0 || kind != "table" || !trade_table_matches(conn, &name, version)? {
+        if kind != "table" || !trade_table_matches(conn, &name, version)? {
             return Err(foreign());
         }
         has_spans |= name == "spans";
     }
-    if version != 0 && !has_spans {
+    if version == SCHEMA_VERSION && !has_spans {
         return Err(foreign());
     }
     Ok(version)
@@ -857,7 +854,7 @@ fn trade_table_matches(
     let actual = actual
         .iter()
         .map(|(name, ty, pk, hidden)| (name.as_str(), ty.as_str(), *pk, *hidden));
-    if table == "spans" && version == LEGACY_SCHEMA_VERSION && expected.len() == actual.len() + 1 {
+    if table == "spans" && version != SCHEMA_VERSION && expected.len() == actual.len() + 1 {
         return Ok(actual.eq(KEY
             .iter()
             .copied()

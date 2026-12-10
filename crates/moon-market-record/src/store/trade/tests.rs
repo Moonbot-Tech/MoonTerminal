@@ -1263,7 +1263,7 @@ fn the_known_v2_layout_is_reset_at_open() {
 /// Version stamps alone must never authorize resetting a foreign database.
 #[test]
 fn foreign_trade_files_are_rejected_without_dropping_tables() {
-    for version in [0, LEGACY_SCHEMA_VERSION, SCHEMA_VERSION, 99] {
+    for version in [0, 2, SCHEMA_VERSION, 99] {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE spans(marker TEXT); INSERT INTO spans VALUES('UNIT_01');")
             .unwrap();
@@ -1282,14 +1282,54 @@ fn foreign_trade_files_are_rejected_without_dropping_tables() {
         );
     }
 
-    let conn = conn();
-    conn.pragma_update(None, "user_version", 99).unwrap();
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE unrelated(marker TEXT); INSERT INTO unrelated VALUES('UNIT_01');",
+    )
+    .unwrap();
     assert!(init_schema(&conn).is_err());
     assert_eq!(
-        conn.query_row("SELECT count(*) FROM packs", [], |row| row.get::<_, i64>(0))
+        conn.query_row("SELECT marker FROM unrelated", [], |row| row
+            .get::<_, String>(0))
             .unwrap(),
-        0
+        "UNIT_01"
     );
+}
+
+/// A pre-version crash or a historical stamp can leave tables the store can safely reset.
+#[test]
+fn resets_recognized_trade_tables_with_unstamped_or_older_layouts() {
+    for version in [0, 1, 2] {
+        let conn = conn();
+        insert_span(
+            &conn,
+            "CORE_A",
+            "XALPHA",
+            1000,
+            2000,
+            &[tick(1500, Side::Buy)],
+            TileSource::Core,
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM packs", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        conn.pragma_update(None, "user_version", version).unwrap();
+        init_schema(&conn).unwrap();
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM packs", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
 }
 
 /// The offset-walk repair drops Gate futures VENUE spans once: the core's own spans of the same
