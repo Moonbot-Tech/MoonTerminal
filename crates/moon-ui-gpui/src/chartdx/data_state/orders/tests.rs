@@ -156,6 +156,7 @@ fn bench_goal_b_order_labels_revision() {
                 "XALPHAUSDT",
                 &theme,
                 Some(1.0),
+                false,
                 0.0,
                 None,
                 None,
@@ -196,6 +197,7 @@ fn only_a_holders_entry_line_states_its_age() {
         "XALPHAUSDT",
         &theme,
         None,
+        false,
         0.0,
         None,
         None,
@@ -230,6 +232,7 @@ fn only_a_holders_entry_line_states_its_age() {
         "XALPHAUSDT",
         &theme,
         None,
+        false,
         0.0,
         None,
         None,
@@ -321,6 +324,7 @@ fn order_captions_subtract_the_round_trip_commission() {
         "XALPHAUSDT",
         &theme,
         None,
+        false,
         0.11,
         None,
         None,
@@ -338,4 +342,60 @@ fn order_captions_subtract_the_round_trip_commission() {
     assert!(sell.contains("19.89"), "sell caption {sell}");
     let stop = text(crate::chartdx::PRIO_STOP_PCT);
     assert!(stop.contains("10.11"), "stop caption {stop}");
+}
+
+/// Regression target (#1593): a coin-margined exit size is coins at the ENTRY, and the take-profit
+/// caption still shows the contracts' fixed USD value. Ten $100 contracts long from 100 000 are
+/// 0.01 coins at the entry and $1 000 whatever the take; on a linear market the same 0.01 coins
+/// read $1 100 at a take of 110 000.
+///
+/// Mutation: price the inverse caption at the take (it reads $1 100), or at the dragged entry.
+#[test]
+fn an_inverse_take_caption_shows_the_contracts_value() {
+    let mut order = row(1, false);
+    order.is_short = false;
+    order.buy_price = 100_000.0;
+    order.sell_price = 110_000.0;
+    order.size = 0.01;
+    order.remaining_size = 0.01;
+    let mut store = OrderLineStore::default();
+    store.update(&[order], 0);
+    let theme = moon_core::config::ChartTheme::default();
+    let (mut labels, mut book) = (Vec::new(), Vec::new());
+    let caption = |labels: &[crate::chartdx::hits::OrderLabel]| {
+        labels
+            .iter()
+            .find(|l| l.priority == crate::chartdx::PRIO_SELL_SIZE)
+            .map(|l| l.text.clone())
+            .unwrap_or_default()
+    };
+    for (inverse, preview, expected) in [
+        (true, None, 1_000.0),
+        (
+            true,
+            Some((1, moon_core::session::order_lines::LineKind::Buy, 90_000.0)),
+            1_000.0,
+        ),
+        (false, None, 1_100.0),
+    ] {
+        build_order_labels(
+            &mut labels,
+            &mut book,
+            &store,
+            "XALPHAUSDT",
+            &theme,
+            Some(1.0),
+            inverse,
+            0.0,
+            preview,
+            None,
+            &[],
+            0,
+        );
+        assert_eq!(
+            caption(&labels),
+            super::fmt_usd(expected),
+            "inverse={inverse} preview={preview:?}"
+        );
+    }
 }

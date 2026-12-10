@@ -57,7 +57,10 @@ use identity::{api_days_and_unlimited, kept_at_unix};
 #[cfg(test)]
 use news_trace::{problems_supported, wire_text};
 #[cfg(test)]
-use orders::{armed_unfixed_stop_price, stop_distance_pct, stop_loss_line_price};
+use orders::{
+    armed_unfixed_stop_price, contract_qty_in_coins, exit_leg_conversion_price, stop_distance_pct,
+    stop_loss_line_price,
+};
 #[cfg(test)]
 use wallet::display_folder_paths;
 
