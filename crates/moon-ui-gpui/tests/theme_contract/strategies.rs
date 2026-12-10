@@ -557,6 +557,23 @@ fn strategy_counter_words_surround_on_then_total_in_every_locale() {
     }
 }
 
+/// Dropping the filtered folder total at either adapter boundary hides its fraction.
+#[test]
+fn populated_folder_headings_keep_the_filtered_total() {
+    let shape = code_only(&read_src("strategies/tree/moon/shape.rs"));
+    let rows = code_only(&read_src("strategies/tree/moon/rows.rs"));
+    let folder = braced_body(&shape, "NodeData::Folder");
+    let folder_row = chain_between(
+        &rows,
+        "NodeData::Folder",
+        "NodeData::Strategy",
+        "folder row",
+    );
+    assert!(shape.contains("let (active, total) = counts.for_path(&path);"));
+    assert!(folder.contains("total,"));
+    assert!(folder_row.contains("RowCounts::subtree(*active, *total, None, *engine)"));
+}
+
 /// Raw shortcuts belong only to the focused Strategies tree, and both keyboard and footer Copy
 /// must prefer the last clicked folder/core over a stale strategy selection.
 #[test]

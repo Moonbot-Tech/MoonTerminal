@@ -36,6 +36,8 @@ pub(crate) enum NodeData {
         path: Vec<String>,
         label: String,
         active: Option<usize>,
+        /// Strategies under this folder after applying the count filter.
+        total: usize,
         /// Whether a click selected the folder for highlighting and Ctrl+C folder copying.
         selected: bool,
         /// Summary of covered strategies' displayed checkboxes, not of `active`/`total`.
@@ -94,8 +96,8 @@ pub(crate) struct TreeRows {
 }
 
 impl TreeRows {
-    /// Measure headings when a fresh tree build is installed, using Deleted counts even when
-    /// their folders were omitted by the builder under collapsed cores.
+    /// Measure headings from core roots because a folder's filtered counts are subsets of its
+    /// core's. Include Deleted counts even when the builder omits their folders under collapsed cores.
     pub(in crate::strategies) fn new(
         nodes: HashMap<SharedString, NodeData>,
         view: &StrategiesView,

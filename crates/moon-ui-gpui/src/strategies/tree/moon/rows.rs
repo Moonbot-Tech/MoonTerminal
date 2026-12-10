@@ -66,7 +66,7 @@ pub(super) fn render_row(
                 *checked,
                 indent,
                 label.clone(),
-                RowCounts::subtree(*active, Some(*total), Some(*open_orders), *engine),
+                RowCounts::subtree(*active, *total, Some(*open_orders), *engine),
                 &rows.headings,
                 // A core with no strategy is dimmed: it is somewhere to create one, not a unit
                 // that trades.
@@ -92,6 +92,7 @@ pub(super) fn render_row(
             path,
             label,
             active,
+            total,
             selected,
             checked,
             engine,
@@ -110,7 +111,7 @@ pub(super) fn render_row(
                 // An empty one shows no numbers at all rather than `0/0`: there is nothing to
                 // count, and the slot's tooltip says what the row is instead.
                 match fill.has_contents() {
-                    true => RowCounts::subtree(*active, None, None, *engine),
+                    true => RowCounts::subtree(*active, *total, None, *engine),
                     false => RowCounts::empty_folder(fill.empty_tip()),
                 },
                 &rows.headings,

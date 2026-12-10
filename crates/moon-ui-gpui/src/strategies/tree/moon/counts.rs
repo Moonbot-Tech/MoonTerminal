@@ -52,11 +52,11 @@ pub(super) struct RowCounts {
 impl RowCounts {
     /// Counters for a core or folder heading, whose numbers cover its whole subtree.
     ///
-    /// Folders carry only their running count. A stopped engine supplies a confirmed zero, and
-    /// an unknown engine can still leave the running count unreported.
+    /// Folders share the running and total columns without an order count. A stopped engine
+    /// supplies a confirmed zero, and an unknown engine can leave the running count unreported.
     pub(super) fn subtree(
         active: Option<usize>,
-        total: Option<usize>,
+        total: usize,
         open_orders: Option<usize>,
         engine: Option<bool>,
     ) -> Self {
@@ -67,7 +67,7 @@ impl RowCounts {
         };
         Self {
             on: CountValue::running(active),
-            total,
+            total: Some(total),
             orders: CountValue::orders(open_orders),
             tip: SharedString::from(if open_orders.is_some_and(|n| n > 0) {
                 format!(
@@ -207,7 +207,7 @@ impl HeadingColumns {
     pub(super) fn render(&self, counts: &RowCounts, compact: bool, step: f32, app: &App) -> Div {
         let p = MoonPalette::active(app);
         let primary = CounterText {
-            color: if counts.total == Some(0) {
+            color: if counts.total == Some(0) && counts.orders != CountValue::Blank {
                 p.text_faint
             } else {
                 p.text_muted
@@ -233,9 +233,9 @@ impl HeadingColumns {
         h_flex()
             .flex_none()
             .items_center()
-            .child(primary.label(pre, fraction, false, app))
+            .child(primary.label("heading-pre", pre, fraction, false, app))
             .child(primary.number("heading-on", counts.on, self.on, true, app))
-            .child(primary.label(mid, fraction, true, app))
+            .child(primary.label("heading-mid", mid, fraction, true, app))
             .child(primary.number(
                 "heading-total",
                 counts.total.map_or(CountValue::Blank, CountValue::Number),
@@ -243,10 +243,11 @@ impl HeadingColumns {
                 false,
                 app,
             ))
-            .child(primary.label(post, fraction, false, app))
+            .child(primary.label("heading-post", post, fraction, false, app))
             .child(div().flex_none().w(design::ui_px(app, gap)))
             .child(orders.number("heading-orders", counts.orders, self.orders, true, app))
             .child(orders.label(
+                "heading-orders-unit",
                 unit,
                 matches!(counts.orders, CountValue::Number(_)),
                 false,
@@ -314,15 +315,26 @@ impl CounterText {
     }
 
     /// Draw an optional localized word in its padded column.
-    fn label(&self, label: &LabelCell, show: bool, center: bool, app: &App) -> Div {
+    fn label(
+        &self,
+        selector: &'static str,
+        label: &LabelCell,
+        show: bool,
+        center: bool,
+        app: &App,
+    ) -> Div {
         h_flex()
+            .debug_selector(|| selector.into())
             .flex_none()
             .w(label.width)
             .pl(label.left)
             .pr(label.right)
             .when(center, |cell| cell.justify_center())
             .when(show && !label.text.is_empty(), |cell| {
-                cell.child(self.text(label.text.clone(), app))
+                cell.child(
+                    self.text(label.text.clone(), app)
+                        .debug_selector(|| format!("{selector}-text")),
+                )
             })
     }
 

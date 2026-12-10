@@ -349,6 +349,7 @@ fn folder_node(core: CoreId, path: &[&str]) -> NodeData {
         path: path.iter().map(|p| (*p).to_string()).collect(),
         label: "folder".into(),
         active: None,
+        total: 0,
         selected: false,
         checked: false,
         engine: None,
@@ -454,31 +455,35 @@ fn preview_closures_wire_drag_chip_confinement() {
 #[test]
 fn subtree_tooltip_names_counts_and_open_orders_when_present() {
     let _locale = crate::test_locale::force("en");
-    let with_orders = RowCounts::subtree(Some(1), Some(2), Some(3), None);
+    let with_orders = RowCounts::subtree(Some(1), 2, Some(3), None);
     let counts_tip = rust_i18n::t!("strat.tree_counts_tip_running").to_string();
     let orders_tip = rust_i18n::t!("strat.tree_open_orders_tip").to_string();
     assert!(with_orders.tip.to_string().contains(&counts_tip));
     assert!(with_orders.tip.to_string().contains(&orders_tip));
 
-    let without_orders = RowCounts::subtree(Some(1), Some(2), Some(0), None);
+    let without_orders = RowCounts::subtree(Some(1), 2, Some(0), None);
     assert_eq!(without_orders.tip.to_string(), counts_tip);
     assert_eq!(without_orders.orders, CountValue::Dash);
 }
 
-/// A folder would claim an unavailable order count if it used the core's no-orders dash.
+/// A populated folder needs its denominator and must leave the core-only orders cells blank.
 #[test]
 fn subtree_counts_keep_running_total_and_orders_in_separate_cells() {
     let _locale = crate::test_locale::force("en");
-    let core = RowCounts::subtree(Some(54), Some(57), Some(50), Some(true));
+    let core = RowCounts::subtree(Some(54), 57, Some(50), Some(true));
     assert_eq!(core.on, CountValue::Number(54));
     assert_eq!(core.total, Some(57));
     assert_eq!(core.orders, CountValue::Number(50));
-    let folder = RowCounts::subtree(Some(3), None, None, Some(true));
+    let folder = RowCounts::subtree(Some(3), 4, None, Some(true));
     assert_eq!(folder.on, CountValue::Number(3));
-    assert_eq!(folder.total, None);
+    assert_eq!(folder.total, Some(4));
     assert_eq!(folder.orders, CountValue::Blank);
-    // A stopped engine runs nothing, whatever is ticked — the same zero as before the rewording.
-    let stopped = RowCounts::subtree(Some(0), Some(38), Some(0), Some(false));
+    let empty_folder = RowCounts::empty_folder(None);
+    assert_eq!(empty_folder.on, CountValue::Blank);
+    assert_eq!(empty_folder.total, None);
+    assert_eq!(empty_folder.orders, CountValue::Blank);
+    // A stopped engine runs nothing, whatever is ticked.
+    let stopped = RowCounts::subtree(Some(0), 38, Some(0), Some(false));
     assert_eq!(stopped.on, CountValue::Number(0));
     assert_eq!(stopped.total, Some(38));
     assert_eq!(stopped.orders, CountValue::Dash);
@@ -554,19 +559,15 @@ mod core_row_layout {
             let (depth, counts, pill) = match self.heading {
                 Heading::CoreWide => (
                     1.,
-                    RowCounts::subtree(Some(999), Some(999), Some(99), Some(true)),
+                    RowCounts::subtree(Some(999), 999, Some(99), Some(true)),
                     Some(EnginePill::Running),
                 ),
                 Heading::CoreShort => (
                     1.,
-                    RowCounts::subtree(Some(0), Some(8), Some(0), Some(false)),
+                    RowCounts::subtree(Some(0), 8, Some(0), Some(false)),
                     Some(EnginePill::Stopped),
                 ),
-                Heading::Folder => (
-                    2.,
-                    RowCounts::subtree(Some(6), None, None, Some(true)),
-                    None,
-                ),
+                Heading::Folder => (2., RowCounts::subtree(Some(6), 16, None, Some(true)), None),
                 Heading::Deleted => (2., RowCounts::deleted(1024), None),
                 Heading::Stopped => (0., RowCounts::single(2), None),
             };
@@ -655,6 +656,7 @@ mod core_row_layout {
                     Heading::Stopped,
                 ] {
                     let is_core = matches!(heading, Heading::CoreWide | Heading::CoreShort);
+                    let is_folder = matches!(heading, Heading::Folder);
                     let window = cx.open_window(gpui::size(px(width), px(120.0)), |_, _| Host {
                         heading,
                         width,
@@ -676,9 +678,16 @@ mod core_row_layout {
                     let counts = get("heading-counts");
                     let run = get("heading-run");
                     let on = get("heading-on");
+                    let mid = get("heading-mid");
                     let total = get("heading-total");
+                    let post = get("heading-post");
                     let orders = get("heading-orders");
-                    let edges = [on.right(), total.origin.x, orders.right(), run.origin.x];
+                    let unit = get("heading-orders-unit");
+                    let edges = (
+                        [on, mid, total, post, orders, unit]
+                            .map(|cell| (cell.origin.x, cell.right())),
+                        run.origin.x,
+                    );
                     assert_eq!(
                         *expected.get_or_insert(edges),
                         edges,
@@ -695,14 +704,22 @@ mod core_row_layout {
                         on.right(),
                         "on count lost right alignment ({at})"
                     );
-                    if is_core {
-                        let pill = get("heading-pill");
+                    if is_core || is_folder {
+                        let mid_text = get("heading-mid-text");
                         let total_text = get("heading-total-text");
-                        let orders_text = get("heading-orders-text");
+                        assert!(before(on_text, mid_text) && before(mid_text, total_text));
                         assert_eq!(
                             total_text.origin.x, total.origin.x,
                             "total lost left alignment ({at})"
                         );
+                        assert!(
+                            total_text.right() <= total.right(),
+                            "total exceeded its measured cell ({at})"
+                        );
+                    }
+                    if is_core {
+                        let pill = get("heading-pill");
+                        let orders_text = get("heading-orders-text");
                         assert_eq!(
                             orders_text.right(),
                             orders.right(),
@@ -710,7 +727,6 @@ mod core_row_layout {
                         );
                         assert!(
                             on_text.origin.x >= on.origin.x
-                                && total_text.right() <= total.right()
                                 && orders_text.origin.x >= orders.origin.x,
                             "count text exceeded its measured cell ({at})"
                         );
@@ -733,6 +749,21 @@ mod core_row_layout {
                                 "badge used the caption's room ({at})"
                             );
                         }
+                    }
+                    if is_folder {
+                        assert!(
+                            visual.debug_bounds("heading-orders-text").is_none(),
+                            "folder drew orders ({at})"
+                        );
+                        assert!(
+                            visual.debug_bounds("heading-orders-unit-text").is_none(),
+                            "folder drew an order unit ({at})"
+                        );
+                        assert_eq!(
+                            visual.debug_bounds("heading-post-text").is_some(),
+                            !compact_headings(width) && language.code() != "zh",
+                            "folder suffix visibility ({at})"
+                        );
                     }
                     assert!(
                         cells.windows(2).all(|pair| before(pair[0], pair[1])),

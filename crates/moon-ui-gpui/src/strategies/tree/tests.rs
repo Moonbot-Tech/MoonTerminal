@@ -102,6 +102,7 @@ impl Render for StratDragHarness {
             path: vec!["desk".into(), "live".into()],
             label: "folder".into(),
             active: None,
+            total: 0,
             selected: false,
             checked: false,
             engine: None,
