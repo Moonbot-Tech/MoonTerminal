@@ -131,9 +131,22 @@ pub enum MouseGestureBinding {
     LeftShiftDouble,
     /// Delphi: `Alt_Dbl`.
     LeftAltDouble,
+    /// The mouse's first side (thumb) button, which the platform calls "back": Windows
+    /// `XBUTTON1`, X11 button 8, macOS button number 3. No modifier.
+    ///
+    /// Moonbot has no such gesture — its `TOrderReplaceClick` list ends at `Alt_Dbl` — so this and
+    /// [`Self::Mouse5`] live only in the terminal's own `hotkeys.toml`. They sit outside
+    /// [`Self::ALL`] on purpose: that list is the wire ordinal, and a core handed byte 16 would
+    /// store a gesture its own window cannot show.
+    Mouse4,
+    /// The second side button, "forward": Windows `XBUTTON2`, X11 button 9, macOS button number
+    /// 4. No modifier.
+    Mouse5,
 }
 
 impl MouseGestureBinding {
+    /// Moonbot's sixteen gestures, in its own order: a gesture's position here IS the byte the core
+    /// stores for it, which is why the side buttons are not in it. See [`Self::TERMINAL`].
     pub const ALL: [Self; 16] = [
         Self::None,
         Self::LeftDouble,
@@ -153,8 +166,37 @@ impl MouseGestureBinding {
         Self::LeftAltDouble,
     ];
 
-    pub fn moonbot_name(self) -> &'static str {
-        match self {
+    /// Every gesture the terminal's own bindings can hold: Moonbot's list followed by the two side
+    /// buttons.
+    ///
+    /// What the terminal's Hotkeys page offers, and what a `hotkeys.toml` value is read against. A
+    /// surface that writes the CORE's gestures (the core's own settings window, the pull from the
+    /// core) keeps to [`Self::ALL`].
+    pub const TERMINAL: [Self; 18] = [
+        Self::None,
+        Self::LeftDouble,
+        Self::LeftCtrl,
+        Self::LeftShift,
+        Self::LeftAlt,
+        Self::Middle,
+        Self::MiddleCtrl,
+        Self::MiddleShift,
+        Self::MiddleAlt,
+        Self::RightDouble,
+        Self::RightCtrl,
+        Self::RightShift,
+        Self::RightAlt,
+        Self::LeftCtrlDouble,
+        Self::LeftShiftDouble,
+        Self::LeftAltDouble,
+        Self::Mouse4,
+        Self::Mouse5,
+    ];
+
+    /// Moonbot's `TOrderReplaceClick` name, or `None` for a side button, which Moonbot does not
+    /// have.
+    pub fn moonbot_name(self) -> Option<&'static str> {
+        Some(match self {
             Self::None => "None_Click",
             Self::LeftDouble => "Dbl_Click",
             Self::LeftCtrl => "CTRL_Click",
@@ -171,7 +213,8 @@ impl MouseGestureBinding {
             Self::LeftCtrlDouble => "CTRL_Dbl",
             Self::LeftShiftDouble => "Shift_Dbl",
             Self::LeftAltDouble => "Alt_Dbl",
-        }
+            Self::Mouse4 | Self::Mouse5 => return None,
+        })
     }
 
     pub fn label(self) -> &'static str {
@@ -192,6 +235,8 @@ impl MouseGestureBinding {
             Self::LeftCtrlDouble => "Ctrl+Left dbl",
             Self::LeftShiftDouble => "Shift+Left dbl",
             Self::LeftAltDouble => "Alt+Left dbl",
+            Self::Mouse4 => "Mouse 4",
+            Self::Mouse5 => "Mouse 5",
         }
     }
 
@@ -199,9 +244,13 @@ impl MouseGestureBinding {
     ///
     /// Both surfaces that offer the list draw it this way — a trader reads one of them beside
     /// Moonbot's dialog, where `Ctrl+Left` alone does not match `CTRL_Click` on sight. Built here
-    /// rather than at each call site so the two cannot drift.
+    /// rather than at each call site so the two cannot drift. A side button has no Moonbot name, so
+    /// it carries none rather than an invented one.
     pub fn menu_label(self) -> String {
-        format!("{} ({})", self.label(), self.moonbot_name())
+        match self.moonbot_name() {
+            Some(name) => format!("{} ({name})", self.label()),
+            None => self.label().to_string(),
+        }
     }
 
     pub fn config_value(self) -> &'static str {
@@ -222,11 +271,15 @@ impl MouseGestureBinding {
             Self::LeftCtrlDouble => "left-ctrl-double",
             Self::LeftShiftDouble => "left-shift-double",
             Self::LeftAltDouble => "left-alt-double",
+            Self::Mouse4 => "mouse4",
+            Self::Mouse5 => "mouse5",
         }
     }
 
+    /// The gesture a `hotkeys.toml` value names, over [`Self::TERMINAL`] so a side button survives
+    /// the round trip.
     pub fn from_config_value(value: &str) -> Option<Self> {
-        Self::ALL
+        Self::TERMINAL
             .into_iter()
             .find(|gesture| gesture.config_value() == value)
     }

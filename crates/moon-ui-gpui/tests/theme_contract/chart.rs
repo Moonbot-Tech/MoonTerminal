@@ -1083,6 +1083,7 @@ fn chart_presses_are_counted_per_panel_before_a_gesture_reads_them() {
         "pub(super) fn mouse_down_left(",
         "pub(super) fn mouse_down_right(",
         "pub(super) fn mouse_down_middle(",
+        "pub(super) fn mouse_down_side(",
     ] {
         let body = braced_body(&source, signature);
         // Substring, not a formatted call: `rustfmt` splits this call across lines as its argument
@@ -1479,6 +1480,13 @@ fn move_gestures_stay_a_click_on_every_button() {
             "the {button} button must offer its press to the move gestures"
         );
     }
+    // The two side buttons share one handler, which passes the button it read off the event, so
+    // the literal above cannot see it.
+    let side = braced_body(&source, "pub(super) fn mouse_down_side(");
+    assert!(
+        side.contains("try_move_orders_click(button"),
+        "the side buttons must offer their press to the move gestures"
+    );
     let trade = code_only(&read_src("panels/chart/trade.rs"));
     let drag = braced_body(&trade, "pub(super) fn try_start_order_drag(");
     assert!(

@@ -341,6 +341,45 @@ fn placement_gestures_split_side_and_pending() {
     );
 }
 
+/// The side buttons place a long and a short each on their own button, and only unmodified (#1626).
+///
+/// Plausible breakage: crossing `Back`/`Forward` in `gesture_matches` opens the opposite side on
+/// every press; dropping the `clear` test lets a Ctrl+side press, which no row offers, open a
+/// position too.
+#[test]
+fn side_buttons_place_their_own_side_and_only_unmodified() {
+    let hk = HotkeysConfig {
+        buy_set_click: MouseGestureBinding::Mouse4,
+        short_set_click: MouseGestureBinding::Mouse5,
+        ..Default::default()
+    };
+    let intent =
+        |button, modifiers, clicks| super::placement_intent(&hk, button, modifiers, clicks);
+    let long = Some(moon_core::config::Placement {
+        short: false,
+        pending: false,
+    });
+    let short = Some(moon_core::config::Placement {
+        short: true,
+        pending: false,
+    });
+
+    assert_eq!(
+        intent(TradeMouseButton::Back, Modifiers::default(), 1),
+        long
+    );
+    assert_eq!(
+        intent(TradeMouseButton::Forward, Modifiers::default(), 1),
+        short
+    );
+    assert_eq!(intent(TradeMouseButton::Back, M::control(), 1), None);
+    // The bindings name the side buttons, so the middle button is not theirs.
+    assert_eq!(
+        intent(TradeMouseButton::Middle, Modifiers::default(), 1),
+        None
+    );
+}
+
 /// A press held by two placement rows goes to the EARLIER row, and that order is the one the
 /// settings page's clash caption reports.
 ///
