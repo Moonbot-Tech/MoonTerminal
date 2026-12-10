@@ -5,16 +5,49 @@
 //! tuner's fetch job, the coordination tick — and none of them may open the file: a setting
 //! the tab just flipped must be what the next request is built with.
 
+use std::sync::{LazyLock, OnceLock};
+
+use moon_market_record::settings::LiveWindow;
+
 use crate::station_api::TapeWindow;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
+
+/// One live handle for both recorders and the application settings controls.
+pub(in crate::market) fn live_window() -> &'static LiveWindow {
+    static WINDOW: LazyLock<LiveWindow> = LazyLock::new(|| {
+        LiveWindow::new(
+            crate::config::storage::DEFAULT_TRADE_MARGIN_S,
+            crate::db::tuner::ticks::tail::DEFAULT_MIN_TAIL_S,
+            crate::config::storage::DEFAULT_LONG_POSITION_MIN,
+            crate::station_api::DEFAULT_MAX_AGE_DAYS,
+            crate::market::tape_recorder::catchup::window_changed,
+        )
+    });
+    &WINDOW
+}
+
+/// Load the two storage settings before the first replay read or edit.
+pub(in crate::market) fn window_settings() -> &'static LiveWindow {
+    static INIT: OnceLock<()> = OnceLock::new();
+    let window = live_window();
+    INIT.get_or_init(|| {
+        let cfg = crate::config::storage::load();
+        window.initialize_replay(cfg.trade_replay.margin_s, cfg.trade_replay.long_position_min);
+        // Once per launch, so a file migrated from `margin_min` shows what it was read as.
+        log::info!(
+            "[x] trade-replay settings: margin {} s, long position from {} min",
+            cfg.trade_replay.margin_s,
+            cfg.trade_replay.long_position_min
+        );
+    });
+    window
+}
 
 /// Return the live tape window in the station API's seconds and minutes.
 pub fn window() -> TapeWindow {
-    init();
+    let window = window_settings();
     TapeWindow {
-        margin_s: MARGIN_S.load(Ordering::Relaxed),
-        long_position_min: LONG_POSITION_MIN.load(Ordering::Relaxed),
+        margin_s: window.margin_s(),
+        long_position_min: window.long_position_min(),
     }
 }
 
@@ -35,51 +68,19 @@ pub fn normalize(window: TapeWindow) -> TapeWindow {
     }
 }
 
-/// Live value of `[trade_replay] margin_s` — how many seconds of prints a window asks for
-/// around a trade, per end ([`super::ReplayWindow::margin_ms`]).
-static MARGIN_S: AtomicU32 = AtomicU32::new(crate::config::storage::DEFAULT_TRADE_MARGIN_S);
-/// Live value of `[trade_replay] long_position_min`.
-static LONG_POSITION_MIN: AtomicU32 =
-    AtomicU32::new(crate::config::storage::DEFAULT_LONG_POSITION_MIN);
-static INIT: OnceLock<()> = OnceLock::new();
-/// Process-wide tuner floor pushed by the station's controller, independent of local storage.
-static MIN_TAIL_S: AtomicU32 = AtomicU32::new(crate::db::tuner::ticks::tail::DEFAULT_MIN_TAIL_S);
-
 /// Apply the floor, invalidating catch-up only when the recorded horizon changes.
 pub fn set_min_tail_s(s: u32) {
-    use crate::db::tuner::ticks::tail::{clamp_min_tail_s, record_tail_ms};
-    let margin = margin_ms();
-    let s = clamp_min_tail_s(s);
-    let before = MIN_TAIL_S.swap(s, Ordering::Relaxed);
-    if record_tail_ms(before, margin) != record_tail_ms(s, margin) {
-        crate::market::tape_recorder::catchup::window_changed();
-    }
+    window_settings().set_min_tail_s(s);
 }
 
 /// Current process-wide tuner floor in seconds.
 pub fn min_tail_s() -> u32 {
-    MIN_TAIL_S.load(Ordering::Relaxed)
+    live_window().min_tail_s()
 }
 
 /// Tail required by both the recorder and the tuner, including the configured margin.
 pub fn record_tail_ms() -> i64 {
-    crate::db::tuner::ticks::tail::record_tail_ms(min_tail_s(), margin_ms())
-}
-
-/// Load the file into the cells once; every setter calls it first, or the file's value would
-/// land on top of the tab's on the first read.
-fn init() {
-    INIT.get_or_init(|| {
-        let cfg = crate::config::storage::load();
-        MARGIN_S.store(cfg.trade_replay.margin_s, Ordering::Relaxed);
-        LONG_POSITION_MIN.store(cfg.trade_replay.long_position_min, Ordering::Relaxed);
-        // Once per launch, so a file migrated from `margin_min` shows what it was read as.
-        log::info!(
-            "[x] trade-replay settings: margin {} s, long position from {} min",
-            cfg.trade_replay.margin_s,
-            cfg.trade_replay.long_position_min
-        );
-    });
+    window_settings().record_tail_ms()
 }
 
 /// The configured margin, in milliseconds — what every new [`super::ReplayWindow`] is built
@@ -88,8 +89,7 @@ fn init() {
 /// position carries the whole run-up and tail — a long one gets the margin on both sides of each
 /// end ([`super::ReplayWindow::focus_spans`]).
 pub fn margin_ms() -> i64 {
-    init();
-    i64::from(MARGIN_S.load(Ordering::Relaxed)) * 1_000
+    window_settings().margin_ms()
 }
 
 /// Move the live margin; the Storage tab writes `storage.toml` beside this. Windows already open
@@ -98,11 +98,7 @@ pub fn margin_ms() -> i64 {
 /// the file is on load, so the cell never holds a value the tab cannot show.
 /// A changed effective value invalidates the station's settled catch-up windows.
 pub fn set_margin_s(secs: u32) {
-    init();
-    let secs = crate::config::storage::snap_trade_margin_s(secs);
-    if MARGIN_S.swap(secs, Ordering::Relaxed) != secs {
-        crate::market::tape_recorder::catchup::window_changed();
-    }
+    window_settings().set_margin_s(crate::config::storage::snap_trade_margin_s(secs));
 }
 
 /// How long a position must be held to be walked as its two ends — `[trade_replay]
@@ -111,19 +107,14 @@ pub fn set_margin_s(secs: u32) {
 /// window from then on, like the margin: a request is clustered, walked, judged and drawn at
 /// different moments, and every one of them must split it the same way.
 pub fn long_position_ms() -> i64 {
-    init();
-    i64::from(LONG_POSITION_MIN.load(Ordering::Relaxed)) * 60_000
+    window_settings().long_position_ms()
 }
 
 /// Move the live threshold; the Storage tab writes `storage.toml` beside this. Bounded like
 /// the file is on load.
 /// A changed effective value invalidates the station's settled catch-up windows.
 pub fn set_long_position_min(minutes: u32) {
-    init();
-    let minutes = crate::config::storage::clamp_long_position_min(minutes);
-    if LONG_POSITION_MIN.swap(minutes, Ordering::Relaxed) != minutes {
-        crate::market::tape_recorder::catchup::window_changed();
-    }
+    window_settings().set_long_position_min(crate::config::storage::clamp_long_position_min(minutes));
 }
 
 #[cfg(test)]

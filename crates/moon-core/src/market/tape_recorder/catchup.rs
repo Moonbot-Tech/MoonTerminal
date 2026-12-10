@@ -7,7 +7,7 @@ mod state;
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use super::{Cmd, TradeId};
@@ -95,14 +95,12 @@ pub(super) struct Shape {
 impl Shape {
     /// Capture one consistent set of settings for recording and retention.
     pub(super) fn current() -> Self {
-        let margin_ms = crate::market::trade_replay::margin_ms();
+        let window = crate::market::trade_replay::window_settings();
+        let margin_ms = window.margin_ms();
         Self {
             margin_ms,
-            long_ms: crate::market::trade_replay::long_position_ms(),
-            tail_ms: crate::db::tuner::ticks::tail::record_tail_ms(
-                crate::market::trade_replay::min_tail_s(),
-                margin_ms,
-            ),
+            long_ms: window.long_position_ms(),
+            tail_ms: window.tail_for_margin_ms(margin_ms),
         }
     }
 }
@@ -150,7 +148,6 @@ pub(crate) fn run_job(
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static AUTO: AtomicBool = AtomicBool::new(true);
 static ARCHIVES: AtomicBool = AtomicBool::new(true);
-static MAX_AGE_DAYS: AtomicU16 = AtomicU16::new(crate::station_api::DEFAULT_MAX_AGE_DAYS);
 static RECORD_EMU: AtomicBool = AtomicBool::new(true);
 /// Keep tape only for trades the tuner can replay; off keeps every trade, as before the switch.
 static TUNER_ONLY: AtomicBool = AtomicBool::new(false);
@@ -267,7 +264,7 @@ pub fn set_keep(max_age_days: u16, record_emulator: bool) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let max_age_days = crate::station_api::clamp_max_age_days(max_age_days);
-    let old_days = MAX_AGE_DAYS.swap(max_age_days, Ordering::Relaxed);
+    let old_days = crate::market::trade_replay::live_window().swap_max_age_days(max_age_days);
     let old_emulator = RECORD_EMU.swap(record_emulator, Ordering::Relaxed);
     if old_days != max_age_days || old_emulator != record_emulator {
         SWITCH_GEN.fetch_add(1, Ordering::Relaxed);
@@ -333,7 +330,7 @@ pub(crate) fn skipped(trade: &CatchupTrade) -> bool {
 
 /// Effective retention limit in days.
 pub fn max_age_days() -> u16 {
-    MAX_AGE_DAYS.load(Ordering::Relaxed)
+    crate::market::trade_replay::live_window().max_age_days()
 }
 
 /// Generation of trade listings requested by retention changes.
@@ -408,8 +405,7 @@ pub fn edge_ms(now_ms: i64) -> i64 {
 
 /// Earliest retained timestamp for deletion, with no age deletion under keep forever.
 pub fn retention_edge_ms(now_ms: i64) -> Option<i64> {
-    let days = max_age_days();
-    (days != 0).then(|| now_ms.saturating_sub(i64::from(days) * 86_400_000))
+    crate::market::trade_replay::live_window().retention_edge_ms(now_ms)
 }
 
 /// Invalidate settled source decisions when the effective tape window changes.

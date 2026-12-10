@@ -22,10 +22,13 @@ pub(super) use price::{read_at as read_golden_fixture, write_golden_fixture};
 /// Resolve the database on the recorder thread and sample live settings on every use.
 const RUNTIME_CONFIG: RuntimeConfig = RuntimeConfig {
     database_path: market_prices_db_path,
-    window: || Window {
-        margin_ms: crate::market::trade_replay::margin_ms(),
-        long_ms: crate::market::trade_replay::long_position_ms(),
-        tail_ms: crate::market::trade_replay::record_tail_ms(),
+    window: || {
+        let window = crate::market::trade_replay::window_settings();
+        Window {
+            margin_ms: window.margin_ms(),
+            long_ms: window.long_position_ms(),
+            tail_ms: window.record_tail_ms(),
+        }
     },
     retention_edge_ms: |now_ms| {
         if crate::feed::station::enabled() {

@@ -52,6 +52,7 @@ pub use moon_market_record::fetch::paging::{ReplayIntent, page_spans, time_slice
 pub(crate) use moon_market_record::fetch::paging::{TickPlan, tick_plan};
 use moon_tape_model::window::{KEEP_RAW_MS, replay_window_with};
 pub use moon_tape_model::window::{MODEL_PAD_MS, ReplayWindow};
+pub(in crate::market) use settings::{live_window, window_settings};
 pub use settings::{
     adopt_larger, long_position_ms, margin_ms, min_tail_s, normalize, record_tail_ms,
     set_long_position_min, set_margin_s, set_min_tail_s, window,
