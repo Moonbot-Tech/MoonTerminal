@@ -386,6 +386,7 @@ pub struct Writer {
 
 impl Writer {
     /// Start this writer or reopen its handle under the same policy.
+    /// If the database lease cannot be acquired, price recording stays off for this session.
     pub fn start(&self, config: RuntimeConfig) -> std::io::Result<Runtime<'_>> {
         tx(self, config).map(Runtime)
     }
@@ -476,7 +477,14 @@ fn tx(writer: &Writer, config: RuntimeConfig) -> std::io::Result<&Tx> {
                             let _ = ready.send(Ok(()));
                             run(&events_rx, &prices_rx, config, path.clone(), &run_shared, lease);
                         }
-                        Err(error) => { let _ = ready.send(Err(error)); }
+                        Err(error) => {
+                            log::error!(
+                                target: LOG_TARGET,
+                                "could not acquire price store lease ({}): {error}; price recording is off for this session",
+                                path.display(),
+                            );
+                            let _ = ready.send(Err(error));
+                        }
                     }
                 })
                 .map_err(
