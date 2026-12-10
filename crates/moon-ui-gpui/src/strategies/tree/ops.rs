@@ -615,10 +615,8 @@ pub fn cut_move_plan(
         // the no-op move, but the whole list travels with it and a paste that changes nothing
         // should cost the core nothing.
         //
-        // Compared through the tree's OWN path identity, never against the raw wire string: the
-        // same folder can arrive spelled `a\b` and be drawn as `a/b`, so a raw `!=` would call a
-        // row "elsewhere" and send a move that relocates it to where it already is.
-        // `reorder_step` normalizes for the same reason.
+        // Compare the tree's folder keys. A raw wire path can include doubled slashes that the
+        // tree skips, so comparing raw strings would queue a move to the row's current folder.
         let loose: Vec<&StrategyRow> = rows
             .iter()
             .filter(|r| {
