@@ -24,6 +24,12 @@ pub enum ParsedCommand {
     /// Update the station from the latest release: the button under its status, shown only while
     /// a newer release carries the station's binary. The request names no version.
     StationUpdate,
+    /// Install the station server's Linux updates: the button under its status, shown only while
+    /// there is something to install. It carries the revision of the state the chat was shown;
+    /// the server's helper refuses it once that state moved on.
+    StationLinuxUpdate {
+        revision: u64,
+    },
     Pair {
         code: String,
     },
@@ -45,6 +51,14 @@ pub const TEXT_KEEP: usize = 64;
 /// Callback data of the "Update" button under the station's status; outside the report
 /// callbacks' `r:` namespace.
 pub const STATION_UPDATE_CALLBACK: &str = "station:update";
+
+/// Callback data of the "Update Linux" button under the station's status, before the revision.
+const STATION_LINUX_CALLBACK: &str = "station:linux:";
+
+/// The "Update Linux" button's callback data for the Linux state revision the chat is shown.
+pub fn station_linux_callback(revision: u64) -> String {
+    format!("{STATION_LINUX_CALLBACK}{revision}")
+}
 
 /// The Settings section's station-status button as earlier builds encoded it; a message carrying
 /// it still answers, as the section's status (with its way back).
@@ -82,8 +96,14 @@ pub fn parse_update(update: &Update, bot_username: Option<&str>) -> Option<Inbou
                 }
                 _ => data
                     .and_then(|data| {
-                        ReportRequest::parse_callback(data)
-                            .map(ParsedCommand::Report)
+                        let linux = data
+                            .strip_prefix(STATION_LINUX_CALLBACK)
+                            .and_then(|revision| revision.parse().ok())
+                            .map(|revision| ParsedCommand::StationLinuxUpdate { revision });
+                        linux
+                            .or_else(|| {
+                                ReportRequest::parse_callback(data).map(ParsedCommand::Report)
+                            })
                             .or_else(|| MenuAction::parse_callback(data).map(ParsedCommand::Menu))
                     })
                     .unwrap_or(ParsedCommand::Unknown),

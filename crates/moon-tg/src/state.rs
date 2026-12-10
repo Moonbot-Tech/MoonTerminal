@@ -71,6 +71,11 @@ pub struct TelegramState {
     /// When each chat's last batch of core events was queued; a chat missing here gets its next
     /// event at once.
     pub(crate) events_sent: HashMap<i64, Instant>,
+    /// The station server's newest Linux journal event already told or passed over
+    /// (`notify::linux`): `None` until the first read, which starts at what it finds.
+    pub(crate) linux_cursor: Option<Option<moon_core::station_api::linux::LinuxEvent>>,
+    /// When the Linux state was last read; the next read waits `notify::linux::READ_EVERY`.
+    pub(crate) linux_read_at: Option<Instant>,
     /// Chats asked for a coin for a core's blacklist (`menu::control`): the core, whether to take
     /// the coin off, and until when the question stands.
     pub(crate) awaiting_coin: HashMap<i64, (CoreId, bool, Instant)>,
@@ -250,6 +255,8 @@ impl TelegramState {
             events_cursor: HashMap::new(),
             events_waiting: HashMap::new(),
             events_sent: HashMap::new(),
+            linux_cursor: None,
+            linux_read_at: None,
             awaiting_coin: HashMap::new(),
             awaiting_confirm: HashMap::new(),
             chart_queue: Vec::new(),

@@ -249,4 +249,26 @@ pub trait TgHost {
     fn request_station_update(&mut self) -> Option<Result<(), crate::UpdateRefusal>> {
         None
     }
+
+    /// Ask the server's root helper to install the server's Linux updates, against the state
+    /// revision the chat was shown: the helper refuses it once that state moved on, and the
+    /// chat hears of the refusal from the helper's journal.
+    ///
+    /// Returns:
+    ///     `None` from a host with no station — the terminal; `Err` with why the request could
+    ///     not be filed.
+    fn request_linux_update(&mut self, revision: u64) -> Option<Result<(), crate::UpdateRefusal>> {
+        let _ = revision;
+        None
+    }
+
+    /// The station server's Linux packages as its helper last published them, for the owner
+    /// chats' notices (`notify::linux`). Reads a file: the caller paces it.
+    ///
+    /// Returns:
+    ///     `None` from a host with no station — the terminal — and before the helper published
+    ///     anything.
+    fn linux_state(&self) -> Option<moon_core::station_api::linux::LinuxUpdate> {
+        None
+    }
 }

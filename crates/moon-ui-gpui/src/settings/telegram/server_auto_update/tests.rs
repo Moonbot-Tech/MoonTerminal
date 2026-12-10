@@ -20,6 +20,7 @@ fn status(auto_update: Option<bool>) -> Status {
         cores: None,
         prices_pull: false,
         strategies_sync: false,
+        linux: None,
     }
 }
 

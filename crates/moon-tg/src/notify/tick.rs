@@ -106,13 +106,17 @@ type NotificationResult = (Vec<i64>, Vec<(i64, ClosedTrade)>);
 ///     now_utc: Current UTC Unix seconds. The caller reads the clock.
 ///
 /// A missing store returns before any session call. An empty outbox is purged
-/// without a session call. A file where every switch is off returns after that
-/// purge and before a down step or a read.
+/// without a session call. The station server's Linux notices (`notify::linux`)
+/// come next, whatever the switches say: they are the owner's server telling about
+/// itself, paced to one state-file read every ten seconds. A file where every
+/// switch is off returns after them and before a down step or a read.
 pub(crate) fn run(host: &mut dyn TgHost, now_utc: i64) {
     let Some(store) = current_store(host) else {
         return;
     };
     purge_revoked_rows(host, &store);
+    // The server's own notices, whatever the chats' switches say.
+    crate::notify::linux::run(host, &store, now_utc);
     if !anything_on(&store) {
         // The core events' cursors and what waited for a batch go with the last switch: one
         // turned on later starts at what happens from then on.

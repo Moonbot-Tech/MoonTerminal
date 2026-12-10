@@ -28,7 +28,14 @@ REMOVED=/etc/moon-station/removed
 UPDATE_PATH_UNIT=/etc/systemd/system/moon-station-update.path
 UPDATE_SERVICE_UNIT=/etc/systemd/system/moon-station-update.service
 F2B_JAIL=/etc/fail2ban/jail.d/moon-station.conf
-AUTO_UPGRADES=/etc/apt/apt.conf.d/20auto-upgrades
+# The server's Linux packages: the helper's hourly look, its installation and the bot's request.
+LINUX_TIMER=/etc/systemd/system/moon-station-linux.timer
+LINUX_TICK_UNIT=/etc/systemd/system/moon-station-linux-tick.service
+LINUX_WORK_UNIT=/etc/systemd/system/moon-station-linux.service
+LINUX_REQUEST_PATH_UNIT=/etc/systemd/system/moon-station-linux-request.path
+LINUX_REQUEST_UNIT=/etc/systemd/system/moon-station-linux-request.service
+# Sorted after the distribution's 20auto-upgrades, so it is the setting APT keeps.
+LINUX_POLICY=/etc/apt/apt.conf.d/99zz-moon-station
 SYSCTL=/etc/sysctl.d/60-moon-station.conf
 RMEM_MAX=8388608
 
@@ -265,6 +272,7 @@ step_helper() {
     usermod -p '*' "$name"
     echo "password=none"
     put_update_units
+    put_linux_units
 }
 
 # The station's update from its bot's chat: the station (unprivileged) files a request without
@@ -297,6 +305,86 @@ put_update_units() {
     fi
     systemctl enable --now --quiet moon-station-update.path
     echo "update_units=$(systemctl is-active moon-station-update.path)"
+}
+
+# The server's own packages, kept by the helper's linux-* commands: an hourly look (and one after
+# every boot) that checks once a day and installs what is critical at the user's hour, the
+# installation itself, and the bot's request. APT's own unattended upgrade goes off: it installs
+# without asking and never reboots, and the helper replaces it. Installed with the helper they
+# run, so a terminal that replaces an older helper brings them too.
+put_linux_units() {
+    timer=$(printf '%s\n' \
+        '# moon-station: the hourly look at the server packages (helper linux-tick).' \
+        '[Unit]' \
+        'Description=MoonTerminal station Linux updates, hourly' \
+        '' \
+        '[Timer]' \
+        'OnBootSec=1min' \
+        'OnCalendar=*-*-* *:05:00' \
+        'RandomizedDelaySec=3min' \
+        'Unit=moon-station-linux-tick.service' \
+        '' \
+        '[Install]' \
+        'WantedBy=timers.target' | put_file "$LINUX_TIMER" 644 root:root)
+    tick=$(printf '%s\n' \
+        '# moon-station: one look at the server packages, at idle priority.' \
+        '[Unit]' \
+        'Description=MoonTerminal station Linux updates, one look' \
+        'After=network-online.target' \
+        'Wants=network-online.target' \
+        '' \
+        '[Service]' \
+        'Type=oneshot' \
+        "ExecStart=$HELPER linux-tick" \
+        'Nice=10' \
+        'IOSchedulingClass=idle' \
+        'TimeoutStartSec=30min' | put_file "$LINUX_TICK_UNIT" 644 root:root)
+    work=$(printf '%s\n' \
+        '# moon-station: the server packages installed (helper linux-work), a reboot when needed.' \
+        '[Unit]' \
+        'Description=MoonTerminal station Linux update' \
+        'After=network-online.target' \
+        'Wants=network-online.target' \
+        '' \
+        '[Service]' \
+        'Type=oneshot' \
+        "ExecStart=$HELPER linux-work" \
+        'TimeoutStartSec=2h' | put_file "$LINUX_WORK_UNIT" 644 root:root)
+    path=$(printf '%s\n' \
+        '# moon-station: a Linux update asked for from the station bot (helper linux-request).' \
+        '[Unit]' \
+        'Description=MoonTerminal station Linux update request' \
+        '' \
+        '[Path]' \
+        'PathExists=/var/lib/moon-station/linux-update.request' \
+        'Unit=moon-station-linux-request.service' \
+        '' \
+        '[Install]' \
+        'WantedBy=paths.target' | put_file "$LINUX_REQUEST_PATH_UNIT" 644 root:root)
+    request=$(printf '%s\n' \
+        '# moon-station: the bot request checked against the state its chat saw, then begun.' \
+        '[Unit]' \
+        'Description=MoonTerminal station Linux update from the bot' \
+        '' \
+        '[Service]' \
+        'Type=oneshot' \
+        "ExecStart=$HELPER linux-request" | put_file "$LINUX_REQUEST_UNIT" 644 root:root)
+    for state in "$timer" "$tick" "$work" "$path" "$request"; do
+        if [ "$state" = changed ]; then
+            systemctl daemon-reload
+            break
+        fi
+    done
+    printf '%s\n' \
+        '// moon-station: packages are installed by the station helper (linux-*), not by APT itself.' \
+        'APT::Periodic::Unattended-Upgrade "0";' \
+        'APT::Periodic::Download-Upgradeable-Packages "0";' \
+        'APT::Periodic::Update-Package-Lists "0";' |
+        put_file "$LINUX_POLICY" 644 root:root >/dev/null
+    systemctl enable --now --quiet moon-station-linux.timer moon-station-linux-request.path
+    # The first look now rather than within the hour, so the terminal has a result to show.
+    systemctl start --no-block moon-station-linux-tick.service
+    echo "linux_units=$(systemctl is-active moon-station-linux.timer)"
 }
 
 # service; stdin: the unit file. The service account, its directories, the unit, the UDP receive
@@ -590,9 +678,10 @@ step_firewall_unallow() {
     echo "ufw=rule-removed"
 }
 
-# extras: fail2ban on sshd, unattended security upgrades.
+# extras: fail2ban on sshd. Package updates are the helper's (put_linux_units), not APT's own
+# unattended upgrade.
 step_extras() {
-    apt_install fail2ban python3-systemd unattended-upgrades
+    apt_install fail2ban python3-systemd
     jail=$(printf '%s\n' '[sshd]' 'enabled = true' 'backend = systemd' |
         put_file "$F2B_JAIL" 644 root:root)
     systemctl enable fail2ban >/dev/null 2>&1
@@ -600,10 +689,6 @@ step_extras() {
         systemctl restart fail2ban
     fi
     echo "fail2ban=$(systemctl is-active fail2ban)"
-    printf '%s\n' 'APT::Periodic::Update-Package-Lists "1";' 'APT::Periodic::Unattended-Upgrade "1";' |
-        put_file "$AUTO_UPGRADES" 644 root:root >/dev/null
-    systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
-    echo "unattended_upgrades=$(systemctl is-active unattended-upgrades || true)"
 }
 
 step=${1:-}

@@ -18,6 +18,7 @@ pub use moon_market_record::wire::{
     TapeResume, TapeWant, TapeWindow,
 };
 use serde::{Deserialize, Serialize};
+pub mod linux;
 pub mod mcp;
 use sha2::{Digest, Sha256};
 
@@ -410,6 +411,12 @@ pub struct Status {
     /// request it cannot parse.
     #[serde(default)]
     pub strategies_sync: bool,
+    /// The server's own Linux packages, as the station's helper last published them for its bot.
+    /// `None` from a station older than them, or before the helper published anything — an added
+    /// field with a default, so neither end of version 2 misreads the other. Boxed: every reply
+    /// would otherwise carry its size.
+    #[serde(default)]
+    pub linux: Option<Box<linux::LinuxUpdate>>,
 }
 
 /// The station's server and process: what it has run, what it uses, what it keeps on disk.

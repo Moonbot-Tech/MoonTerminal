@@ -3,9 +3,10 @@
 //! while a newer release carries the station's binary.
 
 use crate::t;
+use moon_core::station_api::linux::{LinuxOwner, LinuxPhase, LinuxUpdate};
 use moon_core::station_api::{Host, Status, TapeWindow};
 use moon_core::telegram::api::{InlineKeyboardButton, InlineKeyboardMarkup, ReplyMarkup};
-use moon_core::telegram::commands::STATION_UPDATE_CALLBACK;
+use moon_core::telegram::commands::{STATION_UPDATE_CALLBACK, station_linux_callback};
 use moon_core::telegram::runtime::Response;
 
 mod chat;
@@ -52,6 +53,17 @@ impl UpdateRefusal {
                 t!("station.update.write_failed"),
                 t!("station.detail", detail = detail)
             ),
+        }
+    }
+
+    /// The refusal of the "Update Linux" button: its request watcher is a unit the setup's
+    /// `helper` step installs, so a missing or stuck one is brought back by "Set up again", not
+    /// by "Update the service" (which only replaces the binary).
+    pub fn linux_text(&self) -> String {
+        match self {
+            Self::UpdaterMissing => t!("station.linux.updater_missing").to_string(),
+            Self::RequestStale => t!("station.linux.request_stale").to_string(),
+            other => other.text(),
         }
     }
 }
@@ -109,6 +121,13 @@ pub fn station_status_reply(
     };
     // Asked from the Settings section, the status edits that message in place: the way back.
     let mut inline = update;
+    // Offered by the helper's own rule, with the revision this message shows.
+    if let Some(linux) = status.linux.as_deref().filter(|linux| linux.startable()) {
+        inline.push(vec![InlineKeyboardButton::callback(
+            t!("telegram.station.linux_button").to_string(),
+            station_linux_callback(linux.revision),
+        )]);
+    }
     if from_settings {
         inline.push(vec![InlineKeyboardButton::callback(
             format!("\u{2b05}\u{fe0f} {}", t!("telegram.menu.back")),
@@ -222,6 +241,9 @@ impl StatusFacts {
         if let Some(tape) = status.tape {
             sections.push(tape_section(tape));
         }
+        if let Some(linux) = status.linux.as_deref() {
+            sections.push(linux_section(linux));
+        }
         let mut notes = Vec::new();
         if let Some(version) = status.terminal.as_ref().and_then(|t| t.waits_for.as_ref()) {
             notes.push(
@@ -322,6 +344,115 @@ fn update_verdict(raw: &str) -> String {
         text
     } else {
         format!("{text}\n{}", t!("station.detail", detail = verdict))
+    }
+}
+
+/// The server's Linux packages in one line: the installation under way, or what the last check
+/// found, or who keeps them when the station does not.
+pub fn linux_line(linux: &LinuxUpdate) -> String {
+    match linux.owner {
+        LinuxOwner::Moonbot => return t!("telegram.station.linux_moonbot").to_string(),
+        LinuxOwner::None => return t!("telegram.station.linux_unsupported").to_string(),
+        LinuxOwner::Station => {}
+    }
+    let mut line = match &linux.phase {
+        LinuxPhase::Installing => t!("telegram.station.linux_installing").to_string(),
+        LinuxPhase::Rebooting => t!("telegram.station.linux_rebooting").to_string(),
+        LinuxPhase::Failed => t!("telegram.station.linux_failed").to_string(),
+        _ => match linux.count {
+            None => t!("telegram.station.linux_unchecked").to_string(),
+            Some(0) => t!("telegram.station.linux_none").to_string(),
+            Some(count) if linux.critical > 0 => t!(
+                "telegram.station.linux_count_critical",
+                count = count,
+                critical = linux.critical
+            )
+            .to_string(),
+            Some(count) => t!("telegram.station.linux_count", count = count).to_string(),
+        },
+    };
+    if linux.reboot && !linux.busy() {
+        line.push_str("; ");
+        line.push_str(&t!("telegram.station.linux_reboot_pending"));
+    }
+    line
+}
+
+/// One journal line in words, for the terminal's journal: what happened, with a failure's own
+/// words after it.
+pub fn linux_event_text(event: &moon_core::station_api::linux::LinuxEvent) -> String {
+    use moon_core::station_api::linux::{LinuxEventKind, LinuxRequester};
+    let text = match &event.kind {
+        LinuxEventKind::Checked { count: 0, .. } => t!("telegram.station.linux_ev_checked_none"),
+        LinuxEventKind::Checked { count, critical } => t!(
+            "telegram.station.linux_ev_checked",
+            count = count,
+            critical = critical
+        ),
+        LinuxEventKind::CheckFailed => t!("telegram.station.linux_ev_check_failed"),
+        LinuxEventKind::Install(LinuxRequester::Auto) => {
+            t!("telegram.station.linux_ev_install_auto")
+        }
+        LinuxEventKind::Install(LinuxRequester::Terminal) => {
+            t!("telegram.station.linux_ev_install_terminal")
+        }
+        LinuxEventKind::Install(LinuxRequester::Bot) => t!("telegram.station.linux_ev_install_bot"),
+        LinuxEventKind::Installed(count) => {
+            t!("telegram.station.linux_ev_installed", count = count)
+        }
+        LinuxEventKind::Reboot => t!("telegram.station.linux_ev_reboot"),
+        LinuxEventKind::Rebooted => t!("telegram.station.linux_ev_rebooted"),
+        LinuxEventKind::Done => t!("telegram.station.linux_ev_done"),
+        LinuxEventKind::Failed => t!("telegram.station.linux_ev_failed"),
+        LinuxEventKind::Auto { on: true, hour } => t!(
+            "telegram.station.linux_ev_auto_on",
+            hour = format!("{hour:02}:00")
+        ),
+        LinuxEventKind::Auto { on: false, .. } => t!("telegram.station.linux_ev_auto_off"),
+        LinuxEventKind::Refused(why) => t!("telegram.station.linux_ev_refused", reason = why),
+        LinuxEventKind::Other(word) => return word.clone(),
+    };
+    match event.detail.is_empty() {
+        true => text.to_string(),
+        false => format!("{text}: {}", event.detail),
+    }
+}
+
+/// The night switch in words: the hour in the server's own zone, or "by hand only".
+pub fn linux_auto_text(linux: &LinuxUpdate) -> String {
+    match linux.auto {
+        true => t!(
+            "telegram.station.linux_auto_on",
+            hour = format!("{:02}:00", linux.hour),
+            zone = linux.zone
+        )
+        .to_string(),
+        false => t!("telegram.station.linux_auto_off").to_string(),
+    }
+}
+
+/// The server's Linux packages: their state with a failure's words, and the night switch when the
+/// station keeps them.
+fn linux_section(linux: &LinuxUpdate) -> Section {
+    let mut state = linux_line(linux);
+    let why = match linux.phase {
+        LinuxPhase::Failed => linux.detail.as_str(),
+        _ => linux.check_error.as_str(),
+    };
+    if !why.is_empty() {
+        state.push('\n');
+        state.push_str(&t!("station.detail", detail = why));
+    }
+    let mut rows = vec![(t!("telegram.station.linux_state").to_string(), state)];
+    if linux.owner == LinuxOwner::Station {
+        rows.push((
+            t!("telegram.station.linux_auto").to_string(),
+            linux_auto_text(linux),
+        ));
+    }
+    Section {
+        title: t!("telegram.station.section_linux").to_string(),
+        rows,
     }
 }
 

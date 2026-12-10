@@ -1532,6 +1532,31 @@ snapshot stops the pass. What the user purges in Settings is marked in `strategy
 machine and does not come back; the station's copy is its own. A station takes no daily snapshots of
 its archive: the terminals hold the same history, and each has them.
 
+## The station server's Linux packages
+
+The station replaces APT's silent unattended upgrade with its own maintenance, so the server's
+updates are visible and its reboots happen at a known hour. Root does the work: the helper's
+`linux-*` commands (`crates/moon-remote/remote/moon-station-admin.sh`), run by units the setup's
+`helper` step installs (`bootstrap.sh` `put_linux_units`) together with an APT policy file that
+turns APT's own periodic upgrade off.
+
+- `moon-station-linux.timer` runs `linux-tick` hourly and once after boot. It checks daily
+  (`apt-get update`, then a simulated `upgrade` counting packages and those from a
+  `<release>-security` origin), finishes a reboot it asked for (another boot id), and at the user's
+  hour, while the night switch is on, installs when something critical waits — once a night.
+- `linux-work` (`moon-station-linux.service`) installs every upgrade and reboots when
+  `/run/reboot-required` says so; the station itself keeps running during the installation.
+- The state is `key=value` lines under `/opt/moon-station/linux`, with a `revision` raised by every
+  change: "Update Linux" from the terminal (`linux-update <revision>`) or from the bot (a request
+  file in the data root, handed over by `moon-station-linux-request.path`) is refused once the
+  state its user saw has moved on. The night switch (`linux-auto`) is its own file and takes no
+  lock: a check holds the lock through `apt-get update`, which takes minutes on a 1 vCPU server.
+- `status` prints the state as `linux.*` lines (`moon_core::station_api::linux::LinuxUpdate`), and
+  a copy goes to the data root for the station's bot: the Status answer with its "Update Linux"
+  button, and notices to the owner chats from the journal (`moon_tg::notify::linux`).
+- Where a MoonBot core's own `moonbot-linux-update` runs on the server, it owns APT; the station
+  installs nothing and points to the terminal's Core status.
+
 ## Station MCP: public tools and private owner consent
 
 `moon-station::mcp` is independent of Telegram. Presence of `[mcp]` selects the existing account

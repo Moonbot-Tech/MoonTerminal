@@ -6,6 +6,7 @@
 pub(crate) mod charts;
 pub(crate) mod down;
 pub(crate) mod events;
+pub(crate) mod linux;
 pub(crate) mod render;
 pub(crate) mod reports;
 #[cfg(test)]

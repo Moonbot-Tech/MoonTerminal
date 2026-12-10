@@ -66,6 +66,7 @@ fn status(host: Option<Host>) -> Status {
         core_uid_high_water: None,
         prices_pull: false,
         strategies_sync: false,
+        linux: None,
         cores: None,
     }
 }

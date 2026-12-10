@@ -41,6 +41,40 @@ UPDATE_REQUEST=/var/lib/moon-station/update.request
 # The last update's verdict with its time, for the station to show in its status.
 UPDATE_RESULT=/var/lib/moon-station/update.result
 LOCK=/run/moon-station-admin.lock
+# The server's own Linux packages. Root's record of them (state and journal) lives where only
+# root writes; a copy goes to the station's data root for its bot, and `status` prints it for the
+# terminal. bootstrap.sh's `helper` step installs the timer and units that run the `linux-*`
+# commands, and the APT policy that leaves package installs to them alone.
+LINUX_DIR=/opt/moon-station/linux
+LINUX_STATE=$LINUX_DIR/state
+LINUX_JOURNAL=$LINUX_DIR/journal
+# The user's choice: `auto=yes|no` (critical updates installed at night) and `hour=0..23`, server
+# time. Absent: on, at 04.
+LINUX_CONF=/etc/moon-station/linux.conf
+LINUX_PUBLISHED=/var/lib/moon-station/linux-update.state
+# The bot's "Update Linux": the station writes the revision its chat was shown; a path unit runs
+# `linux-request` on it.
+LINUX_REQUEST=/var/lib/moon-station/linux-update.request
+# Its own lock: an installation takes minutes and must not hold the station's commands back.
+LINUX_LOCK=/run/moon-station-linux.lock
+LINUX_WORK=moon-station-linux.service
+# Written by bootstrap.sh with the units: APT's own daily unattended upgrade off, so packages are
+# installed only by these commands (at the user's hour, or when asked).
+LINUX_POLICY=/etc/apt/apt.conf.d/99zz-moon-station
+# A MoonBot core on this server runs its own Linux maintenance (`moonbot-linux-update`), which
+# owns APT there; the station then installs nothing itself.
+MOONBOT_LINUX=/var/lib/moonbot-linux-update/state.json
+# What the distribution leaves when an installed package needs a reboot, and this boot's id.
+LINUX_REBOOT_REQUIRED=/run/reboot-required
+LINUX_BOOT_ID=/proc/sys/kernel/random/boot_id
+LINUX_DEFAULT_HOUR=4
+# How many journal lines are kept, and how many `status` and the published copy carry.
+LINUX_JOURNAL_KEEP=200
+LINUX_EVENTS_SHOWN=20
+# A daily look: a check older than this is repeated by the hourly tick.
+LINUX_CHECK_EVERY_S=72000
+# A reboot asked for that has not happened after this long is a failure, not a wait.
+LINUX_REBOOT_WAIT_S=1800
 
 die() {
     echo "error: $*" >&2
@@ -414,6 +448,8 @@ cmd_status() {
     echo "bot_settings_merge=yes"
     # put-tunnel-key / drop-tunnel-key, and the tunnel key among the unit's credentials.
     echo "tunnel_key_store=yes"
+    # linux-tick/-update/-request/-auto and the `linux.*` lines below.
+    echo "linux_update=yes"
     # Config-field support belongs to the installed binary, not this independently upgraded helper.
     core_endpoint_override=no
     mcp_https=no
@@ -441,6 +477,7 @@ cmd_status() {
     echo "mcp_tunnel=$mcp_tunnel"
     echo "languages=$languages"
     [ -s "$UPDATE_LOG" ] && echo "last_update=$(tail -n1 "$UPDATE_LOG")"
+    linux_lines
     return 0
 }
 
@@ -563,6 +600,14 @@ cmd_remove_station() {
         "$PAIRING" "$PAIRING.new" "$PAIRING.tmp" "$CONF" "$CONF.new" "$UPDATE_REQUEST" \
         "$MCP_AUTH" "$MCP_AUTH.tmp"
     write_dropin
+    # Last, once nothing holds a secret: the server's packages go back to the distribution's own
+    # care — no hourly look, no bot request, and the policy that held APT's own periodic upgrade
+    # off is gone (where the distribution ships unattended-upgrades, it runs again). An
+    # installation under way is left to finish. Units a helper never installed are
+    # not a failed removal.
+    systemctl disable --now moon-station-linux.timer moon-station-linux-request.path ||
+        true
+    rm -f "$LINUX_POLICY" "$LINUX_REQUEST" "$LINUX_PUBLISHED"
     echo "removed=yes"
 }
 
@@ -573,6 +618,432 @@ cmd_logs() {
     esac
     [ "$lines" -le 5000 ] || lines=5000
     journalctl -u "$UNIT" -n "$lines" --no-pager -o short-iso
+}
+
+# --- The server's Linux packages -----------------------------------------------------------------
+#
+# The state is `key=value` lines under $LINUX_DIR. Every change raises `revision`: the terminal and
+# the bot act only against the revision their user was shown. `phase` is idle, installing,
+# rebooting, done or failed; `count` is -1 until the first check. The journal is
+# `<unix time> <event> [detail]` lines; the events are checked, check_failed, install (who asked:
+# auto, terminal or bot), installed (how many packages), reboot, rebooted, done, failed and auto
+# (the user's choice changed).
+
+# The state's keys besides `revision`, in the order they are written.
+LINUX_KEYS='phase count critical checked check_error detail boot since auto_day'
+
+# Who installs this server's packages: `station`; `moonbot` when a MoonBot core's own maintenance
+# owns APT here; `none` without APT (not Debian or Ubuntu).
+linux_owner() {
+    if [ -e "$MOONBOT_LINUX" ]; then
+        echo moonbot
+    elif command -v apt-get >/dev/null 2>&1; then
+        echo station
+    else
+        echo none
+    fi
+}
+
+# One linux-* command at a time, on file descriptor 8. Every command it runs gets `8>&-`, so a
+# daemon a package script starts cannot keep the lock after the command ends.
+linux_lock_try() {
+    exec 8>"$LINUX_LOCK"
+    flock -n 8
+}
+
+# The same lock, waited for up to $1 seconds.
+linux_lock_wait() {
+    exec 8>"$LINUX_LOCK"
+    flock -w "$1" 8
+}
+
+# A key's value when the state has none.
+linux_default() {
+    case "$1" in
+    phase) echo idle ;;
+    count) echo -1 ;;
+    revision | critical | checked | since) echo 0 ;;
+    esac
+}
+
+# A value of the state, or its default.
+linux_get() {
+    value=
+    if [ -f "$LINUX_STATE" ]; then
+        value=$(sed -n "s/^$1=//p" "$LINUX_STATE" | head -n 1)
+    fi
+    if [ -n "$value" ]; then
+        echo "$value"
+    else
+        linux_default "$1"
+    fi
+}
+
+# A value of the user's choice, or its default: on, at $LINUX_DEFAULT_HOUR.
+linux_conf() {
+    value=
+    if [ -f "$LINUX_CONF" ]; then
+        value=$(sed -n "s/^$1=//p" "$LINUX_CONF" | head -n 1)
+    fi
+    case "$1:$value" in
+    auto:yes | auto:no | hour:[0-9] | hour:1[0-9] | hour:2[0-3]) echo "$value" ;;
+    auto:*) echo yes ;;
+    hour:*) echo "$LINUX_DEFAULT_HOUR" ;;
+    esac
+}
+
+# Free text made one bounded line, for a state value or a journal detail.
+linux_line() {
+    printf '%s' "$1" | tr '\r\n\t' '   ' | cut -c1-300
+}
+
+# The state's directory, root's alone. Its parent is the binary's, which the station's account must
+# traverse: made 755 here as the setup's service step makes it, never left to this file's umask.
+linux_dir() {
+    install -d -m 755 -o root -g root "$(dirname "$LINUX_DIR")"
+    install -d -m 700 -o root -g root "$LINUX_DIR"
+}
+
+# The state with the given `key=value` pairs changed and its revision raised, then published.
+linux_put() {
+    linux_dir
+    revision=$(linux_get revision)
+    case "$revision" in
+    '' | *[!0-9]*) revision=0 ;;
+    esac
+    tmp=$(mktemp "$LINUX_DIR/.state.XXXXXX")
+    for key in $LINUX_KEYS; do
+        value=$(linux_get "$key")
+        for pair in "$@"; do
+            case "$pair" in
+            "$key="*) value=$(linux_line "${pair#*=}") ;;
+            esac
+        done
+        printf '%s=%s\n' "$key" "$value"
+    done >"$tmp"
+    printf 'revision=%s\n' "$((revision + 1))" >>"$tmp"
+    mv -f "$tmp" "$LINUX_STATE"
+    linux_publish
+}
+
+# One journal line, then published. The oldest lines go past $LINUX_JOURNAL_KEEP.
+linux_event() {
+    linux_dir
+    printf '%s %s %s\n' "$(date +%s)" "$1" "$(linux_line "${2:-}")" >>"$LINUX_JOURNAL"
+    if [ "$(wc -l <"$LINUX_JOURNAL")" -gt "$LINUX_JOURNAL_KEEP" ]; then
+        tmp=$(mktemp "$LINUX_DIR/.journal.XXXXXX")
+        tail -n "$LINUX_JOURNAL_KEEP" "$LINUX_JOURNAL" >"$tmp"
+        mv -f "$tmp" "$LINUX_JOURNAL"
+    fi
+    linux_publish
+}
+
+# What the terminal and the bot read, as `linux.<key>=<value>` lines: who owns the packages and,
+# when the station does, its state, the user's choice, whether a reboot is pending, the server's
+# zone (`<abbreviation> <offset>`, the hour is in it) and the journal's last lines.
+linux_lines() {
+    owner=$(linux_owner)
+    echo "linux.owner=$owner"
+    [ "$owner" = station ] || return 0
+    for key in revision $LINUX_KEYS; do
+        echo "linux.$key=$(linux_get "$key")"
+    done
+    echo "linux.auto=$(linux_conf auto)"
+    echo "linux.hour=$(linux_conf hour)"
+    if [ -e "$LINUX_REBOOT_REQUIRED" ]; then
+        echo "linux.reboot=yes"
+    else
+        echo "linux.reboot=no"
+    fi
+    echo "linux.zone=$(date +%Z) $(date +%z)"
+    if [ -f "$LINUX_JOURNAL" ]; then
+        tail -n "$LINUX_EVENTS_SHOWN" "$LINUX_JOURNAL" | sed 's/^/linux.event=/'
+    fi
+}
+
+# The copy the station reads for its bot, owned by it and replaced in one rename. Best-effort: no
+# station data root yet, or a write that fails, does not fail the command that changed the state.
+linux_publish() {
+    [ -d "$(dirname "$LINUX_PUBLISHED")" ] || return 0
+    tmp=$(mktemp) || return 0
+    if linux_lines >"$tmp" &&
+        install -m 600 -o moon-station -g moon-station "$tmp" "$LINUX_PUBLISHED.new"; then
+        mv -f "$LINUX_PUBLISHED.new" "$LINUX_PUBLISHED" || true
+    fi
+    rm -f "$tmp"
+}
+
+# Look for updates: the package lists refreshed, the upgrade simulated. `critical` counts what
+# comes from a security pocket (`<release>-security`, as Ubuntu and Debian both name it). A
+# changed result goes into the journal; the same one again does not.
+#
+# The pocket is read from the origin (`<archive>/<release>-security`), never from the package name:
+# `debian-security-support` is no security fix. A failed installation whose packages are all in
+# now (fixed by hand) goes back to idle, so its red line does not outlive the cause.
+linux_check() {
+    err=$(mktemp)
+    sim=$(mktemp)
+    if ! LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get -q -o DPkg::Lock::Timeout=300 update \
+        >/dev/null 2>"$err" 8>&-; then
+        why=$(tail -n 2 "$err")
+        rm -f "$err" "$sim"
+        linux_check_failed "apt-get update: $why"
+        return 1
+    fi
+    if ! LC_ALL=C apt-get -s -q -o Debug::NoLocking=1 --with-new-pkgs upgrade \
+        >"$sim" 2>"$err" 8>&-; then
+        why=$(tail -n 2 "$err")
+        rm -f "$err" "$sim"
+        linux_check_failed "apt-get upgrade: $why"
+        return 1
+    fi
+    count=$(grep -c '^Inst ' "$sim" || true)
+    critical=$(grep '^Inst ' "$sim" | grep -c -E '/[^ ,/]*-security[], )]' || true)
+    rm -f "$err" "$sim"
+    before="$(linux_get count) $(linux_get critical) $(linux_get check_error)"
+    phase=$(linux_get phase)
+    if [ "$phase" = failed ] && [ "$count" -eq 0 ] && [ ! -e "$LINUX_REBOOT_REQUIRED" ]; then
+        phase=idle
+    fi
+    linux_put count="$count" critical="$critical" checked="$(date +%s)" check_error= \
+        phase="$phase"
+    if [ "$before" != "$count $critical " ]; then
+        linux_event checked "$count $critical"
+    fi
+}
+
+# A check that failed ($1: why): its words kept beside the last good counts, which stay. The same
+# failure again — an offline server, every hour — neither raises the revision (an "Update Linux"
+# pressed on the state before stays valid) nor fills the journal.
+linux_check_failed() {
+    why=$(linux_line "$1")
+    if [ "$why" != "$(linux_get check_error)" ]; then
+        linux_put check_error="$why"
+        linux_event check_failed "$why"
+    else
+        # Unchanged, but the bot's copy may be gone (a removal, a data root made since).
+        linux_publish
+    fi
+}
+
+# Every available upgrade installed, new dependencies included, nothing removed, the
+# configuration files the user changed kept. needrestart (Ubuntu) restarts the services that hold
+# replaced libraries on its own; what only a reboot applies leaves /run/reboot-required.
+linux_upgrade() {
+    export LC_ALL=C DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+    apt-get -q -o DPkg::Lock::Timeout=600 update 8>&- || return 1
+    set -- -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef \
+        -o Dpkg::Options::=--force-confold --with-new-pkgs upgrade
+    apt-get "$@" 8>&- && return 0
+    # An installation cut short (a lost server, a killed unit) leaves dpkg half-configured.
+    dpkg --force-confdef --force-confold --configure -a 8>&- || return 1
+    apt-get "$@" 8>&-
+}
+
+# Mark an installation begun, journal who asked, start the work unit. Under the Linux lock: the
+# unit waits for it, so it starts once this command has finished writing. $2, when given, is the
+# day an automatic installation ran, so one night installs once.
+linux_begin() {
+    if [ -n "${2:-}" ]; then
+        linux_put phase=installing detail= auto_day="$2"
+    else
+        linux_put phase=installing detail=
+    fi
+    linux_event install "$1"
+    systemctl start --no-block "$LINUX_WORK" 8>&-
+}
+
+# Refuse a start: `linux=<token>` on stdout for the terminal, and for the bot, which reads no
+# stdout, a `refused <token>` journal line its chat is told about. $1: who asked, $2: the token,
+# $3: why, in words.
+linux_refuse() {
+    echo "linux=$2"
+    if [ "$1" = bot ]; then
+        linux_event refused "$2"
+    fi
+    die "$3"
+}
+
+# Begin an installation the user asked for ($2: terminal or bot), against revision $1, the one
+# they were shown: a state that moved since is refused, to be read again. The first stdout line
+# says what happened (`linux=started|busy|stale|nothing|not-owner`).
+linux_start() {
+    # The daily check holds the lock through `apt-get update`, usually seconds: wait it out, within
+    # the terminal's step deadline (120 s), rather than answer busy.
+    if ! linux_lock_wait 90; then
+        linux_refuse "$2" busy "another Linux command is running"
+    fi
+    if [ "$(linux_owner)" != station ]; then
+        linux_refuse "$2" not-owner "this server's Linux updates are not the station's to install"
+    fi
+    case "$(linux_get phase)" in
+    installing | rebooting)
+        linux_refuse "$2" busy "a Linux update is already under way"
+        ;;
+    esac
+    if [ "$1" != "$(linux_get revision)" ]; then
+        linux_refuse "$2" stale "the Linux state changed; read it again"
+    fi
+    if [ "$(linux_get count)" -le 0 ] && [ ! -e "$LINUX_REBOOT_REQUIRED" ]; then
+        linux_refuse "$2" nothing "there is nothing to install"
+    fi
+    linux_begin "$2"
+    echo "linux=started"
+}
+
+# Reboot for what was installed. Waits out a station update's health check first (the station's
+# own lock): a reboot under it would be judged as a binary that did not stay up.
+linux_reboot() {
+    exec 9>"$LOCK"
+    flock -w 900 9 || true
+    linux_put phase=rebooting detail= boot="$(cat "$LINUX_BOOT_ID")" \
+        since="$(date +%s)"
+    linux_event reboot
+    systemctl reboot --no-block 8>&- 9>&-
+}
+
+# A reboot asked for: done once the server came back from it (another boot id), failed when it
+# has not happened for $LINUX_REBOOT_WAIT_S.
+linux_after_reboot() {
+    if [ "$(cat "$LINUX_BOOT_ID")" != "$(linux_get boot)" ]; then
+        linux_put phase=done boot= detail=
+        linux_event rebooted
+        linux_check || true
+        return 0
+    fi
+    if [ "$(($(date +%s) - $(linux_get since)))" -gt "$LINUX_REBOOT_WAIT_S" ]; then
+        linux_put phase=failed boot= detail="the server did not reboot"
+        linux_event failed "the server did not reboot"
+    fi
+}
+
+# linux-tick: the hourly look (moon-station-linux.timer, and once after every boot). It finishes
+# a reboot, notices an installation that died, checks once a day, and at the user's hour, while
+# their switch is on, installs when something critical waits — once a night.
+cmd_linux_tick() {
+    # Another linux-* command runs: the next tick comes within the hour.
+    linux_lock_try || return 0
+    if [ "$(linux_owner)" != station ]; then
+        linux_publish
+        return 0
+    fi
+    case "$(linux_get phase)" in
+    rebooting)
+        linux_after_reboot
+        return 0
+        ;;
+    installing)
+        # Started and waiting for this lock, or running: not dead.
+        case "$(systemctl is-active "$LINUX_WORK" 8>&- || true)" in
+        active | activating) ;;
+        *)
+            linux_put phase=failed detail="the installation was interrupted"
+            linux_event failed "the installation was interrupted"
+            ;;
+        esac
+        return 0
+        ;;
+    esac
+    hour=$(date +%H)
+    hour=${hour#0}
+    today=$(date +%F)
+    if [ "$(linux_conf auto)" = yes ] && [ "$hour" -eq "$(linux_conf hour)" ] &&
+        [ "$(linux_get auto_day)" != "$today" ]; then
+        # A check that fails tonight (a mirror down) leaves the last good counts: what was
+        # critical then is installed now, and the installation's own `apt-get update` says
+        # whether the mirror is back.
+        linux_check || true
+        if [ "$(linux_get critical)" -gt 0 ]; then
+            linux_begin auto "$today"
+        fi
+        return 0
+    fi
+    # Never checked, checked a day ago, or the last check failed (a boot's first look may come
+    # before the network): look now.
+    if [ "$(linux_get checked)" -eq 0 ] ||
+        [ "$(($(date +%s) - $(linux_get checked)))" -ge "$LINUX_CHECK_EVERY_S" ] ||
+        [ -n "$(linux_get check_error)" ]; then
+        linux_check || true
+        return 0
+    fi
+    linux_publish
+}
+
+# linux-work: the installation, as moon-station-linux.service. Its whole output stays in that
+# unit's journal; the state keeps its last lines when it fails.
+cmd_linux_work() {
+    linux_lock_wait 3600 || die "another Linux command has run for an hour"
+    [ "$(linux_get phase)" = installing ] || return 0
+    out=$(mktemp)
+    if ! linux_upgrade >"$out" 2>&1; then
+        cat "$out"
+        why=$(tail -n 3 "$out")
+        rm -f "$out"
+        linux_put phase=failed detail="$why"
+        linux_event failed "$why"
+        exit 1
+    fi
+    cat "$out"
+    installed=$(grep -c '^Setting up ' "$out" || true)
+    rm -f "$out"
+    linux_event installed "$installed"
+    if [ -e "$LINUX_REBOOT_REQUIRED" ]; then
+        linux_reboot
+        return 0
+    fi
+    linux_put phase=done detail=
+    linux_event done
+    linux_check || true
+}
+
+# linux-update <revision>: the terminal's "Update Linux".
+cmd_linux_update() {
+    case "${1:-}" in
+    '' | *[!0-9]*) die "not a revision: ${1:-}" ;;
+    esac
+    linux_start "$1" terminal
+}
+
+# linux-request: the bot's "Update Linux", through moon-station-linux-request.path. The station
+# wrote the revision its chat was shown; the file goes whatever it holds. A link is not followed:
+# the station's own account writes that directory.
+cmd_linux_request() {
+    if [ -L "$LINUX_REQUEST" ]; then
+        rm -f "$LINUX_REQUEST"
+        die "the Linux update request is a link"
+    fi
+    [ -f "$LINUX_REQUEST" ] || return 0
+    revision=$(head -c 24 "$LINUX_REQUEST" | tr -cd '0-9')
+    rm -f "$LINUX_REQUEST"
+    [ -n "$revision" ] || die "the Linux update request names no revision"
+    linux_start "$revision" bot
+}
+
+# linux-auto <yes|no> <hour>: the user's switch for critical updates at night, and its hour in
+# server time.
+#
+# Not under the Linux lock: a check holds it through `apt-get update`, measured at minutes on a
+# 1 vCPU server (its command-not-found database is rebuilt after every update), and a switch
+# changes no package. Its own file is replaced in one rename, which the tick reads when it runs;
+# the state and its revision stay as they are, so a pending "Update Linux" stays valid.
+cmd_linux_auto() {
+    case "${1:-}" in
+    yes | no) ;;
+    *) die "not yes or no: ${1:-}" ;;
+    esac
+    case "${2:-}" in
+    [0-9] | 1[0-9] | 2[0-3]) ;;
+    *) die "not an hour: ${2:-}" ;;
+    esac
+    [ -d "$(dirname "$LINUX_CONF")" ] || die "no station is set up on this server"
+    tmp=$(mktemp)
+    printf 'auto=%s\nhour=%s\n' "$1" "$2" >"$tmp"
+    install -m 644 "$tmp" "$LINUX_CONF.new"
+    mv -f "$LINUX_CONF.new" "$LINUX_CONF"
+    rm -f "$tmp"
+    linux_event auto "$1 $2"
+    echo "linux.auto=$1"
+    echo "linux.hour=$2"
 }
 
 cmd=${1:-}
@@ -661,6 +1132,11 @@ stop)
 status) cmd_status ;;
 remove-station) cmd_remove_station ;;
 logs) cmd_logs "$@" ;;
+linux-tick) cmd_linux_tick ;;
+linux-work) cmd_linux_work ;;
+linux-update) cmd_linux_update "$@" ;;
+linux-request) cmd_linux_request ;;
+linux-auto) cmd_linux_auto "$@" ;;
 put-pairing)
     lock
     require_station

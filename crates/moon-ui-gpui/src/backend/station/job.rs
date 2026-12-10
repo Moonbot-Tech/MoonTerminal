@@ -138,6 +138,11 @@ pub(crate) enum Job {
     },
     /// Switch the station's own updates from the release: `[update] auto`, then a reload.
     AutoUpdate { target: Target, on: bool },
+    /// Install the server's Linux updates, against the state revision the user was shown, and
+    /// follow the installation until it ends or the server reboots for it.
+    LinuxUpdate { target: Target, revision: u64 },
+    /// Set the server's Linux night switch and its hour, in server time.
+    LinuxAuto { target: Target, on: bool, hour: u8 },
     /// Set the station's bot.
     Bot { target: Target, bot: BotPlan },
     /// Remove the station bot, recovering it only when the terminal has none.
@@ -288,6 +293,8 @@ impl JobButton {
             Job::CoresRemove { .. } => Self::Key("telegram.server.cores_remove_confirm"),
             Job::Tape { .. } => Self::Key("telegram.server.tape_set"),
             Job::AutoUpdate { .. } => Self::Key("telegram.server.auto_update"),
+            Job::LinuxUpdate { .. } => Self::Key("telegram.server.linux_update"),
+            Job::LinuxAuto { .. } => Self::Key("telegram.server.linux_auto"),
             Job::Bot { .. } => Self::Key("telegram.server.move_bot"),
             Job::BotOff { .. } => Self::Key("telegram.server.bot_off"),
             Job::ServerToken { .. } if has_token => Self::Key("telegram.server.token_replace"),
@@ -743,6 +750,22 @@ fn run(
         }
         Job::AutoUpdate { target, on } => {
             station::push_auto_update(&target, on, say)?;
+            Ok(Done::Ok {
+                transferred: false,
+                bot: None,
+                bot_off: false,
+            })
+        }
+        Job::LinuxUpdate { target, revision } => {
+            station::linux::update(&target, revision, say)?;
+            Ok(Done::Ok {
+                transferred: false,
+                bot: None,
+                bot_off: false,
+            })
+        }
+        Job::LinuxAuto { target, on, hour } => {
+            station::linux::set_auto(&target, on, hour, say)?;
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,

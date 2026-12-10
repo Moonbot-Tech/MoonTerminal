@@ -35,6 +35,10 @@ fn removal_fixture(fail_stop: bool) -> std::process::Output {
             "$fixture/dropin",
         )
         .replace("/run/moon-station-admin.lock", "$fixture/lock")
+        .replace(
+            "/etc/apt/apt.conf.d/99zz-moon-station",
+            "$fixture/apt-policy",
+        )
         .replace("/run/moon-station/api.sock", "$fixture/api.sock");
     // Assignment values must be quoted because a Windows temp directory may contain spaces.
     let helper = helper
@@ -59,6 +63,7 @@ for file in etc/creds/core-1.cred etc/creds/core-9.cred etc/creds/.core-3.new et
     printf 'synthetic credential' >"$fixture/$file"
 done
 printf 'administrator key' >"$fixture/admin/authorized_keys"
+printf 'synthetic policy' >"$fixture/apt-policy"
 printf 'retained history' >"$fixture/data/reports.sqlite"
 printf 'unrelated credential' >"$fixture/etc/creds/other.cred"
 id() { printf '0\n'; }
@@ -104,6 +109,9 @@ test "$(sed -n '1p' "$fixture/calls")" = 'disable --now moon-station-update.path
 test "$(sed -n '2p' "$fixture/calls")" = 'stop moon-station-update.service'
 test "$(sed -n '3p' "$fixture/calls")" = 'disable --now moon-station.service'
 test "$(sed -n '5p' "$fixture/calls")" = 'disable --now moon-station-https.service'
+# The server's packages are handed back only after every secret is gone.
+test "$(sed -n '7p' "$fixture/calls")" = 'disable --now moon-station-linux.timer moon-station-linux-request.path'
+test ! -e "$fixture/apt-policy"
 test "$(cat "$fixture/dropin/credentials.conf")" = '[Service]'
 test "$cached_config" = yes
 test -f "$fixture/etc/removed"
@@ -114,7 +122,7 @@ if (helper start); then exit 1; fi
 test ! -e "$fixture/etc/creds/core-7.cred"
 test ! -e "$fixture/etc/creds/telegram-token.cred"
 test ! -e "$fixture/etc/station.toml"
-test "$(wc -l <"$fixture/calls")" -eq 6
+test "$(wc -l <"$fixture/calls")" -eq 7
 "#;
     let code = format!(
         "fail_stop={}\n{before}\n{helper}\n{after}",
