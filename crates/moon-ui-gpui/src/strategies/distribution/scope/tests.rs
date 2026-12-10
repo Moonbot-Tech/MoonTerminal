@@ -130,14 +130,15 @@ fn a_core_the_exchange_filter_hides_contributes_nothing() {
     assert_eq!(got, vec![(1, vec![11, 12, 13])]);
 }
 
+/// Folding backslashes into slashes would include strategies from the wrong folder in an edit.
 #[test]
-fn a_backslash_wire_path_matches_its_slash_joined_folder_key() {
+fn a_backslash_folder_selection_stays_separate_from_a_slash_path() {
     let rows = HashMap::from([(
         3,
-        vec![row(30, "alpha\\deep", true), row(31, "alpha", true)],
+        vec![row(30, r"alpha\deep", true), row(31, "alpha/deep", true)],
     )]);
     let got = board_scope(
-        &[(3, "alpha/deep".to_string())],
+        &[(3, r"alpha\deep".to_string())],
         Vec::new,
         |core| rows.get(&core).map(Vec::as_slice),
         &StrategyFilter::default().prepare(),

@@ -69,8 +69,8 @@ fn row(id: u64, folder_path: &str, kind_ordinal: u8, is_short: bool, checked: bo
 }
 
 /// Paths chosen to exercise every branch of `path_segments`: plain nesting, a slash with a
-/// whitespace neighbour (ONE folder in MoonBot), doubled and edge separators, a backslash
-/// separator, and a strategy sitting directly at a folder that also has children.
+/// whitespace neighbour (ONE folder in MoonBot), doubled and edge separators, a literal
+/// backslash, and a strategy sitting directly at a folder that also has children.
 fn corpus() -> Vec<StrategyRow> {
     vec![
         row(1, "", 0, false, true),
@@ -97,6 +97,7 @@ fn prefixes() -> Vec<Vec<String>> {
         vec!["a".into()],
         vec!["a".into(), "b".into()],
         vec!["a".into(), "b".into(), "c".into()],
+        vec![r"a\b".into()],
         vec!["EMA / ORGANIC".into()],
         vec!["EMA / ORGANIC".into(), "deep".into()],
         vec!["z".into()],

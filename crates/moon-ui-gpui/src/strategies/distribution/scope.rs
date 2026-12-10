@@ -44,8 +44,7 @@ pub(super) fn board_scope<'a>(
         }
         return keys;
     }
-    // Split each key once, so the row walk below compares segments without allocating. The key
-    // is slash-joined while a wire path may use a backslash; segments make the two agree.
+    // Split each key once so the row walk below compares folder segments without allocating.
     let mut prefixes: HashMap<CoreId, Vec<Vec<String>>> = HashMap::new();
     for (core, path) in folders {
         prefixes

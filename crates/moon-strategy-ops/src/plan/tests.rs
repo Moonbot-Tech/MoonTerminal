@@ -106,7 +106,7 @@ fn folder_reorder_respects_parent_segments_and_loose_siblings() {
     let rows = [
         row(1, "outside", "Pine"),
         row(2, "a", "P/F"),
-        row(3, "b", "P\\F\\Deep"),
+        row(3, "b", "P/F/Deep"),
         row(4, "loose", "P"),
         row(5, "sibling", "P/G"),
         row(6, "outside", "Q"),
@@ -298,11 +298,16 @@ fn a_row_never_leaves_its_own_folder() {
     assert_eq!(step(&rows, &[3], &[], MoveStep::Up), Some(vec![1, 3, 2]));
 }
 
-/// The same folder spelled two ways is ONE folder in the tree, so it has to be one list here too.
+/// Treating a backslash as a separator would allow a reorder across two distinct folders.
 #[test]
-fn folder_identity_follows_the_trees_own_path_split() {
-    let rows = vec![row(1, "a", "deep/inner"), row(2, "b", "deep\\inner")];
-    assert_eq!(step(&rows, &[2], &[], MoveStep::Up), Some(vec![2, 1]));
+fn a_backslash_folder_has_its_own_strategy_order() {
+    let rows = vec![
+        row(1, "a", "deep/inner"),
+        row(2, "b", r"deep\inner"),
+        row(3, "c", r"deep\inner"),
+    ];
+    assert_eq!(step(&rows, &[2], &[], MoveStep::Up), None);
+    assert_eq!(step(&rows, &[3], &[], MoveStep::Up), Some(vec![1, 3, 2]));
 }
 
 /// A selected block moves as a block and stops at the edge together, instead of collapsing onto

@@ -16,6 +16,20 @@ fn copy_ordinal_is_a_prefix() {
     assert_eq!(unique_name(&taken, "S"), "(3) S");
 }
 
+/// Exact or ASCII-only comparisons would miss a Unicode collision in the requested name.
+#[test]
+fn a_unicode_case_collision_allocates_a_copy() {
+    let taken = HashSet::from(["ÜBER".to_string()]);
+    assert_eq!(unique_name(&taken, "Über"), "(2) Über");
+}
+
+/// The ordinal search must also skip names whose spelling differs only in case.
+#[test]
+fn an_ordinal_taken_in_a_different_case_is_skipped() {
+    let taken = HashSet::from(["Grid".to_string(), "(2) GRID".to_string()]);
+    assert_eq!(unique_name(&taken, "Grid"), "(3) Grid");
+}
+
 /// Copying a copy re-numbers it instead of stacking markers.
 #[test]
 fn re_copying_a_prefixed_copy_does_not_nest() {
