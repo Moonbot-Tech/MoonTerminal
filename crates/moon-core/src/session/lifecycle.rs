@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::config::{AppConfig, ServerConfig};
-use crate::db::ReportTx;
+use crate::db::{ReportAxisLoad, ReportTx};
 use crate::feed::{
     self, ConnStatus, CoreTgEvent, CoreTimeOffsetStatus, EngineActionResult, ExchangeId,
     FeedHandle, FeedMsg, FeedWakeTx,
@@ -317,9 +317,10 @@ impl SessionManager {
     ) -> Self {
         let market = MarketStore::shared(epoch_ms);
         let market_source = MarketDataSource::new(market.clone());
-        // The optional local kline cache preserves candle history across restarts. The station
-        // draws no candles, so its market source keeps none; its MCP service opens the file on its
-        // own, for `market_candles` alone (`automation::candles`).
+        // The optional local kline cache preserves candle history across restarts. The station's
+        // market source keeps none; the station opens the file on its own, once and lazily
+        // (`moon-station` `mcp::candle_cache`), for its AI tool `market_candles`
+        // (`automation::candles`) and the Mini App tick chart's minute history.
         if !crate::feed::station::enabled() {
             market_source.init_kline_cache(crate::config::paths::klines_db_path());
         }
@@ -374,11 +375,9 @@ impl SessionManager {
     /// Publish one `FeedMsg::TimeOffset` per core with a durable segment, so a restart does not
     /// show a previously-measured core as "never measured" until its next live sample arrives.
     ///
-    /// Reads through [`crate::db::ReportAxis::load`] — its module doc names it "the one seam
-    /// that leaves it" — rather than `db::rep::core_offset::load_all` directly: the latter sits
-    /// behind `db`'s private `rep` module and is not reachable from `session`. A read failure is
-    /// logged and skipped entirely rather than treated as "nothing measured": on a skewed core
-    /// the empty axis is the wrong-money axis.
+    /// [`ReportAxisLoad::load`] reads the stored measurements through the report database's
+    /// adapter. A read failure is logged and skipped because an empty axis could misrepresent
+    /// a core with a measured offset as unmeasured.
     ///
     /// Returns:
     ///     Nothing; each active core with a durable segment receives its seeded status.

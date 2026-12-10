@@ -12,7 +12,7 @@ use chrono_tz::Tz;
 use moon_core::config::telegram_menu::ReportBasis;
 use moon_core::config::{CoreGroup, telegram_access::TelegramReportAccess};
 use moon_core::config::{GroupRowStyle, ReportColumn, ReportLayout, TotalPlace, TotalSeparation};
-use moon_core::db::{self, ReportFilter, RowScope};
+use moon_core::db::{self, ReportAxisLoad, ReportFilter, RowScope};
 use moon_core::session::core_order;
 use moon_core::telegram::report::ReportScope;
 use moon_core::util::display_time;

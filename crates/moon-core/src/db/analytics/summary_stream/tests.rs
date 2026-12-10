@@ -1209,11 +1209,11 @@ fn former_group_push(
     } else if strategy.strategy_id != row.strategy_id {
         strategy.strategy_id = None;
     }
-    strategy.push(row, include_inline_raw);
+    strategy.push(&row.fold_row(), include_inline_raw);
     coins
         .entry(row.coin.clone())
         .or_default()
-        .push(row, include_inline_raw);
+        .push(&row.fold_row(), include_inline_raw);
     Ok(())
 }
 

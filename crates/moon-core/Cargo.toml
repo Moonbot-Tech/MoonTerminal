@@ -23,7 +23,10 @@ test-support = ["moon-market-record/test-support"]
 
 [dependencies]
 moon-market-record = { path = "../moon-market-record" }
+moon-core-settings = { path = "../moon-core-settings" }
+moon-strategy-ops = { path = "../moon-strategy-ops" }
 moon-tape-model = { path = "../moon-tape-model" }
+moon-report-model = { path = "../moon-report-model" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 schemars = "1"
@@ -40,8 +43,6 @@ log = "0.4"
 # dependency, so this direct edge adds no crate and no build time.
 toml_edit = "0.22"
 
-# Full non-Turkic Unicode case folding for literal strategy-name masks in Reports.
-unicode-casefold = "0.2"
 
 # Application-wide display-time conversion. Unix timestamps remain UTC at storage/protocol
 # boundaries; chrono-tz supplies historical IANA transitions for user-selected civil time.
@@ -99,6 +100,10 @@ ureq = { version = "3", features = ["json"] }
 # with no Tokio edge. Phase 2 binds it; the direct edge is frozen here so those branches
 # do not race the manifest. Pre-1.0 API risk is accepted and confined behind telegram::web.
 touche = { version = "0.0.15", default-features = false, features = ["server"] }
+# The Mini App chart's live push channel (`telegram/web/live.rs`): RFC 6455 framing over the raw
+# stream `touche` hands over on an `Upgrade`. Synchronous, no TLS, no Tokio; only the handshake
+# feature, whose crates (`http`, `httparse`, `sha1`, `data-encoding`) are already in the tree.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 # Telegram WebApp `initData` HMAC (`telegram/init_data.rs`). SHA-256 is already a direct
 # dependency; this crate supplies the HMAC construction only.
@@ -137,6 +142,8 @@ libc = "0.2"
 # Enable the golden integration targets during ordinary test and nextest runs.
 moon-core = { path = ".", features = ["test-support"] }
 moon-market-record = { path = "../moon-market-record", features = ["test-support"] }
+moon-report-model = { path = "../moon-report-model", features = ["test-fixtures"] }
+moon-strategy-ops = { path = "../moon-strategy-ops", features = ["test-support"] }
 moon-tape-model = { path = "../moon-tape-model", features = ["test-support"] }
 tempfile = "3"
 

@@ -1,0 +1,163 @@
+ReportTotals {
+    quotes: QuoteBreakdown {
+        totals: [
+            QuoteTotal {
+                currency: QuoteCurrency(
+                    1,
+                ),
+                profit: 6.0,
+                orders: 2,
+            },
+            QuoteTotal {
+                currency: QuoteCurrency(
+                    8,
+                ),
+                profit: 4.0,
+                orders: 2,
+            },
+        ],
+        unknown_orders: 0,
+        orders: 4,
+        valuation: Some(
+            ValuationCoverage {
+                eligible_orders: 4,
+                valued_orders: 4,
+                unavailable_orders: 0,
+                usdt: Some(
+                    UsdtTotal {
+                        profit: 18.0,
+                        spent: Some(
+                            800.0,
+                        ),
+                    },
+                ),
+            },
+        ),
+        traded_volume: TradedVolume {
+            totals: [
+                QuoteVolume {
+                    currency: QuoteCurrency(
+                        1,
+                    ),
+                    amount: 0.0,
+                    orders: 2,
+                    reconstructed: 0,
+                },
+                QuoteVolume {
+                    currency: QuoteCurrency(
+                        8,
+                    ),
+                    amount: 0.0,
+                    orders: 2,
+                    reconstructed: 0,
+                },
+            ],
+            unknown_orders: 0,
+            eligible_orders: 4,
+            reconstructed_orders: 0,
+            valued_orders: 0,
+            usdt: None,
+        },
+        entry_spend: EntrySpend {
+            totals: [],
+            counted_orders: 0,
+            valued_orders: 0,
+            usdt_spent: 0.0,
+            usdt_profit: 0.0,
+        },
+        counted_cores: 0,
+        source_groups: SourceGroups {
+            profit: [
+                (
+                    Some(
+                        1,
+                    ),
+                    6.0,
+                    2,
+                ),
+                (
+                    Some(
+                        8,
+                    ),
+                    4.0,
+                    2,
+                ),
+            ],
+            coverage: [
+                (
+                    Some(
+                        1,
+                    ),
+                    2,
+                    2,
+                    0,
+                    6.0,
+                    200.0,
+                    2,
+                ),
+                (
+                    Some(
+                        8,
+                    ),
+                    2,
+                    2,
+                    0,
+                    12.0,
+                    600.0,
+                    2,
+                ),
+            ],
+            volume: [
+                (
+                    Some(
+                        1,
+                    ),
+                    2,
+                    0,
+                    0.0,
+                    0,
+                    0.0,
+                ),
+                (
+                    Some(
+                        8,
+                    ),
+                    2,
+                    0,
+                    0.0,
+                    0,
+                    0.0,
+                ),
+            ],
+            spend: [
+                (
+                    Some(
+                        1,
+                    ),
+                    0,
+                    0.0,
+                    0.0,
+                    0,
+                    0.0,
+                    0.0,
+                ),
+                (
+                    Some(
+                        8,
+                    ),
+                    0,
+                    0.0,
+                    0.0,
+                    0,
+                    0.0,
+                    0.0,
+                ),
+            ],
+        },
+    },
+    open: OpenPositions {
+        totals: [],
+        unknown_orders: 0,
+        orders: 0,
+    },
+}

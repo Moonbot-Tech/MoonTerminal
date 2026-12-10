@@ -24,13 +24,36 @@ fn a_row_prints_ids_unsigned_and_money_rounded() {
     );
     // Compared as text: JSON number equality treats -0.0 and 0.0 as equal.
     assert_eq!(
-        cell(&trade, "profit_usdt", &want, &HashMap::new()).to_string(),
+        display_cell(&trade, "profit_usdt", &want, &HashMap::new()).to_string(),
         "0.0"
     );
     assert_eq!(
         cell(&trade, "unknown_field", &want, &HashMap::new()),
         Value::Null
     );
+}
+
+#[test]
+fn equal_rounded_profits_sort_by_the_underlying_values() {
+    let small = Trade::sample(1, 1, "BTC", 2_000, 1.001);
+    let big = Trade::sample(1, 1, "ETH", 3_000, 1.004);
+    let want = Want::default();
+    let epochs = HashMap::new();
+    for field in ["profit_pct", "profit_usdt"] {
+        assert_eq!(display_cell(&small, field, &want, &epochs), json!(1.0));
+        assert_eq!(display_cell(&big, field, &want, &epochs), json!(1.0));
+        for (dir, mut trades, first) in [
+            (Dir::Desc, [&small, &big], "ETH"),
+            (Dir::Asc, [&big, &small], "BTC"),
+        ] {
+            let sort = [super::super::aggregate::Sort {
+                by: field.into(),
+                dir,
+            }];
+            order(&mut trades, &sort, &want, &epochs);
+            assert_eq!(trades[0].coin.as_ref(), first);
+        }
+    }
 }
 
 /// A trade without a USDT rate goes after the valued ones in BOTH directions: asking for the

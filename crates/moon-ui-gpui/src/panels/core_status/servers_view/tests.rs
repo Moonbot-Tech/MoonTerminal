@@ -13,8 +13,8 @@ use moon_ui::v_flex;
 
 use super::super::CoreStatusView;
 use super::super::layout_fixture::{self, LOCALES, WIDTHS};
-use super::super::presentation::{cpu_load, memory_free};
-use super::{card_core_order, card_order, ordered_server_grid};
+use super::super::presentation::{cpu_load, group_build_parts, memory_free};
+use super::{card_core_order, card_order, ordered_server_grid, server_version_tooltip};
 use crate::backend::core_warn::LatencySeverity;
 use crate::controls::row_selection::RowSelection;
 use crate::design;
@@ -44,6 +44,8 @@ fn core(id: CoreId) -> CoreStatusRow {
         server_version: None,
         server_version_suffix: None,
         version_behind: None,
+        prepared_release_version: None,
+        fleet_prepared_version: None,
         update: None,
         restarting: false,
         moon_streamer: Default::default(),
@@ -110,6 +112,28 @@ fn card_core_order_follows_the_cards() {
         .map(|group| group.display_name.as_str())
         .collect();
     assert_eq!(names, ["Warn", "Server 2", "Server 10"]);
+}
+
+/// A server card uses the same release-aware hover as a Flat version cell, including a prepared
+/// release that is lower than another core's running build but newer than this server's build.
+#[test]
+fn server_tooltip_names_the_other_cores_prepared_release() {
+    let _locale = crate::test_locale::force("en");
+    let mut group = server("Server 1", 1, false);
+    group.version = GroupVersion::Uniform {
+        number: 773,
+        suffix: Some("N6".to_string()),
+    };
+    group.version_behind = Some((773, 775));
+    group.cores[0].server_version = Some(773);
+    group.cores[0].server_version_suffix = Some("N6".to_string());
+    group.cores[0].prepared_release_version = None;
+    group.cores[0].fleet_prepared_version = Some(774);
+
+    assert_eq!(
+        server_version_tooltip(&group, &group_build_parts(&group.version)).as_deref(),
+        Some("Outdated build: 7.73 N6. Your other cores have already downloaded release 7.74")
+    );
 }
 
 /// Production server cards at one dock width. The view handle cannot upgrade, so clicks no-op.

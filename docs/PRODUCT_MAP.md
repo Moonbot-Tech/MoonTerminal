@@ -34,11 +34,14 @@ feature — a row in the map, a new user word — a row in the dictionary.
   analytics DBs, figures, venue, market/source (order books, ticks).
 - `crates/moon-chart` — chart math and geometry (axes, view, order lines, figures, volumes); the
   drawing itself is `chartdx` in `moon-ui-gpui`.
+- `crates/moon-report-model` — shared report model for chart history, Analytics and Automation.
+  It decodes plain rows, applies clock corrections, resolves valuation and folds report statistics.
 - `crates/moon-tape-model` — the Tuner's trade model: replays closed trades on recorded tape,
   compares the replay with the reported fills, and searches strategy settings; the terminal reads
   reports, ticks, quotes and candles and passes them in (`moon-core` re-exports its API).
 - `crates/moon-market-record` — recording, SQLite stores and public exchange fetches for trade
   tape, quotes and candles. It also exposes a recorder for headless consumers.
+- `crates/moon-strategy-ops` — plans changes to strategy sets, submits them through MoonProto, transfers snapshots, and copies strategies between cores.
 - `crates/moon-tg` — Telegram bot reports, navigation and Mini App routes,
   shared by the terminal and the station through `TgHost`; transport stays in
   `moon-core::telegram`.

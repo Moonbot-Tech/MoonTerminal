@@ -3,18 +3,9 @@
 
 use rusqlite::Connection;
 
-use super::{ChartTradeRecord, detect_text, query_trade_meta};
+use super::{ChartTradeRecord, query_trade_meta};
 
-/// The comment shape the core actually writes: one detect line, then its own health.
-///
-/// Transcribed from a live replica (a `Hook` strategy, 2026-08), CRLF included, because the tail is
-/// what this module exists to drop and a hand-written approximation would not have it.
-const REAL_COMMENT: &str = concat!(
-    " <HookTest1>Hook Short Depth: 2.47% R: 120% d: 2.35%  (High: 0.019788  Min: 0.020276",
-    "  Max: 0.019692  [AbsHigh: 0.019687 Drop: 20.80%] VolK: 19.47) InitialPrice: 0.020301\r\n",
-    " CPU: Bot 3 (Avg: 2) Sys: 6  AppLatency: 0.0 sec  API Req: 3 / 600   API Orders: 0 / 5000\r\n",
-    "Latency: 46 / 57  Ping: 404 / 113",
-);
+include!("../../../../moon-report-model/src/trade_meta/fixture.rs");
 
 /// One trade as the chart history hands it out; only the fields the lookup matches on matter.
 fn record(core_uid: u64, record_id: i64, coin: &str, buy: i64, close: i64) -> ChartTradeRecord {
@@ -69,45 +60,6 @@ fn fixture() -> Connection {
     )
     .expect("seed bare trades");
     conn
-}
-
-/// The health tail the core appends is not part of the detect line.
-#[test]
-fn the_diagnostic_tail_is_dropped() {
-    let line = detect_text(REAL_COMMENT);
-    assert!(line.starts_with("<HookTest1>Hook Short"), "kept: {line}");
-    assert!(line.ends_with("InitialPrice: 0.020301"), "kept: {line}");
-    assert!(!line.contains("CPU:"), "tail survived: {line}");
-    assert!(!line.contains("Latency:"), "tail survived: {line}");
-    assert!(!line.contains("Ping:"), "tail survived: {line}");
-}
-
-/// A detect written over two lines keeps BOTH, joined into one caption.
-///
-/// The reason this is not "the first line": a handful of strategies state their conditions over two
-/// lines, and halving them silently is exactly the failure the caption cannot show.
-#[test]
-fn a_two_line_detect_survives_whole() {
-    let line = detect_text("Depth: 2%\r\nBuffer: [1..3]\r\n CPU: Bot 3 Sys: 6");
-    assert_eq!(line, "Depth: 2% Buffer: [1..3]");
-}
-
-/// A comment holding nothing but the core's own health reduces to nothing.
-#[test]
-fn a_diagnostics_only_comment_is_empty() {
-    assert_eq!(detect_text(" CPU: Bot 3 Sys: 6\r\nLatency: 46 / 57"), "");
-    assert_eq!(detect_text(""), "");
-}
-
-/// Only `CPU:` and `Latency:` are dropped: a detect line beginning with another of the core's
-/// diagnostic WORDS is still the detect line.
-#[test]
-fn a_detect_line_starting_with_a_diagnostic_word_survives() {
-    assert_eq!(
-        detect_text("API burst detected: 12/s\r\n CPU: Bot 3 Sys: 6"),
-        "API burst detected: 12/s"
-    );
-    assert_eq!(detect_text("Ping spike 400ms"), "Ping spike 400ms");
 }
 
 /// The row is addressed by its exact core AND record id.

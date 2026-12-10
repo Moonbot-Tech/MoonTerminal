@@ -106,7 +106,7 @@ fn bench_detects_draw(name: &'static str, tick: bool) {
         let cfg = fixtures::app_config(20);
         let born = fixtures::EPOCH_MS as f64;
         let candles = fixtures::candles(super::DETECT_THUMB_BARS);
-        let items = (0..super::MAX_DETECT_BTNS)
+        let items = (0..super::FEED_SEATS)
             .map(|i| {
                 let mut item = detect_item(
                     Some((i % 20 + 1) as u64),
@@ -239,6 +239,7 @@ pub(super) fn detect_item(
 /// One already-qualified detection; production ingestion applies eligibility before selection.
 pub(super) fn detect_row(index: usize, time_ms: f64) -> moon_core::feed::DetectRow {
     moon_core::feed::DetectRow {
+        native: None,
         seq: index as u64,
         market: format!("XALPHA{index}"),
         time_ms,

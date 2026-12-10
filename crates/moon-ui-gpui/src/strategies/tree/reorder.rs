@@ -3,7 +3,7 @@
 //!
 //! A core's strategy list is an ORDER, not a set: the operator arranges it in MoonBot and moonproto
 //! synchronizes that arrangement as the row sequence of a Full snapshot. The permutation itself is
-//! [`ops::reorder_step`] or [`ops::reorder_folder_step`]; this module resolves the arrow subject,
+//! [`reorder_step`] or [`reorder_folder_step`]; this module resolves the arrow subject,
 //! the command that carries the result to the core, and the overlay below.
 //!
 //! ## Why the overlay
@@ -35,7 +35,10 @@ use moon_core::venue::CoreVenue;
 use super::super::StrategiesView;
 use super::super::filter::{PreparedFilter, StrategyFilter};
 use super::super::logic::selected_keys;
-use super::ops::{self, MoveStep};
+use moon_strategy_ops::{
+    path::path_starts_with,
+    plan::{MoveStep, reorder_folder_step, reorder_step},
+};
 
 /// How long an unconfirmed order keeps overriding what the core reports.
 ///
@@ -209,11 +212,11 @@ impl StrategiesView {
         let rows = self.displayed_rows(store, core);
         if !rows
             .iter()
-            .any(|row| ops::path_starts_with(&row.folder_path, folder) && filter.matches(row))
+            .any(|row| path_starts_with(&row.folder_path, folder) && filter.matches(row))
         {
             return None;
         }
-        ops::reorder_folder_step(&rows, folder, step)
+        reorder_folder_step(&rows, folder, step)
     }
 
     /// The sequence one core's rows are currently DRAWN in: its own, unless an unconfirmed reorder
@@ -235,7 +238,7 @@ impl StrategiesView {
         if let Some(pending) = self.pending_order.get(&core) {
             // The same rule the feed and the tree apply, so all three agree on where a strategy the
             // sent sequence never named belongs.
-            moon_core::feed::strategy_order::resequence(&mut rows, |row| pending.rank(row.id));
+            moon_strategy_ops::order::resequence(&mut rows, |row| pending.rank(row.id));
         }
         rows
     }
@@ -320,7 +323,7 @@ impl StrategiesView {
             .cores
             .into_iter()
             .filter_map(|entry| {
-                ops::reorder_step(
+                reorder_step(
                     &entry.rows,
                     &entry.selected,
                     |row| scope.filter.matches(row),
@@ -364,7 +367,7 @@ impl StrategiesView {
         let mut down = false;
         for entry in &scope.cores {
             let visible = |row: &StrategyRow| scope.filter.matches(row);
-            let ask = |step| ops::reorder_step(&entry.rows, &entry.selected, visible, step);
+            let ask = |step| reorder_step(&entry.rows, &entry.selected, visible, step);
             up = up || ask(MoveStep::Up).is_some();
             down = down || ask(MoveStep::Down).is_some();
         }

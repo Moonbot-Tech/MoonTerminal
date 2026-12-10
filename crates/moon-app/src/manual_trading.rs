@@ -23,8 +23,10 @@ mod terms;
 mod types;
 
 pub use state::{ManualEdit, ManualTrading, ManualView};
+pub use stops::StopDesk;
 pub use terms::{
-    ManualOrderRefusal, ManualOrderTerms, hook_of, manual_strategy_id, strat_field_value,
+    ManualOrderRefusal, ManualOrderTerms, apply_group_exit_edit, hook_of, manual_strategy_id,
+    planned_sell_price, strat_field_value,
 };
 pub use types::{
     FIELD_USE_HOOK_STRATEGY, IGNORE_SELL_LOCAL_TTL, MANUAL_STRATEGY_KIND, ManualSource, ManualStop,

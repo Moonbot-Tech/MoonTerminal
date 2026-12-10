@@ -138,9 +138,9 @@ fn price_eps(p: f32) -> f32 {
 /// Returns:
 ///     The clamped start, or `0.0` when `wire_ms` carries nothing usable.
 fn wire_line_start(wire_ms: f64, create_ms: f64, now_ms: f64) -> f64 {
-    if !wire_ms.is_finite() || wire_ms <= 1.0 {
+    let Some(wire_ms) = wire_timestamp(wire_ms) else {
         return 0.0;
-    }
+    };
     // Written as max-then-min rather than `clamp`, which panics when the local clock steps back
     // far enough to put `now_ms` before `create_ms`.
     let start = wire_ms.max(create_ms);
@@ -149,6 +149,11 @@ fn wire_line_start(wire_ms: f64, create_ms: f64, now_ms: f64) -> f64 {
     } else {
         start
     }
+}
+
+/// Interprets an absent or invalid leg timestamp as missing.
+fn wire_timestamp(wire_ms: f64) -> Option<f64> {
+    (wire_ms.is_finite() && wire_ms > 1.0).then_some(wire_ms)
 }
 
 /// One order line represented as a staircase of price steps.
@@ -321,7 +326,8 @@ pub struct RetainedOrder {
     /// Wire-dated moment a filled entry leg closed, in Unix milliseconds. `None` when the entry
     /// did not fill or the wire gives no usable date; the chart then draws the line as before.
     pub entry_fill_ms: Option<f64>,
-    /// Logical line-end time; backstop closure uses the last-seen time rather than detection time.
+    /// Exit leg's wire close when available. Explicit closures without a stamp use receipt time,
+    /// and backstop closures use last-seen time.
     /// `None` means the order is active.
     pub closed_ms: Option<f64>,
     pub closed_reason: Option<OrderCloseReason>,
@@ -735,8 +741,14 @@ impl OrderLineStore {
             // `entry_fill_time_ms` is the buy leg's CLOSE, which a CANCELLED entry carries too, and
             // a fill mark on an order that never filled would be a lie. The `sell_start_ms`
             // fallback above is deliberately NOT inherited — the exit leg's creation is not a fill.
-            let wire_fill_ms = wire_line_start(r.entry_fill_time_ms, floor_ms, now_ms);
-            let entry_fill_ms = (f && wire_fill_ms > 1.0).then_some(wire_fill_ms);
+            let entry_fill_ms = if !f {
+                None
+            } else if r.job_is_done {
+                // No live endpoint to protect once the trade is closed.
+                wire_timestamp(r.entry_fill_time_ms)
+            } else {
+                wire_timestamp(wire_line_start(r.entry_fill_time_ms, floor_ms, now_ms))
+            };
             // While the core clock LEADS the local one, `wire_line_start` folds the fill back to
             // `now_ms` — a value that advances on every update. Adopting that on a plain equality
             // test would rebuild and re-upload all order geometry every frame for as long as the
@@ -746,7 +758,7 @@ impl OrderLineStore {
             // replaces it is adopted once — after which it is stable and this test stops firing.
             // The other callers never face the choice: they feed the value to a line's FIRST step
             // and never read it again.
-            let folded = r.entry_fill_time_ms > now_ms;
+            let folded = !r.job_is_done && r.entry_fill_time_ms > now_ms;
             let adopt = stale_correction
                 || match (order.entry_fill_ms, entry_fill_ms) {
                     (stored, fresh) if stored.is_some() != fresh.is_some() => true,
@@ -822,15 +834,31 @@ impl OrderLineStore {
             // The explicit core flag `job_is_done` means the order is terminal, either filled or
             // cancelled, and awaits deferred removal. Mark it closed immediately while it remains
             // in the snapshot instead of waiting for disappearance plus the grace period.
-            if r.job_is_done && order.closed_ms.is_none() {
-                range_changed = true;
-                draw_membership_changed = true;
-                order.closed_ms = Some(now_ms);
-                order.closed_reason = Some(explicit_close_reason(r));
-                order.closed_store_ms = Some(now_ms);
-                close_now.push(r.uid);
-                closed_this_update.push(r.uid);
-                changed = true;
+            if r.job_is_done {
+                let wire_close = wire_timestamp(r.exit_close_time_ms);
+                if order.closed_ms.is_none() {
+                    range_changed = true;
+                    draw_membership_changed = true;
+                    order.closed_ms = Some(wire_close.unwrap_or(now_ms));
+                    order.closed_reason = Some(explicit_close_reason(r));
+                    order.closed_store_ms = Some(now_ms);
+                    close_now.push(r.uid);
+                    closed_this_update.push(r.uid);
+                    changed = true;
+                } else {
+                    // A terminal row supersedes an inferred close while preserving the original
+                    // observation revision and ring position.
+                    let inferred = order.closed_reason == Some(OrderCloseReason::BackstopMissing);
+                    if inferred {
+                        order.closed_reason = Some(explicit_close_reason(r));
+                        changed = true;
+                    }
+                    let new_close = wire_close.or_else(|| inferred.then_some(now_ms));
+                    if new_close.is_some() && order.closed_ms != new_close {
+                        order.closed_ms = new_close;
+                        changed = true;
+                    }
+                }
             }
             let index_open = became_open && order.closed_ms.is_none();
             if index_open {

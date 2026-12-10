@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
 use chrono_tz::Tz;
-use moon_core::db::{self, QuoteBreakdown, ReportFilter, TotalsSlice};
+use moon_core::db::{self, QuoteBreakdown, ReportAxisLoad, ReportFilter, TotalsSlice};
 use moon_core::util::display_time;
 
 /// One closed-trade day, retaining native and valued facts from the shared totals reader.

@@ -3,14 +3,10 @@
 //! Win rate, profit factor and drawdown come from the shared `metrics` formulas, so a figure here
 //! matches the Analytics window and Telegram on the same trades.
 
-use std::collections::BTreeMap;
-
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use super::filter::Reason;
-use super::trade::Trade;
-use crate::db::metrics::Tally;
+pub(super) use moon_report_model::stats::{Stats, of, round};
 
 /// Every metric a client may ask for, by name, with the rounding its output gets.
 pub const METRICS: &[(&str, Unit)] = &[
@@ -66,8 +62,8 @@ pub enum Unit {
 /// Errors:
 ///     An unknown or non-numeric metric.
 pub fn numeric_metric(name: &str) -> Result<()> {
-    if name == "native_profit" {
-        bail!("native_profit is per currency and cannot be compared; use profit_usdt_sum");
+    if matches!(name, "native_profit" | "native_totals") {
+        bail!("{name} is per currency and cannot be compared; use profit_usdt_sum");
     }
     metric_names(&[name.to_string()]).map(drop)
 }
@@ -81,10 +77,12 @@ pub fn metric_names(asked: &[String]) -> Result<Vec<String>> {
         return Ok(DEFAULT_METRICS.iter().map(|m| m.to_string()).collect());
     }
     for name in asked {
-        if name != "native_profit" && !METRICS.iter().any(|(m, _)| m == name) {
+        if !matches!(name.as_str(), "native_profit" | "native_totals")
+            && !METRICS.iter().any(|(m, _)| m == name)
+        {
             let known: Vec<_> = METRICS.iter().map(|(m, _)| *m).collect();
             bail!(
-                "unknown metric {name}; known: {}, native_profit",
+                "unknown metric {name}; known: {}, native_profit, native_totals",
                 known.join(", ")
             );
         }
@@ -92,211 +90,67 @@ pub fn metric_names(asked: &[String]) -> Result<Vec<String>> {
     Ok(asked.to_vec())
 }
 
-/// The figures of one set of trades.
-#[derive(Debug, Default, Clone)]
-pub struct Stats {
-    /// Trades, Funding rows excluded: Funding is money, not a trade.
-    pub trades: i64,
-    pub wins: i64,
-    pub unknown_native_outcomes: i64,
-    /// Trades without a USDT rate; while any exist, drawdown is withheld.
-    pub unvalued: i64,
-    /// Valued trades in close order: USDT sums, profit factor, drawdown.
-    pub tally: Tally,
-    pub funding_usdt: f64,
-    pub funding_rows: i64,
-    /// Funding rows without a USDT rate: left out of the USDT sums; the `unvalued` METRIC adds
-    /// them, while the field above, which withholds drawdown, counts trades only.
-    pub funding_unvalued: i64,
-    usdt: Vec<f64>,
-    pct: Vec<f64>,
-    hold: Vec<f64>,
-    pub stoploss: i64,
-    pub liquidations: i64,
-    pub volume_usdt: f64,
-    pub max_win: Option<f64>,
-    pub max_loss: Option<f64>,
-    pub max_losing_run: i64,
-    run: i64,
-    pub first_ms: Option<i64>,
-    pub last_ms: Option<i64>,
-    /// Result per currency in the trades' own money, Funding included.
-    pub native: BTreeMap<&'static str, f64>,
+/// One metric as an answer prints it, rounded by its unit.
+pub(super) fn output(stats: &Stats, metric: &str) -> Value {
+    if metric == "native_profit" {
+        return Value::Object(
+            stats
+                .native_totals()
+                .filter_map(|(currency, totals)| {
+                    totals
+                        .profit_sum()
+                        .map(|sum| (currency.to_owned(), json!(sum)))
+                })
+                .collect(),
+        );
+    }
+    if metric == "native_totals" {
+        return Value::Object(
+            stats
+                .native_totals()
+                .map(|(currency, totals)| {
+                    (
+                        currency.to_owned(),
+                        json!({
+                            "profit_sum": totals.profit_sum(),
+                            "profit_rows": totals.profit_rows(),
+                            "profit_rows_missing": totals.profit_rows_missing(),
+                            "closed_trade_drawdown": totals.closed_trade_drawdown(),
+                            "entry_volume": totals.entry_volume(),
+                            "entry_volume_rows": totals.entry_volume_rows(),
+                            "entry_volume_rows_missing": totals.entry_volume_rows_missing(),
+                        }),
+                    )
+                })
+                .collect(),
+        );
+    }
+    let unit = METRICS
+        .iter()
+        .find(|(m, _)| *m == metric)
+        .map_or(Unit::Count, |(_, u)| *u);
+    match stats.value(metric) {
+        None => Value::Null,
+        Some(v) => match unit {
+            Unit::Count if v.fract() == 0.0 => json!(v as i64),
+            Unit::Count => json!(round(v, 0)),
+            Unit::Usdt | Unit::Pct => json!(round(v, 2)),
+            Unit::Ratio => json!(round(v, 3)),
+        },
+    }
 }
 
-impl Stats {
-    /// Interpret the compatibility number using its actual operands (99 can be a finite ratio).
-    pub fn profit_factor_state(&self) -> &'static str {
-        if self.tally.lsum > 0.0 {
-            "finite"
-        } else if self.tally.wsum > 0.0 {
-            "unbounded_no_gross_loss"
-        } else {
-            "undefined_zero_over_zero"
-        }
-    }
-
-    /// Add one trade; trades must arrive in close order, as `load` returns them.
-    pub fn push(&mut self, trade: &Trade) {
-        if let (Some(currency), Some(profit)) = (trade.currency, trade.profit_native) {
-            *self.native.entry(currency).or_default() += profit;
-        }
-        if trade.reason == Reason::Funding {
-            self.funding_rows += 1;
-            // Unknown is never zero: an unvalued Funding row is counted, not summed.
-            match trade.profit_usdt {
-                Some(usdt) => self.funding_usdt += usdt,
-                None => self.funding_unvalued += 1,
-            }
-            return;
-        }
-        self.trades += 1;
-        // The sign is read in the trade's own money, so an unvalued trade still counts as a win
-        // or a loss; zero is a loss, as in every other report aggregate.
-        if trade.profit_native.is_none() {
-            self.unknown_native_outcomes += 1;
-            self.run = 0;
-        } else if trade.profit_native.is_some_and(|profit| profit > 0.0) {
-            self.wins += 1;
-            self.run = 0;
-        } else {
-            self.run += 1;
-            self.max_losing_run = self.max_losing_run.max(self.run);
-        }
-        match trade.profit_usdt {
-            Some(usdt) => {
-                self.tally.push(usdt);
-                self.usdt.push(usdt);
-                // The biggest win among the wins and the biggest loss among the losses: a set
-                // that never lost has no largest loss.
-                if usdt > 0.0 {
-                    self.max_win = Some(self.max_win.map_or(usdt, |m| m.max(usdt)));
-                } else {
-                    self.max_loss = Some(self.max_loss.map_or(usdt, |m| m.min(usdt)));
-                }
-            }
-            None => self.unvalued += 1,
-        }
-        if let Some(pct) = trade.profit_pct {
-            self.pct.push(pct);
-        }
-        if let Some(hold) = trade.hold_sec {
-            self.hold.push(hold as f64);
-        }
-        match trade.reason {
-            Reason::Stoploss => self.stoploss += 1,
-            Reason::Liquidation => self.liquidations += 1,
-            _ => {}
-        }
-        self.volume_usdt += trade.volume_usdt.unwrap_or(0.0);
-        self.first_ms = Some(
-            self.first_ms
-                .map_or(trade.close_ms, |f| f.min(trade.close_ms)),
-        );
-        self.last_ms = Some(
-            self.last_ms
-                .map_or(trade.close_ms, |l| l.max(trade.close_ms)),
-        );
-    }
-
-    /// The exact value of one metric; `None` where it does not exist for this set.
-    pub fn value(&self, metric: &str) -> Option<f64> {
-        let n = self.trades;
-        let ratio = |a: i64| (n > 0).then(|| a as f64 / n as f64);
-        Some(match metric {
-            "trades" => n as f64,
-            "wins" | "losses" | "winrate_pct" | "max_consecutive_losses"
-                if self.unknown_native_outcomes > 0 =>
-            {
-                return None;
-            }
-            "wins" => self.wins as f64,
-            "losses" => (n - self.wins) as f64,
-            "winrate_pct" => crate::db::metrics::winrate(self.wins, n),
-            "profit_usdt_sum" => self.tally.profit + self.funding_usdt,
-            "profit_factor" => self.tally.profit_factor(),
-            "stoploss_share" => return ratio(self.stoploss),
-            "profit_usdt_avg" => return (self.tally.n > 0).then(|| self.tally.avg()),
-            "profit_usdt_median" => return median(&self.usdt),
-            "gross_win_usdt" => self.tally.wsum,
-            "gross_loss_usdt" => -self.tally.lsum,
-            "profit_pct_avg" => {
-                return (!self.pct.is_empty())
-                    .then(|| self.pct.iter().sum::<f64>() / self.pct.len() as f64);
-            }
-            "profit_pct_median" => return median(&self.pct),
-            "max_win_usdt" => return self.max_win,
-            "max_loss_usdt" => return self.max_loss,
-            "stoploss_count" => self.stoploss as f64,
-            "liquidations" => self.liquidations as f64,
-            "funding_usdt" => self.funding_usdt,
-            "avg_hold_sec" => {
-                return (!self.hold.is_empty())
-                    .then(|| self.hold.iter().sum::<f64>() / self.hold.len() as f64);
-            }
-            "median_hold_sec" => return median(&self.hold),
-            "volume_usdt" => self.volume_usdt,
-            "max_consecutive_losses" => self.max_losing_run as f64,
-            // The curve skips the unvalued trades, so its fall would be invented.
-            "max_drawdown_usdt" => return (self.unvalued == 0).then_some(self.tally.max_dd),
-            "first_trade_ms" => return self.first_ms.map(|v| v as f64),
-            "last_trade_ms" => return self.last_ms.map(|v| v as f64),
-            "unvalued" => (self.unvalued + self.funding_unvalued) as f64,
-            _ => return None,
+/// Distinguish incomplete USDT valuations for profit, funding and entry volume.
+pub(super) fn usdt_coverage(stats: &Stats) -> Option<Value> {
+    let volume_unvalued = stats.volume_unvalued();
+    (stats.unvalued + stats.funding_unvalued + volume_unvalued > 0).then(|| {
+        let counts = |observed, missing| json!({"observed_rows":observed,"missing_rows":missing});
+        json!({
+            "trade_profit":counts(stats.trades - stats.unvalued, stats.unvalued),
+            "funding_profit":counts(stats.funding_rows - stats.funding_unvalued, stats.funding_unvalued),
+            "entry_volume":counts(stats.trades - volume_unvalued, volume_unvalued),
         })
-    }
-
-    /// One metric as an answer prints it, rounded by its unit.
-    pub fn output(&self, metric: &str) -> Value {
-        if metric == "native_profit" {
-            return json!(self.native);
-        }
-        let unit = METRICS
-            .iter()
-            .find(|(m, _)| *m == metric)
-            .map_or(Unit::Count, |(_, u)| *u);
-        match self.value(metric) {
-            None => Value::Null,
-            Some(v) => match unit {
-                Unit::Count if v.fract() == 0.0 => json!(v as i64),
-                Unit::Count => json!(round(v, 0)),
-                Unit::Usdt | Unit::Pct => json!(round(v, 2)),
-                Unit::Ratio => json!(round(v, 3)),
-            },
-        }
-    }
-}
-
-/// Median of the values, or `None` when there are none.
-fn median(values: &[f64]) -> Option<f64> {
-    if values.is_empty() {
-        return None;
-    }
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let mid = sorted.len() / 2;
-    Some(if sorted.len().is_multiple_of(2) {
-        (sorted[mid - 1] + sorted[mid]) / 2.0
-    } else {
-        sorted[mid]
     })
-}
-
-/// Round half away from zero to `digits` decimals, for output only.
-pub fn round(value: f64, digits: i32) -> f64 {
-    let scale = 10f64.powi(digits);
-    let rounded = (value * scale).round() / scale;
-    // `-0.004` rounds to negative zero, which prints as `-0.0`.
-    if rounded == 0.0 { 0.0 } else { rounded }
-}
-
-/// Fold a set of trades, already in close order.
-pub fn of<'a>(trades: impl IntoIterator<Item = &'a Trade>) -> Stats {
-    let mut stats = Stats::default();
-    for trade in trades {
-        stats.push(trade);
-    }
-    stats
 }
 
 #[cfg(test)]

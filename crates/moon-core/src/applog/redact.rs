@@ -24,6 +24,15 @@ const MASK: &str = "<addr>";
 /// and the extra room lets a trailing `:port` or a malformed tail be seen and rejected as a whole.
 const MAX_IPV6: usize = 64;
 
+/// Remove addresses and the current connection's configured key before text is bounded.
+pub(crate) fn core_diagnostic(text: &str, key: &str) -> String {
+    if key.len() >= 8 && text.contains(key) {
+        addresses(&text.replace(key, "[core key]")).into_owned()
+    } else {
+        addresses(text).into_owned()
+    }
+}
+
 /// Replaces every IPv4/IPv6 literal — with its `:port` suffix, when present — by [`MASK`].
 ///
 /// A colon run counts as IPv6 only in the shapes [`is_ipv6_text`] admits, so clocks, durations and

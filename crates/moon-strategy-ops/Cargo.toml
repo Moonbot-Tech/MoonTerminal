@@ -1,0 +1,18 @@
+[package]
+name = "moon-strategy-ops"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+anyhow = "1"
+moonproto = { git = "https://github.com/Moonbot-Tech/MoonProtoBeta" }
+
+[dev-dependencies]
+toml = "0.8"
+
+[lints]
+workspace = true

@@ -6,11 +6,11 @@
 //! changes this terminal, which has its own chart, its own panels and its own theme; changing what
 //! the OTHER program looks like is the point.
 //!
-//! What is live is `moon_core::feed::InterfaceSettings` — spread across the wire's `trading`,
+//! What is live is `moon_core_settings::InterfaceSettings` — spread across the wire's `trading`,
 //! `visual`, `signals` and `ui` sections — plus the two price-approach alerts of
-//! `moon_core::feed::SignalsSettings`, which Moonbot draws on this page and the compact popup draws
+//! `moon_core_settings::SignalsSettings`, which Moonbot draws on this page and the compact popup draws
 //! on its own. A change to either area is masked from the field it moved, so the tab needs no
-//! declaration of its own; see `moon_core::feed::CORE_FIELDS`.
+//! declaration of its own; see `moon_core_settings::CORE_FIELDS`.
 //!
 //! What is left disabled is disabled for a reason that can be named per row, and no longer for the
 //! want of one. Four checkbox rows have no field in the snapshot at all — the two windows Moonbot
@@ -29,7 +29,7 @@ use gpui::*;
 use moon_ui::{MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
-use moon_core::feed::CoreConfig;
+use moon_core_settings::CoreConfig;
 
 use crate::design;
 use crate::shell::editors::EditorStore;

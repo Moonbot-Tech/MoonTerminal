@@ -6,7 +6,6 @@ mod compact_mode;
 mod core_features;
 mod core_folders;
 mod core_problem;
-mod core_settings;
 mod core_status;
 mod core_telegram;
 mod core_test_build;
@@ -20,16 +19,6 @@ pub use compact_mode::{COMPACT_MARKET_LIMIT, CompactWhitelist, compact_whitelist
 pub use core_features::{CoreFeatures, ForceCancelGate};
 pub use core_folders::CoreFolders;
 pub use core_problem::{CoreProblem, CoreProblemCategory, CoreProblems};
-pub use core_settings::{
-    AutoBuySettings, AutoStartSettings, BtcBlinkSettings, CORE_FIELDS, CORE_HOTKEY_ACTION_COUNT,
-    CoreChangeSet, CoreConfig, CoreConfigArea, CoreConfigEditEvent, CoreConfigEditPhase,
-    CoreConfigEditResult, CoreConfigEditRow, CoreConfigRejection, CoreConfigState, CoreField,
-    CoreHotkeyAction, CoreHotkeyLayout, CoreStratButtons, FieldValue, GeneralSettings,
-    GestureSettings, InterfaceSettings, LeverageSettings, ManualSettings, MoveRow,
-    OrderRulesSettings, ProbeBases, ProfitState, SignalsSettings, SpecialSettings,
-    TelegramSettings, ViewSettings, day_fraction_to_minutes, differing_fields, fav_markets_has,
-    fav_markets_list, fav_markets_set, index_of, minutes_to_day_fraction,
-};
 pub use core_status::{
     ApiKeyExpiry, ConnFault, ConnFaultKind, CoreEndpoint, CoreIdentityFacts, CoreInitStep,
     CoreStartupState, CoreStartupStatus, CoreSysStatus, INIT_STEPS_TOTAL, ReportSyncProgress,
@@ -54,6 +43,7 @@ pub use linux_update::{
     LINUX_UPDATE_PROBLEM_KIND, LinuxUpdateAction, LinuxUpdateEvent, LinuxUpdatePhase,
     LinuxUpdateSeverity, LinuxUpdateState,
 };
+pub use moon_core_settings::{CoreConfig, CoreConfigEditEvent, ProfitState};
 pub use moon_streamer::{
     CoreMoonStreamer, MoonStreamerAction, MoonStreamerCmd, MoonStreamerDistribution,
     MoonStreamerListener, MoonStreamerReceiver, MoonStreamerReception, MoonStreamerReport,
@@ -296,22 +286,18 @@ pub enum FeedMsg {
     },
     /// Lifecycle event for a queued core-config write: submitted-and-awaiting-echo, or the verdict
     /// one echo reached. Published beside [`Self::CoreConfig`] by
-    /// `feed::live::shared_config::SharedConfigSequence`, for the toolbar and popup's per-cell
+    /// the live shared-config writer, for the toolbar and popup's per-cell
     /// notices.
     CoreConfigEdit(CoreConfigEditEvent),
     /// Core report profit counters sent on `ProfitStateUpdated`, shown beside the AutoStart loss
     /// caps and reset through [`CoreCmd::ResetProfit`].
     ProfitState(ProfitState),
-    /// Forget everything known about the core's run state: a DIFFERENT MoonBot process now answers
-    /// on this connection (`LifecycleEvent::ServerRestart`, a changed `PeerAppToken`), or the core
-    /// switched its market and stopped its strategies (`LifecycleEvent::MarketChanged`).
-    ///
-    /// On a restart MoonProto keeps its own retained settings/strategy state — it clears only news
-    /// and session profits — so the values behind it describe the process that just went away; on
-    /// a market change it starts from an empty snapshot, and the core stopped its strategies.
-    /// Either way the core has to speak for itself again, the same reason the store drops
-    /// `server_version`.
+    /// Forget the retained run state after a market change stopped the core's strategies.
     RunStateForgotten,
+    /// A different MoonBot process now answers on the retained client
+    /// (`LifecycleEvent::ServerRestart`, a changed `PeerAppToken`).
+    /// Forget the old run state and retire current links on operation receipts.
+    CoreProcessRestarted,
     /// The exchange identity this client published may no longer describe the core, and only a
     /// fresh client can learn the new one (#734).
     ///
@@ -338,6 +324,11 @@ pub enum FeedMsg {
     /// "active" and "stopped" describe the process now answering, not a retained earlier one.
     /// Read only by station automation; `None` withdraws the proof.
     StrategyRuntimeObserved(Option<crate::automation::ConnectionOrigin>),
+    /// The SDK applied a full saved-strategy snapshot on this connection. Used by Station reads.
+    StrategySnapshotObserved {
+        saved: Option<crate::automation::ConnectionOrigin>,
+        schema: Option<crate::automation::ConnectionOrigin>,
+    },
     /// Core account hedge mode for dual-side positions, sent on `HedgeModeUpdated`.
     HedgeMode(bool),
     /// Exchange API-key expiration for this core, sent on a successful

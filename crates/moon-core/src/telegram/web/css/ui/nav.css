@@ -1,0 +1,65 @@
+/* The bottom bar.
+   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
+   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+
+#app-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    display: flex;
+    background: var(--card);
+    border-top: 1px solid var(--line);
+    padding-left: var(--inset-left);
+    padding-right: var(--inset-right);
+    padding-bottom: var(--inset-bottom);
+}
+
+#app-nav button {
+    flex: 1 1 0;
+    min-height: 58px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: var(--sp-1) var(--sp-0-5);
+    color: var(--hint);
+}
+
+#app-nav button.active {
+    color: var(--accent);
+}
+
+/* The active tab's icon sits on a tinted pill, as a phone's own bottom bar marks it. */
+.nav-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: min(52px, 100%);
+    height: 30px;
+    border-radius: 999px;
+    transition: background-color 0.2s ease;
+}
+
+#app-nav button.active .nav-icon {
+    background: var(--tint);
+}
+
+#app-nav svg {
+    display: block;
+    width: 24px;
+    height: 24px;
+}
+
+.nav-label {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    font-size: var(--fs-mini);
+    line-height: 1.15;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

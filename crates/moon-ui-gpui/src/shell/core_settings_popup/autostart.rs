@@ -5,11 +5,11 @@
 //! turns on at startup, and remember-state, which it always clears — all four drawn read-only, see
 //! [`startup_boxes_row`] and [`remember_state_row`]. The values
 //! come from `trading.auto_start`, `trading.auto_start_2`, and `visual.blink_config` of the core's
-//! safe-share configuration — see `moon_core::feed::AutoStartSettings` for the field-by-field
+//! safe-share configuration — see `moon_core_settings::AutoStartSettings` for the field-by-field
 //! mapping.
 //!
 //! The "now" counters beside the two loss caps are the core's report totals
-//! (`moon_core::feed::ProfitState`), not balances, which is why they can disagree with the header
+//! (`moon_core_settings::ProfitState`), not balances, which is why they can disagree with the header
 //! P&L. Their Reset buttons act IMMEDIATELY, like the buttons above the tab strip: a reset is an
 //! action on the core, not a setting to be staged.
 
@@ -17,8 +17,9 @@ use gpui::*;
 use moon_ui::{MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
-use moon_core::feed::{CoreConfig, ResetProfitKind};
+use moon_core::feed::ResetProfitKind;
 use moon_core::session::CoreId;
+use moon_core_settings::CoreConfig;
 
 use crate::panels::common::text_tooltip;
 use crate::panels::popup_group;
@@ -182,7 +183,7 @@ fn startup_boxes_row(start: bool, detect: bool, strategies: bool, cx: &App) -> i
 pub(super) fn autostart_tab(
     ctx: &TabCtx<'_>,
     draft: &CoreConfig,
-    profit: Option<moon_core::feed::ProfitState>,
+    profit: Option<moon_core_settings::ProfitState>,
     widgets: &SettingsWidgets,
     view: &Entity<Shell>,
     cx: &App,

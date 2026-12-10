@@ -7,12 +7,72 @@
 //! would delete. A string the test itself invented and then found is not an oracle.
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use super::support::{
     assert_locale_key_in_every_language, braced_body, read_chart_src, read_core_src, read_tg_src,
 };
 
-/// Quoted `mini_*` keys in `app.js` that are whole label names.
+/// The Mini App page's directory in `moon-core`.
+fn mini_app_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../moon-core/src/telegram/web")
+}
+
+/// Every ES module of the page (`web/js/**`), concatenated in path order, line endings normalized.
+fn read_mini_app_js() -> String {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()))
+        {
+            let path = entry.expect("a readable entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "js") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&mini_app_dir().join("js"), &mut files);
+    files.sort();
+    assert!(files.len() > 20, "the page's modules were not found");
+    files
+        .iter()
+        .map(|path| {
+            std::fs::read_to_string(path)
+                .expect("a readable module")
+                .replace("\r\n", "\n")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One module of the page, `rel` under `web/js`.
+fn read_mini_app_module(rel: &str) -> String {
+    read_core_src(&format!("telegram/web/js/{rel}"))
+}
+
+/// The page's stylesheets concatenated in the order `index.html` links them (the cascade order),
+/// the generated `/theme.css` aside.
+fn read_mini_app_css() -> String {
+    let html = read_core_src("telegram/web/index.html");
+    let needle = "<link rel=\"stylesheet\" href=\"/";
+    let sheets: Vec<String> = html
+        .match_indices(needle)
+        .map(|(at, _)| {
+            let rest = &html[at + needle.len()..];
+            rest[..rest.find('"').expect("a quoted href")].to_string()
+        })
+        .filter(|href| href.starts_with("css/"))
+        .collect();
+    assert!(sheets.len() > 10, "index.html links too few stylesheets");
+    sheets
+        .iter()
+        .map(|href| read_core_src(&format!("telegram/web/{href}")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Quoted `mini_*` keys in the page's modules that are whole label names.
 ///
 /// A prefix such as `mini_fault_` is concatenated with a runtime kind and is not
 /// itself a key. The shell keys are included: the page calls `tr` on them even
@@ -276,7 +336,7 @@ fn mini_panic_goes_through_toggle_panic_sell() {
     );
 }
 
-/// Every whole `mini_*` literal in `web/app.js` must be a key `telegram_labels`
+/// Every whole `mini_*` literal in the page's modules (`web/js`) must be a key `telegram_labels`
 /// puts on the page, and that key must exist in every shipped `locales/<lang>/telegram.<lang>.yml`.
 ///
 /// Shell copy is inserted by name beside `MINI_LABEL_KEYS`; every other literal
@@ -285,7 +345,7 @@ fn mini_panic_goes_through_toggle_panic_sell() {
 /// the translated strings still exist in the locale files.
 #[test]
 fn mini_page_literals_are_wired_and_translated() {
-    let page = page_label_keys(&read_core_src("telegram/web/app.js"));
+    let page = page_label_keys(&read_mini_app_js());
     let telegram_rs = read_tg_src("labels.rs");
     let wired: BTreeSet<String> = mini_label_keys(&telegram_rs)
         .into_iter()
@@ -302,7 +362,7 @@ fn mini_page_literals_are_wired_and_translated() {
     let missing: Vec<&String> = page.difference(&wired).collect();
     assert!(
         missing.is_empty(),
-        "app.js literals missing from MINI_LABEL_KEYS and telegram_labels inserts: {missing:?}"
+        "page literals missing from MINI_LABEL_KEYS and telegram_labels inserts: {missing:?}"
     );
     for key in &page {
         assert_locale_key_in_every_language("telegram", &format!("telegram.{key}"));
@@ -316,7 +376,7 @@ fn mini_page_literals_are_wired_and_translated() {
 /// locale value the page can resolve.
 #[test]
 fn mini_core_units_come_from_labels() {
-    let js = read_core_src("telegram/web/app.js");
+    let js = read_mini_app_js();
     assert!(
         js.contains("\"mini_unit_ms\""),
         "ping must read its unit from mini_unit_ms"
@@ -358,6 +418,8 @@ fn mini_balance_text_uses_fixed_cents() {
 /// The day table, balance figures, core names, and Panic Sell button keep the
 /// layout the narrow Mini App popup needs.
 ///
+/// The inset is the spacing scale's 16px step (`--sp-4` in `css/tokens.css`).
+///
 /// Mutation: drop `line-clamp: 2`, the day table's 16px cell inset, `.balance-figure`,
 /// or `white-space: nowrap` on `.order-actions .cmd`. The day figures meet the card
 /// edge, core names ellipsize on one line, balance amounts stay pale, or
@@ -366,13 +428,14 @@ fn mini_balance_text_uses_fixed_cents() {
 /// stacked pair the compact row replaced.
 #[test]
 fn mini_app_css_keeps_the_narrow_popup_layout() {
-    let css = read_core_src("telegram/web/app.css");
+    let css = read_mini_app_css();
     assert!(
         css.contains("line-clamp: 2"),
         "a core name must wrap to two lines instead of one ellipsis"
     );
     assert!(
-        css.contains(".day-table td {\n    padding: 7px 16px;"),
+        css.contains(".day-table td {\n    padding: var(--sp-1-75) var(--sp-4);")
+            && css.contains("--sp-4: 16px;"),
         "the day table must use the card's 16px inner inset"
     );
     assert!(
@@ -407,7 +470,7 @@ fn mini_app_css_keeps_the_narrow_popup_layout() {
     );
 }
 
-/// `web/app.js:ensureCollapse` starts the groups of every pane collapsed: Orders,
+/// `web/js/ui/group.js:ensureCollapse` starts the groups of every pane collapsed: Orders,
 /// Strategies and Cores.
 ///
 /// Mutation: restore `collapse[pane][slot] = count > 20 && !problem`, or drop
@@ -416,7 +479,7 @@ fn mini_app_css_keeps_the_narrow_popup_layout() {
 /// the wall of open exchange groups the owner asked to fold.
 #[test]
 fn mini_list_groups_start_collapsed_until_the_user_toggles() {
-    let js = read_core_src("telegram/web/app.js");
+    let js = read_mini_app_js();
     let ensure = braced_body(&js, "function ensureCollapse(");
     assert!(
         ensure.contains("if (collapseUser[pane][slot]) continue;"),
@@ -438,9 +501,9 @@ fn mini_list_groups_start_collapsed_until_the_user_toggles() {
     );
     assert!(
         js.contains(
-            "var TAB_NAMES = [\"report\", \"cores\", \"orders\", \"trades\", \"strategies\", \"settings\"];"
+            "const TAB_NAMES = [\"report\", \"cores\", \"detects\", \"orders\", \"trades\", \"strategies\", \"chart\", \"settings\"];"
         ),
-        "TAB_NAMES must stay the six panes the page paints"
+        "TAB_NAMES must stay the eight panes the page paints"
     );
     let append = braced_body(&js, "function appendGroups(");
     assert!(
@@ -464,7 +527,7 @@ fn mini_list_groups_start_collapsed_until_the_user_toggles() {
 /// core. The header then shows "—" where a PnL is expected.
 #[test]
 fn mini_collapsed_groups_carry_their_summary() {
-    let js = read_core_src("telegram/web/app.js");
+    let js = read_mini_app_js();
     let cores = braced_body(&js, "function coreGroupSummary(");
     assert!(
         cores.contains("\"mini_cores_online\"") && cores.contains("coreProblem("),
@@ -504,9 +567,9 @@ fn mini_collapsed_groups_carry_their_summary() {
 /// or a coin value.
 #[test]
 fn mini_balance_figures_stay_masked_until_revealed() {
-    let js = read_core_src("telegram/web/app.js");
+    let js = read_mini_app_js();
     assert!(
-        js.contains("var balanceRevealed = false;"),
+        read_mini_app_module("ui/money.js").contains("let balanceRevealed = false;"),
         "balances start hidden"
     );
     for signature in [
@@ -565,7 +628,7 @@ fn mini_order_change_percent_matches_the_desktop_table() {
 /// tab switch stops.
 #[test]
 fn mini_telegram_feedback_is_feature_detected() {
-    let js = read_core_src("telegram/web/app.js");
+    let js = read_mini_app_js();
     assert!(
         js.contains("selectionChanged") && js.contains("impactOccurred(\"medium\")"),
         "tab and period switches use selectionChanged; a sent money command uses a medium impact"
@@ -589,17 +652,17 @@ fn mini_telegram_feedback_is_feature_detected() {
     );
 }
 
-/// `web/app.js:loadTab` must keep painted data when a background read fails,
+/// `web/js/tabs/shell.js:loadTab` must keep painted data when a background read fails,
 /// except on 401 and 403.
 ///
 /// Mutation: drop `res.status !== 401 && res.status !== 403` from the stale
 /// guard. An expired session then keeps showing old rows as if they were fine
 /// instead of asking to relaunch. Mutation: call `showError` in place of
-/// `showStale` in the stale branch, or reset `hasData[name]` there. One 503
+/// `showStale` in the stale branch, or forget the data there (`forgetRead`). One 503
 /// during the 2 s poll then blanks the Cores or Orders list.
 #[test]
 fn mini_failed_background_read_keeps_data_but_not_on_auth_failure() {
-    let js = read_core_src("telegram/web/app.js");
+    let js = read_mini_app_module("tabs/shell.js");
     let load = braced_body(&js, "function loadTab(");
     let failure = braced_body(load, "if (!res.ok || !res.data)");
     let stale = braced_body(failure, "if (silent && hasData[name]");
@@ -613,17 +676,23 @@ fn mini_failed_background_read_keeps_data_but_not_on_auth_failure() {
         "a failed background read must show the stale bar and stop there"
     );
     assert!(
-        !stale.contains("showError(") && !stale.contains("hasData[name] = false"),
+        !stale.contains("showError(") && !stale.contains("forgetRead("),
         "the stale branch must keep the painted data"
     );
     let after = &failure[failure.find(stale).expect("stale branch inside failure") + stale.len()..];
     assert!(
-        after.contains("hasData[name] = false;") && after.contains("showError(paneBody(name)"),
+        after.contains("forgetRead(name);") && after.contains("showError(paneBody(name)"),
         "every other failure, 401 and 403 included, takes the full error path"
+    );
+    let store = read_mini_app_module("core/store.js");
+    let forget = braced_body(&store, "function forgetRead(");
+    assert!(
+        forget.contains("hasData[name] = false;"),
+        "forgetRead must drop the tab's data, so the next read shows loading"
     );
 }
 
-/// `web/app.js:loadTab` clears the busy flag only for the read that owns it.
+/// `web/js/tabs/shell.js:loadTab` clears the busy flag only for the read that owns it.
 ///
 /// Mutation: replace `if (inFlight[name] === ticket) {` with an unconditional
 /// block. A cancelled older read then clears a newer read's flag and spinner,
@@ -631,7 +700,7 @@ fn mini_failed_background_read_keeps_data_but_not_on_auth_failure() {
 /// starts a duplicate read.
 #[test]
 fn mini_stale_read_does_not_clear_a_newer_reads_busy_flag() {
-    let js = read_core_src("telegram/web/app.js");
+    let js = read_mini_app_module("tabs/shell.js");
     let load = braced_body(&js, "function loadTab(");
     assert!(
         load.contains("inFlight[name] = ticket;"),
@@ -649,27 +718,37 @@ fn mini_stale_read_does_not_clear_a_newer_reads_busy_flag() {
     );
 }
 
-/// `web/app.js` must not repaint Settings while the form is dirty or a save is in flight.
+/// The page must not repaint Settings while the form is dirty or a save is in flight: the
+/// shell asks the tab's `holdReads` (Settings answers with `settingsBusy`) before every read.
 ///
-/// Mutation: drop the `settingsBusy()` guard from `loadTab`, `refreshCurrent`, or
-/// `onVisible`. A background read, the refresh button, or a return to the visible
-/// page then replaces the form and the unsaved edit is gone. Mutation: make
-/// `settingsBusy` return false again. The guards stay in the source and still do
-/// nothing, so the same reload wipes the draft.
+/// Mutation: drop the `holdsReads(...)` guard from `loadTab`, `refreshCurrent`, or
+/// `onVisible`, unhook `holdReads: settingsBusy` from `SETTINGS_TAB`, or make `holdsReads`
+/// ignore the hook. A background read, the refresh button, or a return to the visible page then
+/// replaces the form and the unsaved edit is gone. Mutation: make `settingsBusy` return false
+/// again. The guards stay in the source and still do nothing, so the same reload wipes the draft.
 #[test]
 fn mini_settings_draft_is_not_wiped_while_busy() {
-    let js = read_core_src("telegram/web/app.js");
+    let shell = read_mini_app_module("tabs/shell.js");
     for signature in [
         "function loadTab(",
         "function refreshCurrent(",
         "function onVisible(",
     ] {
-        let body = braced_body(&js, signature);
+        let body = braced_body(&shell, signature);
         assert!(
-            body.contains("settingsBusy()"),
-            "{signature} must skip Settings while the draft is dirty or a save is in flight"
+            body.contains("holdsReads("),
+            "{signature} must skip a tab that holds its reads (Settings with a draft or a save)"
         );
     }
+    assert!(
+        braced_body(&shell, "function holdsReads(").contains("spec.holdReads()"),
+        "holdsReads must ask the tab's own hook"
+    );
+    let js = read_mini_app_module("tabs/settings.js");
+    assert!(
+        js.contains("holdReads: settingsBusy"),
+        "the Settings tab must hold its reads while settingsBusy"
+    );
     let busy = braced_body(&js, "function settingsBusy(");
     assert!(
         busy.contains("settingsSaving") && busy.contains("settingsIsDirty()"),
@@ -687,7 +766,7 @@ fn mini_settings_draft_is_not_wiped_while_busy() {
 /// order's PnL is added to dollars and the sum is labelled "$"; emulator orders were added too.
 #[test]
 fn mini_open_pnl_sums_real_orders_in_dollars() {
-    let js = read_core_src("telegram/web/app.js");
+    let js = read_mini_app_js();
     let body = braced_body(&js, "function knownPnl(");
     assert!(
         body.contains(".pnl_usd"),
@@ -706,7 +785,7 @@ fn mini_open_pnl_sums_real_orders_in_dollars() {
 }
 
 /// The value of `<name> = <value>;` in `source`, as text: `pub const NAME: f32 = 6.0;` in Rust,
-/// `var NAME = 6;` in the page.
+/// `const NAME = 6;` in the page.
 fn assigned_number(source: &str, name: &str) -> f64 {
     let at = source
         .find(&format!("{name}:"))
@@ -728,7 +807,7 @@ fn assigned_number(source: &str, name: &str) -> f64 {
 /// Mini App's deal then stops reading as the terminal's.
 #[test]
 fn mini_deal_marks_match_the_terminal() {
-    let js = read_core_src("telegram/web/app.js");
+    let js = read_mini_app_js();
     let marks = read_chart_src("trade_marks.rs");
     for (page, terminal) in [
         ("DEAL_ARROW_HALF_H", "ARROW_HALF_H"),
@@ -739,7 +818,7 @@ fn mini_deal_marks_match_the_terminal() {
         assert_eq!(
             assigned_number(&js, page),
             assigned_number(&marks, terminal),
-            "app.js {page} must equal trade_marks.rs {terminal}"
+            "the page's {page} must equal trade_marks.rs {terminal}"
         );
     }
     assert!(
@@ -750,7 +829,8 @@ fn mini_deal_marks_match_the_terminal() {
         braced_body(&js, "function dealConnects(").contains(">= DEAL_CONNECTOR_MIN"),
         "the connector is skipped only below DEAL_CONNECTOR_MIN"
     );
-    let draw = braced_body(&js, "TickChart.prototype.draw = function (");
+    let draw_js = read_mini_app_module("chart/draw.js");
+    let draw = braced_body(&draw_js, "    draw: function (");
     assert!(
         draw.contains("dealConnects(xa, ya, xb, yb)"),
         "a connector shorter than DEAL_CONNECTOR_MIN must be skipped"

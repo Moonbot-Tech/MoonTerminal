@@ -8,6 +8,7 @@
 //! Query and evaluation entry points that scan report periods belong on a background
 //! executor; pure formatting and metadata helpers do not scan those periods.
 
+use crate::db::analytics::QueryReadExt;
 use rusqlite::Connection;
 
 use super::analytics::{

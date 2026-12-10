@@ -213,6 +213,9 @@ struct Backend {
     /// references retained for an approximately five-second grace period. `desired_orderbook` is the
     /// derived list passed separately to `set_open`, avoiding a subscription after no consumer remains.
     chart_orderbook_refs: HashMap<(CoreId, String), usize>,
+    /// Markets a Mini App chart holds, each until its lease runs out: they count as an open chart
+    /// with its order book (`chart_refs`), renewed by every chart poll and dropped when it lapses.
+    mini_chart_leases: HashMap<(CoreId, String), Instant>,
     desired_orderbook: Vec<(CoreId, String)>,
     desired_open_dirty: bool,
     last_open_sync: Instant,

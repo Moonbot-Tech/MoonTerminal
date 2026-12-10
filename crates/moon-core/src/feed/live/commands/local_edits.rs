@@ -1,28 +1,4 @@
-//! Local strategy-edit origin tracking and kind resolution.
-
-use super::*;
-
-/// Maps a `SignalType` field value to a strategy-kind (`StrategyKind`) ordinal. In Moonbot, a
-/// strategy's type (kind) is its SignalType, but the snapshot stores the kind in a separate `kind`
-/// byte rather than a field. Editing the field alone therefore does not change the kind, so map
-/// the string to an ordinal and rebuild the snapshot consistently. First match the authoritative
-/// kind names from the core schema, then fall back to our hard-coded names. No match means `None`
-/// (leave the kind unchanged).
-pub(super) fn signaltype_to_kind_ordinal(
-    schema: Option<&StrategySchema>,
-    value: &str,
-) -> Option<u8> {
-    let v = value.trim();
-    if v.is_empty() {
-        return None;
-    }
-    if let Some(s) = schema {
-        if let Some(k) = s.kinds.iter().find(|k| k.name.eq_ignore_ascii_case(v)) {
-            return Some(k.ordinal());
-        }
-    }
-    (0u8..=23).find(|o| strat_kind_name(*o).eq_ignore_ascii_case(v))
-}
+//! Local strategy-edit origin tracking.
 
 /// Tracks local strategy-command timestamps in a `HashMap` plus a wildcard so strat_db can
 /// heuristically mark snapshot versions `origin=local`. The wildcard covers commands without a

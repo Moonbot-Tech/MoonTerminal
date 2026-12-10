@@ -3,7 +3,8 @@
 //!
 //! The tape recorder's donors are built on it: a client in the station's mode — Compact
 //! history, no periodic market refresh, no subscription at Init — that can select the pairs of
-//! trades in progress, ask their chart archive, read their rings and drain its events. It cannot
+//! trades in progress, ask their chart archive, read their rings and drain its events — and keep
+//! the order book of a pair a Mini App chart watches, for as long as it watches it. It cannot
 //! subscribe to every market (`subscribe_all_trades` is not reachable through it), send a
 //! trading command, or touch a core's settings or strategies: those methods do not exist here,
 //! and `crates/moon-station/tests/station_contract.rs` fails the build if a station component
@@ -15,7 +16,9 @@
 
 use std::time::Duration;
 
-use moonproto::state::{MarketHistorySizing, SeqRingReader, TradeHistoryRow};
+use moonproto::state::{
+    MarketHistorySizing, OrderBookKind, OrderBookLevel, SeqRingReader, TradeHistoryRow,
+};
 use moonproto::{
     ClientConfig, ConnectConfig, Event, InitConfig, InitialStrategies, LifecycleEvent, MoonClient,
     RefreshConfig, TradesStreamMode,
@@ -145,6 +148,49 @@ impl StationLink {
             .snapshot_versioned()?
             .market_history_readers(market)?;
         readers.futures_trades.or(readers.spot_trades)
+    }
+
+    /// Subscribe `market`'s order book: only for a pair a Mini App chart watches, and only while
+    /// its lease runs (the tape recorder lets it go with the lease).
+    pub fn subscribe_orderbook(&self, market: &str) -> Result<(), String> {
+        self.client
+            .streams()
+            .subscribe_orderbook(market.to_string())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Let `market`'s order book go.
+    pub fn unsubscribe_orderbook(&self, market: &str) -> Result<(), String> {
+        self.client
+            .streams()
+            .unsubscribe_orderbook(market.to_string())
+            .map_err(|e| e.to_string())
+    }
+
+    /// The order book this client holds for `market` and its revision, or `None` before its
+    /// first snapshot.
+    ///
+    /// Read under the futures kind and then the spot one. The terminal's own read
+    /// (`market::source::refresh`) tries its provider's expected kind first and then the other,
+    /// because some cores tag a book with the kind their market is not; a donor does not keep
+    /// that expectation, and one market fills one kind, so trying both finds the same book.
+    /// Levels convert to `f32` exactly as the terminal stores them.
+    pub fn order_book(&self, market: &str) -> Option<(crate::feed::OrderBook, u64)> {
+        let snapshot = self.client.snapshot_versioned()?;
+        let book = snapshot
+            .order_book(market, OrderBookKind::Futures)
+            .or_else(|| snapshot.order_book(market, OrderBookKind::Spot))?;
+        let level = |l: &OrderBookLevel| crate::feed::Level {
+            price: l.rate as f32,
+            qty: l.quantity as f32,
+        };
+        Some((
+            crate::feed::OrderBook {
+                bids: book.buys.iter().map(level).collect(),
+                asks: book.sells.iter().map(level).collect(),
+            },
+            book.revision(),
+        ))
     }
 
     /// Move every queued event into `out`.

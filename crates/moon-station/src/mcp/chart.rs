@@ -10,7 +10,7 @@ use moon_core::session::SessionManager;
 use moon_core::station_api::mcp::Scope;
 use serde_json::Value;
 
-use super::{Shared, auth, bridge::authorize, tools::CoreReadsBusy};
+use super::{Caller, Shared, tools::CoreReadsBusy};
 
 /// The read-only tool that reads one saved report chart.
 pub(super) const TOOL: &str = "report_chart";
@@ -38,12 +38,12 @@ enum State {
 pub(super) fn request(
     session: &SessionManager,
     shared: &Shared,
-    who: &auth::Principal,
+    who: &Caller,
     args: Value,
 ) -> Result<Read> {
     let selection: Selection = serde_json::from_value(args)?;
     let (core, uid, sections) = selection.keys()?;
-    authorize(shared, who, Scope::Read, &[core])?;
+    who.check(shared, Scope::Read, &[core])?;
     if let Some(status) = session.automation_core_read_unsupported(core, CoreRead::ReportChart) {
         return Ok(Read {
             core,

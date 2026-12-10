@@ -31,6 +31,7 @@ fn holder(uid: u64, fill_ms: f64) -> OrderRow {
         create_time_ms: 0.0,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: fill_ms,
+        exit_close_time_ms: 0.0,
         price: 11.0,
         fill_pct: 100.0,
         strat: String::new(),

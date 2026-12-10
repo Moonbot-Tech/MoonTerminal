@@ -26,7 +26,7 @@ pub enum ManualSource {
 
 /// How long a requested `ignore_strat_sell_price` outranks the core's own value.
 ///
-/// Covers the whole slow-channel budget: `SharedConfigSequence` allows three attempts at a
+/// Covers the whole slow-channel budget: the shared-config writer allows three attempts at a
 /// ten-second echo timeout each, so a shorter window would snap the checkbox back while the write
 /// was still legitimately in flight, and a longer one would keep asserting a value the core has
 /// provably refused.
@@ -41,7 +41,7 @@ pub(crate) struct IgnoreSellLocal {
     pub at: Instant,
 }
 
-/// Ordinal of the Manual kind in the Moonbot strategy schema; see `strat_kind_name`.
+/// Ordinal of the Manual kind in the Moonbot strategy schema (`moon_strategy_ops::fields::strat_kind_name`).
 pub const MANUAL_STRATEGY_KIND: u8 = 12;
 
 /// Strategy field naming the MoonHook strategy a strategy defers its exits to; empty means none.

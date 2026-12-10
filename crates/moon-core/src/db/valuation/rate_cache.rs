@@ -1,3 +1,5 @@
+use moon_report_model::valuation::rates::value_trade_usdt;
+
 use super::*;
 
 /// Read only the requested rate keys in chunks below SQLite's historical variable limit.
@@ -45,6 +47,7 @@ pub(crate) fn store_trade_values(
         let sql = trade_value_upsert(&tuples);
         let mut bindings = Vec::<rusqlite::types::Value>::with_capacity(chunk.len() * 13);
         for (input, rate) in chunk {
+            let (profit_usdt, spent_usdt) = value_trade_usdt(input, rate);
             bindings.extend([
                 input.source.code().into(),
                 input.core_uid.into(),
@@ -56,8 +59,8 @@ pub(crate) fn store_trade_values(
                 input.spent_quote.into(),
                 rate.minute_utc.into(),
                 rate.rate_usdt.into(),
-                (input.profit_quote * rate.rate_usdt).into(),
-                input.spent_quote.map(|spent| spent * rate.rate_usdt).into(),
+                profit_usdt.into(),
+                spent_usdt.into(),
                 valued_at_ms.into(),
             ]);
         }
@@ -375,26 +378,6 @@ pub(crate) fn store_rate_search(
     ])
 }
 
-/// Delay before re-searching a minute that already had `prior_attempts` no-route searches.
-///
-/// Capped at one hour because a successor-open route can still appear later.
-///
-/// Args:
-///     prior_attempts: Prior no-route searches persisted for the minute.
-///
-/// Returns:
-///     Retry delay in milliseconds.
-pub(crate) fn rate_search_retry_ms(prior_attempts: i64) -> i64 {
-    const MINUTE_MS: i64 = 60 * 1_000;
-    match prior_attempts {
-        ..=0 => 5 * MINUTE_MS,
-        1 => 10 * MINUTE_MS,
-        2 => 20 * MINUTE_MS,
-        3 => 40 * MINUTE_MS,
-        _ => 60 * MINUTE_MS,
-    }
-}
-
 /// Persist a prepared USDT valuation guarded by its complete source inputs.
 ///
 /// Args:
@@ -411,8 +394,7 @@ pub(crate) fn store_trade_value(
     rate: &ResolvedRate,
     valued_at_ms: i64,
 ) -> rusqlite::Result<usize> {
-    let profit_usdt = input.profit_quote * rate.rate_usdt;
-    let spent_usdt = input.spent_quote.map(|spent| spent * rate.rate_usdt);
+    let (profit_usdt, spent_usdt) = value_trade_usdt(input, rate);
     conn.prepare_cached(&trade_value_upsert(
         "(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
     ))?

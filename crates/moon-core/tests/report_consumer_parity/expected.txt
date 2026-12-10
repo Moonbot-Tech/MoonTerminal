@@ -1,0 +1,10 @@
+1 1704067203000 1704067205125 BTC rate=Some(2.5) profit=Some(5.0) match=true
+2 1704067208000 1704067210125 USDT rate=Some(1.0) profit=Some(-2.0) match=false
+3 1704067213000 1704067215125 BTC rate=Some(2.5) profit=Some(-10.0) match=true
+4 1704153603000 1704153605125 USDT rate=Some(1.0) profit=Some(5.0) match=false
+5 1704153608000 1704153610125 RUB rate=None profit=None match=true
+6 1704153613000 1704153615125 RUB rate=None profit=None match=false
+UNIT_ALPHA trades=3 valued_profit=Some(-5.0) unvalued=1
+UNIT_BETA trades=3 valued_profit=Some(3.0) unvalued=1
+USDT split -2.00
+RUB split 4.00

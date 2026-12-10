@@ -1,5 +1,5 @@
 use moon_core::config::{HotkeysConfig, MouseGestureBinding, MoveKind};
-use moon_core::feed::GestureSettings;
+use moon_core_settings::GestureSettings;
 
 use super::*;
 

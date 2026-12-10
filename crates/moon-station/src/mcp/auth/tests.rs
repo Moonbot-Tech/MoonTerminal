@@ -959,7 +959,7 @@ fn durable_receipts_qualify_saved_state_and_unknown_dispatch_after_restart() {
             "strategy_edit",
             "confirmed",
             "unknown",
-            Some("saved strategy values observed"),
+            Some("recorded SDK revision disposition; requested-field coverage was not retained"),
         ),
         (
             "settings_patch",
@@ -990,6 +990,17 @@ fn durable_receipts_qualify_saved_state_and_unknown_dispatch_after_restart() {
         assert_eq!(response["result"]["dispatch_evidence"], dispatch);
         assert_eq!(response["result"]["confirmation_scope"].as_str(), scope);
         assert!(response["result"].get("execution_confirmed").is_none());
+        if action == "strategy_edit" {
+            assert_eq!(
+                response["result"]["requested_field_coverage"],
+                serde_json::Value::Null
+            );
+            assert_eq!(
+                response["result"]["current_saved_state"],
+                serde_json::Value::Null
+            );
+            assert_eq!(response["result"]["effective"], serde_json::Value::Null);
+        }
         assert!(
             response["instruction"]
                 .as_str()

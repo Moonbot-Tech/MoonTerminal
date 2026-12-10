@@ -54,12 +54,18 @@ impl MarketPlan {
 pub(in crate::feed) struct MarketRoleState {
     desired: Option<MarketPlan>,
     applied: Option<MarketPlan>,
+    agent_books: Vec<String>,
+    desired_books: Vec<String>,
+    applied_books: Vec<String>,
 }
 
 impl MarketRoleState {
     /// Starts a replacement MoonClient while retaining the coordinator's desired plan.
     pub(super) fn begin_client(&mut self) {
         self.applied = None;
+        self.agent_books.clear();
+        self.applied_books.clear();
+        self.rebuild_books();
     }
 
     /// Whether this assignment is already the retained plan.
@@ -100,6 +106,7 @@ impl MarketRoleState {
             return false;
         }
         self.desired = Some(plan);
+        self.rebuild_books();
         true
     }
 
@@ -124,30 +131,30 @@ impl MarketRoleState {
         if !self.needs_apply() {
             return;
         }
-        let desired = self
+        if let Some(desired) = self
             .desired
             .as_ref()
-            .expect("needs_apply requires a desired market plan");
-        let applied = self.applied.as_ref();
-
-        if applied.is_none_or(|current| {
-            current.provider != desired.provider || current.retain != desired.retain
-        }) {
-            apply_market_role(
-                client,
-                server_id,
-                desired.provider,
-                desired.retain.as_deref(),
-            );
+            .filter(|plan| Some(*plan) != self.applied.as_ref())
+        {
+            if self.applied.as_ref().is_none_or(|current| {
+                current.provider != desired.provider || current.retain != desired.retain
+            }) {
+                apply_market_role(
+                    client,
+                    server_id,
+                    desired.provider,
+                    desired.retain.as_deref(),
+                );
+            }
+            self.applied = Some(desired.clone());
         }
-
+        if self.desired_books == self.applied_books {
+            return;
+        }
         let diag_on = crate::diagnostics::markets();
-        let applied_orderbooks = applied
-            .map(|current| current.orderbook_markets.as_slice())
-            .unwrap_or_default();
-        let live = reconcile_orderbook_subs(
-            &desired.orderbook_markets,
-            applied_orderbooks,
+        self.applied_books = reconcile_orderbook_subs(
+            &self.desired_books,
+            &self.applied_books,
             |market| match client.streams().subscribe_orderbook(market.to_string()) {
                 Ok(()) => {
                     if diag_on {
@@ -185,19 +192,41 @@ impl MarketRoleState {
                 }
             },
         );
-        // Record only subscriptions that actually took. Marking the full desired plan as applied
-        // after a failed subscribe left `needs_apply` false and never retried the book.
-        self.applied = Some(MarketPlan {
-            provider: desired.provider,
-            markets: desired.markets.clone(),
-            orderbook_markets: live,
-            retain: desired.retain.clone(),
-        });
+    }
+
+    pub(super) fn set_agent_books(&mut self, names: impl Iterator<Item = String>) {
+        let mut next: Vec<_> = names.collect();
+        next.sort_unstable();
+        next.dedup();
+        if next != self.agent_books {
+            self.agent_books = next;
+            self.rebuild_books();
+        }
+    }
+
+    pub(super) fn has_agent_books(&self) -> bool {
+        !self.agent_books.is_empty()
+    }
+
+    /// ActiveLib accepted intent into its local queue. A book packet is separate evidence.
+    pub(super) fn book_queued(&self, market: &str) -> bool {
+        self.applied_books.iter().any(|name| name == market)
+    }
+
+    fn rebuild_books(&mut self) {
+        self.desired_books.clear();
+        if let Some(plan) = &self.desired {
+            self.desired_books
+                .extend_from_slice(&plan.orderbook_markets);
+        }
+        self.desired_books.extend_from_slice(&self.agent_books);
+        self.desired_books.sort_unstable();
+        self.desired_books.dedup();
     }
 
     /// Returns whether the current MoonClient has unapplied desired state.
     fn needs_apply(&self) -> bool {
-        self.desired.is_some() && self.desired != self.applied
+        self.desired != self.applied || self.desired_books != self.applied_books
     }
 }
 

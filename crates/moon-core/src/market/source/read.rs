@@ -1517,6 +1517,50 @@ impl MarketDataSource {
         Some(coins)
     }
 
+    /// The `depth` best levels of each side of the book stored for `core`'s `market`, best first,
+    /// and when it last changed (true-UTC milliseconds).
+    ///
+    /// The same book the terminal's chart draws — the one its order-book subscription keeps —
+    /// read out for a host that shows it elsewhere (the Mini App's chart). `None` while no book is
+    /// stored: the market is not served with one, or its first snapshot has not come.
+    pub fn orderbook_top(
+        &self,
+        core: CoreId,
+        market: &str,
+        depth: usize,
+    ) -> Option<(crate::feed::OrderBook, i64)> {
+        let (provider, store) = {
+            let inner = self.inner.read().expect("market source poisoned");
+            (inner.market_provider(core, market), inner.store.clone())
+        };
+        let store = store.read().expect("market store poisoned");
+        let view = store.view(provider?, market)?;
+        if view.book.is_empty() {
+            return None;
+        }
+        let mut points = Vec::new();
+        view.book
+            .collect_visible_depth(f32::MIN, f32::MAX, &mut points);
+        let side = |asks: bool| -> Vec<crate::feed::Level> {
+            points
+                .iter()
+                .filter(|point| point.is_ask == asks)
+                .take(depth)
+                .map(|point| crate::feed::Level {
+                    price: point.price,
+                    qty: point.qty,
+                })
+                .collect()
+        };
+        Some((
+            crate::feed::OrderBook {
+                bids: side(false),
+                asks: side(true),
+            },
+            view.book_at_ms,
+        ))
+    }
+
     /// Read the book stored under the market's current provider without holding the source lock.
     pub fn with_orderbook_view<R>(
         &self,

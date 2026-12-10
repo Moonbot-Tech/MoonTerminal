@@ -68,7 +68,8 @@ core_update.notice.none: "Nada foi para a fila: %{reasons}."
 core_update.notice.partial: "Na fila: %{n}; ignorados: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Atualizar todos para o release"
-core_update.fleet.behind_none: "Nenhum núcleo aqui tem build mais antiga que a mais nova visível, e o terminal não vê os releases do Moonbot."
+core_update.fleet.behind_none: "Nenhum núcleo está atrás dos seus núcleos e dos releases que eles baixaram"
+core_update.fleet.behind_blocked: "Os núcleos atrasados já estão atualizando, offline ou não selecionados"
 core_update.fleet.selected: "Atualizar selecionados para o release (%{n})"
 core_update.fleet.named: "Para uma build…"
 core_update.confirm.title: "Atualizar núcleos"
@@ -82,7 +83,7 @@ core_update.confirm.servers_many: "em %{n} servidores"
 core_update.confirm.q_release: "Atualizar %{cores} %{servers} para o release?"
 core_update.confirm.q_named: "Atualizar %{cores} %{servers} para a build indicada abaixo?"
 core_update.confirm.lanes: "As atualizações rodam em paralelo entre servidores — no máximo um núcleo por vez em cada."
-core_update.confirm.release_what: "Cada núcleo baixa o seu pacote de release — não a build mais nova desta página nem uma de teste."
+core_update.confirm.release_what: "Cada núcleo instalará seu próprio release — já baixado ou baixado por ele mesmo; não a build mais nova desta página nem uma de teste."
 # --- Row context menu: the ordinary release update, and the named beta/test build one level
 # deeper (a free-text prompt -- MoonProto has no list of available builds to offer) ---
 core_update.menu.release: "Atualizar para o release"

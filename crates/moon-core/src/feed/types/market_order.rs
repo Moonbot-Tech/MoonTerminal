@@ -169,6 +169,8 @@ pub struct OrderRow {
     /// Entry-leg close time in Unix milliseconds — the fill — used as the start of the protective
     /// stop lines that exist only after it; `0` means the wire carries none.
     pub entry_fill_time_ms: f64,
+    /// Exit leg close time from the core, in Unix milliseconds. Zero when absent.
+    pub exit_close_time_ms: f64,
     /// Current market price from `p_last`.
     pub price: f32,
     /// Entry-leg fill percentage.

@@ -1,6 +1,6 @@
 //! Moonbot's "Телеграм" page, control for control — and live where the wire reaches.
 //!
-//! `moon_core::feed::TelegramSettings` carries the channel list and the four rules over it. The
+//! `moon_core_settings::TelegramSettings` carries the channel list and the four rules over it. The
 //! box shows the core's real channels, the primary one first, and the two buttons beside it edit
 //! the ADDITIONAL list: the wire keeps the primary channel in a field of its own, and which of the
 //! others would take its place is a rule the protocol does not state — so the primary row is shown
@@ -14,13 +14,13 @@
 //! Trust Management commands a master bot forwards to its slaves. Moonbot keeps those in other
 //! dialogs and in its chat commands; on a core without that window they are settable only here.
 //! The five command captions are Moonbot's own; the Share-only row is captioned from moonproto's
-//! reference — see `moon_core::feed::TelegramSettings::tm_send_only_share` for why.
+//! reference — see `moon_core_settings::TelegramSettings::tm_send_only_share` for why.
 
 use gpui::*;
 use moon_ui::{MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
-use moon_core::feed::{CoreConfig, TelegramSettings};
+use moon_core_settings::{CoreConfig, TelegramSettings};
 
 use crate::design;
 use crate::shell::editors::{CoreDraftHost, EditorStore};

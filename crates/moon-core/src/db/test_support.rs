@@ -4,6 +4,9 @@
 //! page reported by SQLite. Building that fixture takes a real on-disk database
 //! because an in-memory database has no pages to corrupt, so the paths share it.
 
+pub(super) mod healthy;
+pub(super) mod valued_golden;
+
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 

@@ -441,6 +441,11 @@ impl TgHost for StationHost<'_> {
         HostKind::Station
     }
 
+    /// The station's one `klines.sqlite` handle, shared with the MCP's `market_candles`.
+    fn candle_cache(&self) -> Option<moon_tg::CandleCacheOpener> {
+        Some(Box::new(crate::mcp::candle_cache))
+    }
+
     fn config(&self) -> &AppConfig {
         self.config
     }
@@ -531,6 +536,12 @@ impl TgHost for StationHost<'_> {
             },
         );
         true
+    }
+
+    /// The bot's own desk: the station has no manual trading of its own, so the Mini App's is the
+    /// only desk over its cores.
+    fn stop_desk(&mut self) -> moon_tg::StopDesk<'_> {
+        self.tg.state.stop_desk(self.session)
     }
 
     fn request_reconnect(&mut self, core: CoreId) {

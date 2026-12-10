@@ -8,7 +8,11 @@ pub mod ids;
 pub mod journal;
 mod origin;
 pub use origin::ConnectionOrigin;
+pub use strategies::evidence::{
+    field_names as strategy_request_field_names, requested as strategy_requested,
+};
 mod read;
+pub use read::markets;
 pub mod report_chart;
 pub mod reports;
 pub(crate) mod settings;
@@ -23,11 +27,25 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::feed::live::wire::StrategyWire;
 use crate::feed::{ConnStatus, CoreCmd};
 use crate::session::{CoreId, SessionManager};
 use crate::station_api::mcp::Scope;
 
+#[derive(Clone, Copy)]
+pub(crate) struct StrategyProofs<'a> {
+    pub(crate) runtime: Option<&'a ConnectionOrigin>,
+    pub(crate) saved: Option<&'a ConnectionOrigin>,
+    pub(crate) schema: Option<&'a ConnectionOrigin>,
+}
+
 pub use moonproto::{OrderActionTicket, ReportChartTicket, StrategyHistoryTicket};
+
+/// Matching saved strategies with the fields formatted for comparison.
+pub struct StrategyMatch {
+    pub id: u64,
+    pub fields: BTreeMap<String, String>,
+}
 
 /// Names used to discover documentation tabs without projecting strategy values.
 pub struct StrategyFieldNames {
@@ -302,6 +320,15 @@ impl Submission {
 }
 
 impl SessionManager {
+    fn automation_strategy_proofs(&self, core: CoreId) -> StrategyProofs<'_> {
+        let data = self.store().core(core);
+        StrategyProofs {
+            runtime: data.and_then(|core| core.strategy_runtime_origin.as_ref()),
+            saved: data.and_then(|core| core.strategy_snapshot_origin.as_ref()),
+            schema: data.and_then(|core| core.strategy_schema_origin.as_ref()),
+        }
+    }
+
     /// Exact schema and dynamic picklists of this core, not its market-data provider, optionally
     /// narrowed to one exact field or a lexical field-name prefix.
     pub fn automation_schema_selected(
@@ -313,7 +340,83 @@ impl SessionManager {
         offset: usize,
     ) -> Result<Value> {
         let client = self.automation_client(core)?;
-        strategies::schema_selected(&client, kind, field, prefix, offset)
+        let schema = self.automation_strategy_proofs(core).schema;
+        strategies::schema_selected(&client, kind, field, prefix, offset, schema)
+    }
+
+    /// Discover offered kinds or address only the selected definition and its fields.
+    pub fn automation_schema_view(
+        &self,
+        core: CoreId,
+        view: &str,
+        kind: Option<u8>,
+        kind_name: Option<&str>,
+        fields: &[String],
+    ) -> Result<Value> {
+        let client = match self.automation_client(core) {
+            Ok(client) => client,
+            Err(error) => {
+                return strategies::schema_view::catalogue_unknown(view, &error.to_string());
+            }
+        };
+        let Some(snapshot) = client.snapshot() else {
+            return strategies::schema_view::catalogue_unknown(
+                view,
+                "waiting for the core snapshot",
+            );
+        };
+        let schema_current = self
+            .automation_strategy_proofs(core)
+            .schema
+            .is_some_and(|origin| origin.matches(&client, &snapshot));
+        strategies::schema_view::compact_view(
+            &snapshot,
+            view,
+            kind,
+            kind_name,
+            fields,
+            schema_current,
+        )
+    }
+
+    /// Compare a normalized intent with saved state on the same connection.
+    pub fn automation_saved_observation(
+        &self,
+        core: CoreId,
+        id: u64,
+        requested: &Value,
+    ) -> Option<Value> {
+        let client = self.automation_client(core).ok()?;
+        let snapshot = client.snapshot()?;
+        if !self.automation_strategy_snapshot_current(core, &client, &snapshot) {
+            return None;
+        }
+        let saved = snapshot.strategy_snapshot(id)?;
+        let proof = self.automation_strategy_proofs(core);
+        let schema = strategies::qualified_schema(&client, &snapshot, proof.schema);
+        let mut answer = strategies::evidence::compare(requested, saved, schema);
+        answer["checked"] = json!(saved.checked);
+        answer["saved_fields"] = strategies::evidence::observed_values(requested, saved);
+        strategies::annotate_runtime(
+            &mut answer,
+            snapshot.strats().active_strategy_ids().as_deref(),
+            snapshot.strats().strategies_running(),
+            id,
+            snapshot.strategy_edit(id).is_some(),
+            strategies::runtime_current(&client, &snapshot, proof.runtime),
+        );
+        strategies::annotate_lifecycle(&mut answer, saved.kind());
+        Some(answer)
+    }
+
+    /// The global strategy engine's independently observed state on the current connection.
+    pub fn automation_strategy_engine_observed(&self, core: CoreId) -> Option<bool> {
+        let client = self.automation_client(core).ok()?;
+        let snapshot = client.snapshot()?;
+        self.automation_strategy_proofs(core)
+            .runtime
+            .filter(|origin| origin.matches(&client, &snapshot))?;
+        snapshot.strats().strategies_running()
     }
 
     /// Selected values and schema status use one snapshot without exposing the live client.
@@ -324,14 +427,7 @@ impl SessionManager {
         fields: &[String],
     ) -> Result<Value> {
         let client = self.automation_client(core)?;
-        strategies::read_selected(
-            &client,
-            id,
-            fields,
-            self.store()
-                .core(core)
-                .and_then(|c| c.strategy_runtime_origin.as_ref()),
-        )
+        strategies::read_selected(&client, id, fields, self.automation_strategy_proofs(core))
     }
 
     /// Read saved keys and the kind-visible schema in the same authorized strategy snapshot.
@@ -342,12 +438,14 @@ impl SessionManager {
     ) -> Result<StrategyFieldNames> {
         let client = self.automation_client(core)?;
         let snapshot = client.snapshot().context("no live snapshot")?;
-        let strategy = snapshot.strategy_snapshots().find(|row| row.strategy_id == id)
-            .context("strategy not found in the current snapshot; refresh strategy_list on the same core before selecting an id")?;
+        let proof = self.automation_strategy_proofs(core);
+        let current = self.automation_strategy_snapshot_current(core, &client, &snapshot);
+        let strategy = snapshot
+            .strategy_snapshots()
+            .find(|row| row.strategy_id == id)
+            .with_context(|| strategies::missing_saved_strategy(current))?;
         let kind = strategy.kind();
-        let visible = snapshot
-            .strats()
-            .strategy_schema()
+        let visible = strategies::qualified_schema(&client, &snapshot, proof.schema)
             .filter(|schema| {
                 schema
                     .kinds
@@ -373,6 +471,50 @@ impl SessionManager {
         })
     }
 
+    /// Find a name in the current SDK's saved strategy view. Keep the compare tool's
+    /// existing formatted values, and leave the exact typed values to strategy_read.
+    pub fn automation_strategy_matches(
+        &self,
+        core: CoreId,
+        name: &str,
+    ) -> Result<Vec<StrategyMatch>> {
+        let client = self.automation_client(core)?;
+        let snapshot = client.snapshot().context("no live snapshot")?;
+        ensure!(
+            self.automation_strategy_snapshot_current(core, &client, &snapshot),
+            "no full saved strategy snapshot observed on the current connection"
+        );
+        Ok(snapshot
+            .strategy_snapshots()
+            .filter(|strategy| crate::feed::strat_display_name(strategy).eq_ignore_ascii_case(name))
+            .map(|strategy| {
+                let fields = strategy
+                    .fields
+                    .iter()
+                    .map(|(field, value)| (field.to_string(), crate::feed::fmt_field(value)))
+                    .collect();
+                StrategyMatch {
+                    id: strategy.strategy_id,
+                    fields,
+                }
+            })
+            .collect())
+    }
+
+    /// Distinguish current saved coverage from retained rows across a connection boundary.
+    pub(crate) fn automation_strategy_snapshot_current(
+        &self,
+        core: CoreId,
+        client: &moonproto::MoonClient,
+        snapshot: &moonproto::MoonStateSnapshot,
+    ) -> bool {
+        self.store()
+            .core(core)
+            .filter(|core| core.status == ConnStatus::Ready)
+            .and_then(|core| core.strategy_snapshot_origin.as_ref())
+            .is_some_and(|origin| origin.matches(client, snapshot))
+    }
+
     /// Core-authoritative strategy values and any outstanding local edit are separately labelled.
     pub fn automation_strategies(
         &self,
@@ -381,14 +523,7 @@ impl SessionManager {
         offset: usize,
     ) -> Result<Value> {
         let client = self.automation_client(core)?;
-        strategies::read(
-            &client,
-            id,
-            offset,
-            self.store()
-                .core(core)
-                .and_then(|c| c.strategy_runtime_origin.as_ref()),
-        )
+        strategies::read(&client, id, offset, self.automation_strategy_proofs(core))
     }
 
     /// Why this core may not be asked for a core-held research read now, as the status word a
@@ -477,6 +612,7 @@ impl SessionManager {
         &self,
         core: CoreId,
         sent: &SentRevision,
+        requested: &Value,
     ) -> Option<Value> {
         let data = self.store().core(core)?;
         let note = data.strategy_edit_notes_since(0).find(|note| {
@@ -487,7 +623,9 @@ impl SessionManager {
             crate::feed::StrategyEditResult::Adjusted => "adjusted",
             crate::feed::StrategyEditResult::Superseded => "superseded",
         };
-        let mut resolution = json!({"status": status});
+        // A later schema does not qualify visibility for a previously observed echo.
+        let mut resolution = json!({"status":status,"echo":strategies::evidence::compare(
+            requested, &note.actual, None)});
         if !note.changes.is_empty() {
             resolution["kept_by_core"] = note
                 .changes
@@ -526,7 +664,7 @@ impl SessionManager {
                 "awaiting a strategy runtime report for this connection"
             );
         }
-        let value = preview(&client, action)?;
+        let value = preview(&client, action, self.automation_strategy_proofs(core))?;
         ensure!(
             origin.as_ref().is_none_or(|origin| origin.current(&client)),
             "core connection or market changed during preview"
@@ -622,14 +760,18 @@ pub(crate) fn missing_market(compact: bool, otherwise: &str) -> String {
 }
 
 /// Validate action arguments and return the before/after facts that must still hold at apply time.
-pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result<Value> {
+pub(crate) fn preview(
+    client: &moonproto::MoonClient,
+    action: &Action,
+    proof: StrategyProofs<'_>,
+) -> Result<Value> {
     match action {
         Action::SettingsPatch { fields } => {
             settings::preview(&client.settings().build_shared_config()?, fields)
         }
         Action::StrategyEdit { .. }
         | Action::StrategyCreate { .. }
-        | Action::StrategyDelete { .. } => strategies::preview(client, action),
+        | Action::StrategyDelete { .. } => strategies::preview(client, action, proof),
         Action::OrderPlace {
             market,
             price,
@@ -670,7 +812,7 @@ pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result
                 snapshot.markets().indexes_synchronized(),
                 "market catalog is not synchronized"
             );
-            let limits = market_limits(&handle);
+            let (limits, quote_currency) = market_limits(&handle);
             ensure!(
                 limits["trading"].as_bool() == Some(true),
                 "market is not open for trading"
@@ -712,14 +854,14 @@ pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result
                 .transpose()?;
             let overridden = strategy.is_some_and(|s| s.kind() != moonproto::StrategyKind::MANUAL)
                 && configured_size.is_some_and(|value| value > 0.0);
-            let effective = if overridden {
+            let initial_amount = if overridden {
                 configured_size.context("strategy OrderSize unavailable")?
             } else {
                 *balance_amount
             };
             ensure!(
-                effective.is_finite() && effective > 0.0,
-                "invalid effective order size"
+                initial_amount.is_finite() && initial_amount > 0.0,
+                "invalid initial order size estimate"
             );
             let quantity = if inverse {
                 let contract_size = limits["contract_size"]
@@ -729,18 +871,27 @@ pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result
                     contract_size.is_finite() && contract_size > 0.0,
                     "contract size unavailable"
                 );
-                effective * price / contract_size
+                initial_amount * price / contract_size
             } else {
-                effective / price
+                initial_amount / price
             };
             ensure!(
                 quantity.is_finite() && quantity > 0.0,
                 "order quantity cannot be represented"
             );
             check_price(*price, &limits)?;
+            let sizing = order_sizing(
+                exchange,
+                currency,
+                *balance_amount,
+                initial_amount,
+                quantity,
+                &limits,
+                &quote_currency,
+            );
             Ok(
                 json!({"action":action,"market_limits":limits,"balance_currency":currency,"inverse":inverse,
-                "initial_order_balance_amount":effective,"size_source":if overridden { "strategy.OrderSize" } else { "command.balance_amount" },
+                "sizing":sizing,"initial_order_balance_amount":initial_amount,"size_source":if overridden { "strategy.OrderSize" } else { "command.balance_amount" },
                 "core_emulator":core_emulator,"strategy_emulator":strategy_emulator,
                 "strategy":strategy.map(strategies::row),"initial_order_quantity_estimate":quantity,
                 "total_balance_amount":null,
@@ -770,7 +921,7 @@ pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result
                     .markets()
                     .get(&order.market_name)
                     .context("order market unavailable")?;
-                let limits = market_limits(&market);
+                let (limits, _) = market_limits(&market);
                 check_price(*price, &limits)?;
                 limits
             } else {
@@ -836,27 +987,84 @@ pub(crate) fn preview(client: &moonproto::MoonClient, action: &Action) -> Result
         | Action::RuntimeRestart
         | Action::HedgeMode { .. } => {
             let snapshot = client.snapshot().context("snapshot unavailable")?;
-            Ok(
-                json!({"action":action,"before":{"strategies_running":snapshot.strats().strategies_running(),
-                "runtime_started":snapshot.settings().runtime_state.as_ref().map(|state| state.is_started),
-                "autodetect":snapshot.settings().runtime_state.as_ref().map(|state| state.auto_detect_active),"hedge_mode":snapshot.account().hedge_mode()},
-                "effect":match action {
-                    Action::RuntimeRestart => "Start/restart the market runtime, leave passive mode and start checked strategies. This can start trading.",
-                    Action::Trading { .. } => "Change the global strategy engine state; this is not position liquidation.",
-                    Action::Autodetect { .. } => "Change the market autodetection flag.",
-                    _ => "Change the account hedge-mode setting; exchange constraints still apply."
-                }}),
-            )
+            let mut answer = json!({"action":action,"before":{"strategies_running":snapshot.strats().strategies_running(),
+            "runtime_started":snapshot.settings().runtime_state.as_ref().map(|state| state.is_started),
+            "autodetect":snapshot.settings().runtime_state.as_ref().map(|state| state.auto_detect_active),"hedge_mode":snapshot.account().hedge_mode()},
+            "effect":match action {
+                Action::RuntimeRestart => "Start/restart the market runtime, leave passive mode and start checked strategies. This can start trading.",
+                Action::Trading { running: true } => "Explicit Start reconciles saved checked strategies with active membership. Order, worker and Watcher subscription effects require independent observation.",
+                Action::Trading { running: false } => "Stop the global strategy engine. Position and order effects require independent observation.",
+                Action::Autodetect { .. } => "Change the market autodetection flag.",
+                _ => "Change the account hedge-mode setting; exchange constraints still apply."
+            }});
+            if matches!(action, Action::Trading { running: true }) {
+                answer["start_membership"] =
+                    strategies::evidence::start(client, &snapshot, proof.runtime, proof.saved);
+            }
+            Ok(answer)
         }
     }
 }
 
-/// Stable market constraints belong in a preview; changing quotes do not invalidate its consent.
-fn market_limits(handle: &moonproto::state::MarketHandle) -> Value {
-    handle.with(|market| json!({"tick_size":market.tick_size(),"quantity_step":market.step_size(),"min_quantity":market.min_qty(),
-        "max_quantity":market.max_qty(),"min_notional":market.min_notional(),"max_notional":market.max_notional(),
-        "min_price":market.min_price(),"max_price":market.max_price(),"contract_size":market.contract_size(),
-        "market_currency":market.market_currency_canonic,"trading":market.status_trading}))
+/// A strategy mutation needs the saved base. Retained rows cannot qualify it.
+pub(crate) fn require_strategy_edit_base(action: &Action, current: bool) -> Result<()> {
+    ensure!(
+        !matches!(
+            action,
+            Action::StrategyEdit { .. }
+                | Action::StrategyCreate { .. }
+                | Action::StrategyDelete { .. }
+        ) || current,
+        "saved strategy state is unverified on this connection; await a current saved snapshot, then read strategy_list or strategy_read before preparing a write"
+    );
+    Ok(())
+}
+
+/// Order sizing in the preview is arithmetic over the request and advertised market metadata.
+/// The SDK supplies no guarded native-effective size or executable upper bound. Only label a
+/// catalogue minimum when its venue's filter denomination and the native quote are known.
+fn order_sizing(
+    exchange: moonproto::ExchangeCode,
+    currency: &str,
+    requested: f64,
+    initial: f64,
+    unrounded_quantity: f64,
+    limits: &Value,
+    quote_currency: &str,
+) -> Value {
+    let hl = matches!(
+        exchange,
+        moonproto::ExchangeCode::Hyper | moonproto::ExchangeCode::FHyper
+    );
+    let min_notional = limits["min_notional"].as_f64().filter(|v| *v > 0.0);
+    // The verified Binance USDⓈ-M filter is a quote amount. Other venues' native floors
+    // and inverse settlement are separate, and the SDK carries no filter-specific unit.
+    let notional_currency = (exchange == moonproto::ExchangeCode::FBinance
+        && min_notional.is_some()
+        && !quote_currency.trim().is_empty())
+    .then_some(quote_currency);
+    let min_qty = limits["min_quantity"].as_f64().filter(|v| *v > 0.0);
+    let qty_step = limits["quantity_step"].as_f64().filter(|v| *v > 0.0);
+    json!({"requested_balance_amount":requested,"balance_currency":currency,
+        "initial_balance_amount_estimate":initial,"unrounded_quantity_estimate":unrounded_quantity,
+        "catalogue_constraints":{"source":"SDK native market row","minimum_quantity":min_qty,
+            "quantity_step":qty_step,"minimum_notional":min_notional,"notional_currency":notional_currency,
+            "unrounded_below_minimum_quantity":min_qty.map(|min| unrounded_quantity < min)},
+        "effective_rounded_quantity":null,"effective_balance_amount":null,"native_execution_floor":null,
+        "executable_upper_bound":null,"native_floor_coverage":if hl {
+            "Hyperliquid native minimum and emulator size can exceed a zero or missing catalogue minimum. This SDK does not supply the effective size; treat the request as unbounded by this preview."
+        } else { "Catalogue constraints and request arithmetic do not specify the final native rounding and size." }})
+}
+
+/// Read stable preview constraints together with the SDK's historically named quote field.
+fn market_limits(handle: &moonproto::state::MarketHandle) -> (Value, String) {
+    handle.with(|market| {
+        let limits = json!({"tick_size":market.tick_size(),"quantity_step":market.step_size(),"min_quantity":market.min_qty(),
+            "max_quantity":market.max_qty(),"min_notional":market.min_notional(),"max_notional":market.max_notional(),
+            "min_price":market.min_price(),"max_price":market.max_price(),"contract_size":market.contract_size(),
+            "market_currency":market.market_currency_canonic,"trading":market.status_trading});
+        (limits, market.base_currency.clone())
+    })
 }
 
 /// Reject a price outside advertised positive bounds without inventing exchange-specific rounding.
@@ -874,7 +1082,7 @@ fn check_price(price: f64, limits: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Submit non-strategy actions through typed ActiveLib methods; success is only queue admission.
+/// Submit actions outside full strategy synchronization; success is only queue admission.
 pub(crate) fn execute(
     client: &moonproto::MoonClient,
     action: &Action,
@@ -882,13 +1090,7 @@ pub(crate) fn execute(
 ) -> Result<Receipt> {
     use moonproto::{ClosePositionParams, NewOrderParams, OrderSide};
     match action {
-        Action::Trading { running } => {
-            if *running {
-                client.strategies().start()?;
-            } else {
-                client.strategies().stop()?;
-            }
-        }
+        Action::Trading { running } => submit_trading(client, *running)?,
         Action::Autodetect { enabled } => client.settings().set_auto_detect_active(*enabled)?,
         Action::OrderPlace {
             market,
@@ -970,4 +1172,17 @@ pub(crate) fn execute(
     Ok(json!({"status":"submitted","execution_confirmed":false}).into())
 }
 
+/// Submit the strategy engine state selected by a validated automation Trading action.
+pub(crate) fn submit_trading(wire: &impl StrategyWire, running: bool) -> Result<()> {
+    if running {
+        wire.start()?;
+    } else {
+        wire.stop()?;
+    }
+    Ok(())
+}
+
 pub(crate) use strategies::{apply as apply_strategy, require_deletable};
+
+#[cfg(test)]
+mod order_sizing_tests;

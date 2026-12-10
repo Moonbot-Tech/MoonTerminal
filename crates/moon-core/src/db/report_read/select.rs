@@ -1,5 +1,7 @@
 //! select items for report reads.
 
+use crate::db::core_names::core_names_sql;
+
 use super::*;
 
 /// Build the runtime display-column list from the typed and legacy schemas.
@@ -181,7 +183,7 @@ pub(super) fn corrected_column_expression(
     if col == "core_name" && src.cols.contains(col) && src.cols.contains("core_uid") {
         // The stored name is a copy from download time; a renamed core must read one name on
         // every trade, and sort by that same name.
-        let sql = core_names.sql("r");
+        let sql = core_names_sql(core_names, "r");
         return (sql != format!("r.\"{col}\"")).then_some(sql);
     }
     if col == "basecurrency" && src.cols.contains(col) {

@@ -628,10 +628,11 @@ fn build_order_row(
     // core running ahead of or behind true UTC ships them raw. moonproto's own `ServerTimeDelta`
     // correction cannot reach this path at all — its accessor is `#[cfg(test)] pub(crate)` — so
     // `session::clock_skew::CoreClockSkew` estimates the same skew from these very fields
-    // (`create_time_ms`, `sell_create_time_ms`, `entry_fill_time_ms`) and corrects them once they
+    // (creation and close on both legs) and corrects them once they
     // reach `CoreData::apply`, before the retained line store or the chart ever sees them raw.
     let sell_create_time_ms = moon_time_to_unix_millis_f64(o.sell_order.create_time());
     let entry_fill_time_ms = moon_time_to_unix_millis_f64(o.buy_order.close_time());
+    let exit_close_time_ms = moon_time_to_unix_millis_f64(o.sell_order.close_time());
     // EFFECTIVE stop flags: the order's own flag from the wire, plus — only while the order has no
     // position — the stop its strategy is going to give it.
     //
@@ -742,6 +743,7 @@ fn build_order_row(
         create_time_ms,
         sell_create_time_ms,
         entry_fill_time_ms,
+        exit_close_time_ms,
         price: last,
         fill_pct,
         strat,

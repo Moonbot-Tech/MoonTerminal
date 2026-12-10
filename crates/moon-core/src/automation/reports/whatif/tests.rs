@@ -68,3 +68,52 @@ fn issue54_fractional_split_and_equal_close_boundaries_follow_actual_fitters() {
     let unsplit = coin_pick_from_rows(&coins, &params);
     assert_eq!((unsplit.train_n, unsplit.holdout_n), (1342, 0));
 }
+
+/// Elimination of the only held-out loser is a factual subtraction with zero retained trades.
+#[test]
+fn removal_support_describes_empty_thin_and_nonempty_holdout_partitions() {
+    let loaded = trade::Loaded {
+        trades: vec![
+            Trade::sample(1, 7, "A", 1, 1.0),
+            Trade::sample(1, 7, "B", 2, 1.0),
+            Trade::sample(1, 7, "C", 3, -0.25),
+        ],
+        cores_without_clock_offset: Default::default(),
+        from_ms: 0,
+        to_ms: 4,
+    };
+    let remove_c = |trade: &Trade| trade.coin.as_ref() == "C";
+    let none = removal_view(&loaded, 0, remove_c);
+    assert_eq!(none["holdout_status"], "not_requested");
+    assert_eq!(none["train"]["support"]["fact_rows"], 3);
+    let empty = removal_view(&loaded, 30, remove_c);
+    assert_eq!(empty["holdout_status"], "empty");
+    assert_eq!(
+        empty["holdout"]["support"]["trade_support"],
+        "no_factual_trades"
+    );
+    let last = removal_view(&loaded, 50, remove_c);
+    assert_eq!(last["holdout_status"], "observed");
+    assert_eq!(last["holdout"]["fact"]["profit_usdt_sum"], -0.25);
+    assert_eq!(
+        last["holdout"]["support"],
+        json!({
+            "fact_rows":1,"removed_rows":1,"retained_rows":0,"trade_support":"all_trades_removed"
+        })
+    );
+    assert!(!last["model"].as_str().unwrap().contains("Trust a gain"));
+    let thin = removal_view(&loaded, 67, remove_c);
+    assert_eq!(
+        thin["holdout"]["support"],
+        json!({
+            "fact_rows":2,"removed_rows":1,"retained_rows":1,"trade_support":"one_trade_retained"
+        })
+    );
+    let ordinary = removal_view(&loaded, 67, |_| false);
+    assert_eq!(
+        ordinary["holdout"]["support"],
+        json!({
+            "fact_rows":2,"removed_rows":0,"retained_rows":2,"trade_support":"multiple_trades_retained"
+        })
+    );
+}

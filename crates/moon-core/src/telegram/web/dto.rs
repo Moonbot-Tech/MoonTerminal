@@ -44,9 +44,14 @@ pub enum ChartStateDto {
 #[serde(rename_all = "snake_case")]
 pub enum LevelKindDto {
     Buy,
+    /// The position's exit: on a live chart, the exit order's own price (the terminal's Sell
+    /// line), which `/api/chart/move` with `line: "take"` moves.
     Take,
     Stop,
     Entry,
+    /// The price trailing waits for (`take_profit`), drawn only while the order's own trailing is
+    /// on; a mark, not an order — it cannot be moved. Live order charts only.
+    TrailTake,
 }
 
 /// One price level, with its wire-stable kind.
@@ -116,6 +121,26 @@ pub struct LiveTicksDto {
     pub trade: Option<TradeDto>,
 }
 
+/// One read of the chart's live push channel: the prints of one market after a cursor and, when
+/// asked, its order book. The listener frames it as `{"t":"ticks", ...}` once it carries anything
+/// the page has not seen.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct LiveFrameDto {
+    /// Freshness of the market's tape at `now_ms`, the poll's own rule (`live` within 5 s).
+    pub state: ChartStateDto,
+    /// The host's clock at the read, true-UTC milliseconds.
+    pub now_ms: i64,
+    /// Newest print the source has seen, even when the delta is empty.
+    pub last_tick_ms: Option<i64>,
+    /// More prints came after the cursor than one read carries: the page starts its tape over.
+    pub truncated: bool,
+    /// `[t_ms, price, qty, side]` from the cursor on, oldest first — the poll's tick shape.
+    pub ticks: Vec<(i64, f64, f64, u8)>,
+    /// The order book, when this read asked for it and the host holds one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub book: Option<BookDto>,
+}
+
 /// Timeframe of a market chart; names match the Mini App mode switch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CoinTfDto {
@@ -138,6 +163,13 @@ pub struct CoinLevelDto {
     pub core_name: String,
     pub is_short: bool,
     pub pending: bool,
+    /// The order's uid as a decimal string when the chat may manage it — the owner, whose
+    /// `/api/chart/move` names the order by it — and `null` for a viewer. Always serialized.
+    pub uid: Option<String>,
+    /// Whether `/api/chart/move` would accept moving this line of this order now: the owner, a
+    /// connected core, and the order holding this line (`control::line_open`). Always `false`
+    /// for a viewer.
+    pub movable: bool,
 }
 
 /// One open order or position, retaining unknown valuation as null.
@@ -185,6 +217,141 @@ pub struct CoinTicksDto {
     pub levels: Vec<CoinLevelDto>,
     pub positions: Vec<CoinPositionDto>,
     pub deals: Vec<CoinDealDto>,
+    /// `true` when this host serves the chart's live push channel (`GET /api/live`); absent from
+    /// an older host, whose page then keeps polling exactly as before. Set by the listener, not
+    /// the reader: the channel is the listener's, so whoever answers through it offers it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stream: bool,
+    /// The market's order book while the chart watches it, `null` while there is none yet — the
+    /// first snapshot has not come, or the core or venue keeps no book. Always serialized.
+    pub book: Option<BookDto>,
+    /// Mark-price points `[t_ms, price]` in the ticks' window, oldest first, thinned evenly to at
+    /// most [`MAX_LIVE_TICKS`]; `null` where the market has no mark (spot) or nothing is held.
+    pub mark: Option<Vec<(i64, String)>>,
+    /// Liquidations in the ticks' window, oldest first; `null` where none are held.
+    pub liquidations: Option<Vec<LiquidationDto>>,
+    /// The summed USDT result of this core's closed trades on this market since the request's
+    /// `session_from_ms`, from the report replica; `null` without that field or without a valued
+    /// row since then.
+    pub session_usd: Option<f64>,
+    /// The core this chart reads, by name, with its balance — so the chart says which account a
+    /// tap trades on. `null` for a core the host no longer lists. Always serialized.
+    pub chart_core: Option<ChartCoreDto>,
+}
+
+/// The core a market chart reads: its display name and its balance, the free and total in USDT
+/// the Cores tab and the terminal's header show for it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ChartCoreDto {
+    pub name: String,
+    pub balance: CoreBalanceFigureDto,
+}
+
+/// Answer of `POST /api/coin/history`: the market's minute candles, which the tick chart draws
+/// to the left of its first print, so a pair opened a moment ago is not an empty plot.
+///
+/// Its own route rather than a field of [`CoinTicksDto`]: the tape is polled every half second
+/// and the history is asked for about once a minute, so it never rides the tape's poll.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct CoinHistoryDto {
+    /// The host's clock when it composed the answer, UTC ms.
+    pub now_ms: i64,
+    /// Candle width in milliseconds (one minute).
+    pub tf_ms: i64,
+    /// `[t_open_ms, open, high, low, close, volume]`, oldest first, the newest one still forming;
+    /// the volume in the base coin, the unit the tape's prints carry. The 1m tab's composition
+    /// (the candle cache's one-minute rows, then the prints the host holds) — on the station over
+    /// the cache the host lends, which its 1m tab does not read.
+    pub candles: Vec<[f64; 6]>,
+    /// The venue is still being asked for minutes the answer lacks: ask again shortly rather than
+    /// at the next regular refresh.
+    pub pending: bool,
+}
+
+/// One liquidation print on the chart.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct LiquidationDto {
+    pub t_ms: i64,
+    /// Price, as a decimal string.
+    pub price: String,
+    /// Quantity in the base coin.
+    pub qty: f64,
+    /// The liquidated POSITION: a sell liquidation order closes a `long`, a buy one a `short`.
+    pub side: &'static str,
+}
+
+/// One order book for the chart's ladder: up to [`BOOK_DEPTH`] levels a side, best first.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct BookDto {
+    /// `[price, qty]`, highest price first; the price as a decimal string, the quantity in the
+    /// BASE coin as the exchange's book states it (MoonProto's `OrderBookLevel::quantity`, the
+    /// amount the terminal's own ladder prints and multiplies by the price for notional) — never
+    /// a USD figure. A coin-margined contract market's venue states contracts there, and the
+    /// terminal does not convert them either.
+    pub bids: Vec<(String, f64)>,
+    /// `[price, qty]`, lowest price first.
+    pub asks: Vec<(String, f64)>,
+    /// When the host last saw this book change, true-UTC milliseconds.
+    pub at_ms: i64,
+    /// The bid side held more than [`BOOK_DEPTH`] levels and was cut there: the page must not
+    /// mark its last level as the end of the book. Left out of the JSON while `false`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bids_cut: bool,
+    /// As [`Self::bids_cut`], for the ask side.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asks_cut: bool,
+}
+
+/// Levels a side the chart's book carries: past whatever a core hands the terminal, so the phone
+/// shows the same book the desktop ladder does rather than a slice of it.
+///
+/// Measured on 2026-12-05 (`channels.market`, `view_book_len` of the developer's cores): a core
+/// stores 36 to 66 levels a side, 83 to 134 in all. Bounded all the same, because the book rides
+/// every changed live frame (at most four a second, `live::BOOK_EVERY`): 100 levels a side is at
+/// most about 5 KB of JSON a frame (pinned by `the_chart_book_stays_small_at_full_depth`).
+pub const BOOK_DEPTH: usize = 100;
+
+impl BookDto {
+    /// The page's book from one host book, best levels first and at most [`BOOK_DEPTH`] a side,
+    /// each side marked when it was cut there.
+    ///
+    /// Prices and quantities are `f32` in the book (the wire's own width), written as their
+    /// shortest decimals: widening to `f64` first would print `0.002516` as
+    /// `0.0025160000664`. A level whose price or quantity is not a finite positive number is
+    /// left out.
+    ///
+    /// Returns:
+    ///     The book, or `None` when neither side has a level left.
+    pub fn from_book(book: &crate::feed::OrderBook, at_ms: i64) -> Option<Self> {
+        // The side's best levels, and whether a usable level was left past the depth.
+        let side = |levels: &[crate::feed::Level]| -> (Vec<(String, f64)>, bool) {
+            let mut usable = levels.iter().filter(|level| {
+                level.price.is_finite()
+                    && level.price > 0.0
+                    && level.qty.is_finite()
+                    && level.qty > 0.0
+            });
+            let kept = usable
+                .by_ref()
+                .take(BOOK_DEPTH)
+                .map(|level| {
+                    let qty = format!("{}", level.qty).parse().unwrap_or(0.0);
+                    (format!("{}", level.price), qty)
+                })
+                .collect();
+            (kept, usable.next().is_some())
+        };
+        let (bids, bids_cut) = side(&book.bids);
+        let (asks, asks_cut) = side(&book.asks);
+        let dto = Self {
+            bids,
+            asks,
+            at_ms,
+            bids_cut,
+            asks_cut,
+        };
+        (!dto.bids.is_empty() || !dto.asks.is_empty()).then_some(dto)
+    }
 }
 
 /// Named report window. Serialized as snake_case (`last_month`).
@@ -539,12 +706,316 @@ pub struct StrategiesDto {
     pub can_control: bool,
 }
 
-/// Result of a Mini App money command. `armed` is the state after a panic command.
+/// One card of the Mini App's Detects feed: a core detect the terminal's Detects feed would show.
+///
+/// Built by the host from the core's detect ring through `moon_app::detects`, the very admission
+/// rule the terminal's panel applies; the known differences from the panel's own card state are in
+/// `docs/ARCHITECTURE.md` (Mini App).
+/// `core` is a decimal string like [`CoinLevelDto::core`]; `market` is the full market key the
+/// `/api/coin/ticks` route takes, so a tap opens that coin's live chart. `time_ms` is when the
+/// host received the detect (the core's detect carries no time of its own) and `ttl_ms` how long
+/// the card lives from then.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct DetectDto {
+    pub core: String,
+    pub core_name: String,
+    /// Store sequence of the row, per core; with `core` and the response's `run` it names the
+    /// card across polls.
+    pub seq: u64,
+    pub market: String,
+    /// Base coin label as the terminal card prints it.
+    pub coin: String,
+    pub time_ms: i64,
+    pub ttl_ms: i64,
+    /// Strategy name; empty for a drawn-figure alert firing, which no strategy produced.
+    pub strat_name: String,
+    /// Strategy kind ordinal (`StrategyKind`).
+    pub kind: u8,
+    /// Badge code for this kind and direction from the host's badge configuration (a station has
+    /// only the shipped defaults); empty when that configuration switches the kind's badge off,
+    /// so the card shows none.
+    pub kind_label: String,
+    pub is_short: bool,
+    pub is_alert: bool,
+    /// Strategy `AddToChart` tab; `0` when the detect is not routed to a chart.
+    pub add_to_chart: u32,
+    /// The detect's text line, redacted on receipt as the terminal's copy is.
+    pub text: String,
+}
+
+/// The Detects feed at `now_ms`: the live cards, newest first, at most the feed's seat count
+/// (`moon_app::detects::FEED_SEATS`).
+///
+/// `run` changes whenever the host process restarts; per-core `seq` numbers restart with it, so a
+/// page that remembers cards by `(core, seq)` must forget them when `run` changes.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct DetectsDto {
+    pub run: String,
+    pub now_ms: i64,
+    pub detects: Vec<DetectDto>,
+}
+
+/// Result of a Mini App money command. `armed` is the state after a panic command.
+///
+/// The chart's trading routes (`/api/chart/*`) answer this same document. Two optional fields are
+/// theirs alone and are left out of every other answer, so the older routes' JSON is unchanged:
+/// `refusal`, beside `error: "refused"`, names why the order was not sent, and `sent` states the
+/// order a placement handed to the core.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct CommandResultDto {
     pub ok: bool,
     pub armed: Option<bool>,
     pub error: Option<CommandErrorDto>,
+    /// Why a chart trading command was refused; present only with `error: "refused"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<TradeRefusalDto>,
+    /// The order a chart placement queued for the core; present only on a placed order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent: Option<OrderSentDto>,
+}
+
+/// What a chart placement handed to the core, as decimal strings — the numbers the core's
+/// `NewOrder` carries.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct OrderSentDto {
+    /// Position side the order opens: `long` or `short` on a futures market, `buy` on spot.
+    pub side: &'static str,
+    /// Limit price, as asked.
+    pub price: String,
+    /// Wire size, in the account's balance currency for this market (dollars on a linear or spot
+    /// market, the coin on a coin-margined one) — never a coin amount on a linear market.
+    pub size: String,
+    /// The USD amount the size was computed from.
+    pub usd: f64,
+    /// The sell price the order carries, or `null` when it carries none and the core prices its
+    /// sell from its own take profit.
+    pub planned_sell: Option<String>,
+    /// The stop the core arms at the fill, in percent (negative), or `null` when off.
+    pub stop_pct: Option<f64>,
+}
+
+/// Why a chart trading command was refused before anything was sent. Serialized as snake_case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TradeRefusalDto {
+    /// The amount is below the market's minimum order value; it is never rounded up.
+    BelowMinimum,
+    /// A short asked on a spot market, or on a core whose market type is not known yet.
+    ShortOnSpot,
+    /// A spot market quoted in a currency other than the account's, with no margin borrowing.
+    QuoteMismatch,
+    /// A Compact core did not load this market and would drop the order without an answer.
+    CompactMissing,
+    /// The market's order-size figures have not arrived, or the market is not in the catalog.
+    MarketUnknown,
+    /// The account currency's USD rate is unknown, so the amount cannot become a size.
+    NoRate,
+    /// The core has not sent the settings the command reads yet.
+    NotReady,
+    /// The stop is outside the 0–20 % range the core takes, or the take is not a positive percent.
+    ExitOutOfRange,
+    /// Leverage asked on a market that is not a futures market.
+    NotFutures,
+    /// Leverage that is not whole, or outside 1..=the venue's maximum.
+    LeverageOutOfRange,
+    /// The order holds no such line now: an entry already filled (or partly), an exit not yet
+    /// placed.
+    NoSuchLine,
+}
+
+/// Position side a chart order opens. `buy` is a long, the only side a spot market has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TradeSideDto {
+    Long,
+    Short,
+    Buy,
+}
+
+/// The line of an own order `/api/chart/move` moves, as the terminal's chart drags them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderLineDto {
+    /// The entry limit of an order not filled at all (`move_order`); a filled entry is history.
+    Buy,
+    /// The exit limit of a filled order (`move_order`, its panic flag dropped first).
+    Take,
+    /// The stop loss, as a fixed price (`move_order_stop_price`).
+    Stop,
+}
+
+/// One owner trading command from the Mini App's chart, validated for shape by the HTTP layer.
+///
+/// Prices arrive as decimal strings and are parsed to `f64` there, the type every session call
+/// takes; the money rules — size, minimum, sell price, stop — are the consumer's.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChartTradeDto {
+    /// Place one manual limit order.
+    Order {
+        core: u64,
+        market: String,
+        side: TradeSideDto,
+        price: f64,
+        /// Order amount in USD, positive.
+        usd: f64,
+        /// Take profit in percent, positive; `None` leaves the sell to the core's own take profit.
+        take_pct: Option<f64>,
+        /// Stop distance in percent, positive; `None` keeps the core's own stop setting.
+        stop_pct: Option<f64>,
+    },
+    /// Move one line of one own order.
+    Move {
+        core: u64,
+        uid: u64,
+        line: OrderLineDto,
+        price: f64,
+    },
+    /// The terminal's Take: move the position's exits, or without them the entries, to `price`.
+    Take {
+        core: u64,
+        market: String,
+        price: f64,
+    },
+    /// Cancel this market's buy orders.
+    CancelBuys { core: u64, market: String },
+    /// Join this market's sell orders.
+    Join { core: u64, market: String },
+    /// Split this market's one sell order.
+    Split { core: u64, market: String },
+    /// Set this market's leverage.
+    Leverage {
+        core: u64,
+        market: String,
+        leverage: f64,
+    },
+}
+
+impl ChartTradeDto {
+    /// The route label this command came in on, for the owner's log line.
+    pub fn route(&self) -> &'static str {
+        match self {
+            Self::Order { .. } => "order",
+            Self::Move { .. } => "move",
+            Self::Take { .. } => "take",
+            Self::CancelBuys { .. } => "cancel_buys",
+            Self::Join { .. } => "join",
+            Self::Split { .. } => "split",
+            Self::Leverage { .. } => "leverage",
+        }
+    }
+}
+
+/// One market of `POST /api/chart/market`: what the chart needs to trade it.
+///
+/// Prices are decimal strings, written by Rust's shortest round-trip formatting, so the page
+/// never sees a float rounded on the wire.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ChartMarketDto {
+    /// The core's display name.
+    pub core: String,
+    pub market: String,
+    pub coin: String,
+    pub quote: String,
+    pub futures: bool,
+    pub short_allowed: bool,
+    /// The exchange's price tick (`"0"` while it is not known).
+    pub price_step: String,
+    pub min_order_usd: Option<f64>,
+    /// Leverage in force on this market for this account.
+    pub leverage: Option<f64>,
+    /// The venue's maximum leverage for this market.
+    pub leverage_max: Option<f64>,
+    pub last_price: Option<String>,
+    pub position: Option<ChartPositionDto>,
+}
+
+/// This core's open position on one market: its side, size in the base coin, and entry.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ChartPositionDto {
+    /// `long` or `short`.
+    pub side: &'static str,
+    pub qty: String,
+    pub entry: String,
+}
+
+/// Whether one chart write, named by its `intent`, has executed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntentStateDto {
+    /// It executed, and `result` is its answer.
+    Done,
+    /// The host holds no answer for it: it never reached the owner, or its answer has aged out
+    /// of the host's memory (10 minutes).
+    Absent,
+}
+
+/// Answer of `POST /api/chart/intent`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct IntentDto {
+    pub state: IntentStateDto,
+    /// The write's answer when `done`, `null` when `absent`. Always serialized.
+    pub result: Option<CommandResultDto>,
+}
+
+/// Answer of `POST /api/markets/search`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct MarketsDto {
+    pub markets: Vec<MarketHitDto>,
+}
+
+/// One market the search found.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct MarketHitDto {
+    pub market: String,
+    pub coin: String,
+    pub quote: String,
+    pub futures: bool,
+}
+
+/// Write a price for the page: Rust's shortest decimal that reads back as the same `f64`, never
+/// in exponent form.
+///
+/// Args:
+///     value: A finite price.
+///
+/// Returns:
+///     The decimal text.
+pub fn price_text(value: f64) -> String {
+    format!("{value}")
+}
+
+/// Read a price the page sent as a decimal string: digits with at most one point, at most 32
+/// characters, finite and positive.
+///
+/// Stricter than `str::parse::<f64>`, which also takes `inf`, `NaN`, signs and exponents — none
+/// of which a chart tap produces, and every one of which must not become an order price.
+///
+/// Args:
+///     text: The string from the request.
+///
+/// Returns:
+///     The price, or `None` for anything else.
+pub fn parse_price(text: &str) -> Option<f64> {
+    let digits_and_point = !text.is_empty()
+        && text.len() <= 32
+        && text.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && text.chars().filter(|&c| c == '.').count() <= 1
+        && text.chars().any(|c| c.is_ascii_digit());
+    if !digits_and_point {
+        return None;
+    }
+    text.parse::<f64>()
+        .ok()
+        .filter(|price| price.is_finite() && *price > 0.0)
+}
+
+/// Whether a write's `intent` is a client id the host can remember it by: 8 to 64 characters of
+/// `[A-Za-z0-9_-]`.
+pub fn intent_ok(intent: &str) -> bool {
+    (8..=64).contains(&intent.len())
+        && intent
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Result of a Mini App command over several cores.
@@ -573,6 +1044,8 @@ pub enum CommandErrorDto {
     Forbidden,
     /// The core is not connected, so nothing was sent.
     Offline,
+    /// A chart trading command refused before sending; `refusal` names why.
+    Refused,
 }
 
 /// One core the chat may include in a notification rule.

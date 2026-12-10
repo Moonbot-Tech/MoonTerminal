@@ -16,7 +16,7 @@ use super::mshot::{EntryMethod, MshotEntry};
 use super::{Deal, EntryParams, Fill};
 use crate::tape::Tick;
 
-/// The kind name of MoonShot as the strategy list spells it (`feed::strategies` ordinal 6).
+/// The strategy list's name for kind ordinal 6 (`moon_strategy_ops::fields::strat_kind_name`).
 pub const KIND_MOONSHOT: &str = "MoonShot";
 
 /// An entry model: given the tape, where the order would have filled.

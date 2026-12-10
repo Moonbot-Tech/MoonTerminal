@@ -6,6 +6,7 @@
 //! only, so a missed run sends one report per kind, never a batch. A report is recorded when it is
 //! queued; a read that failed is not, and the next read retries it while its slot is the latest.
 
+use moon_core::db::CoreNamesExt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 

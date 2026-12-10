@@ -68,7 +68,8 @@ core_update.notice.none: "Nothing was queued: %{reasons}."
 core_update.notice.partial: "Queued: %{n}; skipped: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Update all to release"
-core_update.fleet.behind_none: "Nothing here reports an older build than the newest one visible, and the terminal can't see Moonbot releases."
+core_update.fleet.behind_none: "No core is behind your cores and the releases they have downloaded"
+core_update.fleet.behind_blocked: "Lagging cores are already updating, offline, or not selected"
 core_update.fleet.selected: "Update selected to release (%{n})"
 core_update.fleet.named: "To a build…"
 core_update.confirm.title: "Update cores"
@@ -82,7 +83,7 @@ core_update.confirm.servers_many: "on %{n} servers"
 core_update.confirm.q_release: "Update %{cores} %{servers} to release?"
 core_update.confirm.q_named: "Update %{cores} %{servers} to the build named below?"
 core_update.confirm.lanes: "Updates run in parallel across servers — no more than one core at a time per server."
-core_update.confirm.release_what: "Each core downloads its release package — not the newest build on this page and not a test build."
+core_update.confirm.release_what: "Each core installs its own release — one already downloaded or one it downloads itself; not the newest build on this page and not a test build."
 # --- Row context menu: the ordinary release update, and the named beta/test build one level
 # deeper (a free-text prompt -- MoonProto has no list of available builds to offer) ---
 core_update.menu.release: "Update to release"

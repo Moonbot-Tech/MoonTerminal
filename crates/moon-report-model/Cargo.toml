@@ -1,0 +1,20 @@
+[package]
+name = "moon-report-model"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+test-fixtures = []
+
+[dependencies]
+chrono-tz = "0.10"
+moon-tape-model = { path = "../moon-tape-model" }
+serde = { version = "1", features = ["derive"] }
+unicode-casefold = "0.2"
+
+[dev-dependencies]
+toml = "0.8"
+
+[lints]
+workspace = true

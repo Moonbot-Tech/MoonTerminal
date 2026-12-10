@@ -1,5 +1,5 @@
-//! Mini App routes: report, core status, open orders, owner money commands, and notification
-//! settings.
+//! Mini App routes: report, core status, open orders, the Detects feed, owner money commands, the
+//! chart's owner trading (`trade`), the chart's live push feed (`live`), and notification settings.
 //!
 //! The session check stays in `dispatch.rs` so its authorization text stays byte-identical.
 //! Every route here goes through [`mini_access`]. Report, trades and chart reads leave the owner
@@ -19,11 +19,15 @@ use crate::labels::section_label;
 pub(crate) mod cache;
 pub(crate) mod charts;
 mod commands;
+mod detects;
 pub(crate) mod dto;
+mod history;
+mod live;
 pub(crate) mod order_capture;
 pub(crate) mod order_handoff;
 mod reads;
 mod settings;
+pub(crate) mod trade;
 
 pub(crate) use settings::{chat_notify, create_chat_settings, save_chat_notify};
 pub use settings::{check_notify_rows, notify_rows, save_notify_rows};
@@ -55,15 +59,49 @@ pub(crate) fn dispatch(host: &mut dyn TgHost, request: MiniAppApiRequest) {
             reply,
             ..
         } => charts::mini_order_ticks(host, chat_id, core, uid, since_ms, reply),
+        MiniAppApiRequest::LiveOpen {
+            chat_id,
+            core,
+            market,
+            reply,
+            ..
+        } => live::mini_live_open(host, chat_id, core, market, reply),
         MiniAppApiRequest::CoinTicks {
             chat_id,
             core,
             market,
             tf,
             since_ms,
+            session_from_ms,
             reply,
             ..
-        } => charts::mini_coin_ticks(host, chat_id, core, market, tf, since_ms, reply),
+        } => charts::mini_coin_ticks(
+            host,
+            chat_id,
+            core,
+            market,
+            charts::CoinRead {
+                tf,
+                since_ms,
+                session_from_ms,
+            },
+            reply,
+        ),
+        MiniAppApiRequest::CoinHistory {
+            chat_id,
+            core,
+            market,
+            reply,
+            ..
+        } => history::mini_coin_history(host, chat_id, core, market, reply),
+        MiniAppApiRequest::Detects {
+            chat_id,
+            show_add_to_chart,
+            reply,
+            ..
+        } => {
+            let _ = reply.try_send(detects::mini_detects(host, chat_id, show_add_to_chart));
+        }
         MiniAppApiRequest::Report {
             chat_id,
             period,
@@ -148,6 +186,41 @@ pub(crate) fn dispatch(host: &mut dyn TgHost, request: MiniAppApiRequest) {
             ..
         } => {
             let _ = reply.try_send(commands::mini_core_reconnect(host, chat_id, core));
+        }
+        MiniAppApiRequest::ChartMarket {
+            chat_id,
+            core,
+            market,
+            reply,
+            ..
+        } => {
+            let _ = reply.try_send(trade::mini_chart_market(host, chat_id, core, &market));
+        }
+        MiniAppApiRequest::MarketsSearch {
+            chat_id,
+            core,
+            query,
+            reply,
+            ..
+        } => {
+            let _ = reply.try_send(trade::mini_markets_search(host, chat_id, core, &query));
+        }
+        MiniAppApiRequest::ChartIntent {
+            chat_id,
+            intent,
+            reply,
+            ..
+        } => {
+            let _ = reply.try_send(trade::mini_chart_intent(host, chat_id, &intent));
+        }
+        MiniAppApiRequest::ChartTrade {
+            chat_id,
+            intent,
+            command,
+            reply,
+            ..
+        } => {
+            let _ = reply.try_send(trade::mini_chart_trade(host, chat_id, intent, command));
         }
         MiniAppApiRequest::Session { reply, .. } => {
             let _ = reply.try_send(Err(MiniAppApiError::Rejected));

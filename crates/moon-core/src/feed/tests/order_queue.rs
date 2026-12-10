@@ -25,6 +25,7 @@ pub(crate) fn row(uid: u64) -> OrderRow {
         create_time_ms: 1000.0,
         sell_create_time_ms: 2000.0,
         entry_fill_time_ms: 1500.0,
+        exit_close_time_ms: 0.0,
         price: 101.0,
         fill_pct: 100.0,
         strat: "UNIT_01".into(),

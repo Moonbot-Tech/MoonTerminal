@@ -5,8 +5,10 @@ mod real_data;
 use super::super::test_support::{
     build_replica, build_replica_multi_core, corrupt_leaf_page, remove_db, spread_rows, temp_db,
 };
+use super::super::valuation::CoverageAggregateRow;
 use super::super::{QuoteCurrency, SideFilter};
 use super::*;
+use crate::db::test_support::healthy as healthy_fixture;
 
 /// Frozen pre-normalization quote aggregate, independently retaining the original SQL shape.
 ///
@@ -455,16 +457,8 @@ fn fall_back_day_comparison_still_starts_at_the_previous_civil_midnight() {
 fn healthy_summary_exact_values() {
     let path = temp_db("healthy");
     // Four same-day trades: +10, -4, +6, -2 => profit 10 and two wins.
-    let day = 1_780_000_000i64 / 86_400 * 86_400 + 3_600;
-    let conn = build_replica(
-        &path,
-        &[
-            (day, 10.0, "BTCUSDT"),
-            (day + 60, -4.0, "BTCUSDT"),
-            (day + 120, 6.0, "ETHUSDT"),
-            (day + 180, -2.0, "ETHUSDT"),
-        ],
-    );
+    let day = healthy_fixture::DAY;
+    let conn = build_replica(&path, &healthy_fixture::TRADES);
 
     let scoped = summary_on(&conn, &q(day - 86_400, day + 86_400), false, true)
         .expect("healthy database must remain readable");
@@ -1902,7 +1896,7 @@ fn summary_keeps_funding_out_of_every_trade_figure_in_both_periods() {
         calendar::calendar_period_from(&conn, &current, Some(&q(day - 86_400, day)), false)
             .expect("calendar reads");
     let calendar = calendar.data().expect("calendar is comparable");
-    let mut month = calendar::CellTotals::default();
+    let mut month = CellTotals::default();
     for cell in &calendar.current {
         month.merge(&cell.totals);
     }

@@ -6,7 +6,9 @@
 //! in the probe.
 
 use super::*;
+use moon_report_model::basis::{BasisNumber, BasisRow, BasisValue};
 use rusqlite::Connection;
+use rusqlite::types::ValueRef;
 
 /// In-memory replica carrying every column the probe needs.
 ///
@@ -133,4 +135,165 @@ fn factor_uses_row_leverage_and_floors_it() {
     let sql = notional_factor_expr("o", &HashSet::from([5]));
     assert!(sql.contains("o.core_uid IN (5)"), "{sql}");
     assert!(sql.contains("MAX(COALESCE(o.lev, 1), 1)"), "{sql}");
+}
+
+/// Preserve both storage class and the arithmetic type SQLite assigns to nonnumeric inputs.
+fn basis_value(raw: ValueRef<'_>, coerced: ValueRef<'_>) -> BasisValue {
+    match raw {
+        ValueRef::Null => BasisValue::Null,
+        ValueRef::Integer(value) => BasisValue::Integer(value),
+        ValueRef::Real(value) => BasisValue::Real(value),
+        _ => BasisValue::NonNumeric(match coerced {
+            ValueRef::Integer(value) => BasisNumber::Integer(value),
+            ValueRef::Real(value) => BasisNumber::Real(value),
+            _ => panic!("SQLite arithmetic did not produce a number"),
+        }),
+    }
+}
+
+/// Compare the folded raw rows with the original SQL aggregate before combining sources.
+fn compare_basis_rows(
+    conn: &Connection,
+    table: &str,
+    extra: &str,
+    optional_columns: &str,
+) -> HashSet<u64> {
+    let aggregate = format!(
+        "SELECT core_uid,
+                SUM(CASE WHEN abs(spentbtc * lev / (boughtq * buyprice) - 1) < 0.02
+                         THEN 1 ELSE 0 END),
+                COUNT(*)
+           FROM {table}
+          WHERE closedate > 0 AND lev > 1 AND boughtq > 0 AND buyprice > 0 AND spentbtc > 0
+                {extra}
+          GROUP BY core_uid",
+    );
+    let mut stmt = conn.prepare(&aggregate).unwrap();
+    let expected = stmt
+        .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))
+        .unwrap()
+        .collect::<rusqlite::Result<std::collections::HashMap<i64, (i64, i64)>>>()
+        .unwrap();
+
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT core_uid, closedate, lev, spentbtc, boughtq, buyprice,
+                    closedate * 1, lev * 1, spentbtc * 1, boughtq * 1, buyprice * 1,
+                    {optional_columns}
+               FROM {table}",
+        ))
+        .unwrap();
+    let mut seen = HashSet::new();
+    let mut folded = BasisProbe::default();
+    let mut rows = stmt.query([]).unwrap();
+    while let Some(row) = rows.next().unwrap() {
+        let value = |index: usize| {
+            basis_value(row.get_ref(index).unwrap(), row.get_ref(index + 5).unwrap())
+        };
+        let core = row.get(0).unwrap();
+        seen.insert(core);
+        folded.observe_row(
+            core,
+            &BasisRow {
+                closed: value(1),
+                lev: value(2),
+                spentbtc: value(3),
+                boughtq: value(4),
+                buyprice: value(5),
+                funding: matches!(row.get_ref(11).unwrap(), ValueRef::Text(b"Funding")),
+                deleted: !matches!(
+                    row.get_ref(12).unwrap(),
+                    ValueRef::Null | ValueRef::Integer(0) | ValueRef::Real(0.0)
+                ),
+            },
+        );
+    }
+    for core in seen {
+        assert_eq!(
+            folded.counts(core),
+            expected.get(&core).copied(),
+            "{table} core {core}"
+        );
+    }
+    let winners = expected
+        .into_iter()
+        .filter_map(|(core, (margin, total))| (margin * 2 > total).then_some(core as u64))
+        .collect::<HashSet<_>>();
+    assert_eq!(
+        folded.margin_cores().collect::<HashSet<_>>(),
+        winners,
+        "{table}"
+    );
+    winners
+}
+
+/// Match the original SQL's source-local vote and its notional expression on the replica fixture.
+#[test]
+fn rust_basis_vote_and_notional_match_sql() {
+    use moon_report_model::basis::traded_notional;
+
+    let conn = seed(&[
+        margin_row(-7, 5),
+        margin_row(-7, 10),
+        notional_row(-7, 5),
+        margin_row(4, 10),
+        notional_row(4, 10),
+        margin_row(5, 5),
+        (5, 100.0, 2.0, 25, 100.0, "Funding"),
+        (5, 100.0, 2.0, 25, 100.0, "Funding"),
+    ]);
+    conn.execute_batch(
+        "UPDATE orders_rep SET deleted=1 WHERE core_uid=4 AND spentbtc<100;
+         INSERT INTO orders_rep VALUES (5, 0, 100, 2, 20, 200, 'Sell Price', 0);
+         INSERT INTO orders_rep VALUES (5, 1700000000, 100, 2, 1, 200, 'Sell Price', 0);
+         INSERT INTO orders_rep VALUES (5, 1700000000, 0, 2, 20, 200, 'Sell Price', 0);
+         INSERT INTO orders_rep VALUES (5, 1700000000, 100, 2, NULL, 200, 'Sell Price', 0);
+         INSERT INTO orders_rep VALUES (6, 1700000000, 100, 2, 5, 50, NULL, NULL);
+         INSERT INTO orders_rep VALUES (8, 1700000000, 'invalid', 2, 5, 40, NULL, NULL);
+         INSERT INTO orders_rep VALUES (9, 1700000000, 100, 2, 5, NULL, NULL, NULL);
+         INSERT INTO orders_rep VALUES (10, 1700000000, 100, 2, 5, 40, X'46756E64696E67', '0x0');
+         CREATE TABLE closed_sell_reports (
+             core_uid INTEGER, closedate INTEGER, boughtq INTEGER, buyprice INTEGER,
+             lev INTEGER, spentbtc INTEGER
+         );
+         INSERT INTO closed_sell_reports VALUES
+             (-7, 1700000000, 100, 2, 5, 200),
+             (-7, 1700000000, 100, 2, 5, 200),
+             (6, 1700000000, 100, 2, 5, 50);",
+    )
+    .unwrap();
+    // The integer-affinity legacy row divides 250 by 200 as integers. Neither casting it to
+    // real nor summing votes across sources would produce the original set.
+    let mut expected = HashSet::new();
+    for (table, extra, optional_columns) in [
+        (
+            "orders_rep",
+            "AND COALESCE(sellreason,'') <> 'Funding' AND COALESCE(deleted,0) = 0",
+            "sellreason, deleted",
+        ),
+        ("closed_sell_reports", "", "NULL, NULL"),
+    ] {
+        expected.extend(compare_basis_rows(&conn, table, extra, optional_columns));
+    }
+    assert_eq!(expected, HashSet::from([-7_i64 as u64, 5, 6]));
+    let actual = probe(&conn).unwrap();
+    assert_eq!(actual, expected);
+
+    let factor = notional_factor_expr("o", &actual);
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT o.core_uid, o.spentbtc, o.lev, o.spentbtc * {factor} FROM orders_rep o WHERE o.spentbtc IS NOT NULL",
+        ))
+        .unwrap();
+    let mut rows = stmt.query([]).unwrap();
+    while let Some(row) = rows.next().unwrap() {
+        let core = row.get::<_, i64>(0).unwrap();
+        let spent = row.get::<_, f64>(1).unwrap();
+        let leverage = row.get::<_, Option<f64>>(2).unwrap();
+        let sql = row.get::<_, f64>(3).unwrap();
+        assert_eq!(
+            traded_notional(spent, leverage, actual.contains(&(core as u64))),
+            sql
+        );
+    }
 }

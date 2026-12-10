@@ -10,7 +10,7 @@ use moon_core::session::CoreId;
 
 use crate::strategies::Key;
 use crate::strategies::filter::PreparedFilter;
-use crate::strategies::tree::ops;
+use moon_strategy_ops::path::path_starts_with;
 
 /// Resolve the strategies the board covers, grouped by core.
 ///
@@ -65,7 +65,7 @@ pub(super) fn board_scope<'a>(
                 filter.matches(row)
                     && prefixes
                         .iter()
-                        .any(|prefix| ops::path_starts_with(&row.folder_path, prefix))
+                        .any(|prefix| path_starts_with(&row.folder_path, prefix))
             })
             .map(|row| row.id)
             .collect();

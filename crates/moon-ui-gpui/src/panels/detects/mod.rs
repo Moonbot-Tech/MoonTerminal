@@ -28,7 +28,7 @@ mod rules;
 mod selection;
 mod snapshots;
 
-pub(crate) use moon_app::detects::{feed_admits, newest_per_market};
+pub(crate) use moon_app::detects::{FEED_SEATS, feed_admits, newest_per_market};
 
 #[cfg(test)]
 mod tests;
@@ -269,7 +269,6 @@ pub struct DetectsPanel {
     snapshot_generation: u64,
 }
 
-const MAX_DETECT_BTNS: usize = 48;
 const DEFAULT_SERVER_COLOR: [u8; 3] = [0xff, 0xb3, 0x47];
 
 impl DetectsPanel {

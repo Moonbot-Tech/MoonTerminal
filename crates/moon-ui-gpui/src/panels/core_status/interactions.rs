@@ -15,6 +15,7 @@ use moon_ui::{
 
 use super::health::HealthFilter;
 use super::model::{CoreStatusRow, ServerKey};
+use super::updates_pane::latest_facts::TestBuildLine;
 use super::{ChartWindow, CoreStatusMode, CoreStatusView, ordering};
 use crate::Backend;
 use crate::controls::core_update;
@@ -29,7 +30,7 @@ use rust_i18n::t;
 pub(super) enum FleetUpdateKind {
     /// Every offerable core in the panel's scope, or in its selection.
     All,
-    /// Only those behind the fleet's newest build.
+    /// Only those behind the fleet's newest running or prepared build.
     Behind,
     /// Every offerable core, to a build name the operator types inside the confirm.
     Named,
@@ -779,7 +780,7 @@ impl CoreStatusView {
     /// intersected here, so two differently scoped panels still agree about which cores are stale.
     ///
     /// Args:
-    ///     only_behind: Whether to keep only the cores behind the fleet's newest build.
+    ///     only_behind: Whether to keep only cores behind the fleet's newest running or prepared build.
     ///     visible: Cores the presentation is drawing, resolved once per frame by the caller.
     ///     cx: Application context used to read the backend snapshot.
     ///
@@ -812,6 +813,30 @@ impl CoreStatusView {
             lanes: lanes.len(),
         }
     }
+
+    /// Use exactly the scope printed on a test-build button when its confirmation opens.
+    ///
+    /// Newly eligible cores never join the clicked action. The Yes handler still revalidates this
+    /// list and can only shrink it, preserving the ordinary confirmation's race protection.
+    fn clicked_test_build_plan(&self, line: &TestBuildLine, cx: &App) -> FleetUpdatePlan {
+        let b = self.backend.read(cx);
+        let lanes: HashSet<IpAddr> = line
+            .cores
+            .iter()
+            .filter_map(|id| {
+                b.session
+                    .store()
+                    .core(*id)
+                    .and_then(|core| core.endpoint)
+                    .map(|endpoint| endpoint.address)
+            })
+            .collect();
+        FleetUpdatePlan {
+            cores: line.cores.clone(),
+            lanes: lanes.len(),
+        }
+    }
+
     /// Whether a core is connected right now.
     ///
     /// Asked again at the moment of sending, not only when the button was drawn: the command
@@ -1224,8 +1249,51 @@ impl CoreStatusView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let behind = kind == FleetUpdateKind::Behind;
-        let plan = self.fleet_update_plan(behind, &self.visible_cores(cx), cx);
+        self.confirm_fleet_update_inner(kind, None, window, cx);
+    }
+
+    /// Open the same named-update confirm as «До версии…», prefilled and scoped by a header line.
+    ///
+    /// Args:
+    ///     line: Test build and the currently offered/free/selected scope that enabled its button.
+    ///     window: Window that owns the unique dialog.
+    ///     cx: View context used to re-resolve the plan and build the input.
+    ///
+    /// Returns:
+    ///     Nothing; only the dialog's Yes enqueues through the existing named update path.
+    pub(super) fn confirm_test_build_update(
+        &mut self,
+        line: TestBuildLine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm_fleet_update_inner(FleetUpdateKind::Named, Some(line), window, cx);
+    }
+
+    /// Shared implementation of the three fleet buttons and a test-build line.
+    ///
+    /// Args:
+    ///     kind: Which ordinary fleet plan and confirm wording applies.
+    ///     test_build: Optional advertised line whose name prefills and narrows the named plan.
+    ///     window: Window that owns the unique dialog.
+    ///     cx: View context used to resolve the plan and build the dialog.
+    ///
+    /// Returns:
+    ///     Nothing; only Yes enqueues, after revalidating and intersecting the confirmed scope.
+    fn confirm_fleet_update_inner(
+        &mut self,
+        kind: FleetUpdateKind,
+        test_build: Option<TestBuildLine>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let test_name = test_build.as_ref().map(|line| line.install_name.clone());
+        let plan = match &test_build {
+            Some(line) => self.clicked_test_build_plan(line, cx),
+            None => {
+                self.fleet_update_plan(kind == FleetUpdateKind::Behind, &self.visible_cores(cx), cx)
+            }
+        };
         if plan.cores.is_empty() {
             return;
         }
@@ -1252,7 +1320,7 @@ impl CoreStatusView {
                 .collect();
             core_update::replaces_test_note(letters.iter().map(String::as_str))
         };
-        let input = named.then(|| core_update::build_name_input(None, window, cx));
+        let input = named.then(|| core_update::build_name_input(test_name.clone(), window, cx));
         let initial_focus = input.clone();
         window.open_unique_moon_dialog(
             "core-status-fleet-update-confirm",
@@ -1414,7 +1482,7 @@ impl CoreStatusView {
                                         let still: Vec<CoreId> = confirm_view
                                             .read(cx)
                                             .fleet_update_plan(
-                                                behind,
+                                                kind == FleetUpdateKind::Behind,
                                                 &confirm_view.read(cx).visible_cores(cx),
                                                 cx,
                                             )

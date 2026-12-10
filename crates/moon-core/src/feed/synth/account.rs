@@ -554,6 +554,7 @@ fn order_base(market: &str, price: f64, strategy: &(u64, String)) -> OrderRow {
         create_time_ms: 0.0,
         sell_create_time_ms: 0.0,
         entry_fill_time_ms: 0.0,
+        exit_close_time_ms: 0.0,
         price: price as f32,
         fill_pct: 0.0,
         strat: "Spread".to_string(),
@@ -589,6 +590,7 @@ pub(super) fn detects(market: &str, strategy: &str, now: f64) -> Vec<DetectRow> 
     ]
     .into_iter()
     .map(|(msg, kind, minutes)| DetectRow {
+        native: None,
         seq: 0,
         market: market.to_string(),
         time_ms: now - minutes * 60_000.0,

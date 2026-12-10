@@ -5,13 +5,23 @@
 //! (`tunnel_id`, ChatGPT), which needs no inbound port at all.
 
 mod auth;
+mod book_observation;
 mod bridge;
+pub(crate) use bridge::Owner;
+#[cfg(target_os = "linux")]
+pub(crate) use bridge::{ActionAccess, ActionIdentity};
+#[cfg(target_os = "linux")]
+pub(crate) use tools::{
+    APPLY_UNKNOWN, ArgumentsTooLarge, bounded_receipt, local_tool_error, tool_available,
+    visible_tools,
+};
 mod capture;
 mod chart;
 mod edit_view;
 mod history;
 mod http;
 mod knowledge;
+mod market_diagnostics;
 mod recorded_archive;
 mod site;
 mod tools;
@@ -24,7 +34,7 @@ use anyhow::{Context, Result, ensure};
 use moon_core::config::AppConfig;
 use moon_core::session::SessionManager;
 use moon_core::station_api::mcp::{
-    AdminRequest, AdminState, TUNNEL_KEY_MISSING, TunnelState, valid_tunnel_id,
+    AdminRequest, AdminState, CoreAccess, Scope, TUNNEL_KEY_MISSING, TunnelState, valid_tunnel_id,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -97,9 +107,52 @@ pub(super) struct TunnelGuest {
     pub subject: Option<String>,
 }
 
+/// A caller authenticated by the transport before queueing Station work.
+#[derive(Clone)]
+enum Caller {
+    Mcp(auth::Principal),
+    #[cfg(target_os = "linux")]
+    Local(Arc<crate::local_agent::Binding>),
+}
+
+impl Caller {
+    fn access(&self, shared: &Shared, scope: Scope, cores: &[u64]) -> Result<Vec<CoreAccess>> {
+        match self {
+            Self::Mcp(who) => Ok(shared
+                .auth
+                .lock()
+                .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
+                .check(who, scope, cores, auth::now())?
+                .access),
+            #[cfg(target_os = "linux")]
+            Self::Local(binding) => binding.access(scope, cores),
+        }
+    }
+
+    fn check(&self, shared: &Shared, scope: Scope, cores: &[u64]) -> Result<()> {
+        self.access(shared, scope, cores).map(drop)
+    }
+
+    /// Persistent across requests from the same grant or verified Unix peer.
+    fn identity(&self) -> bridge::ActionIdentity {
+        match self {
+            Self::Mcp(who) => bridge::ActionIdentity::Mcp(who.grant_id.clone()),
+            #[cfg(target_os = "linux")]
+            Self::Local(binding) => bridge::ActionAccess::identity(binding.as_ref()),
+        }
+    }
+}
+
+/// Limit the decoded arguments identically on every tool transport.
+pub(crate) const TOOL_ARGUMENT_BYTES: usize = 64 * 1024;
+/// Bound raw requests separately, with room for JSON formatting and protocol metadata.
+pub(crate) const REQUEST_ENVELOPE_BYTES: usize = 2 * TOOL_ARGUMENT_BYTES;
+/// Largest structured answer one tool call may return.
+pub(crate) const RESPONSE_BUDGET: usize = 512 * 1024;
+
 /// One tool invocation, bounded in time and queue depth before the Station owner sees it.
 struct Call {
-    who: auth::Principal,
+    who: Caller,
     name: String,
     arguments: Value,
     expires: Instant,
@@ -125,11 +178,23 @@ impl Call {
 /// Start the admitted ticket on the HTTP runtime before handing off its result. Its slot
 /// survives even if the caller disconnects during handoff.
 enum OwnerReply {
-    Value(Value),
+    ScopedValue {
+        cores: Vec<u64>,
+        value: Value,
+    },
     ScopedRead {
         core: u64,
         result: tokio::task::JoinHandle<Result<Value>>,
     },
+}
+
+impl OwnerReply {
+    fn for_core(core: u64, value: Value) -> Self {
+        Self::ScopedValue {
+            cores: vec![core],
+            value,
+        }
+    }
 }
 
 /// Shared protocol state; the network worker never owns or locks SessionManager.
@@ -157,24 +222,50 @@ struct Shared {
     /// the exchange. Two, like the report readers: the venue pages go through one fill worker
     /// anyway, so more callers would only wait longer, not fetch faster.
     candle_slots: Arc<Semaphore>,
-    /// The station's candle copy (`klines.sqlite`), opened on the first candle call: a station
-    /// whose AI never asks for candles keeps no such file. Still `None` after a failed open, so
-    /// the next call tries again rather than the tool staying off until a restart.
-    candles: Mutex<Option<moon_core::market::kline_cache::KlineCache>>,
+}
+
+/// The station's candle copy (`klines.sqlite`), opened on first use and kept for the process.
+///
+/// The file's ONE handle: the station's market source keeps none (`SessionManager::start`), and
+/// both readers take it from here — the AI tool `market_candles` and the Telegram Mini App tick
+/// chart's minute history (`TgHost::candle_cache`). A second `KlineCache::open` on the same file
+/// would be a second connection and a second worker merging the same day chunks. A station whose
+/// AI and Mini App never ask for candles keeps no such file. Still `None` after a failed open, so
+/// the next call tries again rather than candles staying off until a restart; held under the lock
+/// while it opens, so two first calls cannot open it twice.
+pub(crate) fn candle_cache() -> Option<moon_core::market::kline_cache::KlineCache> {
+    static SLOT: Mutex<Option<moon_core::market::kline_cache::KlineCache>> = Mutex::new(None);
+    let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_none() {
+        *slot = moon_core::market::kline_cache::KlineCache::open(
+            moon_core::config::paths::klines_db_path(),
+        );
+    }
+    slot.clone()
 }
 
 impl Shared {
-    /// The station's candle copy, opened on first use and kept. Only the MCP service opens it: the
-    /// station's market source keeps none (`SessionManager::start`), so this is the file's one
-    /// handle. Held under the lock while it opens, so two first calls cannot open it twice.
-    fn candle_cache(&self) -> Option<moon_core::market::kline_cache::KlineCache> {
-        let mut slot = self.candles.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.is_none() {
-            *slot = moon_core::market::kline_cache::KlineCache::open(
-                moon_core::config::paths::klines_db_path(),
-            );
-        }
-        slot.clone()
+    /// One queue and one set of semantic read limits for each running Station.
+    fn channel(
+        origin: String,
+        auth: auth::Auth,
+        knowledge: knowledge::SharedKnowledge,
+    ) -> (Arc<Self>, mpsc::Receiver<Call>) {
+        let (send, calls) = mpsc::sync_channel(64);
+        let shared = Arc::new(Self {
+            origin,
+            auth: Arc::new(Mutex::new(auth)),
+            calls: send,
+            owner: std::thread::current(),
+            knowledge,
+            http_slots: Arc::new(Semaphore::new(32)),
+            report_slots: Arc::new(Semaphore::new(2)),
+            ticket_slots: Arc::new(Semaphore::new(2)),
+            site: Arc::new(site::Client::new()),
+            site_slots: Arc::new(Semaphore::new(4)),
+            candle_slots: Arc::new(Semaphore::new(2)),
+        });
+        (shared, calls)
     }
 
     /// Exact token audience and URL the user copies into their AI client.
@@ -183,11 +274,111 @@ impl Shared {
     }
 }
 
-/// Owns service lifetime and the only mutable tool state; Telegram is not involved.
+/// Drain Station work on the existing session owner regardless of the incoming transport.
+fn drain_calls(
+    calls: &mpsc::Receiver<Call>,
+    shared: &Arc<Shared>,
+    session: &SessionManager,
+    cfg: &AppConfig,
+    bridge: &mut Owner,
+) {
+    bridge.tick(session, cfg, shared);
+    bridge.books.tick(session, shared);
+    for _ in 0..16 {
+        let Ok(call) = calls.try_recv() else {
+            break;
+        };
+        let Some(call) = call.admit(Instant::now()) else {
+            continue;
+        };
+        let result = if call.name == book_observation::TOOL {
+            bridge
+                .books
+                .call(session, shared, &call.who, &call.arguments, &call.runtime)
+        } else if call.name == chart::TOOL {
+            chart::request(session, shared, &call.who, call.arguments).map(|read| {
+                OwnerReply::ScopedRead {
+                    core: read.core,
+                    result: call.runtime.spawn(read.finish()),
+                }
+            })
+        } else if call.name == history::TOOL {
+            history::request(session, shared, &call.who, call.arguments).map(|read| {
+                OwnerReply::ScopedRead {
+                    core: read.core,
+                    result: call.runtime.spawn(read.finish()),
+                }
+            })
+        } else {
+            bridge.call(session, cfg, shared, &call.who, &call.name, call.arguments)
+        };
+        let _ = call.reply.send(result);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+pub(crate) struct LocalClient(Arc<Shared>);
+
+#[cfg(target_os = "linux")]
+impl LocalClient {
+    /// Enter the same dispatch and validation path as MCP under a Unix-verified binding.
+    pub async fn invoke(
+        &self,
+        binding: Arc<crate::local_agent::Binding>,
+        name: String,
+        arguments: Value,
+    ) -> Result<Value> {
+        tools::Server(self.0.clone())
+            .invoke(Caller::Local(binding), name, arguments)
+            .await
+            .map(|(value, _)| value)
+    }
+}
+
+/// The local adapter shares the MCP queue when enabled. Otherwise it owns only the in-process
+/// queue, without an MCP transport, persistent OAuth state or a documentation refresh worker.
+#[cfg(target_os = "linux")]
+pub(crate) struct LocalTools {
+    client: LocalClient,
+    calls: Option<mpsc::Receiver<Call>>,
+}
+
+#[cfg(target_os = "linux")]
+impl LocalTools {
+    pub fn new(mcp: Option<&Mcp>) -> Self {
+        if let Some(mcp) = mcp {
+            return Self {
+                client: LocalClient(mcp.shared.clone()),
+                calls: None,
+            };
+        }
+        let (shared, calls) = Shared::channel(
+            String::new(),
+            auth::Auth::inactive(),
+            knowledge::load_saved(),
+        );
+        Self {
+            client: LocalClient(shared),
+            calls: Some(calls),
+        }
+    }
+
+    pub fn client(&self) -> LocalClient {
+        self.client.clone()
+    }
+
+    pub fn tick(&self, session: &SessionManager, cfg: &AppConfig, bridge: &mut Owner) {
+        if let Some(calls) = &self.calls {
+            drain_calls(calls, &self.client.0, session, cfg, bridge);
+        }
+    }
+}
+
+/// Owns the MCP service lifetime and transport queue.
 pub(crate) struct Mcp {
     shared: Arc<Shared>,
     calls: mpsc::Receiver<Call>,
-    bridge: bridge::Owner,
     /// The tunnel as the owner's page shows it; `None` without `tunnel_id`.
     tunnel: Option<Arc<Mutex<TunnelState>>>,
     stop: CancellationToken,
@@ -226,7 +417,6 @@ impl Mcp {
         if let Some(origin) = &origin {
             auth.bind_resource(&format!("{origin}/mcp"))?;
         }
-        let auth = Arc::new(Mutex::new(auth));
         let listener = origin
             .as_ref()
             .map(|_| -> Result<std::net::TcpListener> {
@@ -238,21 +428,7 @@ impl Mcp {
             })
             .transpose()?;
         let (worker, knowledge) = knowledge::Worker::start()?;
-        let (send, calls) = mpsc::sync_channel(64);
-        let shared = Arc::new(Shared {
-            origin: origin.unwrap_or_default(),
-            auth,
-            calls: send,
-            owner: std::thread::current(),
-            knowledge,
-            http_slots: Arc::new(Semaphore::new(32)),
-            report_slots: Arc::new(Semaphore::new(2)),
-            ticket_slots: Arc::new(Semaphore::new(2)),
-            site: Arc::new(site::Client::new()),
-            site_slots: Arc::new(Semaphore::new(4)),
-            candle_slots: Arc::new(Semaphore::new(2)),
-            candles: Mutex::new(None),
-        });
+        let (shared, calls) = Shared::channel(origin.unwrap_or_default(), auth, knowledge);
         let (tunnel_state, polling) = match tunnel {
             Some((id, key)) => {
                 let state = Arc::new(Mutex::new(TunnelState {
@@ -304,7 +480,6 @@ impl Mcp {
         Ok(Self {
             shared,
             calls,
-            bridge: bridge::Owner::default(),
             tunnel: tunnel_state,
             stop,
             thread: Some(thread),
@@ -313,43 +488,8 @@ impl Mcp {
     }
 
     /// Run only on the existing station owner: ingest diagnostic events and drain a bounded batch.
-    pub fn tick(&mut self, session: &SessionManager, cfg: &AppConfig) {
-        self.bridge.tick(session, cfg, &self.shared);
-        for _ in 0..16 {
-            let Ok(call) = self.calls.try_recv() else {
-                break;
-            };
-            let Some(call) = call.admit(Instant::now()) else {
-                continue;
-            };
-            let result = if call.name == chart::TOOL {
-                chart::request(session, &self.shared, &call.who, call.arguments).map(|read| {
-                    OwnerReply::ScopedRead {
-                        core: read.core,
-                        result: call.runtime.spawn(read.finish()),
-                    }
-                })
-            } else if call.name == history::TOOL {
-                history::request(session, &self.shared, &call.who, call.arguments).map(|read| {
-                    OwnerReply::ScopedRead {
-                        core: read.core,
-                        result: call.runtime.spawn(read.finish()),
-                    }
-                })
-            } else {
-                self.bridge
-                    .call(
-                        session,
-                        cfg,
-                        &self.shared,
-                        &call.who,
-                        &call.name,
-                        call.arguments,
-                    )
-                    .map(OwnerReply::Value)
-            };
-            let _ = call.reply.send(result);
-        }
+    pub fn tick(&mut self, session: &SessionManager, cfg: &AppConfig, bridge: &mut Owner) {
+        drain_calls(&self.calls, &self.shared, session, cfg, bridge);
     }
 
     /// Owner controls arrive through the pre-existing authenticated SSH/Unix-socket path.

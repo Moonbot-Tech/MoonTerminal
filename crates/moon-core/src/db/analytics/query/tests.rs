@@ -1,5 +1,5 @@
 use super::{
-    ProjectionMode, Query, StrategyMask, effective_sid_expr, quote_breakdown_on,
+    ProjectionMode, Query, QueryReadExt, StrategyMask, effective_sid_expr, quote_breakdown_on,
     strategies_attached, unified_from, unified_from_mode,
 };
 use std::collections::HashSet;

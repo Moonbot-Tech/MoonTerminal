@@ -77,45 +77,6 @@ pub(super) fn open_row_predicate(cols: &std::collections::HashSet<String>) -> Op
     closed_row_predicate(cols).map(|closed| format!("(NOT {closed})"))
 }
 
-/// Decide whether a report period reaches the present, and therefore admits open positions.
-///
-/// An open position has no `closedate`, so no date window can contain it as an event. What
-/// decides its membership is whether the window reaches NOW: a period ending in the past is a
-/// retrospective, where a still-running position would be a statement about a time it did not
-/// hold. The period's LOWER bound is deliberately not consulted — a position opened last week and
-/// still running belongs in "today" precisely because it is present state rather than history.
-///
-/// # Why the comparison is deliberately slack
-///
-/// `date_to` is resolved on the axis of the column it filters — the CORE's own wall clock — while
-/// `now` is this machine's true UTC. `offset_secs` is what makes them comparable: the group's
-/// cores read `now` as `now + offset_secs` on their own clocks, so that is the instant the bound
-/// is tested against. A group with no measured offset passes `0` and lands exactly on the naive
-/// comparison, which is correct for it.
-///
-/// This replaced a version that widened the comparison by the widest real time-zone offset in
-/// BOTH directions, because it could not tell which core a row came from. That was deliberately
-/// generous — the two ways to be wrong are not symmetric, since admitting an open row into a
-/// window that had already ended shows a position the user can see is still running, while
-/// DROPPING one silently removes money from a report that still looks complete. With the offset
-/// known per group the generosity is no longer needed, and the slack it cost goes away.
-///
-/// Args:
-///     date_to: Inclusive upper bound of the period, or `None` for an unbounded one.
-///     now: Current Unix timestamp in seconds, on this machine's true UTC.
-///     offset_secs: Seconds east of UTC on the clock of every core in this group.
-///
-/// Returns:
-///     [`RowScope::ClosedAndOpen`] for a period still reaching the present on that clock,
-///     [`RowScope::Closed`] for one that has demonstrably already ended there.
-pub fn open_rows_for_bound(date_to: Option<i64>, now: i64, offset_secs: i32) -> RowScope {
-    let ended = now.saturating_add(i64::from(offset_secs));
-    match date_to {
-        Some(to) if to < ended => RowScope::Closed,
-        _ => RowScope::ClosedAndOpen,
-    }
-}
-
 /// Append the row-scope predicate and the date window, which are ONE decision.
 ///
 /// They are appended together because the window only ever applied to closed rows: an open

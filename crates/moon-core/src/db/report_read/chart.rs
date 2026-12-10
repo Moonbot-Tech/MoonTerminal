@@ -1,6 +1,9 @@
 //! chart items for report reads.
 
+use moon_report_model::report::row::{RawRow, decode_chart_trade};
+
 use super::*;
+use crate::db::report_cell::report_cell;
 
 /// Chart trade history needs `strat` for name masks and liquidation attribution
 /// and never references the `valuation` schema, so it does not pay for it.
@@ -178,116 +181,36 @@ pub fn query_chart_trade_history_for_cores(
             .map_err(|error| read_fail(CONTEXT, error))?;
         let rows = statement
             .query_map(refs.as_slice(), |row| {
-                Ok((
-                    row.get::<_, Value>(0)?,
-                    row.get::<_, Value>(1)?,
-                    row.get::<_, Value>(2)?,
-                    row.get::<_, Value>(3)?,
-                    row.get::<_, Value>(4)?,
-                    row.get::<_, Value>(5)?,
-                    row.get::<_, Value>(6)?,
-                    row.get::<_, Value>(7)?,
-                    row.get::<_, Value>(8)?,
-                    row.get::<_, Value>(9)?,
-                    row.get::<_, Value>(10)?,
-                    row.get::<_, Value>(11)?,
-                    row.get::<_, Value>(12)?,
-                    row.get::<_, Value>(13)?,
-                    row.get::<_, Value>(14)?,
-                    row.get::<_, Value>(15)?,
-                    row.get::<_, Value>(16)?,
-                    row.get::<_, Value>(17)?,
-                    (
-                        row.get::<_, Value>(18)?,
-                        row.get::<_, Value>(19)?,
-                        row.get::<_, Value>(20)?,
-                        row.get::<_, Value>(21)?,
-                    ),
-                ))
+                let cell = |column| row.get::<_, Value>(column).map(report_cell);
+                Ok([
+                    cell(0)?,
+                    cell(1)?,
+                    cell(2)?,
+                    cell(3)?,
+                    cell(4)?,
+                    cell(5)?,
+                    cell(6)?,
+                    cell(7)?,
+                    cell(8)?,
+                    cell(9)?,
+                    cell(10)?,
+                    cell(11)?,
+                    cell(12)?,
+                    cell(13)?,
+                    cell(14)?,
+                    cell(15)?,
+                    cell(16)?,
+                    cell(17)?,
+                    cell(18)?,
+                    cell(19)?,
+                    cell(20)?,
+                    cell(21)?,
+                ])
             })
             .map_err(|error| read_fail(CONTEXT, error))?;
-        for row in rows {
-            let (
-                record_id,
-                row_core,
-                coin,
-                buy_date,
-                close_date,
-                buy_price,
-                sell_price,
-                quantity,
-                is_short,
-                profit,
-                quote,
-                profit_percent,
-                emulator,
-                buy_ms,
-                close_ms,
-                report_uid,
-                sell_set_date,
-                sell_set_ms,
-                (buy_set_ms, corridor_down, corridor_up, strategy_id),
-            ) = row.map_err(|error| read_fail(CONTEXT, error))?;
-            let Some(buy_date) = report_value_i64(&buy_date) else {
-                continue;
-            };
-            let Some(close_date) = report_value_i64(&close_date) else {
-                continue;
-            };
-            let Some(buy_price) = report_value_f64(&buy_price) else {
-                continue;
-            };
-            let Some(sell_price) = report_value_f64(&sell_price) else {
-                continue;
-            };
-            if buy_date <= 0
-                || close_date <= 0
-                || !buy_price.is_finite()
-                || buy_price <= 0.0
-                || !sell_price.is_finite()
-                || sell_price <= 0.0
-            {
-                continue;
-            }
-            records.push(ChartTradeRecord {
-                record_id: report_value_i64(&record_id).unwrap_or_default(),
-                core_uid: report_value_i64(&row_core).unwrap_or_default() as u64,
-                coin: report_value_text(&coin).unwrap_or_default(),
-                buy_date,
-                close_date,
-                // `report_value_i64` maps NULL to `None`, which is exactly the absence the wire means.
-                buy_ms: report_value_i64(&buy_ms),
-                close_ms: report_value_i64(&close_ms),
-                sell_set_date: report_value_i64(&sell_set_date).unwrap_or_default(),
-                sell_set_ms: report_value_i64(&sell_set_ms),
-                // Zero is the column's "unavailable", never an epoch date or a zero price.
-                buy_set_ms: report_value_i64(&buy_set_ms).filter(|ms| *ms > 0),
-                corridor: match (
-                    report_value_f64(&corridor_down),
-                    report_value_f64(&corridor_up),
-                ) {
-                    (Some(down), Some(up)) if down > 0.0 && up > 0.0 => Some((down, up)),
-                    _ => None,
-                },
-                buy_price,
-                sell_price,
-                quantity: report_value_f64(&quantity).unwrap_or_default(),
-                is_short: report_value_i64(&is_short).unwrap_or_default() != 0,
-                // An unreadable or absent flag means REAL, matching the `0` fallback in the SELECT.
-                emulator: report_value_i64(&emulator).unwrap_or_default() != 0,
-                // `report_value_f64` already rejects a non-finite cell, which keeps the derived
-                // `PartialEq` on this record meaningful: a NaN here would make two identical
-                // histories compare unequal forever and republish on every poll.
-                profit: report_value_f64(&profit),
-                quote: QuoteCurrency::from_report_value(&quote),
-                profit_pct: report_value_f64(&profit_percent),
-                // NULL is `None`, an absent column is NULL, and so is a stored ZERO: the replica
-                // writes 0 for a row received before the core reported the column, and the core
-                // never issues 0 as an identity. All three mean "not askable".
-                report_uid: report_value_i64(&report_uid).filter(|uid| *uid != 0),
-                // Zero is the replica's "no strategy", never an identity a list can match.
-                strategy_id: report_value_i64(&strategy_id).filter(|id| *id != 0),
-            });
+        for cells in rows {
+            let cells = cells.map_err(|error| read_fail(CONTEXT, error))?;
+            records.extend(decode_chart_trade(RawRow(&cells)));
         }
     }
     if !compatible_source {

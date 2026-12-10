@@ -1,7 +1,7 @@
 //! Report column-width persistence helpers.
 
 use super::*;
-use moon_core::db::ReportAxis;
+use moon_core::db::{ReportAxis, ValueDecode};
 use std::hash::{Hash, Hasher};
 
 /// Exact row contents with an off-thread hash; equality still checks bytes on a hash collision.

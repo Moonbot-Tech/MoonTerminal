@@ -5,7 +5,7 @@
 //! — drawn through the very geometry a live closed order takes. The panel resolves the lines
 //! (`backend::traces`, the process's one resolver) and hands this engine a map by `ReportUID`;
 //! this module turns that map plus the pane's own trade history into an `OrderLineStore` the
-//! order pass draws as a SECOND source beside the session's live store, never in its place.
+//! order pass draws alongside open orders and closed orders that have no report copy yet.
 //!
 //! The EXIT line never waits for the archive: the report row already states where the exit order
 //! was placed, at what price and when it filled, so every closed trade draws its exit as a line
@@ -19,20 +19,22 @@
 //! because a market's history runs to a thousand rows and the core is asked about at most a few
 //! dozen at a time. The panel asks, the engine says what for.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use moon_chart::order_geometry::PartialReportTrade;
 use moon_core::config::TradeHistoryStyle;
 use moon_core::db::ChartTradeRecord;
 use moon_core::feed::{ArchivedLineKind, ArchivedOrderTrace};
 use moon_core::session::CoreId;
 use moon_core::session::order_lines::{
-    ArchivedOrdersInput, OrderLineStore, ReportEntry, ReportExit,
+    ArchivedOrdersInput, OrderLineStore, ReportEntry, ReportExit, RetainedOrder,
 };
 
-use super::ChartDataState;
 use super::trade_history_sync::trade_kind_visible;
+use super::{ChartDataState, PaneRender};
 
 impl ChartDataState {
     /// Whether the effective graphics draw closed trades as lines rather than arrows.
@@ -54,9 +56,7 @@ impl ChartDataState {
 
     /// The close instants of every trade a frozen store draws, for the arrows pass.
     ///
-    /// The frozen twin of [`Self::live_twin_closes`], WITHOUT the closed-order cap: a frozen store
-    /// draws whole (`orders::sync` lifts the cap for it), so every order in it counts. What the
-    /// arrows pass does with the list differs too — see [`Self::archived_line_ends`].
+    /// A frozen store draws whole (`orders::sync` lifts the cap for it), so every order counts.
     pub(super) fn frozen_closes(&self, market: &str, store: &OrderLineStore) -> Vec<f64> {
         store
             .market_draw_orders(market, usize::MAX)
@@ -88,13 +88,11 @@ impl ChartDataState {
     ///
     /// Args:
     ///     record: The trade.
-    ///     drawn: On a frozen viewer, the close instants of the trades its store draws; on a live
-    ///         chart, the live twins — which this reads only through the caller's own twin test.
-    ///         Sorted once for the refresh.
+    ///     drawn: Close instants of the trades drawn by a frozen viewer, sorted once per refresh.
     pub(super) fn archived_line_ends(
         &self,
         record: &ChartTradeRecord,
-        drawn: &LiveTwinIndex,
+        drawn: &DrawnCloseIndex,
     ) -> (bool, bool) {
         // The same predicate `orders::sync` picks its frozen branch by, so the two passes agree
         // on which rule applies — a store not yet built is still a frozen viewer, whose exits are
@@ -105,7 +103,10 @@ impl ChartDataState {
                 &self.archived_lines,
                 ReportEntry::of_record(record, &self.report_axis).is_some(),
             ),
-            false => self.frozen_archived_line_ends(record, self.is_live_twin(record, drawn)),
+            false => {
+                let (_, close_ms) = record_utc_ms(record, &self.report_axis);
+                self.frozen_archived_line_ends(record, drawn.contains(close_ms))
+            }
         }
     }
 
@@ -177,13 +178,10 @@ impl ChartDataState {
     /// Args:
     ///     core: The pane's core.
     ///     market: The pane's exchange-native market, which is what the draw side files under.
-    ///     live: The session's live store for the core, whose closed orders already draw the
-    ///         trades that closed this session.
     pub(super) fn archived_store_for_pane(
         &self,
         core: CoreId,
         market: &str,
-        live_closed_ms: &[f64],
     ) -> Option<OrderLineStore> {
         if !self.draws_trade_lines() {
             return None;
@@ -193,7 +191,6 @@ impl ChartDataState {
             &self.archived_lines,
             core,
             market,
-            live_closed_ms,
             &self.chart_graphics,
             &self.report_axis,
         )?;
@@ -201,29 +198,48 @@ impl ChartDataState {
         Some(store)
     }
 
-    /// Close instants of the live closed orders the live pass DRAWS on this market — the trades
-    /// that closed this session and still draw both their lines from the session store. Past the
-    /// tab's closed-order cap the live line is gone, and the archive has to take over.
-    ///
-    /// Args:
-    ///     market: The pane's market.
-    ///     live: The session's live store for the pane's core.
-    pub(super) fn live_twin_closes(&self, market: &str, live: &OrderLineStore) -> Vec<f64> {
-        live.market_draw_orders(market, self.orders.max_closed_orders as usize)
-            .into_iter()
-            .filter_map(|order| order.closed_ms)
-            .collect()
-    }
-
-    /// Whether a record's close sits within [`LIVE_TWIN_TOLERANCE_MS`] of a live closed order's:
-    /// the same trade, drawn — both lines — by the live store.
-    ///
-    /// Args:
-    ///     record: One durable row.
-    ///     twins: The pane's live closes, sorted once for this refresh.
-    pub(super) fn is_live_twin(&self, record: &ChartTradeRecord, twins: &LiveTwinIndex) -> bool {
-        let (_, close_ms) = record_utc_ms(record, &self.report_axis);
-        twins.contains(close_ms)
+    /// Picks the orders for the first geometry pass and lets visible report copies take over.
+    pub(super) fn visible_order_lines<'a>(
+        &self,
+        pane: &mut PaneRender,
+        core: CoreId,
+        market: &str,
+        store: &'a OrderLineStore,
+        max_closed: usize,
+    ) -> Vec<&'a RetainedOrder> {
+        let mut visible = store.market_draw_orders(market, max_closed);
+        if !self.draws_live_market() || (self.orderbook_only && !self.draws_trade_lines()) {
+            pane.report_twins = None;
+            return visible;
+        }
+        let key = (
+            core,
+            report_twins_signature(&visible),
+            self.archived_graphics_bits(),
+            self.archived_lines_rev,
+        );
+        if pane
+            .report_twins
+            .as_ref()
+            .is_none_or(|(cached, _)| *cached != key)
+        {
+            pane.report_twins = Some((
+                key,
+                report_twins(
+                    &self.trade_history,
+                    &visible,
+                    core,
+                    &self.chart_graphics,
+                    &self.report_axis,
+                    &self.archived_lines,
+                ),
+            ));
+        }
+        if let Some((_, replaced)) = &pane.report_twins {
+            visible
+                .retain(|order| order.closed_ms.is_none() || !replaced.full.contains(&order.uid));
+        }
+        visible
     }
 }
 
@@ -266,31 +282,29 @@ fn line_ends(
     (archived || placed, exit)
 }
 
-/// One number for the live twins a store was built against, for the per-pane cache key: the
-/// live store's revision moves on every order message of the core, the set of closed instants
-/// only when an order closes or leaves the ring — and only the latter reshapes the store.
-pub(super) fn twins_signature(live_closed_ms: &[f64]) -> u64 {
-    live_closed_ms.iter().fold(0u64, |acc, ms| {
+/// Cache key for the close instants held by the frozen viewer's order store.
+pub(super) fn drawn_closes_signature(closed_ms: &[f64]) -> u64 {
+    closed_ms.iter().fold(0u64, |acc, ms| {
         acc.wrapping_mul(0x100_0000_01b3).wrapping_add(ms.to_bits())
     })
 }
 
-/// Sorted close instants of the live store, so each durable row is one lookup.
+/// Sorted close instants of the frozen store, so each durable row is one lookup.
 ///
 /// A hash of the raw instants cannot answer [`LIVE_TWIN_TOLERANCE_MS`]: two stamps of the same
 /// trade differ by up to that window. Non-finite instants never pass the absolute-difference
 /// test, so they are dropped while the index is built.
-pub(super) struct LiveTwinIndex {
+pub(super) struct DrawnCloseIndex {
     sorted: Vec<f64>,
 }
 
-impl LiveTwinIndex {
+impl DrawnCloseIndex {
     /// Sort one refresh's closed instants. Call once, then [`Self::contains`] per row.
     ///
     /// Args:
-    ///     live_closed_ms: Close instants of the live store's closed orders, in any order.
-    pub(super) fn from_closes(live_closed_ms: &[f64]) -> Self {
-        let mut sorted: Vec<f64> = live_closed_ms
+    ///     closed_ms: Close instants of the frozen store's orders, in any order.
+    pub(super) fn from_closes(closed_ms: &[f64]) -> Self {
+        let mut sorted: Vec<f64> = closed_ms
             .iter()
             .copied()
             .filter(|instant| instant.is_finite())
@@ -314,18 +328,144 @@ impl LiveTwinIndex {
         // Sorted finite instants are partitioned into "strictly below the window" and then
         // everything else. The first instant that is not strictly below is inside the window
         // or past it; one absolute-difference check tells those apart.
-        let at = self.sorted.partition_point(|live| {
-            (*live - close).abs() > LIVE_TWIN_TOLERANCE_MS && *live < close
+        let at = self.sorted.partition_point(|stored| {
+            (*stored - close).abs() > LIVE_TWIN_TOLERANCE_MS && *stored < close
         });
         at < self.sorted.len() && (self.sorted[at] - close).abs() <= LIVE_TWIN_TOLERANCE_MS
     }
 }
 
-/// How far apart a report row's close and a live closed order's close may sit and still be one
-/// trade. The row's stamp is the core's report clock lifted through the axis, the order's is the
-/// wire's own instant; they agree to a second or two, and no market closes two trades this close
-/// together often enough to matter — and when it does, the live twin still draws the lines.
+/// Timestamp tolerance for associating copies of a trade. Report stamps are lifted through the
+/// report axis. Session closes can come from the exit leg, local receipt, or last-seen time.
 const LIVE_TWIN_TOLERANCE_MS: f64 = 15_000.0;
+
+/// Fingerprint the visible session trades using only fields that affect report matching.
+fn report_twins_signature(visible: &[&RetainedOrder]) -> u64 {
+    let mut hash = DefaultHasher::new();
+    for order in visible
+        .iter()
+        .filter(|order| order.closed_ms.is_some() && order.traded())
+    {
+        (
+            order.uid,
+            order.closed_ms.map(f64::to_bits),
+            order.entry_fill_ms.map(f64::to_bits),
+            order.is_short,
+            order.emulator,
+        )
+            .hash(&mut hash);
+    }
+    hash.finish()
+}
+
+/// Which report copies are ready to take over the session's chart lines.
+#[derive(Default)]
+pub(super) struct ReportTwins {
+    full: HashSet<u64>,
+    pub(super) partial: HashMap<u64, PartialReportTrade>,
+}
+
+/// Whether a report action has a drawable price on the chart.
+pub(super) fn usable_report_price(price: f64) -> bool {
+    let price = price as f32;
+    price.is_finite() && price > 0.0
+}
+
+/// Matches visible session trades one-to-one with drawable rows from this pane's report.
+///
+/// The report carries no session order UID. Compare both stamps where the wire supplied both,
+/// and pick each report's closest unclaimed order so one row cannot hide several session trades.
+fn report_twins(
+    records: &[ChartTradeRecord],
+    visible: &[&RetainedOrder],
+    core: CoreId,
+    graphics: &moon_core::config::ChartGraphicsCfg,
+    axis: &moon_core::db::ReportAxis,
+    lines: &HashMap<i64, Arc<[ArchivedOrderTrace]>>,
+) -> ReportTwins {
+    let mut orders: Vec<_> = visible
+        .iter()
+        .filter_map(|order| {
+            let close = order.closed_ms?;
+            (close.is_finite() && order.traded()).then_some((close, *order))
+        })
+        .collect();
+    if orders.is_empty() {
+        return ReportTwins::default();
+    }
+    orders.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut matched = ReportTwins::default();
+    for record in records
+        .iter()
+        .filter(|record| record.core_uid == core && trade_kind_visible(graphics, record.emulator))
+    {
+        let mut entry_drawn = usable_report_price(record.buy_price);
+        let mut exit_drawn = usable_report_price(record.sell_price);
+        if graphics.trade_history_style == TradeHistoryStyle::MoonbotLines
+            && let Some(traces) = record.report_uid.and_then(|uid| lines.get(&uid))
+        {
+            for trace in traces
+                .iter()
+                .filter(|trace| trace.own && !trace.points.is_empty())
+            {
+                match trace.kind {
+                    ArchivedLineKind::Entry => entry_drawn = true,
+                    ArchivedLineKind::Exit => exit_drawn = true,
+                }
+            }
+        }
+        if !entry_drawn && !exit_drawn {
+            continue;
+        }
+        let (entry, close) = record_utc_ms(record, axis);
+        let close = close as f64;
+        let start = orders.partition_point(|(time, _)| *time < close - LIVE_TWIN_TOLERANCE_MS);
+        let closest = orders[start..]
+            .iter()
+            .take_while(|(time, _)| *time <= close + LIVE_TWIN_TOLERANCE_MS)
+            .filter(|(_, order)| {
+                order.is_short == record.is_short
+                    && order.emulator == record.emulator
+                    && !matched.full.contains(&order.uid)
+                    && !matched.partial.contains_key(&order.uid)
+            })
+            .filter_map(|(time, order)| {
+                let entry_distance = order.entry_fill_ms.map(|fill| (fill - entry as f64).abs());
+                if entry_distance.is_some_and(|distance| distance > LIVE_TWIN_TOLERANCE_MS) {
+                    return None;
+                }
+                Some((
+                    entry_distance.is_none(),
+                    (time - close).abs() + entry_distance.unwrap_or_default(),
+                    order.uid,
+                ))
+            })
+            .min_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| a.1.total_cmp(&b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            });
+        if let Some((_, _, uid)) = closest {
+            if entry_drawn && exit_drawn {
+                matched.full.insert(uid);
+            } else {
+                matched.partial.insert(
+                    uid,
+                    PartialReportTrade {
+                        entry_ms: entry as f64,
+                        close_ms: close,
+                        entry_drawn,
+                    },
+                );
+            }
+            if matched.full.len() + matched.partial.len() == orders.len() {
+                break;
+            }
+        }
+    }
+    matched
+}
 
 /// Rank the closed trades by how far their exit sits from a pane's right edge and name the
 /// first `cap`, nearest first.
@@ -385,20 +525,11 @@ fn rank_wanted(
 /// trade qualifies, so the caller draws nothing extra rather than an empty store. The caller
 /// stamps `rev`.
 ///
-/// A trade whose order closed THIS session is still in the live store's closed ring and draws
-/// from there as any closed order does — under the tab's closed-order settings, with the local
-/// repricing history the archive lacks; its archived twin is skipped (matched by close instant,
-/// [`LIVE_TWIN_TOLERANCE_MS`]) so nothing is drawn twice. Once the ring evicts the order, the
-/// cap hides it, or on the next start, the archive takes over. Known gap: an order the store
-/// closed by its own backstop after a feed gap carries the last-seen instant, minutes off the
-/// row's, and draws twice until the ring lets it go.
-///
 /// Args:
 ///     records: The chart's durable history.
 ///     lines: Resolved lines by `ReportUID`.
 ///     core: The pane's core.
 ///     market: The pane's exchange-native market.
-///     live_closed_ms: Close instants of the live store's closed orders on this market.
 ///     graphics: The tab's effective graphics, for the trade-kind switches.
 ///     axis: The engine's report axis.
 fn archived_store(
@@ -406,21 +537,16 @@ fn archived_store(
     lines: &HashMap<i64, Arc<[ArchivedOrderTrace]>>,
     core: CoreId,
     market: &str,
-    live_closed_ms: &[f64],
     graphics: &moon_core::config::ChartGraphicsCfg,
     axis: &moon_core::db::ReportAxis,
 ) -> Option<OrderLineStore> {
     let mut store = OrderLineStore::default();
     let mut drawn = 0usize;
-    let twins = LiveTwinIndex::from_closes(live_closed_ms);
     for record in records {
         if record.core_uid != core || !trade_kind_visible(graphics, record.emulator) {
             continue;
         }
         let (buy_ms, close_ms) = record_utc_ms(record, axis);
-        if twins.contains(close_ms) {
-            continue;
-        }
         // No answer yet, or an empty one: the builder still draws the row's own exit line.
         let archived: &[ArchivedOrderTrace] = record
             .report_uid

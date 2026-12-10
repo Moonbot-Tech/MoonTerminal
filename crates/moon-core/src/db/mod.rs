@@ -30,7 +30,17 @@ pub(crate) mod read_fail;
 mod reader_budget;
 mod rep;
 pub(crate) use rep::load_checkpoint;
-pub mod report_axis;
+/// Report timestamp conversion and its SQLite loading adapter.
+pub mod report_axis {
+    pub use moon_report_model::report_axis::{
+        MAX_OFFSET_SECS, MIN_OFFSET_SECS, OffsetHistoryError, OffsetSegment, OffsetSegmentError,
+        ReportAxis, ReportStamp, RowOffsetGroup,
+    };
+
+    pub use super::report_axis_load::ReportAxisLoad;
+    pub(in crate::db) use super::report_axis_load::bounded_or_terms;
+}
+mod report_axis_load;
 mod report_read;
 pub mod report_recovery;
 mod sql_sum;
@@ -45,12 +55,12 @@ pub mod tuner;
 pub mod valuation;
 pub use moon_market_record::sqlite::wal;
 
-pub use core_names::CoreNames;
+pub use core_names::{CoreNames, CoreNamesExt};
 pub use dates::{fmt_unix, fmt_unix_date, fmt_unix_secs, parse_ymd};
 pub use quote::{
     AverageOrderReturn, EntrySpend, OpenPositions, ProfitScope, ProfitUnit, QuoteBreakdown,
-    QuoteCurrency, QuoteScope, QuoteSpend, QuoteTotal, QuoteVolume, SourceGroups, TradedVolume,
-    UsdtTotal, ValuationCoverage, ValuationPart,
+    QuoteCurrency, QuoteScope, QuoteSpend, QuoteTotal, QuoteTotalDisplay, QuoteVolume,
+    SourceGroups, TradedVolume, UsdtTotal, ValuationCoverage, ValuationPart, ValueDecode,
 };
 pub use read_cancel::{
     ReadCancellation, current_is_cancelled, current_read_cancellation, with_read_cancellation,
@@ -61,18 +71,22 @@ pub(crate) use reader_budget::{READER_BUDGET, in_use as readers_in_use};
 pub(crate) use rep::core_offset::{latest_segment, latest_source as latest_offset_source};
 pub use rep::{DbMsg, ReportSink};
 pub(crate) use rep::{OPEN_ROWS_PAGE, ReportStart};
-pub use report_axis::{MAX_OFFSET_SECS, MIN_OFFSET_SECS, OffsetSegment, ReportAxis, ReportStamp};
+pub use report_axis::{
+    MAX_OFFSET_SECS, MIN_OFFSET_SECS, OffsetSegment, ReportAxis, ReportAxisLoad, ReportStamp,
+};
+pub(crate) use report_read::scan_closed_trades_moving;
 pub use report_read::{
     CHART_TRADE_HISTORY_ATTACH, COLUMNS_ADDED_SINCE_V2, ChartTradeHistory, ChartTradeRecord,
     DISPLAY_COLUMNS, MINI_ENTRY_VOLUME_RATE_COLUMN, NOTIFY_ENTRY_VOLUME_NATIVE_COLUMN,
     NOTIFY_PROFIT_NATIVE_COLUMN, NOTIFY_QUOTE_COLUMN, PROFIT_ABS_COLUMN, PROFIT_PERCENT_COLUMN,
-    PeriodBasis, ProfitMetric, ReportFilter, ReportStrategy, ReportStrategyKey, ReportTable,
-    ReportTotals, RowScope, SideFilter, StrategyPurgeRows, TotalsSlice, VALUATION_PROFIT_COLUMN,
-    VALUATION_RATE_COLUMN, VALUATION_SOURCE_COLUMN, archive_strategy_names, display_columns,
-    distinct_cores, distinct_strategies, max_core_uid, open_rows_for_bound,
-    query_chart_trade_history, query_chart_trade_history_for_cores, query_mini_trades,
-    query_notify_trades, query_report_wins, query_reports, query_totals, query_totals_sliced,
-    report_coin_is_exact, rows_by_core, scan_closed_trades, strategy_purge_rows,
+    PeriodBasis, ProfitMetric, ReportFilter, ReportFilterExt, ReportStrategy, ReportStrategyKey,
+    ReportTable, ReportTotals, RowScope, SideFilter, StrategyPurgeRows, TotalsSlice,
+    VALUATION_PROFIT_COLUMN, VALUATION_RATE_COLUMN, VALUATION_SOURCE_COLUMN,
+    archive_strategy_names, display_columns, distinct_cores, distinct_strategies, max_core_uid,
+    open_rows_for_bound, query_chart_trade_history, query_chart_trade_history_for_cores,
+    query_mini_trades, query_notify_trades, query_report_wins, query_reports, query_totals,
+    query_totals_sliced, report_coin_is_exact, rows_by_core, scan_closed_trades,
+    strategy_purge_rows,
 };
 pub(crate) use report_read::{count_by_core, max_core_uid_in};
 pub use trade_meta::{TradeMeta, query_trade_meta};
@@ -236,6 +250,8 @@ pub use report_writer::{read_state_revision, spawn_writer};
 mod reader_open;
 use reader_open::*;
 pub use reader_open::{AttachSet, ReportSnapshot, open_reader, open_reader_with, read_snapshot};
+
+pub(crate) mod report_cell;
 
 mod report_meta;
 use report_meta::*;

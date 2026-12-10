@@ -1,4 +1,4 @@
-//! Updates mode: version distribution, the three fleet buttons, and the lane queue.
+//! Updates mode: prepared release/test lines, version distribution, fleet buttons, and lane queue.
 //!
 //! Takes data the panel already computed. Button clicks downgrade a handle; this function
 //! never reads `CoreStatusView` during render.
@@ -6,6 +6,9 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::rc::Rc;
+
+mod latest;
+pub(super) mod latest_facts;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -24,6 +27,7 @@ use super::presentation;
 use super::updates_list::{VersionShare, updates_table};
 use crate::Backend;
 use crate::design;
+use latest_facts::LatestFacts;
 
 /// Which queue blocks the Updates column draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +65,7 @@ pub(super) fn updates_blocks(lagging: bool, live: bool, history: bool) -> Update
 /// The Updates column: bar, buttons, campaign line, then the queue or the caught-up empty state.
 ///
 /// Args:
+///     latest: Optional release/test lines and their selection-aware install scopes.
 ///     shares: Version slices, newest first. The unknown bucket is the dash build.
 ///     behind_n: Cores the behind button would enqueue.
 ///     selected: Selected cores inside the Updates scope. Zero means the wide button says "all".
@@ -68,6 +73,7 @@ pub(super) fn updates_blocks(lagging: bool, live: bool, history: bool) -> Update
 ///     behind_empty: The behind plan has no eligible core.
 ///     summary: Joined campaign counters, or empty when none are running.
 ///     lags: Any scoped core has `version_behind`. History alone does not count.
+///     behind_any: Any fleet core is behind, including cores outside this panel's scope.
 ///     live_rows: In-flight queue rows.
 ///     history: Closed records, newest first.
 ///     history_newest: Per history row, whether it is its core's newest record.
@@ -85,6 +91,7 @@ pub(super) fn updates_blocks(lagging: bool, live: bool, history: bool) -> Update
 ///     The Updates column.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn updates_pane(
+    latest: &LatestFacts,
     shares: &[VersionShare],
     behind_n: usize,
     selected: usize,
@@ -92,6 +99,7 @@ pub(super) fn updates_pane(
     behind_empty: bool,
     summary: &str,
     lags: bool,
+    behind_any: bool,
     live_rows: Rc<Vec<CoreStatusRow>>,
     history: Rc<Vec<CoreUpdateRecord>>,
     history_newest: Rc<Vec<bool>>,
@@ -143,26 +151,101 @@ pub(super) fn updates_pane(
         )
         .into_any_element(),
     };
+    let install_view = weak.clone();
+    let install: latest::InstallTest = Rc::new(move |line, window, app| {
+        let Some(view) = install_view.upgrade() else {
+            return;
+        };
+        view.update(app, |this, cx| {
+            this.confirm_test_build_update(line, window, cx);
+        });
+    });
 
+    updates_flow(
+        latest,
+        install,
+        shares,
+        behind_n,
+        selected,
+        all_empty,
+        behind_empty,
+        behind_any,
+        summary,
+        queue,
+        weak,
+        p,
+        cx,
+    )
+}
+
+/// Lay out the Updates column around an already selected queue block.
+///
+/// Args:
+///     latest: Optional release/test lines and their selection-aware install scopes.
+///     install: Opens the existing named-update dialog for one test-build line.
+///     shares: Version slices, newest first.
+///     behind_n: Cores the behind button would enqueue.
+///     selected: Selected cores inside the Updates scope.
+///     all_empty: The all/named plan has no eligible core.
+///     behind_empty: The behind plan has no eligible core.
+///     behind_any: Any fleet core is behind, including cores outside this panel's scope.
+///     summary: Joined campaign counters, or empty when none are running.
+///     queue: Queue table or caught-up empty state selected by the caller.
+///     weak: Callback handle, upgraded only inside a click.
+///     p: Active Moon palette.
+///     cx: Application context for spacing and localized text.
+///
+/// Returns:
+///     The production Updates vertical flow shared by rendered layout tests.
+#[allow(clippy::too_many_arguments)]
+fn updates_flow(
+    latest: &LatestFacts,
+    install: latest::InstallTest,
+    shares: &[VersionShare],
+    behind_n: usize,
+    selected: usize,
+    all_empty: bool,
+    behind_empty: bool,
+    behind_any: bool,
+    summary: &str,
+    queue: AnyElement,
+    weak: WeakEntity<CoreStatusView>,
+    p: MoonPalette,
+    cx: &App,
+) -> impl IntoElement {
     v_flex()
         .id("core-status-updates-pane")
+        .debug_selector(|| "cs-updates-pane".into())
         .size_full()
         .min_h_0()
         .gap(design::ui_px(cx, 10.0))
         .p(design::ui_px(cx, 12.0))
-        .child(version_bar(shares, p))
+        .children(latest::latest_header(latest, install, p, cx))
+        .child(
+            div()
+                .debug_selector(|| "cs-updates-version-bar".into())
+                .flex_none()
+                .child(version_bar(shares, p)),
+        )
         .child(legend(shares, p, cx))
         .child(command_row(
             behind_n,
             selected,
             all_empty,
             behind_empty,
+            behind_any,
             summary,
             weak,
             p,
             cx,
         ))
-        .child(div().flex_1().min_h_0().child(queue))
+        .child(
+            div()
+                .debug_selector(|| "cs-updates-queue".into())
+                .flex_1()
+                .min_h_0()
+                .child(queue),
+        )
 }
 
 fn version_bar(shares: &[VersionShare], p: MoonPalette) -> impl IntoElement {
@@ -235,11 +318,42 @@ fn legend(shares: &[VersionShare], p: MoonPalette, cx: &App) -> impl IntoElement
         }))
 }
 
+/// Choose why the behind action has no eligible cores.
+///
+/// Args:
+///     behind_blocked: Whether behind cores exist but lane, connection, or selection excludes all.
+///
+/// Returns:
+///     `behind_blocked` for an unplannable lag, else `behind_none` for a caught-up scope.
+fn behind_empty_locale_key(behind_blocked: bool) -> &'static str {
+    if behind_blocked {
+        "core_update.fleet.behind_blocked"
+    } else {
+        "core_update.fleet.behind_none"
+    }
+}
+
+/// Build the three existing fleet actions and campaign summary.
+///
+/// Args:
+///     behind_n: Eligible behind cores in the current selection.
+///     selected: Visible selected cores, used by the all-release label.
+///     all_empty: Whether the all/named plan has no eligible core.
+///     behind_empty: Whether the behind plan has no eligible core.
+///     behind_blocked: Whether behind cores exist but none can be planned.
+///     summary: Joined campaign counters, or empty.
+///     weak: Panel handle used only inside click callbacks.
+///     p: Active Moon palette.
+///     cx: Application context for geometry and localization.
+///
+/// Returns:
+///     The wrapping fleet command row.
 fn command_row(
     behind_n: usize,
     selected: usize,
     all_empty: bool,
     behind_empty: bool,
+    behind_blocked: bool,
     summary: &str,
     weak: WeakEntity<CoreStatusView>,
     p: MoonPalette,
@@ -277,7 +391,7 @@ fn command_row(
                     });
                 });
             if behind_empty {
-                button.tooltip(t!("core_update.fleet.behind_none").to_string())
+                button.tooltip(t!(behind_empty_locale_key(behind_blocked)).to_string())
             } else {
                 button
             }
@@ -379,6 +493,7 @@ fn up_to_date(newest: &str, p: MoonPalette, cx: &App) -> impl IntoElement {
         ))
         .child(
             div()
+                .debug_selector(|| "cs-updates-empty-title".into())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(design::t_body_lg(cx))
                 .text_color(rgb(p.text))

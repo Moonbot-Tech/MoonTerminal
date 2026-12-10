@@ -1,0 +1,81 @@
+// Deal markers: arrows, their connector, print dots and label relaxation.
+//
+// Owns: nothing.
+// Exports: dealArrow, dealConnects, dealMarks, tickRadius, relaxLabels.
+// Must not: draw: draw.js paints what these compute.
+
+import { DEAL_ARROW_HALF_H, DEAL_ARROW_HALF_W, DEAL_CONNECTOR_MIN } from "./constants.js";
+
+// A deal arrow's corners: the apex ON the fill price, the body hanging away from it — below
+// for a buy (`up`), above for a sell.
+export function dealArrow(x, y, up) {
+    var base = up ? y + 2 * DEAL_ARROW_HALF_H : y - 2 * DEAL_ARROW_HALF_H;
+    return [[x, y], [x - DEAL_ARROW_HALF_W, base], [x + DEAL_ARROW_HALF_W, base]];
+}
+
+// Whether entry and exit stand far enough apart for a connector between them.
+export function dealConnects(xa, ya, xb, yb) {
+    return Math.sqrt((xb - xa) * (xb - xa) + (yb - ya) * (yb - ya)) >= DEAL_CONNECTOR_MIN;
+}
+
+// One deal's marks as the terminal draws them: colour is the SIDE (long green, short red, both
+// ends alike), shape the ACTION (a buy points up, a sell down). `entry` / `exit` are
+// { t, price } or null; ends sharing `extra.deal` are joined by the dashed connector.
+export function dealMarks(long, entry, exit, extra) {
+    var out = [];
+    function end(at, up) {
+        var m = { t: at.t, price: at.price, up: up, color: long ? "--tick-buy" : "--tick-sell" };
+        var key;
+        for (key in extra) if (Object.prototype.hasOwnProperty.call(extra, key)) m[key] = extra[key];
+        out.push(m);
+    }
+    if (entry) end(entry, long);
+    if (exit) end(exit, !long);
+    return out;
+}
+
+// Dot radius of a print; `q` is its quantity over the largest one in view.
+export function tickRadius(q) {
+    return 0.4 + Math.sqrt(Math.max(0, q)) * 1.33;
+}
+
+// Spread labels apart on one axis: each item wants its centre at `want`, `h` tall. Overlapping
+// neighbours merge into a block centred on their wanted positions; a block stays inside
+// [minY, maxY]. Sets `y` (the centre) on every item, keeps their order, returns them sorted.
+export function relaxLabels(items, h, minY, maxY) {
+    items.sort(function (a, b) { return a.want - b.want; });
+    var blocks = [];
+    var i;
+    for (i = 0; i < items.length; i++) {
+        blocks.push({ items: [items[i]], top: items[i].want - h / 2 });
+        while (blocks.length > 1) {
+            var prev = blocks[blocks.length - 2];
+            var cur = blocks[blocks.length - 1];
+            if (prev.top + prev.items.length * h <= cur.top) break;
+            var all = prev.items.concat(cur.items);
+            var sum = 0;
+            var k;
+            for (k = 0; k < all.length; k++) sum += all[k].want - h / 2 - k * h;
+            blocks.splice(blocks.length - 2, 2, { items: all, top: sum / all.length });
+        }
+        var last = blocks[blocks.length - 1];
+        last.top = Math.max(minY, Math.min(maxY - last.items.length * h, last.top));
+    }
+    // A clamp can push a block back into its predecessor: a forward sweep separates them, a
+    // backward one pulls the tail back under maxY (both hold while the labels fit at all).
+    var floor = minY;
+    for (i = 0; i < blocks.length; i++) {
+        blocks[i].top = Math.max(blocks[i].top, floor);
+        floor = blocks[i].top + blocks[i].items.length * h;
+    }
+    var ceiling = maxY;
+    for (i = blocks.length - 1; i >= 0; i--) {
+        blocks[i].top = Math.max(minY, Math.min(blocks[i].top, ceiling - blocks[i].items.length * h));
+        ceiling = blocks[i].top;
+    }
+    for (i = 0; i < blocks.length; i++) {
+        var j;
+        for (j = 0; j < blocks[i].items.length; j++) blocks[i].items[j].y = blocks[i].top + j * h + h / 2;
+    }
+    return items;
+}

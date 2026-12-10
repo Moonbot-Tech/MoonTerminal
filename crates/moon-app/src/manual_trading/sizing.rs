@@ -113,23 +113,20 @@ impl ManualView<'_> {
             .map(|_| usd)
     }
 
-    /// Refuse a known spot quote mismatch, or a market a Compact core did not load, before
-    /// resolving terms or queuing any order side effects.
+    /// The refusals every manual order on `core`'s `market` meets before anything about it is
+    /// priced: a market a Compact core did not load, and a known spot quote mismatch.
     ///
-    /// `Err` names the refusal for the owner to put into words on its notification surface — the
-    /// words are the owner's, so this logic carries no dictionary; `Ok(None)` retains the other
-    /// sizing/strategy refusals. Unknown account or venue identities and
-    /// derivatives and enabled/unknown margin borrowing fail open for this guard. The account
-    /// belongs to the target core, even when
-    /// its market catalog comes from another provider.
-    pub fn manual_order_terms(
+    /// One check for every host that places a manual order — the terminal's chart through
+    /// [`Self::manual_order_terms`], the Mini App's chart directly — so a phone cannot send what
+    /// the desktop refuses. It reads the sessions only, never a window group.
+    ///
+    /// Returns:
+    ///     `Err` naming the refusal for the host to put into words; `Ok(())` when neither applies.
+    pub fn manual_order_refusal(
         self,
         core: CoreId,
         market: &str,
-        price: f64,
-        short: bool,
-        size_base_override: Option<f64>,
-    ) -> Result<Option<ManualOrderTerms>, ManualOrderRefusal> {
+    ) -> Result<(), ManualOrderRefusal> {
         // A Compact core loads only its whitelisted markets, and an order for any other is dropped
         // by the core without an answer: refuse it here, where the trader still sees why. The
         // stored mode stands in while a reconnect has reset the Ping's.
@@ -172,6 +169,27 @@ impl ManualView<'_> {
                 quote: label.quote,
             });
         }
+        Ok(())
+    }
+
+    /// Refuse a known spot quote mismatch, or a market a Compact core did not load, before
+    /// resolving terms or queuing any order side effects.
+    ///
+    /// `Err` names the refusal for the owner to put into words on its notification surface — the
+    /// words are the owner's, so this logic carries no dictionary; `Ok(None)` retains the other
+    /// sizing/strategy refusals. Unknown account or venue identities and
+    /// derivatives and enabled/unknown margin borrowing fail open for this guard. The account
+    /// belongs to the target core, even when
+    /// its market catalog comes from another provider.
+    pub fn manual_order_terms(
+        self,
+        core: CoreId,
+        market: &str,
+        price: f64,
+        short: bool,
+        size_base_override: Option<f64>,
+    ) -> Result<Option<ManualOrderTerms>, ManualOrderRefusal> {
+        self.manual_order_refusal(core, market)?;
         Ok(self.resolve_manual_order_terms(core, market, price, short, size_base_override))
     }
 
@@ -300,13 +318,9 @@ impl ManualView<'_> {
 
     /// Where a manual order placed at `price` on `core`'s `market` is expected to fill: against
     /// the best ask for a long, the best bid for a short — see [`expected_fill`].
-    pub(super) fn manual_expected_fill(
-        self,
-        core: CoreId,
-        market: &str,
-        price: f64,
-        short: bool,
-    ) -> f64 {
+    ///
+    /// Public for the Mini App's chart order, which measures its take from the same fill.
+    pub fn manual_expected_fill(self, core: CoreId, market: &str, price: f64, short: bool) -> f64 {
         let touch = self
             .session
             .market_source()

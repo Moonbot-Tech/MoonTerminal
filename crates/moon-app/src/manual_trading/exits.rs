@@ -316,7 +316,7 @@ impl ManualView<'_> {
     /// Names of this core's MoonHook strategies, in snapshot order — the picker's options.
     ///
     /// A strategy the core never named is skipped. `StrategyRow::name` is a DISPLAY name and
-    /// substitutes `strat <id>` for those (`feed::strategies::strat_display_name`), which is not a
+    /// substitutes `strat <id>` for those (`moon_strategy_ops::fields::strat_display_name`), which is not a
     /// name the core's own `UseHookStrategy` picklist carries — writing it would set a hook nothing
     /// on the core resolves. Duplicates go too: the field addresses a hook by name, so two rows
     /// sharing one are a choice this picker cannot make on the trader's behalf.
@@ -327,7 +327,7 @@ impl ManualView<'_> {
         let mut names: Vec<String> = Vec::new();
         for row in data.strategies.iter().filter(|row| is_hook(row)) {
             let name = row.name.trim();
-            // The placeholder `strat <id>` spelling `feed::strategies::strat_display_name` puts on
+            // The placeholder `strat <id>` spelling `moon_strategy_ops::fields::strat_display_name` puts on
             // an unnamed strategy, tested without allocating one to compare against.
             let placeholder = name
                 .strip_prefix("strat ")

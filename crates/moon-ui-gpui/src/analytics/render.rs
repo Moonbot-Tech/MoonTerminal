@@ -2,8 +2,8 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_core::db::QuoteBreakdown;
 use moon_core::db::valuation::{ValuationMode, ValuationStatus};
+use moon_core::db::{QuoteBreakdown, QuoteTotalDisplay};
 use moon_ui::{MoonAlert, MoonPalette, MoonWindowFrame, h_flex, v_flex};
 use rust_i18n::t;
 

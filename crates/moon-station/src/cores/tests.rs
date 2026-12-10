@@ -371,17 +371,66 @@ fn the_mini_app_turns_the_account_feed_on() {
     let mini =
         from_station_file(&format!("{core}[telegram]\nmini_app = true\n"), Some(&dir)).unwrap();
     assert_eq!(mini.profile(false), Profile::Account);
+    assert!(mini.mini_app_open());
     let feed = mini.config.servers[0].feed;
     assert!(feed.orders && feed.balance && feed.strategies && feed.reports);
     assert!(
-        !feed.log && !feed.detects && !feed.alerts && !feed.arb && !feed.log_delivery,
-        "the Mini App shows none of these"
+        feed.detects,
+        "the Mini App's Detects feed reads the core's detects"
     );
+    assert!(
+        !feed.log && !feed.alerts && !feed.arb && !feed.log_delivery,
+        "the Mini App shows none of these; figure-alert firings arrive as detects"
+    );
+
+    // The account opened for the bot's Control section alone shows no Detects feed.
+    assert!(!bot.mini_app_open());
+    let mut control = bot.config.clone();
+    super::set_feed(&mut control, bot.profile(true), bot.reads_detects());
+    let feed = control.servers[0].feed;
+    assert!(feed.orders && feed.strategies && !feed.detects && !feed.alerts);
     let telegram = mini.telegram.as_ref().unwrap();
     assert_eq!(
         (telegram.zone, telegram.language),
         (chrono_tz::Tz::UTC, Language::En)
     );
+}
+
+/// An AI interface reads the cores' detects (`market_detects`) as the Mini App does, so either one
+/// turns them on, and having both keeps them on; Control alone still does not (above).
+#[test]
+fn an_ai_interface_reads_detects_beside_the_mini_app() {
+    let dir = creds("tg-ai", &[(3, "k1")]);
+    std::fs::write(
+        dir.join("telegram-token"),
+        "123:abc
+",
+    )
+    .unwrap();
+    let core = "[[core]]
+uid = 3
+name = \"A\"
+";
+    let mcp = "[mcp]
+tunnel_id = \"t\"
+";
+
+    let ai = from_station_file(&format!("{core}{mcp}"), Some(&dir)).unwrap();
+    assert!(!ai.mini_app_open() && ai.reads_detects());
+    assert_eq!(ai.profile(false), Profile::Account);
+    let feed = ai.config.servers[0].feed;
+    assert!(feed.orders && feed.detects && !feed.alerts && !feed.log);
+
+    let both = from_station_file(
+        &format!(
+            "{core}{mcp}[telegram]
+mini_app = true
+"
+        ),
+        Some(&dir),
+    )
+    .unwrap();
+    assert!(both.mini_app_open() && both.config.servers[0].feed.detects);
 }
 
 /// An unknown zone, language or key is refused rather than started half-configured; a missing
@@ -403,6 +452,10 @@ fn a_broken_telegram_section_is_refused() {
         "no bot, no Mini App: the account nobody reads is not fetched"
     );
     assert!(!station.config.servers[0].feed.orders);
+    assert!(
+        !station.mini_app_open() && !station.config.servers[0].feed.detects,
+        "no token, no Mini App: no detects either"
+    );
 
     let dir = creds("tg-bad", &[(3, "k1")]);
     std::fs::write(dir.join("telegram-token"), "123:abc").unwrap();
@@ -469,4 +522,29 @@ fn terminal_version_reads_its_own_section() {
         parse("[terminal]\nversion = \"v0.70.0\"\nlater = 1\n"),
         ReleaseVersion::parse("v0.70.0")
     );
+}
+
+/// Removing the bound core leaves other configured cores available to the existing Station.
+#[cfg(target_os = "linux")]
+#[test]
+fn missing_local_agent_core_disables_only_the_binding() {
+    let station = from_station_file(
+        r#"
+[[core]]
+uid = 80
+name = "Retained"
+active = false
+
+[local_agent]
+core = 79
+peer_uid = 997
+scopes = ["read"]
+"#,
+        None,
+    )
+    .unwrap();
+    assert_eq!(station.config.servers.len(), 1);
+    assert_eq!(station.config.servers[0].name, "Retained");
+    assert!(station.local_agent.is_none());
+    assert_eq!(station.profile(false), Profile::Reports);
 }

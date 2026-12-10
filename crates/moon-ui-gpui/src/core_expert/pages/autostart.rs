@@ -2,8 +2,8 @@
 //! fully LIVE.
 //!
 //! Every switch, box and slider here but the four read-only boxes below edits
-//! `moon_core::feed::AutoStartSettings` or `BtcBlinkSettings`, both of which the terminal projects
-//! and `moon_core::feed::CORE_FIELDS` lists, so OK sends what the page shows. The compact popup draws the same fields in its
+//! `moon_core_settings::AutoStartSettings` or `BtcBlinkSettings`, both of which the terminal projects
+//! and `moon_core_settings::CORE_FIELDS` lists, so OK sends what the page shows. The compact popup draws the same fields in its
 //! own compact order; this page follows Moonbot's layout instead, row for row.
 //!
 //! Four boxes are drawn but never edited: Start, Auto-detect and Strategies, which a core serving
@@ -15,7 +15,7 @@
 //! expert rows (`OrderRulesSettings::cancel_buys_on_exit`); the tab strip counts it here through
 //! `ExpertTab::for_field`.
 //!
-//! The two "Сейчас:" counters are the core's REPORT totals (`moon_core::feed::ProfitState`), not
+//! The two "Сейчас:" counters are the core's REPORT totals (`moon_core_settings::ProfitState`), not
 //! balances, which is why they can disagree with the header P&L. Their Reset buttons act
 //! IMMEDIATELY, outside the OK/Cancel contract: a reset is an action on the core, and staging it
 //! would leave a button the user pressed doing nothing until they also pressed OK.
@@ -24,8 +24,9 @@ use gpui::*;
 use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
-use moon_core::feed::{CoreConfig, OrderRulesSettings, ResetProfitKind};
+use moon_core::feed::ResetProfitKind;
 use moon_core::session::CoreId;
+use moon_core_settings::{CoreConfig, OrderRulesSettings};
 
 use crate::Backend;
 use crate::design;

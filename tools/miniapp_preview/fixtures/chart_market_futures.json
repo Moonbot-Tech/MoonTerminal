@@ -1,0 +1,14 @@
+{
+  "core": "2001",
+  "market": "XALPHAUSDT",
+  "coin": "XALPHA",
+  "quote": "USDT",
+  "futures": true,
+  "short_allowed": true,
+  "price_step": "0.000001",
+  "min_order_usd": 5,
+  "leverage": 10,
+  "leverage_max": 50,
+  "last_price": "0.071240",
+  "position": { "side": "long", "qty": "2100", "entry": "0.070980" }
+}

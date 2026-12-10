@@ -51,8 +51,10 @@
 //! `[telegram]` runs the bot, its token the systemd credential `telegram-token` (written by
 //! `moon-remote telegram`). `mini_app` also opens the Mini App — and with it switches the station
 //! to its account profile (`feed::station::Profile::Account`): orders, balances, strategies and
-//! the core's health reach it, as the Mini App's tabs need. Without `[telegram]`, or with the Mini
-//! App off, the station stays light unless `[mcp]` enables the independent AI account feed.
+//! the core's health reach it, as the Mini App's tabs need, and the core's detects for its Detects
+//! feed — those while the Mini App is open or an AI interface reads them, not for Control alone.
+//! Without `[telegram]`, or with the Mini App off, the station stays light unless the bot's menu
+//! shows Control, or `[mcp]` or `[local_agent]` enables the independent AI account feed.
 //! The zone and the language are the bot's; the chats paired
 //! with it, its menu and the zone the terminal pushes from its header clock are the station's own
 //! state (`telegram.json` in the data root), not this file's. Once the terminal has pushed a zone
@@ -119,6 +121,8 @@ struct StationFile {
     tape: Tape,
     telegram: Option<TelegramSection>,
     mcp: Option<crate::mcp::Config>,
+    #[cfg(target_os = "linux")]
+    local_agent: Option<crate::local_agent::Config>,
     #[serde(default)]
     update: UpdateSection,
     #[serde(default)]
@@ -217,6 +221,8 @@ pub struct Station {
     /// Independent AI access: the public HTTPS endpoint, the OpenAI tunnel for ChatGPT, or both;
     /// its owner permissions live in the private auth store.
     pub mcp: Option<crate::mcp::Config>,
+    #[cfg(target_os = "linux")]
+    pub local_agent: Option<crate::local_agent::Config>,
     /// Persisted allocation floor, raised from all configured identities.
     pub core_uid_high_water: u64,
     /// Every configured core, including entries with unavailable credentials.
@@ -234,11 +240,19 @@ pub struct Station {
 }
 
 impl Station {
-    /// The profile this configuration asks for: the account one with the Mini App open, or with
-    /// the bot's Control section shown (`control`) — and a bot to read it, since without its
-    /// token nobody reads that account. Chosen once, at the start.
+    /// An explicitly configured agent uses the account read model and bounded detect ring.
+    pub fn agent_reads(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.local_agent.is_some() {
+            return true;
+        }
+        self.mcp.is_some()
+    }
+
+    /// Select the account profile for an enabled agent interface or a configured bot that uses
+    /// account data through its Mini App or Control section. The Station chooses this at startup.
     pub fn profile(&self, control: bool) -> Profile {
-        if self.mcp.is_some() {
+        if self.agent_reads() {
             return Profile::Account;
         }
         match &self.telegram {
@@ -247,6 +261,22 @@ impl Station {
             }
             _ => Profile::Reports,
         }
+    }
+
+    /// Whether the Mini App is open: `[telegram] mini_app = true` and a token for the bot that
+    /// serves it. One of the two readers of the core's detects (see [`Self::reads_detects`]); the
+    /// bot's Control section shows none.
+    pub fn mini_app_open(&self) -> bool {
+        self.telegram
+            .as_ref()
+            .is_some_and(|telegram| telegram.mini_app && telegram.token.is_some())
+    }
+
+    /// Whether something on the station reads the cores' detects: the Mini App's Detects feed
+    /// ([`Self::mini_app_open`]) or an AI interface's `market_detects` ([`Self::agent_reads`]).
+    /// Both read the same bounded ring the feed keeps, so either one turns the detects on.
+    pub fn reads_detects(&self) -> bool {
+        self.mini_app_open() || self.agent_reads()
     }
 }
 
@@ -285,7 +315,7 @@ const STATION_FEED: FeedFlags = FeedFlags {
     log_delivery: false,
 };
 
-/// What the Mini App's station reads besides: the account its tabs show — orders, balances,
+/// What the account station reads besides: the account its tabs show — orders, balances,
 /// strategies. Still no log, detects, chart alerts or `arb`.
 const ACCOUNT_FEED: FeedFlags = FeedFlags {
     orders: true,
@@ -294,10 +324,30 @@ const ACCOUNT_FEED: FeedFlags = FeedFlags {
     ..STATION_FEED
 };
 
-/// Give every core the feed of `profile`.
-pub fn set_feed(config: &mut AppConfig, profile: Profile) {
+/// What the account station reads besides when something on it reads detects: the core's
+/// detects, for the Mini App's Detects feed and the AI tool `market_detects`.
+///
+/// `detects` alone carries drawn-figure alert firings too: the core sends them as detects, and the
+/// feed takes every detect in when `detects` is on. `alerts` stays off — it is the chart-alert
+/// OBJECTS (a snapshot request on every connect, each upsert logged in full), which nothing on the
+/// station draws and the station's event filter drops anyway.
+const DETECTS_FEED: FeedFlags = FeedFlags {
+    detects: true,
+    ..ACCOUNT_FEED
+};
+
+/// Give every core the feed of `profile`, plus the detects when something on the station reads
+/// them.
+///
+/// Args:
+///     config: The configuration whose cores get the feed.
+///     profile: The profile the station runs.
+///     detects: [`Station::reads_detects`] — the Mini App or an AI interface reads detects; an
+///         account opened for the bot's Control section alone does not.
+pub fn set_feed(config: &mut AppConfig, profile: Profile, detects: bool) {
     let feed = match profile {
         Profile::Reports => STATION_FEED,
+        Profile::Account if detects => DETECTS_FEED,
         Profile::Account => ACCOUNT_FEED,
     };
     for server in &mut config.servers {
@@ -371,6 +421,20 @@ fn from_station_file(text: &str, creds: Option<&Path>) -> anyhow::Result<Station
             entry.uid
         );
     }
+    #[cfg(target_os = "linux")]
+    let local_agent = if let Some(agent) = file.local_agent {
+        agent.validate()?;
+        let missing = agent.cores().find(|core| !seen.contains(core));
+        if let Some(core) = missing {
+            // Removing a core through the existing control path can leave this section behind.
+            log::warn!("local agent disabled: bound core UID {core} is not configured");
+            None
+        } else {
+            Some(agent)
+        }
+    } else {
+        None
+    };
     let mut skipped_cores = Vec::new();
     let mut servers = Vec::new();
     let mut listed = Vec::new();
@@ -418,6 +482,8 @@ fn from_station_file(text: &str, creds: Option<&Path>) -> anyhow::Result<Station
         .context("[telegram]")?;
     let mut station = Station {
         mcp: file.mcp,
+        #[cfg(target_os = "linux")]
+        local_agent,
         core_uid_high_water: file
             .core_uid_high_water
             .max(seen.into_iter().max().unwrap_or(0)),
@@ -431,7 +497,8 @@ fn from_station_file(text: &str, creds: Option<&Path>) -> anyhow::Result<Station
     };
     // What `station.toml` alone asks for; the station's start adds the bot's menu (`profile`).
     let profile = station.profile(false);
-    set_feed(&mut station.config, profile);
+    let detects = station.reads_detects();
+    set_feed(&mut station.config, profile, detects);
     Ok(station)
 }
 
@@ -502,6 +569,8 @@ fn terminal_config(_missing: &Path) -> anyhow::Result<Station> {
         .collect();
     Ok(Station {
         mcp: None,
+        #[cfg(target_os = "linux")]
+        local_agent: None,
         core_uid_high_water: config
             .servers
             .iter()
@@ -535,6 +604,11 @@ fn terminal_config_with(text: &str) -> anyhow::Result<Option<Station>> {
     anyhow::ensure!(
         file.telegram.is_none(),
         "[telegram] needs [[core]] entries: the terminal's cores run without a bot"
+    );
+    #[cfg(target_os = "linux")]
+    anyhow::ensure!(
+        file.local_agent.is_none(),
+        "[local_agent] needs explicit [[core]] entries"
     );
     let mut station = terminal_config(Path::new(""))?;
     station.tape = file.tape;

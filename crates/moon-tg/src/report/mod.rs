@@ -2,12 +2,13 @@
 use crate::t;
 use chrono::Days;
 use chrono_tz::Tz;
+use moon_core::db::{CoreNamesExt, ReportFilterExt};
 use moon_core::session::core_order::{self, CoreOrder};
 use moon_core::{
     config::{
         CoreGroup, ReportLayout, telegram_access::TelegramReportAccess, telegram_menu::ReportBasis,
     },
-    db::{self, QuoteBreakdown, ReportFilter, RowScope},
+    db::{self, QuoteBreakdown, ReportAxisLoad, ReportFilter, RowScope},
     telegram::{
         report::{ReportRequest, ReportScope},
         runtime::Response,
