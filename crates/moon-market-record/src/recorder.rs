@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use moon_tape_model::coverage::Coverage;
@@ -122,6 +123,8 @@ struct Running {
 }
 
 static CURRENT: OnceLock<Mutex<Weak<()>>> = OnceLock::new();
+/// Revisit an unchanged moving retention edge while the recorder is idle or busy.
+const TRADE_RETENTION_INTERVAL: Duration = Duration::from_secs(60);
 
 /// One headless recorder per process, with explicit, synchronous input and read-back methods.
 pub struct Recorder {
@@ -150,6 +153,7 @@ impl Recorder {
             .map_err(|error| StartError::Failed(error.into()))?;
         let root = config.db_dir.clone();
         let ceiling = config.caps.trade_bytes;
+        let window = config.window.clone();
         let (tx, rx) = mpsc::sync_channel::<Work>(32);
         let (ready, opened) = mpsc::channel();
         #[cfg(any(test, feature = "test-support"))]
@@ -159,7 +163,7 @@ impl Recorder {
             .spawn(move || {
                 #[cfg(any(test, feature = "test-support"))]
                 let _clock = crate::clock::freeze_clock(frozen);
-                let mut stores = match Stores::open(root, ceiling) {
+                let mut stores = match Stores::open(root, ceiling, window) {
                     Ok(stores) => {
                         let _ = ready.send(Ok(()));
                         stores
@@ -172,8 +176,19 @@ impl Recorder {
                 if let Err(error) = stores.trades.prune_ceiling() {
                     log::warn!("headless trade byte maintenance failed: {error:#}");
                 }
-                for work in rx {
-                    work(&mut stores);
+                if let Err(error) = stores.maintain_trade_retention() {
+                    log::warn!("headless trade retention failed: {error:#}");
+                }
+                loop {
+                    match rx.recv_timeout(TRADE_RETENTION_INTERVAL) {
+                        Ok(work) => work(&mut stores),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if let Err(error) = stores.maintain_trade_retention() {
+                                log::warn!("headless trade retention failed: {error:#}");
+                            }
+                        }
+                    }
                 }
                 stores.close()
             })
@@ -225,43 +240,74 @@ impl Recorder {
             batch.ticks.len() <= max_ticks,
             "trade source exceeded the configured tick cap"
         );
-        self.ingest_ticks(
+        self.ingest_ticks_at(
             &symbol.name,
             TradeBatch {
                 covered: batch.covered.clip(&Coverage::one(span)),
                 ticks: batch.ticks,
             },
+            now_ms,
         )
     }
 
     /// Fill a requested window from daily archives under the standalone archive cap.
     pub fn poll_archive(&self, symbol: &str, span: Span) -> Result<()> {
+        self.poll_archive_with(symbol, span, |route, market, missing, storage| {
+            archive::fill(route, market, missing, gate::shared(), storage)
+        })
+    }
+
+    /// Ask only for archive time inside the live retention horizon.
+    fn poll_archive_with(
+        &self,
+        symbol: &str,
+        span: Span,
+        fetch: impl FnOnce(
+            venue_caps::ArchiveRoute,
+            &str,
+            &Coverage,
+            archive::ArchiveStorage<'_>,
+        ) -> std::result::Result<archive::ArchiveFill, archive::ArchiveError>,
+    ) -> Result<()> {
         self.running.as_ref().context("recorder is shut down")?;
         let symbol = self.symbol(symbol)?;
         let route = venue_caps::archive_route(symbol.venue, &symbol.market)
             .context("no daily archive route for this symbol")?;
-        let missing = Coverage::one(span);
+        let now_ms = crate::clock::now_unix_ms_i64();
+        let missing = Coverage::one(self.retained_span(span, now_ms));
+        if missing.is_empty() {
+            return Ok(());
+        }
         let storage = archive::ArchiveStorage::bounded(
             &self.config.archive_root,
             self.config.caps.archive_bytes,
         );
-        let fill = archive::fill(route, &symbol.market, &missing, gate::shared(), storage)
+        let fill = fetch(route, &symbol.market, &missing, storage)
             .map_err(|error| anyhow::anyhow!("daily archive: {error:?}"))?;
         if let Some(error) = fill.deferred.filter(|_| fill.covered.is_empty()) {
             anyhow::bail!("daily archive: {error:?}");
         }
-        self.ingest_ticks(
+        self.ingest_ticks_at(
             &symbol.name,
             TradeBatch {
-                covered: fill.covered,
+                covered: fill.covered.clip(&missing),
                 ticks: fill.ticks,
             },
+            now_ms,
         )
     }
 
     /// File the source's confirmed stretches. A missing interval is never inferred from prints.
-    pub fn ingest_ticks(&self, symbol: &str, mut batch: TradeBatch) -> Result<()> {
+    pub fn ingest_ticks(&self, symbol: &str, batch: TradeBatch) -> Result<()> {
+        self.ingest_ticks_at(symbol, batch, crate::clock::now_unix_ms_i64())
+    }
+
+    /// Clip to the retained edge before filing, keeping the poll's clock when it was explicit.
+    fn ingest_ticks_at(&self, symbol: &str, mut batch: TradeBatch, now_ms: i64) -> Result<()> {
         let symbol = self.symbol(symbol)?.clone();
+        batch.covered = batch.covered.clip(&Coverage::one(
+            self.retained_span((i64::MIN, i64::MAX), now_ms),
+        ));
         batch.ticks.retain(|tick| {
             tick.time_ms.is_finite() && batch.covered.contains_ms(tick.time_ms as i64)
         });
@@ -350,11 +396,25 @@ impl Recorder {
     /// Read held trade spans in the requested UTC window.
     pub fn ticks(&self, symbol: &str, (from, to): Span) -> Result<Vec<StoredSpan>> {
         let symbol = self.symbol(symbol)?.clone();
+        let (from, to) = self.retained_span((from, to), crate::clock::now_unix_ms_i64());
         self.work(move |stores| {
             stores
                 .trades
                 .read(&symbol.exchange_key, &symbol.market, from, to)
         })
+    }
+
+    /// Intersect a request with the current lower retention edge.
+    fn retained_span(&self, (from, to): Span, now_ms: i64) -> Span {
+        (
+            from.max(
+                self.config
+                    .window
+                    .retention_edge_ms(now_ms)
+                    .unwrap_or(i64::MIN),
+            ),
+            to,
+        )
     }
 
     /// Read committed quote spans clipped to the requested UTC window.
@@ -422,17 +482,19 @@ impl Recorder {
         running
             .tx
             .send(Box::new(move |stores| {
-                let result =
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| action(stores)))
-                        .unwrap_or_else(|panic| {
-                            let detail = panic
-                                .downcast_ref::<String>()
-                                .map(String::as_str)
-                                .or_else(|| panic.downcast_ref::<&str>().copied())
-                                .unwrap_or("unknown panic payload");
-                            log::error!("headless recorder work panicked: {detail}");
-                            Err(anyhow::anyhow!("recorder work panicked: {detail}"))
-                        });
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    stores.maintain_trade_retention()?;
+                    action(stores)
+                }))
+                .unwrap_or_else(|panic| {
+                    let detail = panic
+                        .downcast_ref::<String>()
+                        .map(String::as_str)
+                        .or_else(|| panic.downcast_ref::<&str>().copied())
+                        .unwrap_or("unknown panic payload");
+                    log::error!("headless recorder work panicked: {detail}");
+                    Err(anyhow::anyhow!("recorder work panicked: {detail}"))
+                });
                 let _ = send.send(result);
             }))
             .map_err(|_| anyhow::anyhow!("recorder writer disconnected"))?;
@@ -511,12 +573,14 @@ struct Stores {
     trades: LocalTradeStore,
     quotes: QuoteStore,
     bars: KlineCache,
+    window: LiveWindow,
+    last_retention: Option<(Instant, u16)>,
     _lease: crate::sqlite::lease::PathLease,
 }
 
 impl Stores {
     /// Open named stores inside the explicit data directory.
-    fn open(root: PathBuf, ceiling: Option<i64>) -> Result<Self> {
+    fn open(root: PathBuf, ceiling: Option<i64>, window: LiveWindow) -> Result<Self> {
         std::fs::create_dir_all(&root)?;
         let trade_path = root.join(TRADES_DB_FILE);
         let quote_path = root.join(MARKET_PRICES_DB_FILE);
@@ -539,8 +603,29 @@ impl Stores {
             trades,
             quotes,
             bars,
+            window,
+            last_retention: None,
             _lease: lease,
         })
+    }
+
+    /// React immediately to a changed horizon and otherwise trim at the maintenance interval.
+    fn maintain_trade_retention(&mut self) -> Result<()> {
+        let days = self.window.max_age_days();
+        let now = Instant::now();
+        if self.last_retention.is_some_and(|(last, previous)| {
+            previous == days && now.duration_since(last) < TRADE_RETENTION_INTERVAL
+        }) {
+            return Ok(());
+        }
+        if let Some(edge) = self
+            .window
+            .retention_edge_ms(crate::clock::now_unix_ms_i64())
+        {
+            self.trades.prune_before(edge)?;
+        }
+        self.last_retention = Some((now, days));
+        Ok(())
     }
 
     /// Close the candle worker after its accepted writes, then drop the local stores.

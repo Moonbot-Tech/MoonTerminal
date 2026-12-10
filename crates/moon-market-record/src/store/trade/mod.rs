@@ -353,6 +353,21 @@ pub(crate) struct LocalTradeStore {
 }
 
 impl LocalTradeStore {
+    /// Use the host clipper to delete expired tiles and preserve the retained part of straddlers.
+    pub(crate) fn prune_before(&self, edge: i64) -> anyhow::Result<()> {
+        let inventory = trim::inventory(&self.conn)?;
+        if inventory.range_ms.is_some_and(|(from, _)| from < edge) {
+            let keep = moon_tape_model::coverage::Coverage::one((edge, i64::MAX));
+            let by_market = inventory
+                .keys
+                .into_iter()
+                .map(|key| (key, keep.clone()))
+                .collect();
+            trim::trim_progress(&self.conn, &by_market, None)?;
+        }
+        Ok(())
+    }
+
     /// Validate the database under the facade's already-held directory reservation.
     pub(crate) fn open(path: &Path, ceiling: Option<i64>) -> anyhow::Result<Self> {
         let conn = rusqlite::Connection::open(path)?;

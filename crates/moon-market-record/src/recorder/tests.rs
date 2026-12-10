@@ -221,6 +221,71 @@ fn rest_poll_keeps_covered_ticks_and_stops_before_another_page() {
     }
 }
 
+/// A live horizon update clips archive requests and new writes and removes old tiles on disk.
+#[test]
+fn retention_clips_archive_ingest_and_reads_and_prunes_old_tape() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _clock = freeze_clock(Some(UNIX_EPOCH + Duration::from_millis(NOW as u64)));
+    let root = tempfile::tempdir().unwrap();
+    let cfg = config(root.path());
+    let trade_path = cfg.db_dir.join(TRADES_DB_FILE);
+    let window = cfg.window.clone();
+    let mut recorder = Recorder::start(cfg).unwrap();
+    let edge = NOW - 86_400_000;
+    let batch = |from, to| TradeBatch {
+        covered: Coverage::one((from, to)),
+        ticks: vec![],
+    };
+    recorder
+        .ingest_ticks("ALPHA", batch(edge - 200, edge - 100))
+        .unwrap();
+    recorder
+        .ingest_ticks("ALPHA", batch(edge - 30, edge + 30))
+        .unwrap();
+    window.swap_max_age_days(1);
+    assert!(
+        recorder
+            .ticks("ALPHA", (edge - 200, edge - 1))
+            .unwrap()
+            .is_empty()
+    );
+    recorder
+        .ingest_ticks("ALPHA", batch(edge - 400, edge - 300))
+        .unwrap();
+    recorder
+        .poll_archive_with("ALPHA", (edge - 100, edge + 100), |_, _, missing, _| {
+            assert_eq!(missing.spans(), &[(edge, edge + 100)]);
+            Ok(archive::ArchiveFill {
+                covered: Coverage::none(),
+                ticks: vec![],
+                deferred: None,
+            })
+        })
+        .unwrap();
+    recorder
+        .poll_archive_with("ALPHA", (edge - 100, edge - 1), |_, _, _, _| {
+            panic!("expired archive fetched")
+        })
+        .unwrap();
+    let held = recorder.ticks("ALPHA", (edge - 500, edge + 500)).unwrap();
+    assert_eq!(
+        held.iter()
+            .map(|s| (s.from_ms, s.to_ms))
+            .collect::<Vec<_>>(),
+        [(edge, edge + 30)]
+    );
+    recorder.shutdown().unwrap();
+    let conn = rusqlite::Connection::open(trade_path).unwrap();
+    let stamps = conn
+        .query_row("SELECT min(from_ms), count(*) FROM packs", [], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })
+        .unwrap();
+    assert_eq!(stamps, (edge, 1));
+}
+
 /// Any live host writer prevents the facade from opening the other files in its directory.
 #[test]
 fn host_price_and_kline_writers_exclude_the_facade_before_mutation() {
