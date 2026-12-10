@@ -1,6 +1,14 @@
 //! Masked writes into the complete safe-share configuration snapshot.
 
-use super::*;
+use moonproto::shared_config::SharedConfig;
+
+use super::FieldMask;
+use crate::model::{
+    AutoBuySettings, AutoStartSettings, BtcBlinkSettings, CoreConfig, GeneralSettings,
+    GestureSettings, InterfaceSettings, LeverageSettings, OrderRulesSettings, SignalsSettings,
+    SpecialSettings, TelegramSettings, ViewSettings, day_fraction_to_minutes,
+    minutes_to_day_fraction,
+};
 
 /// Write only the areas `touched` names into a full safe-share snapshot.
 ///
@@ -11,11 +19,7 @@ use super::*;
 /// field added to [`CoreConfig`] is still picked up by both the read and the write, so a tab can
 /// never send a value the projection cannot show, nor show one it cannot send — the mask narrows
 /// WHEN a named field is written, never WHETHER an unnamed one could be.
-pub(in crate::feed::live) fn apply_core_config(
-    cfg: &mut SharedConfig,
-    wanted: &CoreConfig,
-    touched: FieldMask,
-) {
+pub fn apply_core_config(cfg: &mut SharedConfig, wanted: &CoreConfig, touched: FieldMask) {
     // Destructured for the reason `rejection_within_mask` is, and it matters MORE here: a bit with
     // a comparison arm but no applier arm would send every edit naming it, never apply it, and burn
     // the retry budget into a `GaveUp` — the two functions have to grow together.
@@ -324,7 +328,7 @@ fn apply_auto_buy(cfg: &mut SharedConfig, b: &AutoBuySettings) {
 ///
 /// Three of Moonbot's rows on that page are deliberately NOT here, and the page draws them
 /// disabled. `trading.use_lev_for_take` and `trading.ignore_strat_sell_price` already belong to
-/// [`crate::feed::ManualSettings`], and projecting one wire field into two areas would leave the
+/// [`crate::ManualSettings`], and projecting one wire field into two areas would leave the
 /// second stale after a write and make `edit_satisfied` false for any mask naming that area.
 /// `visual.manual_charts_full_screen` sits behind that section's tail gate, so a core older than
 /// the field reads it back as `false` however it was written — an edit that could never echo, and
@@ -447,7 +451,7 @@ fn apply_auto_start(cfg: &mut SharedConfig, s: &AutoStartSettings) {
 
 /// Apply the BTC blink and alarm controls drawn at the bottom of the AutoStart tab to
 /// `visual.blink_config`. A separate function from [`apply_auto_start`] because [`FieldMask`]
-/// tracks the two as separate [`CoreConfigArea`] areas, matching [`CoreConfig::btc_blink`] being
+/// tracks the two as separate [`crate::CoreConfigArea`] areas, matching [`CoreConfig::btc_blink`] being
 /// its own projected section.
 fn apply_btc_blink(cfg: &mut SharedConfig, blink: &BtcBlinkSettings) {
     let b = &mut cfg.visual.blink_config;

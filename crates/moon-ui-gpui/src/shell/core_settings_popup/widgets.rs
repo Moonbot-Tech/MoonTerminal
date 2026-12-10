@@ -12,8 +12,9 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use moon_core::feed::{ClientSettingsEdit, CoreConfig};
+use moon_core::feed::ClientSettingsEdit;
 use moon_core::session::{CoreId, CoreRunState};
+use moon_core_settings::CoreConfig;
 
 use crate::panels::common::{RadioMark, radio_items, sound_preview_button};
 use crate::shell::Shell;

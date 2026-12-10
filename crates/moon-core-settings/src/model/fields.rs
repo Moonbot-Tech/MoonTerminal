@@ -23,7 +23,7 @@
 //! source and demands one entry per `pub` field of each covered section. A field added to a section
 //! without an entry here fails that test rather than silently escaping the diff.
 
-use crate::feed::FieldMask;
+use crate::FieldMask;
 
 use super::{CoreConfig, CoreConfigArea};
 
@@ -66,7 +66,7 @@ impl CoreField {
 
     /// Move this field to SOME other value — any other — leaving the rest of `cfg` alone.
     ///
-    /// For [`perturbed`], whose one job is a configuration that disagrees with a given one on every
+    /// For `perturbed`, whose one job is a configuration that disagrees with a given one on every
     /// field: the second base a probe of a control needs, so that a setter which happens to write
     /// the value one base already holds still shows which field it writes on the other.
     pub fn perturb(&self, cfg: &mut CoreConfig) {

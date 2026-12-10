@@ -3,10 +3,13 @@ use std::sync::Arc;
 
 use super::{BalanceState, ConnStatus, CoreData};
 use crate::feed::{
-    ApiKeyExpiry, ChartTextRows, ConnFault, ConnFaultKind, CoreConfig, CoreConfigArea,
-    CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult, CoreConfigEditRow,
-    CoreConfigRejection, CoreEndpoint, CoreIdentityFacts, CoreLogLine, CoreStartupStatus,
-    CoreSysStatus, DetectRow, FeedMsg, FieldMask, OrderRow, OrderTrace, OrderTracePoint,
+    ApiKeyExpiry, ChartTextRows, ConnFault, ConnFaultKind, CoreEndpoint, CoreIdentityFacts,
+    CoreLogLine, CoreStartupStatus, CoreSysStatus, DetectRow, FeedMsg, OrderRow, OrderTrace,
+    OrderTracePoint,
+};
+use moon_core_settings::{
+    CoreConfig, CoreConfigArea, CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult,
+    CoreConfigEditRow, CoreConfigRejection, FieldMask,
 };
 
 /// Dropping the shared bump, or bumping unchanged messages, must invalidate this fleet cache test.
@@ -1130,7 +1133,7 @@ fn attempt(drift: bool) -> CoreConfig {
         );
         cfg.trading.multi_orders.buy_move_click = 7;
     }
-    let mut projected = crate::feed::live::core_config_from_proto(&cfg);
+    let mut projected = moon_core_settings::core_config_from_proto(&cfg);
     // The edit itself, identical on every attempt.
     projected.general.take_profit_pct = 7.5;
     projected
@@ -1775,7 +1778,7 @@ fn the_exit_cancel_flag_appearing_or_vanishing_bumps_the_config_revision() {
     let project = |flag: Option<bool>| {
         let mut wire = moonproto::shared_config::SharedConfig::default();
         wire.trading.auto_start_2.cancel_buys_on_exit = flag;
-        crate::feed::live::core_config_from_proto(&wire)
+        moon_core_settings::core_config_from_proto(&wire)
     };
     for (from, to) in [(None, Some(false)), (Some(false), None)] {
         let mut cd = CoreData::new();

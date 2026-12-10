@@ -1,7 +1,7 @@
 //! Moonbot's "Специальные" page, control for control — and live where the wire reaches.
 //!
 //! Four collapsible sections, exactly as that dialog splits them: the engine, Remote, System and
-//! the hang watchdog. `moon_core::feed::SpecialSettings` carries what is live — the engine's own
+//! the hang watchdog. `moon_core_settings::SpecialSettings` carries what is live — the engine's own
 //! switches, its logging and its screenshot rules, out of `trading` and its `send_shots_config`,
 //! `orders_control` and `moonbot_config` sub-records, plus `auto_start_2.show_old_listing`.
 //!
@@ -32,7 +32,7 @@
 //! "Не проверять лимиты позиции" is `free_position_check`, ticked meaning `true` — the reference
 //! and Moonbot's hint describe the same effect; "Old coins as New Listing" (`cbGateOldListing`) is
 //! `auto_start_2.show_old_listing`, which the reference now calls a Gate market-list option; and the
-//! connection selector is `binance_connection`. `moon_core::feed::SpecialSettings` carries the
+//! connection selector is `binance_connection`. `moon_core_settings::SpecialSettings` carries the
 //! reasoning per field.
 //!
 //! The hang watchdog is not drawn from the page at all (#1173): every row of it — "Следить за
@@ -50,7 +50,7 @@ use gpui::*;
 use moon_ui::{MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
-use moon_core::feed::CoreConfig;
+use moon_core_settings::CoreConfig;
 
 use crate::design;
 use crate::shell::editors::EditorStore;

@@ -26,6 +26,7 @@ winresource = "0.1"
 [dependencies]
 # Shared backend (config/session/market/metrics/...). UI-agnostic.
 moon-core = { path = "../moon-core" }
+moon-core-settings = { path = "../moon-core-settings" }
 # GUI-free app rules the station is to share: the Detects feed's admission rule and manual
 # trading (order sizing and terms, exits, per-order stops, Panic Sell, the manual-strategy
 # selection), which `Backend` reaches through its delegates in `backend/manual_trading.rs`.

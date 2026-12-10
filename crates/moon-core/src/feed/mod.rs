@@ -26,8 +26,9 @@ pub mod types;
 pub use conn_verdict::{Diagnosis, FailureClass, diagnose};
 pub use core_label::{clear_core_name, core_label, set_core_name};
 pub use core_order_lines::{CoreLineFigure, CoreLineSegment, CoreOrderLines};
-pub use live::{FieldMask, percentage_stop_price, percentage_take_price};
+pub use live::{percentage_stop_price, percentage_take_price};
 pub use mode_advice::{SiblingOutcome, suggest_alternate_mode};
+pub use moon_core_settings::FieldMask;
 pub(crate) use moon_strategy_ops::fields::strat_display_name;
 pub use moon_strategy_ops::fields::{
     field_text_is_valid, strat_kind_name, strategy_kind_is_hidden,
@@ -814,7 +815,7 @@ pub enum CoreCmd {
     ///
     /// A DELTA rather than an edited `CoreConfig`, unlike every other safe-share write: the core
     /// writes this list too, so the state is carried and the list is rebuilt at SEND time — see
-    /// `feed::live::shared_config::SharedConfigSequence::enqueue_fav_market`.
+    /// the live shared-config writer.
     SetFavMarket {
         market: String,
         on: bool,
@@ -1395,7 +1396,7 @@ pub fn spawn(
                 return;
             }
             let mut client_settings_sequence = live::ClientSettingsSequence::new();
-            let mut shared_config_sequence = live::SharedConfigSequence::new();
+            let mut shared_config_sequence = live::LiveSharedConfig::new();
             let mut market_role = live::MarketRoleState::default();
             let mut chart_text = live::ChartTextWanted::default();
             retry::run_with_delay(&server, &tx, &stop_rx, startup_delay, || {

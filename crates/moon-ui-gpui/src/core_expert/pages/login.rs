@@ -12,7 +12,7 @@ use gpui::*;
 use moon_ui::{MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
-use moon_core::feed::CoreConfig;
+use moon_core_settings::CoreConfig;
 
 use crate::design;
 use crate::shell::editors::EditorStore;

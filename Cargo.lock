@@ -4390,6 +4390,7 @@ version = "0.1.0"
 dependencies = [
  "log",
  "moon-core",
+ "moon-core-settings",
  "toml 0.8.23",
 ]
 
@@ -4434,6 +4435,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "moon-core-settings",
  "moon-strategy-ops",
  "moon-tape-model",
  "moonproto",
@@ -4455,6 +4457,15 @@ dependencies = [
  "windows-sys 0.61.2",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "moon-core-settings"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "moonproto",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -5048,6 +5059,7 @@ dependencies = [
  "moon-app",
  "moon-chart",
  "moon-core",
+ "moon-core-settings",
  "moon-gpui",
  "moon-gpui-platform",
  "moon-remote",

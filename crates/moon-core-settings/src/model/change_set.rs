@@ -30,7 +30,7 @@
 
 use super::CoreConfig;
 use super::fields::{CORE_FIELDS, changed_fields, mask_for_fields};
-use crate::feed::FieldMask;
+use crate::FieldMask;
 
 /// Fields a control has changed, with the values they were changed to.
 #[derive(Default)]

@@ -12,17 +12,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::applog::LogLine;
 use crate::feed::{
-    AssetsSnapshot, ChartAlertUpdate, ChartTextRows, ClientSettings, ConnStatus, CoreConfig,
-    CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult, CoreConfigEditRow,
-    CoreConfigState, CoreFeatures, CoreTelegramState, CoreTgEvent, DetectRow, EngineActionKind,
-    EngineActionResult, EntryPriceNotice, FeedMsg, LicenseState, MoonStreamerReport, NewsSnapshot,
-    OrderRow, ProfitState, RuntimeState, STRATEGY_EDIT_NOTE_CAP, STRATEGY_EDIT_NOTE_KEEP_MS,
-    StrategyEditNote, StrategyEditOutcome, StrategyEditPhase, StrategyEditRow, StrategyRow,
-    StrategySchemaModel, TempBlacklistRow, TransferAssetsSnapshot,
+    AssetsSnapshot, ChartAlertUpdate, ChartTextRows, ClientSettings, ConnStatus, CoreFeatures,
+    CoreTelegramState, CoreTgEvent, DetectRow, EngineActionKind, EngineActionResult,
+    EntryPriceNotice, FeedMsg, LicenseState, MoonStreamerReport, NewsSnapshot, OrderRow,
+    RuntimeState, STRATEGY_EDIT_NOTE_CAP, STRATEGY_EDIT_NOTE_KEEP_MS, StrategyEditNote,
+    StrategyEditOutcome, StrategyEditPhase, StrategyEditRow, StrategyRow, StrategySchemaModel,
+    TempBlacklistRow, TransferAssetsSnapshot,
 };
 use crate::session::clock_skew::CoreClockSkew;
 use crate::session::order_lines::OrderLineStore;
 use crate::util::{now_unix_ms, now_unix_ms_i64};
+use moon_core_settings::{
+    CoreConfig, CoreConfigEditEvent, CoreConfigEditPhase, CoreConfigEditResult, CoreConfigEditRow,
+    CoreConfigState, ProfitState,
+};
 
 /// Core collection and cross-core activity summaries.
 mod core_store;
@@ -522,7 +525,7 @@ pub struct CoreData {
     pub client_settings_rev: u64,
     pub core_config_rev: u64,
     /// Advances when the core's marked-markets list changes — see
-    /// [`crate::feed::CoreConfig::fav_markets`]. Beside [`Self::core_config_rev`] rather than
+    /// [`moon_core_settings::CoreConfig::fav_markets`]. Beside [`Self::core_config_rev`] rather than
     /// inside it so a view drawing that one list is not woken by every other core setting.
     pub fav_markets_rev: u64,
     /// Advances on every FULL-SNAPSHOT arrival of `FeedMsg::CoreConfig`, even when the projected
@@ -540,7 +543,7 @@ pub struct CoreData {
     /// data revision.
     pub core_config_edit_rev: u64,
     /// Advances each time the core's write queue runs empty
-    /// ([`crate::feed::CoreConfigEditEvent::Drained`]).
+    /// ([`moon_core_settings::CoreConfigEditEvent::Drained`]).
     ///
     /// The barrier for a surface that lays what it sent over its next write until the core has
     /// caught up: a write is behind it once this has moved past the value read when the write was
@@ -1666,8 +1669,8 @@ impl CoreData {
                 // or re-punctuates the same markets has changed nothing anyone draws, and waking
                 // the dropdown for it is the cost this revision exists to avoid.
                 let fav_moved = self.core_config.as_ref().is_none_or(|held| {
-                    crate::feed::fav_markets_list(&held.fav_markets)
-                        != crate::feed::fav_markets_list(&config.fav_markets)
+                    moon_core_settings::fav_markets_list(&held.fav_markets)
+                        != moon_core_settings::fav_markets_list(&config.fav_markets)
                 });
                 if self.core_config.as_ref() != Some(&config) {
                     self.core_config = Some(config);

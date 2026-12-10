@@ -3,8 +3,8 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_core::feed::{CoreConfigArea, CoreConfigRejection};
 use moon_core::session::CoreId;
+use moon_core_settings::{CoreConfigArea, CoreConfigRejection};
 use rust_i18n::t;
 
 use moon_ui::{

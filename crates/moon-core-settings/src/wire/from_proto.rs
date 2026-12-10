@@ -1,14 +1,19 @@
 //! Projection of the core's safe-share snapshot into terminal settings.
 
-use super::*;
+use moonproto::shared_config::SharedConfig;
+
+use crate::model::{
+    AutoBuySettings, AutoStartSettings, BtcBlinkSettings, CoreConfig, CoreHotkeyAction,
+    CoreHotkeyLayout, CoreStratButtons, GeneralSettings, GestureSettings, InterfaceSettings,
+    LeverageSettings, ManualSettings, OrderRulesSettings, SignalsSettings, SpecialSettings,
+    TelegramSettings, ViewSettings, day_fraction_to_minutes,
+};
 
 /// Project settings and read-only order eligibility facts from a full safe-share snapshot.
 ///
-/// `pub(crate)` rather than `pub(super)` for one reason: [`CoreConfig`] deliberately has no
-/// `Default`, so this is the only way to build one, and the store's own tests need a projection to
-/// drive its edit-row rules with. It stays crate-internal — the UI receives projections, it does
-/// not make them.
-pub(crate) fn core_config_from_proto(cfg: &SharedConfig) -> CoreConfig {
+/// [`CoreConfig`] deliberately has no `Default`. The sequencer and its callers construct
+/// projections from retained snapshots, and the store's tests use synthetic snapshots.
+pub fn core_config_from_proto(cfg: &SharedConfig) -> CoreConfig {
     let a = &cfg.trading.auto_start;
     let a2 = &cfg.trading.auto_start_2;
     let b = &cfg.visual.blink_config;

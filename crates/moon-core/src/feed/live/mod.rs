@@ -57,6 +57,7 @@ mod ping_clock;
 mod report_sync;
 mod service;
 mod shared_config;
+mod shared_config_diag;
 mod stale;
 mod startup_watchdog;
 mod telegram;
@@ -71,6 +72,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, sync_channel};
 use std::time::{Duration, Instant, SystemTime};
 
+use moon_core_settings::{CoreConfigEditEvent, core_config_from_proto};
 use moonproto::state::{
     AccountEvent, MarketHistorySizing, OrderEvent, ServiceSettingsState, SettingsEvent, StratEvent,
     StrategyEditStatus,
@@ -88,10 +90,9 @@ use super::strategies::{
     strat_db_dump, strat_field_bool, tg_detect,
 };
 use super::{
-    ChartTextRows, ConnStatus, CoreConfigEditEvent, CoreLogLine, CoreStartupStatus, CoreTgEvent,
-    CoreTimeOffsetStatus, DetectRow, ExchangeId, FeedMsg, FeedTx, LatestMarketRole,
-    SharedMoonClient, StrategyEditPhase, StrategyEditResolution, StrategyEditResult,
-    StrategyEditRow, StrategyEditSnapshot, StrategyRow,
+    ChartTextRows, ConnStatus, CoreLogLine, CoreStartupStatus, CoreTgEvent, CoreTimeOffsetStatus,
+    DetectRow, ExchangeId, FeedMsg, FeedTx, LatestMarketRole, SharedMoonClient, StrategyEditPhase,
+    StrategyEditResolution, StrategyEditResult, StrategyEditRow, StrategyEditSnapshot, StrategyRow,
 };
 use crate::config::{ServerConfig, TransportVersion};
 use crate::db::order_traces::{AskSink, TraceDbMsg};
@@ -126,15 +127,7 @@ use deadline::CoalescedDeadline;
 pub(in crate::feed) use default_settings::default_core_settings;
 pub(crate) use dirty::market_dirty_from_events;
 pub(in crate::feed) use market_role::MarketRoleState;
-pub use shared_config::FieldMask;
-pub(in crate::feed) use shared_config::SharedConfigSequence;
-/// The only way to build a [`crate::feed::CoreConfig`] — it deliberately has no `Default` — which
-/// the session store's own tests need to drive its edit-row rules with.
-///
-/// Behind `cfg(test)` because nothing in a shipping build has any business making a projection:
-/// the wire makes them and the UI reads them.
-#[cfg(test)]
-pub(crate) use shared_config::core_config_from_proto;
+pub(super) use shared_config::LiveSharedConfig;
 use startup_watchdog::{StartupStalled, StartupWatchdog};
 
 /// Combines the snapshot with the last event turn, replaying only earlier turns separately.
@@ -218,7 +211,7 @@ pub(super) fn run(
     reports: Option<&ReportTx>,
     client_slot: SharedMoonClient,
     client_settings_sequence: &mut ClientSettingsSequence,
-    shared_config_sequence: &mut SharedConfigSequence,
+    shared_config_sequence: &mut LiveSharedConfig,
     market_role: &mut MarketRoleState,
     latest_market_role: &LatestMarketRole,
     chart_text: &mut ChartTextWanted,
@@ -554,7 +547,7 @@ pub(super) fn run(
     // for it.
     let mut init_completed = false;
     let mut startup_watchdog = StartupWatchdog::default();
-    // Stamps each `Submitted` row's wall-clock time (`SharedConfigSequence` has none of its own)
+    // Stamps each `Submitted` row's wall-clock time (the shared-config writer has none of its own)
     // and forwards the batch as `FeedMsg::CoreConfigEdit`. Returns `false` on a closed channel, the
     // same break-on-send-error idiom every other publication in this loop follows.
     let send_core_config_events = |batch: Vec<CoreConfigEditEvent>| -> bool {
@@ -2084,10 +2077,10 @@ pub(super) fn run(
         if let Some(raw) = raw_shared.as_ref() {
             shared_config_sequence.note_settings_text(server.id, raw);
         }
-        let core_config = raw_shared.map(|cfg| shared_config::core_config_from_proto(&cfg));
+        let core_config = raw_shared.map(|cfg| core_config_from_proto(&cfg));
         if let Some(config) = core_config {
             // What the core actually holds in its marked-markets list, for `channels.settings`;
-            // see `SharedConfigSequence::note_fav_markets`.
+            // see `LiveSharedConfig::note_fav_markets`.
             shared_config_sequence.note_fav_markets(server.id, &config);
             // Only a FULL snapshot lifts the write barrier. The core re-broadcasts both snapshots
             // after applying a write, and the compact one can arrive in an earlier batch: treating

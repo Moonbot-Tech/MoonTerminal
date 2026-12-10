@@ -20,6 +20,7 @@ desktop = ["dep:keyring"]
 moonproto-diagnostics = ["moonproto/diagnostics"]
 
 [dependencies]
+moon-core-settings = { path = "../moon-core-settings" }
 moon-strategy-ops = { path = "../moon-strategy-ops" }
 moon-tape-model = { path = "../moon-tape-model" }
 serde = { version = "1", features = ["derive", "rc"] }

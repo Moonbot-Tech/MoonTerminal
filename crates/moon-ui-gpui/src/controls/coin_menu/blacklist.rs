@@ -276,7 +276,7 @@ fn held_ban(core: CoreId, group: &[CoreId], b: &Backend, names: &CoinNames) -> H
             continue;
         };
         if target == core {
-            let stale = data.client_settings_state() != moon_core::feed::CoreConfigState::Live;
+            let stale = data.client_settings_state() != moon_core_settings::CoreConfigState::Live;
             held.here = Some((u64::try_from(left.as_millis()).unwrap_or(u64::MAX), stale));
         }
         held.cores.push(target);

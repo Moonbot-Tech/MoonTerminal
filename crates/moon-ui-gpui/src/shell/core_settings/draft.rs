@@ -12,8 +12,8 @@
 use gpui::*;
 use moon_ui::{MoonInputState, MoonSliderState};
 
-use moon_core::feed::{CoreConfig, FieldMask};
 use moon_core::util::fmt::{DecimalPolicy, parse_decimal};
+use moon_core_settings::{CoreConfig, FieldMask};
 
 use moon_core::session::CoreId;
 
@@ -345,9 +345,8 @@ pub(crate) fn send_core_config_to(
     // the text the core echoes back, and nothing else — the per-market "blacklisted" flag its
     // strategies read is rebuilt only by the compact command or by an edit in the core's own
     // window, so a coin removed here alone stayed blocked until someone touched the list there.
-    // This is the list's ONE writer: the safe-share applier leaves the two fields alone
-    // (`feed::live::shared_config::apply_general` says why), so the page goes out carrying whatever
-    // the core holds when it is built. Issued FIRST, because the safe-share queue waits for the
+    // This is the list's ONE writer: the safe-share applier preserves the two fields from the
+    // retained snapshot. Issued FIRST, because the safe-share queue waits for the
     // compact one to be echoed before it builds that packet from the retained snapshot — the
     // reverse order would let the page carry the pre-edit text out.
     //

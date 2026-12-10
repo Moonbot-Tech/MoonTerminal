@@ -208,8 +208,9 @@ fn type_names(ty: &str) -> Vec<&str> {
 fn every_settings_enum_goes_through_the_tolerant_adapter() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let core_src = crate_dir.join("src");
+    let settings_src = crate_dir.join("../moon-core-settings/src");
     let model_src = crate_dir.join("../moon-tape-model/src");
-    let (structs, enums) = index_sources(&[&core_src, &model_src]);
+    let (structs, enums) = index_sources(&[&core_src, &settings_src, &model_src]);
 
     let mut visited = BTreeSet::new();
     let mut queue = vec!["SettingsFile".to_string()];
