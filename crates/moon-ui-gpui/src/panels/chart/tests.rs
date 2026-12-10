@@ -213,6 +213,15 @@ fn mouse_down_handlers_offer_a_press_to_their_layers_in_a_fixed_order() {
                 "sync_x_scale_window",
             ],
         ),
+        (
+            "mouse_down_side",
+            vec![
+                "fig_delete_press",
+                "try_action_click",
+                "try_place_order_click",
+                "try_move_orders_click",
+            ],
+        ),
     ] {
         let body = handler(name);
         let mut at = 0usize;

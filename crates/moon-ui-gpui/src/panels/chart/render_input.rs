@@ -1060,6 +1060,67 @@ pub(super) fn mouse_down_middle(
     }
 }
 
+/// Routes a side (thumb) button press to the figure-delete gesture, a key's click half, order
+/// placement, or a bulk move — whichever binding names `Mouse 4` / `Mouse 5`.
+///
+/// Registered for both `Navigate` directions, which is why the button comes from the event. The
+/// layers are the middle button's in the same order, minus the X-scale sync, which belongs to
+/// Shift+middle alone. Like every other button, the press is counted and moves the panel's cursor
+/// before the bindings are asked; one nobody bound is then left unconsumed. No mouse-up is needed:
+/// none of these layers starts a drag.
+///
+/// On macOS the platform layer also reports a horizontal SWIPE (`NSEventTypeSwipe`, how some mice
+/// and a trackpad set to swipe between pages send it) as this same `Navigate` press, and nothing
+/// in the event tells the two apart — so there a swipe over the book fires a side-button binding.
+pub(super) fn mouse_down_side(
+    this: &mut ChartPanel,
+    e: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut Context<ChartPanel>,
+) {
+    let button = match e.button {
+        MouseButton::Navigate(NavigationDirection::Back) => TradeMouseButton::Back,
+        MouseButton::Navigate(NavigationDirection::Forward) => TradeMouseButton::Forward,
+        _ => return,
+    };
+    // See `mouse_down_left`: trading matches the presses this panel saw, not the window's.
+    let clicks = press_count(this, e.button, e.click_count, e.position, window, cx);
+    let Some((pos, within)) = this.chart_local(e.position) else {
+        return;
+    };
+    this.input.last_ptr = pos;
+    this.input.cursor = if within { Some(pos) } else { None };
+    this.input.hovered_pane = if within {
+        this.input.pane_at(pos.0, pos.1)
+    } else {
+        None
+    };
+    this.sync_native_cursor(cx);
+    if within && fig_delete_press(this, button, e, clicks, pos, cx) {
+        cx.stop_propagation();
+        return;
+    }
+    if within
+        && clicks.is_some_and(|count| this.try_action_click(button, e.modifiers, count, window, cx))
+    {
+        cx.stop_propagation();
+        return;
+    }
+    if within
+        && clicks
+            .is_some_and(|count| this.try_place_order_click(button, e.modifiers, count, pos, cx))
+    {
+        cx.stop_propagation();
+        return;
+    }
+    if within
+        && clicks
+            .is_some_and(|count| this.try_move_orders_click(button, e.modifiers, count, pos, cx))
+    {
+        cx.stop_propagation();
+    }
+}
+
 /// Routes pointer motion through retained cursor/hover updates and active drags.
 pub(super) fn mouse_move(
     this: &mut ChartPanel,

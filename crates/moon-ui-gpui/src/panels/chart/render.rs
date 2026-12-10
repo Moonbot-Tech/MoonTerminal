@@ -422,6 +422,16 @@ impl Render for ChartPanel {
                 MouseButton::Middle,
                 cx.listener(render_input::mouse_down_middle),
             )
+            // The side buttons reach only gestures bound to `Mouse 4` / `Mouse 5`; one handler,
+            // which reads the direction off the event.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(render_input::mouse_down_side),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(render_input::mouse_down_side),
+            )
             .on_mouse_move(cx.listener(render_input::mouse_move))
             .on_hover(cx.listener(render_input::hover))
             // Ctrl gates the news-mark card. Without this the card would only appear after the

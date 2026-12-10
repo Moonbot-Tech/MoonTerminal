@@ -43,6 +43,10 @@ pub(super) enum TradeMouseButton {
     Left,
     Middle,
     Right,
+    /// The first side (thumb) button, GPUI's `Navigate(Back)`.
+    Back,
+    /// The second side button, GPUI's `Navigate(Forward)`.
+    Forward,
 }
 
 pub(super) struct OrderDrag {
@@ -181,6 +185,10 @@ impl ChartPanel {
             MouseGestureBinding::LeftAltDouble => {
                 button == TradeMouseButton::Left && dbl && modifiers.alt
             }
+            // Unmodified, like `Middle`: the side buttons carry no modifier variants, so a
+            // Ctrl+side press is nobody's and must not fire the bare binding.
+            MouseGestureBinding::Mouse4 => button == TradeMouseButton::Back && clear,
+            MouseGestureBinding::Mouse5 => button == TradeMouseButton::Forward && clear,
         }
     }
 

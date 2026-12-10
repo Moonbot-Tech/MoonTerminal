@@ -159,6 +159,8 @@ fn button_layers(gesture: MouseGestureBinding) -> &'static [Layer] {
             Layer::OrderMenu,
             Layer::Place,
         ],
+        // `mouse_down_side`: the middle button's layers without its X-scale sync.
+        G::Mouse4 | G::Mouse5 => &[Layer::FigDelete, Layer::Action, Layer::Place, Layer::Move],
     }
 }
 

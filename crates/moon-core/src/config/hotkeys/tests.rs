@@ -688,9 +688,11 @@ fn no_stored_gesture_is_missing_from_the_registry() {
         cfg.set_move_kind(row, MoveKind::TopVolume);
     }
     let slots = GestureSlot::all();
-    // None of them `None`: `ALL[0]` is the unset gesture. Every slot is cleared first, so a marker
-    // that happens to be a slot's shipped default is still a change.
-    let live = &MouseGestureBinding::ALL[1..];
+    // None of them `None`: `TERMINAL[0]` is the unset gesture. Every slot is cleared first, so a
+    // marker that happens to be a slot's shipped default is still a change. `TERMINAL` rather than
+    // `ALL`, so the side buttons, which only this file can hold, make the same round trip: serde's
+    // own spelling of them must be the one `from_config_value` reads back.
+    let live = &MouseGestureBinding::TERMINAL[1..];
     let markers: Vec<MouseGestureBinding> =
         (0..slots.len()).map(|i| live[i % live.len()]).collect();
     for slot in &slots {
@@ -741,6 +743,17 @@ fn no_stored_gesture_is_missing_from_the_registry() {
             cfg.gesture(*slot),
             *marker,
             "{slot:?} shares a field with another slot"
+        );
+    }
+
+    // And through serde, the road a launch takes: the tolerant readers drop a value they cannot
+    // name, so a gesture serde spells differently from `config_value` would vanish on restart.
+    let reloaded: HotkeysConfig = toml::from_str(&text).expect("reload hotkeys");
+    for (slot, marker) in slots.iter().zip(&markers) {
+        assert_eq!(
+            reloaded.gesture(*slot),
+            *marker,
+            "{slot:?} does not survive a reload"
         );
     }
 }

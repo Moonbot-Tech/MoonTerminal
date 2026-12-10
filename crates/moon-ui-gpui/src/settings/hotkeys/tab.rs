@@ -345,20 +345,24 @@ impl SettingsView {
     ) -> MoonDropdown {
         let current = hotkeys.gesture(slot);
         let backend = self.backend.clone();
-        let items = MouseGestureBinding::ALL.into_iter().map(move |gesture| {
-            let backend = backend.clone();
-            MoonMenuItem::with_key(gesture.config_value(), gesture.menu_label())
-                .checked(gesture == current)
-                .on_click(move |_, _, cx| {
-                    backend.update(cx, |b, bcx| {
-                        if let Some(p) = b.preview.as_mut()
-                            && set_gesture_mirrored(&mut p.hotkeys, slot, gesture)
-                        {
-                            bcx.notify();
-                        }
-                    });
-                })
-        });
+        // `TERMINAL`, not `ALL`: these rows are the terminal's own, so the side buttons Moonbot
+        // lacks are offered here too.
+        let items = MouseGestureBinding::TERMINAL
+            .into_iter()
+            .map(move |gesture| {
+                let backend = backend.clone();
+                MoonMenuItem::with_key(gesture.config_value(), gesture.menu_label())
+                    .checked(gesture == current)
+                    .on_click(move |_, _, cx| {
+                        backend.update(cx, |b, bcx| {
+                            if let Some(p) = b.preview.as_mut()
+                                && set_gesture_mirrored(&mut p.hotkeys, slot, gesture)
+                            {
+                                bcx.notify();
+                            }
+                        });
+                    })
+            });
         let label = if current == MouseGestureBinding::None {
             t!("hotkeys.unassigned").to_string()
         } else {
