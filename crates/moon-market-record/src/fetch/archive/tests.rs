@@ -1241,7 +1241,7 @@ fn link_archive_directory(target: &std::path::Path, link: &std::path::Path) {
     }
 }
 
-/// Sweeping a linked root or route leaves the destination alone, while a linked root can fill.
+/// A linked root is swept, while linked routes inside it remain outside the walk.
 #[cfg(any(unix, windows))]
 #[test]
 fn linked_archive_directories_are_confined() {
@@ -1253,9 +1253,25 @@ fn linked_archive_directories_are_confined() {
     std::fs::create_dir(&outside).unwrap();
     link_archive_directory(&owned, &root);
     let partial = owned.join("old.part");
-    std::fs::write(&partial, b"preserve").unwrap();
+    std::fs::write(&partial, b"partial").unwrap();
+    let stale = owned.join("expired.zip");
+    let stale_file = std::fs::File::create(&stale).unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(7200);
+    stale_file
+        .set_times(std::fs::FileTimes::new().set_modified(old))
+        .unwrap();
+    drop(stale_file);
+    let unrelated = outside.join("other.part");
+    std::fs::write(&unrelated, b"preserve").unwrap();
+    let linked_child = owned.join("linked-child");
+    link_archive_directory(&outside, &linked_child);
     super::day_cache::sweep_once(&root).unwrap();
-    assert!(partial.exists());
+    assert!(!partial.exists(), "partial below the linked root survived");
+    assert!(
+        !stale.exists(),
+        "expired archive below the linked root survived"
+    );
+    assert!(unrelated.exists(), "sweep descended into a linked child");
 
     let route = super::ArchiveRoute::BinanceUmDaily;
     let day = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
@@ -1263,8 +1279,6 @@ fn linked_archive_directories_are_confined() {
 
     let route_link = owned.join("binance_um_daily");
     link_archive_directory(&outside, &route_link);
-    let unrelated = outside.join("other.part");
-    std::fs::write(&unrelated, b"preserve").unwrap();
     super::day_cache::sweep_with_remove(&owned, &|path| std::fs::remove_file(path)).unwrap();
     assert!(unrelated.exists());
     assert!(super::day_cache::paths(&root, route, "UNIT_01", day).is_err());

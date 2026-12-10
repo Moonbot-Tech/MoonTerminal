@@ -204,13 +204,23 @@ pub(super) fn sweep_with_remove(
     root: &Path,
     remove: &impl Fn(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    match std::fs::symlink_metadata(root) {
-        Ok(meta) if linked_directory(&meta) => return Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        result => {
-            result?;
-        }
+    let linked_root = match std::fs::symlink_metadata(root) {
+        Ok(meta) if linked_directory(&meta) => root.canonicalize(),
+        Ok(_) => return sweep_directory(root, remove),
+        Err(error) => Err(error),
+    };
+    match linked_root {
+        Ok(root) => sweep_directory(&root, remove),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
+}
+
+/// Walk the physical archive root without traversing links below it.
+fn sweep_directory(
+    root: &Path,
+    remove: &impl Fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let entries = match std::fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -218,19 +228,21 @@ pub(super) fn sweep_with_remove(
     };
     for entry in entries {
         let Ok(entry) = entry else { continue };
-        let Ok(kind) = entry.file_type() else {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if kind.is_dir() {
-            sweep_with_remove(&entry.path(), remove)?;
-        } else if kind.is_file() {
-            let path = entry.path();
+        if linked_directory(&meta) {
+            continue;
+        }
+        if meta.is_dir() {
+            sweep_directory(&path, remove)?;
+        } else if meta.is_file() {
             let partial = path
                 .extension()
                 .is_some_and(|extension| extension == "part");
-            let stale = entry
-                .metadata()
-                .and_then(|meta| meta.modified())
+            let stale = meta
+                .modified()
                 .ok()
                 .and_then(|time| time.elapsed().ok())
                 .is_some_and(|age| age >= Duration::from_secs(3600));
