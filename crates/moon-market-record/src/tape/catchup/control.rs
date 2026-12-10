@@ -122,6 +122,9 @@ impl Control {
     }
 
     /// Apply reloadable switches atomically with respect to status readers and recorder snapshots.
+    ///
+    /// These switches have process-wide scope with one recorder per process, as enforced by the
+    /// headless facade guard and the application's singleton recorder.
     pub fn set_switches(&self, auto: bool, archives: bool) {
         let _status = self
             .status

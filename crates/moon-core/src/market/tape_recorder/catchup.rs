@@ -68,7 +68,7 @@ pub fn set_switches(auto: bool, archives: bool) {
     control().set_switches(auto, archives)
 }
 
-/// Args:
+/// Keep and recover tape only for trades the tuner can replay when enabled.
 pub fn set_tuner_only(on: bool) {
     control().set_tuner_only(on)
 }
