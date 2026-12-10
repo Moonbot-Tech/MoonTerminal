@@ -41,6 +41,8 @@ fn the_journal_is_newest_first() {
 /// A failed installation shows the package manager's words under the state, not only "failed".
 #[test]
 fn a_failure_keeps_its_words_under_the_state() {
+    // The note's `t!` may be the process's first: build the dictionary on a stack that holds it.
+    crate::test_locale::warm();
     let failed = LinuxUpdate {
         phase: LinuxPhase::Failed,
         detail: "E: dpkg was interrupted".into(),
