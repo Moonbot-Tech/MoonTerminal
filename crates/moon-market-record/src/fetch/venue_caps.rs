@@ -840,6 +840,14 @@ pub fn bybit_category(venue: Venue, market: &str) -> Option<&'static str> {
     }
 }
 
+/// Public market-data host shared with Binance spot klines and recent trades.
+pub(crate) const BINANCE_SPOT_BOOK_TICKER_URL: &str =
+    "https://data-api.binance.vision/api/v3/ticker/bookTicker";
+
+/// Weight of a book ticker with one `symbol`.
+/// https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/market#ticker-book-ticker
+pub(crate) const BINANCE_SPOT_BOOK_TICKER_WEIGHT: u32 = 2;
+
 #[cfg(test)]
 mod tests;
 

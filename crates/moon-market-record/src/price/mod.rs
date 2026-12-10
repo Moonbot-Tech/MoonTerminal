@@ -123,7 +123,66 @@ use std::time::{Duration, Instant};
 
 use plan::KeyPlan;
 use ring::ExchangeRing;
-use store::{Filed, Store};
+use store::{Filed, Packed, Store};
+
+/// Headless quote writes share the price codec and never replace evidence already held on disk.
+pub(crate) struct QuoteStore(Store);
+
+impl QuoteStore {
+    /// Open the same schema as the hosted price recorder.
+    pub(crate) fn open(path: &std::path::Path) -> rusqlite::Result<Self> {
+        Store::open(path).map(Self)
+    }
+
+    /// File singleton stretches because a set of snapshots does not attest to the gaps.
+    pub(crate) fn write(
+        &mut self,
+        exchange: &str,
+        market: &str,
+        samples: &[PriceSample],
+    ) -> anyhow::Result<()> {
+        let mut packed = Vec::with_capacity(samples.len());
+        for sample in samples {
+            anyhow::ensure!(
+                [sample.bid, sample.ask, sample.mark]
+                    .into_iter()
+                    .all(f64::is_finite)
+                    && sample
+                        .funding
+                        .is_none_or(|funding| funding.rate.is_finite()),
+                "quote contains a non-finite value"
+            );
+            let segment = ring::Segment {
+                from_ms: sample.t_ms,
+                to_ms: sample.t_ms,
+                points: vec![ring::Point {
+                    t_ms: sample.t_ms,
+                    bid: sample.bid,
+                    ask: sample.ask,
+                    mark: sample.mark,
+                }],
+                funding: sample
+                    .funding
+                    .map(|funding| ring::Funding {
+                        t_ms: sample.t_ms,
+                        rate: funding.rate,
+                        next_ms: funding.next_ms,
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+            packed.push(Packed {
+                exchange: exchange.to_owned(),
+                market: market.to_owned(),
+                from_ms: sample.t_ms,
+                to_ms: sample.t_ms,
+                data: codec::encode(&segment),
+            });
+        }
+        self.0.insert_packed(&packed)?;
+        Ok(())
+    }
+}
 
 use crate::ids::KeepMap;
 use crate::ids::TradeId;

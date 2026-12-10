@@ -345,6 +345,84 @@ pub struct TradeCache {
     tx: mpsc::SyncSender<Op>,
 }
 
+/// A synchronous connection for the headless recorder's own writer thread.
+pub(crate) struct LocalTradeStore {
+    conn: rusqlite::Connection,
+    _lease: Option<PathLease>,
+    ceiling: Option<i64>,
+}
+
+impl LocalTradeStore {
+    /// Reserve the same path lease as the host trade-cache worker.
+    pub(crate) fn open(path: &Path, ceiling: Option<i64>) -> anyhow::Result<Self> {
+        let lease = PathLease::acquire(path)?;
+        let conn = rusqlite::Connection::open(path)?;
+        init_schema(&conn)?;
+        if ceiling.is_some() {
+            prune(&conn, ceiling)?;
+        }
+        Ok(Self {
+            conn,
+            _lease: lease,
+            ceiling,
+        })
+    }
+
+    /// Commit the supplied evidence atomically, filling holes without replacing held spans.
+    pub(crate) fn write(
+        &mut self,
+        exchange: &str,
+        market: &str,
+        covered: &moon_tape_model::coverage::Coverage,
+        ticks: &[Tick],
+    ) -> anyhow::Result<()> {
+        let tx = self.conn.transaction()?;
+        let updated_ms = crate::clock::now_unix_ms_i64();
+        for &(from, to) in covered.spans() {
+            insert_span(
+                &tx,
+                exchange,
+                market,
+                from,
+                to,
+                ticks,
+                TileSource::Venue,
+                updated_ms,
+            )?;
+        }
+        tx.commit()?;
+        if self.ceiling.is_some() {
+            prune(&self.conn, self.ceiling)?;
+        }
+        Ok(())
+    }
+
+    /// Decode both persisted tile formats and clip retained evidence to the requested window.
+    pub(crate) fn read(
+        &self,
+        exchange: &str,
+        market: &str,
+        from: i64,
+        to: i64,
+    ) -> anyhow::Result<Vec<StoredSpan>> {
+        if from > to {
+            return Ok(Vec::new());
+        }
+        let raw = read_raw(&self.conn, exchange, market, from, to)?;
+        let (mut spans, broken) = decode_raw(raw, exchange, market);
+        for row in broken {
+            drop_broken(&self.conn, &row)?;
+        }
+        for span in &mut spans {
+            span.from_ms = span.from_ms.max(from);
+            span.to_ms = span.to_ms.min(to);
+            span.ticks
+                .retain(|tick| (span.from_ms..=span.to_ms).contains(&(tick.time_ms as i64)));
+        }
+        Ok(spans)
+    }
+}
+
 /// One writer lease per database. In-memory SQLite connections each own a different store.
 struct PathLease(PathBuf);
 

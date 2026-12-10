@@ -220,8 +220,8 @@ impl TickObserver for CatchupObserver<'_> {
 }
 
 /// Build an exact missing-only REST plan, preserving the paginator's slice priority and direction.
-fn rest_plan(job: &CatchupJob, route: TradeRoute, now_ms: i64) -> TickPlan {
-    let Some((from, to)) = job.missing.hull() else {
+fn rest_plan(missing: &Coverage, route: TradeRoute, now_ms: i64) -> TickPlan {
+    let Some((from, to)) = missing.hull() else {
         return TickPlan {
             slices: Vec::new(),
             trade_len: 0,
@@ -255,7 +255,7 @@ fn rest_plan(job: &CatchupJob, route: TradeRoute, now_ms: i64) -> TickPlan {
         focus_len: 0,
     };
     for (index, &span) in planned.slices.iter().enumerate() {
-        let clipped = Coverage::one(span).clip(&job.missing);
+        let clipped = Coverage::one(span).clip(missing);
         let mut slices = clipped.spans().to_vec();
         if backward {
             slices.reverse();
@@ -279,24 +279,61 @@ fn run_rest(
     gate: &gate::ReplayGate,
     fetch: FetchRest,
 ) -> JobOutcome {
-    let plan = rest_plan(job, route, now_ms);
+    poll_rest(
+        RestPoll {
+            market: &job.trade.market,
+            missing: &job.missing,
+            route,
+            now_ms,
+            max_ticks: TICK_BUDGET,
+        },
+        gate,
+        fetch,
+    )
+}
+
+/// Inputs shared by headless trade polls and the host's missing-span jobs.
+pub(crate) struct RestPoll<'a> {
+    pub market: &'a str,
+    pub missing: &'a Coverage,
+    pub route: TradeRoute,
+    pub now_ms: i64,
+    pub max_ticks: usize,
+}
+
+/// Fetch an exact set of missing stretches with the catch-up pager's shared admission and limits.
+pub(crate) fn poll_rest(
+    RestPoll {
+        market,
+        missing,
+        route,
+        now_ms,
+        max_ticks,
+    }: RestPoll<'_>,
+    gate: &gate::ReplayGate,
+    mut fetch: impl FnMut(
+        TradeRoute,
+        &str,
+        i64,
+        i64,
+        Option<rest::TradeCursor>,
+    ) -> Result<rest::TradePage, rest::FetchError>,
+) -> JobOutcome {
+    let plan = rest_plan(missing, route, now_ms);
     let mut observer = CatchupObserver { gate, route };
     let asked_at = Instant::now();
     let mut last = None;
     let verdict = paginate_ticks(
         route,
         &plan,
-        TICK_BUDGET,
+        max_ticks,
         60,
         || false,
         |trade| asked_at.elapsed() >= Duration::from_secs(if trade { 180 } else { 45 }),
         &mut observer,
         |from, to, cursor| {
-            let page = gate::absorb_page(
-                gate,
-                route.host(),
-                fetch(route, &job.trade.market, from, to, cursor),
-            );
+            let page =
+                gate::absorb_page(gate, route.host(), fetch(route, market, from, to, cursor));
             if let Err(error) = &page {
                 last = Some(rest_fault(error, rest::exchange_notice().status));
             }
@@ -347,7 +384,7 @@ fn run_rest(
     } else if outcome.failure.is_some() {
         outcome.fault = Some(stop_fault(stop, last));
     }
-    clip(&mut outcome, &job.missing);
+    clip(&mut outcome, missing);
     outcome
 }
 

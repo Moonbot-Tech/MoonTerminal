@@ -282,9 +282,8 @@ pub enum Op {
         replace: bool,
         reply: mpsc::Sender<rusqlite::Result<usize>>,
     },
-    /// Fixture barrier that acknowledges after the SQLite connection has closed.
-    #[cfg(feature = "test-support")]
-    CloseFixture { reply: mpsc::Sender<()> },
+    /// Acknowledge after the SQLite connection has closed.
+    Close { reply: mpsc::Sender<()> },
 }
 
 /// How long a caller on the background executor waits for an answer about the kept days: behind
@@ -382,13 +381,23 @@ impl KlineCache {
         Some(Self { tx, pruned })
     }
 
+    /// Drain the private recorder's queue and close its SQLite connection.
+    pub(crate) fn close(self) -> anyhow::Result<()> {
+        let (reply, closed) = mpsc::channel();
+        anyhow::ensure!(
+            self.tx.send(Op::Close { reply }).is_ok(),
+            "candle writer disconnected"
+        );
+        Ok(closed.recv()?)
+    }
+
     /// Wait for queued fixture writes and close the database before enumerating its files.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn close_fixture(self, timeout: Duration) -> anyhow::Result<()> {
         let (reply, closed) = mpsc::channel();
         anyhow::ensure!(
-            self.tx.send(Op::CloseFixture { reply }).is_ok(),
+            self.tx.send(Op::Close { reply }).is_ok(),
             "kline fixture writer disconnected"
         );
         closed.recv_timeout(timeout)?;
@@ -840,8 +849,7 @@ fn run(conn: rusqlite::Connection, rx: mpsc::Receiver<Op>, pruned: Arc<(Mutex<bo
         std::collections::HashSet::new();
     while let Ok(op) = rx.recv() {
         match op {
-            #[cfg(feature = "test-support")]
-            Op::CloseFixture { reply } => {
+            Op::Close { reply } => {
                 drop(conn);
                 let _ = reply.send(());
                 return;

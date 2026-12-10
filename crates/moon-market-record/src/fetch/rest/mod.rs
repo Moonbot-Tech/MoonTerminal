@@ -287,6 +287,44 @@ pub fn fetch_trades(
     }
 }
 
+/// Fetch one Binance Spot best bid and ask. The mid is a proxy for the unavailable mark.
+pub(crate) fn fetch_book_ticker(
+    agent: &ureq::Agent,
+    market: &str,
+) -> Result<crate::price::PriceSample, FetchError> {
+    clear_exchange_notice();
+    let response = agent
+        .get(super::venue_caps::BINANCE_SPOT_BOOK_TICKER_URL)
+        .query("symbol", market)
+        .call()
+        .map_err(|error| FetchError::Transient(error.to_string()))?;
+    let body = decode_and_classify(response, "binance book ticker", binance::classify)?;
+    let prices = body
+        .get("bidPrice")
+        .and_then(cell_number)
+        .zip(body.get("askPrice").and_then(cell_number));
+    match prices {
+        Some((bid, ask))
+            if bid.is_finite()
+                && ask.is_finite()
+                && bid > 0.0
+                && bid <= ask
+                && body.get("symbol").and_then(Value::as_str) == Some(market) =>
+        {
+            Ok(crate::price::PriceSample {
+                t_ms: crate::clock::now_unix_ms_i64(),
+                bid,
+                ask,
+                mark: f64::midpoint(bid, ask),
+                funding: None,
+            })
+        }
+        _ => Err(FetchError::Transient(
+            "binance book ticker: invalid quote".into(),
+        )),
+    }
+}
+
 /// Decode one response body and put it through that venue's classifier.
 ///
 /// The five GET venues repeat this exact sequence, differing only in which classifier runs and in

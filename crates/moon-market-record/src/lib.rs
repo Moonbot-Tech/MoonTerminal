@@ -8,6 +8,7 @@ pub mod hooks;
 pub mod ids;
 pub mod kline;
 pub mod price;
+pub mod recorder;
 pub mod settings;
 pub mod sqlite;
 pub mod store;
