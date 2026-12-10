@@ -502,6 +502,9 @@ pub struct SettingsView {
     /// Row key of the core whose card the Cores page shows. Re-validated by every rebuild of the
     /// core rows (`rebuild_conn`) and on every frame (`valid_selection`).
     conn_selected: Option<u64>,
+    /// The next row key `connections::build_conn` issues in this window: starts at 1 and only goes
+    /// up, so a rebuilt row never reuses a deleted row's key (see `build_conn`).
+    next_row_key: u64,
     /// Core and captured ownership form of the open server-command context menu.
     core_menu_open: Option<(u64, crate::backend::core_cmds::MenuForm)>,
     /// The backend's count of rows changed outside this window, as the Connections fields last
@@ -589,7 +592,8 @@ impl SettingsView {
         let iface = interface::build(&backend, window, cx);
         let lines = lines::build(&backend, window, cx);
         let badges = badges::build(&backend, window, cx);
-        let conn = connections::build_conn(&backend, window, cx);
+        let mut next_row_key = 1;
+        let conn = connections::build_conn(&backend, &mut next_row_key, window, cx);
         let security_ed = security::build(&backend, window, cx);
         let telegram_ed = telegram::build(&backend, window, cx);
         let mcp = station_mcp::McpEd::new(window, cx);
@@ -974,6 +978,7 @@ impl SettingsView {
             lines,
             badges,
             conn,
+            next_row_key,
             ui_zoom,
             trade_volume,
             theme_mode,
