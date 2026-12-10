@@ -79,7 +79,7 @@ pub(in crate::feed::live) fn apply_client_settings_edit(
         // Core behavior defaults still owned by the compact channel. The exit rules, icebergs and
         // blacklist moved to the safe-share channel with the settings popup's General tab, which is
         // the only place that edited them; `emu_mode` stayed because that channel is the ONLY one
-        // carrying it (see `shared_config::absorb`).
+        // carrying it.
         ClientSettingsEdit::UseStopMarket(on) => s.use_stop_market = on,
         ClientSettingsEdit::PanicIfPriceDrop(on) => s.panic_if_price_drop = on,
         ClientSettingsEdit::SignOrders(on) => s.sign_orders = on,

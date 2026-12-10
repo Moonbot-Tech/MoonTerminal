@@ -5,7 +5,7 @@
 //! because Moonbot keeps none of this in its Settings dialog — it sets these from the chart's own
 //! menus and from each window — so there is no Moonbot page to reproduce row for row. None of it
 //! changes this terminal; on a core without Moonbot's window this is the only place to set it.
-//! `moon_core::feed::ViewSettings` carries the fields and their meanings.
+//! `moon_core_settings::ViewSettings` carries the fields and their meanings.
 //!
 //! Rows are declared as data, one table per section, rather than written out as elements: the
 //! sections hold over a hundred rows, and a table keeps each row's id, caption, reader and writer on
@@ -21,7 +21,7 @@ use gpui::*;
 use moon_ui::{MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
-use moon_core::feed::{CoreConfig, ViewSettings};
+use moon_core_settings::{CoreConfig, ViewSettings};
 
 use crate::design;
 use crate::shell::editors::EditorStore;

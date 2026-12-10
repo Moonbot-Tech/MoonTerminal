@@ -8,6 +8,7 @@ experimental migration plans.
 ## Crates
 
 - `moon-core` — UI-agnostic core: connections, config, sessions, market state, reports.
+- `moon-core-settings` — MoonProto settings projections, masked edits, and a per-core write sequencer.
 - `moon-tape-model` — trade replay, verification, and strategy fitting from caller-supplied market data.
 - `moon-app` — GUI-free app rules: the Detects feed's admission rule (`moon_app::detects`) and
   manual trading (`moon_app::manual_trading` — order sizing and terms, exits, per-order stops,
@@ -1577,8 +1578,9 @@ then recheck on the ActiveLib runtime thread. New-order tickets are not exactly 
 server UIDs by the current wire protocol, so a send receipt never claims an exchange fill.
 
 Settings use the SDK's SharedConfig JSON catalog and exact-field patching, preserving unedited
-float bits and opaque tails. They share SharedConfigSequence with ordinary full edits and start
-only while compact writes are idle. Later compact writes and manual orders keep the existing
+float bits and opaque tails. The feed's `LiveSharedConfig` adapter uses the same
+`moon-core-settings` sequencer for automation and ordinary full edits. Automation starts only
+while compact writes are idle. Later compact writes and manual orders keep the existing
 one-way priority; an MCP observation never holds them behind a full-settings echo. Confirmation
 requires a new full snapshot. Unknown outcomes are not retried automatically. There is no
 server-side CAS, multi-core transaction or full-import rollback guarantee.

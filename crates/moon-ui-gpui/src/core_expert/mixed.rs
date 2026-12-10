@@ -6,7 +6,7 @@
 //! shape names the field the control writes, and giving every call site a field key would touch
 //! every row of every page. So the control asks here, with the setter it already has, and the
 //! answer is found by PROBING the setter against two configurations that disagree on every field
-//! (`moon_core::feed::ProbeBases`): the fields that moved are the ones it writes. One probe per
+//! (`moon_core_settings::ProbeBases`): the fields that moved are the ones it writes. One probe per
 //! control id for the life of the window — the setter of a given id never changes — so a frame
 //! costs a hash lookup per control.
 //!
@@ -23,7 +23,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use moon_core::feed::{CoreConfig, ProbeBases};
+use moon_core_settings::{CoreConfig, ProbeBases};
 
 /// The probe bases and everything learned from them, kept on the view between renders.
 #[derive(Default)]

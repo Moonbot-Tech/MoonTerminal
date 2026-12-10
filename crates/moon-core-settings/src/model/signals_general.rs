@@ -70,7 +70,7 @@ pub struct AutoStartSettings {
     /// The wire stores a `f64` fraction (0.9999 ≈ 23:59) whose precision exceeds one minute, so a
     /// blind round-trip through minutes would rewrite a value the user never touched. Applying an
     /// edit therefore writes the fraction back ONLY when the minute value actually changed; see
-    /// `feed::live::shared_config::apply_auto_start`.
+    /// `crate::wire::wire_writers::apply_auto_start`.
     pub work_time_from_min: u16,
     /// Window end as minutes since midnight, under the same round-trip rule as
     /// [`Self::work_time_from_min`].
@@ -162,7 +162,7 @@ pub struct AutoStartSettings {
 
 /// Hand-written for the reason [`GeneralSettings`]'s is, and this area needs it most: EIGHT of its
 /// fields come off the wire as `f64`, and one non-finite among them makes the area never equal
-/// itself — so `feed::live::shared_config` can neither confirm a write naming it nor recognise one
+/// itself — so `crate::sequence` can neither confirm a write naming it nor recognise one
 /// as already satisfied, and every such OK burns its whole retry budget.
 impl PartialEq for AutoStartSettings {
     fn eq(&self, other: &Self) -> bool {
@@ -305,7 +305,7 @@ impl PartialEq for BtcBlinkSettings {
 /// keeps `trailing_stop` and `panic_if_vol_drop` beside their levels, which is what lets a disabled
 /// rule remember the level it was disabled at.
 ///
-/// The rest of that page is [`crate::feed::OrderRulesSettings`], a SEPARATE area for one reason: the compact
+/// The rest of that page is [`crate::OrderRulesSettings`], a SEPARATE area for one reason: the compact
 /// popup does not draw those rows, and a surface may write only what it drew.
 #[derive(Debug, Clone)]
 pub struct GeneralSettings {
@@ -316,9 +316,11 @@ pub struct GeneralSettings {
     /// peak.
     pub trailing_on: bool,
     pub trailing_pct: f32,
-    /// `trading.panic_if_vol_drop` and `trading.vol_drop_level`: sell when the BID volume at the buy
-    /// price drops by this whole percentage.
+    /// `trading.panic_if_vol_drop`: the safe-share V-Stop flag.
     pub vstop_on: bool,
+    /// `trading.vol_drop_level`: the price offset from the buy price at which V-Stop monitors bid
+    /// volume. The [Main settings guide](https://moonbot.pro/documentation/settings-button/settings-main-tab)
+    /// describes the slider in percent of the buy price.
     pub vol_drop_level: i32,
     /// `trading.buy_iceberg` / `trading.sell_iceberg`.
     pub buy_iceberg: bool,
@@ -333,9 +335,9 @@ pub struct GeneralSettings {
     pub exclude_blacklisted_from_deltas: bool,
 }
 
-/// Hand-written for the reason [`crate::feed::SpecialSettings`]'s is: `take_profit_pct` comes off the wire as
+/// Hand-written for the reason [`crate::SpecialSettings`]'s is: `take_profit_pct` comes off the wire as
 /// `f64`, and a core holding a non-finite one must still compare equal to itself, or
-/// `feed::live::shared_config::edit_satisfied` is false for it forever and every OK on that core
+/// `crate::sequence::satisfaction::edit_satisfied` is false for it forever and every OK on that core
 /// burns its whole retry budget.
 impl PartialEq for GeneralSettings {
     fn eq(&self, other: &Self) -> bool {

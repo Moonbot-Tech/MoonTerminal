@@ -1,6 +1,6 @@
 use super::CoreChangeSet;
-use crate::feed::types::core_settings::tests::wire_default as base;
-use crate::feed::{CORE_FIELDS, CoreConfig, FieldMask, MoveRow, index_of};
+use crate::model::tests::wire_default as base;
+use crate::{CORE_FIELDS, CoreConfig, FieldMask, MoveRow, index_of};
 
 fn index(key: &str) -> usize {
     index_of(key).unwrap_or_else(|| panic!("{key} is in the table"))

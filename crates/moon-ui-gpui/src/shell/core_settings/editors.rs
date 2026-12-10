@@ -18,7 +18,7 @@ use std::collections::hash_map::Entry;
 use gpui::*;
 use moon_ui::{MoonInputEvent, MoonInputState, MoonSliderEvent, MoonSliderState};
 
-use moon_core::feed::CoreConfig;
+use moon_core_settings::CoreConfig;
 
 /// Editors and sliders one surface has built so far.
 #[derive(Default)]

@@ -18,8 +18,9 @@ use crate::feed::{
     CoreStartupState, CoreStartupStatus, CoreSysStatus, CoreTelegramActiveProxy,
     CoreTelegramAuthDetails, CoreTelegramCodeType, CoreTelegramError, CoreTelegramService,
     CoreTelegramState, EngineActionKind, EngineActionResult, LicenseState, MoonStreamerAction,
-    NewsSnapshot, OrderRow, OrderTrace, OrderTracePoint, ProfitState, RuntimeState, WalletKind,
+    NewsSnapshot, OrderRow, OrderTrace, OrderTracePoint, RuntimeState, WalletKind,
 };
+use moon_core_settings::ProfitState;
 
 mod client_edit;
 mod identity;

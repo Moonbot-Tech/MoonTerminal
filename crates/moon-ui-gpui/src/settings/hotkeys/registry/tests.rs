@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use moon_core::config::{GestureSlot, HotkeysConfig, KeySlot, MANUAL_STRATEGY_KEYS, MoveKindSlot};
-use moon_core::feed::{CoreHotkeyAction, CoreHotkeyLayout, GestureSettings};
+use moon_core_settings::{CoreHotkeyAction, CoreHotkeyLayout, GestureSettings};
 
 use super::super::pull::preview_core_hotkeys;
 use super::super::pull_gestures::{GestureTarget, preview_core_gestures};

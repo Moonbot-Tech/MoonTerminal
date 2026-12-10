@@ -12,7 +12,7 @@
 //! Eight of these fields are TAIL fields of the `visual` section — the five candle settings and
 //! the three AI-card ones. A core built before them sends a shorter block and moonproto fills its
 //! own defaults, so an edit of one of them there never echoes and the write exhausts its retries,
-//! the same trade-off [`crate::feed::OrderRulesSettings::deltas_by_trades`] states. Left untouched
+//! the same trade-off [`crate::OrderRulesSettings::deltas_by_trades`] states. Left untouched
 //! they cost nothing: the value sent is the value read.
 //!
 //! What is deliberately NOT here: the candle palettes, the drawing tools' colour arrays, the
@@ -411,11 +411,11 @@ pub struct ViewSettings {
     pub main_button: u8,
 }
 
-/// Hand-written for the reason [`crate::feed::SpecialSettings`]'s is: eleven of these come off the
+/// Hand-written for the reason [`crate::SpecialSettings`]'s is: eleven of these come off the
 /// wire as floats, and a core holding a non-finite one must still compare equal to itself.
 impl PartialEq for ViewSettings {
     fn eq(&self, other: &Self) -> bool {
-        // Destructured for the reason [`crate::feed::GeneralSettings`]'s is: a field added to the
+        // Destructured for the reason [`crate::GeneralSettings`]'s is: a field added to the
         // struct without a comparison here fails to compile.
         let Self {
             show_cross,

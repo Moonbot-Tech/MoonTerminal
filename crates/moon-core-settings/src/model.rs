@@ -2,28 +2,21 @@
 //! actually draws, plus read-only facts needed to decide manual-order eligibility.
 //!
 //! MoonProto carries core settings over TWO channels. The compact `ClientSettingsCommand` feeds the
-//! toolbar's frequently changed controls and is projected by [`super::ClientSettings`]. The full
+//! toolbar's frequently changed controls and is projected by `ClientSettings`. The full
 //! `SharedConfig` — around 530 fields across six sections — carries everything else, and the
 //! runtime already requests and retains it after `Ready` whether or not anything reads it. This
 //! module projects the slice of that snapshot the gear popup renders; adding a tab means adding
-//! fields here and to `feed::live::shared_config`'s read/write pair, never touching the transport.
+//! fields here and to the shared snapshot mapping.
 //!
 //! [`CoreConfig::manual`] is the one exception to "adding a tab": it is a BLOCK, not a UI tab —
 //! nothing renders it as a gear-popup page. It still follows the same "one field per protocol
 //! section rather than per UI tab" rule below, because the manual-trading toolbar and header
 //! controls need the same comparable, transport-agnostic shape every other section gets.
 //!
-//! Nothing here depends on moonproto: the mapping between these types and the wire sections lives
-//! in `feed::live::shared_config`, so the UI layer stays transport-agnostic like the rest of
-//! `feed::types`.
-//!
-//! [`CoreConfigEditRow`] breaks that layering in ONE place: it borrows `FieldMask` from
-//! `feed::live::shared_config`. `FieldMask` is a set of AREA flags over the types below and carries
-//! no transport of its own, so it belongs HERE beside [`CoreConfigArea`] rather than in the
-//! sequencer that happens to have introduced it. Moving it is the fix; until then this import is a
-//! stated exception rather than a precedent.
+//! The model carries comparable settings and edit events. The `wire` module maps them to and
+//! from MoonProto snapshots. [`FieldMask`] names the areas a write may touch.
 
-use crate::feed::FieldMask;
+use crate::FieldMask;
 
 /// Slice of the core's safe-share configuration the terminal renders.
 ///

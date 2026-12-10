@@ -2,7 +2,7 @@
 
 /// The rows of Moonbot's "Основные" page the compact gear popup does not draw.
 ///
-/// A SEPARATE area from [`crate::feed::GeneralSettings`] although it is the same Moonbot page, and the reason is
+/// A SEPARATE area from [`crate::GeneralSettings`] although it is the same Moonbot page, and the reason is
 /// the rule an area exists to serve: a surface may write only what it DREW. The compact popup draws
 /// the exits and the blacklist and nothing else, so a mask naming its page must not carry these
 /// rows — its OK would stamp them back from a frozen draft over whatever Moonbot changed
@@ -19,7 +19,7 @@ pub struct OrderRulesSettings {
     ///
     /// Moonbot's row reads "Добавить к трейлингу +X% за каждый % цены" and the wire calls the field
     /// the "trailing-stop floating percentage". The section's other trailing number,
-    /// `trailing_drop`, is the distance itself and is already [`crate::feed::GeneralSettings::trailing_pct`], so
+    /// `trailing_drop`, is the distance itself and is already [`crate::GeneralSettings::trailing_pct`], so
     /// this is the only candidate left for a row that ADDS to it.
     pub trailing_float: f64,
     /// `trading.auto_sell_partial`: per cent of a buy that has to be filled before the sell goes
@@ -49,7 +49,7 @@ pub struct OrderRulesSettings {
     pub dont_buy_new_coins: i32,
     /// `trading.deltas_by_trades`: compute the deltas from the trade stream rather than the book.
     ///
-    /// Two halves, like [`crate::feed::GeneralSettings::exclude_blacklisted_from_deltas`]: moonproto applies its
+    /// Two halves, like [`crate::GeneralSettings::exclude_blacklisted_from_deltas`]: moonproto applies its
     /// own copy to the terminal's retained analytics without asking the core
     /// (`streams().set_deltas_by_trades`), so committing this field must drive both or the two
     /// disagree until a restart.
@@ -60,7 +60,7 @@ pub struct OrderRulesSettings {
     /// nothing — the value sent is then the value read.
     ///
     /// The client half is applied locally either way, the same asymmetry
-    /// [`crate::feed::GeneralSettings::exclude_blacklisted_from_deltas`] has and for the same reason: it is
+    /// [`crate::GeneralSettings::exclude_blacklisted_from_deltas`] has and for the same reason: it is
     /// issued once the page has gone out, so the two halves cannot diverge the other way round.
     pub deltas_by_trades: bool,
     /// `signals.load_deep_history`: analyse every market's candle history when the core starts.
@@ -84,8 +84,8 @@ pub struct OrderRulesSettings {
     ///
     /// Here rather than with AutoStart although the wire files it under `auto_start_2`: Moonbot
     /// drew it on its "Основные" page until 7.73 N5 moved it to "Автостарт" under auto-update, and
-    /// [`crate::feed::AutoStartSettings`]'s writer sets `auto_start_2` field by field and never
-    /// this one — the precedent [`crate::feed::SpecialSettings::show_old_listing`] set — so the two
+    /// [`crate::AutoStartSettings`]'s writer sets `auto_start_2` field by field and never
+    /// this one — the precedent [`crate::SpecialSettings::show_old_listing`] set — so the two
     /// cannot collide. Where a page DRAWS it is the expert window's business, not the area's: that
     /// window follows N5 and puts it on its AutoStart page.
     ///
@@ -101,7 +101,7 @@ pub struct OrderRulesSettings {
     /// full snapshot — and moonproto then serializes that value into every full write to it,
     /// whichever page sent it. The core's full echo comes back without the field, so the write
     /// CONFIRMATION reads a missing flag as `false` — what such a core does at shutdown (see
-    /// [`OrderRulesSettings::agrees_in_effect`]). Otherwise every order-rules edit on it would read
+    /// `OrderRulesSettings::agrees_in_effect`). Otherwise every order-rules edit on it would read
     /// as not applied, while a tick of this row there still does, because that core will not
     /// cancel anything. `PartialEq` stays structural: the flag appearing or vanishing is a change
     /// the store must publish, since it turns this row live or dead.
@@ -277,11 +277,11 @@ impl OrderRulesSettings {
     }
 }
 
-/// Hand-written for the reason [`crate::feed::GeneralSettings`]'s is: `trailing_float`,
+/// Hand-written for the reason [`crate::GeneralSettings`]'s is: `trailing_float`,
 /// `fixed_trade_balance` and `stop_loss_pct` come off the wire as floats.
 impl PartialEq for OrderRulesSettings {
     fn eq(&self, other: &Self) -> bool {
-        // Destructured for the reason [`crate::feed::GeneralSettings`]'s is.
+        // Destructured for the reason [`crate::GeneralSettings`]'s is.
         let Self {
             trailing_float,
             auto_sell_partial,
@@ -350,9 +350,9 @@ impl OrderRulesSettings {
 /// Moonbot's Hotkeys page, "Orders Controls" tab: which mouse gesture places, moves and repositions
 /// an order, and how a bulk move lays out what it addresses.
 ///
-/// An area is a PAGE — see [`crate::feed::InterfaceSettings`] — but this one covers a BLOCK of its page rather
-/// than the whole of it. The rest of the Hotkeys page mirrors [`crate::feed::ManualSettings`], which no OK from
-/// a settings surface may write (see `feed::live::shared_config`'s module doc), so those rows stay
+/// An area is a PAGE — see [`crate::InterfaceSettings`] — but this one covers a BLOCK of its page rather
+/// than the whole of it. The rest of the Hotkeys page mirrors [`crate::ManualSettings`], which no OK from
+/// a settings surface may write (see `crate::sequence`), so those rows stay
 /// read-only while these are live.
 ///
 /// Every field is a raw Delphi ordinal, and the terminal already carries both lists: a gesture is

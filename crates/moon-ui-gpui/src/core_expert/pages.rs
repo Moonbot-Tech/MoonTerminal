@@ -3,8 +3,8 @@
 //! Each page reproduces its Moonbot original ROW FOR ROW, including the rows this terminal cannot
 //! fill: those are drawn and disabled rather than hidden, so the window can be read side by side
 //! with Moonbot's own dialog. What decides a row's fate is the projection
-//! (`moon_core::feed::CoreConfig`) and whether the field it stages into is in the table
-//! `moon_core::feed::CORE_FIELDS` — a control outside either is dead until both are widened, and
+//! (`moon_core_settings::CoreConfig`) and whether the field it stages into is in the table
+//! `moon_core_settings::CORE_FIELDS` — a control outside either is dead until both are widened, and
 //! drawing it as live would promise a value OK cannot carry.
 //!
 //! Controls that need a retained state (sliders, text fields) are declared as SPECS here and built
@@ -32,8 +32,8 @@ pub(super) use view::ViewSection;
 use gpui::*;
 use moon_ui::MoonPalette;
 
-use moon_core::feed::CoreConfig;
 use moon_core::session::CoreId;
+use moon_core_settings::CoreConfig;
 
 use crate::Backend;
 use crate::shell::editors::EditorStore;
