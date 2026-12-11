@@ -166,7 +166,7 @@ hotkeys.draw_triangle_hint: "Araç: üç tık — üçgenin üç köşesi (Moonb
 hotkeys.draw_channel: "Bölge"
 hotkeys.draw_channel_hint: "Araç: fiyatlara iki tık — grafik boyunca iki yatay çizgi arasında bir bölge; genişlik yüzdesi her iki çizgide de gösterilir."
 hotkeys.fig_delete: "Şekli sil"
-hotkeys.fig_delete_hint: "Tuş, imlecin altındaki şekli, orada şekil yoksa seçili şekli siler; hareket imlecin altındaki şekli siler. Yalnızca bu grafiğin şekilleri."
+hotkeys.fig_delete_hint: "Tuş imlecin altındaki şekli siler; orada şekil yoksa imlecin altındaki giriş emrini iptal eder, emir de yoksa seçili şekli siler. Hareket imlecin altındaki şekli siler. Yalnızca bu grafiğin şekilleri."
 hotkeys.fig_alert: "Seçili şekilde uyarı"
 hotkeys.fig_alert_hint: "Seçili şekilde grafik uyarısını kurar veya kaldırır (çekirdek fiyat kesişimini izler)."
 hotkeys.fig_undo: "Son şekli sil"

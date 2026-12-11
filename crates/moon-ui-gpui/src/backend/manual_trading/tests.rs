@@ -25,7 +25,7 @@ fn manual_quote_guard_covers_every_order_opening_route() {
     assert!(chart.contains("self.place_order_at_pos(pos, intent, cx)"));
     let cursor = &chart[chart.find("fn place_order_at_cursor(").unwrap()..];
     assert!(cursor.contains("self.place_order_at_pos("));
-    assert!(placement.contains("MoonNotification::warning(reason)"));
+    assert!(placement.contains("crate::hotkeys::warn_in_active_window(cx, reason)"));
 
     for root in [
         include_str!("../../shell/actions.rs"),

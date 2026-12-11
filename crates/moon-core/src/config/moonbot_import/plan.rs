@@ -158,7 +158,10 @@ fn map_ui_theme(mb: &MoonBotConfig, cur: &PlanContext, plan: &mut MoonBotImportP
 /// `None` means Terminal has no such action; those were removed on 2026-07-10 for want of a send
 /// command. `MakeShot` came back on 2026-08-18 without one — copying the chart to the clipboard
 /// asks nothing of the core — while `MakeShotBot` stays out: that slot shoots Moonbot's own
-/// window, which the Terminal does not have. `FitSells` stays unmapped for a different reason: moonproto's own shared config calls
+/// window, which the Terminal does not have. `NewLong` / `NewShort` go to the market-entry slots:
+/// Moonbot's key buys the fullscreen chart through the spread (#1398), and the Terminal's own
+/// `new_long` / `new_short` are a limit at the cursor price, a different action under the same name.
+/// `FitSells` stays unmapped for a different reason: moonproto's own shared config calls
 /// that slot "Fit sells to orderbook", which is not the price-band spread the Terminal's
 /// `sells_to_rect` performs, and Moonbot's "Sells to rectangle" has no slot among the 27 at all.
 fn action_target(action: ShortcutAction) -> Option<KeySlot> {
@@ -168,8 +171,8 @@ fn action_target(action: ShortcutAction) -> Option<KeySlot> {
         PanicSell => KeySlot::PanicSell,
         JoinSells => KeySlot::JoinSells,
         SwitchCharts => KeySlot::SwitchCharts,
-        NewLong => KeySlot::NewLong,
-        NewShort => KeySlot::NewShort,
+        NewLong => KeySlot::MarketEntryLong,
+        NewShort => KeySlot::MarketEntryShort,
         SplitOrder => KeySlot::SplitOrder,
         SplitOrderX => KeySlot::SplitOrderX,
         ShiftBuyUp => KeySlot::ShiftBuyUp,

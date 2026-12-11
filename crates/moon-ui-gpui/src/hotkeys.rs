@@ -685,10 +685,13 @@ pub const DISPATCH: &[Step] = &[
     Step::Slot(KeySlot::SplitOrder),
     Step::Slot(KeySlot::SplitOrderX),
     Step::Slot(KeySlot::SellsToRect),
-    Step::Slot(KeySlot::NewLong),
-    Step::Slot(KeySlot::NewShort),
+    // The market entries above the cursor rows: a Moonbot import or a core pull writes Moonbot's
+    // own New Long key into them, and that key is the shipped `new_long` default too. On a shared
+    // key the action Moonbot means fires, and the settings page marks the cursor row dead in red.
     Step::Slot(KeySlot::MarketEntryLong),
     Step::Slot(KeySlot::MarketEntryShort),
+    Step::Slot(KeySlot::NewLong),
+    Step::Slot(KeySlot::NewShort),
     Step::Slot(KeySlot::ShiftBuyUp),
     Step::Slot(KeySlot::ShiftBuyDown),
     Step::Slot(KeySlot::ShiftSellUp),
@@ -1528,11 +1531,13 @@ fn market_entry(
     }
 }
 
-/// Show a warning toast in the window that holds the keyboard — the one the key was pressed in.
+/// Show a warning toast in the window that holds the input — the one the key was pressed or the
+/// chart clicked in. The one copy of this step: the market-entry refusals and the chart's
+/// placement refusal both come through here.
 ///
-/// Deferred, because the callers run inside a `Backend` update whose own window may be mid-update
-/// too; the chart's placement refusal reaches its window the same way.
-fn warn_in_active_window(cx: &mut App, text: String) {
+/// Deferred, because the callers run inside an entity update (the backend's, the chart panel's)
+/// whose window may be mid-update too.
+pub(crate) fn warn_in_active_window(cx: &mut App, text: String) {
     let Some(handle) = cx.active_window() else {
         return;
     };

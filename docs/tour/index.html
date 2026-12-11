@@ -2682,8 +2682,8 @@ const HOTKEYS = [
       [
         "Ctrl+F10",
         {
-          "ru": "Скопировать график в буфер — только Windows, на диск ничего не пишется",
-          "en": "Copy the chart to the clipboard — Windows only, nothing is written to disk"
+          "ru": "Скопировать график в буфер — Windows и macOS 14.4+, на диск ничего не пишется",
+          "en": "Copy the chart to the clipboard — Windows and macOS 14.4+, nothing is written to disk"
         }
       ]
     ]
@@ -2739,8 +2739,8 @@ const HOTKEYS = [
       [
         "Tab / Delete",
         {
-          "ru": "На линии ордера на вход — отменить его; зажать и провести мышью — снять все входы под курсором; с выделенной фигурой Delete удаляет фигуру",
-          "en": "Over an entry order line — cancel it; hold and sweep to cancel every entry the pointer crosses; with a figure selected, Delete removes the figure"
+          "ru": "На линии ордера на вход — отменить его; зажать и провести мышью — снять все входы под курсором; Delete сначала удаляет фигуру под курсором, иначе отменяет ордер под курсором, а без ордера — выделенную фигуру",
+          "en": "Over an entry order line — cancel it; hold and sweep to cancel every entry the pointer crosses; Delete first removes a figure under the pointer, else cancels the order under it, and only with no order removes the selected figure"
         }
       ],
       [

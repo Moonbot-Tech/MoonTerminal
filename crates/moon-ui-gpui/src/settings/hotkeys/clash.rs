@@ -782,8 +782,9 @@ pub(super) fn bare_key(hotkeys: &HotkeysConfig, slot: KeySlot) -> Option<Clash> 
 
 /// The one pairing that is not a shadow although the order says it is.
 ///
-/// `fig_delete` ships on Delete, above the built-in cancel — and `Shell::on_hotkey` hands the press
-/// on to that cancel whenever no figure is selected, which is exactly why it may hold the key. The
+/// `fig_delete` ships on Delete, above the built-in cancel — and `hotkeys::fig_delete_or_cancel`
+/// hands the press on to that cancel whenever no figure is under the pointer (a selected figure is
+/// deleted only when the cancel found no order), which is exactly why it may hold the key. The
 /// exemption is for THAT pair only: the same slot on Escape or Ctrl+Shift+F10 has no such
 /// fall-through and really does end them.
 fn documented_fallback(slot: KeySlot, other: Holder) -> bool {
