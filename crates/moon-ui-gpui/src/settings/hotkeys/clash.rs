@@ -27,6 +27,14 @@
 //!   its leg holds an order, so two move rows on different orders pass the press between them
 //!   ([`move_rows_take_turns`]) and neither is dead.
 //!
+//! - **Single and double.** A modifier click answers at any click count, so Ctrl+Left fires on the
+//!   first press of a Ctrl double click AND on its second (`MouseGestureBinding::single_twin`). A
+//!   double-click row and its single twin on another row are therefore two gestures that share
+//!   presses: the double's first click always performs the single row, and its second goes to
+//!   whichever of the two the layer order offers it to first — exactly as if both held one gesture.
+//!   [`Clashes::mouse`] reads the twin's rows for that second press and names the first-click row
+//!   outright, because a double click that also moves a take profit is not visible from either row.
+//!
 //! A layer that answers only in a mode or over an object — drawing while a tool is armed, a context
 //! menu over its object — does not kill what sits below it: the press falls through everywhere the
 //! condition does not hold. Those two coexist, and the caption says so rather than crying wolf.
@@ -307,6 +315,11 @@ impl Clashes {
     /// A list rather than one line: a row can both TAKE its binding from a row below it and SHARE
     /// it with a layer that only answers over an object, and those are two different sentences
     /// about two different rivals. `table_row` prints one line per entry.
+    ///
+    /// The single/double twin (see the module header) adds its own sentences. A DOUBLE row whose
+    /// second click the twin takes too never fires; one that keeps its second click is told which
+    /// row its first click also performs. A SINGLE row is told where the second click of a double
+    /// goes, or that it takes that click from the double row.
     pub(super) fn mouse(&self, hotkeys: &HotkeysConfig, slot: GestureSlot) -> Vec<Clash> {
         // Nothing this row dispatches, nothing to caption. The index above uses the same reading, so
         // the two cannot disagree about which rows are even in the running — and they used to: a
@@ -315,28 +328,135 @@ impl Clashes {
         let Some(gesture) = hotkeys.firing_gesture(slot) else {
             return Vec::new();
         };
-        let layers = button_layers(gesture);
-        let mine = slot_layer(slot);
-        let rows = self
-            .gestures
-            .get(&gesture)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
+        let label = |other: GestureSlot| target_label(GestureTarget::Gesture(other));
         // Two values of the figure-delete dropdown never fire and no layer ORDER says so, so the
         // walk below cannot find them; seeded here and emitted by the same tail as every other kill.
-        let mut kills: Vec<String> = match mine {
-            Layer::FigDelete => dead_fig_delete_gesture(gesture)
-                .and_then(Layer::layer_name)
-                .map(|name| vec![t!(name).to_string()])
-                .unwrap_or_default(),
-            _ => Vec::new(),
+        let mut kills = dead_fig_delete_kills(slot, gesture);
+        let exact = self.contest(hotkeys, slot, gesture, self.rows(gesture), true);
+        kills.extend(exact.kills);
+        let wins = exact.wins;
+        let mut turns = exact.turns;
+        let beside = exact.beside;
+        // The twin's rows, contested for the second press of a double click.
+        let mut double_kills: Vec<String> = Vec::new();
+        let mut double_wins: Vec<String> = Vec::new();
+        let mut double_after: Vec<String> = Vec::new();
+        let mut first_click: Vec<String> = Vec::new();
+        if let Some(single) = gesture.single_twin() {
+            // This row is the double. Its second press is contested by the single rows; its first
+            // press goes to them alone, and that is the sentence neither row says on its own.
+            let rivals = self.rows(single);
+            let second = self.contest(hotkeys, slot, gesture, rivals, false);
+            double_kills = second.kills;
+            let rank = same_layer_rank(&self.order, slot);
+            for other in rivals.iter().copied().filter(|other| *other != slot) {
+                // A rival dead on its own gesture performs nothing on the first press either; the
+                // row that kills it is on that gesture too and is named in its place.
+                if self.dead_on(hotkeys, other, single) {
+                    continue;
+                }
+                // Two move rows on different orders take turns (#1370). A rival the move layer asks
+                // FIRST answers the first press exactly as it would answer the second, so the double
+                // reads as the one-gesture chain. A rival asked LATER moves its own orders on the
+                // first press even where this row's orders were the target: that is a side effect.
+                if move_rows_take_turns(hotkeys, slot, other) {
+                    if same_layer_rank(&self.order, other) < rank {
+                        turns.push(label(other));
+                    } else {
+                        first_click.push(label(other));
+                    }
+                    continue;
+                }
+                first_click.push(label(other));
+            }
+        } else if let Some(double) = gesture.double_twin() {
+            // This row is the single. Every press of the double answers it too, so its first press
+            // is never in question; only the second is.
+            let second = self.contest(hotkeys, slot, gesture, self.rows(double), false);
+            double_wins = second.wins;
+            double_after = second.kills;
+            double_after.extend(second.beside);
+            turns.extend(second.turns);
+        }
+        // A row that never answers has nothing else worth saying: the other captions describe where
+        // it still works, and it does not.
+        if !kills.is_empty() {
+            return vec![Clash {
+                severity: Severity::Shadowed,
+                text: t!("hotkeys.clash.gesture", rows = kills.join(", ")).to_string(),
+            }];
+        }
+        if !double_kills.is_empty() {
+            return vec![Clash {
+                severity: Severity::Shadowed,
+                text: t!("hotkeys.clash.double_taken", rows = double_kills.join(", ")).to_string(),
+            }];
+        }
+        let mut notes = Vec::new();
+        let mut note = |rows: &[String], key: &str| {
+            if !rows.is_empty() {
+                notes.push(Clash {
+                    severity: Severity::Shares,
+                    text: t!(key, rows = rows.join(", ")).to_string(),
+                });
+            }
         };
-        let mut wins: Vec<String> = Vec::new();
-        let mut beside: Vec<String> = Vec::new();
-        // Move rows this one passes the press to or takes it from, depending on which leg holds
-        // an order: see `move_rows_take_turns`.
-        let mut turns: Vec<String> = Vec::new();
+        note(&wins, "hotkeys.clash.wins_gesture");
+        note(&double_wins, "hotkeys.clash.double_wins");
+        note(&first_click, "hotkeys.clash.first_click");
+        note(&double_after, "hotkeys.clash.double_after");
+        note(&turns, "hotkeys.clash.move_chain");
+        note(&beside, "hotkeys.clash.shares_gesture");
+        notes
+    }
+
+    /// The rows holding one gesture, in dispatch order.
+    fn rows(&self, gesture: MouseGestureBinding) -> &[GestureSlot] {
+        self.gestures
+            .get(&gesture)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Whether a row never fires on `gesture` because something takes every press of it first.
+    ///
+    /// The twin reading needs it for the rival rows: a row dead on its own gesture performs nothing
+    /// on the first press of a double either.
+    fn dead_on(
+        &self,
+        hotkeys: &HotkeysConfig,
+        slot: GestureSlot,
+        gesture: MouseGestureBinding,
+    ) -> bool {
+        !dead_fig_delete_kills(slot, gesture).is_empty()
+            || !self
+                .contest(hotkeys, slot, gesture, self.rows(gesture), true)
+                .kills
+                .is_empty()
+    }
+
+    /// Walk one button's layers for a press `slot` answers on `gesture`, against `rows`.
+    ///
+    /// `rows` are the rows that answer the SAME press: the rows on this very gesture, or, for the
+    /// second press of a double click, the rows on its single twin. `with_chart_layers` adds the
+    /// layers with no row of their own — drawing, the menus, the ruler, the X-scale sync — which
+    /// [`ownerless_layer`] already answers for both twins at once, so the twin pass leaves them out
+    /// rather than naming them twice.
+    fn contest(
+        &self,
+        hotkeys: &HotkeysConfig,
+        slot: GestureSlot,
+        gesture: MouseGestureBinding,
+        rows: &[GestureSlot],
+        with_chart_layers: bool,
+    ) -> Contest {
+        let layers = button_layers(gesture);
+        let mine = slot_layer(slot);
+        let mut out = Contest::default();
         for layer in layers {
+            if !with_chart_layers && layer.layer_name().is_some() {
+                continue;
+            }
             // The ruler and the trading layers never meet: it starts on the plot only, and placement
             // and moves act in the order book only. Captioning Move Open "shares Shift with the
             // ruler" on every default install would describe a collision that cannot happen.
@@ -356,11 +476,11 @@ impl Clashes {
                 for other in layer_rows(*layer, rows, slot) {
                     let label = target_label(GestureTarget::Gesture(other));
                     if move_rows_take_turns(hotkeys, slot, other) {
-                        turns.push(label);
+                        out.turns.push(label);
                     } else if same_layer_rank(&self.order, other) < rank {
-                        kills.push(label);
+                        out.kills.push(label);
                     } else {
-                        wins.push(label);
+                        out.wins.push(label);
                     }
                 }
                 continue;
@@ -368,7 +488,7 @@ impl Clashes {
             let holders = layer_holders(*layer, rows, slot, gesture, self.ruler);
             match position {
                 // Above and unconditional: it takes every press and this row is dead.
-                Position::Above if layer.unconditional() => kills.extend(holders),
+                Position::Above if layer.unconditional() => out.kills.extend(holders),
                 // BELOW, and this row takes every press that layer would have seen. Two ways to
                 // do that, and the second is easy to miss: my layer answers unconditionally, OR we
                 // both need the same object and I am asked first — over that object the press never
@@ -383,40 +503,38 @@ impl Clashes {
                         || (layer_object(mine).is_some()
                             && layer_object(mine) == layer_object(*layer)) =>
                 {
-                    wins.extend(holders)
+                    out.wins.extend(holders)
                 }
                 // Above but conditional, or below a row that is itself conditional: both live.
-                _ => beside.extend(holders),
+                _ => out.beside.extend(holders),
             }
         }
-        // A row that never answers has nothing else worth saying: the other captions describe where
-        // it still works, and it does not.
-        if !kills.is_empty() {
-            return vec![Clash {
-                severity: Severity::Shadowed,
-                text: t!("hotkeys.clash.gesture", rows = kills.join(", ")).to_string(),
-            }];
-        }
-        let mut notes = Vec::new();
-        if !wins.is_empty() {
-            notes.push(Clash {
-                severity: Severity::Shares,
-                text: t!("hotkeys.clash.wins_gesture", rows = wins.join(", ")).to_string(),
-            });
-        }
-        if !turns.is_empty() {
-            notes.push(Clash {
-                severity: Severity::Shares,
-                text: t!("hotkeys.clash.move_chain", rows = turns.join(", ")).to_string(),
-            });
-        }
-        if !beside.is_empty() {
-            notes.push(Clash {
-                severity: Severity::Shares,
-                text: t!("hotkeys.clash.shares_gesture", rows = beside.join(", ")).to_string(),
-            });
-        }
-        notes
+        out
+    }
+}
+
+/// What one press does to a row, sorted by rival: the walk [`Clashes::contest`] makes.
+#[derive(Default)]
+struct Contest {
+    /// Rivals that take every such press from the row: it never fires on it.
+    kills: Vec<String>,
+    /// Rivals the row takes every such press from.
+    wins: Vec<String>,
+    /// Move rows that take turns with this one, by which leg holds an order.
+    turns: Vec<String>,
+    /// Rivals that answer elsewhere — over an object, in a mode — so both still fire.
+    beside: Vec<String>,
+}
+
+/// The layer named in the caption of a figure-delete row on a gesture it can never fire on, or
+/// nothing — see [`dead_fig_delete_gesture`].
+fn dead_fig_delete_kills(slot: GestureSlot, gesture: MouseGestureBinding) -> Vec<String> {
+    match slot_layer(slot) {
+        Layer::FigDelete => dead_fig_delete_gesture(gesture)
+            .and_then(Layer::layer_name)
+            .map(|name| vec![t!(name).to_string()])
+            .unwrap_or_default(),
+        _ => Vec::new(),
     }
 }
 

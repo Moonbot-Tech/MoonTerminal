@@ -104,6 +104,17 @@ pub struct HotkeysConfig {
     pub new_long: String,
     #[serde(default = "default_new_short")]
     pub new_short: String,
+    /// Moonbot's New Long proper: a long on the window's active market, priced through the spread
+    /// (`max(ask, last)` times a margin), whatever the pointer is over. `new_long` is the
+    /// terminal's limit at the cursor price, which only works inside the order-book strip.
+    ///
+    /// Unbound by default, as Moonbot ships its own, so serde's empty default leaves every existing
+    /// file exactly as it was: no backfill and no collision generation.
+    #[serde(default)]
+    pub market_entry_long: String,
+    /// The short twin of [`Self::market_entry_long`]: `min(bid, last)` divided by the margin.
+    #[serde(default)]
+    pub market_entry_short: String,
     #[serde(default = "default_split_order")]
     pub split_order: String,
     /// Moonbot's "Split to N (click to set)": splits into [`HotkeysConfig::split_n_parts`] parts
@@ -342,6 +353,8 @@ impl Default for HotkeysConfig {
             switch_charts: default_switch_charts(),
             new_long: default_new_long(),
             new_short: default_new_short(),
+            market_entry_long: String::new(),
+            market_entry_short: String::new(),
             split_order: default_split_order(),
             split_order_x: default_split_order_x(),
             sells_to_rect: default_sells_to_rect(),

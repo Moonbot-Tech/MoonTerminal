@@ -14,8 +14,7 @@ fn manual_quote_guard_covers_every_order_opening_route() {
     let placement = &chart[chart.find("fn place_order_at_pos(").unwrap()..];
     let terms = placement.find("b.manual_order_terms(").unwrap();
     for send in [
-        "b.queue_visible_stop(",
-        "b.session.place_order(",
+        "crate::hotkeys::send_manual_limit(",
         "b.session.place_pending_order(",
     ] {
         assert!(
@@ -44,12 +43,24 @@ fn manual_quote_guard_covers_every_order_opening_route() {
     }
     let hotkeys = include_str!("../../hotkeys.rs");
     assert!(hotkeys.contains("panel.place_order_at_cursor(short, pcx)"));
+    // The shared immediate send: the visible stop is queued before the order, and the market-entry
+    // key resolves its terms before reaching it, exactly like the chart click above.
+    let send = &hotkeys[hotkeys.find("fn send_manual_limit(").unwrap()..];
+    assert!(
+        send.find("b.queue_visible_stop(").unwrap() < send.find("b.session.place_order(").unwrap()
+    );
+    let entry = &hotkeys[hotkeys.find("fn market_entry(").unwrap()..];
+    assert!(
+        entry.find("b.manual_order_terms(").unwrap() < entry.find("send_manual_limit(b,").unwrap(),
+        "the market entry bypassed terms"
+    );
     let historical = include_str!("../../trade_window/hotkeys.rs");
     let route = &historical[historical.find("pub(super) fn route(").unwrap()..];
     let absorbed =
         &route[route.find("A::OrderSize(_)").unwrap()..route.find("impl TradeWindowView").unwrap()];
     assert!(absorbed.contains("| A::NewLong"));
     assert!(absorbed.contains("| A::NewShort"));
+    assert!(absorbed.contains("| A::MarketEntry { .. }"));
     assert!(absorbed.contains("=> None"));
     let firetest = include_str!("../../firetest/stages/order_cancel.rs");
     assert!(

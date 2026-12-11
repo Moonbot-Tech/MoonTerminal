@@ -30,6 +30,7 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, KeystrokeEvent,
     Modifiers, ModifiersChangedEvent, Window,
 };
+use moon_app::manual_trading::ManualOrderTerms;
 use moon_core::config::{HotkeysConfig, KeySlot, SHIFT_PERCENT, SPLIT_ORDER_PARTS};
 use moon_core::feed::ClientSettingsEdit;
 use moon_core::figures::FigureTool;
@@ -120,6 +121,16 @@ pub enum HotkeyAction {
     NewLong,
     /// Place a manual short order at the hovered chart price through the caller.
     NewShort,
+    /// Moonbot's own New Long / New Short: one crossing limit on the caller's target market,
+    /// priced through the spread rather than at the pointer, so it works wherever the pointer is.
+    ///
+    /// Handled in [`apply`] like Panic Sell, against the same `target`. The wire has no market
+    /// order type (`NewOrderParams` always carries a price), and Moonbot's own command is a priced
+    /// limit too — see [`market_entry_price`].
+    MarketEntry {
+        /// Position side: `false` Long, `true` Short.
+        short: bool,
+    },
     /// Select or toggle a drawing tool in the global figure state.
     FigTool(FigureTool),
     /// Cycle to the next drawing tool and keep drawing mode enabled.
@@ -531,6 +542,7 @@ impl HotkeyAction {
                 | Self::SellsToRect
                 | Self::NewLong
                 | Self::NewShort
+                | Self::MarketEntry { .. }
                 | Self::JoinSells
                 | Self::PanicSell
                 | Self::PanicSellOne
@@ -675,6 +687,8 @@ pub const DISPATCH: &[Step] = &[
     Step::Slot(KeySlot::SellsToRect),
     Step::Slot(KeySlot::NewLong),
     Step::Slot(KeySlot::NewShort),
+    Step::Slot(KeySlot::MarketEntryLong),
+    Step::Slot(KeySlot::MarketEntryShort),
     Step::Slot(KeySlot::ShiftBuyUp),
     Step::Slot(KeySlot::ShiftBuyDown),
     Step::Slot(KeySlot::ShiftSellUp),
@@ -729,6 +743,8 @@ pub fn action_of(slot: KeySlot, hk: &HotkeysConfig) -> HotkeyAction {
         KeySlot::SwitchCharts => A::SwitchCharts,
         KeySlot::NewLong => A::NewLong,
         KeySlot::NewShort => A::NewShort,
+        KeySlot::MarketEntryLong => A::MarketEntry { short: false },
+        KeySlot::MarketEntryShort => A::MarketEntry { short: true },
         KeySlot::SplitOrder => A::SplitOrder {
             parts: SPLIT_ORDER_PARTS,
         },
@@ -1268,6 +1284,12 @@ pub fn apply(
             Some((core, market)) => shift_orders(b, core, &market, sell, up),
             None => false,
         },
+        // Consumed with or without a target: a press that sends nothing says why on screen rather
+        // than falling through, which is exactly the silence #1398 reported about New Long.
+        A::MarketEntry { short } => {
+            market_entry(b, bcx, target, short);
+            true
+        }
         // Arms the draw; it sends nothing by itself, so it needs no target. The band is placed on
         // the chart that is clicked, and THAT chart's market is the one the command addresses.
         A::SellsToRect => {
@@ -1295,6 +1317,231 @@ pub fn apply(
         | A::CloseActiveChart
         | A::ChartShot => false,
     }
+}
+
+/// How far through the touch Moonbot's New Long prices its order on a futures market: 0.3%.
+///
+/// Quoted from `TCryptoPumpTool.ActionNewLongExecute` in GitHub #1398, together with
+/// [`MARKET_ENTRY_SPOT_FACTOR`]. The margin is what turns a limit into a market entry: it has to
+/// cross the book by enough to fill against a quote that may be a couple of seconds old.
+pub(crate) const MARKET_ENTRY_FUTURES_FACTOR: f64 = 1.003;
+
+/// The same margin on a spot market: 2%.
+pub(crate) const MARKET_ENTRY_SPOT_FACTOR: f64 = 1.02;
+
+/// The limit price of a market entry, as Moonbot's New Long computes it.
+///
+/// A long crosses at `max(ask, last) * factor` and a short at `min(bid, last) / factor`: the worse
+/// of the touch and the last trade for the trader, moved further through the book by the margin,
+/// so the order fills now rather than resting.
+///
+/// The touch is REQUIRED; the last trade is optional. Without the touch there is nothing to cross:
+/// a long priced off the last trade alone may rest below the ask, and the order's exits would be
+/// measured from that invented price — `manual_expected_fill` returns its input unchanged when the
+/// quote has no side to compare with, so a 1% stop on a spot long would sit above the market and
+/// trigger at once. Moonbot sends nothing in the same case for a short (`min(0, last) = 0`).
+///
+/// Args:
+///     short: Position side.
+///     futures: Whether the market is a derivative, which picks the margin.
+///     touch: The best ask for a long, the best bid for a short.
+///     last: The last trade price.
+///
+/// Returns:
+///     The limit price, or `None` when neither input is a usable price.
+pub(crate) fn market_entry_price(
+    short: bool,
+    futures: bool,
+    touch: Option<f64>,
+    last: Option<f64>,
+) -> Option<f64> {
+    let live = |p: &f64| p.is_finite() && *p > 0.0;
+    let touch = touch.filter(live)?;
+    let reference = match last.filter(live) {
+        Some(last) if short => touch.min(last),
+        Some(last) => touch.max(last),
+        None => touch,
+    };
+    let factor = if futures {
+        MARKET_ENTRY_FUTURES_FACTOR
+    } else {
+        MARKET_ENTRY_SPOT_FACTOR
+    };
+    Some(if short {
+        reference / factor
+    } else {
+        reference * factor
+    })
+}
+
+/// Send one immediate manual order with the stop the trader sees — the one send step every manual
+/// entry shares, the chart's placement click and the market-entry key alike.
+///
+/// The visible stop is queued before the order because it attaches to whatever order appears next
+/// in this market; a send that fails takes it back, or it would land on somebody else's next order.
+/// Only a stop THIS call queued is cancelled: the queue keeps one entry per order, and popping one
+/// that was never pushed would take an earlier order's stop instead.
+///
+/// Args:
+///     b: Backend holding the session and the manual-trading state.
+///     core: Core the order goes to.
+///     market: Market it is placed on.
+///     price: Limit price.
+///     short: Position side.
+///     terms: Size, strategy and exits resolved for this order by `Backend::manual_order_terms`.
+///
+/// Returns:
+///     The session's answer: `Ok` means queued for the core, not filled.
+pub(crate) fn send_manual_limit(
+    b: &mut Backend,
+    core: CoreId,
+    market: &str,
+    price: f64,
+    short: bool,
+    terms: &ManualOrderTerms,
+) -> anyhow::Result<()> {
+    let queued_stop = b.queue_visible_stop(core, market, price, short, terms.exit);
+    let sent = b.session.place_order(
+        core,
+        market.to_string(),
+        short,
+        price,
+        terms.size_base,
+        terms.strategy_id,
+        terms.exit,
+        terms.planned_sell.unwrap_or(0.0),
+        terms.sync_exit,
+    );
+    if sent.is_err() && queued_stop {
+        b.cancel_pending_stop(core, market);
+    }
+    sent
+}
+
+/// Place Moonbot's New Long / New Short on the caller's target market (#1398).
+///
+/// The market is the one Panic Sell acts on — `apply`'s `target` — and the price never comes from
+/// the pointer: [`market_entry_price`] reads the core's quote and the last trade. Size, strategy
+/// and exits come from `Backend::manual_order_terms`, the same resolution a chart click uses, and
+/// the send is [`send_manual_limit`], the same step.
+///
+/// Every way this press can send nothing is put on screen as well as in the log. A key gives no
+/// visual feedback of its own, and a silent refusal is what the issue's traders read as "the
+/// hotkey does not work".
+fn market_entry(
+    b: &mut Backend,
+    cx: &mut Context<Backend>,
+    target: Option<(CoreId, String)>,
+    short: bool,
+) {
+    let side = if short { "short" } else { "long" };
+    let Some((core, market)) = target else {
+        log::warn!("market entry {side}: no active chart market, nothing sent");
+        warn_in_active_window(
+            cx,
+            rust_i18n::t!("hotkeys.market_entry.no_market").to_string(),
+        );
+        return;
+    };
+    let kind = b
+        .session
+        .core_venues()
+        .get(&core)
+        .and_then(|venue| venue.resolved())
+        .map(|venue| venue.kind);
+    let futures = match kind {
+        Some(moon_core::venue::MarketKind::Spot) => false,
+        Some(moon_core::venue::MarketKind::Futures | moon_core::venue::MarketKind::Quarterly) => {
+            true
+        }
+        // The margin differs almost sevenfold between the two, so guessing is not an option: a
+        // spot margin on a futures market crosses 2% deep, a futures one on spot may not fill.
+        None => {
+            log::warn!(
+                "market entry {side}: core={} market={market} has no known market type yet, \
+                 nothing sent",
+                moon_core::feed::core_label(core)
+            );
+            warn_in_active_window(
+                cx,
+                rust_i18n::t!("hotkeys.market_entry.no_venue", market = market).to_string(),
+            );
+            return;
+        }
+    };
+    let source = b.session.market_source();
+    let touch = source.touch_price(core, &market, !short);
+    let last = source.latest_price(core, &market).ok().map(f64::from);
+    let Some(price) = market_entry_price(short, futures, touch, last) else {
+        log::warn!(
+            "market entry {side}: core={} market={market} has no {} in the core's quote, \
+             nothing sent",
+            moon_core::feed::core_label(core),
+            if short { "bid" } else { "ask" }
+        );
+        warn_in_active_window(
+            cx,
+            rust_i18n::t!("hotkeys.market_entry.no_price", market = market).to_string(),
+        );
+        return;
+    };
+    let terms = match b.manual_order_terms(core, &market, price, short, None) {
+        Ok(Some(terms)) => terms,
+        // Already in the trader's words: the same refusal a chart click shows.
+        Err(reason) => {
+            log::warn!("market entry {side} refused: {reason}");
+            warn_in_active_window(cx, reason);
+            return;
+        }
+        // The guard that refused logged its own reason on the line above.
+        Ok(None) => {
+            log::warn!(
+                "market entry {side}: core={} market={market} has no order terms — see the \
+                 refusal above",
+                moon_core::feed::core_label(core)
+            );
+            warn_in_active_window(
+                cx,
+                rust_i18n::t!("hotkeys.market_entry.no_terms", market = market).to_string(),
+            );
+            return;
+        }
+    };
+    match send_manual_limit(b, core, &market, price, short, &terms) {
+        Ok(()) => log::info!(
+            "market entry: core={} market={market} side={side} price={price:.8} touch={touch:?} \
+             last={last:?} futures={futures} size={} usd={:?}",
+            moon_core::feed::core_label(core),
+            terms.size_base,
+            terms.size_usd,
+        ),
+        Err(error) => {
+            log::warn!(
+                "market entry failed: core={} market={market} price={price:.8}: {error:#}",
+                moon_core::feed::core_label(core)
+            );
+            warn_in_active_window(
+                cx,
+                rust_i18n::t!("hotkeys.market_entry.failed", market = market).to_string(),
+            );
+        }
+    }
+}
+
+/// Show a warning toast in the window that holds the keyboard — the one the key was pressed in.
+///
+/// Deferred, because the callers run inside a `Backend` update whose own window may be mid-update
+/// too; the chart's placement refusal reaches its window the same way.
+fn warn_in_active_window(cx: &mut App, text: String) {
+    let Some(handle) = cx.active_window() else {
+        return;
+    };
+    cx.defer(move |app| {
+        let _ = handle.update(app, |_, window, app| {
+            use moon_ui::MoonWindowExt as _;
+            window.push_notification(moon_ui::MoonNotification::warning(text), app);
+        });
+    });
 }
 
 /// Spread the market's sell orders across a price band, as Moonbot's "sells to rectangle" does.
