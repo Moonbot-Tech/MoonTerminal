@@ -1020,8 +1020,10 @@ impl SettingsView {
                     let blocked =
                         approval_block(busy, typed_code.trim().is_empty(), &chosen, requested);
                     let disabled = blocked.is_some();
+                    // Why Approve is off goes UNDER the button (issue #1342): above it, the line
+                    // left with the first typed character of the code and Approve jumped up just
+                    // as the pointer headed for it.
                     consent = consent
-                        .children(blocked.map(|hint| div().text_color(muted).child(hint)))
                         .child(
                             MoonButton::new("mcp-approve")
                                 .label(t!("station_mcp.approve").to_string())
@@ -1040,7 +1042,8 @@ impl SettingsView {
                                     drop_write_scopes(&mut this.mcp.access);
                                     cx.notify();
                                 })),
-                        );
+                        )
+                        .children(blocked.map(|hint| div().text_color(muted).child(hint)));
                 }
                 consent_column = Some(mcp_column(MCP_CONSENT_W, cx).child(consent));
             }

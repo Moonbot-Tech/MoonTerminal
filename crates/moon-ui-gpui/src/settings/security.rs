@@ -366,18 +366,71 @@ fn password_row(
         )
 }
 
-/// Build the red "the two fields differ" line, or nothing while there is nothing to compare.
+/// What a password card's feedback slot says, and in which colour, or `None` while calm.
 ///
-/// Silent until the confirmation has content: complaining about a mismatch after the first typed
-/// character is noise, since every partially typed confirmation differs.
-fn mismatch_line(cx: &App, value: &str, confirm: &str) -> Option<AnyElement> {
-    let p = MoonPalette::active(cx);
-    (!confirm.is_empty() && confirm != value).then(|| {
-        div()
-            .text_color(rgba_from(p.red, 1.0))
-            .child(t!("security.mismatch").to_string())
-            .into_any_element()
-    })
+/// The live "the two fields differ" outranks the card's last Save rejection (empty, mismatched or
+/// too weak — the only outcomes addressed to a card; a written or failed save is page-level): it
+/// describes what is typed now, and the rejection comes back as soon as the two fields agree
+/// again. The mismatch stays silent until the confirmation has content: complaining after the
+/// first typed character is noise, since every partially typed confirmation differs.
+///
+/// Args:
+///     value: The password field's text.
+///     confirm: The confirmation field's text.
+///     status: The last security outcome addressed to this card, if any.
+///     p: Active palette supplying the danger and success colours.
+///
+/// Returns:
+///     The sentence and its colour, or `None` when there is nothing to say.
+fn feedback_line(
+    value: &str,
+    confirm: &str,
+    status: Option<&SecurityStatus>,
+    p: MoonPalette,
+) -> Option<(String, u32)> {
+    if !confirm.is_empty() && confirm != value {
+        return Some((t!("security.mismatch").to_string(), p.red));
+    }
+    status.map(|status| status_text(status, p))
+}
+
+/// A security outcome's sentence and colour: danger for an error, success otherwise.
+fn status_text(status: &SecurityStatus, p: MoonPalette) -> (String, u32) {
+    let color = if status.error { p.red } else { p.green };
+    (t!(status.key).to_string(), color)
+}
+
+/// The one line under a card's fields that reports on them, ALWAYS rendered while the card is on
+/// (issue #1342).
+///
+/// The mismatch used to be inserted while the confirmation was typed and a Save rejection after a
+/// click on Save, and each time the card grew and everything below it moved — the second card's
+/// fields and the machines row with them. A text that empties keeps the slot one line tall, so the
+/// usual messages appear in place. The inner text carries its own selector only while it says
+/// something, which is how the layout probe tells the two states apart.
+///
+/// Args:
+///     id: The card's `debug_selector`, prefixing the slot's own.
+///     line: What [`feedback_line`] returned.
+///
+/// Returns:
+///     The slot.
+fn feedback_slot(id: &'static str, line: Option<(String, u32)>) -> AnyElement {
+    let (text, color) = line.unwrap_or_default();
+    let speaking = !text.is_empty();
+    div()
+        .debug_selector(move || format!("{id}-feedback"))
+        .w_full()
+        .min_w_0()
+        .child(
+            div()
+                .when(speaking, |line| {
+                    line.debug_selector(move || format!("{id}-feedback-text"))
+                })
+                .text_color(rgba_from(color, 1.0))
+                .child(text),
+        )
+        .into_any_element()
 }
 
 impl SettingsView {
@@ -425,8 +478,15 @@ impl SettingsView {
                 )
                 .into_any_element(),
             );
-            rows.extend(mismatch_line(cx, &value, &confirm));
-            rows.extend(self.security_status_line(cx, Some(Block::Launch)));
+            rows.push(feedback_slot(
+                "security-launch-card",
+                feedback_line(
+                    &value,
+                    &confirm,
+                    self.security_status(Some(Block::Launch)),
+                    MoonPalette::active(cx),
+                ),
+            ));
         }
         password_card(
             "security-launch-card",
@@ -468,8 +528,10 @@ impl SettingsView {
                 )
                 .into_any_element(),
             );
-            rows.extend(mismatch_line(cx, &value, &confirm));
-            rows.extend(self.security_status_line(cx, Some(Block::File)));
+            rows.push(feedback_slot(
+                "security-file-card",
+                feedback_line(&value, &confirm, self.security_status(Some(Block::File)), p),
+            ));
             rows.push(unrecoverable_alert());
         }
         password_card(
@@ -566,15 +628,18 @@ impl SettingsView {
         );
     }
 
+    /// The last security outcome when it is addressed to `block`, or `None`.
+    fn security_status(&self, block: Option<Block>) -> Option<&SecurityStatus> {
+        self.security.status.as_ref().filter(|s| s.block == block)
+    }
+
     /// Build the message line for one anchor, or nothing when the last action said nothing there.
     fn security_status_line(&self, cx: &Context<Self>, block: Option<Block>) -> Option<AnyElement> {
-        let p = MoonPalette::active(cx);
-        let status = self.security.status.as_ref().filter(|s| s.block == block)?;
-        let color = if status.error { p.red } else { p.green };
+        let (text, color) = status_text(self.security_status(block)?, MoonPalette::active(cx));
         Some(
             div()
                 .text_color(rgba_from(color, 1.0))
-                .child(t!(status.key).to_string())
+                .child(text)
                 .into_any_element(),
         )
     }

@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Render,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
@@ -130,6 +131,69 @@ fn the_probe_fails_overlap_and_clipping_and_passes_a_clean_column(cx: &mut gpui:
             .into_any_element()
     });
     assert_eq!(probe_once(cx, (860.0, 620.0), &clean, &clean_spec), Ok(()));
+}
+
+/// Catches an anchor check that passes everything: a note inserted ABOVE a button must fail it, the
+/// same note inserted BELOW must pass, and a marker drawn in the calm state must fail as proof that
+/// the two draws were not the two states.
+#[gpui::test]
+fn the_anchor_check_fails_a_pushed_control_and_passes_a_note_below(cx: &mut gpui::TestAppContext) {
+    use super::{AnchorSpec, anchors_hold};
+    cx.update(moon_ui::init);
+    let _locale = crate::test_locale::force("en");
+    let note = || {
+        div()
+            .debug_selector(|| "probe-note".into())
+            .child(LONG)
+            .into_any_element()
+    };
+    let button = || {
+        div()
+            .w(px(80.0))
+            .h(px(24.0))
+            .debug_selector(|| "probe-aim".into())
+    };
+    let block = |above: bool| {
+        move |window: &mut Window, cx: &mut Context<Host>, body: (f32, f32), transient: bool| {
+            host(move |_, _, _| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .when(above && transient, |col| col.child(note()))
+                    .child(button())
+                    .when(!above && transient, |col| col.child(note()))
+                    .into_any_element()
+            })(window, cx, body)
+        }
+    };
+    let spec = AnchorSpec {
+        marker: Some("probe-note"),
+        anchors: vec!["probe-aim"],
+    };
+    let pushed = anchors_hold(cx, (860.0, 620.0), &block(true), &spec);
+    assert!(
+        pushed.as_ref().is_err_and(|e| e.contains("probe-aim")),
+        "{pushed:?}"
+    );
+    assert_eq!(
+        anchors_hold(cx, (860.0, 620.0), &block(false), &spec),
+        Ok(())
+    );
+    let always = |window: &mut Window, cx: &mut Context<Host>, body: (f32, f32), _: bool| {
+        host(move |_, _, _| {
+            div()
+                .flex()
+                .flex_col()
+                .child(button())
+                .child(note())
+                .into_any_element()
+        })(window, cx, body)
+    };
+    let calm_marker = anchors_hold(cx, (860.0, 620.0), &always, &spec);
+    assert!(
+        calm_marker.as_ref().is_err_and(|e| e.contains("calm")),
+        "{calm_marker:?}"
+    );
 }
 
 /// The pages whose names make the longest dirty sentence.

@@ -417,22 +417,38 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                         )
                     })),
             )
-            // A sentence, not a short label: it wraps instead of pushing past a narrow card.
-            .children((*stopping).then(|| {
-                prose(
-                    t!("analytics.ticks.sum.stopping").to_string(),
-                    p.text_muted,
-                    cx,
-                )
-            }))
-            .child(h_flex().child(button(
-                "an-ticks-sum-stop",
-                "analytics.ticks.sum.stop",
-                MoonButtonVariant::Soft,
-                !*stopping,
-                acts.stop.clone(),
-                cx,
-            )));
+            // "Stopping…" goes BESIDE Stop, never above it (issue #1342): above, it appeared at the
+            // moment of the click and pushed the button down from under the pointer. Stop opens
+            // the row and is pinned to its top, so a sentence that wraps to more lines than the
+            // button is tall grows the row downward and never re-centres the button.
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(design::ui_px(cx, 8.0))
+                    .child(
+                        button(
+                            "an-ticks-sum-stop",
+                            "analytics.ticks.sum.stop",
+                            MoonButtonVariant::Soft,
+                            !*stopping,
+                            acts.stop.clone(),
+                            cx,
+                        )
+                        .flex_none()
+                        .self_start(),
+                    )
+                    // A sentence, not a short label: it wraps instead of pushing past a narrow
+                    // card.
+                    .children((*stopping).then(|| {
+                        prose(
+                            t!("analytics.ticks.sum.stopping").to_string(),
+                            p.text_muted,
+                            cx,
+                        )
+                        .flex_1()
+                    })),
+            );
     } else {
         if m.train.is_some() || m.holdout.is_some() {
             let unit = crate::analytics::pnl_unit_label();

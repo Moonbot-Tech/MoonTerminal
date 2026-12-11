@@ -1,6 +1,8 @@
 //! Layout probe for Settings pages: draws a page builder in the geometry the real window gives
 //! its body, in every language and at the wide and the minimum window size, and checks that
-//! nothing escapes its container, nothing is clipped and nothing overlaps.
+//! nothing escapes its container, nothing is clipped and nothing overlaps. [`sweep_anchors`]
+//! draws one block twice, calm and with a transient line, and checks that the controls the user
+//! aims at keep their place (issue #1342).
 //!
 //! Every reworked page ships one [`sweep`] over its builder with a synthetic model. A page cannot
 //! be built in a test as a whole `SettingsView` (it needs a `Backend`), so the probe lays out free
@@ -386,6 +388,28 @@ pub(super) fn probe_once<V: Probed>(
     spec: &ProbeSpec,
 ) -> Result<(), String> {
     LABELS.with(|labels| labels.borrow_mut().clear());
+    let (window, mut visual) = drawn(cx, size, make);
+    let scroll = window
+        .update(&mut visual, |view, _, _| view.scroll())
+        .expect("probe window open");
+    check(&mut visual, scroll.as_ref(), spec)?;
+    check_words(&mut visual)
+}
+
+/// Open `make`'s view at `size` and draw it three times: layout settles over frames.
+///
+/// Args:
+///     cx: Test context.
+///     size: Window size the body box is derived from.
+///     make: Builds the probe view for a body box `(width, viewport height)`.
+///
+/// Returns:
+///     The window and its drawn test context.
+fn drawn<V: Probed>(
+    cx: &mut TestAppContext,
+    size: (f32, f32),
+    make: &impl Fn(&mut Window, &mut Context<V>, (f32, f32)) -> V,
+) -> (WindowHandle<V>, VisualTestContext) {
     let window = cx.open_window(gpui::size(px(size.0), px(size.1)), |window, cx| {
         let body = body_box(size, cx);
         make(window, cx, body)
@@ -396,11 +420,97 @@ pub(super) fn probe_once<V: Probed>(
             let _ = window.draw(cx);
         });
     }
-    let scroll = window
-        .update(&mut visual, |view, _, _| view.scroll())
-        .expect("probe window open");
-    check(&mut visual, scroll.as_ref(), spec)?;
-    check_words(&mut visual)
+    (window, visual)
+}
+
+/// What one anchor-stability run checks: the same block drawn calm and with its transient line
+/// (a validation note, a save result, a "why it is off" hint), issue #1342.
+#[derive(Default)]
+pub(super) struct AnchorSpec {
+    /// Laid out only while the transient line speaks: it must be absent from the calm draw and
+    /// present in the transient one, which proves the two draws really are the two states.
+    /// `None` when the fixture's own model difference is the proof.
+    pub(super) marker: Option<&'static str>,
+    /// Controls the user aims at, whose rectangles must be identical in both draws (0.5 px
+    /// tolerance): the transient line may not push them.
+    pub(super) anchors: Vec<&'static str>,
+}
+
+/// Draw `make` calm and transient at `size` and require every anchor to keep its rectangle.
+///
+/// Args:
+///     cx: Test context.
+///     size: Window size the body box is derived from.
+///     make: Builds the probe view for a body box and the state, `true` meaning transient.
+///     spec: The marker and the anchors.
+///
+/// Returns:
+///     `Err` naming the first anchor that moved, or the marker in the wrong draw.
+pub(super) fn anchors_hold<V: Probed>(
+    cx: &mut TestAppContext,
+    size: (f32, f32),
+    make: &impl Fn(&mut Window, &mut Context<V>, (f32, f32), bool) -> V,
+    spec: &AnchorSpec,
+) -> Result<(), String> {
+    let mut rects = Vec::with_capacity(2);
+    for transient in [false, true] {
+        let (_, mut visual) = drawn(cx, size, &|window, cx, body| {
+            make(window, cx, body, transient)
+        });
+        if let Some(marker) = spec.marker
+            && visual.debug_bounds(marker).is_some() != transient
+        {
+            let state = if transient { "transient" } else { "calm" };
+            return Err(format!("{marker} is wrong in the {state} draw"));
+        }
+        let drawn = spec
+            .anchors
+            .iter()
+            .map(|sel| bounds(&mut visual, sel))
+            .collect::<Result<Vec<_>, _>>()?;
+        rects.push(drawn);
+    }
+    let tol = 0.5;
+    for (sel, (calm, transient)) in spec.anchors.iter().zip(rects[0].iter().zip(&rects[1])) {
+        let moved = [
+            calm.origin.x - transient.origin.x,
+            calm.origin.y - transient.origin.y,
+            calm.size.width - transient.size.width,
+            calm.size.height - transient.size.height,
+        ]
+        .into_iter()
+        .any(|delta| f32::from(delta).abs() > tol);
+        if moved {
+            return Err(format!(
+                "{sel} moves when the transient line appears ({calm:?} -> {transient:?})"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// [`anchors_hold`] over the given window sizes, every language; panics on the first failure.
+///
+/// Args:
+///     cx: Test context.
+///     sizes: The window sizes to draw at.
+///     make: Builds the probe view for a body box and the state, `true` meaning transient.
+///     spec: The marker and the anchors.
+pub(super) fn sweep_anchors<V: Probed>(
+    cx: &mut TestAppContext,
+    sizes: &[(f32, f32)],
+    make: impl Fn(&mut Window, &mut Context<V>, (f32, f32), bool) -> V,
+    spec: &AnchorSpec,
+) {
+    cx.update(moon_ui::init);
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for &size in sizes {
+            if let Err(broken) = anchors_hold(cx, size, &make, spec) {
+                panic!("{broken} ({} at {}x{})", language.code(), size.0, size.1);
+            }
+        }
+    }
 }
 
 /// No row label drawn in this run is narrower than its longest word: a label column squeezed
