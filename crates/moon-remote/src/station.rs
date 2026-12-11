@@ -1463,14 +1463,14 @@ fn commit_cores_config(
 /// `update-from-release` has the installed binary find the release and download it, checked
 /// against its immutable digest, then installs it as `update` does — a restart that must stay up,
 /// or the previous binary back. The same the bot's "Update" starts through its request file.
+/// A server with no binary at all is given the release by the terminal instead
+/// ([`install_missing_from_release`]).
 pub fn update_from_release(target: &Target, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     let conn = admin_conn(target)?;
     let status = current_helper_status(&conn)?;
-    anyhow::ensure!(
-        script::value(&status, "bin") != Some("none"),
-        "no station is installed on {} yet",
-        target.addr()
-    );
+    if script::value(&status, "bin") == Some("none") {
+        return install_missing_from_release(target, &conn, say);
+    }
     // The connection, not the update, failed — an error, or an end without an exit status: the
     // update goes on without it (the helper detaches the restart), and what the server says it
     // did is the answer, read through a new one.
@@ -1520,6 +1520,32 @@ pub fn update_from_release(target: &Target, say: &mut dyn FnMut(Progress)) -> an
         ));
     }
     Ok(())
+}
+
+/// Install the latest release on a server whose station binary is missing (`bin=none`): a setup
+/// whose binary step never landed, or a binary deleted by hand, leaves the unit restarting on
+/// nothing (`203/EXEC`), and `update-from-release` cannot help — it runs the installed binary to
+/// find the release. "Set up again" keeps the binary as it is, so without this nothing in the
+/// terminal could put one back. The release is fetched here for the server's architecture and
+/// checked against its digest, as the setup does, then sent through the helper's `update`: an
+/// enabled unit is restarted on it and must stay up; a removed station is refused there.
+fn install_missing_from_release(
+    target: &Target,
+    conn: &AdminConn,
+    say: &mut dyn FnMut(Progress),
+) -> anyhow::Result<()> {
+    say(Progress::Diagnostic(
+        "no station binary on the server: installing the latest release".to_owned(),
+    ));
+    let arch = script::checked(conn.run("uname -m", &[], STEP_TIMEOUT)?)?.stdout_text();
+    // Its own directory per process, gone on every way out.
+    let dir = crate::setup::DropDir(
+        std::env::temp_dir().join(format!("moon-station-update-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let file = crate::release::fetch_station(arch.trim(), &dir.0, say)?;
+    let app = app_key::load_or_create()?;
+    crate::setup::install_station(target, conn.user(), &app, conn.fingerprint(), &file, say)
 }
 
 /// Put the terminal's USDT valuation cache (`snapshot`, a consistent copy of its
