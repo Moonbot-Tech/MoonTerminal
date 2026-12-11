@@ -207,6 +207,12 @@ pub struct BotState {
     /// is stopped or older than them, since the helper (which the terminal keeps current) owns
     /// them, not the station. `None` from a helper that predates them.
     pub linux: Option<Box<moon_core::station_api::linux::LinuxUpdate>>,
+    /// What the installation on the server still lacks (the station binary, its `station.toml`),
+    /// from the same helper `status`: an install that stopped part way leaves the administrator
+    /// login saved, so without this the Settings would present the server as a station set up.
+    /// A station removed on purpose from another terminal lacks its `station.toml` too, and the
+    /// status does not tell the two apart.
+    pub install_gap: super::InstallGap,
 }
 
 impl BotState {
@@ -253,6 +259,7 @@ pub fn bot_state(target: &Target) -> anyhow::Result<BotState> {
     let mut state = BotState {
         has_token: script::value(&status, "token") == Some("yes"),
         linux: moon_core::station_api::linux::LinuxUpdate::parse(&status).map(Box::new),
+        install_gap: super::InstallGap::of(&status),
         ..BotState::default()
     };
     if script::value(&status, "active") != Some("active") {

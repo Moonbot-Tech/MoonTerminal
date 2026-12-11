@@ -552,3 +552,25 @@ fn a_failure_after_the_wait_is_not_reported_as_a_held_lock() {
     assert!(stderr.contains("Failed to fetch"), "{stderr}");
     assert!(!stderr.contains("still held"), "{stderr}");
 }
+
+/// The step that waited must say so in the progress the user reads, with its seconds: the line
+/// `bootstrap.sh` prints and the one `say_apt_wait` reads are one contract — renaming either side
+/// silently drops the wait from the Settings' progress again.
+#[test]
+fn a_waited_package_step_is_said_with_its_seconds() {
+    let (rc, stdout, _, _) = apt_fixture(2, false);
+    assert_eq!(rc, 0, "{stdout}");
+    let mut steps = Vec::new();
+    say_apt_wait(
+        &mut |event| {
+            if let Progress::Step { step, diagnostic } = event {
+                steps.push((step, diagnostic));
+            }
+        },
+        &stdout,
+    );
+    assert_eq!(steps.len(), 1, "{stdout}");
+    assert_eq!(steps[0].0, Step::AptWaited);
+    let secs: u64 = steps[0].1.parse().expect("whole seconds");
+    assert!(secs >= 10, "two 5 s waits: {secs}");
+}

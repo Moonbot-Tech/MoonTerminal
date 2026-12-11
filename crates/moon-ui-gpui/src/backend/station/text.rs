@@ -140,6 +140,7 @@ pub(crate) fn progress(event: Progress) -> Option<String> {
                         t!("station.progress.FirewallWillClose", ports = diagnostic)
                     }
                     Step::FirewallPortsUnknown => t!("station.progress.FirewallPortsUnknown"),
+                    Step::AptWaited => t!("station.progress.AptWaited", secs = diagnostic),
                     Step::Extras => t!("station.progress.Extras"),
                     Step::Install => t!("station.progress.Install"),
                     Step::Download => t!("station.progress.Download"),
