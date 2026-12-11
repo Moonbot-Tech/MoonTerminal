@@ -374,14 +374,10 @@ impl SettingsView {
                 if !owner {
                     row = row.child(self.telegram_core_access(side, chat, cx));
                     let confirm = ed.pending_owner == Some(chat);
+                    // What the transfer does is said UNDER the buttons (issue #1342): above them,
+                    // the first click on "Make owner" pushed the button down by the hint's height,
+                    // and the confirming second click had to chase it.
                     row = row
-                        .when(confirm, |row| {
-                            row.child(
-                                div()
-                                    .text_color(muted)
-                                    .child(t!("telegram.access_transfer_hint").to_string()),
-                            )
-                        })
                         .child(
                             h_flex()
                                 .flex_wrap()
@@ -433,7 +429,14 @@ impl SettingsView {
                                         }))
                                         .render(),
                                 ),
-                        );
+                        )
+                        .when(confirm, |row| {
+                            row.child(
+                                div()
+                                    .text_color(muted)
+                                    .child(t!("telegram.access_transfer_hint").to_string()),
+                            )
+                        });
                 }
             }
             table = table.child(row);

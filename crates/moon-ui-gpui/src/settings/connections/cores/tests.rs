@@ -352,6 +352,17 @@ fn body_with_status(
     fields: &Inputs,
     state: moon_remote::core_new::CoreState,
 ) -> AnyElement {
+    body_with_card(window, cx, fields, &card(), state)
+}
+
+/// Draw the production page around `shown`, the card as the page would build it.
+fn body_with_card(
+    window: &mut Window,
+    cx: &mut App,
+    fields: &Inputs,
+    shown: &CoreCard,
+    state: moon_remote::core_new::CoreState,
+) -> AnyElement {
     let size = window.viewport_size();
     let (width, height) = (f32::from(size.width), f32::from(size.height));
     let narrow = crate::settings::nav::nav_hidden(width, cx);
@@ -373,7 +384,7 @@ fn body_with_status(
     let list = cores_list(&model, &parts, &act, cx);
     let open = |key: &'static str| key == FEEDS_KEY || key == ADVANCED_KEY;
     let card = core_card(
-        &card(),
+        shown,
         &CardInputs {
             name: &fields.name,
             key: &fields.key,
@@ -451,7 +462,7 @@ fn the_cores_page_fits_the_body(cx: &mut gpui::TestAppContext) {
                 "core-card-foot".into(),
                 "core-card-login-error".into(),
                 "core-card-login-retry".into(),
-                "core-bad-key".into(),
+                "core-card-key-row-hint".into(),
                 // The widest card row: a card narrower than its controls pushes these out.
                 "core-card-key".into(),
                 "core-card-paste".into(),
@@ -500,6 +511,39 @@ fn the_cores_page_fits_the_body(cx: &mut gpui::TestAppContext) {
                 ),
             ],
             ..Default::default()
+        },
+    );
+}
+
+/// Catches the bad-key notice returning as a banner above the fields (issue #1342): an unreadable
+/// key flips while the key is typed, and the Key field and its Paste button must keep their place
+/// whether the card says so or not, in every language at every swept window size.
+#[gpui::test]
+fn the_key_field_stays_put_when_the_key_turns_unreadable(cx: &mut gpui::TestAppContext) {
+    use crate::settings::layout_probe::{AnchorSpec, SIZES, sweep_anchors};
+    sweep_anchors(
+        cx,
+        &SIZES,
+        |window, cx: &mut Context<Host>, (width, _), key_bad| {
+            let fields = inputs(window, cx);
+            Host {
+                scroll: ScrollHandle::new(),
+                width,
+                build: Rc::new(move |window, cx| {
+                    let shown = CoreCard { key_bad, ..card() };
+                    body_with_card(
+                        window,
+                        cx,
+                        &fields,
+                        &shown,
+                        moon_remote::core_new::CoreState::Ready,
+                    )
+                }),
+            }
+        },
+        &AnchorSpec {
+            marker: None,
+            anchors: vec!["core-card-key", "core-card-paste"],
         },
     );
 }

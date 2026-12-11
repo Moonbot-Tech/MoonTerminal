@@ -227,7 +227,7 @@ pub(super) struct FaceRow {
     pub action: FaceAction,
 }
 
-/// Green or red line under the summary.
+/// Green or red line under the list of places, above the footer.
 pub(super) struct FaceConfirm {
     pub text: String,
     pub ok: bool,
@@ -348,9 +348,6 @@ pub(super) fn places_column(
         .gap(px(GAP))
         .debug_selector(|| "coin-bl-dialog".into())
         .child(header_row(face, p, cx));
-    if let Some(confirm) = &face.confirm {
-        column = column.child(confirm_line(confirm, p, cx));
-    }
     if face.rows.is_empty() {
         if let Some(empty) = &face.empty {
             column = column.child(sentence(
@@ -377,6 +374,12 @@ pub(super) fn places_column(
             rows = rows.child(place_row(index, row, tag_w, p, cx));
         }
         column = column.child(rows);
+    }
+    // The outcome of a click goes UNDER the list (issue #1342): between the header and the list
+    // it appeared right after a click on Remove and shifted every row and its buttons down, so the
+    // next click landed on the row below the one aimed at.
+    if let Some(confirm) = &face.confirm {
+        column = column.child(confirm_line(confirm, p, cx));
     }
     column.child(sentence(
         "coin-bl-footer",
