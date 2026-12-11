@@ -17,7 +17,7 @@ import { reloadPane } from "./shell.js";
 export let commandBusy = false;
 
 function setCommandsDisabled(disabled) {
-    var nodes = document.querySelectorAll(".order-actions .cmd, .mass-actions .cmd, .strategy-row .cmd, .core-detail .cmd");
+    var nodes = document.querySelectorAll(".order-actions .cmd, .mass-actions .cmd, .strategy-row .cmd, .strategy-tools .strategy-run, .core-detail .cmd");
     var i;
     for (i = 0; i < nodes.length; i++) {
         // A chip with no known state, or a strategy awaiting its core, stays off whatever the busy flag says.

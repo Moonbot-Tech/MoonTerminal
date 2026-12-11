@@ -57,6 +57,10 @@
     --r-card: 12px;
     --r-sheet: 16px;
     --r-ctl: 4px;
+    /* A dense editor table (the strategy editor): row and control heights. */
+    --dense-row-h: 26px;
+    --dense-ctl-h: 22px;
+    --dense-check: 18px;
     --card-high: #f8fafc;
     --row-line: var(--line);
     --pos: #0e6e45;

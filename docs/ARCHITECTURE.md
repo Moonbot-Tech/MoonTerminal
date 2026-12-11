@@ -1233,6 +1233,28 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   keeps polling through a busy (503/504) or dropped read, counts each card's lifetime against the
   reply's `now_ms`, shows an "update" note once on a 404 from an older host, and keeps the AddToChart
   switch (`show_add_to_chart`) in Telegram CloudStorage with a localStorage copy.
+  The Strategies tab draws each core's strategies as the terminal's tree: folders nested by
+  their path (built from the paths, so a folder the core lists out of order still sits under its
+  parent), foldable and remembered per browser, each row a checkbox (the strategy's switch), the
+  name and the kind (`StrategyDto::kind`). It edits strategies as well as switching them
+  (`js/tabs/strategy-editor.js`, `moon-tg/src/mini_app/strategy_params.rs`). A tap on a
+  strategy's name opens a sheet of its settings — a dense table, as in the terminal's editor — in
+  the core schema's sections — the same `CoreData` schema, formatted values and
+  controls (checkbox, list, colour, free text) the terminal's Strategies window uses — with a
+  search, folding remembered per browser, and drafts kept for that selection until the popup
+  closes. The owner may also select strategies or whole folders of one core (at most
+  `MAX_STRATEGY_TARGETS`, 100) and edit them together: only the settings every selected kind has
+  are shown, and a value they do not share reads "mixed". `POST /api/strategy/params` reads the
+  sheet (any chat that sees the core; `can_edit` only for the owner); `POST /api/strategy/edit`
+  sends `{core, targets:[{id, revision}], fields}` through the owner command
+  `moon-tg::control::strategy_edit` to `SessionManager::edit_strategies`, the terminal's own Apply
+  (the station's contract lists `edit_strategies` among the bot's allowed core commands). The host refuses the whole save, sending nothing, when a strategy's
+  `last_edit_ms` moved since the read (`stale`), when a setting is missing from a target's kind or
+  its free text is not a value of its type (`invalid`, `field_text_is_valid`), or when the core is
+  not connected. While the core has not resolved a sent edit the read shows the sent values and
+  marks the strategy `pending`, and the sheet re-reads every 2 s until it settles. Each core in
+  the tab also carries Start all / Stop all for its strategies: the core's Trading switch through
+  the existing `POST /api/core/switch`.
   The bottom bar is Cores · Deals · Detects · Strategies · Chart; Report and Settings are header
   icons. A coin tapped anywhere opens (or focuses) its market tab in the Chart tab, which replaced
   the old coin sheet. The Chart tab is moon-mobile's trading window on one fixed screen, never

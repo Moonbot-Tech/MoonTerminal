@@ -1,18 +1,30 @@
-// The Strategies tab: strategies by core and folder, with their switches.
+// The Strategies tab: strategies by core and folder, with their switches, the core's start and
+// stop of all its strategies, and the selection a group edit opens on.
 //
-// Owns: nothing.
+// Owns: the selection (one core at a time: the strategies ticked for a group edit).
 // Exports: STRATEGIES_TAB.
-// Must not: send a command directly: commands.js does.
+// Must not: send a command directly: commands.js does, and the editor sheet saves its own edits
+//   (strategy-editor.js).
 
 import { clear, el } from "../core/dom.js";
+import { hapticSelection } from "../core/haptics.js";
 import { tr, trf } from "../core/i18n.js";
+import { prefJson, prefRead, prefWrite } from "../core/storage.js";
 import { payloads } from "../core/store.js";
+import { button } from "../ui/button.js";
+import { showCmdLine } from "../ui/cmd-line.js";
 import { appendGroups, ensureCollapse, groupBy } from "../ui/group.js";
 import { emptyState } from "../ui/state.js";
-import { onOffPill } from "../ui/toggle.js";
 import { commandBusy, runCommand } from "./commands.js";
 import { coinTarget } from "./market-link.js";
-import { refreshAction, restoreScroll, sections } from "./shell.js";
+import { refreshAction, reloadPane, restoreScroll, sections } from "./shell.js";
+import { openStrategyEditor } from "./strategy-editor.js";
+
+// Most strategies one group edit may name; the host refuses more (dto::MAX_STRATEGY_TARGETS).
+const MAX_EDIT_TARGETS = 100;
+
+// The selection, or null: `core` is the core id, `ids` the ticked strategy ids in list order.
+let picking = null;
 
 function strategyCoreKey(core) {
     return "id:" + String(core.core);
@@ -67,26 +79,110 @@ function strategyGroupSummary(items) {
     return el("span", "count num hint", text);
 }
 
-// The pill is the core's confirmed checkbox; the sub lines say when the core reports the
-// strategy running and when a change is unconfirmed. Unknown activity draws no marker.
-function strategyRow(core, strategy, canControl) {
-    var row = el("div", "row spread strategy-row");
-    var body = el("div", "grow");
-    var name = el("div", "name core-name", strategy.name || "");
-    name.title = strategy.name || "";
-    body.appendChild(name);
+function openEditor(core, ids) {
+    openStrategyEditor(core.core, core.core_name, ids, function () {
+        reloadPane("strategies", true);
+    });
+}
+
+function pickingCore(core) {
+    return !!picking && picking.core === core.core;
+}
+
+function picked(id) {
+    return !!picking && picking.ids.indexOf(id) >= 0;
+}
+
+// Tick or untick `ids`, keeping the list order of `all` (the core's strategies).
+function setPicked(all, ids, on) {
+    var keep = {};
+    var i;
+    for (i = 0; i < picking.ids.length; i++) keep[picking.ids[i]] = true;
+    for (i = 0; i < ids.length; i++) {
+        if (on) keep[ids[i]] = true;
+        else delete keep[ids[i]];
+    }
+    var next = [];
+    for (i = 0; i < all.length; i++) if (keep[all[i].id]) next.push(all[i].id);
+    picking.ids = next;
+}
+
+// The selection keeps only strategies its core still lists; a core gone drops it.
+function prunePicking(cores) {
+    if (!picking) return;
+    var i;
+    for (i = 0; i < cores.length; i++) {
+        if (cores[i].core !== picking.core) continue;
+        var all = strategiesOf(cores[i]);
+        setPicked(all, [], false);
+        return;
+    }
+    picking = null;
+}
+
+// One strategy as a tree row, like the terminal's Strategies tree: the checkbox (the core's
+// confirmed "on"; while a change waits for the core it shows the state asked for, dashed), the
+// name, and the kind at the right. A tap on the name opens its settings; while its core is
+// selecting, the checkbox and the name tick it for a group edit instead. A strategy the core
+// reports running carries a dot; the coins it holds orders on follow on a line of their own.
+function strategyRow(core, strategy, canControl, depth) {
+    var row = el("div", "strategy-row");
+    row.style.setProperty("--depth", String(depth));
+    var selecting = pickingCore(core);
+    var waiting = strategy.pending === "pending";
+    var on = waiting && typeof strategy.wanted === "boolean" ? strategy.wanted : strategy.checked === true;
+    var line = el("div", "strategy-line");
+    if (selecting) {
+        row.classList.toggle("picked", picked(strategy.id));
+        line.appendChild(pickBox(picked(strategy.id), false, strategy.name || "", function (ticked) {
+            setPicked(strategiesOf(core), [strategy.id], ticked);
+            paintStrategies();
+        }));
+    } else {
+        var box = document.createElement("input");
+        box.type = "checkbox";
+        // Only the owner's box is a command: the busy toggle (commands.js) must never enable a
+        // viewer's.
+        box.className = (canControl ? "cmd " : "") + "strategy-check" + (waiting ? " pending" : "");
+        box.checked = on;
+        box.disabled = !canControl || waiting || commandBusy;
+        box.setAttribute("aria-label", strategy.name || "");
+        if (waiting) box.title = tr("mini_strategy_pending");
+        box.addEventListener("change", function () {
+            // The box shows what the core confirms: it flips back until the core says so.
+            box.checked = on;
+            if (commandBusy || waiting) return;
+            runCommand(null, "/api/strategy/toggle", { core: core.core, id: strategy.id, on: !on });
+        });
+        line.appendChild(box);
+    }
+    var name = button("strategy-open", "", function () {
+        if (selecting) {
+            hapticSelection();
+            setPicked(strategiesOf(core), [strategy.id], !picked(strategy.id));
+            paintStrategies();
+            return;
+        }
+        openEditor(core, [strategy.id]);
+    });
     if (strategy.active === true) {
-        body.appendChild(el("div", "sub pos", "● " + tr("mini_strategy_running")));
+        var dot = el("span", "strategy-dot pos", "\u25CF");
+        dot.title = tr("mini_strategy_running");
+        name.appendChild(dot);
     }
-    if (strategy.pending === "pending") {
-        body.appendChild(el("div", "sub", tr("mini_strategy_pending")));
-    } else if (strategy.pending === "timed_out") {
-        body.appendChild(el("div", "sub neg", tr("mini_strategy_timed_out")));
+    name.appendChild(document.createTextNode(strategy.name || ""));
+    name.title = strategy.name || "";
+    if (strategy.pending === "timed_out") {
+        name.classList.add("neg");
+        name.title = tr("mini_strategy_timed_out");
     }
+    line.appendChild(name);
+    if (strategy.kind) line.appendChild(el("span", "strategy-kind", strategy.kind));
+    row.appendChild(line);
     // The coins this strategy holds orders or positions on, each opening its market's chart.
-    // An older station sends no list, and the line is left out.
+    // Only when there are any: an empty line would double every row's height.
     if (Array.isArray(strategy.coins)) {
-        var coins = el("div", "coin-line");
+        var coins = el("div", "coin-line strategy-coins");
         var coinCount = 0;
         var c;
         for (c = 0; c < strategy.coins.length; c++) {
@@ -96,42 +192,196 @@ function strategyRow(core, strategy, canControl) {
             coinTarget(coins, ref.coin, ref.market, core.core);
             coinCount += 1;
         }
-        if (!coinCount) coins.appendChild(el("span", "", tr("mini_coin_none_in_work")));
-        body.appendChild(coins);
+        if (coinCount) row.appendChild(coins);
     }
-    row.appendChild(body);
-    var on = strategy.checked === true;
-    var waiting = strategy.pending === "pending";
-    if (!canControl) {
-        var shown = onOffPill(on, false, waiting);
-        shown.setAttribute("aria-label", strategy.name || "");
-        row.appendChild(shown);
-        return row;
-    }
-    var chip = onOffPill(on, true, waiting, commandBusy);
-    chip.setAttribute("aria-label", strategy.name || "");
-    chip.addEventListener("click", function () {
-        if (commandBusy || waiting) return;
-        runCommand(null, "/api/strategy/toggle", { core: core.core, id: strategy.id, on: !on });
-    });
-    row.appendChild(chip);
     return row;
 }
 
-function strategyCoreBody(core, canControl) {
-    var box = el("div", "strategy-core");
+// A selection tick: a labelled native checkbox, `mixed` for a folder partly ticked.
+function pickBox(on, mixed, label, change) {
+    var box = document.createElement("input");
+    box.type = "checkbox";
+    box.className = "strategy-pick";
+    box.checked = on;
+    box.indeterminate = mixed;
+    box.setAttribute("aria-label", label);
+    box.addEventListener("change", function () {
+        hapticSelection();
+        change(box.checked);
+    });
+    return box;
+}
+
+function idsOf(list) {
+    var out = [];
+    var i;
+    for (i = 0; i < list.length; i++) out.push(list[i].id);
+    return out;
+}
+
+// The owner's line above a core's folders: start or stop all its strategies (the core's
+// Trading switch, as the Cores tab sends it), and the selection for a group edit.
+function strategyCoreTools(core) {
+    var line = el("div", "strategy-tools");
+    if (pickingCore(core)) {
+        var all = strategiesOf(core);
+        var n = picking.ids.length;
+        var everything = n === all.length && n > 0;
+        line.appendChild(button("cmd chip", tr(everything ? "mini_select_none" : "mini_select_all"), function () {
+            setPicked(all, idsOf(all), !everything);
+            paintStrategies();
+        }));
+        var edit = button("cmd chip strategy-edit-picked", trf("mini_edit_selected", { n: n }), function () {
+            if (picking.ids.length > MAX_EDIT_TARGETS) {
+                showCmdLine(trf("mini_editor_too_many", { n: MAX_EDIT_TARGETS }));
+                return;
+            }
+            openEditor(core, picking.ids);
+        });
+        edit.disabled = n === 0;
+        line.appendChild(edit);
+        line.appendChild(button("cmd text-btn", tr("mini_select_done"), function () {
+            picking = null;
+            paintStrategies();
+        }));
+        return line;
+    }
+    [true, false].forEach(function (turnOn) {
+        var btn = button("cmd chip strategy-run" + (turnOn ? "" : " cmd-danger"), tr(turnOn ? "mini_start_all" : "mini_stop_all"), function () {
+            if (commandBusy) return;
+            var ask = trf(turnOn ? "mini_strategies_start_confirm" : "mini_strategies_stop_confirm", { core: core.core_name || "" });
+            runCommand(ask, "/api/core/switch", { core: core.core, switch: "trading", on: turnOn });
+        });
+        btn.disabled = commandBusy;
+        line.appendChild(btn);
+    });
+    line.appendChild(button("cmd text-btn", tr("mini_select"), function () {
+        picking = { core: core.core, ids: [] };
+        paintStrategies();
+    }));
+    return line;
+}
+
+// Folders the user folded, by core and "/"-joined path, kept for the next open.
+const FOLDED_DIRS_KEY = "mini.strategies.folded_dirs";
+
+let foldedDirs = readFoldedDirs();
+
+function readFoldedDirs() {
+    var list = prefJson(prefRead(FOLDED_DIRS_KEY));
+    var out = {};
+    var i;
+    if (Array.isArray(list)) {
+        for (i = 0; i < list.length; i++) if (typeof list[i] === "string") out[list[i]] = true;
+    }
+    return out;
+}
+
+function dirKey(core, path) {
+    return String(core.core) + "|" + path;
+}
+
+function toggleDir(core, path) {
+    var key = dirKey(core, path);
+    if (foldedDirs[key]) delete foldedDirs[key];
+    else foldedDirs[key] = true;
+    prefWrite(FOLDED_DIRS_KEY, JSON.stringify(Object.keys(foldedDirs)));
+}
+
+function segmentsOf(path) {
+    return path ? path.split("/") : [];
+}
+
+// Every strategy in `path` and the folders below it, in list order.
+function folderStrategies(core, path) {
+    var out = [];
+    var folders = Array.isArray(core.folders) ? core.folders : [];
+    var i;
+    for (i = 0; i < folders.length; i++) {
+        var p = folders[i].path || "";
+        if (p === path || p.indexOf(path + "/") === 0) {
+            out = out.concat(Array.isArray(folders[i].strategies) ? folders[i].strategies : []);
+        }
+    }
+    return out;
+}
+
+// A folder's row: caret, its last segment and how many strategies it holds; a tap folds it.
+// While the core is selecting, a tick at the right selects everything in it.
+function folderRow(core, path, depth, all) {
+    var segs = segmentsOf(path);
+    var shut = !!foldedDirs[dirKey(core, path)];
+    var row = el("div", "strategy-folder");
+    row.style.setProperty("--depth", String(depth - 1));
+    var head = button("strategy-folder-head", "", function () {
+        hapticSelection();
+        toggleDir(core, path);
+        paintStrategies();
+    });
+    head.setAttribute("aria-expanded", shut ? "false" : "true");
+    head.title = path;
+    head.appendChild(el("span", "strategy-caret", shut ? "\u25B8" : "\u25BE"));
+    head.appendChild(el("span", "strategy-folder-name", segs[segs.length - 1]));
+    var inside = folderStrategies(core, path);
+    head.appendChild(el("span", "strategy-folder-count", String(inside.length)));
+    row.appendChild(head);
+    if (pickingCore(core)) {
+        var ids = idsOf(inside);
+        var ticked = 0;
+        var j;
+        for (j = 0; j < ids.length; j++) if (picked(ids[j])) ticked += 1;
+        row.appendChild(pickBox(ticked === ids.length, ticked > 0 && ticked < ids.length, path, function (on) {
+            setPicked(all, ids, on);
+            paintStrategies();
+        }));
+    }
+    return row;
+}
+
+// The core's folders as a tree: a node per folder, its children in the order the core's list
+// first reaches them, and its own strategies. Built from the paths rather than drawn in list
+// order, so a folder the list returns to later still sits under its parent.
+function folderTree(core) {
+    var root = { path: "", children: [], byName: {}, strategies: [] };
     var folders = Array.isArray(core.folders) ? core.folders : [];
     var i;
     var j;
     for (i = 0; i < folders.length; i++) {
-        var folder = folders[i];
-        var list = Array.isArray(folder.strategies) ? folder.strategies : [];
+        var list = Array.isArray(folders[i].strategies) ? folders[i].strategies : [];
         if (!list.length) continue;
-        var folderRow = el("div", "row section-row folder-row", folder.path ? folder.path : tr("mini_strategy_root"));
-        if (folder.path) folderRow.title = folder.path;
-        box.appendChild(folderRow);
-        for (j = 0; j < list.length; j++) box.appendChild(strategyRow(core, list[j], canControl));
+        var segs = segmentsOf(folders[i].path || "");
+        var node = root;
+        for (j = 0; j < segs.length; j++) {
+            var slot = "k:" + segs[j];
+            if (!Object.prototype.hasOwnProperty.call(node.byName, slot)) {
+                var child = { path: segs.slice(0, j + 1).join("/"), children: [], byName: {}, strategies: [] };
+                node.byName[slot] = child;
+                node.children.push(child);
+            }
+            node = node.byName[slot];
+        }
+        node.strategies = node.strategies.concat(list);
     }
+    return root;
+}
+
+// A folder's own strategies, then its folders, each folded one drawn without what is inside.
+function appendFolder(box, core, node, depth, canControl, all) {
+    var i;
+    for (i = 0; i < node.strategies.length; i++) box.appendChild(strategyRow(core, node.strategies[i], canControl, depth));
+    for (i = 0; i < node.children.length; i++) {
+        var child = node.children[i];
+        box.appendChild(folderRow(core, child.path, depth + 1, all));
+        if (!foldedDirs[dirKey(core, child.path)]) appendFolder(box, core, child, depth + 1, canControl, all);
+    }
+}
+
+// The core's strategies as the terminal's tree: root strategies first, then each folder nested
+// by its path's segments (a folder holding only folders still gets its row).
+function strategyCoreBody(core, canControl) {
+    var box = el("div", "strategy-core");
+    if (canControl) box.appendChild(strategyCoreTools(core));
+    appendFolder(box, core, folderTree(core), 0, canControl, strategiesOf(core));
     return box;
 }
 
@@ -146,6 +396,8 @@ function paintStrategies() {
     for (i = 0; i < cores.length; i++) {
         if (strategiesOf(cores[i]).length) withRows.push(cores[i]);
     }
+    if (data.can_control) prunePicking(withRows);
+    else picking = null;
     if (!withRows.length) {
         host.appendChild(emptyState(tr("mini_empty_strategies"), refreshAction()));
         restoreScroll(y);

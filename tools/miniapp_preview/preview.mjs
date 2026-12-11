@@ -146,6 +146,33 @@ const VIEWPORTS = [
 ];
 const THEMES = ["light", "dark"];
 const OK = { ok: true, armed: null, error: null };
+const EDIT_OK = { ok: true, error: null, stale: [], invalid: [] };
+
+/**
+ * The strategy editor's read for the asked ids: one strategy is the fixture as it stands; a
+ * selection names every strategy (from the Strategies fixture), drops the setting a group does
+ * not share and leaves the order size mixed, as the host does for kinds and values that differ.
+ */
+function strategyParamsReply(raw) {
+    let asked = {};
+    try { asked = JSON.parse(raw || "{}"); } catch { asked = {}; }
+    const ids = Array.isArray(asked.ids) ? asked.ids : [];
+    const base = fixture("strategy_params");
+    const rows = fixture("strategies").cores.flatMap((core) => core.folders.flatMap((folder) =>
+        folder.strategies.map((s) => ({ ...s, path: folder.path }))));
+    const targets = ids.map((id) => {
+        const row = rows.find((r) => r.id === id) || {};
+        return { ...base.targets[0], id, name: row.name || id, path: row.path || "", checked: !!row.checked };
+    });
+    if (ids.length <= 1) return { ...base, targets };
+    const sections = base.sections.map((section) => ({
+        ...section,
+        fields: section.fields
+            .filter((f) => f.name !== "SignalType" && f.name !== "StrategyName")
+            .map((f) => (f.name === "OrderSize" || f.name === "CoinsWhiteList" ? { ...f, value: null } : f)),
+    }));
+    return { ...base, targets, sections };
+}
 
 // One page with a stubbed Telegram.WebApp and every request answered from `api`.
 async function openPage(browser, html, viewport, theme, api, log, contextOpts = {}) {
@@ -239,6 +266,8 @@ function defaultApi() {
         "/api/trades": fixture("trades"),
         "/api/strategies": fixture("strategies"),
         "/api/strategy/toggle": OK,
+        "/api/strategy/params": (raw) => ({ body: strategyParamsReply(raw) }),
+        "/api/strategy/edit": EDIT_OK,
         "/api/order/cancel": OK,
         "/api/panic": OK,
         "/api/trade/ticks": () => ({ body: tradeTicks("ok") }),
@@ -2153,6 +2182,54 @@ const SCREENS = [
     { name: "trade-sheet-strategy", run: async (p) => { await openTrade(p, 1); } },
     { name: "trade-sheet-unknown", run: async (p) => { await openTrade(p, 5); } },
     { name: "strategies-open", run: async (p) => { await nav(p, "strategies"); await openFirstGroup(p, "strategies"); } },
+    // The editor of one strategy, then a draft typed into it.
+    { name: "strategy-editor", run: async (p) => { await openStrategyEditor(p); } },
+    { name: "strategy-editor-draft", run: async (p) => {
+        await openStrategyEditor(p);
+        await p.fill('.strategy-field-input[aria-label="OrderSize"]', "30");
+        await p.fill('.strategy-field-input[aria-label="MaxActiveOrders"]', "3x");
+        await settle(p);
+    } },
+    // A folder selected for a group edit, and the editor it opens: shared settings, mixed values.
+    { name: "strategies-selecting", run: async (p) => { await selectFirstFolder(p); } },
+    // Folders the core lists interleaved (A, X, A/B, then A again, and Deep/Er/Est with nothing
+    // but folders above it): each still sits under its parent, as in the terminal's tree.
+    { name: "strategies-tree-nested", api: { "/api/strategies": (() => {
+        const base = fixture("strategies");
+        const one = (i, kind) => ({ ...base.cores[0].folders[0].strategies[0], id: String(900 + i), name: "Tree Strategy " + i, kind });
+        const folders = [
+            { path: "", strategies: [one(1, "MoonShot")] },
+            { path: "A", strategies: [one(2, "Drops")] },
+            { path: "X", strategies: [one(3, "Delta")] },
+            { path: "A/B", strategies: [one(4, "Drops")] },
+            { path: "A", strategies: [one(5, "Drops")] },
+            { path: "Deep/Er/Est", strategies: [one(6, "Watcher")] },
+        ];
+        return { ...base, cores: [{ ...base.cores[0], folders }] };
+    })() }, run: async (p) => {
+        await nav(p, "strategies"); await openFirstGroup(p, "strategies");
+        const rows = await p.locator('section[data-tab="strategies"] .strategy-folder-name, section[data-tab="strategies"] .strategy-open').allInnerTexts();
+        const want = ["Tree Strategy 1", "A", "Tree Strategy 2", "Tree Strategy 5", "B", "Tree Strategy 4", "X", "Tree Strategy 3", "Deep", "Er", "Est", "Tree Strategy 6"];
+        // Folder names are drawn upper-case by the stylesheet, so the text compares case-blind.
+        const norm = (list) => JSON.stringify(list.map((t) => t.trim().toLowerCase()));
+        if (norm(rows) !== norm(want)) throw new Error(`tree order ${JSON.stringify(rows)}`);
+    } },
+    { name: "strategy-editor-group", run: async (p) => {
+        await selectFirstFolder(p);
+        await p.click(".strategy-edit-picked"); await p.waitForSelector(".strategy-form"); await settle(p);
+    } },
+    // The core moved the strategy since the read: the save is refused and the drafts stay.
+    { name: "strategy-editor-stale", api: {
+        "/api/strategy/edit": { ok: false, error: "stale", stale: ["18446744073709551615"], invalid: [] },
+    }, run: async (p) => {
+        await openStrategyEditor(p);
+        await p.fill('.strategy-field-input[aria-label="OrderSize"]', "30");
+        await p.click(".strategy-editor-save"); await settle(p);
+    } },
+    // A viewer reads the settings and has no save.
+    { name: "strategy-editor-viewer", api: {
+        "/api/strategy/params": (raw) => ({ body: { ...strategyParamsReply(raw), can_edit: false } }),
+    }, run: async (p) => { await openStrategyEditor(p); } },
     // Cores carries the account total. Figures stay masked until the eye toggle.
     { name: "cores-total-masked", run: async (p) => { await nav(p, "cores"); await openFirstGroup(p, "cores"); } },
     { name: "cores-total-unmasked", run: async (p) => {
@@ -2316,6 +2393,21 @@ async function shoot(browser, html, opts, texts) {
     return { shots, assets: log.assets, errors: log.errors.filter((e) => !/status of 500|status of 403|status of 404|status of 504/.test(e)) };
 }
 
+/** Open the Strategies tab's first core and the editor of its first strategy. */
+async function openStrategyEditor(p) {
+    await nav(p, "strategies"); await openFirstGroup(p, "strategies");
+    await p.click('section[data-tab="strategies"] .strategy-open');
+    await p.waitForSelector(".strategy-form"); await settle(p);
+}
+
+/** Open the first core, start selecting and tick its first folder whole. */
+async function selectFirstFolder(p) {
+    await nav(p, "strategies"); await openFirstGroup(p, "strategies");
+    await p.click('section[data-tab="strategies"] .strategy-tools .text-btn');
+    await p.locator('section[data-tab="strategies"] .strategy-folder .strategy-pick').first().check();
+    await settle(p);
+}
+
 // Owner commands: the exact bytes the page sends, and the line it shows on a refusal.
 async function interactions(browser, html, texts) {
     const failures = [];
@@ -2336,7 +2428,7 @@ async function interactions(browser, html, texts) {
     await page.waitForSelector("#app-nav:not([hidden])");
     await nav(page, "strategies");
     await openFirstGroup(page, "strategies");
-    const pill = `section[data-tab="strategies"] button.pill[aria-label="${target.name}"]`;
+    const pill = `section[data-tab="strategies"] input.strategy-check[aria-label="${target.name}"]`;
     await page.click(pill);
     await page.waitForTimeout(500);
     const toggles = log.sent.filter((s) => s.path === "/api/strategy/toggle");
@@ -2354,6 +2446,20 @@ async function interactions(browser, html, texts) {
     });
     expect(line === texts.mini_cmd_failed, `400 reply shows ${JSON.stringify(line)}, expected ${JSON.stringify(texts.mini_cmd_failed)}`);
     reject = false;
+
+    // The editor saves only the changed setting, with the revision it read; a typo blocks Save.
+    await page.click('section[data-tab="strategies"] .strategy-open');
+    await page.waitForSelector(".strategy-form");
+    await page.fill('.strategy-field-input[aria-label="OrderSize"]', "30x");
+    expect(await page.locator(".strategy-editor-save").isDisabled(), "a non-number in a Double setting must block Save");
+    await page.fill('.strategy-field-input[aria-label="OrderSize"]', "30");
+    await page.click(".strategy-editor-save");
+    await page.waitForTimeout(500);
+    const edits = log.sent.filter((s) => s.path === "/api/strategy/edit");
+    const editWanted = `{"core":1001,"targets":[{"id":"${target.id}","revision":1765400000000}],"fields":{"OrderSize":"30"}}`;
+    expect(edits.length === 1 && edits[0].raw === editWanted,
+        `strategy edit sent ${JSON.stringify(edits.map((e) => e.raw))}, expected [${editWanted}]`);
+    await page.click(".sheet-close");
 
     await nav(page, "deals");
     await page.click('[data-seg="orders"]');

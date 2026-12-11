@@ -1,11 +1,321 @@
-/* The Strategies tab.
+/* The Strategies tab and its editor sheet (tabs/strategy-editor.js).
    Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
    so a rule moves to another sheet only if no earlier rule it could meet changes order. */
 
-/* A long unbroken folder path ellipsizes; the full path rides the title. */
-.folder-row {
-    display: block;
+/* The core's strategies as the terminal's tree: dense rows, a folder band per level, and each
+   level indented by --depth (set per row by strategies.js). */
+.strategy-core {
+    padding-bottom: var(--sp-1);
+}
+
+.strategy-row,
+.strategy-folder {
+    padding-left: calc(var(--sp-3) + var(--depth, 0) * var(--sp-3));
+    padding-right: var(--sp-3);
+}
+
+.strategy-line,
+.strategy-folder {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-height: var(--dense-row-h);
+}
+
+.strategy-row.picked {
+    background: var(--tint);
+}
+
+.strategy-check,
+.strategy-pick {
+    flex: none;
+    width: var(--dense-check);
+    height: var(--dense-check);
+    margin: 0;
+    accent-color: var(--button);
+}
+
+/* pill.css gives every command in a strategy row a 44px target; the tree's box stays a box. */
+.strategy-row .strategy-check {
+    min-height: 0;
+}
+
+.strategy-check.pending {
+    opacity: .5;
+}
+
+/* The name opens the strategy's settings; it fills the row up to the kind. */
+.strategy-open {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: var(--fs-label);
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.strategy-open.neg {
+    color: var(--neg);
+}
+
+.strategy-dot {
+    margin-right: var(--sp-1);
+    font-size: var(--fs-micro);
+}
+
+.strategy-kind {
+    flex: none;
+    max-width: 45%;
+    overflow: hidden;
+    color: var(--hint);
+    font-size: var(--fs-small);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Coins in work: a short line under the name, only when there are any. Doubled class: chart.css
+   loads later and would win the tie. */
+.coin-line.strategy-coins {
+    margin: 0 0 var(--sp-1) calc(var(--dense-check) + var(--sp-2));
+    font-size: var(--fs-small);
+}
+
+.strategy-folder-head {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--sp-1);
+    min-width: 0;
+    height: var(--dense-row-h);
+    color: var(--hint);
+    font-family: var(--font-mono);
+    font-size: var(--fs-mini);
+    letter-spacing: 0.04em;
+    text-align: left;
+    text-transform: uppercase;
+}
+
+.strategy-caret {
+    flex: none;
+    width: 1.2em;
+}
+
+.strategy-folder-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.strategy-folder-count {
+    flex: none;
+    margin-left: var(--sp-1-5);
+    letter-spacing: 0;
+}
+
+/* The owner's line above a core's tree: start, stop, select — small buttons, as in the
+   reference editor's bar. */
+.strategy-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-1-5);
+    padding: var(--sp-1-5) var(--sp-3);
+    border-bottom: 1px solid var(--row-line);
+}
+
+.strategy-tools .chip,
+.strategy-tools .text-btn {
+    min-height: calc(var(--dense-row-h) + var(--sp-1));
+    padding: 0 var(--sp-2-5);
+}
+
+.strategy-edit-picked {
+    color: var(--link);
+}
+
+/* The editor sheet rises higher than the order sheets: it is a long form. */
+.sheet.strategy-sheet {
+    max-height: calc(var(--tg-viewport-stable-height, 100vh) * 0.92 - var(--inset-top));
+}
+
+.strategy-editor-title {
+    overflow-wrap: anywhere;
+}
+
+.strategy-editor-tools {
+    padding: var(--sp-1) var(--sp-4);
+}
+
+.strategy-editor-search {
+    width: 100%;
+    height: var(--dense-row-h);
+    padding: 0 var(--sp-2);
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctl);
+    background: var(--card);
+    color: var(--ink);
+    font-size: var(--fs-caption);
+}
+
+.strategy-editor-msg {
+    min-height: 0;
+    padding: 0 var(--sp-4) var(--sp-1);
+    font-size: var(--fs-caption);
+}
+
+.strategy-editor-msg:empty {
+    display: none;
+}
+
+.strategy-editor-msg.pos {
+    color: var(--pos);
+}
+
+.strategy-editor-msg.neg {
+    color: var(--neg);
+}
+
+.strategy-editor-empty {
+    padding: var(--sp-4);
+    text-align: center;
+}
+
+/* The settings: one dense table, as the terminal's editor and the reference web editor have
+   it — a thin band per section, then a row per setting: its name, then its control. */
+.strategy-form {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: var(--fs-caption);
+}
+
+.strategy-form td {
+    height: var(--dense-row-h);
+    padding: 0 var(--sp-2);
+    border-bottom: 1px solid var(--row-line);
+    vertical-align: middle;
+}
+
+.strategy-col-name {
+    width: 55%;
+}
+
+.strategy-field-name {
+    overflow: hidden;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.strategy-field.dflt .strategy-field-name,
+.strategy-field.dflt .strategy-field-input {
+    color: var(--hint);
+}
+
+.strategy-field.edited td {
+    background: var(--tint);
+}
+
+.strategy-form .strategy-sec td {
+    padding: 0;
+    background: var(--page);
+}
+
+.strategy-sec-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    width: 100%;
+    height: var(--dense-row-h);
+    padding: 0 var(--sp-2);
+    color: var(--sub);
+    font-size: var(--fs-mini);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-align: left;
+    text-transform: uppercase;
+}
+
+.strategy-sec-caret {
+    width: 1.2em;
+}
+
+.strategy-sec-note {
+    margin-left: auto;
+    color: var(--hint);
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.strategy-field-input {
+    width: 100%;
+    min-width: 0;
+    height: var(--dense-ctl-h);
+    padding: 0 var(--sp-1-5);
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctl);
+    background: var(--card);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--fs-caption);
+}
+
+.strategy-field-input.invalid {
+    border-color: var(--neg);
+    color: var(--neg);
+}
+
+.strategy-field-check {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--button);
+}
+
+.strategy-field-pair {
+    display: flex;
+    gap: var(--sp-1);
+    min-width: 0;
+}
+
+.strategy-field-empty {
+    flex: none;
+    height: var(--dense-ctl-h);
+    padding: 0 var(--sp-1-5);
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctl);
+    color: var(--sub);
+    font-size: var(--fs-small);
+}
+
+/* Save, reset and reload stay in reach at the bottom of the scrolled form. */
+.strategy-editor-footer {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-4) var(--sp-3);
+    border-top: 1px solid var(--line);
+    background: var(--card);
+}
+
+.strategy-editor-footer:empty {
+    display: none;
+}
+
+.strategy-editor-save:not(:disabled) {
+    border-color: var(--button);
+    background: var(--button);
+    color: var(--button-ink);
+}
+
+/* The footer's buttons are as compact as the table above them. */
+.strategy-editor-footer .chip {
+    min-height: calc(var(--dense-row-h) + var(--sp-2));
 }

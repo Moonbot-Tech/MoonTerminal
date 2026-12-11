@@ -27,6 +27,7 @@ pub(crate) mod order_capture;
 pub(crate) mod order_handoff;
 mod reads;
 mod settings;
+mod strategy_params;
 pub(crate) mod trade;
 
 pub(crate) use settings::{chat_notify, create_chat_settings, save_chat_notify};
@@ -178,6 +179,29 @@ pub(crate) fn dispatch(host: &mut dyn TgHost, request: MiniAppApiRequest) {
             ..
         } => {
             let _ = reply.try_send(commands::mini_strategy_toggle(host, chat_id, core, id, on));
+        }
+        MiniAppApiRequest::StrategyParams {
+            chat_id,
+            core,
+            ids,
+            reply,
+            ..
+        } => {
+            let _ = reply.try_send(strategy_params::mini_strategy_params(
+                host, chat_id, core, &ids,
+            ));
+        }
+        MiniAppApiRequest::StrategyEdit {
+            chat_id,
+            core,
+            targets,
+            fields,
+            reply,
+            ..
+        } => {
+            let _ = reply.try_send(strategy_params::mini_strategy_edit(
+                host, chat_id, core, &targets, &fields,
+            ));
         }
         MiniAppApiRequest::CoreReconnect {
             chat_id,

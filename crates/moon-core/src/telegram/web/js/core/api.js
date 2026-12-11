@@ -204,6 +204,9 @@ const CHART_WRITES = {
 // from a card never waits behind it.
 function retryLimit(job) {
     if (job.path === "/api/detects" || job.path === "/api/chart/intent" || CHART_WRITES[job.path]) return 0;
+    // A strategy save that timed out may already be queued for the core; sending it again could
+    // land twice or read its own first copy as a change. The editor re-reads instead.
+    if (job.path === "/api/strategy/edit") return 0;
     // The chart's minute history asks again on its own schedule; a retry here would hold the
     // tape's poll behind it in the queue.
     if (job.path === "/api/coin/history") return 0;

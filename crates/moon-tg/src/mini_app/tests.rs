@@ -716,6 +716,7 @@ fn strategies_folder_map_matches_frozen_linear_grouping() {
         let strategy = moon_core::telegram::web::dto::StrategyDto {
             id: row.id,
             name: row.name.clone(),
+            kind: row.kind.clone(),
             checked: row.checked,
             active: Some(true),
             wanted: None,
