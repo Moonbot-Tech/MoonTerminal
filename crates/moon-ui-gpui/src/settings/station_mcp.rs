@@ -22,7 +22,7 @@ use super::{
     frame::PageParts,
 };
 use crate::{
-    backend::station::{job::Job, known_target},
+    backend::station::{job::Job, usable_target},
     design,
 };
 
@@ -681,12 +681,24 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// Whether the page has a station to administer: a saved server whose install the last read
+    /// did not find unfinished. Every MCP action edits the station's `station.toml` and asks its
+    /// running API, which an unfinished install has neither of; finishing it is the Overview's.
+    fn mcp_station(&self, cx: &App) -> bool {
+        self.station_known() && !self.backend.read(cx).station.install_unfinished()
+    }
+
     /// Use the authenticated administrative channel; public clients cannot invoke these actions.
+    /// A saved server last read as unfinished is read again instead, so an install finished since
+    /// (from another terminal) brings the page back without a visit to the Overview.
     pub(super) fn mcp_admin(&mut self, request: AdminRequest, cx: &mut Context<Self>) {
-        if let Some(target) = known_target() {
+        if let Some(target) = usable_target() {
             self.backend.update(cx, |backend, cx| {
                 backend.station_start(Job::Mcp { target, request }, false, cx)
             });
+        } else if self.station_known() {
+            self.backend
+                .update(cx, |backend, cx| backend.station_refresh_bot(cx));
         }
     }
 
@@ -737,7 +749,7 @@ impl SettingsView {
                         .label(t!("station_mcp.tunnel_disconnect").to_string())
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(target) = known_target() {
+                            if let Some(target) = usable_target() {
                                 this.backend.update(cx, |backend, cx| {
                                     backend.station_start(Job::McpTunnelOff { target }, false, cx)
                                 });
@@ -781,7 +793,7 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, window, cx| {
                         let tunnel_id = this.mcp.tunnel_id.read(cx).value().trim().to_owned();
                         let key = Secret::new(this.mcp.tunnel_key.read(cx).value().trim());
-                        let Some(target) = known_target() else {
+                        let Some(target) = usable_target() else {
                             return;
                         };
                         this.backend.update(cx, |backend, cx| {
@@ -810,14 +822,14 @@ impl SettingsView {
         let busy = station.busy();
         let refresh = MoonButton::new("mcp-refresh")
             .label(t!("station_mcp.refresh").to_string())
-            .disabled(busy || !self.station_known())
+            .disabled(busy || !self.mcp_station(cx))
             .on_click(cx.listener(|this, _, _, cx| this.mcp_admin(AdminRequest::Status, cx)))
             .into_any_element();
         let mut body = v_flex()
             .w(px((width - design::ui_value(cx, 32.0)).max(0.0)))
             .gap(design::ui_px(cx, 12.0))
             .text_size(design::t_body(cx));
-        if !self.station_known() {
+        if !self.mcp_station(cx) {
             body = body.child(MoonAlert::info(
                 "mcp-no-station",
                 t!("station_mcp.no_station").to_string(),
@@ -892,7 +904,7 @@ impl SettingsView {
                         .label(t!("station_mcp.setup").to_string())
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(target) = known_target() {
+                            if let Some(target) = usable_target() {
                                 this.backend.update(cx, |backend, cx| {
                                     backend.station_start(Job::McpSetup { target }, false, cx)
                                 });
@@ -908,7 +920,7 @@ impl SettingsView {
         if let Some(Err(error)) = &station.outcome {
             body = body.child(MoonAlert::error("mcp-error", error.clone()));
         }
-        if let Some(state) = station.mcp.as_ref().filter(|_| self.station_known()) {
+        if let Some(state) = station.mcp.as_ref().filter(|_| self.mcp_station(cx)) {
             let mut consent_column = None;
             let muted = rgba_from(MoonPalette::active(cx).text_muted, 1.0);
             let editing = self
