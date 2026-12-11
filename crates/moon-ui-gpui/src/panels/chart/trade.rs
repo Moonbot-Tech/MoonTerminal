@@ -503,7 +503,6 @@ impl ChartPanel {
         };
 
         let workspace_group = self.workspace_group.clone();
-        let notification_window = cx.active_window();
         let mut quote_refusal = None;
         let placed = self.backend.update(cx, |b, _| {
             // Warn, not debug, and for the reason the identical guard on `move_orders_to_price`
@@ -602,14 +601,7 @@ impl ChartPanel {
             }
         });
         if let Some(reason) = quote_refusal {
-            cx.defer(move |app| {
-                if let Some(handle) = notification_window {
-                    let _ = handle.update(app, |_, window, app| {
-                        use moon_ui::MoonWindowExt as _;
-                        window.push_notification(moon_ui::MoonNotification::warning(reason), app);
-                    });
-                }
-            });
+            crate::hotkeys::warn_in_active_window(cx, reason);
         }
         // Per-window/tab auto-pin keeps a chart that accepted an order from expiring through TTL
         // or inactivity.

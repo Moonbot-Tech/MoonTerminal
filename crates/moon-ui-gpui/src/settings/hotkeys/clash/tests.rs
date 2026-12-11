@@ -788,3 +788,28 @@ fn move_twins_keep_the_chain_and_name_the_reverse_side_effect() {
     );
     assert_eq!(super::conflict_count(&hotkeys), 0);
 }
+
+/// A Moonbot import writes Moonbot's New Long key into the market-entry row with no clash check
+/// (the core pull refuses a key another slot holds), and the shipped `new_long` default is the same
+/// Alt+1 Moonbot users carry. The market entry must win that
+/// key — it is what Moonbot means by it — and the cursor row must be told, in red, that it lost it.
+///
+/// Plausible breakage: the cursor rows dispatched first again, so an imported Moonbot key places
+/// a cursor limit (refused outside the order book) while the page reads "takes this binding" on
+/// the market-entry row that in fact never fires.
+#[test]
+fn an_imported_new_long_key_fires_the_market_entry_over_the_cursor_row() {
+    let _locale = crate::test_locale::force("en");
+    let mut hotkeys = quiet();
+    hotkeys.set_key(KeySlot::NewLong, "alt-1".into());
+    hotkeys.set_key(KeySlot::MarketEntryLong, "alt-1".into());
+    let clashes = Clashes::build(&hotkeys);
+
+    let entry = clashes
+        .key(&hotkeys, KeySlot::MarketEntryLong)
+        .expect("winner");
+    assert_eq!(entry.severity, Severity::Shares, "{}", entry.text);
+    let cursor = clashes.key(&hotkeys, KeySlot::NewLong).expect("loser");
+    assert_eq!(cursor.severity, Severity::Shadowed, "{}", cursor.text);
+    assert!(cursor.text.contains("Market entry Long"), "{}", cursor.text);
+}

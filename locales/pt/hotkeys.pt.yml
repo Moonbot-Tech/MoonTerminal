@@ -166,7 +166,7 @@ hotkeys.draw_triangle_hint: "Ferramenta: três cliques — os três vértices do
 hotkeys.draw_channel: "Zona"
 hotkeys.draw_channel_hint: "Ferramenta: dois cliques em preços — uma zona entre duas linhas horizontais por todo o gráfico, com a largura em percentagem nas duas linhas."
 hotkeys.fig_delete: "Excluir figura"
-hotkeys.fig_delete_hint: "A tecla exclui a figura sob o ponteiro ou, se não houver nenhuma, a selecionada; o gesto exclui a figura sob o ponteiro. Só as figuras deste gráfico."
+hotkeys.fig_delete_hint: "A tecla exclui a figura sob o ponteiro; sem nenhuma, cancela a ordem de entrada sob o ponteiro e, só sem ordem, exclui a figura selecionada. O gesto exclui a figura sob o ponteiro. Só as figuras deste gráfico."
 hotkeys.fig_alert: "Alert na figura selecionada"
 hotkeys.fig_alert_hint: "Arma ou desarma um alert de gráfico na figura selecionada (o núcleo vigia o cruzamento do preço)."
 hotkeys.fig_undo: "Excluir a última figura"

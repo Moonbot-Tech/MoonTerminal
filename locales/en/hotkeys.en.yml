@@ -166,7 +166,7 @@ hotkeys.draw_triangle_hint: "Tool: three clicks — the triangle's three vertice
 hotkeys.draw_channel: "Zone"
 hotkeys.draw_channel_hint: "Tool: two clicks at prices — a zone between two horizontal lines across the chart, with its width in percent on both lines."
 hotkeys.fig_delete: "Delete figure"
-hotkeys.fig_delete_hint: "The key deletes the figure under the pointer, or the selected one when the pointer is on none; the gesture deletes the figure under the pointer. This chart's own figures only."
+hotkeys.fig_delete_hint: "The key deletes the figure under the pointer; with none there it cancels the entry order under the pointer, and only with no order deletes the selected figure. The gesture deletes the figure under the pointer. This chart's own figures only."
 hotkeys.fig_alert: "Alert on selected figure"
 hotkeys.fig_alert_hint: "Arm/disarm a chart alert on the selected figure (the core watches for a price cross)."
 hotkeys.fig_undo: "Delete last figure"

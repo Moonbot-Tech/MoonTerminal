@@ -109,7 +109,8 @@ pub struct HotkeysConfig {
     /// terminal's limit at the cursor price, which only works inside the order-book strip.
     ///
     /// Unbound by default, as Moonbot ships its own, so serde's empty default leaves every existing
-    /// file exactly as it was: no backfill and no collision generation.
+    /// file exactly as it was: no backfill and no collision generation. The Moonbot import and the
+    /// core pull write Moonbot's own New Long key here, never into `new_long`.
     #[serde(default)]
     pub market_entry_long: String,
     /// The short twin of [`Self::market_entry_long`]: `min(bid, last)` divided by the margin.

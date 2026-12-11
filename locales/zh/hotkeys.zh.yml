@@ -166,7 +166,7 @@ hotkeys.draw_triangle_hint: "工具：单击三次——三角形的三个顶点
 hotkeys.draw_channel: "区域"
 hotkeys.draw_channel_hint: "工具：在两个价格处各单击一次——横贯整个图表的两条水平线之间的区域，两条线上都显示以百分比表示的宽度。"
 hotkeys.fig_delete: "删除图形"
-hotkeys.fig_delete_hint: "按键删除光标下的图形，光标下没有图形时删除选中的图形；手势删除光标下的图形。仅限本图表自己的图形。"
+hotkeys.fig_delete_hint: "按键删除光标下的图形；光标下没有图形时撤销光标下的入场订单，没有订单时才删除选中的图形。手势删除光标下的图形。仅限本图表自己的图形。"
 hotkeys.fig_alert: "选中图形的预警"
 hotkeys.fig_alert_hint: "为选中的图形开启/关闭图表预警（内核监视价格穿越）。"
 hotkeys.fig_undo: "删除最后一个图形"
