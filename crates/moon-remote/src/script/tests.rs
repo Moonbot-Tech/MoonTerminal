@@ -75,3 +75,42 @@ fn only_explicit_service_setup_clears_removal_revocation() {
         .unwrap();
     assert!(!helper.contains("rm -f \"$REMOVED\""));
 }
+
+/// The three scripts that install packages each carry `apt_get`, since each runs on its own (a
+/// step's command line, the installed helper, a core server's script). The bootstrap's copy is
+/// the one the package-step tests drive; a copy edited apart from it would wait — or fail —
+/// differently on the same held lock, with nothing else to say so.
+#[test]
+fn every_script_carries_the_same_apt_wait() {
+    fn apt_get(name: &str, script: &str) -> String {
+        let body = script
+            .split_once("\napt_get() {\n")
+            .unwrap_or_else(|| panic!("{name} has no apt_get"))
+            .1;
+        body.split_once("\n}\n")
+            .unwrap_or_else(|| panic!("{name}'s apt_get has no end"))
+            .0
+            .to_owned()
+    }
+    let bootstrap = apt_get("bootstrap.sh", BOOTSTRAP);
+    assert!(bootstrap.contains("Could not get lock"), "{bootstrap}");
+    assert_eq!(apt_get("moon-station-admin.sh", HELPER), bootstrap);
+    assert_eq!(
+        apt_get("moonbot-move.sh", crate::core_move::SCRIPT),
+        bootstrap
+    );
+    // And no plain apt-get that installs or refreshes is left beside it.
+    for (name, script) in [
+        ("bootstrap.sh", BOOTSTRAP),
+        ("moon-station-admin.sh", HELPER),
+        ("moonbot-move.sh", crate::core_move::SCRIPT),
+    ] {
+        for line in script.lines().map(str::trim_start) {
+            let plain = line.starts_with("apt-get ")
+                || line.contains("=noninteractive apt-get ")
+                || line.contains("=C apt-get -q");
+            let reads_only = line.contains(" -s ");
+            assert!(!plain || reads_only, "{name} still runs a bare `{line}`");
+        }
+    }
+}

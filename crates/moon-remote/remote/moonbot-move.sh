@@ -527,6 +527,54 @@ egress_of() {
     sed -n 's/^# MOONTERMINAL_EGRESS=//p' "$f" | head -n 1
 }
 
+# How long one package install waits, in all, for another apt-get to let go of apt's locks: a
+# fresh server's first-boot apt-get, an unattended upgrade, or a station's package check. Inside
+# the terminal's package deadline (`APT_TIMEOUT`, 900 s), leaving the rest for the install.
+APT_LOCK_WAIT_S=600
+
+# apt_get <apt-get arguments>: apt-get, waiting out another apt-get that holds one of apt's locks
+# until $apt_deadline (seconds since the epoch, set by the caller). `DPkg::Lock::Timeout` waits for
+# dpkg's lock only; the package lists' lock (`update`) and the archives' lock (a download) are
+# taken in one try, and a held one fails at once with "Could not get lock" — retried here every
+# 5 s, with what is left of the budget handed to apt for dpkg's lock. Any other failure, or a lock
+# still held at the deadline, fails with apt's own words and exit status. apt's output goes where
+# the caller sends it; the wait is told on stderr: `apt_wait=<apt's line>` when it begins and
+# `apt_wait=over after <n> s` when it ends. bootstrap.sh, moon-station-admin.sh and
+# moonbot-move.sh each carry this function, as each runs on its own; a test keeps them equal.
+apt_get() {
+    apt_err=$(mktemp)
+    apt_waited=
+    while :; do
+        apt_left=$((apt_deadline - $(date +%s)))
+        [ "$apt_left" -ge 1 ] || apt_left=1
+        LC_ALL=C apt-get -o DPkg::Lock::Timeout="$apt_left" "$@" 2>"$apt_err" && apt_rc=0 || apt_rc=$?
+        if [ "$apt_rc" -eq 0 ]; then
+            [ -z "$apt_waited" ] || echo "apt_wait=over after $(($(date +%s) - apt_waited)) s" >&2
+            cat "$apt_err" >&2
+            rm -f "$apt_err"
+            return 0
+        fi
+        if ! grep -q 'Could not get lock' "$apt_err"; then
+            cat "$apt_err" >&2
+            rm -f "$apt_err"
+            return "$apt_rc"
+        fi
+        if [ "$(date +%s)" -ge "$apt_deadline" ]; then
+            cat "$apt_err" >&2
+            rm -f "$apt_err"
+            if [ -n "$apt_waited" ]; then
+                echo "error: another apt-get still held apt's lock after $(($(date +%s) - apt_waited)) s" >&2
+            fi
+            return "$apt_rc"
+        fi
+        if [ -z "$apt_waited" ]; then
+            apt_waited=$(date +%s)
+            echo "apt_wait=$(grep -m 1 'Could not get lock' "$apt_err")" >&2
+        fi
+        sleep 5
+    done
+}
+
 # Refuse, before anything changes, unless a core can be bound to address $1 here: systemd new
 # enough for NFTSet=, the address on the default route's interface, and nft (installed through
 # apt when missing).
@@ -545,10 +593,11 @@ egress_require() {
     if ! command -v nft >/dev/null 2>&1; then
         command -v apt-get >/dev/null 2>&1 || { echo 'Install on the server: nftables' >&2; exit 1; }
         echo 'Installing: nftables'
-        # Both wait out an unattended upgrade holding apt's locks, as bootstrap.sh does.
-        apt-get -o DPkg::Lock::Timeout=300 update >/dev/null
-        DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y \
-            --no-install-recommends nftables >/dev/null
+        # Both wait out another apt-get holding apt's locks (apt_get).
+        export DEBIAN_FRONTEND=noninteractive
+        apt_deadline=$(($(date +%s) + APT_LOCK_WAIT_S))
+        apt_get update >/dev/null
+        apt_get install -y --no-install-recommends nftables >/dev/null
         # The package's own service loads /etc/nftables.conf, whose stock first line flushes the
         # whole ruleset — ufw's tables with it — at the next boot. Only the nft tool was wanted:
         # left enabled by the install, it is disabled again, never stopped (its stop flushes too).
@@ -953,8 +1002,10 @@ check)
         command -v apt-get >/dev/null 2>&1 || { echo "Install on the server:$missing" >&2; exit 1; }
         packages=$(echo "$missing" | sed 's/ ss$/ iproute2/; s/ ss / iproute2 /')
         echo "Installing:$packages"
-        apt-get update >/dev/null
-        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $packages >/dev/null
+        export DEBIAN_FRONTEND=noninteractive
+        apt_deadline=$(($(date +%s) + APT_LOCK_WAIT_S))
+        apt_get update >/dev/null
+        apt_get install -y --no-install-recommends $packages >/dev/null
     fi
     ! udp_bound "$port" || { echo "UDP port $port is already in use on this server: choose another" >&2; exit 1; }
     os=$( (. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-}") || true)

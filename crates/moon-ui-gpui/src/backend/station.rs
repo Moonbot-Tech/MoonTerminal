@@ -55,9 +55,20 @@ static TAPE_TRADES: AtomicU64 = AtomicU64::new(u64::MAX);
 /// uncovered: its catch-up files tape once an hour, and only its status says that it did.
 const TAPE_STATUS_EVERY_MS: i64 = 3_600_000;
 
-/// Read station presence without accessing the hosts file.
+/// The last status read found the saved server's install unfinished (`StationJobs::
+/// install_unfinished`), mirrored for the tuner's threads, which hold no backend.
+static UNFINISHED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a station is there to use, without accessing the hosts file: a saved server whose
+/// install the last read did not find unfinished.
 pub(crate) fn known_cached() -> bool {
-    KNOWN.load(Ordering::Acquire)
+    KNOWN.load(Ordering::Acquire) && !UNFINISHED.load(Ordering::Acquire)
+}
+
+/// [`known_target`] while there is a station to fetch from: `None` while the last read found its
+/// install unfinished. Jobs that act on the server itself (setup, status) keep `known_target`.
+pub(crate) fn usable_target() -> Option<moon_remote::ssh::Target> {
+    known_target().filter(|_| !UNFINISHED.load(Ordering::Acquire))
 }
 
 /// Last reported final-tail count; an unread or unsupported count stays distinct from zero.
@@ -448,9 +459,27 @@ impl StationJobs {
         self.pending.is_some() || self.journal_unreadable
     }
 
-    /// Permit local transport only without a station or unresolved ownership journal.
+    /// Permit local transport only without a station that hosts the bot, and without an
+    /// unresolved ownership journal.
     pub(crate) fn allows_terminal_bot(&self) -> bool {
-        !self.known && !self.holds_bot()
+        !self.station_hosts_bot() && !self.holds_bot()
+    }
+
+    /// The last read found the install on the known server unfinished — no station binary or no
+    /// `station.toml` (`InstallGap`): the saved login alone, not a station yet. `false` until a
+    /// read has answered, so nothing changes course while the server's state is unknown.
+    pub(crate) fn install_unfinished(&self) -> bool {
+        self.bot
+            .as_ref()
+            .is_some_and(|bot| !bot.install_gap.is_complete())
+    }
+
+    /// Whether the known server's station is the bot's host: a known server, unless the last read
+    /// found its install unfinished with no bot token there — such a server never took the bot,
+    /// which stays the terminal's.
+    pub(crate) fn station_hosts_bot(&self) -> bool {
+        let token_there = self.bot.as_ref().is_some_and(|bot| bot.has_token);
+        self.known && !(self.install_unfinished() && !token_there)
     }
 
     /// Append a bounded progress line and advance the view cursor.
@@ -487,6 +516,7 @@ impl StationJobs {
             self.cores_seen = Some(status.cores.clone());
             self.core_uid_high_water = status.core_uid_high_water;
         }
+        UNFINISHED.store(!bot.install_gap.is_complete(), Ordering::Release);
         self.bot = Some(bot);
         self.bot_read_ms = Some(moon_core::util::time::now_unix_ms_i64());
     }
@@ -572,6 +602,7 @@ impl StationJobs {
         st.address_change = None;
         st.install_probe = None;
         st.bot = None;
+        UNFINISHED.store(false, Ordering::Release);
         st.mcp = None;
         st.cores_seen = None;
         st.core_uid_high_water = None;
@@ -912,7 +943,8 @@ impl Backend {
         }
     }
 
-    /// Keep local transport revoked until a configured station and any ownership hold are gone.
+    /// Keep local transport revoked while a station hosts the bot (`station_hosts_bot`) or an
+    /// ownership hold is unresolved; resume it otherwise.
     pub(crate) fn resume_terminal_telegram(&mut self) {
         if self.station.allows_terminal_bot() {
             self.telegram.resume(&self.config.telegram);
@@ -1093,6 +1125,12 @@ impl Backend {
 
     /// After a job, drain user work and refreshes before reconciling the observed shared window.
     fn station_next(&mut self, cx: &mut Context<Self>) {
+        // A read may have found the install unfinished: the terminal's own bot, held down while
+        // the server counted as its station, runs again. Holding it down once the station is
+        // finished is `gate_terminal_telegram`'s, at every job end and tick.
+        if self.station.allows_terminal_bot() && self.telegram.suspended() {
+            self.resume_terminal_telegram();
+        }
         // Adopt the first report before rebuilding queued tape work; user work and refreshes
         // still take priority over automatic pushes.
         self.station_window_adopt(cx);
