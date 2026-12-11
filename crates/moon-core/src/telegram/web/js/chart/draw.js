@@ -7,6 +7,7 @@
 import { clear, el } from "../core/dom.js";
 import { clockAt, compactQty, finiteNumber, millisTail, qtyText, shortNumber } from "../core/format.js";
 import { tr, trf } from "../core/i18n.js";
+import { uiPx } from "../core/scale.js";
 import { bookDepthAt } from "./book.js";
 import { CHART_AXIS_W, CHART_VOL_H, CHART_VOL_MIN_CANVAS_H, DEAL_ARROW_HALF_H, DEAL_CONNECTOR_ALPHA, DEAL_CONNECTOR_W, GRID_COLS, GRID_GAIN, GRID_SHARE } from "./constants.js";
 import { gridRows } from "./grid.js";
@@ -72,7 +73,7 @@ export const drawMethods = {
         }
         // Measure at the drawing precision so small-price tags stay inside narrow canvases.
         var axisW = CHART_AXIS_W;
-        g.font = "600 " + color("--fs-micro") + " " + mono;
+        g.font = "600 " + color("--chart-fs-micro") + " " + mono;
         var labelPrices = [v.lo, v.hi];
         for (i = 0; i < levels.length; i++) labelPrices.push(levels[i].price);
         if (nowPrice != null) labelPrices.push(nowPrice);
@@ -115,7 +116,7 @@ export const drawMethods = {
             return fixedGrid ? (Math.floor(px * ratio) + 0.5) / ratio : px;
         }
         // Grid and price axis; an axis label gives way to a level tag or the price tag on its row.
-        g.font = color("--fs-micro") + " " + mono;
+        g.font = color("--chart-fs-micro") + " " + mono;
         g.textBaseline = "middle";
         var taken = [];
         // Many cores' levels: the axis tags are spread apart first, so the grid labels give way
@@ -482,7 +483,7 @@ export const drawMethods = {
                 var up = y < 0;
                 drawn.edgeMarks.push({ kind: lv.kind, price: lv.price, edge: up ? "top" : "bottom", y: up ? 10 + off * 18 : plotH - 10 - off * 18 });
                 var lab = (up ? "↑ " : "↓ ") + lv.label + " " + lv.price.toFixed(dp);
-                g.font = "600 " + color("--fs-micro") + " " + ui;
+                g.font = "600 " + color("--chart-fs-micro") + " " + ui;
                 var tw = g.measureText(lab).width + 10;
                 var cy = up ? 10 + off * 18 : plotH - 10 - off * 18;
                 var cx = plotW - tw - 4;
@@ -502,9 +503,9 @@ export const drawMethods = {
             g.fillRect(plotW, tagRow - 8, axisW, 16);
             g.fillStyle = color("--card");
             g.textAlign = "left";
-            g.font = "600 " + color("--fs-micro") + " " + mono;
+            g.font = "600 " + color("--chart-fs-micro") + " " + mono;
             g.fillText(lv.price.toFixed(dp), plotW + 4, tagRow);
-            g.font = "600 " + color("--fs-micro") + " " + ui;
+            g.font = "600 " + color("--chart-fs-micro") + " " + ui;
             var nw = g.measureText(lv.label).width + 8;
             g.fillStyle = color("--card");
             g.globalAlpha = 0.9;
@@ -522,7 +523,7 @@ export const drawMethods = {
                 g.fillRect(plotW, py - 8, axisW, 16);
                 g.fillStyle = color("--card");
                 g.textAlign = "left";
-                g.font = "600 " + color("--fs-micro") + " " + mono;
+                g.font = "600 " + color("--chart-fs-micro") + " " + mono;
                 g.fillText(nowPrice.toFixed(dp), plotW + 4, py);
             }
         }
@@ -542,7 +543,7 @@ export const drawMethods = {
             g.fillRect(plotW, gy - 8, axisW, 16);
             g.fillStyle = color("--card");
             g.textAlign = "left";
-            g.font = "600 " + color("--fs-micro") + " " + mono;
+            g.font = "600 " + color("--chart-fs-micro") + " " + mono;
             g.fillText(this.dragLine.price.toFixed(dp), plotW + 4, gy);
         }
         this.host.setAttribute("data-take-flash", this.takeFlash ? String(this.takeFlash.pct) : "");
@@ -565,9 +566,9 @@ export const drawMethods = {
                     g.stroke();
                     g.setLineDash([]);
                     g.fillStyle = color("--take-flash");
-                    g.font = "600 " + color("--fs-micro") + " " + mono;
+                    g.font = "600 " + color("--chart-fs-micro") + " " + mono;
                     g.textAlign = "left";
-                    g.fillText((sign > 0 ? "+" : "−") + shortNumber(fl) + tr("mini_unit_pct"), 66, fy - 7);
+                    g.fillText((sign > 0 ? "+" : "−") + shortNumber(fl) + tr("mini_unit_pct"), uiPx(66), fy - 7);
                 });
             }
         }
@@ -723,12 +724,12 @@ export const drawMethods = {
         g.fillStyle = color("--card");
         g.textAlign = "left";
         g.textBaseline = "middle";
-        g.font = "600 " + color("--fs-micro") + " " + mono;
+        g.font = "600 " + color("--chart-fs-micro") + " " + mono;
         g.fillText(p.text || p.price.toFixed(this.opts.dp), plotW + 4, y);
         if (!p.label) return;
-        g.font = "600 " + color("--fs-mini") + " " + mono;
+        g.font = "600 " + color("--chart-fs-mini") + " " + mono;
         var tw = g.measureText(p.label).width + 12;
-        var lx = Math.max(64, plotW - tw - 4);
+        var lx = Math.max(uiPx(64), plotW - tw - 4);
         var ly = y - 22 < 2 ? y + 6 : y - 22;
         g.fillStyle = color("--card");
         g.globalAlpha = 0.92;
@@ -758,7 +759,7 @@ export const drawMethods = {
         var inPlot = x < plotW;
         if (inPlot) g.fillRect(x, 0, 1, plotH);
         g.globalAlpha = 1;
-        g.font = "600 " + color("--fs-micro") + " " + mono;
+        g.font = "600 " + color("--chart-fs-micro") + " " + mono;
         g.textAlign = "left";
         g.textBaseline = "middle";
         g.fillStyle = color("--card-high");
@@ -803,7 +804,7 @@ export const drawMethods = {
             else sell += vis[i][2];
         }
         g.textAlign = "right";
-        g.font = "600 " + color("--fs-mini") + " " + mono;
+        g.font = "600 " + color("--chart-fs-mini") + " " + mono;
         g.fillStyle = color("--hint");
         var rows = [trf("mini_chart_cursor_rows", { s: Math.round(interval / 1000) }), "Bv: " + compactQty(buy), "Sv: " + compactQty(sell)];
         for (i = 0; i < rows.length; i++) g.fillText(rows[i], plotW - 8, 70 + i * 15);
@@ -820,7 +821,9 @@ function volumeIntervalMs(span) {
 // The volume band's height on a canvas `h` CSS px tall: none on a short Chart tab canvas
 // (`short`, CHART_VOL_MIN_CANVAS_H), whose price plot needs the room more.
 function chartVolH(h, short) {
-    return short && h < CHART_VOL_MIN_CANVAS_H ? 0 : CHART_VOL_H;
+    // The cutoff is a Medium-page height of the side buttons it makes room for, which follow
+    // Settings → Scale; the band itself is canvas geometry and keeps its px.
+    return short && h < uiPx(CHART_VOL_MIN_CANVAS_H) ? 0 : CHART_VOL_H;
 }
 
 // A tip beside (x, y), flipped to the left when it would cross the axis.

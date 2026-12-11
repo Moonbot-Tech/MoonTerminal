@@ -27,11 +27,11 @@
 }
 
 /* All-cores bar: one line per switch, its name and on-count left, two separate action buttons
-   right, each a full 44px target. The buttons are actions, never a selected state. */
+   right, each a full --tap target. The buttons are actions, never a selected state. */
 .mass-actions {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--sp-2);
     padding: var(--sp-2-5) var(--sp-4) var(--sp-3);
 }
 
@@ -48,7 +48,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--sp-2);
     min-width: 0;
 }
 
@@ -77,11 +77,11 @@
 .mass-pair {
     display: inline-flex;
     flex: none;
-    gap: 6px;
+    gap: var(--sp-1-5);
 }
 
 .mass-pair .mass-btn {
-    min-height: 44px;
+    min-height: var(--tap);
     padding: 0 var(--sp-2-5);
     font-size: var(--fs-caption);
     font-weight: 600;

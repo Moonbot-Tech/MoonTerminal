@@ -23,11 +23,11 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 /* П and the market picker at the strip's left end, before the open markets. */
 .market-tab-tool {
     flex: none;
-    min-width: 28px;
-    min-height: 26px;
+    min-width: calc(28 * var(--px));
+    min-height: calc(26 * var(--px));
     padding: 0 var(--sp-1-75);
     border: 1px solid var(--line);
-    border-radius: 5px;
+    border-radius: var(--sp-1-25);
     background: transparent;
     color: var(--ink);
     font-size: var(--fs-small);
@@ -44,7 +44,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 .market-tabs {
     flex: none;
     display: flex;
-    gap: 4px;
+    gap: var(--sp-1);
     padding: 0 var(--sp-2) var(--sp-1);
     overflow-x: auto;
     scrollbar-width: none;
@@ -54,9 +54,9 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     flex: none;
     display: flex;
     align-items: center;
-    min-height: 26px;
+    min-height: calc(26 * var(--px));
     border: 1px solid var(--line);
-    border-radius: 5px;
+    border-radius: var(--sp-1-25);
     background: var(--card);
 }
 
@@ -68,8 +68,8 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 .market-tab-open {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    min-height: 26px;
+    gap: var(--sp-1-25);
+    min-height: calc(26 * var(--px));
     padding: 0 var(--sp-0-5) 0 var(--sp-2);
     font-size: var(--fs-small);
     font-weight: 600;
@@ -78,7 +78,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 
 .market-tab-kind {
     padding: 0 var(--sp-1);
-    border-radius: 3px;
+    border-radius: var(--sp-0-75);
     background: var(--page);
     color: var(--sub);
     font-family: var(--font-mono);
@@ -87,8 +87,8 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 }
 
 .market-tab-close {
-    width: 26px;
-    min-height: 26px;
+    width: calc(26 * var(--px));
+    min-height: calc(26 * var(--px));
     color: var(--hint);
     font-size: var(--fs-body);
 }
@@ -100,7 +100,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 }
 
 .chart-tab-body > .empty {
-    margin-top: 48px;
+    margin-top: calc(48 * var(--px));
 }
 
 /* The market view fills the body. */
@@ -124,11 +124,11 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 .chart-screen .coin-view > .coin-hero {
     position: absolute;
     z-index: 3;
-    top: 2px;
-    left: 8px;
-    right: 166px;
+    top: var(--sp-0-5);
+    left: var(--sp-2);
+    right: calc(166 * var(--px));
     padding: 0;
-    gap: 2px 8px;
+    gap: var(--sp-0-5) var(--sp-2);
     flex-wrap: nowrap;
     overflow: hidden;
     pointer-events: none;
@@ -166,16 +166,16 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     position: absolute;
     z-index: 3;
     top: 0;
-    right: 4px;
+    right: var(--sp-1);
     padding: 0;
-    gap: 3px;
+    gap: var(--sp-0-75);
 }
 
 .chart-screen .coin-view .coin-modes .chart-chip {
     min-width: 0;
-    min-height: 22px;
+    min-height: calc(22 * var(--px));
     padding: 0 var(--sp-1-5);
-    border-radius: 4px;
+    border-radius: var(--r-ctl);
     font-size: var(--fs-mini);
 }
 
@@ -183,10 +183,10 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 .chart-screen .coin-watch-note {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--sp-1-5);
     margin: 0;
     padding: var(--sp-0-5) var(--sp-1-5);
-    border-radius: 4px;
+    border-radius: var(--r-ctl);
     font-size: var(--fs-mini);
     white-space: nowrap;
     overflow: hidden;
@@ -222,7 +222,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     text-overflow: ellipsis;
     padding: var(--sp-0-5) var(--sp-1-5);
     border-left: 3px solid var(--pill-on);
-    border-radius: 4px;
+    border-radius: var(--r-ctl);
     background: color-mix(in srgb, var(--card) 85%, transparent);
     color: var(--ink);
     font-family: var(--font-mono);
@@ -239,11 +239,11 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 .trade-toast {
     position: absolute;
     z-index: 6;
-    top: 4px;
-    left: 66px;
-    right: calc(var(--plot-right, 58px) + 6px);
+    top: var(--sp-1);
+    left: calc(66 * var(--px));
+    right: calc(var(--plot-right, 58px) + var(--sp-1-5));
     padding: var(--sp-2) var(--sp-2-5);
-    border-radius: 8px;
+    border-radius: var(--sp-2);
     background: var(--card-high);
     box-shadow: 0 4px 14px var(--shadow-pop);
     color: var(--ink);
@@ -271,7 +271,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 
 .chart-notes-list {
     display: grid;
-    gap: 2px;
+    gap: var(--sp-0-5);
 }
 
 .chart-screen .trade-stage {
@@ -292,7 +292,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     flex: none;
     min-width: 0;
     display: grid;
-    gap: 2px;
+    gap: var(--sp-0-5);
     padding: 0 var(--sp-2) var(--sp-0-5);
 }
 
@@ -318,7 +318,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 
 .chart-notes .trade-note {
     padding: var(--sp-0-5) var(--sp-1-5);
-    border-radius: 4px;
+    border-radius: var(--r-ctl);
     background: color-mix(in srgb, var(--card) 80%, transparent);
 }
 
@@ -338,8 +338,8 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 .trade-checking::before {
     content: "";
     flex: none;
-    width: 10px;
-    height: 10px;
+    width: var(--sp-2-5);
+    height: var(--sp-2-5);
     border: 2px solid currentColor;
     border-right-color: transparent;
     border-radius: 50%;
@@ -356,10 +356,10 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 .trade-side {
     position: absolute;
     z-index: 4;
-    top: 4px;
-    bottom: calc(var(--plot-foot, 62px) + 4px);
-    left: 2px;
-    width: 58px;
+    top: var(--sp-1);
+    bottom: calc(var(--plot-foot, 62px) + var(--sp-1));
+    left: var(--sp-0-5);
+    width: calc(58 * var(--px));
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -367,19 +367,19 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 }
 
 .side-slot {
-    height: 32px;
+    height: calc(32 * var(--px));
 }
 
 .trade-danger {
     position: absolute;
     z-index: 4;
-    left: 66px;
-    right: calc(var(--plot-right, 58px) + 4px);
-    bottom: calc(var(--plot-foot, 62px) + 4px);
+    left: calc(66 * var(--px));
+    right: calc(var(--plot-right, 58px) + var(--sp-1));
+    bottom: calc(var(--plot-foot, 62px) + var(--sp-1));
     display: flex;
     flex-wrap: wrap-reverse;
     justify-content: flex-end;
-    gap: 6px;
+    gap: var(--sp-1-5);
     pointer-events: none;
 }
 
@@ -397,10 +397,10 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 
 .side-btn {
     --tone: var(--hint);
-    width: 58px;
-    height: 32px;
+    width: calc(58 * var(--px));
+    height: calc(32 * var(--px));
     border: 1.5px solid var(--tone);
-    border-radius: 5px;
+    border-radius: var(--sp-1-25);
     background: color-mix(in srgb, var(--tone) 16%, transparent);
     color: var(--tone);
     font-size: var(--fs-caption);
@@ -433,9 +433,9 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 .plot-btn {
     --tone: var(--sub);
     padding: 0 var(--sp-2-25);
-    min-height: 26px;
+    min-height: calc(26 * var(--px));
     border: 1px solid var(--tone);
-    border-radius: 4px;
+    border-radius: var(--r-ctl);
     background: color-mix(in srgb, var(--tone) 16%, transparent);
     color: var(--tone);
     font-size: var(--fs-small);
@@ -501,7 +501,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     z-index: 1;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--sp-2);
     padding: var(--sp-1) var(--sp-2) 0 0;
     background: var(--card);
 }
@@ -536,7 +536,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 .chart-core {
     display: inline-flex;
     align-items: baseline;
-    gap: 5px;
+    gap: var(--sp-1-25);
     min-width: 0;
     font-size: var(--fs-mini);
     white-space: nowrap;
@@ -604,11 +604,11 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
 .chart-side {
     grid-column: 2;
     grid-row: 2;
-    width: 148px;
+    width: calc(148 * var(--px));
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--sp-2);
     padding: var(--sp-1) var(--sp-1-5) var(--sp-1-5);
     overflow-x: hidden;
     overflow-y: auto;
@@ -655,7 +655,7 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 2px 8px;
+    gap: var(--sp-0-5) var(--sp-2);
     padding: 0;
 }
 
@@ -672,7 +672,7 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
 .chart-side .chart-core {
     flex: 1 1 100%;
     flex-wrap: wrap;
-    gap: 0 5px;
+    gap: 0 var(--sp-1-25);
 }
 
 .chart-side .chart-core-balance {
@@ -682,16 +682,16 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
 .chart-side .coin-modes {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 4px;
+    gap: var(--sp-1);
     padding: 0;
     overflow: visible;
 }
 
 .chart-side .coin-modes .chart-chip {
     min-width: 0;
-    min-height: 28px;
+    min-height: calc(28 * var(--px));
     padding: 0 var(--sp-1);
-    border-radius: 4px;
+    border-radius: var(--r-ctl);
     font-size: var(--fs-small);
 }
 
@@ -719,8 +719,8 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
         display: flex;
         flex: none;
         flex-direction: column;
-        gap: 5px;
-        width: 136px;
+        gap: var(--sp-1-25);
+        width: calc(136 * var(--px));
         padding: var(--sp-1-25);
         overflow-y: auto;
         border-left: 1px solid var(--line);
@@ -743,17 +743,17 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
 }
 
 .chart-detects-empty {
-    margin: 8px 0;
+    margin: var(--sp-2) 0;
     color: var(--hint);
     font-size: var(--fs-mini);
 }
 
 .chart-detect {
     display: grid;
-    gap: 2px;
+    gap: var(--sp-0-5);
     padding: var(--sp-0-75) var(--sp-1) var(--sp-0-75) var(--sp-1-5);
     border-left: 3px solid var(--pill-on);
-    border-radius: 5px;
+    border-radius: var(--sp-1-25);
     background: var(--card-high);
     color: var(--ink);
     font-size: var(--fs-mini);
@@ -771,7 +771,7 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
 .chart-detect-top,
 .chart-detect-mid {
     display: flex;
-    gap: 4px;
+    gap: var(--sp-1);
     align-items: center;
     justify-content: space-between;
     min-width: 0;
@@ -780,9 +780,9 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
 .chart-detect .detect-kind {
     flex: none;
     padding: 0 var(--sp-1);
-    border-radius: 3px;
+    border-radius: var(--sp-0-75);
     font-size: var(--fs-micro);
-    line-height: 14px;
+    line-height: var(--sp-3-5);
 }
 
 .chart-detect-left,

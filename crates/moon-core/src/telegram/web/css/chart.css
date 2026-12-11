@@ -58,8 +58,8 @@
 /* Neutral mark beside a row's coin: the row opens a chart. Decoration only, never a target. */
 .chart-glyph {
     flex: none;
-    width: 12px;
-    height: 12px;
+    width: var(--sp-3);
+    height: var(--sp-3);
     fill: none;
     stroke: var(--hint);
     stroke-width: 1.5;
@@ -70,7 +70,7 @@
 
 .chart-tf {
     display: flex;
-    gap: 6px;
+    gap: var(--sp-1-5);
     padding: var(--sp-1) var(--sp-4) var(--sp-2);
     overflow-x: auto;
 }
@@ -81,7 +81,7 @@
 
 .chart-chip {
     flex: none;
-    min-height: 32px;
+    min-height: calc(32 * var(--px));
     padding: 0 var(--sp-2-5);
     border: 1px solid var(--line);
     border-radius: var(--r-ctl);
@@ -101,12 +101,12 @@
 }
 
 .chart-area {
-    margin: 0 0 4px;
+    margin: 0 0 var(--sp-1);
 }
 
 .chart-wrap {
     position: relative;
-    height: 300px;
+    height: calc(300 * var(--px));
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
@@ -124,7 +124,7 @@
     z-index: 2;
     padding: var(--sp-1-5) var(--sp-2);
     border: 1px solid var(--line);
-    border-radius: 6px;
+    border-radius: var(--sp-1-5);
     background: var(--card-high);
     color: var(--ink);
     font-size: var(--fs-mini);
@@ -137,8 +137,8 @@
 .chart-waiting {
     position: absolute;
     z-index: 1;
-    left: 16px;
-    right: 74px;
+    left: var(--sp-4);
+    right: calc(74 * var(--px));
     top: 50%;
     transform: translateY(-50%);
     padding: var(--sp-2-5) var(--sp-3);
@@ -152,14 +152,14 @@
 }
 
 .chart-state {
-    height: 300px;
-    margin: 0 16px 8px;
+    height: calc(300 * var(--px));
+    margin: 0 var(--sp-4) var(--sp-2);
     padding: var(--sp-4);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 10px;
+    gap: var(--sp-2-5);
     border: 1px dashed var(--line);
     border-radius: var(--r-card);
     color: var(--sub);
@@ -175,7 +175,7 @@
 }
 
 .chart-retry {
-    min-height: 40px;
+    min-height: calc(40 * var(--px));
     padding: 0 var(--sp-3-5);
     border: 1px solid var(--accent);
     border-radius: var(--r-ctl);
@@ -202,7 +202,7 @@
 .chart-legend {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 12px;
+    gap: var(--sp-1) var(--sp-3);
     padding: var(--sp-0-5) var(--sp-4) var(--sp-2);
     color: var(--sub);
     font-size: var(--fs-mini);
@@ -210,16 +210,16 @@
 
 .chart-legend i {
     display: inline-block;
-    width: 14px;
+    width: var(--sp-3-5);
     height: 0;
-    margin-right: 4px;
+    margin-right: var(--sp-1);
     border-top: 2px dashed;
     vertical-align: middle;
 }
 
 .chart-legend i.dot {
-    width: 7px;
-    height: 7px;
+    width: var(--sp-1-75);
+    height: var(--sp-1-75);
     border: 0;
     border-radius: 50%;
 }
@@ -239,9 +239,9 @@
 }
 
 .chart-banner {
-    margin: 0 16px 8px;
+    margin: 0 var(--sp-4) var(--sp-2);
     padding: var(--sp-2) var(--sp-3);
-    border-radius: 6px;
+    border-radius: var(--sp-1-5);
     background: var(--tint);
     color: var(--ink);
     font-size: var(--fs-caption);
@@ -261,9 +261,9 @@
 
 .live-dot {
     display: inline-block;
-    width: 8px;
-    height: 8px;
-    margin-right: 6px;
+    width: var(--sp-2);
+    height: var(--sp-2);
+    margin-right: var(--sp-1-5);
     border-radius: 50%;
     background: var(--tick-buy);
     animation: live-pulse 1.4s infinite;
@@ -286,7 +286,7 @@
 
 .chart-actions .order-actions .cmd {
     flex: 1;
-    min-height: 44px;
+    min-height: var(--tap);
     padding: 0 var(--sp-3-5);
     font-size: var(--fs-label);
     font-weight: 500;
@@ -320,14 +320,14 @@
 }
 
 /* A coin name that opens its market's live chart: accent text and the chart glyph. It keeps a
-   44px touch height; negative margins stop it from making the row taller. */
+   --tap touch height; negative margins stop it from making the row taller. */
 .coin-btn {
     display: inline-flex;
     flex: 0 1 auto;
     align-items: center;
-    gap: 4px;
-    min-height: 44px;
-    margin: -10px 0;
+    gap: var(--sp-1);
+    min-height: var(--tap);
+    margin: calc(-1 * var(--sp-2-5)) 0;
     padding: 0;
     border: 0;
     background: transparent;
@@ -352,15 +352,15 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0 6px;
-    margin-top: 6px;
+    gap: 0 var(--sp-1-5);
+    margin-top: var(--sp-1-5);
     color: var(--sub);
     font-size: var(--fs-caption);
 }
 
 .coin-line .coin-btn {
     flex: none;
-    margin: -8px 0;
+    margin: calc(-1 * var(--sp-2)) 0;
     padding-right: var(--sp-2);
     font-family: var(--font-mono);
     font-size: var(--fs-caption);
@@ -374,7 +374,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 6px 12px;
+    gap: var(--sp-1-5) var(--sp-3);
     padding: 0 var(--sp-4) var(--sp-1-5);
 }
 
@@ -385,8 +385,8 @@
 
 .coin-price-skel {
     display: inline-block;
-    width: 132px;
-    height: 28px;
+    width: calc(132 * var(--px));
+    height: calc(28 * var(--px));
     vertical-align: middle;
 }
 
@@ -399,12 +399,12 @@
 }
 
 .coin-modes .chart-chip {
-    min-height: 44px;
-    min-width: 48px;
+    min-height: var(--tap);
+    min-width: calc(48 * var(--px));
 }
 
 .coin-watch-note {
-    margin: 0 16px 6px;
+    margin: 0 var(--sp-4) var(--sp-1-5);
     padding: var(--sp-2) var(--sp-3);
     border: 1px solid var(--line);
     border-radius: var(--r-card);
@@ -416,17 +416,17 @@
 
 .coin-watch-note b {
     display: block;
-    margin-bottom: 2px;
+    margin-bottom: var(--sp-0-5);
     color: var(--ink);
     font-size: var(--fs-label);
 }
 
 .coin-watch-note .live-dot {
-    vertical-align: 1px;
+    vertical-align: var(--sp-0-25);
 }
 
 .chart-legend i.dot.square {
-    border-radius: 1px;
+    border-radius: var(--sp-0-25);
 }
 
 /* «On this coin»: one card per core with an order or position on the market. */
@@ -434,8 +434,8 @@
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 8px;
-    margin-top: 4px;
+    gap: var(--sp-2);
+    margin-top: var(--sp-1);
     padding: var(--sp-3) var(--sp-4) var(--sp-0-5);
     border-top: 1px solid var(--row-line);
 }
@@ -457,7 +457,7 @@
 }
 
 .coin-core-card {
-    margin: 0 16px 12px;
+    margin: 0 var(--sp-4) var(--sp-3);
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: var(--r-card);
@@ -465,8 +465,8 @@
 
 .coin-core-row {
     display: flex;
-    gap: 10px;
-    min-height: 56px;
+    gap: var(--sp-2-5);
+    min-height: calc(56 * var(--px));
     padding: var(--sp-2-5) var(--sp-3);
     border-top: 1px solid var(--row-line);
     border-left: 3px solid transparent;
@@ -494,8 +494,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 2px 8px;
-    margin-top: 5px;
+    gap: var(--sp-0-5) var(--sp-2);
+    margin-top: var(--sp-1-25);
     color: var(--sub);
     font-size: var(--fs-small);
 }
@@ -509,7 +509,7 @@
 }
 
 .coin-bit .k {
-    margin-right: 3px;
+    margin-right: var(--sp-0-75);
     color: var(--hint);
 }
 
@@ -518,8 +518,8 @@
     flex: none;
     flex-direction: column;
     align-items: flex-end;
-    gap: 5px;
-    min-width: 64px;
+    gap: var(--sp-1-25);
+    min-width: calc(64 * var(--px));
     font-size: var(--fs-label);
 }
 
@@ -538,7 +538,7 @@
 
 .coin-empty b {
     display: block;
-    margin-bottom: 4px;
+    margin-bottom: var(--sp-1);
     color: var(--ink);
     font-size: var(--fs-label);
 }

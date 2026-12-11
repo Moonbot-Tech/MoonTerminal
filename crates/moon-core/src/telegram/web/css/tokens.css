@@ -16,51 +16,67 @@
     --line: var(--tg-theme-section-separator-color, #c6c6c8);
     --sub: var(--tg-theme-subtitle-text-color, #8e8e93);
     --accent: var(--tg-theme-accent-text-color, var(--link));
+    /* The page's scale (Settings → Scale, core/scale.js sets data-ui-scale on <html>): every
+       size token below is its base times --ui-scale, so one choice moves type, spacing, control
+       heights and radii together. Medium is 1, the sizes the page always had. Strokes (borders,
+       outlines, shadows) and the screen breakpoints stay in px: they are not sizes of the UI. */
+    --ui-scale: 1;
+    /* One scaled pixel, for a one-off size a component needs exactly: calc(58 * var(--px)). */
+    --px: calc(1px * var(--ui-scale));
+    /* The tap target of buttons, rows and inputs a finger aims at: Apple's 44 pt at Medium,
+       smaller at Small because that is what the user chose. */
+    --tap: calc(44px * var(--ui-scale));
     /* The type scale: three steps, caption, body and title, as the terminal's design.rs names
-       them; then the named sizes outside the steps, each where the layout needs exactly it
-       (tiny to mini also size the chart's canvas text). No size is written anywhere else. */
-    --fs-caption: 13px;
-    --fs-body: 15px;
-    --fs-title: 17px;
-    --fs-tiny: 9px;
-    --fs-micro: 10px;
-    --fs-mini: 11px;
-    --fs-small: 12px;
-    --fs-label: 14px;
-    --fs-lead: 16px;
-    --fs-chevron: 20px;
-    --fs-stat: 22px;
-    --fs-display: 24px;
-    --fs-price: 26px;
-    --fs-hero: 32px;
+       them; then the named sizes outside the steps, each where the layout needs exactly it.
+       No size is written anywhere else. */
+    --fs-caption: calc(13px * var(--ui-scale));
+    --fs-body: calc(15px * var(--ui-scale));
+    --fs-title: calc(17px * var(--ui-scale));
+    --fs-tiny: calc(9px * var(--ui-scale));
+    --fs-micro: calc(10px * var(--ui-scale));
+    --fs-mini: calc(11px * var(--ui-scale));
+    --fs-small: calc(12px * var(--ui-scale));
+    --fs-label: calc(14px * var(--ui-scale));
+    --fs-lead: calc(16px * var(--ui-scale));
+    --fs-chevron: calc(20px * var(--ui-scale));
+    --fs-stat: calc(22px * var(--ui-scale));
+    --fs-display: calc(24px * var(--ui-scale));
+    --fs-price: calc(26px * var(--ui-scale));
+    --fs-hero: calc(32px * var(--ui-scale));
     /* Spacing on a 4 px base: --sp-N is N x 4 px; the quarter steps are optical nudges. */
-    --sp-0-25: 1px;
-    --sp-0-5: 2px;
-    --sp-0-75: 3px;
-    --sp-1: 4px;
-    --sp-1-25: 5px;
-    --sp-1-5: 6px;
-    --sp-1-75: 7px;
-    --sp-2: 8px;
-    --sp-2-25: 9px;
-    --sp-2-5: 10px;
-    --sp-3: 12px;
-    --sp-3-25: 13px;
-    --sp-3-5: 14px;
-    --sp-4: 16px;
-    --sp-4-5: 18px;
+    --sp-0-25: calc(1px * var(--ui-scale));
+    --sp-0-5: calc(2px * var(--ui-scale));
+    --sp-0-75: calc(3px * var(--ui-scale));
+    --sp-1: calc(4px * var(--ui-scale));
+    --sp-1-25: calc(5px * var(--ui-scale));
+    --sp-1-5: calc(6px * var(--ui-scale));
+    --sp-1-75: calc(7px * var(--ui-scale));
+    --sp-2: calc(8px * var(--ui-scale));
+    --sp-2-25: calc(9px * var(--ui-scale));
+    --sp-2-5: calc(10px * var(--ui-scale));
+    --sp-3: calc(12px * var(--ui-scale));
+    --sp-3-25: calc(13px * var(--ui-scale));
+    --sp-3-5: calc(14px * var(--ui-scale));
+    --sp-4: calc(16px * var(--ui-scale));
+    --sp-4-5: calc(18px * var(--ui-scale));
     /* Paddings that reserve a layout size: the Chart tab's price caption band, a core's coin
        list indent under its name, and the room the bottom bar takes under the page. */
-    --chart-caption-h: 26px;
-    --coin-list-indent: 36px;
-    --nav-reserve: 70px;
-    --r-card: 12px;
-    --r-sheet: 16px;
-    --r-ctl: 4px;
+    --chart-caption-h: calc(26px * var(--ui-scale));
+    --coin-list-indent: calc(36px * var(--ui-scale));
+    --nav-reserve: calc(70px * var(--ui-scale));
+    --r-card: calc(12px * var(--ui-scale));
+    --r-sheet: calc(16px * var(--ui-scale));
+    --r-ctl: calc(4px * var(--ui-scale));
     /* A dense editor table (the strategy editor): row and control heights. */
-    --dense-row-h: 26px;
-    --dense-ctl-h: 22px;
-    --dense-check: 18px;
+    --dense-row-h: calc(26px * var(--ui-scale));
+    --dense-ctl-h: calc(22px * var(--ui-scale));
+    --dense-check: calc(18px * var(--ui-scale));
+    /* The chart canvas's text (chart/draw.js, chart/book.js): fixed, because the canvas lays its
+       axis, volume band and time strip out in px constants (chart/constants.js) that the text has
+       to fit; scaling the text alone would clip the price labels. */
+    --chart-fs-tiny: 9px;
+    --chart-fs-micro: 10px;
+    --chart-fs-mini: 11px;
     --card-high: #f8fafc;
     --row-line: var(--line);
     --pos: #0e6e45;
@@ -75,6 +91,15 @@
     --inset-right: max(env(safe-area-inset-right, 0px), calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px)));
     --inset-bottom: max(env(safe-area-inset-bottom, 0px), calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px)));
     --inset-left: max(env(safe-area-inset-left, 0px), calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px)));
+}
+
+/* The three scales; an absent or unknown choice is Medium (the :root default above). */
+:root[data-ui-scale="small"] {
+    --ui-scale: 0.875;
+}
+
+:root[data-ui-scale="large"] {
+    --ui-scale: 1.15;
 }
 
 /* MoonTerminal palettes (tools/tour/theme.snapshot.toml); the scheme follows Telegram. */

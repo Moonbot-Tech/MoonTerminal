@@ -25,7 +25,7 @@
     align-items: center;
     justify-content: flex-start;
     min-width: 0;
-    gap: 2px;
+    gap: var(--sp-0-5);
 }
 
 .core-row .balance-figure {
@@ -39,7 +39,7 @@
     align-items: center;
     justify-content: flex-start;
     align-self: center;
-    gap: 6px;
+    gap: var(--sp-1-5);
     min-width: 0;
     text-align: left;
 }
@@ -50,8 +50,8 @@
     align-items: center;
     justify-content: center;
     align-self: center;
-    width: 44px;
-    height: 44px;
+    width: var(--tap);
+    height: var(--tap);
     margin: 0;
     padding: 0;
     color: var(--hint);
@@ -74,8 +74,8 @@
 .coin-row {
     display: flex;
     align-items: baseline;
-    gap: 8px;
-    min-height: 32px;
+    gap: var(--sp-2);
+    min-height: calc(32 * var(--px));
 }
 
 .coin-row .coin-id {
@@ -84,7 +84,7 @@
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
-    gap: 8px;
+    gap: var(--sp-2);
 }
 
 .coin-row .name {
@@ -118,14 +118,14 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    column-gap: 6px;
-    row-gap: 2px;
+    column-gap: var(--sp-1-5);
+    row-gap: var(--sp-0-5);
 }
 
 .trade-state {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--sp-1);
     white-space: nowrap;
 }
 
@@ -134,8 +134,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 30px;
-    height: 16px;
+    min-width: calc(30 * var(--px));
+    height: var(--sp-4);
     padding: 0 var(--sp-1-25);
     border: 1px solid var(--line);
     border-radius: 999px;
@@ -163,13 +163,13 @@
 
 .detail-back {
     display: block;
-    min-width: 44px;
+    min-width: var(--tap);
     margin: var(--sp-2) var(--sp-4) 0;
     padding: 0;
 }
 
 .detail-switch {
-    min-height: 44px;
+    min-height: var(--tap);
 }
 
 .detail-actions {
@@ -182,7 +182,7 @@
 /* Full-width, sentence-case action button of the core detail screen. */
 .action-btn {
     width: 100%;
-    min-height: 44px;
+    min-height: var(--tap);
     border: 1px solid var(--line);
     border-radius: var(--r-card);
     background: var(--card);

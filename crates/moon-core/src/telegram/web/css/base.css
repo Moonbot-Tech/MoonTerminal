@@ -61,7 +61,7 @@ button {
     display: flex;
     align-items: center;
     flex-wrap: nowrap;
-    gap: 8px;
+    gap: var(--sp-2);
     min-width: 0;
 }
 
@@ -127,7 +127,7 @@ button {
 
 /* Report and Settings moved from the bottom bar to the header; the open one is tinted. */
 .icon-btn.hdr-tab {
-    margin: -12px 0;
+    margin: calc(-1 * var(--sp-3)) 0;
     color: var(--hint);
     border-radius: 999px;
 }
@@ -147,7 +147,7 @@ button {
 }
 
 .startup {
-    margin: 24px 16px;
+    margin: calc(24 * var(--px)) var(--sp-4);
     padding-left: var(--inset-left);
     padding-right: var(--inset-right);
     text-align: center;
@@ -155,7 +155,7 @@ button {
 }
 
 .startup p {
-    margin: 0 0 12px;
+    margin: 0 0 var(--sp-3);
 }
 
 button:focus-visible,

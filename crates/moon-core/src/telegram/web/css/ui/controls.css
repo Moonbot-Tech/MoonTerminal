@@ -4,7 +4,7 @@
 
 .text-btn {
     flex: none;
-    min-height: 44px;
+    min-height: var(--tap);
     padding: 0 var(--sp-2);
     color: var(--link);
     font-size: var(--fs-caption);
@@ -12,8 +12,8 @@
 }
 
 .chip {
-    min-height: 44px;
-    min-width: 44px;
+    min-height: var(--tap);
+    min-width: var(--tap);
     padding: 0 var(--sp-3);
     border: 1px solid var(--line);
     border-radius: var(--r-ctl);

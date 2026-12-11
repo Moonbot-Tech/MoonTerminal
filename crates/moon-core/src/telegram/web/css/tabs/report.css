@@ -3,7 +3,7 @@
    so a rule moves to another sheet only if no earlier rule it could meet changes order. */
 
 .day-window {
-    margin: 2px 16px 10px;
+    margin: var(--sp-0-5) var(--sp-4) var(--sp-2-5);
     color: var(--hint);
     font-size: var(--fs-caption);
 }
@@ -50,7 +50,7 @@
 .show-more {
     display: block;
     width: 100%;
-    min-height: 44px;
+    min-height: var(--tap);
     padding: 0 var(--sp-4);
     text-align: left;
     color: var(--link);

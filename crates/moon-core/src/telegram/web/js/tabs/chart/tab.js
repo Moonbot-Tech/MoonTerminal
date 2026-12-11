@@ -13,6 +13,7 @@ import { haptic, hapticSelection } from "../../core/haptics.js";
 import { tr, trf } from "../../core/i18n.js";
 import { current } from "../../core/nav.js";
 import { payloads } from "../../core/store.js";
+import { uiPx } from "../../core/scale.js";
 import { paintScaleButton, paintTradePanel, setTradeBarHost, setTradePanelBox, tradePanelBox, watchTradeBar } from "../../trade/bar.js";
 import { chartMarket, chartUnavailable, chartViewOnly, setChartMarket, setChartUnavailable } from "../../trade/market.js";
 import { setOrderView, tradeReady, writeLocked } from "../../trade/order.js";
@@ -238,8 +239,9 @@ export function paintChart() {
                 paintScaleButton();
             },
             grid: function () { return { fixed: chartLayers.gridStatic, level: chartLayers.gridLevel }; },
-            // The side buttons' column (2 + 58 px and a gap) while it shows.
-            leftInset: function () { return tradeButtons.take && !tradeButtons.take.hidden ? 64 : 0; },
+            // The side buttons' column (2 + 58 px and a gap at Medium; it follows the page's
+            // scale) while it shows.
+            leftInset: function () { return tradeButtons.take && !tradeButtons.take.hidden ? Math.round(uiPx(64)) : 0; },
             // Cancel Buy, Panic Sell and LIVE over the plot's bottom, as last measured; measured
             // again once the chart moved the overlays' insets (the band dropped, the axis grew),
             // which moves those buttons without resizing anything observed.
@@ -347,7 +349,9 @@ function placeChartRows() {
     if (!host.clientHeight) return;
     var room = host.clientHeight - (tradePanelBox ? tradePanelBox.offsetHeight : 0);
     var slack = host.classList.contains("rows-aside") ? CHART_ROWS_ASIDE_HYSTERESIS_PX : 0;
-    var aside = room < CHART_ROWS_ASIDE_BELOW_PX + slack && host.clientWidth >= CHART_ROWS_ASIDE_MIN_W - slack;
+    // Both edges are Medium-page sizes (the rows, the side buttons, the panel's width all follow
+    // Settings → Scale), so they move with the scale too.
+    var aside = room < uiPx(CHART_ROWS_ASIDE_BELOW_PX) + slack && host.clientWidth >= uiPx(CHART_ROWS_ASIDE_MIN_W) - slack;
     host.classList.toggle("rows-aside", aside);
     host.setAttribute("data-rows", aside ? "aside" : "top");
     chartSideBox.hidden = !aside;

@@ -35,7 +35,7 @@
     display: block;
     width: 100%;
     min-width: 0;
-    min-height: 44px;
+    min-height: var(--tap);
     padding: var(--sp-3) var(--sp-3-5) var(--sp-3-5);
     overflow: hidden;
     border: 1px solid var(--line);
@@ -104,8 +104,8 @@
 
 .detect-glyph {
     flex: none;
-    width: 10px;
-    height: 10px;
+    width: var(--sp-2-5);
+    height: var(--sp-2-5);
     fill: currentColor;
 }
 
@@ -149,7 +149,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    height: 3px;
+    height: var(--sp-0-75);
     background: color-mix(in srgb, var(--hint) 18%, transparent);
 }
 

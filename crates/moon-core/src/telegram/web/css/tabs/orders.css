@@ -13,7 +13,7 @@
 }
 
 .order-row .order-top {
-    gap: 6px;
+    gap: var(--sp-1-5);
     justify-content: flex-start;
 }
 
@@ -75,16 +75,16 @@
 }
 
 .order-row .order-actions {
-    gap: 12px;
+    gap: var(--sp-3);
     /* Reach over the row's side padding, so the edges beside the buttons are dead space too. */
-    margin: 0 -16px;
+    margin: 0 calc(-1 * var(--sp-4));
     padding: var(--sp-3) var(--sp-4);
     cursor: default;
 }
 
 .order-row .order-actions .cmd {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--tap);
+    min-height: var(--tap);
     padding: 0 var(--sp-3-5);
     font-size: var(--fs-caption);
     font-weight: 500;

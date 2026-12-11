@@ -1,5 +1,5 @@
-// The Settings tab: notification, detect and chart settings, and the cloud copies of the
-// preferences.
+// The Settings tab: the page's scale, notification, detect and chart settings, and the cloud
+// copies of the preferences.
 //
 // Owns: the settings draft, its save state and the open category.
 // Exports: SETTINGS_TAB, settingsCategoryOpen, leaveSettingsCategory, loadChartPrefs,
@@ -12,6 +12,7 @@ import { inputNumber } from "../core/format.js";
 import { haptic, hapticImpact, hapticSelection } from "../core/haptics.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
+import { UI_SCALES, setUiScale, uiScale } from "../core/scale.js";
 import { cloudStorage, prefTouched } from "../core/storage.js";
 import { payloads, storeRead } from "../core/store.js";
 import { headerBackAvailable } from "../core/telegram.js";
@@ -412,10 +413,42 @@ function settingsRender() {
             list.appendChild(row);
         });
         host.appendChild(list);
+        settingsScale(host);
     }
     var coreList = host.querySelector(".settings-core-list");
     if (coreList) coreList.scrollTop = settingsCoreScroll;
     restoreScroll(y);
+}
+
+/**
+ * Settings → Scale on the root page: Small, Medium, Large. The choice is this device's and takes
+ * effect at once on every screen (core/scale.js); it is not part of the bot's settings draft.
+ */
+function settingsScale(host) {
+    var card = el("div", "card settings-card");
+    card.setAttribute("data-settings-scale", "");
+    card.appendChild(el("div", "settings-label settings-sub", tr("mini_settings_scale")));
+    card.appendChild(el("div", "settings-caption", tr("mini_settings_scale_note")));
+    var group = el("div", "settings-choices short");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", tr("mini_settings_scale"));
+    var now = uiScale();
+    UI_SCALES.forEach(function (scale) {
+        var on = scale === now;
+        var b = button("settings-choice" + (on ? " on" : ""), "", function () {
+            if (scale === uiScale()) return;
+            setUiScale(scale);
+            hapticSelection();
+            // The whole tab, so the buttons repaint also where the bot's settings did not load.
+            paintSettings();
+        });
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+        b.setAttribute("data-settings", "ui-scale:" + scale);
+        b.appendChild(el("span", "settings-label", tr("mini_settings_scale_" + scale)));
+        group.appendChild(b);
+    });
+    card.appendChild(group);
+    host.appendChild(card);
 }
 
 /** Clear old feedback, give selection feedback, and repaint after a draft toggle. */
@@ -803,6 +836,8 @@ function paintSettings() {
             settingsBaseSnap = "";
             clear(host);
             host.appendChild(emptyState(tr("mini_error_read")));
+            // The scale is this device's and needs nothing from the bot.
+            settingsScale(host);
             restoreScroll(y);
             return;
         }

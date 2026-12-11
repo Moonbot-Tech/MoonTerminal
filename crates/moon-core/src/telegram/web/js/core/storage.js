@@ -1,7 +1,9 @@
-// The user's preferences: localStorage first, Telegram CloudStorage behind it.
+// The user's preferences: localStorage first, Telegram CloudStorage behind it; a choice that
+// belongs to one device goes to Telegram's DeviceStorage instead of the cloud.
 //
 // Owns: the keys the user changed in this popup (prefTouched).
-// Exports: prefRead, prefWrite, prefJson, cloudStorage, prefTouched (read-only).
+// Exports: prefRead, prefWrite, prefJson, cloudStorage, deviceStorage, prefWriteDevice,
+//   prefReadDevice, prefTouched (read-only).
 // Must not: know what a preference means: its owner parses it.
 
 import { webapp } from "./telegram.js";
@@ -44,6 +46,57 @@ export function prefWrite(key, value, fromCloud) {
         store.setItem(key, value);
     } catch (err) {
         /* a client that refuses the call keeps the local copy */
+    }
+}
+
+/**
+ * Telegram's store on this device for this bot (Bot API 9.0), or null on an older client. A
+ * choice that belongs to one device (the page's scale) lives there instead of the cloud: the
+ * page's own localStorage goes with the tunnel's address, this one does not.
+ */
+export function deviceStorage() {
+    var store = webapp && webapp.DeviceStorage;
+    if (!store || typeof store.getItem !== "function" || typeof store.setItem !== "function") return null;
+    if (typeof webapp.isVersionAtLeast === "function" && !webapp.isVersionAtLeast("9.0")) return null;
+    return store;
+}
+
+/** Store `value` for `key` locally and in this device's Telegram store, never in the cloud. */
+export function prefWriteDevice(key, value) {
+    prefTouched[key] = true;
+    try {
+        window.localStorage.setItem(key, value);
+    } catch (err) {
+        /* private mode or storage disabled: the device store, if any, still holds it */
+    }
+    var store = deviceStorage();
+    if (!store) return;
+    try {
+        store.setItem(key, value);
+    } catch (err) {
+        /* a client that refuses the call keeps the local copy */
+    }
+}
+
+/**
+ * Ask this device's Telegram store for `key`; `done(text)` runs with its text when it holds one
+ * and the user has not changed the key in this popup meanwhile. The local copy is refreshed.
+ */
+export function prefReadDevice(key, done) {
+    var store = deviceStorage();
+    if (!store) return;
+    try {
+        store.getItem(key, function (err, value) {
+            if (err || typeof value !== "string" || value === "" || prefTouched[key]) return;
+            try {
+                window.localStorage.setItem(key, value);
+            } catch (e) {
+                /* the device store keeps it */
+            }
+            done(value);
+        });
+    } catch (err) {
+        /* a client that refuses the call: the local copy stands */
     }
 }
 

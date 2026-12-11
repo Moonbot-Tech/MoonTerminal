@@ -4,8 +4,8 @@
 
 .segments {
     display: flex;
-    gap: 2px;
-    margin: 0 16px 12px;
+    gap: var(--sp-0-5);
+    margin: 0 var(--sp-4) var(--sp-3);
     padding: var(--sp-0-5);
     background: var(--card);
     border: 1px solid var(--line);
@@ -16,8 +16,8 @@
    label stays on one line. */
 .segments button {
     flex: 1 1 auto;
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--tap);
+    min-height: var(--tap);
     border-radius: var(--r-ctl);
     padding: var(--sp-1) var(--sp-1-5);
     color: var(--hint);

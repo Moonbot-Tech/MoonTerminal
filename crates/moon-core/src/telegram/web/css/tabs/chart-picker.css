@@ -12,14 +12,14 @@
 
 .picker-cores {
     display: flex;
-    gap: 6px;
+    gap: var(--sp-1-5);
     overflow-x: auto;
     scrollbar-width: none;
 }
 
 .picker-core {
     font-family: var(--font-ui);
-    max-width: 220px;
+    max-width: calc(220 * var(--px));
     overflow: hidden;
     text-overflow: ellipsis;
 }
@@ -37,7 +37,7 @@
     align-items: center;
     gap: var(--sp-2);
     width: 100%;
-    min-height: 48px;
+    min-height: calc(48 * var(--px));
     padding: var(--sp-2) var(--sp-4);
     border-bottom: 1px solid var(--row-line);
     text-align: left;

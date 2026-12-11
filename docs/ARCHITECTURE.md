@@ -1213,13 +1213,22 @@ returns `None` before a channel, thread, path, listener, or helper process.**
     pens and the grid's brightness from `OrdersStyleSet`/`ChartThemeSet` defaults. Every other
     colour, the type scale (three steps — `--fs-caption`, `--fs-body`, `--fs-title` — plus named
     sizes) and the spacing scale (`--sp-N` = N x 4 px) live in `css/tokens.css`; the other
-    stylesheets and the modules read only variables (the canvas reads its font sizes from the
-    `--fs-*` tokens too). The stylesheets load in cascade order, the order `ASSETS` and
-    `index.html` list them; a rule moves to another sheet only if no earlier rule it could meet
-    changes order.
+    stylesheets and the modules read only variables. The stylesheets load in cascade order, the
+    order `ASSETS` and `index.html` list them; a rule moves to another sheet only if no earlier
+    rule it could meet changes order.
+  - **One scale for every size.** Settings → Scale (Small / Medium / Large) sets `data-ui-scale`
+    on `<html>` (`js/core/scale.js`), and every size token is its base times `--ui-scale`
+    (0.875 / 1 / 1.15): type, spacing, the tap target `--tap`, radii and the dense rows. A
+    one-off size is `calc(N * var(--px))`, one scaled pixel. Medium is the page's sizes before the
+    setting existed. Strokes (borders, outlines, shadows), the 1px hairline, the 999px pill
+    radius and the screen breakpoints stay in px. The chart canvas keeps its own fixed text
+    (`--chart-fs-*`): its axis, volume band and time strip are px constants (`chart/constants.js`)
+    the text has to fit. The choice is this device's: Telegram's DeviceStorage (Bot API 9.0),
+    with localStorage as the copy read first — not the cloud, since a phone and a desktop want
+    different scales, and not localStorage alone, since it goes with the tunnel's address.
   - **Checked by** `web/assets/tests.rs` (every file served, no module nothing imports, imports
     resolve, layers point down, no cycle, links in cascade order, every CSS variable read is
-    declared, no colour or raw size outside the tokens), `web/theme/tests.rs` (the theme against
+    declared, no colour or raw size outside the tokens, every size token follows the scale), `web/theme/tests.rs` (the theme against
     the defaults, and the preview's copy `tools/miniapp_preview/theme.snapshot.css`) and the
     preview, which serves exactly the host's table and fails when a served file is never fetched.
 - **Mini App.** Paired chats open reports, cores (balances included), orders, trades, strategies,
@@ -1250,21 +1259,25 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   parent), foldable and remembered per browser, each row a checkbox (the strategy's switch), the
   name and the kind (`StrategyDto::kind`). It edits strategies as well as switching them
   (`js/tabs/strategy-editor.js`, `moon-tg/src/mini_app/strategy_params.rs`). A tap on a
-  strategy's name opens a sheet of its settings — a dense table, as in the terminal's editor — in
+  strategy's name opens its settings — a dense table, as in the terminal's editor: on a wide
+  screen (720 px, `strategies.js` `WIDE`) in a pane beside the tree, as the terminal's Strategies
+  window, and as a sheet on a narrow one; the list's poll never rebuilds the pane, so a setting
+  being typed keeps its focus — in
   the core schema's sections — the same `CoreData` schema, formatted values and
   controls (checkbox, list, colour, free text) the terminal's Strategies window uses — with a
   search, folding remembered per browser, and drafts kept for that selection until the popup
   closes. The owner may also select strategies or whole folders of one core (at most
   `MAX_STRATEGY_TARGETS`, 100) and edit them together: only the settings every selected kind has
   are shown, and a value they do not share reads "mixed". `POST /api/strategy/params` reads the
-  sheet (any chat that sees the core; `can_edit` only for the owner); `POST /api/strategy/edit`
+  editor (any chat that sees the core; `can_edit` only for the owner); `POST /api/strategy/edit`
   sends `{core, targets:[{id, revision}], fields}` through the owner command
   `moon-tg::control::strategy_edit` to `SessionManager::edit_strategies`, the terminal's own Apply
   (the station's contract lists `edit_strategies` among the bot's allowed core commands). The host refuses the whole save, sending nothing, when a strategy's
   `last_edit_ms` moved since the read (`stale`), when a setting is missing from a target's kind or
   its free text is not a value of its type (`invalid`, `field_text_is_valid`), or when the core is
   not connected. While the core has not resolved a sent edit the read shows the sent values and
-  marks the strategy `pending`, and the sheet re-reads every 2 s until it settles. Each core in
+  marks the strategy `pending`, and the editor re-reads every 2 s until it settles (a pane with no
+  drafts also re-reads whenever the list beside it changes; with drafts the stale refusal stands). Each core in
   the tab also carries Start all / Stop all for its strategies: the core's Trading switch through
   the existing `POST /api/core/switch`.
   The bottom bar is Cores · Deals · Detects · Strategies · Chart; Report and Settings are header

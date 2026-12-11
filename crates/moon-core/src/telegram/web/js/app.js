@@ -9,6 +9,7 @@
 
 import { syncCoinView, viewChart } from "./chart/coin-view.js";
 import { labels } from "./core/i18n.js";
+import { applyUiScale, loadUiScaleFromDevice, onUiScale } from "./core/scale.js";
 import { applyChromeColors, applyScheme, webapp } from "./core/telegram.js";
 import { syncChartDetects } from "./tabs/chart/detects.js";
 import { chartDrawerShown, closeChartDrawer } from "./tabs/chart/drawer.js";
@@ -34,6 +35,13 @@ if (labels.locale) {
 }
 
 applyScheme();
+applyUiScale();
+// A new scale moves every size token: the header's measured height and the canvases follow.
+onUiScale(function () {
+    syncHeaderHeight();
+    if (sheetChart) sheetChart.draw();
+    if (viewChart) viewChart.draw();
+});
 if (webapp) {
     if (webapp.onEvent) {
         webapp.onEvent("themeChanged", function () {
@@ -102,4 +110,5 @@ if (webapp && typeof webapp.onEvent === "function") {
 if (webapp && typeof webapp.disableVerticalSwipes === "function") webapp.disableVerticalSwipes();
 loadDetectsPrefFromCloud();
 loadChartPrefs();
+loadUiScaleFromDevice();
 startSession();
