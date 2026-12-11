@@ -34,11 +34,11 @@ workspace.status.ready: "就绪"
 # the count survives when the preset name clips: "режим: AUTO · 12 из 20 ядер".
 workspace.scope.preset: "模式：%{mode}"
 workspace.scope.cores_n_of_m: "%{n} / %{total} 个内核"
-workspace.scope.hint: "部分内核被当前的工作区模式隐藏——请切换模式，或在“设置 → 连接”中检查可见性"
+workspace.scope.hint: "部分内核被当前的工作区模式隐藏——请切换模式，或在“设置 → 连接 → 内核 → 高级 → 可见模式”中检查可见性"
 # The same recovery advice for the case where the preset hid EVERY core, so the opening clause
 # cannot say "some". Only the first clause differs from `workspace.scope.hint`; the two are one
 # choice inside `ScopeMarker::tooltip`, gated on `hides_everything`.
-workspace.scope.all_hidden_hint: "所有内核都被当前的工作区模式隐藏——请切换模式，或在“设置 → 连接”中检查可见性"
+workspace.scope.all_hidden_hint: "所有内核都被当前的工作区模式隐藏——请切换模式，或在“设置 → 连接 → 内核 → 高级 → 可见模式”中检查可见性"
 # The empty state of a surface the preset emptied COMPLETELY, shared by every such surface
 # (`workspace::scope_marker::scope_empty_text`). Deliberately not per-surface and deliberately not
 # the surface's own "no orders" / "no data" / "connect a core" line: those assert that nothing

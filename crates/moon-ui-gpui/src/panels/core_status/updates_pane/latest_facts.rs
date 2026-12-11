@@ -1,10 +1,8 @@
 //! GPUI-free facts for the release and test-build lines above Updates.
 //!
 //! Release discovery is fleet-wide. Test builds are folded from the panel's visible cores once
-//! per snapshot; only the selection-dependent install scope is resolved again for a render.
+//! per snapshot; a render only turns each offer into its row.
 
-use std::borrow::Cow;
-use std::collections::HashSet;
 use std::rc::Rc;
 
 use moon_core::feed::CoreTestBuild;
@@ -57,19 +55,17 @@ pub(in crate::panels::core_status) struct TestBuildModel {
     pub(in crate::panels::core_status) install_name: String,
     /// Offered visible cores in panel order, with their current lane availability.
     pub(in crate::panels::core_status) offered: Vec<(CoreId, TestAvailability)>,
-    /// Offered cores that are free now, precomputed for the no-selection case.
+    /// Offered cores that are free now: the scope the row's install button opens.
     pub(in crate::panels::core_status) available: Rc<[CoreId]>,
 }
 
 /// Why a visible test-build line has no cores its button can command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::panels::core_status) enum TestDisabled {
-    /// Every suitable selected core already has an update in flight.
+    /// Every suitable core already has an update in flight.
     Updating,
-    /// Every suitable selected core is unavailable.
+    /// Every suitable core is unavailable.
     Offline,
-    /// The selection contains no core this build fits.
-    NotSelected,
 }
 
 /// One test-build row and the exact scope its install button opens.
@@ -83,7 +79,7 @@ pub(in crate::panels::core_status) struct TestBuildLine {
     pub(in crate::panels::core_status) display: String,
     /// Name to prefill in the existing named-update dialog.
     pub(in crate::panels::core_status) install_name: String,
-    /// Offered, selected, currently free cores in panel order.
+    /// Offered, currently free cores in panel order.
     pub(in crate::panels::core_status) cores: Rc<[CoreId]>,
     /// Why `cores` is empty, or `None` when the button is enabled.
     pub(in crate::panels::core_status) disabled: Option<TestDisabled>,
@@ -189,56 +185,30 @@ pub(in crate::panels::core_status) fn fold_test_builds(
     builds
 }
 
-/// Resolve the header's test rows for the current core-row selection.
+/// Resolve the header's test rows.
 ///
-/// With no selection this reuses each offer's precomputed available scope. With a selection it
-/// walks only the offered cores, preserving panel order; cores outside the visible offer can never
-/// enter the dialog. A zero-count row stays visible and carries the reason its button is disabled.
+/// Each row's scope is its offer's precomputed available cores, so cores outside the visible offer
+/// can never enter the dialog. A zero-count row stays visible and carries the reason its button is
+/// disabled.
 ///
 /// Args:
 ///     release: Fleet release line, already folded.
 ///     builds: Visible test-build offers, already folded.
-///     selected: Selected core ids; empty means the whole visible scope.
 ///
 /// Returns:
 ///     The complete optional header model.
 pub(in crate::panels::core_status) fn latest_facts(
     release: Option<ReleaseLine>,
     builds: &[TestBuildModel],
-    selected: &HashSet<CoreId>,
 ) -> LatestFacts {
-    let selecting = !selected.is_empty();
     let tests = builds
         .iter()
         .map(|build| {
-            let offered: Cow<'_, [(CoreId, TestAvailability)]> = if selecting {
-                Cow::Owned(
-                    build
-                        .offered
-                        .iter()
-                        .copied()
-                        .filter(|(id, _)| selected.contains(id))
-                        .collect(),
-                )
-            } else {
-                Cow::Borrowed(&build.offered)
-            };
-            let cores: Rc<[CoreId]> = if selecting {
-                offered
-                    .iter()
-                    .filter_map(|(id, availability)| {
-                        (*availability == TestAvailability::Available).then_some(*id)
-                    })
-                    .collect::<Vec<_>>()
-                    .into()
-            } else {
-                build.available.clone()
-            };
+            let cores = build.available.clone();
             let disabled = if !cores.is_empty() {
                 None
-            } else if selecting && offered.is_empty() {
-                Some(TestDisabled::NotSelected)
-            } else if offered
+            } else if build
+                .offered
                 .iter()
                 .any(|(_, availability)| *availability == TestAvailability::Updating)
             {

@@ -65,7 +65,7 @@ pub(super) fn updates_blocks(lagging: bool, live: bool, history: bool) -> Update
 /// The Updates column: bar, buttons, campaign line, then the queue or the caught-up empty state.
 ///
 /// Args:
-///     latest: Optional release/test lines and their selection-aware install scopes.
+///     latest: Optional release/test lines and their install scopes.
 ///     shares: Version slices, newest first. The unknown bucket is the dash build.
 ///     behind_n: Cores the behind button would enqueue.
 ///     all_empty: The all/named plan has no eligible core.
@@ -178,7 +178,7 @@ pub(super) fn updates_pane(
 /// Lay out the Updates column around an already selected queue block.
 ///
 /// Args:
-///     latest: Optional release/test lines and their selection-aware install scopes.
+///     latest: Optional release/test lines and their install scopes.
 ///     install: Opens the existing named-update dialog for one test-build line.
 ///     shares: Version slices, newest first.
 ///     behind_n: Cores the behind button would enqueue.
@@ -315,7 +315,7 @@ fn legend(shares: &[VersionShare], p: MoonPalette, cx: &App) -> impl IntoElement
 /// Choose why the behind action has no eligible cores.
 ///
 /// Args:
-///     behind_blocked: Whether behind cores exist but lane, connection, or selection excludes all.
+///     behind_blocked: Whether behind cores exist but lane or connection excludes all.
 ///
 /// Returns:
 ///     `behind_blocked` for an unplannable lag, else `behind_none` for a caught-up scope.

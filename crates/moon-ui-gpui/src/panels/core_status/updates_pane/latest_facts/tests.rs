@@ -1,7 +1,5 @@
 //! Unit tests for the optional Updates header facts.
 
-use std::collections::HashSet;
-
 use moon_core::feed::{CoreTestBuild, CoreTestBuildStatus, CoreTestBuildVersion};
 
 use super::{
@@ -120,7 +118,7 @@ fn same_install_name_at_different_versions_keeps_distinct_rows() {
     assert_eq!(builds[1].offered, [(2, TestAvailability::Available)]);
 }
 
-/// A hand-built offer keeps the selection tests independent of publisher folding.
+/// A hand-built offer keeps the row tests independent of publisher folding.
 fn offer(availabilities: &[(u64, TestAvailability)]) -> TestBuildModel {
     let offered = availabilities.to_vec();
     let available = offered
@@ -140,51 +138,41 @@ fn offer(availabilities: &[(u64, TestAvailability)]) -> TestBuildModel {
     }
 }
 
-/// The count and dialog scope must be the same offered + free + selected cores. Counting all
-/// offered cores would send the dialog to cores that are offline or already updating.
+/// The count and dialog scope must be the same offered + free cores. Counting all offered cores
+/// would send the dialog to cores that are offline or already updating.
 #[test]
-fn install_count_and_scope_honour_lane_availability_and_selection() {
+fn install_count_and_scope_honour_lane_availability() {
     let builds = [offer(&[
         (1, TestAvailability::Available),
         (2, TestAvailability::Offline),
         (3, TestAvailability::Updating),
         (4, TestAvailability::Available),
     ])];
-    let facts = latest_facts(None, &builds, &HashSet::new());
+    let facts = latest_facts(None, &builds);
     assert_eq!(facts.tests[0].cores.as_ref(), &[1, 4]);
-    assert_eq!(facts.tests[0].disabled, None);
-
-    let facts = latest_facts(None, &builds, &HashSet::from([2, 3, 4, 99]));
-    assert_eq!(facts.tests[0].cores.as_ref(), &[4]);
     assert_eq!(facts.tests[0].disabled, None);
 }
 
-/// Zero-count rows stay visible and explain why no install can open: updating, offline, and not
-/// selected are different remedies and must not collapse into one generic disabled tooltip.
+/// Zero-count rows stay visible and explain why no install can open: updating and offline are
+/// different remedies and must not collapse into one generic disabled tooltip.
 #[test]
 fn zero_count_rows_carry_their_disabled_reason() {
     let updating = [offer(&[(1, TestAvailability::Updating)])];
     let offline = [offer(&[(1, TestAvailability::Offline)])];
     let available = [offer(&[(1, TestAvailability::Available)])];
     assert_eq!(
-        latest_facts(None, &updating, &HashSet::new()).tests[0].disabled,
+        latest_facts(None, &updating).tests[0].disabled,
         Some(TestDisabled::Updating)
     );
     assert_eq!(
-        latest_facts(None, &offline, &HashSet::new()).tests[0].disabled,
+        latest_facts(None, &offline).tests[0].disabled,
         Some(TestDisabled::Offline)
     );
-    assert_eq!(
-        latest_facts(None, &available, &HashSet::from([99])).tests[0].disabled,
-        Some(TestDisabled::NotSelected)
-    );
+    assert_eq!(latest_facts(None, &available).tests[0].disabled, None);
 }
 
 /// No newer prepared release and no offerable test build means the caller draws no header at all.
 #[test]
 fn no_source_produces_no_header_facts() {
-    assert_eq!(
-        latest_facts(None, &[], &HashSet::new()),
-        LatestFacts::default()
-    );
+    assert_eq!(latest_facts(None, &[]), LatestFacts::default());
 }

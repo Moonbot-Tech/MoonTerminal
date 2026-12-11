@@ -34,11 +34,11 @@ workspace.status.ready: "Hazır"
 # the count survives when the preset name clips: "режим: AUTO · 12 из 20 ядер".
 workspace.scope.preset: "mod: %{mode}"
 workspace.scope.cores_n_of_m: "%{total} çekirdekten %{n}"
-workspace.scope.hint: "Bazı çekirdekler etkin çalışma alanı moduyla gizli — modu değiştirin veya görünürlüğü Ayarlar → Bağlantılar altında kontrol edin"
+workspace.scope.hint: "Bazı çekirdekler etkin çalışma alanı moduyla gizli — modu değiştirin veya görünürlüğü Ayarlar → Bağlantılar → Çekirdekler → Gelişmiş → Görüldüğü mod altında kontrol edin"
 # The same recovery advice for the case where the preset hid EVERY core, so the opening clause
 # cannot say "some". Only the first clause differs from `workspace.scope.hint`; the two are one
 # choice inside `ScopeMarker::tooltip`, gated on `hides_everything`.
-workspace.scope.all_hidden_hint: "Tüm çekirdekler etkin çalışma alanı moduyla gizli — modu değiştirin veya görünürlüğü Ayarlar → Bağlantılar altında kontrol edin"
+workspace.scope.all_hidden_hint: "Tüm çekirdekler etkin çalışma alanı moduyla gizli — modu değiştirin veya görünürlüğü Ayarlar → Bağlantılar → Çekirdekler → Gelişmiş → Görüldüğü mod altında kontrol edin"
 # The empty state of a surface the preset emptied COMPLETELY, shared by every such surface
 # (`workspace::scope_marker::scope_empty_text`). Deliberately not per-surface and deliberately not
 # the surface's own "no orders" / "no data" / "connect a core" line: those assert that nothing
