@@ -1125,10 +1125,10 @@ impl Backend {
 
     /// After a job, drain user work and refreshes before reconciling the observed shared window.
     fn station_next(&mut self, cx: &mut Context<Self>) {
-        // A read may have found the install unfinished, or finished since: the terminal's own
-        // bot runs again while the server is no station for it, and is held down once it is.
-        let allowed = self.station.allows_terminal_bot();
-        if allowed == self.telegram.suspended() {
+        // A read may have found the install unfinished: the terminal's own bot, held down while
+        // the server counted as its station, runs again. Holding it down once the station is
+        // finished is `gate_terminal_telegram`'s, at every job end and tick.
+        if self.station.allows_terminal_bot() && self.telegram.suspended() {
             self.resume_terminal_telegram();
         }
         // Adopt the first report before rebuilding queued tape work; user work and refreshes
