@@ -17,7 +17,7 @@
 //! Aligning the two is a change to the Summary's FAILURE path rather than a performance
 //! question, and is deliberately left to whoever picks it up next.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, types::Value};
 
@@ -122,6 +122,74 @@ impl StrategyMetadata {
     }
 }
 
+/// `alive` of a head whose strategy is enabled: present, not deleted, checkbox on.
+///
+/// The value Analytics' "Enabled only" keeps (`alive == Some(2)` in the strategy tuning list).
+pub(in crate::db) const ALIVE_ENABLED: i64 = 2;
+
+/// Classify one strategies-replica head: 0 deleted, 1 present but unchecked, 2 enabled.
+///
+/// THE ONE classification behind both "Enabled only" checkboxes — Analytics' strategy tuning
+/// reads it through [`read_metadata`], the Report through [`enabled_strategies`] — so the two
+/// windows cannot disagree about which strategy is in use.
+///
+/// Args:
+///     deleted: The head's `deleted` column.
+///     checked: The head's `checked` column, NULL read as 0.
+///
+/// Returns:
+///     The `alive` code.
+pub(in crate::db) fn head_alive(deleted: i64, checked: i64) -> i64 {
+    if deleted != 0 {
+        0
+    } else if checked != 0 {
+        ALIVE_ENABLED
+    } else {
+        1
+    }
+}
+
+/// What the strategies replica says about "in use", for the Report's "Enabled only" filter.
+#[derive(Clone, Debug, Default)]
+pub(in crate::db) struct EnabledStrategies {
+    /// Cores with at least one head in the replica, keyed by the stored (`i64`) core uid. A core
+    /// absent here has not delivered its strategies yet, so none of its trades can be judged.
+    pub(in crate::db) known_cores: BTreeSet<i64>,
+    /// Enabled strategy ids per known core; a known core with none enabled is absent.
+    pub(in crate::db) enabled: BTreeMap<i64, BTreeSet<i64>>,
+}
+
+/// Read every head of the strategies replica and keep the enabled ones.
+///
+/// The whole table rather than the pairs of one period: the Report's filter runs inside SQL over
+/// every source, and the replica holds one head per strategy, so it stays small.
+///
+/// Args:
+///     conn: Report reader with the strategies database attached as `strat`.
+///
+/// Returns:
+///     The cores the replica covers and their enabled strategy ids.
+///
+/// Errors:
+///     Returns the SQLite error of the head scan.
+pub(in crate::db) fn enabled_strategies(conn: &Connection) -> rusqlite::Result<EnabledStrategies> {
+    let mut out = EnabledStrategies::default();
+    let mut stmt =
+        conn.prepare("SELECT core_uid, strategy_id, deleted, checked FROM strat.strategies")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let core_uid: i64 = row.get(0)?;
+        let strategy_id: i64 = row.get(1)?;
+        let deleted: i64 = row.get(2)?;
+        let checked = row.get::<_, Option<i64>>(3)?.unwrap_or(0);
+        out.known_cores.insert(core_uid);
+        if head_alive(deleted, checked) == ALIVE_ENABLED {
+            out.enabled.entry(core_uid).or_default().insert(strategy_id);
+        }
+    }
+    Ok(out)
+}
+
 /// Metadata split at the historical fallback boundary between Summary top rows and groups.
 #[derive(Clone, Debug, Default)]
 pub(in crate::db) struct SummaryMetadata {
@@ -174,13 +242,7 @@ pub(in crate::db) fn read_metadata(
             let pair = (strategy_id, core_uid);
             metadata.entry(pair).or_insert_with(|| StrategyMetadata {
                 name,
-                alive: if deleted != 0 {
-                    0
-                } else if checked != 0 {
-                    2
-                } else {
-                    1
-                },
+                alive: head_alive(deleted, checked),
                 has_head: true,
                 deleted: deleted != 0,
                 ..StrategyMetadata::default()

@@ -831,6 +831,7 @@ fn applied_filters_prefers_stored_values_and_falls_back_to_current_per_field() {
         period_basis: moon_core::db::PeriodBasis::CloseDate,
         period: Period::Today,
         strategy_name_mask: "CURRENT".to_string(),
+        enabled_strategies_only: false,
     };
 
     // Every field stored, valid, and DIFFERENT from `current` on every position: every one must
@@ -844,6 +845,7 @@ fn applied_filters_prefers_stored_values_and_falls_back_to_current_per_field() {
         period: Some("rp-cur-week".to_string()),
         period_overview: Some("rp-today".to_string()),
         strategy_name_mask: Some("EMA_".to_string()),
+        enabled_strategies_only: Some(true),
         overview_cores: None,
     };
     let ReportFilterSet {
@@ -853,8 +855,13 @@ fn applied_filters_prefers_stored_values_and_falls_back_to_current_per_field() {
         show_open,
         period,
         strategy_name_mask,
+        enabled_strategies_only,
         ..
     } = applied_filters(&full, ReportPeriodBucket::Single, current.clone());
+    assert!(
+        enabled_strategies_only,
+        "a stored ON enabled-only switch must win over the panel default"
+    );
     assert_eq!(
         side,
         SideFilter::Short,
@@ -902,8 +909,13 @@ fn applied_filters_prefers_stored_values_and_falls_back_to_current_per_field() {
         show_open,
         period,
         strategy_name_mask,
+        enabled_strategies_only,
         ..
     } = applied_filters(&empty, ReportPeriodBucket::Single, current.clone());
+    assert!(
+        !enabled_strategies_only,
+        "an old layout without the key must show every trade (#1628)"
+    );
     assert_eq!(
         side, current.side,
         "an absent side must keep the current value"
@@ -939,6 +951,7 @@ fn applied_filters_prefers_stored_values_and_falls_back_to_current_per_field() {
         period: Some("rp-nonexistent".to_string()),
         period_overview: Some("rp-overview-nonexistent".to_string()),
         strategy_name_mask: None,
+        enabled_strategies_only: None,
         overview_cores: None,
     };
     let ReportFilterSet {
@@ -977,6 +990,7 @@ fn applied_filters_prefers_stored_values_and_falls_back_to_current_per_field() {
         period: None,
         period_overview: None,
         strategy_name_mask: Some(String::new()),
+        enabled_strategies_only: None,
         overview_cores: None,
     };
     let ReportFilterSet {
@@ -1094,6 +1108,7 @@ fn period_bucket_pick_writes_only_the_live_bucket() {
             period_basis: moon_core::db::PeriodBasis::CloseDate,
             period: Period::Today,
             strategy_name_mask: "EMA_".to_string(),
+            enabled_strategies_only: false,
         },
     );
     assert_eq!(overview.period.as_deref(), Some("rp-cur-year"));
@@ -1116,6 +1131,7 @@ fn period_bucket_pick_writes_only_the_live_bucket() {
             period_basis: moon_core::db::PeriodBasis::CloseDate,
             period: Period::CurYear,
             strategy_name_mask: "SINGLE".to_string(),
+            enabled_strategies_only: true,
         },
     );
     assert_eq!(single.period.as_deref(), Some("rp-cur-year"));
@@ -1125,6 +1141,7 @@ fn period_bucket_pick_writes_only_the_live_bucket() {
     assert_eq!(single.deleted_only, Some(true));
     assert_eq!(single.show_open, Some(false));
     assert_eq!(single.strategy_name_mask.as_deref(), Some("SINGLE"));
+    assert_eq!(single.enabled_strategies_only, Some(true));
 
     let shared_only = next_prefs_for_period_pick(
         Some(&single),
@@ -1138,12 +1155,14 @@ fn period_bucket_pick_writes_only_the_live_bucket() {
             period_basis: moon_core::db::PeriodBasis::CloseDate,
             period: Period::All,
             strategy_name_mask: "SHARED".to_string(),
+            enabled_strategies_only: false,
         },
     );
     assert_eq!(shared_only.period, single.period);
     assert_eq!(shared_only.period_overview, single.period_overview);
     assert_eq!(shared_only.side.as_deref(), Some("all"));
     assert_eq!(shared_only.strategy_name_mask.as_deref(), Some("SHARED"));
+    assert_eq!(shared_only.enabled_strategies_only, Some(false));
 }
 
 /// Workspace scope changes cross the period boundary only when entering or leaving Auto Overview.
@@ -1680,6 +1699,7 @@ fn period_basis_round_trips_through_the_panel_encoder_and_decoder() {
         period_basis,
         period: Period::Today,
         strategy_name_mask: String::new(),
+        enabled_strategies_only: false,
     };
     for (basis, other, id) in [
         (PeriodBasis::CloseDate, PeriodBasis::OpenDate, "close"),

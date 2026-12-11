@@ -782,6 +782,7 @@ pub(super) fn build_where(
     }
     append_strategy_filter(&mut sql, f, cols, meta.names);
     append_strategy_name_mask(&mut sql, f, cols, meta);
+    append_enabled_strategies(&mut sql, f, cols, meta);
     append_row_scope(&mut sql, &mut params, f, cols);
     let coin = f.coin.trim();
     if let Some(coins) = &f.exact_coins {

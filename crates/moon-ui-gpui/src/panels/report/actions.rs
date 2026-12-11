@@ -386,6 +386,7 @@ impl ReportPanel {
                     period_basis: self.period_basis,
                     period: self.period,
                     strategy_name_mask: self.strategy_name_mask.clone(),
+                    enabled_strategies_only: self.enabled_strategies_only,
                 },
             )
         };
@@ -508,6 +509,27 @@ impl ReportPanel {
         if self.deleted_only != on {
             self.deleted_only = on;
             self.selection.clear();
+            self.persist_filters(None, cx);
+            self.request_requery(cx);
+        }
+    }
+
+    /// Keep only trades of strategies whose checkbox is on on the core today, or every trade.
+    ///
+    /// Rows, totals and the saved file follow it together because they share ONE
+    /// [`ReportFilter`] — see [`ReportPanel::filter`] — so the export needs no switch of its own.
+    /// The selection is kept: rows the filter drops leave it through `retain_visible` when the
+    /// next result publishes, exactly as for any other narrowing filter.
+    ///
+    /// Args:
+    ///     on: Whether the next query keeps only enabled strategies' trades.
+    ///     cx: Panel context used to persist and request the query.
+    ///
+    /// Returns:
+    ///     Nothing; re-selecting the current value is a no-op.
+    pub(super) fn set_enabled_strategies_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.enabled_strategies_only != on {
+            self.enabled_strategies_only = on;
             self.persist_filters(None, cx);
             self.request_requery(cx);
         }

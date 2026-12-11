@@ -78,6 +78,9 @@ report.search_strategies: "Пошук стратегії..."
 # !word = exclude; see common.strategy_query_syntax).
 report.filter.strategy_mask_ph: "Маска стратегії"
 report.filter.strategy_mask_tip: "Фільтр звіту за назвою стратегії."
+report.filter.enabled_only: "Лише увімкнені"
+report.filter.enabled_only_tip: "Показувати лише угоди стратегій, у яких зараз стоїть галочка на ядрі, — у таблиці, у «Разом» і в збереженому файлі. Ручні угоди лишаються."
+report.filter.enabled_only_unavailable: "Репліка стратегій частини ядер ще не отримана: не можна визначити, які їхні стратегії увімкнені. Угоди цих ядер поки не відсіюються."
 report.filter.from: "Від:"
 report.filter.to: "До:"
 # Doubles as the field's caption: there is no label beside it, so the placeholder names it.

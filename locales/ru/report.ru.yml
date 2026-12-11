@@ -78,6 +78,9 @@ report.search_strategies: "Поиск стратегии..."
 # !word = exclude; see common.strategy_query_syntax).
 report.filter.strategy_mask_ph: "Маска стратегии"
 report.filter.strategy_mask_tip: "Фильтр отчёта по названию стратегии."
+report.filter.enabled_only: "Только включённые"
+report.filter.enabled_only_tip: "Показывать только сделки стратегий, у которых сейчас стоит галка на ядре, — в таблице, в «Итого» и в сохранённом файле. Ручные сделки остаются."
+report.filter.enabled_only_unavailable: "Реплика стратегий части ядер ещё не получена: нельзя определить, какие их стратегии включены. Сделки этих ядер пока не отсеиваются."
 report.filter.from: "С:"
 report.filter.to: "По:"
 # Doubles as the field's caption: there is no label beside it, so the placeholder names it.

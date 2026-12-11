@@ -157,8 +157,9 @@ impl OrdersPanel {
     /// hides orders, and a trader who forgot it must see at a glance why the table is short.
     ///
     /// Narrow docks: the trigger fits its CURRENT label instead of reserving the widest one, so a
-    /// filtered bar ("Auto", "Manual") costs less than the default one, and the coin field beside
-    /// it still yields first. The Classic bar itself does not wrap (see the layout in `render.rs`).
+    /// filtered bar ("Auto", "Manual") costs less than the default one, and the coin and
+    /// strategy-mask fields beside it still yield first. The Classic bar itself does not wrap (see
+    /// the layout in `render.rs`).
     pub(super) fn origin_combo(&self, cx: &Context<Self>) -> impl IntoElement {
         let cur = match self.view.origin {
             OrderOrigin::All => t!("orders.origin.both"),

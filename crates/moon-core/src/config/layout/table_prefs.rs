@@ -4,10 +4,10 @@ use super::*;
 
 /// One Report toolbar filter set, persisted per host context.
 ///
-/// Holds seven stored members: the six shared Report toolbar filters that decide WHICH TRADES the
-/// panel reads — direction, order kind, the deleted-only switch, the open-positions switch, the
-/// single-server period preset, and the Auto strategy-name mask — plus the Auto Overview period
-/// preset. The comment pane is a
+/// Holds the shared Report toolbar filters that decide WHICH TRADES the panel reads — direction,
+/// order kind, the deleted-only switch, the open-positions switch, the period basis, the
+/// single-server period preset, the Auto strategy-name mask and the enabled-strategies switch —
+/// plus the Auto Overview period preset and its core narrowing. The comment pane is a
 /// display choice and stays in `app_meta` beside the other view preferences; the split is
 /// deliberate, so do not "unify" the two stores. These filters belong here because they must
 /// survive a quit that a detached preference write would not: the whole layout rides the quit
@@ -67,6 +67,12 @@ pub struct ReportFilterPrefs {
     /// value standing when it changes host context.
     #[serde(default, deserialize_with = "de_lenient")]
     pub strategy_name_mask: Option<String>,
+    /// Whether the panel kept only trades of strategies whose checkbox is on on the core today.
+    ///
+    /// Absent means off: every file written before this field existed showed every trade, and a
+    /// restart must not hide trades nobody asked to hide.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub enabled_strategies_only: Option<bool>,
     /// Report-only narrowing of the Auto Overview scope, as core uids; empty or absent means the
     /// whole Overview. A set that no longer intersects the scope is read as the whole Overview.
     // wire-id-exempt: terminal-issued core uids, never a core id — see `config::wire_id`.

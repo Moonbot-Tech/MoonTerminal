@@ -979,6 +979,61 @@ impl ReportPanel {
             )
     }
 
+    /// Render the "Enabled only" checkbox that rides beside the strategy selector.
+    ///
+    /// Labelled with the very words of the Analytics strategy tuning checkbox, because it applies
+    /// the same meaning to trades; it is not a second mask, so it stays out of the mask field and
+    /// out of the scope menu, whose deleted-only row is about deleted TRADES. Always enabled: the
+    /// value is persisted, and a user must be able to switch it off whatever the replica says.
+    /// When the last read kept trades it could not judge, a warning mark appears and the tooltip
+    /// says why — rows are never dropped silently on a missing replica.
+    ///
+    /// Args:
+    ///     cx: Panel context used for the palette, the localized text and the change callback.
+    ///
+    /// Returns:
+    ///     The checkbox with its tooltip host.
+    pub(super) fn enabled_strategies_toggle(&self, cx: &Context<Self>) -> AnyElement {
+        let p = MoonPalette::active(cx);
+        // Read from the published data, which carries the filter that produced it: a toggle whose
+        // requery is still running keeps describing the rows that are actually on screen.
+        let bypassed = self.data.data().is_some_and(|data| {
+            data.filter.enabled_strategies_only && data.enabled_filter_bypassed
+        });
+        let tip = if bypassed {
+            t!("report.filter.enabled_only_unavailable")
+        } else {
+            t!("report.filter.enabled_only_tip")
+        };
+        let view = cx.entity();
+        h_flex()
+            .id("rep-enabled-only-tip")
+            .flex_none()
+            .items_center()
+            .gap(design::ui_px(cx, 4.0))
+            .font_family(design::ui_font())
+            .tooltip(crate::panels::common::text_tooltip(tip.to_string()))
+            .child(
+                MoonCheckbox::new("rep-enabled-only")
+                    .checked(self.enabled_strategies_only)
+                    .label(t!("report.filter.enabled_only").to_string())
+                    .on_change(move |checked: &bool, _, app| {
+                        let on = *checked;
+                        view.update(app, |panel, cx| panel.set_enabled_strategies_only(on, cx));
+                    }),
+            )
+            .when(bypassed, |row| {
+                row.child(
+                    svg()
+                        .path("icons/triangle-alert.svg")
+                        .size(px(design::action_icon_px(cx)))
+                        .flex_none()
+                        .text_color(rgb(p.amber)),
+                )
+            })
+            .into_any_element()
+    }
+
     /// Render the report-period filter using Moonbot-compatible presets.
     ///
     /// The presets arrive already grouped by [`Period::GROUPS`] — day, calendar, rolling, then the

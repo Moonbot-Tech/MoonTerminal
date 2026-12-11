@@ -383,6 +383,16 @@ pub struct ReportFilter {
     /// Text that parses to an empty query adds no predicate. This stays independent of the exact
     /// strategy keys above, so using both filters narrows by their conjunction.
     pub strategy_name_mask: String,
+    /// Keep only trades of strategies whose checkbox is on on the core TODAY and whose head is not
+    /// deleted — the "Enabled only" meaning of Analytics' strategy tuning, read from the same
+    /// strategies replica by the same `(core, strategy id)` join.
+    ///
+    /// The mark is the checkbox now, not on the day of the trade. Manual rows (effective strategy
+    /// id 0) always stay. A core whose strategies replica has not arrived keeps every row, because
+    /// nothing can say which of its strategies are enabled; the reader reports that case
+    /// separately rather than silently emptying the report. `false` (the default) adds no
+    /// predicate.
+    pub enabled_strategies_only: bool,
     /// Which conversion the three USDT columns and the totals row apply.
     ///
     /// Carried on the filter rather than passed as a parameter because rows, totals and export all

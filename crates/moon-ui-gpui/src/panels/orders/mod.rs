@@ -17,6 +17,7 @@ mod origin;
 mod persist;
 mod render;
 mod sort;
+mod strategy_mask;
 mod table;
 mod view;
 
@@ -53,6 +54,7 @@ use crate::workspace::{EffectiveCoreScope, RetainedCoreScope};
 use moon_core::feed::OrderRow;
 use moon_core::session::CoreId;
 use moon_core::session::core_order::{CoreOrder, OrderedCores};
+use moon_core::strategy_query::StrategyQuery;
 
 /// One order-table row associated with its source core, ported from `OrderEntry`.
 ///
@@ -95,32 +97,33 @@ struct OrdersCacheKey {
     current: Option<(CoreId, String)>,
     /// The coin filter's text; typing changes the row set.
     coin: String,
+    /// The strategy mask's text; typing changes the row set.
+    strategy_mask: String,
     /// Markets open in the group's Main stack; changes affect row highlighting and ordering.
     main_open: Vec<(CoreId, String)>,
 }
 
 impl OrdersCacheKey {
     /// Compare borrowed cache inputs without allocating an owned key on unchanged ticks.
-    fn matches(
-        &self,
-        signatures: (u64, u64),
-        view: OrdersViewState,
-        scope_ids: &[CoreId],
-        current: Option<(CoreId, &str)>,
-        coin: &str,
-        main_open: &[(CoreId, String)],
-    ) -> bool {
-        self.data_sig == signatures.0
-            && self.names_sig == signatures.1
-            && self.view == view
-            && self.scope_cores == scope_ids
+    ///
+    /// Args:
+    ///     inputs: Every borrowed input the row cache depends on.
+    ///
+    /// Returns:
+    ///     `true` when the stored rows still represent exactly these inputs.
+    fn matches(&self, inputs: &OrdersInputs<'_>) -> bool {
+        self.data_sig == inputs.signatures.0
+            && self.names_sig == inputs.signatures.1
+            && self.view == inputs.view
+            && self.scope_cores == inputs.scope_ids
             && self
                 .current
                 .as_ref()
                 .map(|(core, market)| (*core, market.as_str()))
-                == current
-            && self.coin == coin
-            && self.main_open == main_open
+                == inputs.current
+            && self.coin == inputs.coin
+            && self.strategy_mask == inputs.strategy_mask
+            && self.main_open == inputs.main_open
     }
 }
 
@@ -269,6 +272,8 @@ struct OrdersInputs<'a> {
     scope_ids: &'a [CoreId],
     current: Option<(CoreId, &'a str)>,
     coin: &'a str,
+    /// The strategy mask's trimmed text.
+    strategy_mask: &'a str,
     main_open: &'a [(CoreId, String)],
 }
 
@@ -278,16 +283,7 @@ fn orders_observe_step(
     inputs: OrdersInputs<'_>,
     due: bool,
 ) -> (ObserveAction, Option<OrdersCacheKey>) {
-    let changed = stored.is_none_or(|stored| {
-        !stored.matches(
-            inputs.signatures,
-            inputs.view,
-            inputs.scope_ids,
-            inputs.current,
-            inputs.coin,
-            inputs.main_open,
-        )
-    });
+    let changed = stored.is_none_or(|stored| !stored.matches(&inputs));
     let action = orders_observe_action(changed, due);
     let key = changed.then(|| OrdersCacheKey {
         data_sig: inputs.signatures.0,
@@ -298,6 +294,7 @@ fn orders_observe_step(
             .current
             .map(|(core, market)| (core, market.to_owned())),
         coin: inputs.coin.to_owned(),
+        strategy_mask: inputs.strategy_mask.to_owned(),
         main_open: inputs.main_open.to_vec(),
     });
     (action, key)
@@ -341,6 +338,13 @@ pub struct OrdersPanel {
     /// Trimmed mirror of [`Self::coin_input`], so a rebuild from the backend observer (which has
     /// no input to read) filters by it. Persisted with the view's other filters.
     pub(super) coin_query: String,
+    /// The toolbar's strategy-name mask field, beside the coin field.
+    pub(super) strategy_mask_input: Entity<MoonInputState>,
+    /// Trimmed mirror of [`Self::strategy_mask_input`] for the backend observer, which has no input
+    /// to read. Persisted with the view's other filters; empty keeps every row.
+    pub(super) strategy_mask: String,
+    /// [`Self::strategy_mask`] parsed once per edit, so a rebuild never re-parses it per row.
+    strategy_query: StrategyQuery,
     /// Repaint gate for frequent order and market-driven price/PnL updates.
     ///
     /// `RenderGate` accepts a signature change or new one-second bucket subject to a 250 ms floor,
@@ -379,8 +383,8 @@ pub struct OrdersPanel {
     /// intervening render, expired map entries can remain allocated longer. Feed rows normally
     /// converge on the next tick because the feed keeps a matching override.
     pub(super) stop_overlay: std::collections::HashMap<(CoreId, u64, u8), (bool, Instant)>,
-    /// Footer counts for real and emulated orders: after the core, current-market, coin and origin
-    /// filters, before the kind filter (the two counts ARE the kind breakdown, so filtering them by
+    /// Footer counts for real and emulated orders: after the core, current-market, coin,
+    /// strategy-mask and origin filters, before the kind filter (the two counts ARE the kind breakdown, so filtering them by
     /// kind would zero one of them). Updated by [`Self::rebuild_cache`].
     count_real: usize,
     count_emu: usize,
@@ -414,7 +418,7 @@ impl OrdersPanel {
     /// Args:
     ///     backend: Shared terminal state and workspace authority.
     ///     group: Window group whose cores supply order rows.
-    ///     window: Owning window, which the coin filter field is created in.
+    ///     window: Owning window, which the coin and strategy-mask fields are created in.
     ///     cx: Panel context used to create table state and subscriptions.
     ///
     /// Returns:
@@ -431,6 +435,21 @@ impl OrdersPanel {
             |this: &mut Self, input, ev: &MoonInputEvent, cx| {
                 if matches!(ev, MoonInputEvent::Change) {
                     this.coin_query = input.read(cx).value().trim().to_string();
+                    let backend = this.backend.clone();
+                    this.rebuild_cache(backend.read(cx));
+                    cx.notify();
+                    let view = cx.entity();
+                    cx.defer(move |app| Self::persist(&view, app));
+                }
+            },
+        )
+        .detach();
+        let strategy_mask_input = cx.new(|cx| MoonInputState::new(window, cx));
+        cx.subscribe(
+            &strategy_mask_input,
+            |this: &mut Self, input, ev: &MoonInputEvent, cx| {
+                if matches!(ev, MoonInputEvent::Change) {
+                    this.set_strategy_mask(input.read(cx).value().to_string());
                     let backend = this.backend.clone();
                     this.rebuild_cache(backend.read(cx));
                     cx.notify();
@@ -460,6 +479,7 @@ impl OrdersPanel {
                     scope_ids: scope.ids(),
                     current,
                     coin: &this.coin_query,
+                    strategy_mask: &this.strategy_mask,
                     main_open: b.main_open_markets(&this.group),
                 },
                 due,
@@ -513,6 +533,9 @@ impl OrdersPanel {
             sel_cores: HashSet::new(),
             coin_input,
             coin_query: String::new(),
+            strategy_mask_input,
+            strategy_mask: String::new(),
+            strategy_query: StrategyQuery::default(),
             gate: RenderGate::default(),
             cache_key: None,
             cached_entries: Rc::new(Vec::new()),
@@ -538,6 +561,19 @@ impl OrdersPanel {
         let backend_for_initial_cache = this.backend.clone();
         this.rebuild_cache(backend_for_initial_cache.read(cx));
         this
+    }
+
+    /// Store the strategy mask's text and its parsed query together, so they cannot drift.
+    ///
+    /// The text is trimmed like the coin filter's, so a stray space neither changes the cache key
+    /// nor persists. The caller rebuilds and persists; this only records the filter.
+    ///
+    /// Args:
+    ///     text: The field's raw text.
+    pub(super) fn set_strategy_mask(&mut self, text: String) {
+        let text = text.trim();
+        self.strategy_query = StrategyQuery::parse(text);
+        self.strategy_mask = text.to_string();
     }
 
     /// Return the `(core, market)` targeted by the group's Main chart for current-market filtering.
@@ -584,6 +620,7 @@ impl OrdersPanel {
             scope_cores: scope.ids().to_vec(),
             current: current.map(|(core, market)| (core, market.to_string())),
             coin: self.coin_query.clone(),
+            strategy_mask: self.strategy_mask.clone(),
             // Track every market open in the Main stack, whether it holds one fullscreen chart or
             // several charts. One row per `(core, market)` is highlighted and may be lifted.
             main_open: b.main_open_markets(&self.group).to_vec(),
@@ -766,8 +803,8 @@ impl OrdersPanel {
     /// Collect, filter, and base-sort rows.
     ///
     /// Return `(rows, real_count, emulated_count, sort_signature)`. Counts apply the core,
-    /// current-market, coin and origin filters but precede the kind filter, matching the footer
-    /// totals.
+    /// current-market, coin, strategy-mask and origin filters but precede the kind filter,
+    /// matching the footer totals.
     fn build_entries(
         &self,
         b: &Backend,
@@ -787,8 +824,9 @@ impl OrdersPanel {
                     .core(session.id)
                     .map(|data| (session.id, session.name.as_str(), data.orders.as_slice()))
             });
-        // Apply the effective Classic or Auto core scope, the current-market, coin and origin
-        // filters before the order-kind filter, so the footer counts what the table shows.
+        // Apply the effective Classic or Auto core scope, the current-market, coin, strategy-mask
+        // and origin filters before the order-kind filter, so the footer counts what the table
+        // shows.
         let previous: HashMap<_, _> = self
             .cached_entries
             .iter()
@@ -805,6 +843,7 @@ impl OrdersPanel {
                             None => true,
                         })
                     && coin_filter::matches_coin(&row.coin, &self.coin_query)
+                    && strategy_mask::matches_strategy_mask(row, &self.strategy_query)
                     && (view.origin == OrderOrigin::All
                         || view
                             .origin

@@ -56,6 +56,8 @@ pub(in crate::panels) struct ReportFilterSet {
     pub(super) period: Period,
     /// Auto strategy-name mask.
     pub(super) strategy_name_mask: String,
+    /// Keep only trades of strategies whose checkbox is on on the core today.
+    pub(super) enabled_strategies_only: bool,
 }
 
 /// Decode one stored filter set over the values a panel is currently showing.
@@ -105,6 +107,9 @@ pub(super) fn applied_filters(
             .strategy_name_mask
             .clone()
             .unwrap_or(current.strategy_name_mask),
+        enabled_strategies_only: stored
+            .enabled_strategies_only
+            .unwrap_or(current.enabled_strategies_only),
     }
 }
 
@@ -858,7 +863,18 @@ impl ReportPanel {
                 .as_ref()
                 .map(|generation| generation.load(Ordering::Relaxed))
                 .unwrap_or(0);
-            let current = report_generation.wrapping_add(valuation_generation);
+            // "Enabled only" reads the strategies replica, which commits through its own writer
+            // and moves no report generation. Folded in only while the switch is on, a checkbox
+            // flipped on the core — or a core's replica arriving — refreshes the rows on the next
+            // report commit instead of waiting for a filter edit.
+            let strategies_generation = if this.enabled_strategies_only {
+                moon_core::strat_db::generation()
+            } else {
+                0
+            };
+            let current = report_generation
+                .wrapping_add(valuation_generation)
+                .wrapping_add(strategies_generation);
             if current != this.last_gen {
                 this.last_gen = current;
                 this.requery_on_generation(cx);
@@ -1042,6 +1058,8 @@ impl ReportPanel {
                 .map(|scope| ReportKind::from_filter(scope.emulator))
                 .unwrap_or(ReportKind::Real),
             deleted_only: false,
+            // Off by default (#1628): an absent stored value shows every trade, as before.
+            enabled_strategies_only: false,
             // On unconditionally, including for a scoped panel where `closed_only` below makes the
             // value dormant: one default everywhere beats a field whose seed depends on a host
             // class it does not describe.
@@ -1124,6 +1142,9 @@ impl ReportPanel {
         self.kind = ReportKind::from_filter(scope.emulator);
         self.period = Period::All;
         self.deleted_only = false;
+        // The scope names one strategy to read; a leftover "enabled only" would empty the window
+        // whenever that strategy is unchecked or deleted today.
+        self.enabled_strategies_only = false;
         self.scoped = true;
         // `show_open` is deliberately NOT written here: `closed_only` below already forces
         // `RowScope::Closed` for this window at the one composition point, so writing it too would
@@ -1427,6 +1448,7 @@ impl ReportPanel {
             period_basis: self.period_basis,
             period: self.period,
             strategy_name_mask: self.strategy_name_mask.clone(),
+            enabled_strategies_only: self.enabled_strategies_only,
         };
         let applied = applied_filters(stored, period_bucket, current.clone());
         // Restored verbatim; a set that no longer intersects the Overview scope falls back to the
@@ -1449,6 +1471,7 @@ impl ReportPanel {
         self.period_basis = applied.period_basis;
         self.period = applied.period;
         self.strategy_name_mask = applied.strategy_name_mask;
+        self.enabled_strategies_only = applied.enabled_strategies_only;
         let mask = self.strategy_name_mask.clone();
         self.strategy_name_mask_input
             .update(cx, |input, input_cx| input.sync_value(mask, input_cx));

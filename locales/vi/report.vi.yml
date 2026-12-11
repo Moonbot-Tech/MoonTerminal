@@ -78,6 +78,9 @@ report.search_strategies: "Tìm chiến lược..."
 # !word = exclude; see common.strategy_query_syntax).
 report.filter.strategy_mask_ph: "Mặt nạ chiến lược"
 report.filter.strategy_mask_tip: "Lọc báo cáo theo tên chiến lược."
+report.filter.enabled_only: "Chỉ đang bật"
+report.filter.enabled_only_tip: "Chỉ hiện giao dịch của chiến lược có ô chọn đang bật trên core lúc này — trong bảng, trong tổng và trong tệp đã lưu. Giao dịch thủ công vẫn giữ lại."
+report.filter.enabled_only_unavailable: "Bản sao chiến lược của một số core chưa tới: chưa nhận ra chiến lược nào của chúng đang bật. Giao dịch của các core đó tạm thời chưa bị lọc."
 report.filter.from: "Từ:"
 report.filter.to: "Đến:"
 # Doubles as the field's caption: there is no label beside it, so the placeholder names it.

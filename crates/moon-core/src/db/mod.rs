@@ -82,11 +82,11 @@ pub use report_read::{
     PeriodBasis, ProfitMetric, ReportFilter, ReportFilterExt, ReportStrategy, ReportStrategyKey,
     ReportTable, ReportTotals, RowScope, SideFilter, StrategyPurgeRows, TotalsSlice,
     VALUATION_PROFIT_COLUMN, VALUATION_RATE_COLUMN, VALUATION_SOURCE_COLUMN,
-    archive_strategy_names, display_columns, distinct_cores, distinct_strategies, max_core_uid,
-    open_rows_for_bound, query_chart_trade_history, query_chart_trade_history_for_cores,
-    query_mini_trades, query_notify_trades, query_report_wins, query_reports, query_totals,
-    query_totals_sliced, report_coin_is_exact, rows_by_core, scan_closed_trades,
-    strategy_purge_rows,
+    archive_strategy_names, display_columns, distinct_cores, distinct_strategies,
+    enabled_filter_bypassed, max_core_uid, open_rows_for_bound, query_chart_trade_history,
+    query_chart_trade_history_for_cores, query_mini_trades, query_notify_trades, query_report_wins,
+    query_reports, query_totals, query_totals_sliced, report_coin_is_exact, rows_by_core,
+    scan_closed_trades, strategy_purge_rows,
 };
 pub(crate) use report_read::{count_by_core, max_core_uid_in};
 pub use trade_meta::{TradeMeta, query_trade_meta};

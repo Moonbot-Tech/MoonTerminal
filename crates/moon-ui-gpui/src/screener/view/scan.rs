@@ -14,19 +14,31 @@ use moon_chart::auto_figures::scan::{ScanFilter, ScanRow};
 use moon_core::config::ChartTabKind;
 use moon_core::config::auto_figures::AutoEvent;
 use moon_ui::{
-    MoonButton, MoonButtonSize, MoonButtonVariant, MoonDropdown, MoonInput, MoonMenuItem,
-    MoonPalette, h_flex,
+    MoonButton, MoonButtonSize, MoonButtonVariant, MoonInput, MoonMenuItem, MoonPalette, h_flex,
 };
 use rust_i18n::t;
 
 use super::super::auto_figures::{
     AUTO_FIGURES_KEY, Answer, CacheSource, SLICE, ScanLabels, ScanQuery, ScanWork, scan_targets,
 };
-use super::{CHOICE_MENU_W, CHOICE_TRIGGER_MIN_W, ScreenerView, choice_caption};
+use super::{ScreenerView, choice_caption};
 use crate::design;
 
 /// The approach distance the filter uses while its box is empty, in %.
 pub(super) const DEFAULT_APPROACH_PCT: f32 = 0.5;
+
+/// Design-unit gap between the auto-figures controls of the bottom bar.
+pub(super) const SCAN_GAP: f32 = 6.0;
+/// Design-unit width of the approach box, shown while the Approach choice is picked.
+pub(super) const APPROACH_BOX_W: f32 = 44.0;
+
+/// The Calculate button's caption: idle, or the `done / total` of the run being worked off.
+pub(super) fn calculate_label(progress: Option<(usize, usize)>) -> String {
+    match progress {
+        Some((done, total)) => t!("screener.af_progress", done = done, total = total).to_string(),
+        None => t!("screener.af_calculate").to_string(),
+    }
+}
 
 /// What the auto-figures list offers. One choice at a time: each is a different question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,18 +239,23 @@ impl ScreenerView {
         }
     }
 
-    /// The bottom bar's auto-figures controls: the list, the approach box while that choice is
-    /// picked, and the Calculate button with the run's progress.
+    /// The bottom bar's auto-figures controls: the approach box while that choice is picked, and
+    /// the Calculate button with the run's progress. The choice itself is a section of the
+    /// Filters menu ([`Self::scan_menu_rows`]).
     pub(super) fn scan_controls(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
         let approach = self.scan_choice == ScanChoice::Approach;
+        // The one control group that may shrink: a running Calculate's `done / total` is wider
+        // than its idle caption, the window's floor reserves only the idle one, and the count
+        // beside it gives up its room first. Below that the button clips at its right edge rather
+        // than run under the controls after it.
         h_flex()
-            .flex_none()
+            .min_w_0()
+            .overflow_hidden()
             .items_center()
-            .gap(design::ui_px(cx, 6.0))
-            .child(self.scan_menu(cx))
+            .gap(design::ui_px(cx, SCAN_GAP))
             .when(approach, |row| {
                 row.child(
-                    div().w(design::ui_px(cx, 44.0)).child(
+                    div().w(design::ui_px(cx, APPROACH_BOX_W)).child(
                         MoonInput::new("scr-af-pct")
                             .state(&self.scan_pct_input)
                             .size(design::INPUT_SIZE),
@@ -254,38 +271,15 @@ impl ScreenerView {
             .child(self.scan_button(cx))
     }
 
-    /// The auto-figures list: one choice at a time, its button sized once for the longest caption,
-    /// in the same family as the Type and Listed lists beside it.
-    fn scan_menu(&self, cx: &Context<Self>) -> MoonDropdown {
-        let title = t!("auto_figures.title").to_string();
-        let choices = SCAN_CHOICES.map(|choice| (choice, choice.label()));
-        let captions: Vec<String> = choices
-            .iter()
-            .map(|(_, label)| choice_caption(&title, label))
-            .collect();
-        let size = MoonButtonSize::density(cx);
-        let trigger_w = crate::controls::trigger_fit::widest_design(
-            cx,
-            captions.iter().map(String::as_str),
-            size,
-            CHOICE_TRIGGER_MIN_W,
-        );
-        let current = choices
-            .iter()
-            .find(|(choice, _)| *choice == self.scan_choice)
-            .map_or_else(String::new, |(_, label)| choice_caption(&title, label));
-        let mut menu = MoonDropdown::new("screener-af-filter")
-            .label(current)
-            .trigger_caret(true)
-            .trigger_variant(MoonButtonVariant::Soft)
-            .trigger_size(size)
-            .fit_trigger_width(trigger_w, trigger_w)
-            .fit_menu_width(CHOICE_MENU_W.0, CHOICE_MENU_W.1);
-        for (index, (choice, label)) in choices.into_iter().enumerate() {
+    /// The auto-figures section of the Filters menu: its title and one row per choice, the
+    /// current one ticked.
+    pub(super) fn scan_menu_rows(&self, cx: &Context<Self>) -> Vec<MoonMenuItem> {
+        let mut rows = vec![MoonMenuItem::label(t!("auto_figures.title").to_string())];
+        for (index, choice) in SCAN_CHOICES.into_iter().enumerate() {
             let on = choice == self.scan_choice;
             let view = cx.entity();
-            menu = menu.item(
-                MoonMenuItem::with_key(format!("screener-af-filter-{index}"), label)
+            rows.push(
+                MoonMenuItem::with_key(format!("screener-filters-af-{index}"), choice.label())
                     .checked(on)
                     .selected(on)
                     .on_click(move |_, _, app| {
@@ -293,7 +287,12 @@ impl ScreenerView {
                     }),
             );
         }
-        menu
+        rows
+    }
+
+    /// The auto-figures line of the Filters tooltip: the section's title and the current choice.
+    pub(super) fn scan_summary(&self) -> String {
+        choice_caption(&t!("auto_figures.title"), &self.scan_choice.label())
     }
 
     /// The Calculate button: "Calculate" when idle, the run's `done / total` while one is being
@@ -302,15 +301,11 @@ impl ScreenerView {
     fn scan_button(&self, cx: &Context<Self>) -> impl IntoElement {
         let has_rows = !self.scan_rows(cx).is_empty();
         let has_markets = !self.prepared.entries.is_empty();
-        let (label, tip) = match self.scan_book.progress() {
-            Some((done, total)) => (
-                t!("screener.af_progress", done = done, total = total).to_string(),
-                t!("screener.af_restart_tip").to_string(),
-            ),
-            None => (
-                t!("screener.af_calculate").to_string(),
-                t!("screener.af_calculate_tip").to_string(),
-            ),
+        let progress = self.scan_book.progress();
+        let label = calculate_label(progress);
+        let tip = match progress {
+            Some(_) => t!("screener.af_restart_tip").to_string(),
+            None => t!("screener.af_calculate_tip").to_string(),
         };
         let tip = if !has_rows {
             t!("screener.af_no_rows_tip").to_string()

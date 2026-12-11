@@ -43,6 +43,7 @@ pub(crate) use scope::*;
 
 /// strategy mask items for report reads.
 mod strategy_mask;
+pub use strategy_mask::enabled_filter_bypassed;
 use strategy_mask::*;
 
 /// sums items for report reads.

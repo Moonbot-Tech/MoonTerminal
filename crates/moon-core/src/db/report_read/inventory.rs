@@ -227,6 +227,9 @@ pub fn distinct_strategies(
     let mut scope = filter.clone();
     scope.strategies = None;
     scope.strategy_name_mask.clear();
+    // The checklist offers every strategy that traded, enabled or not, exactly as it ignores the
+    // name mask: "enabled only" narrows the rows beside it, never the choices.
+    scope.enabled_strategies_only = false;
     let has_strategy_names = crate::db::analytics::strategies_attached(conn);
     let mut names = std::collections::HashMap::new();
     if has_strategy_names {

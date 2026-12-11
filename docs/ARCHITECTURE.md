@@ -568,8 +568,20 @@ within a term, `!word` excludes); SQL reads call it through the registered
 `mt_strategy_name_match` function (one bound value, no `LIKE`), and an exclusion-only query keeps
 rows without strategy metadata. The Report applies it through the shared `ReportFilter`, so rows,
 totals, stale-result identity, and export cannot diverge. The Strategies tree prunes its selection
-to the rows the filter shows, with the search prune debounced until the text settles. Strategy catalog discovery clears both
-strategy predicates and therefore never self-locks under either filter. The Auto core trigger takes
+to the rows the filter shows, with the search prune debounced until the text settles. Strategy catalog discovery clears all three
+strategy predicates and therefore never self-locks under any of them.
+
+The Report's «Только включённые» switch (`ReportFilter::enabled_strategies_only`, off by default
+and persisted with the other toolbar filters) keeps only trades whose effective `(core, strategy
+id)` — the identity the exact selector filters by, liquidation attribution included — is checked
+and not deleted in the strategies replica today. The classification is
+`db::analytics::strategy_meta::head_alive`, the one Analytics' «Только включённые» uses. Manual rows
+stay. It fails open only where nothing can be judged: a core with no strategy heads yet, a
+strategies database that is absent or fails the attach probe, or a source without identity columns
+keeps its rows, and `db::enabled_filter_bypassed` tells the panel to say so beside the checkbox. A
+strategies database that attaches and then fails while its heads are read fails the whole Report
+read instead, as the name mask does — an error, not a report that silently stopped filtering. Rows, totals and export share the one filter, so the saved file follows it with no
+column of its own. The Auto core trigger takes
 its current full name from the live group roster, falls back to report metadata only when offline,
 and exposes the complete text through a fitted trigger and tooltip. The toolbar consists of small
 semantic chrome sections whose dividers travel with the following section; exact strategy, mask,
@@ -636,7 +648,7 @@ standalone Report expose `core_name` according to the unchanged saved preference
 
 The published `ReportData` snapshot carries the exact `ReportFilter` that produced its visible
 rows. A Report coin action therefore queues View trades with that published date/side/emulator/
-deleted/strategy scope, the clicked row identity, and the row's catalog-verified exact core and
+deleted/strategy/enabled-only scope, the clicked row identity, and the row's catalog-verified exact core and
 market. The chart query forces closed-only history and replaces core/coin predicates with exact
 values; editing controls while an older result remains visible cannot silently retarget that row.
 

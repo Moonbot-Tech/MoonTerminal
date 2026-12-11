@@ -1933,6 +1933,7 @@ fn a_malformed_report_filter_member_defaults_alone_without_costing_the_layout() 
         period: Some("rp-cur-week".to_string()),
         period_overview: Some("rp-today".to_string()),
         strategy_name_mask: Some("EMA_%\\".to_string()),
+        enabled_strategies_only: Some(true),
         overview_cores: None,
     };
     let encoded = toml::to_string(&prefs).expect("serialize Report filters");
@@ -1954,6 +1955,16 @@ fn a_malformed_report_filter_member_defaults_alone_without_costing_the_layout() 
         legacy.period_basis, None,
         "a file written before the period-basis preference must leave the close-date default standing"
     );
+    assert_eq!(
+        legacy.enabled_strategies_only, None,
+        "a file written before the enabled-only switch must leave every trade visible (#1628)"
+    );
+    // A wrongly typed switch drops only itself, never the neighbours stored beside it.
+    let mistyped: super::ReportFilterPrefs =
+        toml::from_str("side = \"long\"\nenabled_strategies_only = \"yes\"\n")
+            .expect("a mistyped enabled-only switch must not fail the entry");
+    assert_eq!(mistyped.enabled_strategies_only, None);
+    assert_eq!(mistyped.side.as_deref(), Some("long"));
 
     // One level up, the salvage is coarser by design: an entry that is not a table at all takes
     // the whole `report_filters` map down to empty, never the rest of the layout document.

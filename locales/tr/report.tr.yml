@@ -78,6 +78,9 @@ report.search_strategies: "Strateji ara..."
 # !word = exclude; see common.strategy_query_syntax).
 report.filter.strategy_mask_ph: "Strateji maskesi"
 report.filter.strategy_mask_tip: "Raporu strateji adına göre süzer."
+report.filter.enabled_only: "Yalnızca açık olanlar"
+report.filter.enabled_only_tip: "Yalnızca çekirdekte şu an onay kutusu seçili stratejilerin işlemlerini gösterir — tabloda, toplamda ve kaydedilen dosyada. Elle yapılan işlemler kalır."
+report.filter.enabled_only_unavailable: "Bazı çekirdeklerin strateji kopyası henüz gelmedi: hangi stratejilerinin açık olduğu belirlenemiyor. Bu çekirdeklerin işlemleri şimdilik ayıklanmıyor."
 report.filter.from: "Başlangıç:"
 report.filter.to: "Bitiş:"
 # Doubles as the field's caption: there is no label beside it, so the placeholder names it.

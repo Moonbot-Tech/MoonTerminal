@@ -55,6 +55,7 @@ fn fixture() -> (Vec<String>, ReportData) {
             },
             valuation: Default::default(),
             full_summary: false,
+            enabled_filter_bypassed: false,
         },
     )
 }

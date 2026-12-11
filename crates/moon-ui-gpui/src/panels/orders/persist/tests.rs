@@ -2,7 +2,7 @@
 
 use moon_ui::PanelInfo;
 
-use super::view_from_info;
+use super::{strategy_mask_from_info, view_from_info};
 use crate::panels::orders::view::{OrdCol, OrderKind, OrderOrigin, PrimarySort};
 
 /// An Orders entry exactly as a layout saved before the origin filter existed writes it: the
@@ -62,4 +62,27 @@ fn an_out_of_range_origin_code_reads_as_all() {
         view_from_info(&serde_json::from_value(info).unwrap()).origin,
         OrderOrigin::All
     );
+}
+
+/// A layout saved before the strategy mask existed has no key; it must restore no mask, or a
+/// restart would hide orders the trader never asked to hide.
+#[test]
+fn a_layout_saved_before_the_strategy_mask_restores_no_mask() {
+    assert_eq!(strategy_mask_from_info(&stored(PRE_ORIGIN_LAYOUT)), None);
+}
+
+/// A typed mask survives a restart, trimmed; a blank one restores as no mask at all.
+#[test]
+fn a_stored_strategy_mask_restores_trimmed() {
+    let with = |mask: &str| {
+        let mut info: serde_json::Value = serde_json::from_str(PRE_ORIGIN_LAYOUT).unwrap();
+        info["panel"]["strategy_mask"] = mask.into();
+        strategy_mask_from_info(&serde_json::from_value(info).unwrap())
+    };
+
+    assert_eq!(
+        with(" drops, ema !test "),
+        Some("drops, ema !test".to_string())
+    );
+    assert_eq!(with("   "), None);
 }

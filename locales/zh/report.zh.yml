@@ -78,6 +78,9 @@ report.search_strategies: "搜索策略..."
 # !word = exclude; see common.strategy_query_syntax).
 report.filter.strategy_mask_ph: "策略掩码"
 report.filter.strategy_mask_tip: "按策略名称筛选报告。"
+report.filter.enabled_only: "仅已启用"
+report.filter.enabled_only_tip: "仅显示内核上当前已勾选的策略的交易——包括表格、合计和保存的文件。手动交易保留。"
+report.filter.enabled_only_unavailable: "部分内核的策略本地副本尚未收到：无法确定其哪些策略已启用。这些内核的交易暂不过滤。"
 report.filter.from: "从："
 report.filter.to: "到："
 # Doubles as the field's caption: there is no label beside it, so the placeholder names it.

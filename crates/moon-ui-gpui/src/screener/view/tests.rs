@@ -525,7 +525,7 @@ pub(in crate::screener) fn filter_and_sort(
 /// A list's selection: a tick toggles, the All row clears, and every choice ticked IS "all".
 ///
 /// Mutation: keep a complete selection as an explicit full set. The All row then stands unticked
-/// over a table that shows everything, and the button reads a count instead of "all".
+/// over a table that shows everything, and the Filters button counts a filter that narrows nothing.
 #[test]
 fn a_choice_list_toggles_and_collapses_a_full_selection_to_all() {
     let mut selected: HashSet<u8> = HashSet::new();
@@ -543,13 +543,13 @@ fn a_choice_list_toggles_and_collapses_a_full_selection_to_all() {
     assert!(selected.is_empty(), "the All row clears");
 }
 
-/// The button names what the list is narrowed to: "all", the one choice, or how many.
+/// A filter's tooltip line names what the list is narrowed to: "all", the one choice, or how many.
 ///
 /// Mutation: print the count for a single tick, or the first caption for several. A list
 /// narrowed to `Spot` would read `Type: 1`, and one narrowed to two answers would name only one
-/// of them — a table missing half its rows under a button that does not say so.
+/// of them — a table missing half its rows under a Filters tooltip that does not say so.
 #[test]
-fn a_choice_list_button_reads_all_one_caption_or_a_count() {
+fn a_filter_tooltip_line_reads_all_one_caption_or_a_count() {
     let choices = [(1u8, "Spot".to_string()), (2, "Futures".to_string())];
     let summary = |ticked: &[u8]| {
         let selected: HashSet<u8> = ticked.iter().copied().collect();
@@ -560,34 +560,30 @@ fn a_choice_list_button_reads_all_one_caption_or_a_count() {
     assert_eq!(summary(&[1, 2]), "Type: 2");
 }
 
-/// The button is sized for every caption it can show, and for none it cannot.
+/// The Filters button says how many filters narrow the table, and reads bare when none does.
 ///
-/// Mutation: size it for the choice captions alone. The button then clips "all" or a count
-/// whenever that is the longest thing it prints — in a language whose word for "all" outruns
-/// its market kinds — and, being fixed, never grows to show it.
+/// Mutation: count a list by its ticks rather than by being narrowed, or forget the auto-figures
+/// choice. Two Type ticks would then read as two filters, and a table narrowed to one auto-figure
+/// event would sit under a bare "Filters" with the filter hidden in the closed menu.
 #[test]
-fn a_choice_list_button_is_sized_for_every_caption_it_can_show() {
-    let choices = [
-        (1u8, "Spot".to_string()),
-        (2, "Futures".to_string()),
-        (3, "Quarterly".to_string()),
-        (4, "?".to_string()),
-    ];
-    let mut captions = super::choice_captions("Type", "All", &choices);
-    captions.sort();
-    // Four ticks collapse to "all" and one tick prints its caption, so the counts are 2 and 3.
-    assert_eq!(
-        captions,
-        [
-            "Type: 2",
-            "Type: 3",
-            "Type: ?",
-            "Type: All",
-            "Type: Futures",
-            "Type: Quarterly",
-            "Type: Spot",
-        ]
-    );
+fn the_filters_button_counts_the_filters_that_narrow_the_table() {
+    use super::scan::ScanChoice;
+    let _locale = crate::test_locale::force("en");
+    let none_type = HashSet::new();
+    let none_listed = HashSet::new();
+    let two_kinds: HashSet<_> = [
+        Some(moon_core::venue::MarketKind::Spot),
+        Some(moon_core::venue::MarketKind::Futures),
+    ]
+    .into();
+    let futures_only: HashSet<_> = [moon_core::market::listing::Listing::FuturesOnly].into();
+    let count = super::active_filter_count;
+    assert_eq!(count(&none_type, &none_listed, ScanChoice::Any), 0);
+    assert_eq!(count(&two_kinds, &none_listed, ScanChoice::Any), 1);
+    assert_eq!(count(&none_type, &none_listed, ScanChoice::Breakout), 1);
+    assert_eq!(count(&two_kinds, &futures_only, ScanChoice::Approach), 3);
+    assert_eq!(super::filters_caption(0), "Filters");
+    assert_eq!(super::filters_caption(2), "Filters: 2");
 }
 
 /// The Type list decides by market kind, and an exchange this build cannot name is a kind of

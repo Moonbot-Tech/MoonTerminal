@@ -1260,6 +1260,170 @@ fn a_folded_start_is_re_derived_not_delta_shifted() {
     );
 }
 
+/// #1661: a core whose clock LEADS the local one ships a live fill dated ahead of `now`, so the
+/// take, the stop and the exit line are first drawn from a fold — the moment the terminal saw
+/// them. The entry fill mark moves onto the wire fill once the local clock reaches it; the lines
+/// must move with it, or they start in empty space beside the mark. Measured on a live core on
+/// 2026-12-11: every fill arrived 0.35 s ahead of the local clock, so this is every live fill there.
+///
+/// The second batch stands in for the clock catching up: the store sees nothing but the wire time
+/// against `now`, so a wire time that is no longer ahead is what "settled" looks like to it.
+/// `order_lines.rs:update_rows` handing `stale_correction` alone to `LineTrace::update` again
+/// leaves every one of these starts on the stand-in.
+#[test]
+fn a_folded_fill_start_settles_onto_the_wire_fill_with_the_mark() {
+    let mut store = OrderLineStore::default();
+    let now1 = now_unix_ms();
+    let mut row = filled_order(42, now1);
+    row.ts_on = true;
+    row.take_profit = Some(63_000.0);
+    row.entry_fill_time_ms = now1 + 500_000.0;
+    row.sell_create_time_ms = now1 + 500_010.0;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    let stand_in = store.orders[&42]
+        .entry_fill_ms
+        .expect("a filled order carries a mark");
+    assert!(
+        (stand_in - now1).abs() < 1_000.0,
+        "a fill ahead of the local clock folds to now"
+    );
+    for kind in [LineKind::Stop, LineKind::TakeProfit, LineKind::Sell] {
+        assert!(
+            (line_start(&store, 42, kind) - now1).abs() < 1_000.0,
+            "{kind:?} is first drawn on the fold"
+        );
+    }
+
+    let fill = now1 - 100_000.0;
+    row.entry_fill_time_ms = fill;
+    row.sell_create_time_ms = fill + 10.0;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+
+    assert_eq!(
+        store.orders[&42].entry_fill_ms,
+        Some(fill),
+        "the mark settles"
+    );
+    assert_eq!(line_start(&store, 42, LineKind::Stop), fill);
+    assert_eq!(line_start(&store, 42, LineKind::TakeProfit), fill);
+    assert_eq!(line_start(&store, 42, LineKind::Sell), fill + 10.0);
+    assert!(
+        !store.update(std::slice::from_ref(&row), 0),
+        "a settled start moves once, not on every batch"
+    );
+}
+
+/// The entry line's start is the order's creation, folded the same way when the core clock leads,
+/// and settled the same way: `create_ms` and the Buy line's first step move onto the wire creation
+/// once it is no longer ahead. `order_lines.rs:update_rows` re-deriving `create_ms` only on a
+/// generation change leaves the entry line starting where it was first drawn.
+#[test]
+fn a_folded_creation_settles_onto_the_wire_creation() {
+    let mut store = OrderLineStore::default();
+    let now1 = now_unix_ms();
+    let mut row = order(42);
+    row.create_time_ms = now1 + 500_000.0;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    assert!((store.orders[&42].create_ms - now1).abs() < 1_000.0);
+
+    let create = now1 - 300_000.0;
+    row.create_time_ms = create;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+
+    assert_eq!(store.orders[&42].create_ms, create);
+    assert_eq!(line_start(&store, 42, LineKind::Buy), create);
+}
+
+/// A start that is STILL folded keeps the first stand-in rather than following `now` batch after
+/// batch: following it would rebuild the market's geometry on every batch for as long as the lead
+/// lasts. `order_lines.rs:update_rows` passing `rebase = true` for a folded start fails this.
+#[test]
+fn a_start_still_folded_keeps_its_first_stand_in() {
+    let mut store = OrderLineStore::default();
+    let now1 = now_unix_ms();
+    let mut row = filled_order(42, now1);
+    row.create_time_ms = now1 + 400_000.0;
+    row.entry_fill_time_ms = now1 + 500_000.0;
+    row.sell_create_time_ms = now1 + 500_010.0;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    let first = line_start(&store, 42, LineKind::Stop);
+    let create = store.orders[&42].create_ms;
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    assert!(!store.update(std::slice::from_ref(&row), 0));
+    assert_eq!(line_start(&store, 42, LineKind::Stop), first);
+    assert_eq!(store.orders[&42].create_ms, create);
+}
+
+/// A reprice recorded while the start was still folded sits at a local time the settled wire
+/// start can exceed. The first step then stops at that reprice instead of passing it, or the
+/// staircase would run backwards. `order_lines.rs:LineTrace::update` dropping its bound by
+/// `steps[1]` fails this.
+#[test]
+fn a_settled_start_never_passes_the_lines_second_step() {
+    let mut store = OrderLineStore::default();
+    let now1 = now_unix_ms();
+    let mut row = filled_order(42, now1);
+    row.entry_fill_time_ms = now1 + 500_000.0;
+    row.trailing = Some(59_500.0);
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    row.trailing = Some(59_600.0);
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    std::thread::sleep(std::time::Duration::from_millis(20));
+
+    row.entry_fill_time_ms = now_unix_ms();
+    assert!(store.update(std::slice::from_ref(&row), 0));
+
+    let steps = &store.orders[&42].lines[LineKind::Trailing as usize].steps;
+    assert_eq!(steps.len(), 2);
+    assert!(
+        row.entry_fill_time_ms > steps[1].0,
+        "the settled fill is past the reprice"
+    );
+    assert_eq!(
+        steps[0].0, steps[1].0,
+        "the first step stops at the reprice rather than passing it"
+    );
+}
+
+/// A trade that closes before the local clock reaches the times the core stamped ahead of it may
+/// leave the snapshot before any later batch could settle a fold, so a terminal row derives its
+/// starts from the raw wire, as its entry fill mark already does. `order_lines.rs:update_rows`
+/// bounding a terminal row's starts by `now_ms` again leaves the exit line beside the mark.
+#[test]
+fn a_terminal_row_starts_its_lines_on_the_raw_wire_times() {
+    let mut store = OrderLineStore::default();
+    let local_now = now_unix_ms();
+    let core_now = local_now + 300_000.0;
+    let mut row = filled_order(77, core_now);
+    row.job_is_done = true;
+    row.exit_close_time_ms = core_now;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+
+    let order = &store.orders[&77];
+    assert_eq!(order.create_ms, row.create_time_ms);
+    assert_eq!(order.entry_fill_ms, Some(row.entry_fill_time_ms));
+    assert_eq!(
+        line_start(&store, 77, LineKind::Sell),
+        row.sell_create_time_ms
+    );
+}
+
+/// An order cancelled inside the lead window, with no close on the wire, closes at receipt — which
+/// its wire creation can still be after. `order_lines.rs:update_rows` closing at plain `now_ms`
+/// ends the order before it began.
+#[test]
+fn an_undated_close_never_precedes_the_creation() {
+    let mut store = OrderLineStore::default();
+    let mut row = order(77);
+    row.create_time_ms = now_unix_ms() + 300_000.0;
+    row.job_is_done = true;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+
+    let order = &store.orders[&77];
+    assert!(order.closed_ms.unwrap() >= order.create_ms);
+}
+
 /// The clock-skew estimator gates its TIGHT sample class on this: a uid must read as unknown until
 /// the store has actually retained it from a batch.
 #[test]

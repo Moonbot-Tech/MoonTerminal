@@ -78,6 +78,9 @@ report.search_strategies: "Search strategies..."
 # !word = exclude; see common.strategy_query_syntax).
 report.filter.strategy_mask_ph: "Strategy mask"
 report.filter.strategy_mask_tip: "Filter the report by strategy name."
+report.filter.enabled_only: "Enabled only"
+report.filter.enabled_only_tip: "Show only trades of strategies whose checkbox is selected on the core now — in the table, the total and the saved file. Manual trades stay."
+report.filter.enabled_only_unavailable: "The strategies replica of some cores has not arrived yet: their enabled strategies cannot be identified. Trades of those cores are not filtered out for now."
 report.filter.from: "From:"
 report.filter.to: "To:"
 # Doubles as the field's caption: there is no label beside it, so the placeholder names it.

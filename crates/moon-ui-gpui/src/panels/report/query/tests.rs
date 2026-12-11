@@ -215,6 +215,7 @@ fn populated_filter() -> ReportFilter {
             strategy_id: -11,
         }]),
         strategy_name_mask: "EMA_".to_string(),
+        enabled_strategies_only: true,
         valuation: Default::default(),
         core_names: Default::default(),
     }
@@ -238,12 +239,15 @@ fn equivalent_catalog_scopes_do_not_refresh() {
         strategy_id: 99,
     }]);
     equivalent.strategy_name_mask = "different strategy predicate".to_string();
+    // "Enabled only" narrows rows, never the checklist: toggling it must not rescan the catalog.
+    equivalent.enabled_strategies_only = false;
 
     let published = strategy_catalog_scope(&first);
     assert_eq!(published.core_uids, vec![3, 7]);
     assert_eq!(published.coin, "BTC");
     assert_eq!(published.strategies, None);
     assert_eq!(published.strategy_name_mask, "");
+    assert!(!published.enabled_strategies_only);
     assert_eq!(strategy_catalog_scope(&equivalent), published);
     assert_eq!(
         strategy_metadata_request(&equivalent, Some(&published), false),

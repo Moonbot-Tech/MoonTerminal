@@ -115,8 +115,14 @@ fn price_eps(p: f32) -> f32 {
 
 /// Constrains a wire-supplied line start to the order's own lifetime, or reports it as absent.
 ///
-/// A line cannot begin before the order that owns it, nor in the future: the core clock may lead
-/// the local one, and a start past the right edge degenerates the segment. `0.0` means the wire
+/// A line cannot begin before the order that owns it, nor past the HORIZON the caller passes as
+/// `now_ms`. For a live row that is the local wall clock: the core clock may lead the local one,
+/// and a start past the live right edge degenerates a segment that runs on to that edge. For a
+/// terminal (`job_is_done`) row the caller passes an unbounded horizon (`f64::INFINITY`), because
+/// such a row's lines end on the wire close and the row may leave the snapshot before the local
+/// clock catches up. Its starts are therefore the raw wire times and, while a leading core clock
+/// is not yet reached, may sit right of the live edge — exactly where its entry fill mark sits.
+/// `0.0` means the wire
 /// carries no usable time, which [`LineTrace::update`] turns back into "start here and now" — the
 /// behaviour every line had before these times were read.
 ///
@@ -133,7 +139,8 @@ fn price_eps(p: f32) -> f32 {
 ///     wire_ms: Leg time from the core in Unix milliseconds; zero, negative, NaN, or infinite
 ///         means absent.
 ///     create_ms: Order creation, already clamped, as the earliest admissible start.
-///     now_ms: Local wall clock as the latest admissible start.
+///     now_ms: The horizon, the latest admissible start: the local wall clock for a live row,
+///         `f64::INFINITY` for a terminal row.
 ///
 /// Returns:
 ///     The clamped start, or `0.0` when `wire_ms` carries nothing usable.
@@ -149,6 +156,70 @@ fn wire_line_start(wire_ms: f64, create_ms: f64, now_ms: f64) -> f64 {
     } else {
         start
     }
+}
+
+/// Whether [`wire_line_start`] hands back a stand-in for this wire time rather than the time itself.
+///
+/// That is the case while the wire time — or the floor under it — still reads AHEAD of the local
+/// clock: the start is then folded to `now_ms`, a moment the core never named. A real core leads
+/// the local clock by some amount every time (a few hundred milliseconds measured on a live
+/// Binance core, 2026-12-11; minutes on a core whose clock was never synchronized), so every live
+/// fill passes through this fold first. A line whose first step was written from such a stand-in
+/// must move onto the wire time once the local clock reaches it — the entry fill mark does, and a
+/// line that stays behind no longer starts where the mark sits (#1661).
+///
+/// Args:
+///     wire_ms: Leg time from the core in Unix milliseconds, as handed to [`wire_line_start`].
+///     floor_ms: The floor handed to [`wire_line_start`] beside it.
+///     floor_folded: Whether the floor itself is a fold. Every start bounded below by a folded floor
+///         is at or after `now_ms`, so it is a stand-in too.
+///     now_ms: The horizon handed to [`wire_line_start`] beside it: the local wall clock for a
+///         live row, `f64::INFINITY` (nothing ever folds) for a terminal row.
+///
+/// Returns:
+///     `true` when the start [`wire_line_start`] derives is a stand-in; `false` when it is the wire's
+///     own time or the wire carries no time at all.
+fn wire_start_folded(wire_ms: f64, floor_ms: f64, floor_folded: bool, now_ms: f64) -> bool {
+    wire_timestamp(wire_ms).is_some_and(|wire| floor_folded || wire.max(floor_ms) > now_ms)
+}
+
+/// Logs one move of a line's first step outside a skew correction, to the `channels.orders`
+/// diagnostic.
+///
+/// The move this was written for is a folded start settling onto its wire time: then `to - from`
+/// is how far the core's clock led the local one when the line was first drawn, which is how a
+/// reporter's lead gets measured instead of guessed (#1661). Every other move of a wire start lands
+/// here too — the exit leg's creation replacing the order's own as the Sell line's start, a wire
+/// time the core restamps by a few milliseconds, the bound by the second step — so `moved_ms` is
+/// the lead only on a line whose `from` sits at the moment the order was first seen. Gated on the
+/// order's own market with an empty core, for the reason `CoreClockSkew::diag_adoption` gives: the
+/// store does not know which core it belongs to, so only a `CORE/MARKET` selector misses it.
+///
+/// Args:
+///     market: The order's market.
+///     uid: The order.
+///     kind: The line, as a `LineKind` index.
+///     from: The first step's time before this batch, in Unix milliseconds.
+///     to: The first step's time after it.
+fn diag_line_start_settled(market: &str, uid: u64, kind: usize, from: f64, to: f64) {
+    if !crate::order_diag::enabled() || !crate::order_diag::follows("", market) {
+        return;
+    }
+    /// Names of the `LineKind` indices, in their order.
+    const KINDS: [&str; TRACED_KINDS] = [
+        "buy",
+        "sell",
+        "stop",
+        "trailing",
+        "take_profit",
+        "vstop",
+        "pending_cond",
+    ];
+    let kind = KINDS.get(kind).copied().unwrap_or("?");
+    crate::order_diag::line(&format!(
+        "line_start market={market} uid={uid} kind={kind} from={from} to={to} moved_ms={}",
+        to - from
+    ));
 }
 
 /// Interprets an absent or invalid leg timestamp as missing.
@@ -179,16 +250,27 @@ impl LineTrace {
     /// Updates the staircase with a new price.
     ///
     /// `start_ms` is the first step time: order creation for the entry line and fill time for stop
-    /// lines. Returns `true` when a step is added, the line is disabled, or a disabled line is
-    /// re-enabled, including at the same price, so the store can bump its revision.
+    /// lines. `rebase` moves an existing first step onto `start_ms`; the store asks for it whenever
+    /// `start_ms` is a real wire time or the skew correction changed. Returns `true` when a step is
+    /// added, the first step moves, the line is disabled, or a disabled line is re-enabled,
+    /// including at the same price, so the store can bump its revision.
     fn update(&mut self, price: Option<f32>, start_ms: f64, now_ms: f64, rebase: bool) -> bool {
-        // A correction that lands AFTER this line was first drawn moves the line's own start, and
-        // the first step is where that start lives. It is REWRITTEN from the freshly derived
-        // `start_ms` rather than shifted by a delta, for the same reason `create_ms` is: the value
-        // sitting there may be a `wire_line_start` fold — a stand-in for a time the core had not
-        // credibly supplied — and moving a stand-in by the skew lands it somewhere meaningless.
+        // The first step is where the line's start lives, and it is REWRITTEN from the freshly
+        // derived `start_ms` rather than shifted by a delta: the value sitting there may be a
+        // `wire_line_start` fold — a stand-in for a time the core had not credibly supplied — and
+        // moving a stand-in by any delta lands it somewhere meaningless. Two events ask for it: a
+        // skew correction that lands after the line was first drawn, and a folded start that the
+        // local clock has since caught up with (#1661).
+        //
+        // Never past the second step: a reprice recorded while the start was still folded sits at
+        // a local time the settled wire start may exceed, and a first step after the second would
+        // turn the staircase inside out.
         let mut rebased = false;
         if rebase && start_ms > 1.0 {
+            let start_ms = self
+                .steps
+                .get(1)
+                .map_or(start_ms, |next| start_ms.min(next.0));
             if let Some(first) = self.steps.first_mut() {
                 if first.0 != start_ms {
                     first.0 = start_ms;
@@ -345,7 +427,9 @@ pub struct RetainedOrder {
     /// under. When a fresh batch's generation does not match, `OrderLineStore::update` RE-DERIVES
     /// both from the current (already corrected) row through `wire_line_start`, exactly as `new`
     /// would — rather than delta-shifting a value that may have been a folded stand-in rather than
-    /// a real wire time. Unrelated to `seen_generation` above, which tracks snapshot presence.
+    /// a real wire time. Without a generation change the same re-derivation still runs for any
+    /// start that is no longer a fold (#1661); this marker only forces it for a folded one too.
+    /// Unrelated to `seen_generation` above, which tracks snapshot presence.
     correction_gen: u64,
     /// Order appearance sequence.
     pub seq: u64,
@@ -639,20 +723,39 @@ impl OrderLineStore {
             // cannot tell a real wire time from a folded stand-in (`wire_line_start`'s own guard
             // against a leading core clock). `entry_fill_ms`'s recompute below joins this same
             // catch-up, and so does each line's FIRST STEP, rebased from its freshly derived start
-            // by the `stale_correction` flag handed to `LineTrace::update`. `server_points` need no
+            // by the `rebase` flag handed to `LineTrace::update` (`stale_correction`, or a start
+            // that is not a fold — see below). `server_points` need no
             // catch-up at all: `update_server` synchronizes every corrected point from the row.
             //
             // An order absent from this batch keeps its old start until it appears again — a
             // closed line therefore stays where the previous estimate put it, which is the honest
             // outcome for a line the core no longer reports.
+            //
+            // The same re-derivation runs, without any generation change, once a FOLDED creation
+            // stops being one: the core clock led the local one when the order first arrived, and
+            // the local clock has now reached the wire time. The stand-in is replaced by the wire's
+            // own creation, exactly as the entry fill below replaces its own (#1661). A creation
+            // that is still folded keeps the first stand-in rather than following `now_ms` on every
+            // batch, which would rebuild the market's geometry for as long as the lead lasts.
+            //
+            // A TERMINAL row folds nothing: its lines end on the wire close rather than at the
+            // live edge, the entry fill mark already takes its raw wire fill below, and the row
+            // may leave the snapshot before the local clock reaches a time the core stamped ahead
+            // of it — a stand-in written now would then stay beside the mark for good. So the
+            // latest admissible start of a terminal row is unbounded.
+            let horizon_ms = if r.job_is_done { f64::INFINITY } else { now_ms };
             let stale_correction = order.correction_gen != skew_generation;
+            let create_folded = wire_start_folded(r.create_time_ms, 0.0, false, horizon_ms);
             if stale_correction {
                 order.correction_gen = skew_generation;
-                let wire_create_ms = wire_line_start(r.create_time_ms, 0.0, now_ms);
-                if wire_create_ms > 1.0 {
-                    order.create_ms = wire_create_ms;
-                }
                 changed = true;
+            }
+            if stale_correction || !create_folded {
+                let wire_create_ms = wire_line_start(r.create_time_ms, 0.0, horizon_ms);
+                if wire_create_ms > 1.0 && order.create_ms != wire_create_ms {
+                    order.create_ms = wire_create_ms;
+                    changed = true;
+                }
             }
             // Revive a previously closed UID only when it is active again, without `job_is_done`.
             // A terminal order may remain in snapshots throughout the core's deferred-removal
@@ -723,9 +826,17 @@ impl OrderLineStore {
             // The floor is the order's own creation, but only as far as the wire gave one:
             // `create_ms` itself falls back to the local clock, and that fallback must not pull a
             // genuinely older exit time forward to the launch.
-            let floor_ms = wire_line_start(r.create_time_ms, 0.0, now_ms);
-            let sell_start_ms = wire_line_start(r.sell_create_time_ms, floor_ms, now_ms);
-            let fill_start_ms = {
+            //
+            // Each start also carries whether it is a FOLD (`wire_start_folded`): a stand-in for a
+            // wire time still ahead of the local clock. A line's first step follows its start on
+            // every batch in which the start is NOT a fold, the rule the entry fill mark below
+            // follows too — so the take, the stop and the exit line cannot stay pinned at the
+            // moment they were first drawn while the mark moves on to the wire fill (#1661).
+            let floor_ms = wire_line_start(r.create_time_ms, 0.0, horizon_ms);
+            let sell_start_ms = wire_line_start(r.sell_create_time_ms, floor_ms, horizon_ms);
+            let sell_folded =
+                wire_start_folded(r.sell_create_time_ms, floor_ms, create_folded, horizon_ms);
+            let (fill_start_ms, fill_folded) = {
                 // The fill is when a protective line came into existence, so it wins whenever the
                 // core supplies it. Taking the EARLIER of fill and exit-leg creation was rejected:
                 // it would cover one rare case (an entry filled in part whose remainder is
@@ -733,8 +844,20 @@ impl OrderLineStore {
                 // common one — were the exit leg ever materialized at placement instead of at the
                 // fill, every stop would be drawn back across the pre-fill window, claiming a stop
                 // existed where none did. A late start says less than it could; an early one lies.
-                let fill = wire_line_start(r.entry_fill_time_ms, floor_ms, now_ms);
-                if fill > 1.0 { fill } else { sell_start_ms }
+                let fill = wire_line_start(r.entry_fill_time_ms, floor_ms, horizon_ms);
+                if fill > 1.0 {
+                    (
+                        fill,
+                        wire_start_folded(
+                            r.entry_fill_time_ms,
+                            floor_ms,
+                            create_folded,
+                            horizon_ms,
+                        ),
+                    )
+                } else {
+                    (sell_start_ms, sell_folded)
+                }
             };
             // The same wire fill, kept as the ENTRY line's own END so the chart can stop that line
             // where the leg ceased instead of running it on to the pane edge. Gated on `f`:
@@ -756,8 +879,8 @@ impl OrderLineStore {
             // permanent fill moment even after the skew resolves. So a FOLDED date is taken only
             // as the first one and never re-adopted, while the settled wire date that eventually
             // replaces it is adopted once — after which it is stable and this test stops firing.
-            // The other callers never face the choice: they feed the value to a line's FIRST step
-            // and never read it again.
+            // Every line's FIRST step follows the same rule below, through each start's own
+            // `*_folded` flag, so the lines meet this mark once it settles (#1661).
             let folded = !r.job_is_done && r.entry_fill_time_ms > now_ms;
             let adopt = stale_correction
                 || match (order.entry_fill_ms, entry_fill_ms) {
@@ -776,31 +899,32 @@ impl OrderLineStore {
             }
             let g = |show: bool, v: f64| (show && v.is_finite() && v > 0.0).then_some(v as f32);
             let go = |show: bool, v: Option<f64>| if show { v.map(|x| x as f32) } else { None };
-            // Value and first-step time by line kind.
+            // Value, first-step time and whether that time is a fold, by line kind.
             changed |= order.lines[LineKind::Buy as usize].update_server(r.buy_trace.as_ref());
-            let buy_changed = order.lines[LineKind::Buy as usize].update(
-                g(true, r.buy_price),
-                order.create_ms,
-                now_ms,
-                stale_correction,
-            );
-            changed |= buy_changed;
-            range_changed |= buy_changed;
             changed |= order.lines[LineKind::Sell as usize].update_server(r.sell_trace.as_ref());
-            let sell_changed = order.lines[LineKind::Sell as usize].update(
-                g(f, r.sell_price),
-                sell_start_ms,
-                now_ms,
-                stale_correction,
-            );
-            changed |= sell_changed;
-            range_changed |= sell_changed;
-
-            let vals: [(Option<f32>, f64, usize); TRACED_KINDS - 2] = [
-                (go(f, r.stop_loss), fill_start_ms, LineKind::Stop as usize),
+            let vals: [(Option<f32>, f64, bool, usize); TRACED_KINDS] = [
+                (
+                    g(true, r.buy_price),
+                    order.create_ms,
+                    create_folded,
+                    LineKind::Buy as usize,
+                ),
+                (
+                    g(f, r.sell_price),
+                    sell_start_ms,
+                    sell_folded,
+                    LineKind::Sell as usize,
+                ),
+                (
+                    go(f, r.stop_loss),
+                    fill_start_ms,
+                    fill_folded,
+                    LineKind::Stop as usize,
+                ),
                 (
                     go(f, r.trailing),
                     fill_start_ms,
+                    fill_folded,
                     LineKind::Trailing as usize,
                 ),
                 // The take-profit price is what trailing waits for, and nothing else reads it: it
@@ -814,18 +938,34 @@ impl OrderLineStore {
                 (
                     go(f && r.ts_on, r.take_profit),
                     fill_start_ms,
+                    fill_folded,
                     LineKind::TakeProfit as usize,
                 ),
-                (go(f, r.vstop), fill_start_ms, LineKind::VStop as usize),
+                (
+                    go(f, r.vstop),
+                    fill_start_ms,
+                    fill_folded,
+                    LineKind::VStop as usize,
+                ),
                 // The pending condition applies only before fill and starts at order creation.
                 (
                     go(!f, r.pending_cond),
                     order.create_ms,
+                    create_folded,
                     LineKind::PendingCond as usize,
                 ),
             ];
-            for (v, start_ms, i) in vals {
-                let line_changed = order.lines[i].update(v, start_ms, now_ms, stale_correction);
+            for (v, start_ms, folded, i) in vals {
+                let line = &mut order.lines[i];
+                let first_before = line.steps.first().map(|step| step.0);
+                let line_changed = line.update(v, start_ms, now_ms, stale_correction || !folded);
+                if !stale_correction && line_changed {
+                    if let (Some(from), Some(&(to, _))) = (first_before, line.steps.first()) {
+                        if from != to {
+                            diag_line_start_settled(&order.market, r.uid, i, from, to);
+                        }
+                    }
+                }
                 changed |= line_changed;
                 range_changed |= line_changed
                     && i != LineKind::TakeProfit as usize
@@ -839,7 +979,10 @@ impl OrderLineStore {
                 if order.closed_ms.is_none() {
                     range_changed = true;
                     draw_membership_changed = true;
-                    order.closed_ms = Some(wire_close.unwrap_or(now_ms));
+                    // A close the wire does not date falls back to receipt, which a creation the
+                    // core stamped ahead of the local clock can still be after; the order must not
+                    // end before it began.
+                    order.closed_ms = Some(wire_close.unwrap_or(now_ms.max(order.create_ms)));
                     order.closed_reason = Some(explicit_close_reason(r));
                     order.closed_store_ms = Some(now_ms);
                     close_now.push(r.uid);
@@ -853,7 +996,8 @@ impl OrderLineStore {
                         order.closed_reason = Some(explicit_close_reason(r));
                         changed = true;
                     }
-                    let new_close = wire_close.or_else(|| inferred.then_some(now_ms));
+                    let new_close =
+                        wire_close.or_else(|| inferred.then_some(now_ms.max(order.create_ms)));
                     if new_close.is_some() && order.closed_ms != new_close {
                         order.closed_ms = new_close;
                         changed = true;
