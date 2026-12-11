@@ -24,6 +24,13 @@ impl OrdersPanel {
                 .update(cx, |input, cx| input.set_value(coin.clone(), window, cx));
             this.coin_query = coin;
         }
+        // The strategy mask persists beside the coin filter, the same way. A layout saved before
+        // the mask existed has no key and restores an empty mask, so an upgrade hides nothing.
+        if let Some(mask) = strategy_mask_from_info(info) {
+            this.strategy_mask_input
+                .update(cx, |input, cx| input.set_value(mask.clone(), window, cx));
+            this.set_strategy_mask(mask);
+        }
         // A per-context visible-column set in shared storage overrides the legacy `docks.json` set.
         // Without one, the legacy set remains as a migration seed until the first column toggle
         // writes it to shared storage.
@@ -209,21 +216,34 @@ fn view_from_info(info: &PanelInfo) -> OrdersViewState {
     v
 }
 
-/// Read drag-defined column order from `PanelInfo` as a list of recognized [`OrdCol`] keys.
-///
-/// Ignoring unknown keys tolerates stale or malformed persistence data. An empty result leaves the
-/// table's default [`OrdCol::ALL`] order in effect.
 /// The saved coin filter, trimmed, or `None` when there is none to restore.
 fn coin_from_info(info: &PanelInfo) -> Option<String> {
+    text_from_info(info, "coin")
+}
+
+/// The saved strategy mask, trimmed, or `None` when there is none to restore.
+///
+/// Absent in every layout saved before the mask existed; `None` then leaves the mask empty, which
+/// keeps every row.
+fn strategy_mask_from_info(info: &PanelInfo) -> Option<String> {
+    text_from_info(info, "strategy_mask")
+}
+
+/// A saved text filter under `key`, trimmed, or `None` when it is absent, not a string, or blank.
+fn text_from_info(info: &PanelInfo, key: &str) -> Option<String> {
     let PanelInfo::Panel(j) = info else {
         return None;
     };
-    j.get("coin")
+    j.get(key)
         .and_then(|x| x.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
 }
 
+/// Read drag-defined column order from `PanelInfo` as a list of recognized [`OrdCol`] keys.
+///
+/// Ignoring unknown keys tolerates stale or malformed persistence data. An empty result leaves the
+/// table's default [`OrdCol::ALL`] order in effect.
 fn column_order_from_info(info: &PanelInfo) -> Vec<SharedString> {
     let PanelInfo::Panel(j) = info else {
         return Vec::new();

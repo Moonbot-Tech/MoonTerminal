@@ -56,6 +56,7 @@ impl Panel for OrdersPanel {
                 "newest_first": self.view.newest_first,
                 "only_current": self.view.only_current_market,
                 "coin": self.coin_query,
+                "strategy_mask": self.strategy_mask,
                 "main_on_top": self.view.main_on_top.to_u8(),
                 // Store visible columns as stable keys rather than a mask so enum reordering is
                 // harmless. A missing field restores every column as visible.
@@ -169,6 +170,28 @@ impl Render for OrdersPanel {
                         .size(design::INPUT_SIZE)
                         .cleanable(true),
                 ),
+            )
+            // The strategy mask stays with the filters, right of the coin field and left of the
+            // column picker: the typed text is the visible reason a table is short. It shrinks the
+            // way the coin field does, to the same floor, before the menus are pushed off the bar.
+            // The wrapper carries the tooltip, since GPUI hangs one only off an element with an id.
+            .child(
+                div()
+                    .id("orders-strategy-mask-tip")
+                    .w(design::font_w_px(cx, 120.0))
+                    .min_w(px(48.0))
+                    .flex_shrink(1.0)
+                    .tooltip(crate::panels::common::text_tooltip(
+                        crate::panels::common::strategy_query_tip(t!("orders.strategy_mask_tip")),
+                    ))
+                    .child(
+                        MoonInput::new("orders-strategy-mask")
+                            .state(&self.strategy_mask_input)
+                            // The Report's placeholder: one control, one wording.
+                            .placeholder(t!("report.filter.strategy_mask_ph").to_string())
+                            .size(design::INPUT_SIZE)
+                            .cleanable(true),
+                    ),
             );
         if view.only_current_market {
             controls = controls.child(
@@ -250,6 +273,15 @@ impl Render for OrdersPanel {
         if let Some(origin) = origin_label {
             head_tip.push('\n');
             head_tip.push_str(&t!("orders.footer_origin_tip", origin = origin));
+        }
+        // The strategy mask narrows these counts the way the coin filter does; say so while it is
+        // on, so a short footer has a visible reason.
+        if !self.strategy_mask.is_empty() {
+            head_tip.push('\n');
+            head_tip.push_str(&t!(
+                "orders.footer_mask_tip",
+                mask = self.strategy_mask.as_str()
+            ));
         }
         let footer_split = scope_marker::scope_footer(head, Some(&marker));
         let footer_tip = scope_marker::scope_footer_tooltip(&footer_split, Some(&marker));

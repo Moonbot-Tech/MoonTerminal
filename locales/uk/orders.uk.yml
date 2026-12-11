@@ -49,6 +49,11 @@ orders.footer_total: "Разом: %{total} · реальні: %{real} · ему�
 orders.footer_total_tip: "Разом: %{total} — відкриті ордери вибраних ядер (і лише поточного ринку, коли цей фільтр увімкнено).\nРеальні: %{real} — ордери реального рахунку, не емулятора.\nЕмуляторні: %{emu} — ордери емулятора Moonbot.\nФільтр Усі / Реальні / Емуляторні на ці лічильники не впливає."
 # Appended to the footer tooltip while the origin filter is on; %{origin} is its label.
 orders.footer_origin_tip: "Рахуються лише ордери «%{origin}»: увімкнено фільтр Авто / Ручні."
+# Appended to the footer tooltip while the strategy mask is non-empty; %{mask} is its text.
+orders.footer_mask_tip: "Рахуються лише ордери стратегій за маскою «%{mask}»."
+# Tooltip lead of the toolbar's strategy-mask field; the shared query syntax
+# (common.strategy_query_syntax) follows it on the next line.
+orders.strategy_mask_tip: "Фільтр ордерів за колонкою «Назва» — назвою стратегії."
 orders.show_all: "Показати всі"
 orders.sort.profit: "Profit спочатку"
 orders.sort.sell: "Sell спочатку"

@@ -624,14 +624,16 @@ fn open_strat_goto(
 /// tooltip.
 fn strat_name_cell(e: &OrderEntry, view: &Entity<OrdersPanel>, p: MoonPalette) -> MoonDataCell {
     let r = &e.row;
-    if r.strat_id == 0 || r.strat_name.is_empty() {
+    // The strategy mask reads this same text, so the cell and the filter agree on every row.
+    let shown = super::strategy_mask::shown_strat_name(r);
+    if shown.is_empty() {
         return MoonDataCell::text("–").tone(MoonTone::Muted);
     }
     let core = e.core;
     let uid = r.uid;
     let strat_id = r.strat_id;
     let view = view.clone();
-    let name = r.strat_name.clone();
+    let name = shown.to_string();
     let el = div()
         .id(SharedString::from(format!("ord-stratname-{core}-{uid}")))
         // Make the full cell clickable, as in `strat_cell`. Left-aligned, matching its column.

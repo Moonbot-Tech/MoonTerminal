@@ -185,7 +185,7 @@ fn bench_goal_b_orders_revision() {
 }
 
 /// Build 200 synthetic cores with 25 orders each, without reading terminal data.
-fn fixture() -> Vec<(u64, String, Vec<OrderRow>)> {
+pub(super) fn fixture() -> Vec<(u64, String, Vec<OrderRow>)> {
     (1..=200)
         .map(|core| {
             let rows = (1..=25)
@@ -268,7 +268,23 @@ fn measure<T>(name: &str, iterations: u32, mut work: impl FnMut() -> T) {
     );
 }
 
-/// Supply all seven independently mutable key inputs with 200 synthetic cores.
+/// Borrow an owned key as the observer's inputs, field for field.
+fn inputs_of(key: &OrdersCacheKey) -> OrdersInputs<'_> {
+    OrdersInputs {
+        signatures: (key.data_sig, key.names_sig),
+        view: key.view,
+        scope_ids: &key.scope_cores,
+        current: key
+            .current
+            .as_ref()
+            .map(|(core, market)| (*core, market.as_str())),
+        coin: &key.coin,
+        strategy_mask: &key.strategy_mask,
+        main_open: &key.main_open,
+    }
+}
+
+/// Supply all eight independently mutable key inputs with 200 synthetic cores.
 fn key_fixture() -> OrdersCacheKey {
     OrdersCacheKey {
         data_sig: 123,
@@ -277,6 +293,7 @@ fn key_fixture() -> OrdersCacheKey {
         scope_cores: (1..=200).collect(),
         current: Some((1, "TOKEN1USDT".to_string())),
         coin: "TOKEN".to_string(),
+        strategy_mask: "drops !test".to_string(),
         main_open: (1..=200).map(|id| (id, format!("TOKEN{id}USDT"))).collect(),
     }
 }
@@ -285,7 +302,7 @@ fn key_fixture() -> OrdersCacheKey {
 #[test]
 fn orders_key_match_agrees_with_owned_key() {
     let stored = key_fixture();
-    for field in 0..=12 {
+    for field in 0..=13 {
         let mut owned = key_fixture();
         match field {
             0 => owned.data_sig += 1,
@@ -302,20 +319,11 @@ fn orders_key_match_agrees_with_owned_key() {
             9 => owned.main_open[0].0 += 1,
             10 => owned.scope_cores.swap(0, 1),
             11 => owned.main_open.swap(0, 1),
+            12 => owned.strategy_mask.push('X'),
             _ => {}
         }
         assert_eq!(
-            stored.matches(
-                (owned.data_sig, owned.names_sig),
-                owned.view,
-                &owned.scope_cores,
-                owned
-                    .current
-                    .as_ref()
-                    .map(|(core, market)| (*core, market.as_str())),
-                &owned.coin,
-                &owned.main_open,
-            ),
+            stored.matches(&inputs_of(&owned)),
             owned == stored,
             "key field {field}"
         );
@@ -334,18 +342,7 @@ fn bench_orders_observer_key_200_cores() {
         || black_box(&inputs).clone() == *black_box(&key),
     );
     measure("bench_orders_observer_key_200_cores", 20_000, || {
-        let inputs = black_box(&inputs);
-        black_box(&key).matches(
-            (inputs.data_sig, inputs.names_sig),
-            inputs.view,
-            &inputs.scope_cores,
-            inputs
-                .current
-                .as_ref()
-                .map(|(core, market)| (*core, market.as_str())),
-            &inputs.coin,
-            &inputs.main_open,
-        )
+        black_box(&key).matches(&inputs_of(black_box(&inputs)))
     });
 }
 
@@ -375,6 +372,7 @@ fn unchanged_key_due_ticks_repaint_without_rebuild() {
         scope_cores: vec![1, 2],
         current: None,
         coin: String::new(),
+        strategy_mask: String::new(),
         main_open: vec![],
     };
     let mut rebuilds = 0;
@@ -388,6 +386,7 @@ fn unchanged_key_due_ticks_repaint_without_rebuild() {
                 scope_ids: &[1, 2],
                 current: None,
                 coin: "",
+                strategy_mask: "",
                 main_open: &[],
             },
             true,
@@ -415,6 +414,7 @@ fn unchanged_key_due_ticks_repaint_without_rebuild() {
             scope_ids: &[1, 2],
             current: None,
             coin: "",
+            strategy_mask: "",
             main_open: &[],
         },
         false,

@@ -49,6 +49,11 @@ orders.footer_total: "Total: %{total} · reais: %{real} · emulador: %{emu}"
 orders.footer_total_tip: "Total: %{total} — ordens abertas dos núcleos selecionados (e só do mercado atual, quando esse filtro está ligado).\nReais: %{real} — ordens da conta real, não do emulador.\nEmulador: %{emu} — ordens do emulador Moonbot.\nO filtro Todas / Reais / Emulador não muda estas contagens."
 # Appended to the footer tooltip while the origin filter is on; %{origin} is its label.
 orders.footer_origin_tip: "Só são contadas as ordens «%{origin}»: o filtro Auto / Manuais está ligado."
+# Appended to the footer tooltip while the strategy mask is non-empty; %{mask} is its text.
+orders.footer_mask_tip: "Só são contadas as ordens das estratégias que correspondem a «%{mask}»."
+# Tooltip lead of the toolbar's strategy-mask field; the shared query syntax
+# (common.strategy_query_syntax) follows it on the next line.
+orders.strategy_mask_tip: "Filtra as ordens pela coluna «Nome», o nome da estratégia."
 orders.show_all: "Mostrar todas"
 orders.sort.profit: "Lucro primeiro"
 orders.sort.sell: "Sell primeiro"
