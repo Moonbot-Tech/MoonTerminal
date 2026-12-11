@@ -80,42 +80,44 @@ put_file() {
 # (`APT_TIMEOUT`, 900 s), which leaves the rest for the download and the install themselves.
 APT_LOCK_WAIT_S=600
 
-# apt_get <apt-get arguments>: apt-get, waiting out another apt-get that holds one of apt's locks,
-# until $apt_deadline (apt_install sets it). `DPkg::Lock::Timeout` waits for dpkg's lock only;
-# the package lists' lock (`update`) and the archives' lock (a download) are taken in one try, and
-# a held one fails at once with "Could not get lock" — retried here every 5 s. Any other failure,
-# or a lock still held at the deadline, fails with apt's own words and exit status. The first wait
-# prints `apt_wait=<apt's line>` and the end of it `apt_wait=over after <n> s`, so the step's
-# output says what it waited for.
+# apt_get <apt-get arguments>: apt-get, waiting out another apt-get that holds one of apt's locks
+# until $apt_deadline (seconds since the epoch, set by the caller). `DPkg::Lock::Timeout` waits for
+# dpkg's lock only; the package lists' lock (`update`) and the archives' lock (a download) are
+# taken in one try, and a held one fails at once with "Could not get lock" — retried here every
+# 5 s, with what is left of the budget handed to apt for dpkg's lock. Any other failure, or a lock
+# still held at the deadline, fails with apt's own words and exit status. apt's output goes where
+# the caller sends it; the wait is told on stderr: `apt_wait=<apt's line>` when it begins and
+# `apt_wait=over after <n> s` when it ends. bootstrap.sh, moon-station-admin.sh and
+# moonbot-move.sh each carry this function, as each runs on its own; a test keeps them equal.
 apt_get() {
-    err=$(mktemp)
-    waited_from=
+    apt_err=$(mktemp)
+    apt_waited=
     while :; do
-        left=$((apt_deadline - $(date +%s)))
-        [ "$left" -ge 1 ] || left=1
-        LC_ALL=C apt-get -o DPkg::Lock::Timeout="$left" "$@" >/dev/null 2>"$err" && rc=0 || rc=$?
-        if [ "$rc" -eq 0 ]; then
-            [ -z "$waited_from" ] || echo "apt_wait=over after $(($(date +%s) - waited_from)) s"
-            cat "$err" >&2
-            rm -f "$err"
+        apt_left=$((apt_deadline - $(date +%s)))
+        [ "$apt_left" -ge 1 ] || apt_left=1
+        LC_ALL=C apt-get -o DPkg::Lock::Timeout="$apt_left" "$@" 2>"$apt_err" && apt_rc=0 || apt_rc=$?
+        if [ "$apt_rc" -eq 0 ]; then
+            [ -z "$apt_waited" ] || echo "apt_wait=over after $(($(date +%s) - apt_waited)) s" >&2
+            cat "$apt_err" >&2
+            rm -f "$apt_err"
             return 0
         fi
-        if ! grep -q 'Could not get lock' "$err"; then
-            cat "$err" >&2
-            rm -f "$err"
-            return "$rc"
+        if ! grep -q 'Could not get lock' "$apt_err"; then
+            cat "$apt_err" >&2
+            rm -f "$apt_err"
+            return "$apt_rc"
         fi
         if [ "$(date +%s)" -ge "$apt_deadline" ]; then
-            cat "$err" >&2
-            rm -f "$err"
-            if [ -n "$waited_from" ]; then
-                echo "error: another apt-get still held apt's lock after $(($(date +%s) - waited_from)) s" >&2
+            cat "$apt_err" >&2
+            rm -f "$apt_err"
+            if [ -n "$apt_waited" ]; then
+                echo "error: another apt-get still held apt's lock after $(($(date +%s) - apt_waited)) s" >&2
             fi
-            return "$rc"
+            return "$apt_rc"
         fi
-        if [ -z "$waited_from" ]; then
-            waited_from=$(date +%s)
-            echo "apt_wait=$(grep -m 1 'Could not get lock' "$err")"
+        if [ -z "$apt_waited" ]; then
+            apt_waited=$(date +%s)
+            echo "apt_wait=$(grep -m 1 'Could not get lock' "$apt_err")" >&2
         fi
         sleep 5
     done
@@ -126,8 +128,8 @@ apt_install() {
     export DEBIAN_FRONTEND=noninteractive
     apt_deadline=$(($(date +%s) + APT_LOCK_WAIT_S))
     # Returned explicitly: a caller testing this in an `if` has errexit off.
-    apt_get -q update || return "$?"
-    apt_get -q -y install "$@" || return "$?"
+    apt_get -q update >/dev/null || return "$?"
+    apt_get -q -y install "$@" >/dev/null || return "$?"
 }
 
 reload_sshd() {

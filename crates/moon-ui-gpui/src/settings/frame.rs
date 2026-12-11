@@ -446,7 +446,7 @@ impl SettingsView {
         actions: Vec<AnyElement>,
         cx: &App,
     ) -> PageParts {
-        let mode = tab.save_mode(self.station_known());
+        let mode = tab.save_mode(self.bot_on_station(cx));
         let bar = match mode {
             SaveMode::Draft => SaveBar::Draft {
                 dirty_pages: self.dirty_page_set(cx).iter().collect(),

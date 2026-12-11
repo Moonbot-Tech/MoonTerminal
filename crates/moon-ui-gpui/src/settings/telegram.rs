@@ -329,9 +329,16 @@ impl SettingsView {
         self.telegram.server.known().is_some()
     }
 
+    /// Whether the bot's pages edit the station's bot: a known station, unless the last read found
+    /// its install unfinished with no bot there (`StationJobs::station_hosts_bot`) — that bot is
+    /// still the terminal's.
+    pub(super) fn bot_on_station(&self, cx: &App) -> bool {
+        self.station_known() && self.backend.read(cx).station.station_hosts_bot()
+    }
+
     /// Which host's bot the Telegram pages edit.
-    fn bot_side(&self) -> access::ChatsOf {
-        bot_host(self.station_known())
+    fn bot_side(&self, cx: &App) -> access::ChatsOf {
+        bot_host(self.bot_on_station(cx))
     }
 
     /// One column of `width` holding `children`, as every Telegram and Station page lays out: the
@@ -399,7 +406,7 @@ impl SettingsView {
     /// The bot page: where the bot runs, its token, its chats and the Mini App — the same for the
     /// terminal's bot and the station's.
     pub(super) fn tg_bot_page(&self, width: f32, cx: &Context<Self>) -> PageParts {
-        let side = self.bot_side();
+        let side = self.bot_side(cx);
         let column_w = page_column_w(width, cx);
         // Both hosts lay three cards whenever the chats card shows: bot, chats and Mini App.
         let card_w = card_grid_col_w(column_w, 3, cx);
@@ -442,7 +449,7 @@ impl SettingsView {
 
     /// The Notifications page: the bot's per-chat notifications, applied as they change.
     pub(super) fn tg_notify_page(&self, width: f32, cx: &Context<Self>) -> PageParts {
-        let body = self.page_column(width, vec![self.bot_notify_box(self.bot_side(), cx)], cx);
+        let body = self.page_column(width, vec![self.bot_notify_box(self.bot_side(cx), cx)], cx);
         let mut parts = self.page_parts(Tab::TgNotify, body, Vec::new(), cx);
         // On the station too every change is sent at once, against the row's revision.
         parts.bar = SaveBar::Live;
@@ -452,7 +459,7 @@ impl SettingsView {
     /// The Menu and messages page: the bot's menu buttons beside its message layout, stacked
     /// when two columns do not fit.
     pub(super) fn tg_messages_page(&self, width: f32, cx: &Context<Self>) -> PageParts {
-        let side = self.bot_side();
+        let side = self.bot_side(cx);
         let column_w = page_column_w(width, cx);
         let card_w = card_grid_col_w(column_w, 2, cx);
         let body = self.page_column(

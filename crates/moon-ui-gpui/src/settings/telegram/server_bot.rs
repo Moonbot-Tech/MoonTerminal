@@ -1223,13 +1223,7 @@ impl SettingsView {
         // status says the binary or `station.toml` is missing is not a station yet, and "Set up
         // again" is what finishes a dropped install. A removal from another terminal reads the
         // same, so the words say "if the setup broke off" and that job refuses a removed station.
-        let unfinished = self
-            .backend
-            .read(cx)
-            .station
-            .bot
-            .as_ref()
-            .is_some_and(|bot| !bot.install_gap.is_complete());
+        let unfinished = self.backend.read(cx).station.install_unfinished();
         let button = |id: &'static str, label: String| {
             MoonButton::new(id)
                 .size(design::CONTROL_TIER)
@@ -1465,9 +1459,12 @@ impl SettingsView {
         .on_click(on(|_, target, _| Ok(Job::Update { target })))
         .render()
         .into_any_element();
+        // An unfinished install is finished by this button, as on the Station page.
+        let unfinished = self.backend.read(cx).station.install_unfinished();
         let resetup = MoonButton::new("maint-resetup")
             .size(design::CONTROL_TIER)
             .variant(MoonButtonVariant::Neutral)
+            .when(unfinished, |b| b.primary())
             .label(t!("telegram.server.resetup").to_string())
             .disabled(busy)
             .on_click(on(|this, target, cx| {

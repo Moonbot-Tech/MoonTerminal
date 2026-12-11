@@ -20,13 +20,21 @@ Inst curl [8.5.0-2ubuntu10.5] (8.5.0-2ubuntu10.6 Ubuntu:24.04/noble-updates [amd
 Inst debian-security-support [1:12+2025.01.01] (1:12+2025.06.01 Ubuntu:24.04/noble-updates [all])\n\
 Conf libssl3 (3.0.13-0ubuntu3.5 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])\n";
 
-/// The `apt-get` recorder: a simulation prints `$ROOT/sim`; the list refresh fails while
+/// The `apt-get` recorder: a simulation prints `$ROOT/sim`; the list refresh finds the lists' lock
+/// held by another apt-get for as many calls as `$ROOT/lock-held` says, and fails while
 /// `$ROOT/update-fails` exists (an unreachable mirror); an upgrade sets up two packages and fails
 /// like dpkg when `$ROOT/upgrade-fails` exists.
 const APT_GET: &str = r#"#!/bin/sh
 case " $* " in
 *" -s "*) cat "$ROOT/sim" ;;
 *" update "*)
+    echo update >>"$ROOT/apt.log"
+    held=$(cat "$ROOT/lock-held" 2>/dev/null || echo 0)
+    if [ "$held" -gt 0 ]; then
+        echo $((held - 1)) >"$ROOT/lock-held"
+        echo "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 812 (apt-get)" >&2
+        exit 100
+    fi
     if [ -f "$ROOT/update-fails" ]; then
         echo "E: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble/InRelease" >&2
         exit 100
@@ -115,9 +123,11 @@ LINUX_JOURNAL_KEEP=200
 LINUX_EVENTS_SHOWN=20
 LINUX_CHECK_EVERY_S=72000
 LINUX_REBOOT_WAIT_S=1800
+APT_LOCK_WAIT_S=600
 LOCK={admin_lock}
 die() {{ echo "error: $*" >&2; exit 1; }}
 flock() {{ return 0; }}
+sleep() {{ :; }}
 install() {{
     dir=
     while [ "$#" -gt 0 ]; do
@@ -464,4 +474,43 @@ fn a_failed_night_check_installs_what_was_known_critical() {
     server.set("now", "4600");
     server.ok("cmd_linux_tick");
     assert_eq!(server.published().phase, LinuxPhase::Installing);
+}
+
+/// The hourly look on a fresh server meets the image's first-boot apt-get holding the package
+/// lists: it waits that out and checks, instead of recording "Could not get lock" as the server's
+/// check error until the next hour.
+#[test]
+fn the_check_waits_out_another_apt_get_holding_the_lists_lock() {
+    let server = Server::new("check-lock");
+    server.set("sim", SIM_THREE_ONE_SECURITY);
+    server.set("lock-held", "2");
+    server.ok("cmd_linux_tick");
+    let state = server.published();
+    assert_eq!((state.count, state.critical), (Some(3), 1));
+    assert_eq!(state.check_error, "");
+    let tries = std::fs::read_to_string(server.dir.join("apt.log")).unwrap();
+    assert_eq!(tries.lines().filter(|l| *l == "update").count(), 3);
+}
+
+/// The installation's own list refresh waits the same way, and its upgrade still runs.
+#[test]
+fn the_installation_waits_out_another_apt_get_holding_the_lists_lock() {
+    let server = Server::new("work-lock");
+    server.set("sim", SIM_THREE_ONE_SECURITY);
+    server.ok("cmd_linux_tick");
+    let revision = server.published().revision;
+    server.ok(&format!("cmd_linux_update {revision}"));
+    server.set("lock-held", "1");
+    server.set("sim", "");
+    server.ok("cmd_linux_work");
+    let state = server.published();
+    assert_eq!(state.phase, LinuxPhase::Done);
+    assert!(
+        state
+            .events
+            .iter()
+            .any(|e| e.kind == LinuxEventKind::Installed(2)),
+        "{:?}",
+        state.events
+    );
 }

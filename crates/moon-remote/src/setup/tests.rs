@@ -386,7 +386,7 @@ fn a_firewall_this_run_enabled_is_rolled_back_exactly() {
 /// What `apt_install fail2ban python3-systemd` did against a stub `apt-get` whose `update` finds
 /// the package lists' lock held by another apt-get for its first `held` calls (`mirror_down`:
 /// after those it fails as an unreachable mirror), on a fake clock that starts at 1000 s and that
-/// every reading and `sleep` advance. Returns the
+/// every reading and `sleep` advance. The wait is told on stderr, beside apt's own words. Returns the
 /// exit status, stdout, stderr and the stub's argument lines, one per call.
 fn apt_fixture(held: u32, mirror_down: bool) -> (i32, String, String, Vec<String>) {
     let (functions, _) = script::BOOTSTRAP
@@ -481,8 +481,10 @@ rm -rf "$T"
 /// The wait is said once, and the install runs after it.
 #[test]
 fn the_package_step_waits_out_another_apt_get_holding_the_lists_lock() {
-    let (rc, stdout, _, log) = apt_fixture(2, false);
-    assert_eq!(rc, 0, "{stdout}");
+    let (rc, stdout, stderr, log) = apt_fixture(2, false);
+    assert_eq!(rc, 0, "{stderr}");
+    // apt's own output stays where the step sends it: nowhere.
+    assert_eq!(stdout, "");
     let updates = log.iter().filter(|l| l.ends_with(" update")).count();
     assert_eq!(updates, 3, "{log:?}");
     let install = log
@@ -493,11 +495,11 @@ fn the_package_step_waits_out_another_apt_get_holding_the_lists_lock() {
         install.ends_with("install fail2ban python3-systemd"),
         "{install}"
     );
-    let waits: Vec<&str> = stdout
+    let waits: Vec<&str> = stderr
         .lines()
         .filter(|l| l.starts_with("apt_wait="))
         .collect();
-    assert_eq!(waits.len(), 2, "{stdout}");
+    assert_eq!(waits.len(), 2, "{stderr}");
     assert!(
         waits[0].contains("Could not get lock /var/lib/apt/lists/lock")
             && waits[0].contains("process 1750"),
@@ -535,11 +537,11 @@ fn a_lock_held_past_the_budget_fails_the_package_step_with_apt_s_words() {
 /// Only a held lock is waited for: an unreachable mirror fails the step on its first answer.
 #[test]
 fn another_apt_failure_is_not_retried_as_a_lock() {
-    let (rc, stdout, stderr, log) = apt_fixture(0, true);
+    let (rc, _, stderr, log) = apt_fixture(0, true);
     assert_eq!(rc, 100, "{stderr}");
     assert_eq!(log.len(), 1, "{log:?}");
     assert!(stderr.contains("Failed to fetch"), "{stderr}");
-    assert!(!stdout.contains("apt_wait="), "{stdout}");
+    assert!(!stderr.contains("apt_wait="), "{stderr}");
 }
 
 /// A lock let go after a wait, then another failure: the step fails with that failure's words,
@@ -558,8 +560,8 @@ fn a_failure_after_the_wait_is_not_reported_as_a_held_lock() {
 /// silently drops the wait from the Settings' progress again.
 #[test]
 fn a_waited_package_step_is_said_with_its_seconds() {
-    let (rc, stdout, _, _) = apt_fixture(2, false);
-    assert_eq!(rc, 0, "{stdout}");
+    let (rc, _, stderr, _) = apt_fixture(2, false);
+    assert_eq!(rc, 0, "{stderr}");
     let mut steps = Vec::new();
     say_apt_wait(
         &mut |event| {
@@ -567,9 +569,9 @@ fn a_waited_package_step_is_said_with_its_seconds() {
                 steps.push((step, diagnostic));
             }
         },
-        &stdout,
+        &stderr,
     );
-    assert_eq!(steps.len(), 1, "{stdout}");
+    assert_eq!(steps.len(), 1, "{stderr}");
     assert_eq!(steps[0].0, Step::AptWaited);
     let secs: u64 = steps[0].1.parse().expect("whole seconds");
     assert!(secs >= 10, "two 5 s waits: {secs}");

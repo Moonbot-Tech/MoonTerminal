@@ -652,6 +652,47 @@ fn telegram_station_presence_blocks_local_polling_until_removed() {
     assert!(!jobs.allows_terminal_bot());
 }
 
+/// #1664: a first install that stopped part way leaves the login saved and no station on the
+/// server. Counted as the bot's host, it held the terminal's own bot down and sent the Telegram
+/// pages to a station that does not run. A server that does hold a bot token keeps the bot, even
+/// with its binary gone; an unread server keeps the old answer; a pending hand-over still wins.
+#[test]
+fn an_unfinished_install_without_a_bot_leaves_the_bot_to_the_terminal() {
+    use moon_remote::station::InstallGap;
+    use moon_remote::station::bot::BotState;
+    let mut jobs = StationJobs {
+        known: true,
+        ..StationJobs::default()
+    };
+    assert!(!jobs.install_unfinished());
+    assert!(jobs.station_hosts_bot());
+    jobs.bot = Some(BotState {
+        stopped: true,
+        install_gap: InstallGap {
+            binary: true,
+            config: true,
+        },
+        ..BotState::default()
+    });
+    assert!(jobs.install_unfinished());
+    assert!(!jobs.station_hosts_bot());
+    assert!(jobs.allows_terminal_bot());
+    jobs.bot.as_mut().unwrap().has_token = true;
+    assert!(jobs.install_unfinished());
+    assert!(jobs.station_hosts_bot());
+    assert!(!jobs.allows_terminal_bot());
+    jobs.bot.as_mut().unwrap().has_token = false;
+    jobs.pending = Some(super::recovery::Pending::new(&Target {
+        host: "synthetic".into(),
+        port: 22,
+    }));
+    assert!(!jobs.allows_terminal_bot());
+    jobs.pending = None;
+    jobs.bot.as_mut().unwrap().install_gap = InstallGap::default();
+    assert!(jobs.station_hosts_bot());
+    assert!(!jobs.allows_terminal_bot());
+}
+
 /// Clearing only the token leaves stale ownership/grants; clearing all settings loses Mini App choice.
 #[test]
 fn telegram_handover_erases_bot_identity_and_preserves_mini_app_choice() {

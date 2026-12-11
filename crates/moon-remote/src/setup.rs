@@ -319,7 +319,7 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
         APT_TIMEOUT,
     )?;
     say_values(say, &out.stdout_text());
-    say_apt_wait(say, &out.stdout_text());
+    say_apt_wait(say, &out.stderr_text());
     let firewall = privilege.run_raw(
         &lifeline,
         &firewall_command(&setup.target),
@@ -357,7 +357,7 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
         APT_TIMEOUT,
     )?;
     say_values(say, &out.stdout_text());
-    say_apt_wait(say, &out.stdout_text());
+    say_apt_wait(say, &out.stderr_text());
     say(Progress::step(Step::Extras, "step complete"));
 
     // 6. The binary — through the helper's `update`, as every later one will.
@@ -644,8 +644,8 @@ fn last_update(target: &Target, admin: &str, app: &PrivateKey, pin: &str) -> Opt
     script::value(&out.stdout_text(), "last_update").map(str::to_owned)
 }
 
-/// Each wait of a package step for another apt-get, as `bootstrap.sh`'s `apt_get` reports it
-/// (`apt_wait=over after <n> s`), said as a step the UI shows with its seconds. After the fact: a
+/// Each wait of a package step for another apt-get, as `bootstrap.sh`'s `apt_get` reports it on
+/// the step's stderr (`apt_wait=over after <n> s`), said as a step the UI shows with its seconds. After the fact: a
 /// step's output arrives only once the step has ended.
 fn say_apt_wait(say: &mut dyn FnMut(Progress), text: &str) {
     for line in text.lines() {
