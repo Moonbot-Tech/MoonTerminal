@@ -14,7 +14,6 @@ use super::{
 /// Keep long grouped and singleton values inside their default-width columns in both locales.
 #[gpui::test]
 fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::TestAppContext) {
-    use crate::screener::view::MIN_WINDOW_SIZE;
     use gpui::{Modifiers, point, px};
     use layout_fixture::{LONG_COIN, LONG_CORE, LONG_VENUE, MIN_DRAG_WIDTH, bounds, draw, inside};
     use std::time::Duration;
@@ -23,6 +22,8 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
         let _locale = crate::test_locale::force(locale);
         let clock = cx.background_executor.clone();
         let mut visual = layout_fixture::open(cx, super::DEFAULT_COLS, false);
+        // The window `open` drew in: the floor under the theme and locale it installed.
+        let min_size = layout_fixture::min_size(cx);
         draw(&mut visual);
 
         for row in 0..2 {
@@ -40,7 +41,7 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
                     "{locale} row {row} {key} overlaps its left neighbor"
                 );
                 assert!(
-                    cell.right() <= MIN_WINDOW_SIZE.width + px(0.5),
+                    cell.right() <= min_size.width + px(0.5),
                     "{locale} row {row} {key} lies past the window edge"
                 );
                 previous_right = content.right();
@@ -89,10 +90,7 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
             // Clear the previous tooltip before moving over the next value. Its overlay
             // can otherwise cover the adjacent row in this small fixture.
             visual.simulate_mouse_move(
-                point(
-                    MIN_WINDOW_SIZE.width - px(1.0),
-                    MIN_WINDOW_SIZE.height - px(1.0),
-                ),
+                point(min_size.width - px(1.0), min_size.height - px(1.0)),
                 None,
                 Modifiers::none(),
             );
@@ -425,7 +423,8 @@ fn index_sort_matches_direct_rows_for_every_column_and_direction() {
     }
 }
 
-/// The footer labels must resolve from the same schema as the Market and Vol. headers.
+/// The footer boxes' names — placeholder and tooltip — must resolve from the same schema as the
+/// Market and Vol. headers.
 ///
 /// Mutation: restore independent `Coin` or `DVol` footer literals. The footer would again disagree
 /// with the headers and the source assertion below would redden.
@@ -435,8 +434,10 @@ fn screener_filter_labels_reuse_matching_column_titles() {
     assert_eq!(column_title("vol24"), "Vol.");
 
     let view_source = include_str!("../view.rs");
-    assert!(view_source.contains("label(column_title(\"market\"))"));
-    assert!(view_source.contains("label(column_title(\"vol24\"))"));
+    for key in ["market", "vol24"] {
+        assert!(view_source.contains(&format!(".placeholder(column_title(\"{key}\"))")));
+        assert!(view_source.contains(&format!("column_title(\"{key}\"),\n")));
+    }
     assert!(!view_source.contains("label(\"Coin\")"));
     assert!(!view_source.contains("label(\"DVol\")"));
 }

@@ -33,6 +33,7 @@ screener.coins: "个币种"
 screener.all_cores: "全部内核"
 screener.cores_n: "内核：%{n}"
 screener.columns: "列"
+screener.filters: "筛选"
 # The cross-listing column and the list that filters it. The three values are Moonbot's own words for its
 # `ListedType` strategy filter and stay English in the filter menu.
 screener.listed_both: "Both"

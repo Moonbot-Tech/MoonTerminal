@@ -15,16 +15,16 @@ use moon_core::{
     market::{ScreenerRow, listing::Listing},
     venue::{Brand, MarketKind},
 };
-use moon_ui::{MoonDataTable, MoonDataTableColumn, MoonDataTableState, MoonPalette, MoonTheme};
+use moon_ui::{MoonDataTable, MoonDataTableState, MoonPalette, MoonTheme};
 
 use crate::screener::{
     auto_figures::{MarketScan, ScanBook},
     prepared::{Prepared, SelectedRow},
     table::{
         COLS, ColDef, Entry, EntryVenue, RowStyle, column_label, exchange_caption_metrics,
-        screener_row, short_kind_captions, short_listed_captions,
+        screener_row, short_kind_captions, short_listed_captions, table_column,
     },
-    view::{CoinQuery, MIN_WINDOW_SIZE, ScreenerView},
+    view::{CoinQuery, ScreenerView, min_window_size},
 };
 
 pub(super) const LONG_COIN: &str = "XALPHAEXCEPTIONALLYLONGSYMBOL";
@@ -91,15 +91,10 @@ impl Render for LayoutTable {
         let cols = self.cols.clone();
         let style = self.style.clone();
         let view = WeakEntity::new_invalid();
-        let columns = self.cols.iter().map(|&&(key, title, width, right)| {
-            let col = MoonDataTableColumn::new(key, column_label(key, title), width).sortable(true);
-            let col = if right { col.right() } else { col };
-            if key == "market" {
-                col.fixed_left()
-            } else {
-                col
-            }
-        });
+        let columns = self
+            .cols
+            .iter()
+            .map(|&def| table_column(def, column_label(def.0, def.1)));
         div().size_full().child(
             MoonDataTable::new("screener-layout", rows.len(), move |ix, _, _| {
                 screener_row(&rows[ix], &prepared, &view, palette, &cols, &style)
@@ -109,6 +104,11 @@ impl Render for LayoutTable {
             .style(crate::design::table_style(palette)),
         )
     }
+}
+
+/// The smallest Screener window in the theme and locale the test installed.
+pub(super) fn min_size(cx: &mut TestAppContext) -> gpui::Size<Pixels> {
+    cx.update(|cx| min_window_size(cx))
 }
 
 /// Open the smallest supported Screener window, optionally with the narrowest Exchange resize.
@@ -146,7 +146,8 @@ pub(super) fn open(
     ));
     let [both, spot_only, futures_only] = short_listed_captions();
     let (exchange_font_base, exchange_ellipsis) = cx.update(|cx| exchange_caption_metrics(cx));
-    let window = cx.open_window(MIN_WINDOW_SIZE, move |_, cx| LayoutTable {
+    let window_size = min_size(cx);
+    let window = cx.open_window(window_size, move |_, cx| LayoutTable {
         widths: narrow_exchange.then(|| {
             cx.new(|_| {
                 let mut state = MoonDataTableState::default();

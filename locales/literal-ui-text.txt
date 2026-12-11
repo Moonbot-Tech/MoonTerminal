@@ -6,7 +6,6 @@ analytics/tuner/time/grid.rs | IgnoreFilters
 analytics/tuner/time/grid.rs | IgnoreTime
 analytics/tuner/time/grid.rs | ignore=YES
 chrome/terminal_chrome.rs | Balance:
-screener/view.rs | BTC
 settings/telegram/message_layout/preview.rs | Moon Station
 shell/init.rs | BTC…
 shell/status_bar.rs | debug

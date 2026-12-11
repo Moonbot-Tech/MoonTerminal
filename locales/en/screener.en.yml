@@ -33,6 +33,7 @@ screener.coins: "coins"
 screener.all_cores: "All cores"
 screener.cores_n: "Cores: %{n}"
 screener.columns: "Columns"
+screener.filters: "Filters"
 # The cross-listing column and the list that filters it. The three values are Moonbot's own words for its
 # `ListedType` strategy filter and stay English in the filter menu.
 screener.listed_both: "Both"

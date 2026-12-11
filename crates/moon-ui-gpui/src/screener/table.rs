@@ -75,6 +75,28 @@ pub(super) const COLS: &[ColDef] = &[
     (AUTO_FIGURES_KEY, "Auto figures", 150.0, false),
 ];
 
+/// The table column one `COLS` entry declares, headed by `title`.
+///
+/// One builder for the window and its layout test, so the test draws the columns the window does.
+/// Columns stretch to fill a wide window and scale down in a narrow one (the table's Fit policy).
+///
+/// Args:
+///     def: The column's schema entry.
+///     title: Its header caption, as [`column_label`] or a live header resolves it.
+///
+/// Returns:
+///     The sortable MoonUI column, Market pinned to the left edge.
+pub(super) fn table_column(def: &ColDef, title: SharedString) -> moon_ui::MoonDataTableColumn {
+    let &(key, _, width, right) = def;
+    let col = moon_ui::MoonDataTableColumn::new(key, title, width).sortable(true);
+    let col = if right { col.right() } else { col };
+    if key == "market" {
+        col.fixed_left()
+    } else {
+        col
+    }
+}
+
 /// Visible columns in the default view, in source order.
 pub(super) const DEFAULT_COLS: &[&str] = &[
     "market",

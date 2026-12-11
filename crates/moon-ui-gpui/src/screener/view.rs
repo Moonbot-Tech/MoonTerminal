@@ -10,9 +10,9 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    MoonBackgroundPolicy, MoonButtonSize, MoonButtonVariant, MoonDataTable, MoonDataTableColumn,
-    MoonDataTableState, MoonDropdown, MoonInput, MoonInputEvent, MoonInputState, MoonMenuItem,
-    MoonPalette, MoonVirtualListScrollHandle, MoonWindowFrame, Root, h_flex, v_flex,
+    MoonBackgroundPolicy, MoonButtonSize, MoonButtonVariant, MoonDataTable, MoonDataTableState,
+    MoonDropdown, MoonInput, MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette,
+    MoonVirtualListScrollHandle, MoonWindowFrame, Root, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -32,11 +32,14 @@ use super::table::{
     COLS, ColDef, DEFAULT_MIN_VOL, DEFAULT_SORT, Entry, EntryVenue, RowStyle, UNKNOWN_CHOICE,
     column_label, column_title, exchange_caption_metrics, migrate_layout, moon, moon_alpha,
     parse_vol, reset_layout_to_default, restore_visible_columns, screener_row, short_kind_captions,
-    short_listed_captions,
+    short_listed_captions, table_column,
 };
 
+mod floor;
 mod remember;
 mod scan;
+
+pub(in crate::screener) use floor::min_window_size;
 
 pub(crate) use remember::ScreenerSelection;
 
@@ -63,6 +66,30 @@ const TYPE_CHOICES: [Option<MarketKind>; 4] = [
     None,
 ];
 
+/// The Type list's choices with their captions, in menu order.
+fn type_choices() -> [(Option<MarketKind>, String); 4] {
+    TYPE_CHOICES.map(|kind| {
+        let label = match kind {
+            Some(kind) => t!(kind.label_key()).to_string(),
+            None => UNKNOWN_CHOICE.to_string(),
+        };
+        (kind, label)
+    })
+}
+
+/// The Listed list's choices with their captions, in menu order.
+fn listed_choices() -> [(Listing, String); 4] {
+    LISTED_CHOICES.map(|listing| {
+        let label = match listing {
+            Listing::Both => t!("screener.listed_both").to_string(),
+            Listing::SpotOnly => t!("screener.listed_spot_only").to_string(),
+            Listing::FuturesOnly => t!("screener.listed_futures_only").to_string(),
+            Listing::Unknown | Listing::Pending => UNKNOWN_CHOICE.to_string(),
+        };
+        (listing, label)
+    })
+}
+
 /// What the Listed list offers, in menu order: the answers first, unknown last.
 const LISTED_CHOICES: [Listing; 4] = [
     Listing::Both,
@@ -73,8 +100,21 @@ const LISTED_CHOICES: [Listing; 4] = [
 
 const SCREENER_HEADER_H: f32 = 32.0;
 
-/// Smallest window accepted by the Screener's native host.
-pub(in crate::screener) const MIN_WINDOW_SIZE: Size<Pixels> = size(px(900.0), px(480.0));
+/// Smallest window height accepted by the Screener's native host. The smallest width is measured
+/// from the bottom bar instead ([`min_window_size`]).
+const MIN_WINDOW_HEIGHT: Pixels = px(480.0);
+
+/// Design-unit horizontal inset of the bottom bar, on each side.
+const BAR_PAD_X: f32 = 8.0;
+/// Design-unit gap between two neighbouring controls of the bottom bar.
+const BAR_GAP: f32 = 8.0;
+/// Width of the Market and Vol. filter boxes of the bottom bar, in pixels.
+const FILTER_BOX_W: f32 = 90.0;
+/// How much faster than the auto-figures controls the bottom bar's count gives up its width.
+///
+/// Flex shrinking is proportional to factor times width, so a factor this far above the controls'
+/// `1` leaves them whole until the count is all but gone.
+const COUNT_SHRINK: f32 = 1000.0;
 
 /// Owned counts reused across publications until the corresponding core receives new orders.
 type OrderCounts = Arc<HashMap<String, u32>>;
@@ -267,11 +307,11 @@ impl ScreenerView {
             .map_or(DEFAULT_MIN_VOL, |r| r.dvol.as_str())
             .to_string();
         let coin_input = cx.new(|cx| {
-            let state = MoonInputState::new(window, cx).placeholder("BTC");
+            let state = MoonInputState::new(window, cx).placeholder(column_title("market"));
             filled(state, coin_text, window, cx)
         });
         let dvol_input = cx.new(|cx| {
-            let state = MoonInputState::new(window, cx);
+            let state = MoonInputState::new(window, cx).placeholder(column_title("vol24"));
             filled(state, dvol_text, window, cx)
         });
         for input in [&coin_input, &dvol_input] {
@@ -1047,19 +1087,12 @@ impl ScreenerView {
                     .columns(
                         visible
                             .iter()
-                            .map(|&&(key, title, width, right)| {
-                                let title = match key {
+                            .map(|&def| {
+                                let title = match def.0 {
                                     super::auto_figures::AUTO_FIGURES_KEY => scan_title.clone(),
-                                    _ => column_label(key, title),
+                                    key => column_label(key, def.1),
                                 };
-                                let col =
-                                    MoonDataTableColumn::new(key, title, width).sortable(true);
-                                let col = if right { col.right() } else { col };
-                                if key == "market" {
-                                    col.fixed_left()
-                                } else {
-                                    col
-                                }
+                                table_column(def, title)
                             })
                             .collect::<Vec<_>>(),
                     )
@@ -1151,30 +1184,71 @@ impl ScreenerView {
         )
     }
 
-    /// Build the Type list: a tick per market kind, narrowing the table to the ticked ones.
+    /// Build the Filters menu: the Type list, the Listed list and the auto-figures choice, as
+    /// three sections of one dropdown that stays open between clicks.
     ///
-    /// The same shape as the core selector beside it — an All row, a tick per choice, the menu
-    /// staying open — because it is the same gesture on the same bar. Coin-margined contracts are
-    /// a choice of their own, as they are a value of their own in the Type column, and so is an
-    /// exchange this build cannot name: with only named kinds on offer, ticking one would drop
-    /// those rows with no way to ask for them back short of "all".
-    fn type_menu(&self, cx: &Context<Self>) -> impl IntoElement {
-        let choices = TYPE_CHOICES.map(|kind| {
-            let label = match kind {
-                Some(kind) => t!(kind.label_key()).to_string(),
-                None => UNKNOWN_CHOICE.to_string(),
-            };
-            (kind, label)
-        });
-        let view = cx.entity();
-        choice_menu(
-            "screener-type",
+    /// One button instead of three keeps the bottom bar narrow enough for a window beside a chart
+    /// (#1423). The button counts the filters that are narrowing the table, and its tooltip names
+    /// every filter's value, so a filter left on is never hidden behind the closed menu.
+    ///
+    /// The Type section is a tick per market kind. Coin-margined contracts are a choice of their
+    /// own, as they are a value of their own in the Type column, and so is an exchange this build
+    /// cannot name: with only named kinds on offer, ticking one would drop those rows with no way
+    /// to ask for them back short of "all". The Listed section is a tick per answer of the Listed
+    /// column; "only the one-sided coins" is two ticks, `Spot Only` and `Futures Only`, and a row
+    /// whose answer is still on its way goes with unknown. The auto-figures section is one choice
+    /// at a time: each is a different question.
+    fn filters_menu(&self, cx: &Context<Self>) -> impl IntoElement {
+        let all = t!("report.filter.all").to_string();
+        let type_choices = type_choices();
+        let listed_choices = listed_choices();
+        let active = active_filter_count(&self.type_sel, &self.listed_sel, self.scan_choice);
+        let type_view = cx.entity();
+        let listed_view = cx.entity();
+        let mut menu = filters_dropdown(&filters_caption(active), cx).close_on_select(false);
+        for row in choice_rows(
+            "screener-filters-type",
             column_title("type"),
-            &choices,
+            &all,
+            &type_choices,
             &self.type_sel,
-            cx,
-            move |choice, app| view.update(app, |this, cx| this.toggle_type(choice, cx)),
-        )
+            move |choice, app| type_view.update(app, |this, cx| this.toggle_type(choice, cx)),
+        ) {
+            menu = menu.item(row);
+        }
+        menu = menu.item(MoonMenuItem::separator());
+        for row in choice_rows(
+            "screener-filters-listed",
+            column_title("listed"),
+            &all,
+            &listed_choices,
+            &self.listed_sel,
+            move |choice, app| listed_view.update(app, |this, cx| this.toggle_listed(choice, cx)),
+        ) {
+            menu = menu.item(row);
+        }
+        menu = menu.item(MoonMenuItem::separator());
+        for row in self.scan_menu_rows(cx) {
+            menu = menu.item(row);
+        }
+        let tip = [
+            choice_summary(column_title("type"), &all, &type_choices, &self.type_sel),
+            choice_summary(
+                column_title("listed"),
+                &all,
+                &listed_choices,
+                &self.listed_sel,
+            ),
+            self.scan_summary(),
+        ]
+        .join("\n");
+        div()
+            .id("screener-filters-tip")
+            .tooltip(move |_window, cx| {
+                cx.new(|_| moon_ui::MoonTooltipView::new(tip.clone()))
+                    .into()
+            })
+            .child(menu)
     }
 
     /// Seconds until the Listed answers can exist, while the table is empty because the Listed
@@ -1190,32 +1264,6 @@ impl ScreenerView {
                 moon_core::util::time::now_unix_ms_i64(),
             )
         })
-    }
-
-    /// Build the Listed list: a tick per answer of the Listed column.
-    ///
-    /// "Only the one-sided coins" is two ticks here, `Spot Only` and `Futures Only`; unknown is a
-    /// choice like the others, so the rows nothing could answer for can be looked at on their own.
-    /// A row whose answer is still on its way has no choice of its own and goes with unknown.
-    fn listed_menu(&self, cx: &Context<Self>) -> impl IntoElement {
-        let choices = LISTED_CHOICES.map(|listing| {
-            let label = match listing {
-                Listing::Both => t!("screener.listed_both").to_string(),
-                Listing::SpotOnly => t!("screener.listed_spot_only").to_string(),
-                Listing::FuturesOnly => t!("screener.listed_futures_only").to_string(),
-                Listing::Unknown | Listing::Pending => UNKNOWN_CHOICE.to_string(),
-            };
-            (listing, label)
-        });
-        let view = cx.entity();
-        choice_menu(
-            "screener-listed",
-            column_title("listed"),
-            &choices,
-            &self.listed_sel,
-            cx,
-            move |choice, app| view.update(app, |this, cx| this.toggle_listed(choice, cx)),
-        )
     }
 
     /// Build the persistent visible-column menu with checkbox-style toggles.
@@ -1300,18 +1348,25 @@ impl ScreenerView {
             .child(menu)
     }
 
-    /// Build the bottom bar with Moonbot-style source, Market, and Vol. controls on the left and the
-    /// filtered/total count plus column menu on the right. Exact ticker mode shows `=`.
+    /// Build the bottom bar: the core selector, the Filters menu, the Market and Vol. boxes and the
+    /// auto-figures controls on the left, the filtered/total count and the column menu on the
+    /// right. Exact ticker mode shows `=` after the Market box.
     fn bottom_bar(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
-        let label = |text: &'static str| {
+        // A filter box names itself by its placeholder while empty and by its tooltip always:
+        // the captions that stood beside the boxes cost the bar the width a window beside a chart
+        // does not have (#1423).
+        let filter_box = |id: &'static str, title: &'static str, input: MoonInput| {
             div()
-                .text_size(design::t_body(cx))
-                .text_color(rgb(p.text_soft))
-                .child(text)
+                .id(id)
+                .flex_none()
+                .w(px(FILTER_BOX_W))
+                .tooltip(move |_window, cx| cx.new(|_| moon_ui::MoonTooltipView::new(title)).into())
+                .child(input)
         };
-        // Frozen render idiom (`workspace::scope_marker`): head is the existing formatted count
-        // and never clips; the marker's facts trail it, clipping at their right edge when the
-        // window narrows, exactly as a dock footer's fixed height requires.
+        // Frozen render idiom (`workspace::scope_marker`): head is the formatted count, the
+        // marker's facts trail it. When the window narrows, the tail yields first, then the head
+        // — and the head before any control: it is the one child that only informs, so it
+        // ellipsizes and keeps its whole text in a tooltip while every control stays whole.
         let count_head = footer_counter(
             self.shown,
             self.total,
@@ -1319,7 +1374,7 @@ impl ScreenerView {
         );
         let footer = scope_marker::scope_footer(count_head, self.scope_marker.as_ref());
         let footer_tip = scope_marker::scope_footer_tooltip(&footer, self.scope_marker.as_ref());
-        let has_tail = !footer.tail.is_empty();
+        let count_text = footer.head.clone();
         // The shared helper draws nothing when nothing is hidden, which is what keeps this row's
         // child count, gaps and shrink behaviour identical to its pre-feature form.
         let footer_tail = scope_marker::scope_footer_tail(
@@ -1336,8 +1391,8 @@ impl ScreenerView {
             .flex_none()
             .w_full()
             .h(design::fit_h_px(cx, 30.0, 14.0, 9.0))
-            .px(design::ui_px(cx, 8.0))
-            .gap(design::ui_px(cx, 8.0))
+            .px(design::ui_px(cx, BAR_PAD_X))
+            .gap(design::ui_px(cx, BAR_GAP))
             .items_center()
             .when(!facet, |this| this.bg(moon(p.shell_high)))
             .border_t(px(1.0))
@@ -1345,18 +1400,16 @@ impl ScreenerView {
             .when(facet, |this| {
                 design::facet_top_rule(this, design::facet_ink(p, design::FACET_CHROME_RULE))
             })
-            .child(self.source_combo(cx))
-            .child(self.type_menu(cx))
-            .child(self.listed_menu(cx))
-            .child(label(column_title("market")))
-            .child(
-                div().w(px(90.0)).child(
-                    MoonInput::new("scr-coin")
-                        .state(&self.coin_input)
-                        .size(design::INPUT_SIZE)
-                        .cleanable(true),
-                ),
-            )
+            .child(div().flex_none().child(self.source_combo(cx)))
+            .child(div().flex_none().child(self.filters_menu(cx)))
+            .child(filter_box(
+                "scr-coin-tip",
+                column_title("market"),
+                MoonInput::new("scr-coin")
+                    .state(&self.coin_input)
+                    .size(design::INPUT_SIZE)
+                    .cleanable(true),
+            ))
             .when(
                 moon_core::db::report_coin_is_exact(&self.coin_input.read(cx).value()),
                 |row| {
@@ -1370,15 +1423,14 @@ impl ScreenerView {
                     )
                 },
             )
-            .child(label(column_title("vol24")))
-            .child(
-                div().w(px(90.0)).child(
-                    MoonInput::new("scr-dvol")
-                        .state(&self.dvol_input)
-                        .size(design::INPUT_SIZE)
-                        .cleanable(true),
-                ),
-            )
+            .child(filter_box(
+                "scr-dvol-tip",
+                column_title("vol24"),
+                MoonInput::new("scr-dvol")
+                    .state(&self.dvol_input)
+                    .size(design::INPUT_SIZE)
+                    .cleanable(true),
+            ))
             .child(self.scan_controls(p, cx))
             .child(div().flex_1())
             // Head and tail are DIRECT children of the row, never nested in one shared wrapper —
@@ -1386,16 +1438,22 @@ impl ScreenerView {
             // painting at full width, straight over the tail.
             .child(
                 div()
-                    // `flex_none` only while a tail exists to yield in its place. Pinning the count
-                    // unconditionally would take space from this bar's inputs at a narrow width on
-                    // behalf of a marker that is not on screen.
-                    .when(has_tail, |el| el.flex_none())
+                    .id("screener-footer-count")
+                    // Shrinks far ahead of the auto-figures controls, the only other child that
+                    // may shrink: a running Calculate takes the count's room before its own.
+                    .flex_shrink(COUNT_SHRINK)
+                    .min_w_0()
+                    .truncate()
                     .text_size(design::t_body(cx))
                     .text_color(rgb(p.text_muted))
+                    .tooltip(move |_window, cx| {
+                        cx.new(|_| moon_ui::MoonTooltipView::new(count_text.clone()))
+                            .into()
+                    })
                     .child(footer.head),
             )
             .children(footer_tail)
-            .child(self.columns_menu(cx))
+            .child(div().flex_none().child(self.columns_menu(cx)))
     }
 }
 
@@ -1526,7 +1584,8 @@ pub(super) fn toggle_choice<T: Copy + Eq + std::hash::Hash>(
     }
 }
 
-/// What a list's button reads: its column title, then "all", the one ticked choice, or how many.
+/// One line of the Filters tooltip: the list's column title, then "all", the one ticked choice,
+/// or how many.
 ///
 /// Args:
 ///     title: The column the list filters, as its header spells it.
@@ -1549,101 +1608,125 @@ pub(super) fn choice_summary<T: Copy + Eq + std::hash::Hash>(
     }
 }
 
-/// One caption of a list's button: the column title, then what the list is narrowed to.
+/// One `title: value` caption: a filter's tooltip line, or the Filters button with its count.
 ///
-/// The title stays on the button because two of these lists stand side by side: a bare "All"
-/// on each would not say which column it speaks for.
+/// The title stays in front because the filters share one menu: a bare "All" would not say which
+/// of them it speaks for.
 fn choice_caption(title: &str, value: &str) -> String {
     format!("{title}: {value}")
 }
 
-/// Every caption a list's button can show, so the button is sized once for the longest of them.
-///
-/// The counts run from two to one short of every choice: one tick prints its caption, and every
-/// choice ticked collapses to "all" (see [`toggle_choice`]).
-///
-/// Args:
-///     title: The column the list filters, as its header spells it.
-///     all: The word for an empty selection.
-///     choices: Every choice with its caption, in menu order.
-pub(super) fn choice_captions<T>(title: &str, all: &str, choices: &[(T, String)]) -> Vec<String> {
-    let counts = (2..choices.len()).map(|count| count.to_string());
-    std::iter::once(all.to_string())
-        .chain(choices.iter().map(|(_, label)| label.clone()))
-        .chain(counts)
-        .map(|value| choice_caption(title, &value))
-        .collect()
+/// How many filters of the Filters menu are narrowing the table: a ticked Type list, a ticked
+/// Listed list, and an auto-figures choice other than "all", one each.
+fn active_filter_count(
+    type_sel: &HashSet<Option<MarketKind>>,
+    listed_sel: &HashSet<Listing>,
+    scan_choice: scan::ScanChoice,
+) -> usize {
+    usize::from(!type_sel.is_empty())
+        + usize::from(!listed_sel.is_empty())
+        + usize::from(scan_choice != scan::ScanChoice::Any)
 }
 
-/// Design-unit width a list's button never goes below, however short its captions are.
-const CHOICE_TRIGGER_MIN_W: f32 = 64.0;
-/// Design-unit bounds of a list's open menu: room for the longest answer, never a banner.
-const CHOICE_MENU_W: (f32, f32) = (130.0, 320.0);
+/// How many filters the Filters menu holds: Type, Listed and auto figures.
+const FILTER_COUNT: usize = 3;
 
-/// One multi-select list of the bottom bar: an All row and a tick per choice, staying open.
+/// The Filters button's caption: the bare word while nothing narrows the table, the word and the
+/// number of active filters otherwise.
+pub(super) fn filters_caption(active: usize) -> String {
+    let title = t!("screener.filters").to_string();
+    if active == 0 {
+        title
+    } else {
+        choice_caption(&title, &active.to_string())
+    }
+}
+
+/// Every caption the Filters button can show, so it is sized once for the longest of them.
+pub(super) fn filters_captions() -> Vec<String> {
+    (0..=FILTER_COUNT).map(filters_caption).collect()
+}
+
+/// Design-unit width the Filters button never goes below, however short its caption is.
+const FILTERS_TRIGGER_MIN_W: f32 = 64.0;
+/// Design-unit bounds of the open Filters menu: room for the longest answer, never a banner.
+const FILTERS_MENU_W: (f32, f32) = (130.0, 320.0);
+
+/// Design-unit width of the Filters button: its longest caption, measured by the component.
+pub(super) fn filters_trigger_w(cx: &App) -> f32 {
+    let captions = filters_captions();
+    crate::controls::trigger_fit::widest_design(
+        cx,
+        captions.iter().map(String::as_str),
+        MoonButtonSize::density(cx),
+        FILTERS_TRIGGER_MIN_W,
+    )
+}
+
+/// The Filters dropdown with its button configured and no rows yet.
 ///
-/// Built on the same dropdown and the same row idiom as the core selector and the column menu,
-/// so the three read as one family. Like the core selector's, the button keeps ONE width whatever
-/// is ticked — here the width of its longest caption: the menu stays open across clicks, and a
-/// button that resized with each tick would move the open menu and every control after it.
+/// The button keeps ONE width whatever it reads, as the core selector's does: the menu stays
+/// open across clicks, and a button that resized with each tick would move the open menu and
+/// every control after it.
 ///
 /// Args:
-///     id: Element id of the dropdown; rows are keyed under it.
-///     title: The column the list filters, shown on its button.
+///     caption: What the button reads ([`filters_caption`]).
+///     cx: Application context, for the button's density and text metrics.
+pub(super) fn filters_dropdown(caption: &str, cx: &App) -> MoonDropdown {
+    let width = filters_trigger_w(cx);
+    MoonDropdown::new("screener-filters")
+        .label(caption.to_string())
+        .trigger_caret(true)
+        .trigger_variant(MoonButtonVariant::Soft)
+        .trigger_size(MoonButtonSize::density(cx))
+        .fit_trigger_width(width, width)
+        .fit_menu_width(FILTERS_MENU_W.0, FILTERS_MENU_W.1)
+}
+
+/// One multi-select section of the Filters menu: its title, an All row and a tick per choice.
+///
+/// The same row idiom as the core selector and the column menu, so they read as one family.
+///
+/// Args:
+///     id: Key prefix of the section's rows.
+///     title: The column the section filters, as its header spells it.
+///     all: The word for an empty selection.
 ///     choices: Every choice with its caption, in menu order.
 ///     selected: The ticked choices; empty for all.
-///     cx: Application context, for the button's density.
 ///     on_toggle: Called with the clicked choice, or `None` for the All row.
-fn choice_menu<T, F>(
+fn choice_rows<T, F>(
     id: &'static str,
     title: &str,
+    all: &str,
     choices: &[(T, String)],
     selected: &HashSet<T>,
-    cx: &App,
     on_toggle: F,
-) -> MoonDropdown
+) -> Vec<MoonMenuItem>
 where
     T: Copy + Eq + std::hash::Hash + 'static,
     F: Fn(Option<T>, &mut App) + Clone + 'static,
 {
-    let all_label = t!("report.filter.all").to_string();
     let all_on = selected.is_empty();
     let toggle_all = on_toggle.clone();
-    let size = MoonButtonSize::density(cx);
-    let captions = choice_captions(title, &all_label, choices);
-    // Both bounds are the one width, measured by the component's own fitting function.
-    let trigger_w = crate::controls::trigger_fit::widest_design(
-        cx,
-        captions.iter().map(String::as_str),
-        size,
-        CHOICE_TRIGGER_MIN_W,
-    );
-    let mut menu = MoonDropdown::new(id)
-        .label(choice_summary(title, &all_label, choices, selected))
-        .trigger_caret(true)
-        .trigger_variant(MoonButtonVariant::Soft)
-        .trigger_size(size)
-        .fit_trigger_width(trigger_w, trigger_w)
-        .fit_menu_width(CHOICE_MENU_W.0, CHOICE_MENU_W.1)
-        .close_on_select(false)
-        .item(
-            MoonMenuItem::with_key(format!("{id}-all"), all_label)
-                .checked(all_on)
-                .selected(all_on)
-                .on_click(move |_, _, app| toggle_all(None, app)),
-        );
+    let mut rows = vec![
+        MoonMenuItem::label(title.to_string()),
+        MoonMenuItem::with_key(format!("{id}-all"), all.to_string())
+            .checked(all_on)
+            .selected(all_on)
+            .on_click(move |_, _, app| toggle_all(None, app)),
+    ];
     for (index, (choice, label)) in choices.iter().enumerate() {
         let on = selected.contains(choice);
         let toggle = on_toggle.clone();
         let choice = *choice;
-        menu = menu.item(
+        rows.push(
             MoonMenuItem::with_key(format!("{id}-{index}"), label.clone())
                 .checked(on)
                 .selected(on)
                 .on_click(move |_, _, app| toggle(Some(choice), app)),
         );
     }
-    menu
+    rows
 }
 
 /// The bit one Listed answer occupies in [`CoinQuery`]'s mask.
@@ -1918,7 +2001,7 @@ pub fn open(
             saved,
             crate::window::windowing::reachable_window_bounds(bounds, display_id, None, cx),
         ),
-        Some(MIN_WINDOW_SIZE),
+        Some(min_window_size(cx)),
         owner,
     );
     opts.display_id = display_id;
