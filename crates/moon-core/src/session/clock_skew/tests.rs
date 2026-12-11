@@ -174,16 +174,43 @@ fn a_forty_hour_sample_is_refused_by_the_plausibility_window() {
     assert_eq!(skew.skew_ms(), 0.0);
 }
 
-/// The estimator is sign-agnostic: a core lagging true UTC must adopt through the exact same
-/// bucket-and-vote path as one leading it.
+/// #1661: on a core whose clock agrees with the computer, two positions whose lines stood still for
+/// 45 minutes before their first price move give two LOOSE samples of minus 45 minutes — a trace
+/// appends a point only when the line's price changes, so `points[0] - points[1]` is that wait,
+/// not a clock. Adopting them shifted every fill, creation and anchor 45 minutes into the future,
+/// and the take and stop lines then started 45 minutes right of the entry until the terminal
+/// reconnected. A lower bound below the estimate in force carries no information.
 #[test]
-fn a_negative_skew_adopts_through_the_same_path() {
+fn lines_that_stood_still_do_not_read_as_a_lagging_clock() {
     let mut skew = CoreClockSkew::default();
-    // p0 must be > 1.0 so the new anchor rule still admits the sample.
-    let r1 = loose_row(1, 1_000.0, 18_001_000.0); // sample = -5h
-    let r2 = loose_row(2, 100_000.0, 18_100_000.0); // sample = -5h
+    let now = 100_000_000.0;
+    let created = now - 63.0 * 60_000.0;
+    let first_move = created + 45.0 * 60_000.0;
+    let r1 = loose_row(1, created, first_move);
+    let r2 = loose_row(2, created + 20_000.0, first_move + 20_000.0);
 
-    let delta = skew.observe(&[r1, r2], |_| true, 0.0);
+    let delta = skew.observe(&[r1, r2], |_| true, now);
+
+    assert_eq!(delta, None);
+    assert_eq!(skew.skew_ms(), 0.0);
+}
+
+/// A core lagging the local clock is learned from orders it places while observed: two new uids
+/// past `WARMUP_MS`, dated five hours behind, adopt minus five hours through the TIGHT class — the
+/// only class that can tell a lagging clock from an old order or a line that stood still.
+#[test]
+fn a_lagging_core_adopts_through_tight_samples() {
+    let mut skew = CoreClockSkew::default();
+    let t0 = 100_000_000.0;
+    assert_eq!(skew.observe(&[], |_| true, t0), None);
+
+    let t1 = t0 + 61_000.0;
+    let rows = [
+        row(1, t1 - 18_000_000.0),
+        row(2, t1 - 18_000_000.0 + 2_000.0),
+    ];
+
+    let delta = skew.observe(&rows, |_| false, t1);
 
     assert_eq!(delta, Some(18_000_000.0));
     assert_eq!(skew.skew_ms(), -18_000_000.0);

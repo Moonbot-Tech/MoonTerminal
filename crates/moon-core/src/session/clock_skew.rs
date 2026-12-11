@@ -21,18 +21,20 @@
 //! # Two sample classes over one stream
 //!
 //! - **LOOSE (lower bound)**: `trace.points[0].time_ms - trace.points[1].time_ms` for any trace
-//!   with at least two points — its unknown term is the core's tick cadence between two trace
-//!   points, not an order's age. This equals `skew_ms - elapsed`, and `elapsed >= 0`, so every
-//!   LOOSE sample is a lower bound on the true skew — it can only ever be at or below it, never
-//!   above. Because of that, the algebraic MAXIMUM of several LOOSE samples is the tightest
-//!   (closest to the truth) estimate, regardless of the skew's own sign: a fresher sample
-//!   (`elapsed` near zero) sits closer to the truth than a stale one, which sits further below it.
-//!   Adopting a LOOSE candidate therefore may only ever RAISE the magnitude of the currently
-//!   adopted correction, never lower it — a looser (smaller-magnitude) bound is simply less
-//!   informative, not evidence the skew shrank. `row.create_time_ms - now_ms` deliberately does
-//!   NOT feed this class: unlike a trace's second point, nothing bounds an order's age, so a
-//!   same-age cohort of old orders at (re)connect would cluster in one bucket and read as a false
-//!   skew on an honest core. See TIGHT below for the one place that formula is trusted.
+//!   with at least two points. This equals `skew_ms - elapsed`, where `elapsed` is how long the
+//!   line waited before its FIRST price move: moonproto appends a trace point only when the line's
+//!   price changes (`OrderTraceLine::set_point_trade`), so a take that stands still for an hour
+//!   gives an hour. `elapsed >= 0` but nothing else bounds it, so every LOOSE sample is a lower
+//!   bound on the true skew — at or below it, never above — and the algebraic MAXIMUM of several is
+//!   the tightest one. A lower bound may therefore only RAISE the adopted correction
+//!   ALGEBRAICALLY: a bound at or below the estimate in force says nothing that estimate does not
+//!   already satisfy. In particular a negative bound never establishes a lagging core clock: on an
+//!   honest clock two positions whose lines stood still for 45 minutes sample minus 45 minutes, and
+//!   adopting that pushed every fill 45 minutes into the future, the take and stop lines with it,
+//!   until the terminal reconnected (#1661). A lagging clock is learned from TIGHT samples only.
+//!   `row.create_time_ms - now_ms` deliberately does NOT feed this class: an order's age is
+//!   unbounded in the same way, and a same-age cohort of old orders at (re)connect would cluster in
+//!   one bucket. See TIGHT below for the one place that formula is trusted.
 //! - **TIGHT (point estimate)**: `row.create_time_ms - now_ms`, but only for a uid the order-line
 //!   store has never seen, and only once the estimator itself has been observing continuously for
 //!   `WARMUP_MS`. A freshly created order has `elapsed` near zero, so this is a near-exact point
@@ -57,9 +59,10 @@
 //! traces in isolation can never move the estimate — the whole design is built on requiring at
 //! least two independent orders to agree. Adoption prefers the highest-magnitude qualifying TIGHT
 //! bucket; only when none qualifies does it fall back to the qualifying LOOSE bucket with the
-//! greatest algebraic value, subject to the raise-only rule above. A winning candidate whose
-//! magnitude sits below `MIN_ABS_SKEW_MS` corrects to `0.0` — deliberately including a TIGHT
-//! winner, which is exactly how a TIGHT bucket at zero un-learns a stale nonzero estimate.
+//! greatest algebraic value, adopted only when it lies algebraically above the estimate in force
+//! (the raise-only rule above). A winning candidate whose magnitude sits below `MIN_ABS_SKEW_MS`
+//! corrects to `0.0` — deliberately including a TIGHT winner, which is exactly how a TIGHT bucket
+//! at zero un-learns a stale nonzero estimate.
 //!
 //! # Correction generation
 //!
@@ -218,13 +221,11 @@ impl CoreClockSkew {
             let candidate = deadband(bucket as f64 * BUCKET_MS);
             (candidate != old_skew).then_some((bucket, candidate, votes, SampleClass::Tight))
         } else if let Some((bucket, votes)) = best_bucket(&buckets, SampleClass::Loose) {
+            // A lower bound moves the estimate only UP, algebraically. Comparing magnitudes let a
+            // negative bound — lines that stood still, on an honest clock — "raise" a zero estimate
+            // to a lag the core never had (#1661).
             let candidate = deadband(bucket as f64 * BUCKET_MS);
-            (candidate.abs() > old_skew.abs()).then_some((
-                bucket,
-                candidate,
-                votes,
-                SampleClass::Loose,
-            ))
+            (candidate > old_skew).then_some((bucket, candidate, votes, SampleClass::Loose))
         } else {
             None
         };
