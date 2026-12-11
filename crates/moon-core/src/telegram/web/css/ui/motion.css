@@ -12,12 +12,12 @@ section.enter-left {
 }
 
 @keyframes pane-in-right {
-    from { opacity: 0.4; transform: translateX(18px); }
+    from { opacity: 0.4; transform: translateX(var(--sp-4-5)); }
     to { opacity: 1; transform: none; }
 }
 
 @keyframes pane-in-left {
-    from { opacity: 0.4; transform: translateX(-18px); }
+    from { opacity: 0.4; transform: translateX(calc(-1 * var(--sp-4-5))); }
     to { opacity: 1; transform: none; }
 }
 
@@ -30,15 +30,15 @@ section.enter-left {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
+    width: calc(40 * var(--px));
+    height: calc(40 * var(--px));
     border-radius: 50%;
     border: 1px solid var(--line);
     background: var(--card);
     color: var(--hint);
     box-shadow: 0 2px 8px var(--shadow-soft);
     opacity: 0;
-    transform: translate(-50%, -44px);
+    transform: translate(-50%, calc(-44 * var(--px)));
     pointer-events: none;
     transition: transform 0.2s ease, opacity 0.2s ease;
 }
@@ -53,6 +53,6 @@ section.enter-left {
 }
 
 .pull-refresh svg {
-    width: 22px;
-    height: 22px;
+    width: calc(22 * var(--px));
+    height: calc(22 * var(--px));
 }

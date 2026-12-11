@@ -7,7 +7,7 @@
     display: flex;
     /* A wrapped core name grows downward; the profit stays level with the coin line. */
     align-items: flex-start;
-    gap: 8px;
+    gap: var(--sp-2);
     cursor: pointer;
 }
 
@@ -20,7 +20,7 @@
 
 /* Coin, chart glyph and side badge sit together at the left of a trade row's first line. */
 .trade-row .order-top {
-    gap: 6px;
+    gap: var(--sp-1-5);
     justify-content: flex-start;
 }
 
@@ -46,7 +46,7 @@
 
 /* A small caption above a list, e.g. how many trades it shows. */
 .list-caption {
-    margin: 0 16px var(--sp-2);
+    margin: 0 var(--sp-4) var(--sp-2);
     color: var(--hint);
     font-size: var(--fs-caption);
 }

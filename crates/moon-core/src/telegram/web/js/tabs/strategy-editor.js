@@ -1,15 +1,17 @@
-// The strategy editor sheet: the settings of one strategy, or the shared settings of a selection
-// on one core, in the core schema's sections, with search, folding, drafts and the save.
+// The strategy editor: the settings of one strategy, or the shared settings of a selection on one
+// core, in the core schema's sections, with search, folding, drafts and the save. It draws into a
+// sheet on a narrow screen, or into the Strategies tab's side pane on a wide one, as the
+// terminal's Strategies window keeps its editor beside the tree; everything else is the same.
 //
-// Owns: the open editor (its core, targets, read and drafts), the drafts of editors closed
+// Owns: the open editor (its core, targets, read, drafts and host), the drafts of editors closed
 //   unsaved (per core and selection, for the popup's lifetime), and the folded section titles.
-// Exports: openStrategyEditor.
+// Exports: openStrategyEditor, closeStrategyEditor, strategyEditorShown, refreshStrategyEditor.
 // Must not: paint the Strategies list: strategies.js does, and is told after a save.
 //
 // A save sends every draft to every target with the revision each was read at; the host refuses
 // the whole save when one moved (the terminal or another client edited it), so nothing the page
 // never showed is overwritten. While the core has not confirmed a sent edit the host reads back
-// the sent values and marks the strategy pending; the sheet re-reads until it settles.
+// the sent values and marks the strategy pending; the editor re-reads until it settles.
 
 import { api, cancelPending, commandUnresolved } from "../core/api.js";
 import { clear, el } from "../core/dom.js";
@@ -20,9 +22,9 @@ import { askConfirm } from "../core/telegram.js";
 import { button } from "../ui/button.js";
 import { closeSheet, onSheetReset, resetSheet, sheet, sheetToken, showSheet } from "../ui/sheet.js";
 
-const FOLDED_KEY = "mini.strategy_editor.folded";
+const FOLDED_KEY = "mt_strategy_editor_folded";
 
-// While a sent edit is unconfirmed the sheet reads again at this pace.
+// While a sent edit is unconfirmed the editor reads again at this pace.
 const PENDING_REREAD_MS = 2000;
 
 // A sent edit usually lands within a second; the first re-read waits that long.
@@ -37,14 +39,16 @@ const NUMERIC_TYPES = {
 // names the host refused on the last save.
 let ed = null;
 
-// Drafts of editors closed unsaved, by core and selection, so a swipe that closes the sheet
-// does not cost what was typed.
+// Drafts of editors closed unsaved, by core and selection, so a swipe that closes the sheet (or
+// another strategy opened in the pane) does not cost what was typed.
 const keptDrafts = {};
 
 let folded = readFolded();
 
 function readFolded() {
-    var list = prefJson(prefRead(FOLDED_KEY));
+    // Before the key took Telegram's characters it was "mini.strategy_editor.folded", kept only
+    // locally (the cloud refused the dot).
+    var list = prefJson(prefRead(FOLDED_KEY) || prefRead("mini.strategy_editor.folded"));
     var out = {};
     var i;
     if (Array.isArray(list)) {
@@ -125,12 +129,13 @@ function paintHead() {
         if (waiting) sub.push(tr("mini_strategy_pending"));
     }
     var name = el("div", "name strategy-editor-title", title);
-    name.id = "sheet-title";
+    // The sheet names itself by this id; the pane carries its own label (strategies.js).
+    if (!ed.pane) name.id = "sheet-title";
     box.appendChild(name);
     sub.unshift(ed.coreName);
     box.appendChild(el("div", "sub", sub.join(" · ")));
     head.appendChild(box);
-    var closeBtn = button("cmd text-btn sheet-close", tr("mini_close"), closeSheet);
+    var closeBtn = button("cmd text-btn sheet-close", tr("mini_close"), closeStrategyEditor);
     head.appendChild(closeBtn);
     return { head: head, close: closeBtn };
 }
@@ -250,7 +255,7 @@ function fieldRow(field) {
 
 function paintForm() {
     if (!ed || !ed.form) return;
-    var y = sheet.scrollTop;
+    var y = ed.host.scrollTop;
     clear(ed.form);
     var read = ed.read;
     if (!read.schema) {
@@ -316,7 +321,7 @@ function paintForm() {
         var none = read.sections.length ? tr("mini_editor_no_match") : tr("mini_editor_no_common");
         ed.form.appendChild(el("div", "sub strategy-editor-empty", none));
     }
-    sheet.scrollTop = y;
+    ed.host.scrollTop = y;
     paintFooter();
 }
 
@@ -378,6 +383,15 @@ function anyPending(read) {
     return false;
 }
 
+/**
+ * Whether `state` is still the open editor an answer was asked for: a sheet editor also needs the
+ * sheet it opened (`token`); a pane editor is not the sheet's, so another sheet opening over the
+ * page does not orphan its answers.
+ */
+function stillOpen(state, token) {
+    return ed === state && (state.pane || sheetToken === token);
+}
+
 // Read the editor; `quiet` keeps the form and the message while it loads.
 function readParams(state, quiet) {
     var token = sheetToken;
@@ -385,7 +399,7 @@ function readParams(state, quiet) {
     state.timer = null;
     if (!quiet) say(tr("mini_loading"));
     api("/api/strategy/params", { core: state.core, ids: state.ids }).then(function (res) {
-        if (ed !== state || sheetToken !== token) return;
+        if (!stillOpen(state, token)) return;
         // Another request cancelled this read to go first (a save, a list reload): it is no
         // failure. A first read is asked again; a waiting edit keeps its re-read going.
         if (res.cancelled) {
@@ -395,8 +409,14 @@ function readParams(state, quiet) {
         }
         if (!res.ok) {
             say(res.status === 404 ? tr("mini_editor_gone") : (res.error || tr("mini_error_read")), "neg");
+            state.readFailed = true;
             paintFooter();
             return;
+        }
+        // A read that works again takes back the failure line a quiet one left.
+        if (state.readFailed) {
+            state.readFailed = false;
+            say("");
         }
         if (anyPending(res.data)) {
             state.timer = setTimeout(function () { readParams(state, true); }, PENDING_REREAD_MS);
@@ -430,7 +450,7 @@ function adopt(state, read) {
 
 function repaint() {
     var parts = paintHead();
-    sheet.replaceChild(parts.head, ed.head);
+    ed.host.replaceChild(parts.head, ed.head);
     ed.head = parts.head;
     paintForm();
 }
@@ -457,11 +477,11 @@ function saveDrafts() {
     hapticImpact();
     api("/api/strategy/edit", { core: state.core, targets: targets, fields: fields }, true).then(function (res) {
         state.busy = false;
-        // The list behind the sheet reads again whether or not the sheet is still open: the
-        // save's cancelPending() stopped its scheduled poll.
+        // The list reads again whether or not the editor is still open: the save's
+        // cancelPending() stopped its scheduled poll.
         if (state.onSaved) state.onSaved();
-        if (ed !== state || sheetToken !== token) {
-            // The sheet closed mid-save and kept these drafts; a save that landed sent them.
+        if (!stillOpen(state, token)) {
+            // The editor closed mid-save and kept these drafts; a save that landed sent them.
             var key = draftKey(state.core, state.ids);
             if (res.ok && res.data && res.data.ok === true && keptDrafts[key] === state.drafts) delete keptDrafts[key];
             return;
@@ -509,24 +529,78 @@ function teardown() {
     // Unsaved drafts wait for the same selection to be opened again.
     if (draftCount()) keptDrafts[draftKey(ed.core, ed.ids)] = ed.drafts;
     else delete keptDrafts[draftKey(ed.core, ed.ids)];
-    sheet.classList.remove("strategy-sheet");
+    if (ed.pane) clear(ed.host);
+    else sheet.classList.remove("strategy-sheet");
     ed = null;
 }
 
-onSheetReset(teardown);
+// A sheet that resets (closed, or replaced by another sheet) takes a sheet editor with it; an
+// editor in the side pane is not the sheet's.
+onSheetReset(function () {
+    if (ed && !ed.pane) teardown();
+});
 
 /**
- * Open the editor of `ids` (decimal strings) on `core`. `onSaved` runs after every answered
- * save, so the list behind the sheet reads the new state.
+ * Close the open editor, keeping unsaved drafts for the same selection: a sheet closes as any
+ * sheet does, a pane empties and its owner is told (`onClose`).
  */
-export function openStrategyEditor(core, coreName, ids, onSaved) {
-    resetSheet();
+export function closeStrategyEditor() {
+    if (!ed) return;
+    if (!ed.pane) {
+        closeSheet();
+        return;
+    }
+    var after = ed.onClose;
+    teardown();
+    if (typeof after === "function") after();
+}
+
+/**
+ * Read the pane's editor again, quietly: the list beside it changed (a strategy switched, an
+ * edit landed elsewhere), so its head and values follow. Only with no drafts: a re-read takes the
+ * new revisions, and drafts saved at those would overwrite an edit the page never showed — with
+ * drafts the save's stale refusal keeps that guard. A sheet editor needs none: the list is behind
+ * it.
+ */
+export function refreshStrategyEditor() {
+    if (ed && ed.pane && ed.read && !ed.busy && !draftCount()) readParams(ed, true);
+}
+
+/** The open editor's core, name, targets and whether it is in the side pane, or null. */
+export function strategyEditorShown() {
+    return ed ? { core: ed.core, coreName: ed.coreName, ids: ed.ids.slice(), pane: !!ed.pane } : null;
+}
+
+/**
+ * Open the editor of `ids` (decimal strings) on `core`. `opts.onSaved` runs after every answered
+ * save, so the list reads the new state. With `opts.pane` the editor draws into that element
+ * instead of the sheet, and `opts.onClose` runs when it is closed there; a pane editor already
+ * open keeps its drafts for its own selection.
+ */
+export function openStrategyEditor(core, coreName, ids, opts) {
+    var pane = opts && opts.pane ? opts.pane : null;
+    // The same selection tapped again in the pane: it is already open, drafts and a save in
+    // flight included.
+    if (pane && ed && ed.pane && ed.core === core && ed.ids.join(",") === ids.join(",")) return;
+    if (pane) {
+        if (ed) {
+            if (ed.pane) teardown();
+            else closeSheet();
+        }
+    } else {
+        if (ed && ed.pane) teardown();
+        resetSheet();
+    }
+    var host = pane || sheet;
     var key = draftKey(core, ids);
     ed = {
         core: core,
         coreName: coreName || "",
         ids: ids.slice(),
-        onSaved: onSaved,
+        onSaved: opts && opts.onSaved,
+        onClose: opts && opts.onClose,
+        pane: !!pane,
+        host: host,
         read: null,
         fieldsByName: {},
         drafts: keptDrafts[key] || {},
@@ -541,10 +615,11 @@ export function openStrategyEditor(core, coreName, ids, onSaved) {
         nextRead: null
     };
     delete keptDrafts[key];
-    sheet.classList.add("strategy-sheet");
+    if (pane) clear(pane);
+    else sheet.classList.add("strategy-sheet");
     var parts = paintHead();
     ed.head = parts.head;
-    sheet.appendChild(parts.head);
+    host.appendChild(parts.head);
     var tools = el("div", "strategy-editor-tools");
     var search = document.createElement("input");
     search.type = "search";
@@ -558,11 +633,11 @@ export function openStrategyEditor(core, coreName, ids, onSaved) {
         if (ed.read) paintForm();
     });
     tools.appendChild(search);
-    sheet.appendChild(tools);
+    host.appendChild(tools);
     ed.msg = el("div", "sub strategy-editor-msg");
     ed.msg.setAttribute("role", "status");
-    sheet.appendChild(ed.msg);
-    ed.form = sheet.appendChild(el("div", "strategy-editor-form"));
+    host.appendChild(ed.msg);
+    ed.form = host.appendChild(el("div", "strategy-editor-form"));
     // A re-read that arrived while a setting was being typed is drawn once the typing stops.
     ed.form.addEventListener("focusout", function (e) {
         // Leaving for a footer button: that button repaints itself, and rebuilding the footer
@@ -574,7 +649,7 @@ export function openStrategyEditor(core, coreName, ids, onSaved) {
             repaint();
         }, 0);
     });
-    ed.footer = sheet.appendChild(el("div", "strategy-editor-footer"));
-    showSheet(parts.close);
+    ed.footer = host.appendChild(el("div", "strategy-editor-footer"));
+    if (!pane) showSheet(parts.close);
     readParams(ed, false);
 }

@@ -5,17 +5,25 @@
 /* Choice rows: the scale and mode menus, Settings → Chart. */
 .settings-choices {
     display: grid;
-    gap: 4px;
-    margin-bottom: 10px;
+    gap: var(--sp-1);
+    margin-bottom: var(--sp-2-5);
 }
 
 .settings-sub {
-    margin-top: 10px;
+    margin-top: var(--sp-2-5);
+}
+
+/* Inside a settings card a group's title and its choices keep the card's inset, as its rows do;
+   without it they ran into the card's edge. */
+.settings-card > .settings-sub,
+.settings-card > .settings-choices {
+    padding-left: var(--sp-4);
+    padding-right: var(--sp-4);
 }
 
 /* Short choices (the grid's brightness, the tape's window) sit side by side. */
 .settings-choices.short {
-    grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(calc(72 * var(--px)), 1fr));
 }
 
 .settings-choices.short .settings-choice {
@@ -25,12 +33,12 @@
 
 .settings-choice {
     display: grid;
-    gap: 2px;
+    gap: var(--sp-0-5);
     width: 100%;
-    min-height: 44px;
+    min-height: var(--tap);
     padding: var(--sp-1-5) var(--sp-2-5);
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--sp-2);
     text-align: left;
 }
 

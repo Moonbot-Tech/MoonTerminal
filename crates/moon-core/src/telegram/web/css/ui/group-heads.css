@@ -36,7 +36,7 @@
 
 .group-head .group-meta {
     flex: none;
-    gap: 12px;
+    gap: var(--sp-3);
     padding-left: var(--sp-2);
 }
 
@@ -46,7 +46,7 @@
     flex: 0 1 auto;
     min-width: 0;
     flex-wrap: wrap;
-    row-gap: 4px;
+    row-gap: var(--sp-1);
 }
 
 @media (max-width: 360px) {
@@ -65,8 +65,8 @@
     .loading-label,
     .stale-bar,
     .stat-strip {
-        margin-left: 12px;
-        margin-right: 12px;
+        margin-left: var(--sp-3);
+        margin-right: var(--sp-3);
     }
 
     .row {

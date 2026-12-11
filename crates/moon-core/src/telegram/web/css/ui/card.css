@@ -11,14 +11,14 @@ main {
 
 .summary,
 .loading-label {
-    margin: 4px 16px 8px;
+    margin: var(--sp-1) var(--sp-4) var(--sp-2);
 }
 
 .card {
     background: var(--card);
     border-radius: var(--r-card);
     border: 1px solid var(--line);
-    margin: 0 16px 12px;
+    margin: 0 var(--sp-4) var(--sp-3);
     overflow: clip;
 }
 
@@ -47,7 +47,7 @@ main {
 }
 
 .hero-value {
-    margin: 4px 16px 0;
+    margin: var(--sp-1) var(--sp-4) 0;
     font-weight: 700;
     letter-spacing: -0.01em;
     line-height: 1.15;
@@ -78,9 +78,9 @@ main {
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
-    margin-bottom: -10px;
+    width: var(--tap);
+    height: var(--tap);
+    margin-bottom: calc(-1 * var(--sp-2-5));
     color: var(--link);
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
@@ -93,8 +93,8 @@ main {
 }
 
 .eye-icon {
-    width: 22px;
-    height: 22px;
+    width: calc(22 * var(--px));
+    height: calc(22 * var(--px));
     fill: none;
     stroke: currentColor;
     stroke-width: 1.8;
@@ -103,31 +103,31 @@ main {
 }
 
 .hero-sub {
-    margin: 4px 16px 0;
+    margin: var(--sp-1) var(--sp-4) 0;
     color: var(--hint);
     font-size: var(--fs-caption);
 }
 
 .row-meta {
-    margin-top: 2px;
+    margin-top: var(--sp-0-5);
     color: var(--hint);
     font-size: var(--fs-small);
 }
 
 .orders-line,
 .badges {
-    margin: 8px 16px 0;
+    margin: var(--sp-2) var(--sp-4) 0;
 }
 
 .badges {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--sp-2);
     align-items: center;
 }
 
 .row {
-    min-height: 48px;
+    min-height: calc(48 * var(--px));
     padding: var(--sp-2) var(--sp-4);
     border-bottom: 1px solid var(--row-line);
 }
@@ -141,7 +141,7 @@ main {
 .group-head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--sp-2);
 }
 
 .spread,
@@ -209,7 +209,7 @@ main {
 
 .sub,
 .fine {
-    margin-top: 2px;
+    margin-top: var(--sp-0-5);
 }
 
 .fine {
@@ -229,8 +229,8 @@ main {
 }
 
 .dot {
-    width: 8px;
-    height: 8px;
+    width: var(--sp-2);
+    height: var(--sp-2);
     border-radius: 50%;
     flex: none;
 }
@@ -250,15 +250,15 @@ main {
 .core-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
-    column-gap: 8px;
-    row-gap: 2px;
+    column-gap: var(--sp-2);
+    row-gap: var(--sp-0-5);
     align-items: start;
 }
 
 .core-row .dot {
     grid-column: 1;
     grid-row: 1;
-    margin-top: 5px;
+    margin-top: var(--sp-1-25);
 }
 
 .core-row .grow {
@@ -273,8 +273,8 @@ main {
     line-height: 1.2;
     display: grid;
     grid-template-columns: auto auto auto;
-    column-gap: 4px;
-    row-gap: 2px;
+    column-gap: var(--sp-1);
+    row-gap: var(--sp-0-5);
     justify-content: end;
     text-align: right;
     grid-column: 3;
@@ -294,7 +294,7 @@ main {
 
 .group-head {
     width: 100%;
-    min-height: 48px;
+    min-height: calc(48 * var(--px));
     text-align: left;
     position: sticky;
     top: var(--header-h, 52px);
@@ -307,7 +307,7 @@ main {
 }
 
 .chev {
-    width: 16px;
+    width: var(--sp-4);
     flex: none;
     color: var(--hint);
 }
@@ -329,7 +329,7 @@ main {
     display: flex;
     align-items: baseline;
     justify-content: flex-end;
-    gap: 8px;
+    gap: var(--sp-2);
     flex: none;
     text-align: right;
     font-variant-numeric: tabular-nums;

@@ -43,8 +43,8 @@
 }
 
 .sheet-close {
-    min-height: 44px;
-    min-width: 44px;
+    min-height: var(--tap);
+    min-width: var(--tap);
 }
 
 /* Narrow phones: the detail and sheet rows take the same 12px sides as the rest (declared
@@ -70,10 +70,10 @@
 .sheet::before {
     content: "";
     display: block;
-    width: 36px;
-    height: 4px;
-    margin: 8px auto 0;
-    border-radius: 2px;
+    width: calc(36 * var(--px));
+    height: var(--sp-1);
+    margin: var(--sp-2) auto 0;
+    border-radius: var(--sp-0-5);
     background: var(--line);
 }
 
@@ -82,7 +82,7 @@
 }
 
 @keyframes sheet-in {
-    from { transform: translateY(32px); opacity: 0.5; }
+    from { transform: translateY(calc(32 * var(--px))); opacity: 0.5; }
     to { transform: none; opacity: 1; }
 }
 

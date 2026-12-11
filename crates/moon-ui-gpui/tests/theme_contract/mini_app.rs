@@ -435,8 +435,8 @@ fn mini_app_css_keeps_the_narrow_popup_layout() {
     );
     assert!(
         css.contains(".day-table td {\n    padding: var(--sp-1-75) var(--sp-4);")
-            && css.contains("--sp-4: 16px;"),
-        "the day table must use the card's 16px inner inset"
+            && css.contains("--sp-4: calc(16px * var(--ui-scale));"),
+        "the day table must use the card's 16px inner inset (at the Medium scale)"
     );
     assert!(
         css.contains(".balance-figure {\n    color: var(--ink);"),
@@ -461,8 +461,10 @@ fn mini_app_css_keeps_the_narrow_popup_layout() {
         .expect("order command buttons must have a rule");
     let body = cmd.split('}').next().unwrap_or("");
     assert!(
-        body.contains("min-height: 44px;") && body.contains("white-space: nowrap;"),
-        "Panic Sell must stay on one line and keep a 44px tap height"
+        body.contains("min-height: var(--tap);")
+            && css.contains("--tap: calc(44px * var(--ui-scale));")
+            && body.contains("white-space: nowrap;"),
+        "Panic Sell must stay on one line and keep the 44px tap height (at the Medium scale)"
     );
     assert!(
         !body.contains("flex: 1 1 auto;"),
@@ -642,8 +644,9 @@ fn mini_telegram_feedback_is_feature_detected() {
         "the header back button must be feature-detected"
     );
     assert!(
-        js.contains("header.clientWidth <= 300"),
-        "the updated-time word is dropped at 300px so the title row does not wrap"
+        js.contains("header.clientWidth <= uiPx(300)"),
+        "the updated-time word is dropped at 300px of the Medium page (the cutoff follows \
+         Settings → Scale) so the title row does not wrap"
     );
     let badge = braced_body(&js, "function balanceBadge(");
     assert!(

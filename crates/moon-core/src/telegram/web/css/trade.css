@@ -5,8 +5,8 @@
 /* Preset chips in the chart's sheets (leverage steps, picker cores): list-screen targets. */
 .preset-chip {
     flex: none;
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--tap);
+    min-height: var(--tap);
     padding: 0 var(--sp-2-5);
     border: 1px solid var(--line);
     border-radius: var(--r-ctl);
@@ -35,8 +35,8 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 6px;
-    min-height: 36px;
+    gap: var(--sp-1-5);
+    min-height: calc(36 * var(--px));
     padding: var(--sp-0-5) var(--sp-2) var(--sp-1);
 }
 
@@ -49,7 +49,7 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--sp-1);
     overflow-x: auto;
     scrollbar-width: none;
 }
@@ -62,29 +62,29 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--sp-1);
 }
 
 .bar-group {
     display: flex;
     flex: none;
-    gap: 4px;
+    gap: var(--sp-1);
 }
 
 .trade-panel .preset-chip,
 .bar-chip {
     flex: none;
-    min-width: 26px;
-    min-height: 28px;
+    min-width: calc(26 * var(--px));
+    min-height: calc(28 * var(--px));
     padding: 0 var(--sp-1-25);
     border: 1px solid var(--line);
-    border-radius: 5px;
+    border-radius: var(--sp-1-25);
     background: transparent;
     color: var(--sub);
     font-family: var(--font-mono);
     font-size: var(--fs-mini);
     font-weight: 600;
-    line-height: 26px;
+    line-height: calc(26 * var(--px));
     white-space: nowrap;
     -webkit-touch-callout: none;
     user-select: none;
@@ -142,11 +142,11 @@ span.bar-market {
     flex: none;
     display: flex;
     align-items: center;
-    gap: 4px;
-    min-height: 28px;
+    gap: var(--sp-1);
+    min-height: calc(28 * var(--px));
     padding: 0 var(--sp-1) 0 0;
     border: 1px solid var(--line);
-    border-radius: 5px;
+    border-radius: var(--sp-1-25);
 }
 
 .bar-inline.on {
@@ -161,15 +161,15 @@ span.bar-market {
     flex: none;
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: var(--sp-0-5);
     padding: var(--sp-0-25);
     border: 1px solid color-mix(in srgb, var(--frame-tone) 40%, transparent);
-    border-radius: 7px;
+    border-radius: var(--sp-1-75);
     background: color-mix(in srgb, var(--frame-tone) 10%, transparent);
 }
 
 .bar-frame .bar-group {
-    gap: 2px;
+    gap: var(--sp-0-5);
 }
 
 .trade-panel .bar-frame[hidden] {
@@ -195,9 +195,9 @@ span.bar-market {
 /* The switch is the box's left segment, laid over its border: a chip's full 28 px, so it stands
    on the bar's one row with the chips beside it. */
 .bar-inline .bar-inline-switch {
-    min-height: 28px;
+    min-height: calc(28 * var(--px));
     margin: -1px 0 -1px -1px;
-    border-radius: 5px 0 0 5px;
+    border-radius: var(--sp-1-25) 0 0 var(--sp-1-25);
 }
 
 .bar-inline-label {
@@ -209,8 +209,8 @@ span.bar-market {
 }
 
 .bar-slider {
-    width: 96px;
-    height: 26px;
+    width: calc(96 * var(--px));
+    height: calc(26 * var(--px));
     margin: 0;
     accent-color: var(--accent);
 }
@@ -220,7 +220,7 @@ span.bar-market {
 }
 
 .bar-inline-value {
-    min-width: 40px;
+    min-width: calc(40 * var(--px));
     color: var(--ink);
     font-family: var(--font-mono);
     font-size: var(--fs-mini);

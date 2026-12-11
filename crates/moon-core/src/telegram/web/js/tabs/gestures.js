@@ -7,6 +7,7 @@
 
 import { el, innerScrolled, ownsHorizontalTouch } from "../core/dom.js";
 import { current } from "../core/nav.js";
+import { uiPx } from "../core/scale.js";
 import { sheetOpen } from "../ui/sheet.js";
 import { coreDetailId } from "./cores.js";
 import { NAV_ORDER, dealsSegment, main, navTabOf, refreshButton, refreshCurrent, selectTab, sessionOk } from "./shell.js";
@@ -56,7 +57,7 @@ function paintPull(dy) {
     node.classList.add("pulling");
     node.classList.toggle("armed", y >= PULL_TRIGGER_PX);
     node.style.opacity = String(Math.min(1, y / PULL_TRIGGER_PX));
-    node.style.transform = "translate(-50%, " + (y - 44).toFixed(1) + "px) rotate(" + (y * 3).toFixed(0) + "deg)";
+    node.style.transform = "translate(-50%, " + (y - uiPx(44)).toFixed(1) + "px) rotate(" + (y * 3).toFixed(0) + "deg)";
 }
 
 /**

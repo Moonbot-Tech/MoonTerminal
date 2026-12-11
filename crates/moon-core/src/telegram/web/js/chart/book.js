@@ -68,7 +68,7 @@ export const bookMethods = {
         // Where a side ends inside the plot: a dashed edge, and the words on the empty side of it.
         // A side the host cut at its depth goes on past its last level: no edge is claimed there.
         var ends = 0;
-        g.font = "600 " + color("--fs-tiny") + " " + color("--font-ui");
+        g.font = "600 " + color("--chart-fs-tiny") + " " + color("--font-ui");
         g.textAlign = "center";
         g.textBaseline = "middle";
         for (i = 0; i < edges.length; i++) {
@@ -109,7 +109,7 @@ export const bookMethods = {
         // Right of whatever stands over the plot's left edge (the trade buttons' column).
         var inset = this.opts.leftInset ? this.opts.leftInset() : 0;
         for (i = 0; i < levels.length; i++) labs.push({ want: Math.max(1, Math.min(plotH - 1, Y(levels[i].price) - 9)), level: levels[i] });
-        g.font = "600 " + color("--fs-micro") + " " + ui;
+        g.font = "600 " + color("--chart-fs-micro") + " " + ui;
         // Buttons standing over the plot's bottom (Cancel Buy, Panic Sell, LIVE) where the labels
         // run: the labels stay above them, a moved one keeping its connector to the line.
         var widest = 0;
@@ -152,7 +152,7 @@ export const bookMethods = {
             drawn.labels.push({ x: inset + 2, y: labs[i].y - 7, w: tw, h: 14 });
             g.globalAlpha = 1;
         }
-        g.font = "600 " + color("--fs-micro") + " " + mono;
+        g.font = "600 " + color("--chart-fs-micro") + " " + mono;
         for (i = 0; i < tags.length; i++) {
             var t = tags[i];
             var tagCol = t.now ? color("--ink") : color(t.level.color);

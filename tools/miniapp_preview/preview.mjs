@@ -2,6 +2,7 @@
 // checks entry-volume rendering and the owner commands the page sends. No core, no bot, no network.
 //
 //   node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>]
+//       [--scale small|medium|large]
 //       [--viewports 360x780,820x1180]
 //
 // Exits non-zero when an interaction check fails or the page throws.
@@ -37,6 +38,15 @@ const ASSET_BASE = "/v/preview";
 const MODULE_PRELOADS = [...SERVED].filter(([, type]) => type === "text/javascript")
     .map(([p]) => `    <link rel="modulepreload" href="${ASSET_BASE}${p}">\n`).join("");
 
+// Settings → Scale for every page of the run (--scale), as the device would have stored it.
+let PREVIEW_SCALE = null;
+
+// A Medium-page length at the run's scale (tokens.css --ui-scale), for the checks that measure a
+// stylesheet size; canvas geometry (chart/constants.js) does not scale and is not passed here.
+function sz(n) {
+    return n * ({ small: 0.875, large: 1.15 }[PREVIEW_SCALE] || 1) - 0.01;
+}
+
 /**
  * Read output folder, label locale, and optional screen name from the process arguments.
  * Locale codes are passed through to the label loader without validation.
@@ -54,8 +64,12 @@ function args() {
         else if (key === "--locale") out.locale = value;
         else if (key === "--only") out.only = value;
         else if (key === "--viewports") out.viewports = parseViewports(value);
+        else if (key === "--scale") {
+            if (!["small", "medium", "large"].includes(value)) throw new Error(`unknown scale ${value}`);
+            PREVIEW_SCALE = value;
+        }
         else if (key === "--help" || key === "-h") {
-            console.log("usage: node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>] [--viewports WxH,WxH]");
+            console.log("usage: node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>] [--viewports WxH,WxH] [--scale small|medium|large]");
             process.exit(0);
         } else throw new Error(`unknown argument ${key}`);
         i++;
@@ -181,6 +195,9 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
     const page = await context.newPage();
     // A fake clock that still runs at real speed until a check fast-forwards it.
     if (clock) await page.clock.install();
+    // The run's scale as the device's stored choice, unless a check already changed it (a reload
+    // runs this again and must not undo the user's tap).
+    if (PREVIEW_SCALE) await page.addInitScript((scale) => { if (!localStorage.getItem("mt_ui_scale")) localStorage.setItem("mt_ui_scale", scale); }, PREVIEW_SCALE);
     page.on("pageerror", (error) => log.errors.push(String(error)));
     page.on("console", (msg) => {
         if (msg.type() === "error") log.errors.push(msg.text());
@@ -759,17 +776,17 @@ const openCoinFromOrder = async (p) => {
 };
 const coinDrawn = (p) => p.waitForSelector("#coin-view .chart-wrap[data-ticks]");
 // A coin button is a real button, at least 44 px tall, in the accent colour.
-const coinButtonProblems = (p, selector) => p.evaluate((selector) => {
+const coinButtonProblems = (p, selector) => p.evaluate(({ selector, min }) => {
     const nodes = [...document.querySelectorAll(selector)];
     if (!nodes.length) return [`no ${selector}`];
     const errors = [];
     for (const node of nodes) {
         if (node.tagName !== "BUTTON") errors.push(`${selector} is a ${node.tagName}`);
-        if (node.getBoundingClientRect().height < 43.5) errors.push(`${selector} is ${node.getBoundingClientRect().height}px tall`);
+        if (node.getBoundingClientRect().height < min) errors.push(`${selector} is ${node.getBoundingClientRect().height}px tall`);
         if (!node.querySelector(".chart-glyph")) errors.push(`${selector} has no chart glyph`);
     }
     return errors;
-}, selector).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
+}, { selector, min: sz(43.5) }).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
 // Every level label and axis tag the coin chart draws stays on the canvas and apart.
 const labelOverlaps = (p, lines) => p.evaluate((lines) => {
     const cv = (document.querySelector("#sheet:not([hidden]) canvas") || document.querySelector("#coin-view canvas"));
@@ -1133,7 +1150,7 @@ async function assertChartFits(page) {
     if (s.vw < 600 && s.canvasH < 0.62 * s.vh) bad.push(`the chart is ${Math.round(s.canvasH)} px of ${s.vh}`);
     if (s.barH + s.stripH > 2 * s.chipH + 24) bad.push(`top bar ${s.barH} + strip ${s.stripH} is more than two chip rows (${s.chipH})`);
     if (s.touch !== "none") bad.push(`the chart's touch-action is ${s.touch}`);
-    if (s.sideRight > 62) bad.push(`side buttons reach ${Math.round(s.sideRight)} px into the plot`);
+    if (s.sideRight > sz(62) + 0.02) bad.push(`side buttons reach ${Math.round(s.sideRight)} px into the plot`);
     if (bad.length) throw new Error(`the Chart tab must fit one screen: ${bad.join("; ")}`);
 }
 
@@ -2081,6 +2098,43 @@ const SCREENS = [
             throw new Error("the AddToChart choice must survive a tab change");
         }
     } },
+    // Settings → Scale: Small puts data-ui-scale on <html>, keeps the choice on the device, and
+    // every size token shrinks with it (the body face 15px → 13.125px); Medium takes it all back.
+    { name: "settings-scale", run: async (p) => {
+        await nav(p, "settings");
+        const bodyPx = () => p.evaluate(() => {
+            const probe = document.createElement("span");
+            probe.style.fontSize = "var(--fs-body)";
+            document.body.appendChild(probe);
+            const size = parseFloat(getComputedStyle(probe).fontSize);
+            probe.remove();
+            return size;
+        });
+        // From Medium whatever the run's --scale, so the sizes compare against the page's own.
+        await p.click('[data-settings="ui-scale:medium"]');
+        const before = await bodyPx();
+        await p.click('[data-settings="ui-scale:small"]');
+        const state = await p.evaluate(() => ({
+            attr: document.documentElement.getAttribute("data-ui-scale"),
+            stored: localStorage.getItem("mt_ui_scale"),
+            pressed: document.querySelector('[data-settings="ui-scale:small"]').getAttribute("aria-pressed"),
+        }));
+        const after = await bodyPx();
+        if (state.attr !== "small" || state.stored !== "small" || state.pressed !== "true") {
+            throw new Error(`Small did not take: ${JSON.stringify(state)}`);
+        }
+        if (before !== 15 || Math.abs(after - 13.125) > 0.01) throw new Error(`body face ${before} → ${after}, want 15 → 13.125`);
+        await p.reload();
+        await p.waitForSelector("#app-nav:not([hidden])");
+        if (await p.evaluate(() => document.documentElement.getAttribute("data-ui-scale")) !== "small") {
+            throw new Error("the scale must survive a reload");
+        }
+        await nav(p, "settings");
+        await p.click('[data-settings="ui-scale:medium"]');
+        if (await p.evaluate(() => document.documentElement.hasAttribute("data-ui-scale")) || await bodyPx() !== 15) {
+            throw new Error("Medium must drop the attribute and restore the sizes");
+        }
+    } },
     { name: "settings-root", run: async (p) => {
         await nav(p, "settings");
         if (await p.locator("[data-settings-category]").count() !== 3
@@ -2184,6 +2238,46 @@ const SCREENS = [
     { name: "strategies-open", run: async (p) => { await nav(p, "strategies"); await openFirstGroup(p, "strategies"); } },
     // The editor of one strategy, then a draft typed into it.
     { name: "strategy-editor", run: async (p) => { await openStrategyEditor(p); } },
+    // A wide screen keeps the editor beside the tree, as the terminal's Strategies window: no
+    // sheet, the open row marked, a setting being typed survives the list's poll, and Close
+    // empties the pane.
+    { name: "strategy-editor-wide", viewports: [{ width: 1180, height: 820 }, { width: 820, height: 1180 }], run: async (p) => {
+        await openStrategyEditor(p);
+        const state = await p.evaluate(() => ({
+            inPane: !!document.querySelector(".strategy-pane .strategy-form"),
+            sheet: !!document.querySelector("#sheet:not([hidden]) .strategy-form"),
+            current: document.querySelectorAll(".strategy-row.current").length,
+            pane: getComputedStyle(document.querySelector(".strategy-pane-col")).display,
+        }));
+        if (!state.inPane || state.sheet || state.current !== 1 || state.pane === "none") {
+            throw new Error(`the editor must open beside the tree: ${JSON.stringify(state)}`);
+        }
+        const input = p.locator('.strategy-pane .strategy-field-value input:not([type="checkbox"])').first();
+        await input.click();
+        await input.fill("31");
+        // Repaint the list column while typing (the poll does the same on new data; a script
+        // click on Select repaints it now without moving the focus): the pane is not part of it.
+        const typed = await p.evaluate(() => {
+            const before = document.querySelector(".strategy-list .strategy-row");
+            document.querySelector('section[data-tab="strategies"] .strategy-tools .text-btn').click();
+            const repainted = !before.isConnected;
+            const node = document.activeElement;
+            return { repainted, inPane: !!(node && node.closest(".strategy-pane")), value: node ? node.value : null };
+        });
+        if (!typed.repainted) throw new Error("the check must repaint the list column");
+        if (!typed.inPane || typed.value !== "31") throw new Error(`the list's poll must leave the pane alone: ${JSON.stringify(typed)}`);
+        await settle(p);
+    } },
+    { name: "strategy-editor-wide-closed", viewports: [{ width: 1180, height: 820 }], run: async (p) => {
+        await openStrategyEditor(p);
+        await p.click(".strategy-pane .sheet-close");
+        const state = await p.evaluate(() => ({
+            empty: !!document.querySelector(".strategy-pane .strategy-pane-empty"),
+            form: !!document.querySelector(".strategy-pane .strategy-form"),
+            current: document.querySelectorAll(".strategy-row.current").length,
+        }));
+        if (!state.empty || state.form || state.current !== 0) throw new Error(`Close must empty the pane: ${JSON.stringify(state)}`);
+    } },
     { name: "strategy-editor-draft", run: async (p) => {
         await openStrategyEditor(p);
         await p.fill('.strategy-field-input[aria-label="OrderSize"]', "30");
@@ -2210,8 +2304,9 @@ const SCREENS = [
         await nav(p, "strategies"); await openFirstGroup(p, "strategies");
         const rows = await p.locator('section[data-tab="strategies"] .strategy-folder-name, section[data-tab="strategies"] .strategy-open').allInnerTexts();
         const want = ["Tree Strategy 1", "A", "Tree Strategy 2", "Tree Strategy 5", "B", "Tree Strategy 4", "X", "Tree Strategy 3", "Deep", "Er", "Est", "Tree Strategy 6"];
-        // Folder names are drawn upper-case by the stylesheet, so the text compares case-blind.
-        const norm = (list) => JSON.stringify(list.map((t) => t.trim().toLowerCase()));
+        // Folder names are drawn upper-case by the stylesheet, so the text compares case-blind; a
+        // running strategy's name carries the "●" dot, which is not part of the order.
+        const norm = (list) => JSON.stringify(list.map((t) => t.replace("●", "").trim().toLowerCase()));
         if (norm(rows) !== norm(want)) throw new Error(`tree order ${JSON.stringify(rows)}`);
     } },
     { name: "strategy-editor-group", run: async (p) => {
@@ -2309,7 +2404,7 @@ const SCREENS = [
 // Detect cards: newest first, each tone and an alert distinct, ages shown, bars running, nothing
 // past the viewport.
 async function assertDetects(page) {
-    const state = await page.evaluate(() => {
+    const state = await page.evaluate((min) => {
         const cards = [...document.querySelectorAll(".detect-card")];
         return {
             coins: cards.map((c) => c.querySelector(".detect-coin").textContent),
@@ -2317,9 +2412,9 @@ async function assertDetects(page) {
             ages: cards.map((c) => c.querySelector(".detect-age").textContent),
             bars: cards.map((c) => c.querySelector(".detect-life-bar").style.transform),
             wide: document.documentElement.scrollWidth > window.innerWidth + 1,
-            small: cards.some((c) => c.getBoundingClientRect().height < 44),
+            small: cards.some((c) => c.getBoundingClientRect().height < min),
         };
-    });
+    }, sz(44));
     const want = fixture("detects").detects.map((d) => d.coin);
     if (state.coins.join(",") !== want.join(",")) throw new Error(`detects must be newest first: ${JSON.stringify(state)}`);
     if (state.tones.join(",") !== "long,short,alert,long") throw new Error(`detect tones: ${JSON.stringify(state.tones)}`);
@@ -3826,7 +3921,8 @@ async function chartInteractions(browser, html, texts) {
             hint: !!row.querySelector(".chart-hint"),
         };
     }, rowSel);
-    expect(gaps.above >= 12 && gaps.below >= 12 && gaps.between >= 12 && gaps.right >= 12 && gaps.left >= 12,`buttons need 12 px of dead space: ${JSON.stringify(gaps)}`);
+    const dead = sz(12);
+    expect(gaps.above >= dead && gaps.below >= dead && gaps.between >= dead && gaps.right >= dead && gaps.left >= dead,`buttons need 12 px of dead space: ${JSON.stringify(gaps)}`);
     expect(gaps.glyph && !gaps.hint, `order rows carry the glyph and no text link: ${JSON.stringify(gaps)}`);
     const sheetOpen = () => page.evaluate(() => !!document.querySelector("#sheet .chart-area"));
     const commands = () => log.sent.filter((s) => s.path === "/api/panic" || s.path === "/api/order/cancel").length;

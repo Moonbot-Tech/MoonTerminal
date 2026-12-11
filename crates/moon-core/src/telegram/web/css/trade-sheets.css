@@ -5,13 +5,13 @@
 /* All six presets in the edit sheet: pick a row's chip, edit its value. */
 .preset-rows {
     display: grid;
-    gap: 6px;
+    gap: var(--sp-1-5);
 }
 
 .preset-row {
     display: grid;
-    grid-template-columns: 44px 1fr auto;
-    gap: 8px;
+    grid-template-columns: var(--tap) 1fr auto;
+    gap: var(--sp-2);
     align-items: center;
 }
 
@@ -37,18 +37,18 @@
 
 .stop-slider {
     flex: 1;
-    min-height: 44px;
+    min-height: var(--tap);
     accent-color: var(--accent);
 }
 
 .stop-value {
-    min-width: 52px;
+    min-width: calc(52 * var(--px));
     text-align: right;
     font-weight: 600;
 }
 
 .lev-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(calc(64 * var(--px)), 1fr));
     gap: var(--sp-2);
 }

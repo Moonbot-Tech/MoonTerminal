@@ -19,8 +19,9 @@ let updatedTimer = null;
 
 let lastClock = "";
 
-// Fixed clock is 24-hour HH:MM:SS. The word stays when the header is wider
-// than 300px and is dropped at 300px and under, so the title row never wraps.
+// Fixed clock is 24-hour HH:MM:SS. The word stays when the header is wider than 300px of the
+// Medium page and is dropped at that width and under (header.js headerIsNarrow, which follows
+// Settings → Scale), so the title row never wraps.
 function clockNow() {
     var now = new Date();
     return twoDigits(now.getHours()) + ":" + twoDigits(now.getMinutes()) + ":" + twoDigits(now.getSeconds());

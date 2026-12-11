@@ -311,12 +311,76 @@ fn has_px(value: &str) -> bool {
         .any(|(at, _)| at > 0 && bytes[at - 1].is_ascii_digit())
 }
 
-/// Colours, font sizes and paddings live in `css/tokens.css` (and the generated `/theme.css`):
-/// every other stylesheet and every module reads them as variables.
+/// Properties whose px are a stroke or a shadow, not a size of the UI: they stay hairlines at
+/// every scale (Settings → Scale moves sizes, not line weights).
+fn is_stroke(property: &str) -> bool {
+    (property.starts_with("border") && !property.contains("radius"))
+        || property.starts_with("outline")
+        || property.ends_with("shadow")
+}
+
+/// The px numbers in `value` that size the UI, as written (`58px`). Left out: a `var()` with its
+/// fallback (the stand-in for a JS-measured variable such as `--header-h`), a 1px hairline, the
+/// 999px pill radius and 0.
+fn scaled_px(value: &str) -> Vec<String> {
+    let mut text = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find("var(") {
+        text.push_str(&rest[..at]);
+        let mut depth = 0;
+        let mut end = rest.len();
+        for (i, ch) in rest[at..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = at + i + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        text.push(' ');
+        rest = &rest[end..];
+    }
+    text.push_str(rest);
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices("px") {
+        let mut start = at;
+        while start > 0 && (bytes[start - 1].is_ascii_digit() || bytes[start - 1] == b'.') {
+            start -= 1;
+        }
+        let number = &text[start..at];
+        if number.is_empty() || matches!(number, "0" | "1" | "999") {
+            continue;
+        }
+        out.push(format!("{number}px"));
+    }
+    out
+}
+
+#[test]
+fn scaled_px_skips_fallbacks_hairlines_and_pills() {
+    assert_eq!(
+        scaled_px("calc(var(--plot-right, 58px) + var(--sp-1))"),
+        Vec::<String>::new()
+    );
+    assert_eq!(scaled_px("-1px 0 -1px -1px"), Vec::<String>::new());
+    assert_eq!(scaled_px("999px"), Vec::<String>::new());
+    assert_eq!(scaled_px("calc(100% - 52px)"), vec!["52px".to_string()]);
+    assert_eq!(scaled_px("0 8px"), vec!["8px".to_string()]);
+}
+
+/// Colours and every size of the UI live in `css/tokens.css` (and the generated `/theme.css`):
+/// every other stylesheet and every module reads them as variables, so Settings → Scale moves
+/// them all.
 ///
-/// Mutation: write `color: #ff0000;` or `font-size: 13px;` or `padding: 8px;` in a component
-/// stylesheet, or `g.font = "600 10px " + mono` and `"#ff0000"` in a module. That value then
-/// stops following the theme, the type scale and the spacing scale every other screen uses.
+/// Mutation: write `color: #ff0000;`, `font-size: 13px;`, `padding: 8px;` or `min-height: 48px;`
+/// in a component stylesheet, or `g.font = "600 10px " + mono` and `"#ff0000"` in a module. That
+/// value then stops following the theme or the scale every other screen uses.
 #[test]
 fn colours_and_sizes_come_only_from_the_tokens() {
     let mut checked = 0;
@@ -332,11 +396,12 @@ fn colours_and_sizes_come_only_from_the_tokens() {
                 "{}: `{decl}` writes a colour; name it in css/tokens.css",
                 asset.path
             );
-            if property == "font-size" || property == "padding" || property.starts_with("padding-")
-            {
+            if !is_stroke(property) {
+                let raw = scaled_px(value);
                 assert!(
-                    !has_px(value),
-                    "{}: `{decl}` writes a raw size; use a token from css/tokens.css",
+                    raw.is_empty(),
+                    "{}: `{decl}` writes a raw size {raw:?}; use a token from css/tokens.css \
+                     (or calc(N * var(--px))) so Settings → Scale moves it",
                     asset.path
                 );
             }
@@ -369,10 +434,40 @@ fn colours_and_sizes_come_only_from_the_tokens() {
             let literal = &literal[..literal.find('"').expect("a closed string")];
             assert!(
                 !has_px(literal),
-                "{path} sets a canvas font size in px: `{literal}`; read it from a --fs-* token"
+                "{path} sets a canvas font size in px: `{literal}`; read it from a --chart-fs-* token"
             );
         }
     }
+}
+
+/// Every size token in `css/tokens.css` is its base times `--ui-scale`, so Settings → Scale moves
+/// it. The chart canvas's fonts are the one fixed set: the canvas lays its axes out in px
+/// constants the text has to fit (chart/constants.js).
+///
+/// Mutation: add `--row-h: 40px;` to the tokens, or drop `* var(--ui-scale)` from `--sp-2`. That
+/// size then stays put while every other one follows the scale.
+#[test]
+fn every_size_token_follows_the_scale() {
+    let tokens = ASSETS
+        .iter()
+        .find(|a| a.path == "/css/tokens.css")
+        .expect("the tokens sheet is served");
+    let fixed = ["--chart-fs-tiny", "--chart-fs-micro", "--chart-fs-mini"];
+    let mut scaled = 0;
+    for decl in declarations(tokens.body) {
+        let (name, value) = decl.split_once(':').expect("a declaration");
+        let name = name.trim();
+        if !name.starts_with("--") || fixed.contains(&name) || scaled_px(value).is_empty() {
+            continue;
+        }
+        assert!(
+            value.contains("var(--ui-scale)"),
+            "css/tokens.css: `{decl}` is a size that ignores the page's scale; write it as \
+             calc(Npx * var(--ui-scale))"
+        );
+        scaled += 1;
+    }
+    assert!(scaled > 30, "too few scaled size tokens found: {scaled}");
 }
 
 /// Custom property names in `text` that follow `prefix` (`var(` for a read, `"` for a JS literal,

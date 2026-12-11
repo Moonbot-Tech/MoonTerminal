@@ -4,7 +4,7 @@
 
 .strategy-row .cmd,
 .core-detail .cmd {
-    min-height: 44px;
+    min-height: var(--tap);
 }
 
 /* ON / OFF pill: the app's one on/off look (strategies, core detail switches). */
@@ -13,8 +13,8 @@
     flex: none;
     align-items: center;
     justify-content: center;
-    min-width: 64px;
-    min-height: 32px;
+    min-width: calc(64 * var(--px));
+    min-height: calc(32 * var(--px));
     padding: 0 var(--sp-3-5);
     border: 1.5px solid var(--line);
     border-radius: 999px;
@@ -26,9 +26,9 @@
     letter-spacing: 0.08em;
 }
 
-/* A tappable pill keeps a 44px target around its visible shape. */
+/* A tappable pill keeps a --tap target around its visible shape. */
 button.pill {
-    min-height: 44px;
+    min-height: var(--tap);
     cursor: pointer;
 }
 

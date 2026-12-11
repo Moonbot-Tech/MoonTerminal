@@ -4,6 +4,7 @@
 // Exports: header, nav, headerIsNarrow, syncHeaderHeight, observesHeader, bindHeaderHeight.
 // Must not: paint the header's content: the shell and the updated line do.
 
+import { uiPx } from "../core/scale.js";
 import { webapp } from "../core/telegram.js";
 
 export const nav = document.getElementById("app-nav");
@@ -11,7 +12,9 @@ export const nav = document.getElementById("app-nav");
 export const header = document.querySelector(".app-header");
 
 export function headerIsNarrow() {
-    return !!(header && header.clientWidth > 0 && header.clientWidth <= 300);
+    // 300 px of the Medium page: the header's content follows Settings → Scale, so the width it
+    // needs does too.
+    return !!(header && header.clientWidth > 0 && header.clientWidth <= uiPx(300));
 }
 
 // Sticky group heads sit under the header, so its height is published as --header-h.
