@@ -326,18 +326,50 @@ enum Op {
         progress: Option<Arc<TrimProgress>>,
         reply: mpsc::Sender<rusqlite::Result<TrimOutcome>>,
     },
-    /// Nothing: answered once every op queued before it has been served.
+    /// Report the first unsurfaced insert failure among the preceding operations.
     Sync {
-        reply: mpsc::Sender<()>,
-        /// Release an optional caller-owned reservation after all preceding writes finish.
-        reservation: Option<Box<dyn Send>>,
+        reply: mpsc::SyncSender<Result<(), TradeSyncError>>,
     },
+    /// Release a caller-owned reservation after the preceding writes have been attempted.
+    ReleaseAfterWrites(Box<dyn Send>),
     /// Fixture barrier that acknowledges after the SQLite connection has closed.
     #[cfg(feature = "test-support")]
     CloseFixture { reply: mpsc::Sender<()> },
     /// Drop the spans written longest ago until this many packed bytes are gone, and give the
     /// pages back to the disk ([`evict`]).
     Evict { bytes: i64 },
+}
+
+/// A trade cache barrier could not confirm the preceding queued inserts.
+#[derive(Debug)]
+pub enum TradeSyncError {
+    /// The barrier could not be queued or answered before its deadline.
+    TimedOut,
+    /// The writer disconnected without answering.
+    Disconnected,
+    /// The first queued insert failure the caller has yet to receive.
+    InsertFailed(rusqlite::Error),
+}
+
+impl std::fmt::Display for TradeSyncError {
+    /// Identify the kind of barrier failure and include the underlying SQLite message.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TimedOut => f.write_str("timed out waiting for trade cache writes"),
+            Self::Disconnected => f.write_str("trade cache writer disconnected"),
+            Self::InsertFailed(error) => write!(f, "a queued trade cache insert failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for TradeSyncError {
+    /// Expose the database error for callers that inspect the error chain.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InsertFailed(error) => Some(error),
+            _ => None,
+        }
+    }
 }
 
 /// Cheaply cloneable handle to the one worker.
@@ -573,6 +605,37 @@ impl TradeCache {
         from_ms: i64,
         to_ms: i64,
     ) -> Option<Vec<StoredSpan>> {
+        let rx = self.read_start(exchange, market, from_ms, to_ms)?;
+        let raw = rx.recv_timeout(READ_TIMEOUT).ok()?.ok()?;
+        Some(self.decode_read(raw, exchange, market))
+    }
+
+    /// Read a fixture with its own deadline so compatibility checks can wait through repacking.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn read_fixture(
+        &self,
+        exchange: &str,
+        market: &str,
+        from_ms: i64,
+        to_ms: i64,
+        timeout: Duration,
+    ) -> anyhow::Result<Vec<StoredSpan>> {
+        let rx = self
+            .read_start(exchange, market, from_ms, to_ms)
+            .ok_or_else(|| anyhow::anyhow!("could not queue trade cache fixture read"))?;
+        let raw = rx.recv_timeout(timeout)??;
+        Ok(self.decode_read(raw, exchange, market))
+    }
+
+    /// Queue a read without blocking the caller if the writer queue is full.
+    fn read_start(
+        &self,
+        exchange: &str,
+        market: &str,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Option<mpsc::Receiver<rusqlite::Result<Vec<RawSpan>>>> {
         let (reply, rx) = mpsc::channel();
         self.tx
             .try_send(Op::Read {
@@ -583,12 +646,16 @@ impl TradeCache {
                 reply,
             })
             .ok()?;
-        let raw = rx.recv_timeout(READ_TIMEOUT).ok()?.ok()?;
+        Some(rx)
+    }
+
+    /// Decode off the writer thread and queue cleanup of rows with broken payloads.
+    fn decode_read(&self, raw: Vec<RawSpan>, exchange: &str, market: &str) -> Vec<StoredSpan> {
         let (spans, broken) = decode_raw(raw, exchange, market);
         for row in broken {
             let _ = self.tx.send(Op::DropBroken { row });
         }
-        Some(spans)
+        spans
     }
 
     /// The bounds `(from_ms, to_ms)` of every stored span of a market intersecting
@@ -710,31 +777,31 @@ impl TradeCache {
             })
     }
 
-    /// Wait until every write queued before this call is on disk, at most `timeout` — for a
-    /// process about to exit.
-    ///
-    /// Returns:
-    ///     Whether the worker got there in time.
-    pub fn sync(&self, timeout: Duration) -> bool {
-        let (reply, rx) = mpsc::channel();
+    /// Wait up to `timeout` for preceding writes. The first unreported insert failure is returned
+    /// once across all handles. If the reply times out, the failure remains for the next sync.
+    pub fn sync(&self, timeout: Duration) -> Result<(), TradeSyncError> {
+        // A send succeeds only when the caller receives the result, even at the deadline.
+        let (reply, rx) = mpsc::sync_channel(0);
         let deadline = Instant::now() + timeout;
-        let mut op = Op::Sync {
-            reply,
-            reservation: None,
-        };
+        let mut op = Op::Sync { reply };
         loop {
             match self.tx.try_send(op) {
                 Ok(()) => {
                     return rx
                         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                        .is_ok();
+                        .map_err(|error| match error {
+                            mpsc::RecvTimeoutError::Timeout => TradeSyncError::TimedOut,
+                            mpsc::RecvTimeoutError::Disconnected => TradeSyncError::Disconnected,
+                        })?;
                 }
-                Err(mpsc::TrySendError::Disconnected(_)) => return false,
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    return Err(TradeSyncError::Disconnected);
+                }
                 Err(mpsc::TrySendError::Full(returned)) => {
                     op = returned;
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     if remaining.is_zero() {
-                        return false;
+                        return Err(TradeSyncError::TimedOut);
                     }
                     std::thread::park_timeout(remaining.min(Duration::from_millis(5)));
                 }
@@ -758,11 +825,7 @@ impl TradeCache {
     /// Keep a reservation alive through the existing queue barrier, including writer failures.
     #[doc(hidden)]
     pub fn release_after_writes(&self, reservation: impl Send + 'static) {
-        let (reply, _) = mpsc::channel();
-        let _ = self.tx.send(Op::Sync {
-            reply,
-            reservation: Some(Box::new(reservation)),
-        });
+        let _ = self.tx.send(Op::ReleaseAfterWrites(Box::new(reservation)));
     }
 }
 
@@ -1158,8 +1221,37 @@ fn resolved_ceiling(
     }
 }
 
-/// Ordinary operations finish immediately; incremental compaction resumes between queue items.
-struct Served(Option<PendingCompact>);
+/// Outcomes that the queue worker must carry forward between operations.
+enum Served {
+    Done,
+    Compact(Option<PendingCompact>),
+    InsertFailed(rusqlite::Error),
+    Sync(mpsc::SyncSender<Result<(), TradeSyncError>>),
+}
+
+impl Served {
+    /// Keep the first rejection until a caller receives it and return any compaction to resume.
+    fn finish(self, insert_failure: &mut Option<rusqlite::Error>) -> Option<PendingCompact> {
+        match self {
+            Self::Done => {}
+            Self::Compact(pending) => return pending,
+            Self::InsertFailed(error) => {
+                insert_failure.get_or_insert(error);
+            }
+            Self::Sync(reply) => {
+                let result = insert_failure
+                    .take()
+                    .map_or(Ok(()), |error| Err(TradeSyncError::InsertFailed(error)));
+                if let Err(mpsc::SendError(Err(TradeSyncError::InsertFailed(error)))) =
+                    reply.send(result)
+                {
+                    *insert_failure = Some(error);
+                }
+            }
+        }
+        None
+    }
+}
 
 /// Serve queued operations between bounded repacking and incremental-compaction batches.
 fn run(
@@ -1171,6 +1263,7 @@ fn run(
     _lease: &mut Option<PathLease>,
 ) {
     let mut compacting: Option<PendingCompact> = None;
+    let mut insert_failure = None;
     let mut deferred = std::collections::VecDeque::new();
     let mut repack = match legacy_rows_left(&conn) {
         Ok(true) => Some(RepackTally::start()),
@@ -1193,7 +1286,8 @@ fn run(
                     let snapshot = held;
                     serve(&conn, op, &mut held, || {
                         resolved_ceiling(&mut disk, Some(snapshot), ceiling)
-                    });
+                    })
+                    .finish(&mut insert_failure);
                 }
                 Err(mpsc::TryRecvError::Disconnected) => return,
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -1232,7 +1326,7 @@ fn run(
         compacting = serve(&conn, op, &mut held, || {
             resolved_ceiling(&mut disk, Some(snapshot), ceiling)
         })
-        .0;
+        .finish(&mut insert_failure);
     }
 }
 
@@ -1276,7 +1370,9 @@ fn serve(
     match op {
         op @ Op::Insert { .. } => {
             let limit = ceiling();
-            serve_insert(conn, op, held, limit);
+            if let Err(error) = serve_insert(conn, op, held, limit) {
+                return Served::InsertFailed(error);
+            }
         }
         Op::InsertBatch(ops) => {
             let now = crate::clock::now_unix_ms_i64();
@@ -1330,9 +1426,13 @@ fn serve(
                 }
                 Err(_) => {
                     // The batch rolled back: isolate any bad row instead of losing its valid neighbours.
+                    let mut first_failure = None;
                     for op in ops {
                         let limit = ceiling();
-                        serve_insert(conn, op, held, limit);
+                        first_failure = first_failure.or(serve_insert(conn, op, held, limit).err());
+                    }
+                    if let Some(error) = first_failure {
+                        return Served::InsertFailed(error);
                     }
                 }
             }
@@ -1390,7 +1490,7 @@ fn serve(
                     Ok(report) => {
                         *held = held_bytes(conn).unwrap_or(*held);
                         log_trimmed(&report, walked);
-                        return Served(
+                        return Served::Compact(
                             PendingCompact {
                                 report,
                                 before,
@@ -1403,7 +1503,7 @@ fn serve(
                         let _ = reply.send(Err(error));
                     }
                 }
-                return Served(None);
+                return Served::Done;
             }
             let result = trim::trim_progress(conn, &keep, progress.as_deref()).map(|report| {
                 *held = held_bytes(conn).unwrap_or(*held);
@@ -1422,10 +1522,8 @@ fn serve(
             });
             let _ = reply.send(result);
         }
-        Op::Sync { reply, reservation } => {
-            drop(reservation);
-            let _ = reply.send(());
-        }
+        Op::Sync { reply } => return Served::Sync(reply),
+        Op::ReleaseAfterWrites(reservation) => drop(reservation),
         #[cfg(feature = "test-support")]
         Op::CloseFixture { .. } => unreachable!("fixture shutdown is handled in run"),
         Op::Evict { bytes } => match evict::evict_oldest(conn, *held, bytes) {
@@ -1459,11 +1557,16 @@ fn serve(
             let _ = reply.send(trim::compact(conn, Compact::Full));
         }
     }
-    Served(None)
+    Served::Done
 }
 
 /// Commit one insert and enforce its ceiling without recursively instantiating the operation server.
-fn serve_insert(conn: &rusqlite::Connection, op: Op, held: &mut i64, limit: Option<i64>) {
+fn serve_insert(
+    conn: &rusqlite::Connection,
+    op: Op,
+    held: &mut i64,
+    limit: Option<i64>,
+) -> rusqlite::Result<()> {
     let Op::Insert {
         exchange,
         market,
@@ -1496,9 +1599,11 @@ fn serve_insert(conn: &rusqlite::Connection, op: Op, held: &mut i64, limit: Opti
                     *held = held_bytes(conn).unwrap_or(*held);
                 }
             }
+            Ok(())
         }
         Err(e) => {
-            log::warn!(target: LOG_TARGET, "trade cache insert failed {exchange}/{market}: {e}")
+            log::warn!(target: LOG_TARGET, "trade cache insert failed {exchange}/{market}: {e}");
+            Err(e)
         }
     }
 }

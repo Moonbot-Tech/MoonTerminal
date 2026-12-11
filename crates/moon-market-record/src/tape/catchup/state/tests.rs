@@ -588,7 +588,7 @@ fn unlisted_mixed_age_settlement_never_replans_expired_entry() {
             }
         },
     );
-    assert!(cache.sync(std::time::Duration::from_secs(2)));
+    cache.sync(std::time::Duration::from_secs(2)).unwrap();
     state.finish(&cache, result, NOW);
     assert_eq!(state.latched.get(&trade.id), Some(&Latch::Permanent));
     assert!(!state.tape_complete.contains(&trade.id));
@@ -1154,7 +1154,7 @@ fn empty_archive_tail_finalises_after_two_answers() {
         vec![],
         crate::store::tiles::TileSource::Core,
     );
-    assert!(cache.sync(std::time::Duration::from_secs(2)));
+    cache.sync(std::time::Duration::from_secs(2)).unwrap();
     let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     for pass in 0..2 {
@@ -1277,7 +1277,7 @@ fn timed_out_partial_core_answers_do_not_finalise_a_tail() {
         vec![],
         crate::store::tiles::TileSource::Core,
     );
-    assert!(cache.sync(std::time::Duration::from_secs(2)));
+    cache.sync(std::time::Duration::from_secs(2)).unwrap();
     let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     for pass in 0..2 {
@@ -1322,7 +1322,7 @@ fn timed_out_partial_core_answers_do_not_finalise_a_tail() {
             result.finished[0].fault.as_ref().unwrap().detail,
             "core archive wait did not answer"
         );
-        assert!(cache.sync(std::time::Duration::from_secs(2)));
+        cache.sync(std::time::Duration::from_secs(2)).unwrap();
         state.finish(&cache, result, now);
         assert_ne!(state.latched.get(&trade.id), Some(&Latch::Permanent));
         assert!(!state.core_gap_tries.contains_key(&trade.id));
@@ -1511,7 +1511,7 @@ fn unlisted_non_tail_gap_finalises_after_two_clean_answers() {
         vec![],
         crate::store::tiles::TileSource::Core,
     );
-    assert!(cache.sync(std::time::Duration::from_secs(2)));
+    cache.sync(std::time::Duration::from_secs(2)).unwrap();
     let mut state = fixture_state();
     state.submit(vec![trade.clone()]);
     for pass in 0..2 {
@@ -1532,7 +1532,7 @@ fn unlisted_non_tail_gap_finalises_after_two_clean_answers() {
             vec![],
             crate::store::tiles::TileSource::Core,
         );
-        assert!(cache.sync(std::time::Duration::from_secs(2)));
+        cache.sync(std::time::Duration::from_secs(2)).unwrap();
         held.add((from, to));
         state.finish(
             &cache,
@@ -2047,7 +2047,7 @@ fn auto_off_queues_without_dispatch_and_running_tracks_pass_settlement() {
     let _restore = Restore::new();
     catchup::set_switches(false, true);
     let cache = TradeCache::open_evictable(std::path::PathBuf::from(":memory:")).unwrap();
-    assert!(cache.sync(std::time::Duration::from_secs(2)));
+    cache.sync(std::time::Duration::from_secs(2)).unwrap();
     let (sender, receiver) = mpsc::channel();
     let mut state = RecorderCatchup {
         worker: Some(sender),
@@ -2182,7 +2182,7 @@ fn reserve_refused_filing_counts_as_no_room() {
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     let cache = TradeCache::open_evictable(std::path::PathBuf::from(":memory:")).unwrap();
-    assert!(cache.sync(std::time::Duration::from_secs(2)));
+    cache.sync(std::time::Duration::from_secs(2)).unwrap();
     let trade = row();
     let job = CatchupJob {
         missing: Coverage::one((trade.open_ms, trade.close_ms)),
@@ -2219,7 +2219,7 @@ fn backlog_drains_in_bounded_passes_that_each_move_the_status() {
     let _restore = Restore::new();
     catchup::set_switches(true, true);
     let cache = TradeCache::open_evictable(std::path::PathBuf::from(":memory:")).unwrap();
-    assert!(cache.sync(std::time::Duration::from_secs(2)));
+    cache.sync(std::time::Duration::from_secs(2)).unwrap();
     let (sender, receiver) = mpsc::channel();
     let mut state = RecorderCatchup {
         worker: Some(sender),
@@ -2331,7 +2331,7 @@ fn archive_bytes_do_not_hold_jobs_but_failures_wait_until_the_hour_rolls() {
     let _restore = Restore::new();
     catchup::set_switches(true, true);
     let cache = TradeCache::open_evictable(std::path::PathBuf::from(":memory:")).unwrap();
-    assert!(cache.sync(std::time::Duration::from_secs(2)));
+    cache.sync(std::time::Duration::from_secs(2)).unwrap();
     let (sender, receiver) = mpsc::channel();
     let mut state = RecorderCatchup {
         worker: Some(sender),
@@ -2459,7 +2459,7 @@ fn a_window_stored_mid_pass_counts_before_the_pass_settles() {
     let _restore = Restore::new();
     catchup::set_switches(true, true);
     let cache = TradeCache::open_evictable(std::path::PathBuf::from(":memory:")).unwrap();
-    assert!(cache.sync(std::time::Duration::from_secs(2)));
+    cache.sync(std::time::Duration::from_secs(2)).unwrap();
     let (sender, receiver) = mpsc::channel();
     let mut state = RecorderCatchup {
         worker: Some(sender),
@@ -2498,7 +2498,7 @@ fn a_window_stored_mid_pass_counts_before_the_pass_settles() {
     }
     state.filed(&cache, &first.trade.exchange, &first.trade.market);
     // The read answers off the recorder thread; a running pass's tick collects it.
-    assert!(cache.sync(std::time::Duration::from_secs(2)));
+    cache.sync(std::time::Duration::from_secs(2)).unwrap();
     state.tick(&cache, NOW, &shape);
     let status = catchup::status();
     assert!(status.running, "the pass is still out");

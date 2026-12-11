@@ -20,7 +20,7 @@ fn writer_inherits_frozen_clock() {
     };
 
     cache.insert("XALPHA", "UNIT_01", 1, 1, vec![], TileSource::Venue);
-    assert!(cache.sync(Duration::from_secs(10)));
+    cache.sync(Duration::from_secs(10)).unwrap();
 
     let conn = rusqlite::Connection::open(path).unwrap();
     let updated_ms: i64 = conn
@@ -29,22 +29,27 @@ fn writer_inherits_frozen_clock() {
     assert_eq!(updated_ms, timestamp_ms);
 }
 
-/// Full compaction must stay in the writer queue so inserts on either side remain durable.
+/// A SQLite VACUUM on the cache worker must preserve inserts on both sides of the queue boundary.
 #[test]
 fn full_compaction_preserves_queued_inserts() {
-    let dir = BenchDir::new("trade-daily-compact");
-    let cache = TradeCache::open_with_ceiling(dir.0.join("tape.sqlite"), || None).unwrap();
+    // The disk reserve has its own tests. The queue invariant only needs a real SQLite VACUUM.
+    let conn = conn();
+    let (tx, ops) = mpsc::sync_channel(OP_QUEUE);
+    let cache = TradeCache { tx };
     cache.insert("x", "M", 1, 1, vec![], TileSource::Venue);
     let (reply, rx) = mpsc::channel();
     cache.tx.send(Op::CompactFull { reply }).unwrap();
     cache.insert("x", "M", 3, 3, vec![], TileSource::Venue);
-    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), Ok(()));
-    assert!(cache.sync(Duration::from_secs(10)));
-    assert_eq!(
-        cache.held_spans("x", "M", 0, 4).unwrap(),
-        vec![(1, 1), (3, 3)]
-    );
+    let worker = std::thread::spawn(move || run(conn, ops, 0, || None, None, &mut None));
+
+    let wait = Duration::from_secs(10);
+    assert_eq!(rx.recv_timeout(wait).unwrap(), Ok(()));
+    cache.sync(wait).unwrap();
+    let spans = cache.held_spans_start("x", "M", 0, 4);
+    assert_eq!(spans.recv_timeout(wait).unwrap().unwrap(), [(1, 1), (3, 3)]);
     assert_eq!(cache.compact_full(), Ok(Ok(())));
+    drop(cache);
+    worker.join().unwrap();
 }
 
 /// A live worker's late reply must differ from a dead queue or a dropped reply sender.
@@ -97,7 +102,7 @@ fn disk_limited_worker(probe: DiskProbe, cap: fn() -> Option<i64>, retained: usi
     let cache = TradeCache { tx };
     for i in 4..24 {
         cache.insert("x", "M", i, i, vec![], TileSource::Venue);
-        assert!(cache.sync(Duration::from_secs(5)));
+        cache.sync(Duration::from_secs(5)).unwrap();
         let spans = cache.held_spans("x", "M", 0, 30).unwrap();
         let count = retained.min(i as usize + 1);
         assert_eq!(spans.len(), count, "insert {i}");
@@ -2073,10 +2078,10 @@ fn replay_writers_enforce_the_ceiling_across_opens() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("trades.sqlite");
     let first = TradeCache::open_with_ceiling(path.clone(), one_blob).unwrap();
-    assert!(first.sync(Duration::from_secs(10)));
+    first.sync(Duration::from_secs(10)).unwrap();
     let second = match TradeCache::open_with_ceiling(path.clone(), one_blob) {
         Ok(cache) => {
-            assert!(cache.sync(Duration::from_secs(10)));
+            cache.sync(Duration::from_secs(10)).unwrap();
             Some(cache)
         }
         Err(error) => {
@@ -2093,7 +2098,7 @@ fn replay_writers_enforce_the_ceiling_across_opens() {
         vec![tick(1500, Side::Buy)],
         TileSource::Core,
     );
-    assert!(first.sync(Duration::from_secs(10)));
+    first.sync(Duration::from_secs(10)).unwrap();
     if let Some(second) = second {
         second.insert(
             "CORE_A",
@@ -2103,7 +2108,7 @@ fn replay_writers_enforce_the_ceiling_across_opens() {
             vec![tick(1500, Side::Buy)],
             TileSource::Core,
         );
-        assert!(second.sync(Duration::from_secs(10)));
+        second.sync(Duration::from_secs(10)).unwrap();
     }
     let conn = rusqlite::Connection::open(path).unwrap();
     let actual = held_bytes(&conn).unwrap();
@@ -2123,7 +2128,7 @@ fn duplicate_trade_open_is_rejected_until_the_worker_drops() {
     let first = TradeCache::open(path.clone()).unwrap();
     let last = first.clone();
     drop(first);
-    assert!(last.sync(Duration::from_secs(10)));
+    last.sync(Duration::from_secs(10)).unwrap();
     assert_eq!(
         TradeCache::open_evictable(alias.clone())
             .err()
@@ -2146,7 +2151,7 @@ fn duplicate_trade_open_is_rejected_until_the_worker_drops() {
             Err(error) => panic!("worker did not release its path: {error}"),
         }
     };
-    assert!(reopened.sync(Duration::from_secs(10)));
+    reopened.sync(Duration::from_secs(10)).unwrap();
 }
 /// The adjustable ceiling is a fixture seam and must stay out of default builds and public docs.
 #[test]

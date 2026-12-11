@@ -51,7 +51,7 @@ fn tape_scale_insert_worker_drain() {
             let from = index * 10;
             cache.insert("CORE_A", "XALPHA", from, from + 9, vec![], TileSource::Core);
         }
-        assert!(cache.sync(Duration::from_secs(30)));
+        cache.sync(Duration::from_secs(30)).unwrap();
         let elapsed = started.elapsed().as_secs_f64() * 1_000.0;
         assert_eq!(
             cache

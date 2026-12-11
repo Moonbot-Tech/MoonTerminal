@@ -44,8 +44,8 @@ pub(super) fn live_price_window() -> Window {
 
 static WRITER: LazyLock<Writer> = LazyLock::new(Writer::default);
 
-/// Stop the configured host writer without starting a new one.
-pub fn shutdown(timeout: std::time::Duration) -> bool {
+/// Stop the configured host writer and return any failure of its final flush.
+pub fn shutdown(timeout: std::time::Duration) -> Result<(), price::ShutdownError> {
     WRITER.shutdown(timeout)
 }
 
@@ -140,8 +140,14 @@ pub fn core_compact(core: CoreId, compact: Option<bool>) {
 /// Args:
 ///     core: The core whose list arrived.
 ///     included_funding: Whether the list carried funding.
+///     after_gap: Whether earlier lists were overwritten before the feed read this snapshot.
 ///     client: That core's client, its markets already updated.
-pub fn on_prices_updated(core: CoreId, included_funding: bool, client: &moonproto::MoonClient) {
+pub fn on_prices_updated(
+    core: CoreId,
+    included_funding: bool,
+    after_gap: bool,
+    client: &moonproto::MoonClient,
+) {
     if !enabled() {
         return;
     }
@@ -155,7 +161,11 @@ pub fn on_prices_updated(core: CoreId, included_funding: bool, client: &moonprot
     let rows = rows_of(snapshot.markets(), included_funding, &claim);
     drop(snapshot);
     if let Some(runtime) = runtime() {
-        runtime.record_prices(claim.ring_key(), now_ms, rows);
+        if after_gap {
+            runtime.record_prices_after_gap(claim.ring_key(), now_ms, rows);
+        } else {
+            runtime.record_prices(claim.ring_key(), now_ms, rows);
+        }
     }
 }
 

@@ -1483,10 +1483,9 @@ fn warm_disk_cold_tiles_skip_archive() {
         );
     }
     // Inserts are queued: establish warm disk before the production read's short timeout.
-    assert!(
-        cache.sync(Duration::from_secs(10)),
-        "fixture writes must finish before testing warm-disk hydration"
-    );
+    cache
+        .sync(Duration::from_secs(10))
+        .expect("fixture writes must finish before testing warm-disk hydration");
     let stage = tile_stage_for_archive(&request);
     let answer = serve_ticks_with(
         &rest::agent(),

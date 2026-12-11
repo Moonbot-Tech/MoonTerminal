@@ -574,7 +574,7 @@ fn host_price_and_kline_writers_exclude_the_facade_before_mutation() {
     let trades = cfg.db_dir.join(TRADES_DB_FILE);
     assert!(Recorder::start(cfg).is_err());
     assert!(!bars.exists() && !trades.exists());
-    assert!(price.shutdown(Duration::from_secs(5)));
+    price.shutdown(Duration::from_secs(5)).unwrap();
     let host_bars = KlineCache::open(bars.clone()).unwrap();
     assert!(KlineCache::open(bars.clone()).is_none());
     assert!(Recorder::start(config(root.path())).is_err());

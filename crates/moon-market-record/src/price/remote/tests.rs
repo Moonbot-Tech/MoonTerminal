@@ -363,5 +363,5 @@ fn price_pull_watermark_only_clips_the_running_database() {
         writer.lacking_at(&offline, held(), 20_000).unwrap()[0].spans,
         [(10_000, 10_999), (12_001, 20_000)]
     );
-    assert!(writer.shutdown(Duration::from_secs(10)));
+    writer.shutdown(Duration::from_secs(10)).unwrap();
 }

@@ -1584,11 +1584,11 @@ impl Recorder {
             self.drop_donor(core, "stopping");
         }
         self.summary("stopped");
-        let synced = self.cache.sync(SHUTDOWN_SYNC);
-        if !synced {
-            line("stopped before the last writes reached the file");
+        if let Err(error) = self.cache.sync(SHUTDOWN_SYNC) {
+            line(&format!("stopped with unconfirmed tape writes: {error}"));
+            return false;
         }
-        synced
+        true
     }
 
     /// Compare every settled trade whose delay ran out.

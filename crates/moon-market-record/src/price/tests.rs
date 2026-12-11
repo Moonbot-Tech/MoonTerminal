@@ -39,7 +39,7 @@ fn drive(
         }
         events(rec, t);
         if t % 30_000 == 0 {
-            rec.flush(t, t - SETTLE_MS, W);
+            let _ = rec.flush(t, t - SETTLE_MS, W);
         }
         t += 2_000;
     }
@@ -51,6 +51,91 @@ fn trade(rec_id: i64) -> TradeId {
 
 fn key(market: &str) -> Key {
     (EX.to_owned(), market.to_owned())
+}
+
+/// A producer's loss must cut filed coverage even when lists arrive within the silence limit.
+#[test]
+fn producer_gap_cuts_filed_coverage() {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(MARKET_PRICES_DB_FILE);
+    PATH.set(path.clone()).unwrap();
+    let _clock = test_clock();
+    let writer = Writer::default();
+    let runtime = writer
+        .start(test_writer_config(|| PATH.get().unwrap().clone()))
+        .unwrap();
+    let exchange = Arc::<str>::from("EX-XX");
+    runtime.record_prices(exchange.clone(), 10_000, marked_rows(10.0));
+    runtime.record_prices_after_gap(exchange, 14_000, marked_rows(14.0));
+    runtime.trade_closed("EX-XX", "XALPHA", trade(1), 10_000, 14_000);
+
+    writer.shutdown(Duration::from_secs(5)).unwrap();
+    let spans = read_at(&path, "EX-XX", "XALPHA", 10_000, 16_000).unwrap();
+    let bounds: Vec<_> = spans.iter().map(|s| (s.from_ms, s.to_ms)).collect();
+    assert_eq!(bounds, [(10_000, 10_000), (14_000, 16_000)]);
+}
+
+/// A worker reply alone must not make shutdown successful after a rejected SQLite transaction.
+#[test]
+fn shutdown_reports_a_rejected_final_price_write() {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(MARKET_PRICES_DB_FILE);
+    let store = Store::open(&path).unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "CREATE TRIGGER reject_segment BEFORE INSERT ON segments
+         BEGIN SELECT RAISE(ABORT, 'fixture rejected segment'); END;",
+        )
+        .unwrap();
+    drop(store);
+    PATH.set(path.clone()).unwrap();
+    let _clock = test_clock();
+    let writer = Writer::default();
+    let runtime = writer
+        .start(test_writer_config(|| PATH.get().unwrap().clone()))
+        .unwrap();
+    runtime.record_prices(Arc::from("EX-XX"), 14_000, marked_rows(14.0));
+    runtime.trade_closed("EX-XX", "XALPHA", trade(1), 14_000, 14_000);
+
+    let Err(ShutdownError::Unfiled { segments, source }) = writer.shutdown(Duration::from_secs(5))
+    else {
+        panic!("expected an unfiled segment after the shutdown write");
+    };
+    assert_eq!(segments, 1);
+    assert_eq!(source.to_string(), "fixture rejected segment");
+    assert!(
+        read_at(&path, "EX-XX", "XALPHA", 10_000, 16_000)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// File the full short test trade without relying on the host's live tape settings.
+fn test_writer_config(database_path: fn() -> PathBuf) -> RuntimeConfig {
+    RuntimeConfig {
+        database_path,
+        window: || Window {
+            margin_ms: 0,
+            long_ms: 60_000,
+            tail_ms: 0,
+        },
+        retention_edge_ms: |_| None,
+    }
+}
+
+/// Stop the writer at a fixed horizon beyond the last quote.
+fn test_clock() -> crate::clock::FrozenClock {
+    crate::clock::freeze_clock(Some(std::time::UNIX_EPOCH + Duration::from_secs(16)))
+}
+
+/// A single marked market is enough to observe filed coverage and price changes.
+fn marked_rows(bid: f64) -> Vec<Row> {
+    let mut rows = list(0, bid).rows;
+    rows[0].market = "XALPHA".to_owned();
+    rows
 }
 
 /// Sharing a ring would turn a silent USDC owner's missing lists into unchanged coverage.
@@ -86,7 +171,8 @@ fn a_silent_currency_does_not_borrow_another_groups_validity() {
             long_ms: 60_000,
             tail_ms: 0,
         },
-    );
+    )
+    .unwrap();
     let conn = rec.store.as_ref().unwrap().conn();
     let bounds = |market| {
         read_conn(conn, exchange, market, 0, 22_000)
@@ -128,7 +214,8 @@ fn a_new_primary_cannot_inherit_the_previous_currency_run() {
             long_ms: 60_000,
             tail_ms: 0,
         },
-    );
+    )
+    .unwrap();
     assert!(
         read_conn(
             rec.store.as_ref().unwrap().conn(),
@@ -282,7 +369,7 @@ fn what_the_file_refused_is_filed_once_it_opens() {
     });
     assert!(!rec.unfiled.is_empty());
     rec.store = Some(Store::in_memory().unwrap());
-    rec.flush(402_000, 401_000, W);
+    rec.flush(402_000, 401_000, W).unwrap();
     assert!(rec.unfiled.is_empty());
     assert_eq!(spans(&rec), vec![(140_000, 320_000)]);
 }

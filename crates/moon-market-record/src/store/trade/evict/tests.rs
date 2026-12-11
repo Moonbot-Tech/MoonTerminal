@@ -147,11 +147,11 @@ fn the_worker_evicts_through_its_queue() {
             TileSource::Core,
         );
         // Distinct write stamps: the eviction order is the order the spans were filed in.
-        assert!(cache.sync(std::time::Duration::from_secs(10)));
+        cache.sync(std::time::Duration::from_secs(10)).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     cache.evict_oldest(1);
-    assert!(cache.sync(std::time::Duration::from_secs(10)));
+    cache.sync(std::time::Duration::from_secs(10)).unwrap();
     let held = cache.held_spans("x", "M", 0, i64::MAX).expect("spans");
     assert_eq!(
         held,

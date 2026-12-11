@@ -1,5 +1,40 @@
 use super::*;
 
+/// A SQLite rejection must reach the next sync even if a neighboring insert succeeds.
+#[test]
+fn rejected_insert_reaches_sync() {
+    let conn = super::conn();
+    conn.execute_batch(
+        "CREATE TRIGGER reject_pack BEFORE INSERT ON packs WHEN NEW.market = 'XALPHA'
+         BEGIN SELECT RAISE(ABORT, 'fixture rejected pack'); END;",
+    )
+    .unwrap();
+    let (tx, rx) = mpsc::sync_channel(4);
+    let cache = TradeCache { tx };
+    cache.insert("EX-XX", "XALPHA", 10, 20, vec![], TileSource::Core);
+    cache.insert("EX-XX", "XBETA", 10, 20, vec![], TileSource::Core);
+    // Both inserts and the expired barrier are queued before the worker gets the database.
+    assert!(matches!(
+        cache.sync(Duration::ZERO),
+        Err(TradeSyncError::TimedOut)
+    ));
+    cache.release_after_writes(());
+    let worker = std::thread::spawn(move || run(conn, rx, 0, || None, None, &mut None));
+
+    let Err(TradeSyncError::InsertFailed(error)) = cache.sync(Duration::from_secs(5)) else {
+        panic!("sync must report the original SQLite rejection");
+    };
+    assert_eq!(error.to_string(), "fixture rejected pack");
+    cache.sync(Duration::from_secs(5)).unwrap();
+    assert_eq!(cache.held_spans("EX-XX", "XALPHA", 0, 30).unwrap(), []);
+    assert_eq!(
+        cache.held_spans("EX-XX", "XBETA", 0, 30).unwrap(),
+        [(10, 20)]
+    );
+    drop(cache);
+    worker.join().unwrap();
+}
+
 /// Build one empty synthetic insert for queue-admission tests.
 fn insert_op() -> Op {
     Op::Insert {
@@ -51,8 +86,8 @@ fn full_cache_sync_waits_for_space_and_barrier() {
     let Op::Sync { reply, .. } = rx.recv_timeout(Duration::from_secs(1)).unwrap() else {
         panic!("expected sync barrier")
     };
-    reply.send(()).unwrap();
-    assert!(worker.join().unwrap());
+    reply.send(Ok(())).unwrap();
+    worker.join().unwrap().unwrap();
 }
 
 /// A background retention read must wait for queue room and receive its spans instead of being

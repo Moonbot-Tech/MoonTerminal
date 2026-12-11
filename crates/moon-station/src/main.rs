@@ -279,10 +279,10 @@ fn main() -> anyhow::Result<()> {
                 bot.request_stop();
             }
             if !moon_core::market::tape_recorder::shutdown(STOP_WAIT) {
-                log::warn!("the tape recorder did not finish its last writes in time");
+                log::warn!("the tape recorder could not confirm its last writes");
             }
-            if !moon_core::market::price_recorder::shutdown(STOP_WAIT) {
-                log::warn!("the price recorder did not finish its last writes in time");
+            if let Err(error) = moon_core::market::price_recorder::shutdown(STOP_WAIT) {
+                log::warn!("price recorder shutdown failed: {error}");
             }
             if let Some(bot) = bot.as_mut() {
                 bot.stop();

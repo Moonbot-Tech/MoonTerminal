@@ -273,13 +273,24 @@ pub struct Runtime<'a>(&'a Tx);
 impl Runtime<'_> {
     /// Queue the elected group's rows while keeping full-queue gap tracking in the writer.
     pub fn record_prices(self, exchange: Arc<str>, t_ms: i64, rows: Vec<Row>) {
+        self.queue_prices(exchange, t_ms, rows, false);
+    }
+
+    /// Queue the next observed list for a group after the producer missed one or more lists.
+    /// The writer cuts the prior run at its last observed list when filing the queued coverage.
+    pub fn record_prices_after_gap(self, exchange: Arc<str>, t_ms: i64, rows: Vec<Row>) {
+        self.queue_prices(exchange, t_ms, rows, true);
+    }
+
+    /// Use the same bounded queue for ordinary and explicitly discontinuous lists.
+    fn queue_prices(self, exchange: Arc<str>, t_ms: i64, rows: Vec<Row>, broken: bool) {
         send_prices(
             self.0,
             Batch {
                 exchange,
                 t_ms,
                 rows,
-                broken: false,
+                broken,
             },
         );
     }
@@ -341,7 +352,7 @@ struct Batch {
     exchange: Arc<str>,
     t_ms: i64,
     rows: Vec<Row>,
-    /// A list of this group before this one was dropped on a full queue.
+    /// A list of this group before this one was lost by the producer or on a full queue.
     broken: bool,
 }
 
@@ -364,7 +375,7 @@ enum Cmd {
     },
     /// The tape's retention keep map, built under a narrowed emulator or tuner-only switch.
     Keep(Arc<KeepMap>),
-    Shutdown(Sender<()>),
+    Shutdown(Sender<Result<(), ShutdownError>>),
 }
 
 /// Trade events are rare and never dropped; lists are bounded.
@@ -384,6 +395,45 @@ pub struct Writer {
     shared: Arc<PriceState>,
 }
 
+/// Why the price writer could not confirm a complete final flush.
+#[derive(Debug)]
+pub enum ShutdownError {
+    /// The writer did not answer within the caller's timeout.
+    TimedOut,
+    /// The writer's channel closed without a final result.
+    Disconnected,
+    /// The price database rejected the last batch and segments remained unfiled.
+    Unfiled {
+        /// How many segments remained queued when the writer stopped.
+        segments: usize,
+        /// The database error from the last filing attempt.
+        source: rusqlite::Error,
+    },
+}
+
+impl std::fmt::Display for ShutdownError {
+    /// Describe the shutdown outcome for host logs.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TimedOut => f.write_str("timed out waiting for the recorder"),
+            Self::Disconnected => f.write_str("recorder disconnected without a final result"),
+            Self::Unfiled { segments, source } => {
+                write!(f, "{segments} segments remained unfiled: {source}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ShutdownError {
+    /// Preserve the underlying database failure for callers that inspect the error chain.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Unfiled { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
 impl Writer {
     /// Start this writer or reopen its handle under the same policy.
     /// If the database lease cannot be acquired, price recording stays off for this session.
@@ -396,14 +446,21 @@ impl Writer {
         self.shared.recording_since_ms(exchange_key)
     }
 
-    /// File what is due up to now and stop, as the process exits. Returns whether the file took it
-    /// within `timeout`; a recorder that never started returns at once.
-    pub fn shutdown(&self, timeout: Duration) -> bool {
+    /// File what is due up to now and stop within the caller's wait budget.
+    /// An inactive recorder succeeds immediately. A failed final write, timeout, or disconnect
+    /// is returned to the caller.
+    pub fn shutdown(&self, timeout: Duration) -> Result<(), ShutdownError> {
         let Some(Some(tx)) = self.tx.get() else {
-            return true;
+            return Ok(());
         };
         let (reply, done) = mpsc::channel();
-        tx.events.send(Cmd::Shutdown(reply)).is_ok() && done.recv_timeout(timeout).is_ok()
+        tx.events
+            .send(Cmd::Shutdown(reply))
+            .map_err(|_| ShutdownError::Disconnected)?;
+        done.recv_timeout(timeout).map_err(|error| match error {
+            RecvTimeoutError::Timeout => ShutdownError::TimedOut,
+            RecvTimeoutError::Disconnected => ShutdownError::Disconnected,
+        })?
     }
 }
 
@@ -580,7 +637,7 @@ fn send_prices(tx: &Tx, mut batch: Batch) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let marked = dropped.iter().position(|e| *e == batch.exchange);
-    batch.broken = marked.is_some();
+    batch.broken |= marked.is_some();
     let (exchange, t_ms) = (batch.exchange.clone(), batch.t_ms);
     match tx.prices.try_send(batch) {
         Ok(()) => {
@@ -665,11 +722,16 @@ fn run(
                 }
                 Cmd::Keep(keep) => rec.apply_keep(&keep),
                 Cmd::Shutdown(reply) => {
-                    rec.flush(now_ms, now_ms, config.current_window());
+                    let result =
+                        rec.flush(now_ms, now_ms, config.current_window())
+                            .map_err(|source| ShutdownError::Unfiled {
+                                segments: rec.unfiled.len(),
+                                source,
+                            });
                     rec.summary(true, &shared.dropped_lists);
                     drop(rec);
                     drop(lease);
-                    let _ = reply.send(());
+                    let _ = reply.send(result);
                     return;
                 }
             }
@@ -677,7 +739,8 @@ fn run(
         let now = Instant::now();
         if now >= next_flush {
             next_flush = now + FLUSH_EVERY;
-            rec.flush(now_ms, now_ms - SETTLE_MS, config.current_window());
+            // The failed batch remains queued for the next flush.
+            let _ = rec.flush(now_ms, now_ms - SETTLE_MS, config.current_window());
         }
         if now >= next_retention {
             next_retention = now + RETENTION_EVERY;
@@ -758,8 +821,8 @@ impl Recorder {
         self.stats.lists += 1;
     }
 
-    /// File every key's due ground up to `horizon_ms`, and drop the keys that are done.
-    fn flush(&mut self, now_ms: i64, horizon_ms: i64, window: Window) {
+    /// File every key's due ground up to `horizon_ms` and return any write failure.
+    fn flush(&mut self, now_ms: i64, horizon_ms: i64, window: Window) -> rusqlite::Result<()> {
         let floor = now_ms.saturating_sub(ring_depth_ms(window.margin_ms));
         for ring in self.rings.values_mut() {
             ring.trim(floor);
@@ -802,35 +865,22 @@ impl Recorder {
             }
             true
         });
-        self.file(filed);
+        self.file(filed)
     }
 
     /// Write `filed` behind whatever the file refused before; what it refuses now waits for the
     /// next flush. A store that never opened is tried again here.
-    fn file(&mut self, mut filed: Vec<Filed>) {
+    fn file(&mut self, mut filed: Vec<Filed>) -> rusqlite::Result<()> {
         let mut batch = std::mem::take(&mut self.unfiled);
         batch.append(&mut filed);
         if batch.is_empty() {
-            return;
+            return Ok(());
         }
-        if self.store.is_none() {
-            if let Some(path) = &self.path {
-                if let Ok(store) = Store::open(path) {
-                    log::info!(target: LOG_TARGET, "price recorder: opened {} on retry", path.display());
-                    self.store = Some(store);
-                }
-            }
-        }
-        let result = match self.store.as_mut() {
-            Some(store) => store.write(&batch),
-            None => Err(rusqlite::Error::InvalidPath(
-                self.path.clone().unwrap_or_default(),
-            )),
-        };
-        match result {
+        match self.write(&batch) {
             Ok(bytes) => {
                 self.stats.segments += batch.len() as u64;
                 self.stats.bytes += bytes as u64;
+                Ok(())
             }
             Err(e) => {
                 self.stats.write_failed += 1;
@@ -845,8 +895,25 @@ impl Recorder {
                     batch.drain(..lost);
                 }
                 self.unfiled = batch;
+                Err(e)
             }
         }
+    }
+
+    /// Retry a failed database open and preserve the underlying failure for the caller.
+    fn write(&mut self, batch: &[Filed]) -> rusqlite::Result<usize> {
+        if let Some(store) = self.store.as_mut() {
+            return store.write(batch);
+        }
+        let path = self
+            .path
+            .as_deref()
+            .ok_or_else(|| rusqlite::Error::InvalidPath(PathBuf::new()))?;
+        let mut store = Store::open(path)?;
+        log::info!(target: LOG_TARGET, "price recorder: opened {} on retry", path.display());
+        let result = store.write(batch);
+        self.store = Some(store);
+        result
     }
 
     /// Age (a station's tape limit) and disk retention.

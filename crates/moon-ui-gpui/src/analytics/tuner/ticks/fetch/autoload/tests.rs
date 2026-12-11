@@ -364,7 +364,7 @@ fn scheduled_growth_fills_both_gaps_without_a_tuner_and_resumes_without_requests
         1_190_000,
         vec![tick(820_000), tick(1_190_000)],
     );
-    assert!(cache.sync(Duration::from_secs(5)));
+    cache.sync(Duration::from_secs(5)).unwrap();
     assert_eq!(
         cache
             .held_spans(exchange, "XALPHA", 820_000, 1_190_000)
@@ -459,7 +459,7 @@ fn scheduled_growth_fills_both_gaps_without_a_tuner_and_resumes_without_requests
                                 );
                             }
                         }
-                        assert!(cache.sync(Duration::from_secs(5)));
+                        cache.sync(Duration::from_secs(5)).unwrap();
                         Filled {
                             markets: 1,
                             pieces: 2,
