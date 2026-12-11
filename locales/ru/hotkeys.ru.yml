@@ -21,6 +21,7 @@ hotkeys.clash.double_taken: "Не сработает: оба щелчка дво
 hotkeys.clash.double_wins: "Забирает и второй щелчок двойного у: %{rows} — там он не сработает."
 hotkeys.clash.first_click: "Первый щелчок двойного выполнит ещё и %{rows}."
 hotkeys.clash.double_after: "Двойной щелчок: первый щелчок выполнит эту строку, второй — %{rows}."
+hotkeys.clash.after_import: "После импорта «%{row}»: %{text}"
 hotkeys.clash.builtin.esc_close: "встроенное закрытие чарта (Esc)"
 hotkeys.clash.builtin.close_all: "встроенное закрытие всех чартов (Shift+Esc)"
 hotkeys.clash.builtin.reset_windows: "встроенный сброс окон (Ctrl+Shift+F10)"

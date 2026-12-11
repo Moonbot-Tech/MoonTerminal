@@ -21,6 +21,7 @@ hotkeys.clash.double_taken: "Çalışmaz: bu çift tıklamanın iki tıklamasın
 hotkeys.clash.double_wins: "Çift tıklamanın ikinci tıklamasını da şundan alır: %{rows} — orada çalışmaz."
 hotkeys.clash.first_click: "Bu çift tıklamanın ilk tıklaması %{rows} komutunu da çalıştırır."
 hotkeys.clash.double_after: "Çift tıklama: ilk tıklama bu satırı, ikincisi %{rows} komutunu çalıştırır."
+hotkeys.clash.after_import: "İçe aktarmadan sonra %{row}: %{text}"
 hotkeys.clash.builtin.esc_close: "yerleşik grafik kapatma (Esc)"
 hotkeys.clash.builtin.close_all: "yerleşik tüm grafikleri kapatma (Shift+Esc)"
 hotkeys.clash.builtin.reset_windows: "yerleşik pencere sıfırlama (Ctrl+Shift+F10)"

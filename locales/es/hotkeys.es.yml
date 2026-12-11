@@ -21,6 +21,7 @@ hotkeys.clash.double_taken: "No se activará: %{rows} se queda con los dos clics
 hotkeys.clash.double_wins: "También le quita el segundo clic del doble clic a %{rows}, donde no se activará."
 hotkeys.clash.first_click: "El primer clic de este doble clic también activa %{rows}."
 hotkeys.clash.double_after: "Un doble clic activa esta fila con el primer clic y %{rows} con el segundo."
+hotkeys.clash.after_import: "Tras la importación, %{row}: %{text}"
 hotkeys.clash.builtin.esc_close: "el cierre de gráfico integrado (Esc)"
 hotkeys.clash.builtin.close_all: "el cierre de todos los gráficos integrado (Shift+Esc)"
 hotkeys.clash.builtin.reset_windows: "el restablecimiento de ventanas integrado (Ctrl+Shift+F10)"

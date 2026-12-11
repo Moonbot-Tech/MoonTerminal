@@ -21,6 +21,7 @@ hotkeys.clash.double_taken: "Không chạy: %{rows} lấy cả hai lần nhấp 
 hotkeys.clash.double_wins: "Lấy luôn lần nhấp thứ hai của nhấp đúp từ %{rows}, ở đó nó sẽ không chạy."
 hotkeys.clash.first_click: "Lần nhấp đầu của nhấp đúp này cũng chạy %{rows}."
 hotkeys.clash.double_after: "Nhấp đúp: lần đầu chạy dòng này, lần thứ hai chạy %{rows}."
+hotkeys.clash.after_import: "Sau khi nhập, %{row}: %{text}"
 hotkeys.clash.builtin.esc_close: "lệnh đóng biểu đồ có sẵn (Esc)"
 hotkeys.clash.builtin.close_all: "lệnh đóng mọi biểu đồ có sẵn (Shift+Esc)"
 hotkeys.clash.builtin.reset_windows: "lệnh đặt lại cửa sổ có sẵn (Ctrl+Shift+F10)"

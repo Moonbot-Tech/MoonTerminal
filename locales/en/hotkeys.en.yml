@@ -21,6 +21,7 @@ hotkeys.clash.double_taken: "Will not fire: %{rows} takes both clicks of this do
 hotkeys.clash.double_wins: "Also takes the second click of the double click from %{rows}, where it will not fire."
 hotkeys.clash.first_click: "The first click of this double click also fires %{rows}."
 hotkeys.clash.double_after: "A double click fires this row on the first click and %{rows} on the second."
+hotkeys.clash.after_import: "After the import, %{row}: %{text}"
 hotkeys.clash.builtin.esc_close: "the built-in close chart (Esc)"
 hotkeys.clash.builtin.close_all: "the built-in close all charts (Shift+Esc)"
 hotkeys.clash.builtin.reset_windows: "the built-in window reset (Ctrl+Shift+F10)"

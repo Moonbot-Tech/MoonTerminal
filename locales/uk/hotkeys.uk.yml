@@ -21,6 +21,7 @@ hotkeys.clash.double_taken: "Не спрацює: обидва клацання 
 hotkeys.clash.double_wins: "Забирає й друге клацання подвійного в %{rows}, і там воно не спрацює."
 hotkeys.clash.first_click: "Перше клацання цього подвійного виконає ще й %{rows}."
 hotkeys.clash.double_after: "Подвійне клацання: перше виконає цей рядок, друге — %{rows}."
+hotkeys.clash.after_import: "Після імпорту «%{row}»: %{text}"
 hotkeys.clash.builtin.esc_close: "вбудоване закриття графіка (Esc)"
 hotkeys.clash.builtin.close_all: "вбудоване закриття всіх графіків (Shift+Esc)"
 hotkeys.clash.builtin.reset_windows: "вбудоване скидання вікон (Ctrl+Shift+F10)"
