@@ -131,7 +131,7 @@ analytics.ticks.sum.open_line: "逐笔成交内未平仓：%{n} · 按最新价�
 analytics.ticks.sum.changed: "变更内容 · 字段：%{n}"
 analytics.ticks.sum.varies: "各不相同"
 analytics.ticks.sum.reset: "重置 V1"
-analytics.ticks.sum.write_note: "“写入”会修改内核上的策略。“副本”会用这些数值在旁边新建一个策略，原策略保持不变。"
+analytics.ticks.sum.write_note: "“保存”会修改内核上的策略。“创建副本”会用这些数值在旁边新建一个策略，原策略保持不变。"
 analytics.ticks.sum.confirm: "写入内核 %{core} 上的“%{name}”？数值：%{n}。"
 analytics.ticks.sum.confirm_bulk: "将数值写入策略？数值：%{n} · 策略：%{targets}。"
 analytics.ticks.sum.confirm_worse: "V1 在留出交易上更差。"

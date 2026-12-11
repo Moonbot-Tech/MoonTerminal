@@ -133,7 +133,7 @@ analytics.ticks.sum.open_line: "Не закрилися у стрічці: %{n} 
 analytics.ticks.sum.changed: "Що змінилось · полів: %{n}"
 analytics.ticks.sum.varies: "різні"
 analytics.ticks.sum.reset: "Скинути В1"
-analytics.ticks.sum.write_note: "«Записати» змінює стратегію на ядрі. «Копія» створює поруч нову стратегію з цими значеннями, початкова не змінюється."
+analytics.ticks.sum.write_note: "«Зберегти» змінює стратегію на ядрі. «Зробити копію» створює поруч нову стратегію з цими значеннями, початкова не змінюється."
 analytics.ticks.sum.confirm: "Записати в «%{name}» на ядрі %{core}? Значень: %{n}."
 analytics.ticks.sum.confirm_bulk: "Записати значення в стратегії? Значень: %{n} · стратегій: %{targets}."
 analytics.ticks.sum.confirm_worse: "В1 гірший на відкладених угодах."

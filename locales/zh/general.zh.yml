@@ -13,7 +13,7 @@ general.main_idle_close_hint: "空闲 = Main 窗口未获得焦点，或已获�
 general.log_to_file: "将日志写入文件"
 general.log_to_file_hint: "应用和内核的日志写入 logs/<date>_<source>.log（每个来源每天一个文件）。"
 general.log_retention: "保留日志"
-general.log_retention_hint: "早于该期限的文件会在启动时以及每天一次被删除。0 表示全部保留。"
+general.log_retention_hint: "早于该期限的文件会在启动时以及修改这些设置时被删除。0 表示全部保留。"
 
 # Settings redesign (phases 3-5)
 general.sec.lang_money: "语言与金额"
@@ -44,7 +44,7 @@ general.unit.days: "天"
 general.log_files.label: "将日志写入文件"
 general.log_files.hint: "logs 文件夹，每个来源每天一个文件。"
 general.log_retention.label: "保留"
-general.log_retention.hint: "较旧的文件会在启动时以及每天一次被删除。"
+general.log_retention.hint: "较旧的文件会在启动时以及修改这些设置时被删除。"
 general.notation.label: "数字缩写"
 general.notation.hint: "保存后生效。"
 general.notation.more: "终端在成交量和金额中如何书写千、百万和十亿。“与 MoonBot 一致”：空格后加小写字母，12.3 k、1.2 m、1.5 b。“紧凑”：大写字母，不加空格，12.3K、1.2M、1.5B。\n\n保留几位数字由所在位置决定：表格列始终保留一位小数，使小数点上下对齐；图表标注保留三位有效数字。在报告中，排序、导出 CSV 和 Excel 以及复制行都使用完整数字。"

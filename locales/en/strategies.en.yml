@@ -162,7 +162,7 @@ strat.count_strategies_all_cores: "%{n} deleted strategies on %{cores} cores in 
 # --- Strategy tree: the one irreversible confirmation ---
 strat.forget_title: "Forget forever?"
 strat.forget_ok: "Forget"
-strat.forget_confirm: "Forget %{what} forever? Version history is erased and restore becomes impossible."
+strat.forget_confirm: "Forget %{what} forever? Version history is erased on this computer and cannot be restored here."
 
 # --- Strategy tree: context menu and toolbar ---
 strat.menu_create: "Create"

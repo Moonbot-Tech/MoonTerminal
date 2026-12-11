@@ -36,7 +36,7 @@ conn.endpoint_no_address: "La clave no lleva dirección: el terminal se conecta 
 
 
 # Tooltips.
-conn.tip.key: "La clave se crea en Moonbot, no en el sitio web, y se copia DESPUÉS de configurar el núcleo: lleva consigo host, puerto y modo; la dirección y el puerto se pueden cambiar en la columna Dirección:puerto si hace falta. Orden: 1) en el servidor de Moonbot, abre el puerto UDP del núcleo para tráfico entrante; 2) en Moonbot: el punto verde abajo a la izquierda (ventana «Info») → Moon Kernel → Ajustes → ventana Moon Proto, pestaña «Ajustes»: si aún no hay clave, pulsa primero «Clave nueva»; después activa «Núcleo (VPS)», fija «Puerto:», elige V0/V1/V2 (V0 por defecto), pulsa «Aplicar»; 3) ahí mismo «Copiar clave»; 4) pégala aquí con el botón Pegar y pulsa Guardar. El ojo la muestra/oculta."
+conn.tip.key: "La clave se crea en Moonbot, no en el sitio web, y se copia DESPUÉS de configurar el núcleo: lleva consigo host, puerto y modo; la dirección y el puerto se pueden cambiar en el campo Dirección de abajo si hace falta. Orden: 1) en el servidor de Moonbot, abre el puerto UDP del núcleo para tráfico entrante; 2) en Moonbot: el punto verde abajo a la izquierda (ventana «Info») → Moon Kernel → Ajustes → ventana Moon Proto, pestaña «Ajustes»: si aún no hay clave, pulsa primero «Clave nueva»; después activa «Núcleo (VPS)», fija «Puerto:», elige V0/V1/V2 (V0 por defecto), pulsa «Aplicar»; 3) ahí mismo «Copiar clave»; 4) pégala aquí con el botón Pegar y pulsa Guardar. El ojo la muestra/oculta."
 conn.key_ph: "«Copiar clave» en Moonbot"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".

@@ -184,7 +184,7 @@ impl Render for CoreStatusView {
                     let model = self.frame_updates(self.backend.read(cx));
                     // Only the selection-dependent counts are per frame, and they walk the selected
                     // cores alone; an empty selection reads the memoized counts.
-                    let (selected, all_n, behind_n) =
+                    let (_, all_n, behind_n) =
                         frame_cache::selection_counts(&model, self.core_selection.iter());
                     let selected_ids: std::collections::HashSet<_> =
                         self.core_selection.iter().copied().collect();
@@ -198,7 +198,6 @@ impl Render for CoreStatusView {
                         &latest,
                         &model.shares,
                         behind_n,
-                        selected,
                         all_n == 0,
                         behind_n == 0,
                         &model.summary,

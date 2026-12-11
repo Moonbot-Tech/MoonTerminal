@@ -70,7 +70,6 @@ core_update.notice.partial: "Queued: %{n}; skipped: %{reasons}."
 core_update.fleet.all: "Update all to release"
 core_update.fleet.behind_none: "No core is behind your cores and the releases they have downloaded"
 core_update.fleet.behind_blocked: "Lagging cores are already updating, offline, or not selected"
-core_update.fleet.selected: "Update selected to release (%{n})"
 core_update.fleet.named: "To a build…"
 core_update.confirm.title: "Update cores"
 # The question is composed: cores and servers are the counted phrases below.

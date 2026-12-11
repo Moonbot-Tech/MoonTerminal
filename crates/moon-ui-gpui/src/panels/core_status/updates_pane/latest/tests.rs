@@ -57,7 +57,6 @@ impl Render for UpdatesFlowProbe {
             install,
             &self.shares,
             0,
-            0,
             true,
             true,
             false,

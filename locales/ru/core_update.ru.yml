@@ -70,7 +70,6 @@ core_update.notice.partial: "В очередь поставлено: %{n}; пр�
 core_update.fleet.all: "Обновить все до релиза"
 core_update.fleet.behind_none: "Ни одно ядро не отстаёт от ваших ядер и скачанных ими релизов"
 core_update.fleet.behind_blocked: "Отстающие уже обновляются, не на связи или не выбраны"
-core_update.fleet.selected: "Обновить выбранные до релиза (%{n})"
 core_update.fleet.named: "До версии…"
 core_update.confirm.title: "Обновление ядер"
 # The question is composed: cores and servers are the counted phrases below.

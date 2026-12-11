@@ -68,7 +68,6 @@ pub(super) fn updates_blocks(lagging: bool, live: bool, history: bool) -> Update
 ///     latest: Optional release/test lines and their selection-aware install scopes.
 ///     shares: Version slices, newest first. The unknown bucket is the dash build.
 ///     behind_n: Cores the behind button would enqueue.
-///     selected: Selected cores inside the Updates scope. Zero means the wide button says "all".
 ///     all_empty: The all/named plan has no eligible core.
 ///     behind_empty: The behind plan has no eligible core.
 ///     summary: Joined campaign counters, or empty when none are running.
@@ -94,7 +93,6 @@ pub(super) fn updates_pane(
     latest: &LatestFacts,
     shares: &[VersionShare],
     behind_n: usize,
-    selected: usize,
     all_empty: bool,
     behind_empty: bool,
     summary: &str,
@@ -166,7 +164,6 @@ pub(super) fn updates_pane(
         install,
         shares,
         behind_n,
-        selected,
         all_empty,
         behind_empty,
         behind_any,
@@ -185,7 +182,6 @@ pub(super) fn updates_pane(
 ///     install: Opens the existing named-update dialog for one test-build line.
 ///     shares: Version slices, newest first.
 ///     behind_n: Cores the behind button would enqueue.
-///     selected: Selected cores inside the Updates scope.
 ///     all_empty: The all/named plan has no eligible core.
 ///     behind_empty: The behind plan has no eligible core.
 ///     behind_any: Any fleet core is behind, including cores outside this panel's scope.
@@ -203,7 +199,6 @@ fn updates_flow(
     install: latest::InstallTest,
     shares: &[VersionShare],
     behind_n: usize,
-    selected: usize,
     all_empty: bool,
     behind_empty: bool,
     behind_any: bool,
@@ -230,7 +225,6 @@ fn updates_flow(
         .child(legend(shares, p, cx))
         .child(command_row(
             behind_n,
-            selected,
             all_empty,
             behind_empty,
             behind_any,
@@ -336,8 +330,7 @@ fn behind_empty_locale_key(behind_blocked: bool) -> &'static str {
 /// Build the three existing fleet actions and campaign summary.
 ///
 /// Args:
-///     behind_n: Eligible behind cores in the current selection.
-///     selected: Visible selected cores, used by the all-release label.
+///     behind_n: Eligible behind cores in the panel's scope.
 ///     all_empty: Whether the all/named plan has no eligible core.
 ///     behind_empty: Whether the behind plan has no eligible core.
 ///     behind_blocked: Whether behind cores exist but none can be planned.
@@ -350,7 +343,6 @@ fn behind_empty_locale_key(behind_blocked: bool) -> &'static str {
 ///     The wrapping fleet command row.
 fn command_row(
     behind_n: usize,
-    selected: usize,
     all_empty: bool,
     behind_empty: bool,
     behind_blocked: bool,
@@ -399,11 +391,7 @@ fn command_row(
         })
         .child(
             MoonButton::new("core-status-update-all")
-                .label(if selected > 0 {
-                    t!("core_update.fleet.selected", n = selected).to_string()
-                } else {
-                    t!("core_update.fleet.all").to_string()
-                })
+                .label(t!("core_update.fleet.all").to_string())
                 .variant(MoonButtonVariant::Panel)
                 .disabled(all_empty)
                 .on_click(move |_, window, app| {
