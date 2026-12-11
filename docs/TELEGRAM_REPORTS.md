@@ -154,10 +154,19 @@ says it did not. Commands go only to connected cores, through the same calls as 
 a station, showing Control switches it to the full feed profile (orders, strategies, trading state;
 more traffic and CPU) from its next start.
 On a station-hosted bot, the owner also has a Status reply button and `/status`. Its status answer
-offers Update when a newer release contains the station binary, and a way to Settings. While the
+offers Update when a newer release contains the station binary, Update Linux while the station
+keeps the server's Linux packages, has updates to install or a reboot pending and is not already
+installing or rebooting, and a way to Settings. It also shows the server's Linux state — updates waiting (critical ones counted apart), an
+installation under way or failed, a pending reboot, and the night hour critical updates are installed
+at, or "by hand only" — or that a MoonBot core keeps that server's Linux. While the
 station's automatic update holds a newer release back until a terminal of that version or newer
-reports, the answer names that release. Status, Update and Settings are
-refused for viewers; a terminal-hosted bot cannot run either station action.
+reports, the answer names that release. Status, Update, Update Linux and Settings are
+refused for viewers; a terminal-hosted bot cannot run any of the station actions.
+Whatever their notification switches say, the station's owner chats are told when the server's
+check finds a changed number of updates (and how to install them), when an installation starts at
+night or from the terminal, when it ends (installed, rebooted or failed), and when the server
+refused an Update Linux request. Only what happens while the bot runs is relayed, and nothing older
+than six hours.
 
 Reports
 include closed real trades and exclude emulator and deleted trades. Offline bots' local history
