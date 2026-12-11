@@ -337,11 +337,16 @@ const TG_READ_CALLS: [&str; 6] = [
 /// hosts the bot, the bot's on the station — which the scanner below cannot see into; the views
 /// and the desk calls are confined to `control.rs` by
 /// [`the_bot_builds_trading_views_only_in_the_owner_commands`].
-const TG_TRADE_CALLS: [&str; 15] = [
+///
+/// The Mini App's strategy editor (2026-12-11) adds `edit_strategies` — the terminal's own Apply
+/// of strategy settings, sent only to a connected core the owner sees (`control::strategy_edit`),
+/// after the values were checked against the revision the page read.
+const TG_TRADE_CALLS: [&str; 16] = [
     "apply_strategies",
     "cancel_market_buys",
     "cancel_order",
     "dispatch_run",
+    "edit_strategies",
     "join_sells",
     "move_order",
     "move_order_stop_price",

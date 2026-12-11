@@ -1,0 +1,38 @@
+{
+  "core": 1001,
+  "core_name": "Demo Fund ~ EX-X / SUBACCOUNT (01)",
+  "can_edit": true,
+  "schema": true,
+  "targets": [
+    {
+      "id": "18446744073709551615",
+      "name": "Demo Strategy 01",
+      "kind": "MoonShot",
+      "path": "",
+      "checked": true,
+      "active": true,
+      "revision": 1765400000000,
+      "pending": false
+    }
+  ],
+  "sections": [
+    {
+      "title": "Main",
+      "fields": [
+        { "name": "StrategyName", "type_name": "String", "control": "text", "choices": [], "value": "Demo Strategy 01", "default": false },
+        { "name": "SignalType", "type_name": "String", "control": "pick", "choices": ["MoonShot", "Drop", "Delta"], "value": "MoonShot", "default": false },
+        { "name": "OrderSize", "type_name": "Double", "control": "text", "choices": [], "value": "25", "default": false },
+        { "name": "MaxActiveOrders", "type_name": "Int32", "control": "text", "choices": [], "value": "3", "default": true },
+        { "name": "AutoBuy", "type_name": "Bool", "control": "check", "choices": [], "value": "Yes", "default": false }
+      ]
+    },
+    {
+      "title": "Filters",
+      "fields": [
+        { "name": "CoinsWhiteList", "type_name": "String", "control": "text", "choices": [], "value": "BTC, ETH, SOL", "default": false },
+        { "name": "MinVolume", "type_name": "Double", "control": "text", "choices": [], "value": "100000", "default": true },
+        { "name": "OrderLineColor", "type_name": "UInt32", "control": "color", "choices": [], "value": "FF3A8DDE", "default": true }
+      ]
+    }
+  ]
+}

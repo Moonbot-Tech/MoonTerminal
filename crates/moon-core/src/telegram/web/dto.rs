@@ -670,6 +670,10 @@ pub struct StrategyDto {
     #[cfg_attr(test, serde(deserialize_with = "id_text::deserialize"))]
     pub id: u64,
     pub name: String,
+    /// The strategy's kind as the core names it, shown at the right of its tree row. Additive:
+    /// an older station sends none, and the row shows no kind.
+    #[serde(default)]
+    pub kind: String,
     /// The checkbox: the strategy is selected to run. Since MoonBot 7.73 N12 that is not the
     /// same as running — see `active`.
     pub checked: bool,
@@ -713,6 +717,118 @@ pub struct CoreStrategiesDto {
 pub struct StrategiesDto {
     pub cores: Vec<CoreStrategiesDto>,
     pub can_control: bool,
+}
+
+/// Most strategies one editor read or one save may name: a folder-wide group edit, bounded so
+/// the save's body stays under the route's 16 KiB limit with room for the values.
+pub const MAX_STRATEGY_TARGETS: usize = 100;
+
+/// Which control the page draws for one strategy setting, as the terminal's editor decides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[serde(rename_all = "snake_case")]
+pub enum StrategyFieldControlDto {
+    /// Free text; the page picks the keyboard and the line count from `type_name`.
+    Text,
+    /// A checkbox: the value is `Yes` or `No`.
+    Check,
+    /// A dropdown over `choices`, the core's own list.
+    Pick,
+    /// An `AARRGGBB` colour text.
+    Color,
+}
+
+/// One setting of the editor: its control and the value the selected strategies share.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub struct StrategyFieldDto {
+    pub name: String,
+    /// The core schema's type name (`Bool`, `Int32`, `Double`, `String`, …).
+    pub type_name: String,
+    pub control: StrategyFieldControlDto,
+    /// The core's value list for a `pick` control; empty otherwise.
+    pub choices: Vec<String>,
+    /// The value every selected strategy holds, or `None` when they differ.
+    pub value: Option<String>,
+    /// No selected strategy stores this setting: `value` is the schema default.
+    pub default: bool,
+}
+
+/// One section of the editor, titled and ordered as the core's schema lays it out.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub struct StrategySectionDto {
+    pub title: String,
+    pub fields: Vec<StrategyFieldDto>,
+}
+
+/// One strategy the editor is open on.
+///
+/// `revision` is the strategy's last edit time on the core in ms; a save sends it back and is
+/// refused when the strategy changed since (an edit from the terminal or another client).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub struct StrategyTargetDto {
+    #[serde(serialize_with = "id_text::serialize")]
+    #[cfg_attr(test, serde(deserialize_with = "id_text::deserialize"))]
+    pub id: u64,
+    pub name: String,
+    pub kind: String,
+    /// Folder, `"/"`-joined; `""` is the root.
+    pub path: String,
+    pub checked: bool,
+    pub active: Option<bool>,
+    pub revision: i64,
+    /// An edit of this strategy was sent and the core has not resolved it yet; the shown values
+    /// are the ones sent.
+    pub pending: bool,
+}
+
+/// The editor of one strategy or of a selection on one core.
+///
+/// `sections` hold only the settings every selected strategy's kind has. `schema` is false when
+/// the core has not sent its strategy schema, and then `sections` is empty.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub struct StrategyParamsDto {
+    pub core: u64,
+    pub core_name: String,
+    /// Only the owner may save.
+    pub can_edit: bool,
+    pub schema: bool,
+    pub targets: Vec<StrategyTargetDto>,
+    pub sections: Vec<StrategySectionDto>,
+}
+
+/// Why a strategy save sent nothing. Serialized as snake_case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[serde(rename_all = "snake_case")]
+pub enum StrategyEditErrorDto {
+    /// The core, or one of the strategies, is not there.
+    NotFound,
+    /// The core is not connected.
+    Offline,
+    /// The session refused the command.
+    Unavailable,
+    /// A strategy changed on the core since the page read it; `stale` names which.
+    Stale,
+    /// A setting does not exist for a strategy's kind, or its text is not a value of its type;
+    /// `invalid` names which.
+    Invalid,
+}
+
+/// Result of `POST /api/strategy/edit`. On `ok` the edit is queued for the core, which confirms
+/// it a moment later; the next editor read shows it as `pending` until then.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub struct StrategyEditResultDto {
+    pub ok: bool,
+    pub error: Option<StrategyEditErrorDto>,
+    /// Ids (decimal strings) of the strategies that changed since the read.
+    pub stale: Vec<String>,
+    /// Names of the settings refused.
+    pub invalid: Vec<String>,
 }
 
 /// One card of the Mini App's Detects feed: a core detect the terminal's Detects feed would show.

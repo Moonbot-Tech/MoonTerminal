@@ -253,6 +253,15 @@ fn accept(event: MiniAppApiRequest) {
         MiniAppApiRequest::Strategies { reply, .. } => {
             let _ = reply.send(Err(MiniAppApiError::Rejected));
         }
+        MiniAppApiRequest::StrategyParams { reply, .. } => {
+            let _ = reply.send(Err(MiniAppApiError::NotFound));
+        }
+        MiniAppApiRequest::StrategyEdit { reply, .. } => {
+            let _ = reply.send(Ok(super::dto::StrategyEditResultDto {
+                ok: true,
+                ..Default::default()
+            }));
+        }
         MiniAppApiRequest::CoreSwitch { reply, .. }
         | MiniAppApiRequest::CancelAllOrders { reply, .. }
         | MiniAppApiRequest::StrategyToggle { reply, .. }
@@ -860,6 +869,10 @@ fn telegram_core_control_routes_require_fresh_paired_init_data() {
         ),
         ("/api/core/cancel_all", r#"{"core":1}"#),
         ("/api/strategy/toggle", r#"{"core":1,"id":"7","on":true}"#),
+        (
+            "/api/strategy/edit",
+            r#"{"core":1,"targets":[{"id":"7","revision":5}],"fields":{"OrderSize":"25"}}"#,
+        ),
         ("/api/core/reconnect", r#"{"core":1}"#),
     ];
 
@@ -907,6 +920,7 @@ fn big_ids_round_trip_as_decimal_strings() {
         let dto = StrategyDto {
             id,
             name: "S".into(),
+            kind: String::new(),
             checked: true,
             active: None,
             wanted: None,
@@ -1975,4 +1989,61 @@ fn coin_history_takes_core_and_market_only() {
         Some("/api/coin/history")
     );
     assert_eq!(get(&app, "/api/coin/history").0, 405);
+}
+
+/// The editor's id list and save body are bounded before anything reaches the consumer.
+///
+/// Mutation: drop the duplicate check (a group save would name one strategy twice, sending its
+/// edit twice), the cap (a body past `MAX_STRATEGY_TARGETS` would reach the core), or the empty
+/// checks. Oracle: the bounds written by hand from the route's contract.
+#[test]
+fn strategy_editor_bodies_are_bounded() {
+    let ids = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        super::strategy_ids(&ids(&["18446744073709551615", "7"])),
+        Some(vec![u64::MAX, 7])
+    );
+    assert_eq!(super::strategy_ids(&[]), None);
+    assert_eq!(super::strategy_ids(&ids(&["7", "7"])), None);
+    assert_eq!(super::strategy_ids(&ids(&["7.0"])), None);
+    let many: Vec<String> = (0..=super::dto::MAX_STRATEGY_TARGETS)
+        .map(|i| i.to_string())
+        .collect();
+    assert_eq!(super::strategy_ids(&many), None);
+    assert_eq!(
+        super::strategy_ids(&many[..super::dto::MAX_STRATEGY_TARGETS]).map(|v| v.len()),
+        Some(super::dto::MAX_STRATEGY_TARGETS)
+    );
+
+    let body = |value: serde_json::Value| {
+        super::strategy_edit_parts(serde_json::from_value(value).expect("a body"))
+    };
+    let (targets, fields) = body(serde_json::json!({
+        "core": 1,
+        "targets": [{"id": "7", "revision": 1765400000000_i64}],
+        "fields": {"OrderSize": "25"}
+    }))
+    .expect("a valid save");
+    assert_eq!(targets, vec![(7, 1_765_400_000_000)]);
+    assert_eq!(fields, vec![("OrderSize".to_string(), "25".to_string())]);
+    let target = serde_json::json!({"id": "7", "revision": 1});
+    assert!(
+        body(serde_json::json!({"core": 1, "targets": [target, target], "fields": {"A": "1"}}))
+            .is_none()
+    );
+    assert!(body(serde_json::json!({"core": 1, "targets": [], "fields": {"A": "1"}})).is_none());
+    assert!(body(serde_json::json!({"core": 1, "targets": [target], "fields": {}})).is_none());
+    let long = "N".repeat(super::MAX_FIELD_NAME_BYTES + 1);
+    let mut long_fields = serde_json::Map::new();
+    long_fields.insert(long, "1".into());
+    assert!(
+        body(serde_json::json!({"core": 1, "targets": [target], "fields": long_fields})).is_none()
+    );
+    // A JSON number for the id is refused: it may already have been rounded.
+    assert!(
+        serde_json::from_value::<super::StrategyEditBody>(serde_json::json!({
+            "core": 1, "targets": [{"id": 7, "revision": 1}], "fields": {"A": "1"}
+        }))
+        .is_err()
+    );
 }

@@ -14,21 +14,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372036865775841",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372036866775844",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -40,14 +43,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372036868775850",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -66,21 +71,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037865778841",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037866778844",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -92,14 +100,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041865790841",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -118,21 +128,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037875778871",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037876778874",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -144,14 +157,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": false,
-              "pending": "pending"
+              "pending": "pending",
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041875790871",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -170,21 +185,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037885778901",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037886778904",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -196,14 +214,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041885790901",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": "timed_out"
+              "pending": "timed_out",
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -222,21 +242,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037895778931",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037896778934",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -248,14 +271,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041895790931",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -274,21 +299,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037905778961",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037906778964",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -300,14 +328,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041905790961",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -326,21 +356,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037915778991",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037916778994",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -352,14 +385,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041915790991",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -378,21 +413,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037925779021",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037926779024",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -404,14 +442,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041925791021",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -430,21 +470,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037935779051",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037936779054",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -456,14 +499,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041935791051",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -482,21 +527,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037945779081",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037946779084",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -508,14 +556,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041945791081",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -534,21 +584,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037955779111",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037956779114",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -560,14 +613,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041955791111",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -586,21 +641,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037965779141",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037966779144",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -612,14 +670,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041965791141",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -638,21 +698,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037975779171",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037976779174",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -664,14 +727,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041975791171",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -690,21 +755,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037985779201",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037986779204",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -716,14 +784,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041985791201",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -742,21 +812,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372037995779231",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372037996779234",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -768,14 +841,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372041995791231",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -794,21 +869,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038005779261",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038006779264",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -820,14 +898,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042005791261",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -846,21 +926,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038015779291",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038016779294",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -872,14 +955,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042015791291",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -898,21 +983,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038025779321",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038026779324",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -924,14 +1012,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042025791321",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -950,21 +1040,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038035779351",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038036779354",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -976,14 +1069,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042035791351",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1002,21 +1097,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038045779381",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038046779384",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1028,14 +1126,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042045791381",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1054,21 +1154,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038055779411",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038056779414",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1080,14 +1183,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042055791411",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1106,21 +1211,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038065779441",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038066779444",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1132,14 +1240,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042065791441",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1158,21 +1268,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038075779471",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038076779474",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1184,14 +1297,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042075791471",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1210,21 +1325,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038085779501",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038086779504",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1236,14 +1354,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042085791501",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1262,21 +1382,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038095779531",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038096779534",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1288,14 +1411,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042095791531",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1314,21 +1439,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038105779561",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038106779564",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1340,14 +1468,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042105791561",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1366,21 +1496,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038115779591",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038116779594",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1392,14 +1525,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042115791591",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1418,21 +1553,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038125779621",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038126779624",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1444,14 +1582,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042125791621",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1470,21 +1610,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038135779651",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038136779654",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1496,14 +1639,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042135791651",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1522,21 +1667,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038145779681",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038146779684",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1548,14 +1696,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042145791681",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1574,21 +1724,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038155779711",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038156779714",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1600,14 +1753,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042155791711",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1626,21 +1781,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038165779741",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038166779744",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1652,14 +1810,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042165791741",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1678,21 +1838,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038175779771",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038176779774",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1704,14 +1867,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042175791771",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1730,21 +1895,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038185779801",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038186779804",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1756,14 +1924,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042185791801",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1782,21 +1952,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038195779831",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038196779834",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1808,14 +1981,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042195791831",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1834,21 +2009,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038205779861",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038206779864",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1860,14 +2038,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042205791861",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1886,21 +2066,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038215779891",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038216779894",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1912,14 +2095,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042215791891",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1938,21 +2123,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038225779921",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038226779924",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -1964,14 +2152,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042225791921",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -1990,21 +2180,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038235779951",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038236779954",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2016,14 +2209,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042235791951",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2042,21 +2237,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038245779981",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038246779984",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2068,14 +2266,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042245791981",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2094,21 +2294,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038255780011",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038256780014",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2120,14 +2323,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042255792011",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2146,21 +2351,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038265780041",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038266780044",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2172,14 +2380,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042265792041",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2198,21 +2408,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038275780071",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038276780074",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2224,14 +2437,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042275792071",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2250,21 +2465,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038285780101",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038286780104",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2276,14 +2494,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042285792101",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2302,21 +2522,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038295780131",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038296780134",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2328,14 +2551,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042295792131",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2354,21 +2579,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038305780161",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038306780164",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2380,14 +2608,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042305792161",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2406,21 +2636,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038315780191",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038316780194",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2432,14 +2665,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042315792191",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2458,21 +2693,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038325780221",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038326780224",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2484,14 +2722,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042325792221",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2510,21 +2750,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038335780251",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038336780254",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2536,14 +2779,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042335792251",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2562,21 +2807,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038345780281",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038346780284",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2588,14 +2836,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042345792281",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2614,21 +2864,24 @@
               "name": "Demo Strategy 01",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038355780311",
               "name": "Demo Strategy 02",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038356780314",
               "name": "Demo Strategy 03",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2640,14 +2893,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042355792311",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }
@@ -2666,21 +2921,24 @@
               "name": "Demo Strategy 01",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonShot"
             },
             {
               "id": "9223372038365780341",
               "name": "Demo Strategy 02",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "DropsDetection"
             },
             {
               "id": "9223372038366780344",
               "name": "Demo Strategy 03",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Delta"
             }
           ]
         },
@@ -2692,14 +2950,16 @@
               "name": "Demo Strategy 04",
               "checked": true,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "MoonStrike"
             },
             {
               "id": "9223372042365792341",
               "name": "Demo Strategy 05",
               "checked": false,
               "wanted": null,
-              "pending": null
+              "pending": null,
+              "kind": "Pump Detection"
             }
           ]
         }

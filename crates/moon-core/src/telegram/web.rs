@@ -12,7 +12,8 @@
 //! Routes: `POST /api/session`, `POST /api/report`, `POST /api/cores`,
 //! `POST /api/orders`, `POST /api/order/cancel`, `POST /api/panic`, `POST /api/core/switch`,
 //! `POST /api/cores/switch`, `POST /api/core/cancel_all`, `POST /api/trades`,
-//! `POST /api/strategies`, `POST /api/strategy/toggle`, `POST /api/core/reconnect`,
+//! `POST /api/strategies`, `POST /api/strategy/toggle`, the strategy editor's
+//! `POST /api/strategy/params` and `POST /api/strategy/edit`, `POST /api/core/reconnect`,
 //! `POST /api/notify`, `POST /api/notify/save`, `POST /api/trade/ticks`,
 //! `POST /api/order/ticks`, `POST /api/coin/ticks`, `POST /api/coin/history`, `POST /api/detects`,
 //! the chart's market reads
@@ -61,7 +62,7 @@ pub use live::LiveFeed;
 use dto::{
     ChartMarketDto, ChartTradeDto, CommandResultDto, CoreSwitchDto, CoresDto, MarketsDto,
     OrderLineDto, OrdersDto, ReportDto, ReportPeriodDto, ScopeResultDto, StrategiesDto,
-    TradeSideDto, TradesDto,
+    StrategyEditResultDto, StrategyParamsDto, TradeSideDto, TradesDto,
 };
 
 const INDEX_HTML: &str = include_str!("web/index.html");
@@ -362,6 +363,35 @@ pub enum MiniAppApiRequest {
         on: bool,
         /// One-shot typed reply for the HTTP handler.
         reply: SyncSender<Result<CommandResultDto, MiniAppApiError>>,
+    },
+    /// Read the editor of one strategy, or of a selection of strategies on one core.
+    StrategyParams {
+        /// Signed identity that passed pairing.
+        identity: SignedInitData,
+        /// Paired chat id.
+        chat_id: i64,
+        /// Core that owns the strategies.
+        core: u64,
+        /// 1..=[`dto::MAX_STRATEGY_TARGETS`] distinct strategy ids, in the page's order.
+        ids: Vec<u64>,
+        /// One-shot typed reply for the HTTP handler.
+        reply: SyncSender<Result<StrategyParamsDto, MiniAppApiError>>,
+    },
+    /// Save settings of one or more strategies of one core, each guarded by the revision the
+    /// page read. Nothing is sent unless every strategy and every value passes.
+    StrategyEdit {
+        /// Signed identity that passed pairing.
+        identity: SignedInitData,
+        /// Paired chat id.
+        chat_id: i64,
+        /// Core that owns the strategies.
+        core: u64,
+        /// `(strategy id, revision read)`, distinct ids, 1..=[`dto::MAX_STRATEGY_TARGETS`].
+        targets: Vec<(u64, i64)>,
+        /// `(setting name, value text)` to set on every target, at least one.
+        fields: Vec<(String, String)>,
+        /// One-shot typed reply for the HTTP handler.
+        reply: SyncSender<Result<StrategyEditResultDto, MiniAppApiError>>,
     },
     /// Reconnect one core. Nothing is sent for an unknown core.
     CoreReconnect {
@@ -677,6 +707,88 @@ struct StrategyToggleBody {
     #[serde(deserialize_with = "dto::id_text::deserialize")]
     id: u64,
     on: bool,
+}
+
+/// Body of `POST /api/strategy/params`. Unknown fields are rejected.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrategyParamsBody {
+    core: u64,
+    /// Strategy ids as decimal strings, as the strategies route sends them.
+    ids: Vec<String>,
+}
+
+/// One target of `POST /api/strategy/edit`. Unknown fields are rejected.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrategyEditTargetBody {
+    #[serde(deserialize_with = "dto::id_text::deserialize")]
+    id: u64,
+    revision: i64,
+}
+
+/// Body of `POST /api/strategy/edit`. Unknown fields are rejected.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrategyEditBody {
+    core: u64,
+    targets: Vec<StrategyEditTargetBody>,
+    fields: std::collections::BTreeMap<String, String>,
+}
+
+/// Longest strategy setting name accepted by `POST /api/strategy/edit`, in bytes.
+const MAX_FIELD_NAME_BYTES: usize = 64;
+
+/// Strategy ids of an editor read: distinct, 1..=[`dto::MAX_STRATEGY_TARGETS`].
+///
+/// Returns:
+///     The parsed ids in the page's order, or `None` for an empty, oversized, duplicated or
+///     unparsable list.
+fn strategy_ids(ids: &[String]) -> Option<Vec<u64>> {
+    if ids.is_empty() || ids.len() > dto::MAX_STRATEGY_TARGETS {
+        return None;
+    }
+    let mut out = Vec::with_capacity(ids.len());
+    for text in ids {
+        let id: u64 = text.parse().ok()?;
+        if out.contains(&id) {
+            return None;
+        }
+        out.push(id);
+    }
+    Some(out)
+}
+
+/// `(targets, fields)` of a strategy save, as [`MiniAppApiRequest::StrategyEdit`] carries them.
+type StrategyEditParts = (Vec<(u64, i64)>, Vec<(String, String)>);
+
+/// A strategy save checked for shape: distinct targets within the cap, at least one setting,
+/// every name a short non-empty identifier.
+///
+/// Returns:
+///     `(targets, fields)` for the consumer, or `None` when the body breaks a bound.
+fn strategy_edit_parts(body: StrategyEditBody) -> Option<StrategyEditParts> {
+    if body.targets.is_empty()
+        || body.targets.len() > dto::MAX_STRATEGY_TARGETS
+        || body.fields.is_empty()
+    {
+        return None;
+    }
+    let mut targets: Vec<(u64, i64)> = Vec::with_capacity(body.targets.len());
+    for target in &body.targets {
+        if targets.iter().any(|(id, _)| *id == target.id) {
+            return None;
+        }
+        targets.push((target.id, target.revision));
+    }
+    if body
+        .fields
+        .keys()
+        .any(|name| name.is_empty() || name.len() > MAX_FIELD_NAME_BYTES)
+    {
+        return None;
+    }
+    Some((targets, body.fields.into_iter().collect()))
 }
 
 /// Body of `POST /api/core/reconnect`. Unknown fields are rejected.
@@ -1272,6 +1384,38 @@ impl App {
                     })
                 })
             }
+            (&Method::POST, "/api/strategy/params") => {
+                self.handle_api(request, |identity, chat_id, body, reply| {
+                    let parsed = serde_json::from_value::<StrategyParamsBody>(body)
+                        .map_err(|_| status_response(StatusCode::BAD_REQUEST, "json"))?;
+                    let ids = strategy_ids(&parsed.ids)
+                        .ok_or_else(|| status_response(StatusCode::BAD_REQUEST, "json"))?;
+                    Ok(MiniAppApiRequest::StrategyParams {
+                        identity,
+                        chat_id,
+                        core: parsed.core,
+                        ids,
+                        reply,
+                    })
+                })
+            }
+            (&Method::POST, "/api/strategy/edit") => {
+                self.handle_api(request, |identity, chat_id, body, reply| {
+                    let parsed = serde_json::from_value::<StrategyEditBody>(body)
+                        .map_err(|_| status_response(StatusCode::BAD_REQUEST, "json"))?;
+                    let core = parsed.core;
+                    let (targets, fields) = strategy_edit_parts(parsed)
+                        .ok_or_else(|| status_response(StatusCode::BAD_REQUEST, "json"))?;
+                    Ok(MiniAppApiRequest::StrategyEdit {
+                        identity,
+                        chat_id,
+                        core,
+                        targets,
+                        fields,
+                        reply,
+                    })
+                })
+            }
             (&Method::POST, "/api/core/reconnect") => {
                 self.handle_api(request, |identity, chat_id, body, reply| {
                     let parsed = serde_json::from_value::<CoreReconnectBody>(body)
@@ -1335,6 +1479,8 @@ impl App {
                 | "/api/trades"
                 | "/api/strategies"
                 | "/api/strategy/toggle"
+                | "/api/strategy/params"
+                | "/api/strategy/edit"
                 | "/api/core/reconnect"
                 | "/api/notify"
                 | "/api/notify/save",
@@ -1686,6 +1832,8 @@ const API_ROUTES: &[&str] = &[
     "/api/trades",
     "/api/strategies",
     "/api/strategy/toggle",
+    "/api/strategy/params",
+    "/api/strategy/edit",
     "/api/core/reconnect",
     "/api/notify",
     "/api/notify/save",

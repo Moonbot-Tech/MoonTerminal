@@ -401,8 +401,10 @@ impl Poll {
             // owner's FIFO queue behind them, and the owner runs each write before the next item.
             // A live socket's admission as well: each socket hands over a feed of its own. And the
             // tick chart's minute history, asked about once a minute (once more early when the tape
-            // outruns it).
+            // outruns it). And the strategy editor's read, sent on open, reload and save, and every 2 s
+            // while a sent edit waits for its core.
             read @ (MiniAppApiRequest::ChartMarket { .. }
+            | MiniAppApiRequest::StrategyParams { .. }
             | MiniAppApiRequest::MarketsSearch { .. }
             | MiniAppApiRequest::ChartIntent { .. }
             | MiniAppApiRequest::LiveOpen { .. }

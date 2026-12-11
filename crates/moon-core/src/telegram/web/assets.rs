@@ -105,6 +105,7 @@ pub(super) const ASSETS: &[Asset] = &[
     js!("js/tabs/sheets/trade-sheet.js"),
     js!("js/tabs/shell.js"),
     js!("js/tabs/strategies.js"),
+    js!("js/tabs/strategy-editor.js"),
     js!("js/tabs/trades.js"),
     js!("js/trade/bar.js"),
     js!("js/trade/market.js"),

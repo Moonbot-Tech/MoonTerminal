@@ -343,6 +343,7 @@ pub(super) fn build_strategies(
                 let strategy = StrategyDto {
                     id: row.id,
                     name: row.name.clone(),
+                    kind: row.kind.clone(),
                     checked: row.checked,
                     active: row.active,
                     wanted: pending.and(entry.map(|(wanted, ..)| *wanted)),

@@ -10,7 +10,8 @@
 //! here too, on the terminal's own rules from `moon_app::manual_trading`: it goes only to a
 //! connected core, and every money number in it is computed by the code the terminal's chart
 //! uses. The manual-trading views over the Mini App's state are built here and nowhere else in the
-//! bot, so the session calls they make stay inside this module as well.
+//! bot, so the session calls they make stay inside this module as well. So does the Mini App
+//! strategy editor's save (`strategy_edit`): its values are checked by the editor, its send is here.
 
 use std::time::Instant;
 
@@ -367,6 +368,35 @@ pub(crate) fn strategy_toggle(
         .mini_strategy_wanted
         .insert((core, id), (on, now, ack_before, rev_before));
     Ok(())
+}
+
+/// Send settings edits to `core`'s strategies through the terminal's own Apply
+/// (`SessionManager::edit_strategies`), so the core replays its guards and every terminal sees
+/// the edit. The caller has already checked the values against the strategies it read (the Mini
+/// App's editor, `mini_app::strategy_params`); this is the owner gate and the send.
+///
+/// Returns:
+///     `Ok` once sent. A core the owner does not see is `NotFound`; a disconnected one,
+///     `Offline`; a refused send, `Unavailable`.
+pub(crate) fn strategy_edit(
+    host: &mut dyn TgHost,
+    chat: i64,
+    core: CoreId,
+    edits: Vec<(u64, Vec<(String, String)>)>,
+) -> Result<(), Refusal> {
+    owner(host, chat)?;
+    if !known(host, core) {
+        return Err(Refusal::NotFound);
+    }
+    if !host.session().core_run_state(core).online {
+        return Err(Refusal::Offline);
+    }
+    host.session_mut()
+        .edit_strategies(core, edits)
+        .map_err(|error| {
+            log::warn!("strategy edit on core {core} failed: {error:#}");
+            Refusal::Unavailable
+        })
 }
 
 /// Whether a toggle of `core`'s strategy `id` is still on its way: sent and neither echoed by the
