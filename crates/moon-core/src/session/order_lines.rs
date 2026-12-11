@@ -115,8 +115,14 @@ fn price_eps(p: f32) -> f32 {
 
 /// Constrains a wire-supplied line start to the order's own lifetime, or reports it as absent.
 ///
-/// A line cannot begin before the order that owns it, nor in the future: the core clock may lead
-/// the local one, and a start past the right edge degenerates the segment. `0.0` means the wire
+/// A line cannot begin before the order that owns it, nor past the HORIZON the caller passes as
+/// `now_ms`. For a live row that is the local wall clock: the core clock may lead the local one,
+/// and a start past the live right edge degenerates a segment that runs on to that edge. For a
+/// terminal (`job_is_done`) row the caller passes an unbounded horizon (`f64::INFINITY`), because
+/// such a row's lines end on the wire close and the row may leave the snapshot before the local
+/// clock catches up. Its starts are therefore the raw wire times and, while a leading core clock
+/// is not yet reached, may sit right of the live edge — exactly where its entry fill mark sits.
+/// `0.0` means the wire
 /// carries no usable time, which [`LineTrace::update`] turns back into "start here and now" — the
 /// behaviour every line had before these times were read.
 ///
@@ -133,7 +139,8 @@ fn price_eps(p: f32) -> f32 {
 ///     wire_ms: Leg time from the core in Unix milliseconds; zero, negative, NaN, or infinite
 ///         means absent.
 ///     create_ms: Order creation, already clamped, as the earliest admissible start.
-///     now_ms: Local wall clock as the latest admissible start.
+///     now_ms: The horizon, the latest admissible start: the local wall clock for a live row,
+///         `f64::INFINITY` for a terminal row.
 ///
 /// Returns:
 ///     The clamped start, or `0.0` when `wire_ms` carries nothing usable.
@@ -166,7 +173,8 @@ fn wire_line_start(wire_ms: f64, create_ms: f64, now_ms: f64) -> f64 {
 ///     floor_ms: The floor handed to [`wire_line_start`] beside it.
 ///     floor_folded: Whether the floor itself is a fold. Every start bounded below by a folded floor
 ///         is at or after `now_ms`, so it is a stand-in too.
-///     now_ms: Local wall clock.
+///     now_ms: The horizon handed to [`wire_line_start`] beside it: the local wall clock for a
+///         live row, `f64::INFINITY` (nothing ever folds) for a terminal row.
 ///
 /// Returns:
 ///     `true` when the start [`wire_line_start`] derives is a stand-in; `false` when it is the wire's
