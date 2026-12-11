@@ -1,5 +1,28 @@
 use super::*;
 
+/// The rate-cache keys a batch of report inputs needs: one `(quote ordinal, minute)` per input
+/// whose valuation minute closed before `current` and whose quote is a known report currency.
+///
+/// Args:
+///     axis: Per-core time axis the valuation minutes are resolved against.
+///     inputs: Report inputs of one batch.
+///     current: The current UTC minute; a minute at or after it is still open.
+///
+/// Returns:
+///     The distinct keys in ascending order, the shape `cached_rates` reads in chunks.
+fn closed_rate_keys(axis: &ReportAxis, inputs: &[TradeInput], current: i64) -> Vec<(i64, i64)> {
+    inputs
+        .iter()
+        .filter(|input| {
+            valuation_minute(axis, input) < current
+                && crate::db::QuoteCurrency::from_report_ordinal(input.quote_ordinal).is_some()
+        })
+        .map(|input| (input.quote_ordinal, valuation_minute(axis, input)))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
+}
+
 /// Prepare cached rows together; unresolved rates still follow the canonical resolver.
 ///
 /// Returns the ready identities and whether any monetary value changed. The caller groups
@@ -11,16 +34,7 @@ pub(in crate::db::valuation::worker) fn prepare_ready_trades(
     inputs: &[TradeInput],
 ) -> Result<(BTreeSet<(i64, i64, i64)>, bool), FaultCause> {
     let current = current_minute_utc();
-    let keys = inputs
-        .iter()
-        .filter(|input| {
-            valuation_minute(axis, input) < current
-                && crate::db::QuoteCurrency::from_report_ordinal(input.quote_ordinal).is_some()
-        })
-        .map(|input| (input.quote_ordinal, valuation_minute(axis, input)))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
+    let keys = closed_rate_keys(axis, inputs, current);
     let rates = super::super::cached_rates(store, &keys).map_err(super::super::store_fault)?;
     let ready = inputs
         .iter()
@@ -338,16 +352,7 @@ pub(in crate::db::valuation::worker) fn resolve_rates(
     let mut groups: BTreeMap<(i64, &'static str), BTreeMap<i64, i64>> = BTreeMap::new();
     let mut outcome = PrefetchOutcome::default();
     let mut seen = BTreeSet::new();
-    let keys = inputs
-        .iter()
-        .filter(|input| {
-            valuation_minute(axis, input) < current
-                && crate::db::QuoteCurrency::from_report_ordinal(input.quote_ordinal).is_some()
-        })
-        .map(|input| (input.quote_ordinal, valuation_minute(axis, input)))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
+    let keys = closed_rate_keys(axis, inputs, current);
     let cached =
         crate::db::valuation::cached_rates(store, &keys).map_err(|error| PrefetchError {
             fault: crate::db::valuation::store_fault(error),
