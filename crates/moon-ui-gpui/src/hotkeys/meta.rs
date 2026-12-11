@@ -212,6 +212,10 @@ pub fn key_slot_meta(slot: KeySlot) -> SlotMeta {
         // Placed at the pointer's price, and refused unless the pointer is inside the order-book
         // zone (`ChartPanel::place_order_at_pos`).
         S::NewLong | S::NewShort => meta(Shared, Scope::BOOK),
+        // Moonbot's New Long proper: `hotkeys::apply`'s target, like Panic Sell, priced from the
+        // quote instead of the pointer. Local, because nothing writes these two rows: the Moonbot
+        // import and the core pull both map Moonbot's NewLong/NewShort onto the cursor rows above.
+        S::MarketEntryLong | S::MarketEntryShort => meta(Local, AIMED),
         // Addresses the core, not a chart: every market of the window's active core at once.
         S::CancelAllBuys => meta(Shared, Scope::WINDOW),
         // Every connected core, whichever chart window has the keyboard (the trade-detail window

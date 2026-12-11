@@ -4,7 +4,7 @@ use super::layout::us_letter;
 use gpui::Keystroke;
 use moon_core::config::HotkeysConfig;
 
-use super::{binding_id, same_binding};
+use super::{binding_id, market_entry_price, same_binding};
 
 /// Pins what the layout translation must NOT touch.
 ///
@@ -439,4 +439,62 @@ fn the_default_toggle_live_binding_is_space_and_types_inside_a_field() {
         prefer_character_input: false,
     };
     assert_eq!(resolve(&typing, &config, true), None);
+}
+
+/// Pins Moonbot's New Long pricing (#1398): the worse side for the trader of the touch and the last
+/// trade, moved through the book by 0.3% on futures and 2% on spot.
+///
+/// Plausible breakage: taking `min` for a long (or `max` for a short) prices the order on the near
+/// side of a moving market, and multiplying a short's price instead of dividing it puts the limit
+/// ABOVE the bid — both leave a resting order where the trader asked for a fill.
+#[test]
+fn market_entry_crosses_the_worse_of_touch_and_last() {
+    let close = |got: Option<f64>, want: f64| {
+        let got = got.expect("a price");
+        assert!((got - want).abs() < 1e-9, "{got} != {want}");
+    };
+    // Long, futures: max(100, 101) * 1.003.
+    close(
+        market_entry_price(false, true, Some(100.0), Some(101.0)),
+        101.303,
+    );
+    // Long, spot: max(102, 101) * 1.02.
+    close(
+        market_entry_price(false, false, Some(102.0), Some(101.0)),
+        104.04,
+    );
+    // Short, futures: min(99, 98) / 1.003.
+    close(
+        market_entry_price(true, true, Some(99.0), Some(98.0)),
+        98.0 / 1.003,
+    );
+    // Short, spot: min(97, 98) / 1.02.
+    close(
+        market_entry_price(true, false, Some(97.0), Some(98.0)),
+        97.0 / 1.02,
+    );
+}
+
+/// The touch is required and the last trade optional: an unusable last is left out, an unusable
+/// touch refuses the press.
+///
+/// Plausible breakage: pricing off the last trade alone, which can leave a long resting below the
+/// ask and measures its stop from that invented price — on spot a 1% stop then sits above the
+/// market and fires at once; treating a missing bid as `0.0` gives a short an order at price zero.
+#[test]
+fn market_entry_needs_the_touch_and_tolerates_a_missing_last() {
+    assert_eq!(
+        market_entry_price(false, true, Some(200.0), None),
+        Some(200.0 * 1.003)
+    );
+    assert_eq!(
+        market_entry_price(true, false, Some(50.0), Some(f64::NAN)),
+        Some(50.0 / 1.02)
+    );
+    assert_eq!(market_entry_price(false, true, None, Some(200.0)), None);
+    assert_eq!(market_entry_price(true, true, Some(0.0), Some(50.0)), None);
+    assert_eq!(
+        market_entry_price(false, false, Some(f64::NAN), Some(10.0)),
+        None
+    );
 }

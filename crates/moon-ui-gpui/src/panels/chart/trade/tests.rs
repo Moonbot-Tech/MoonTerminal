@@ -224,16 +224,17 @@ fn every_gesture_binding_answers_exactly_the_presses_it_names() {
     }
 }
 
-/// WHICH presses answer two bindings at once — the overlap the settings page cannot show today.
+/// WHICH presses answer two bindings at once — the overlap the settings page captions as a twin.
 ///
 /// A modified DOUBLE click also satisfies the single-click binding of the same modifier, because
 /// `Ctrl+Left` is defined as "left button with Control held", at any count. So `CTRL_Click` and
 /// `CTRL_Dbl` on two different slots both accept the user's second press, and which one acts is
-/// decided by the order of branches in `mouse_down_left` — nothing in Settings says so.
+/// decided by the order of branches in `mouse_down_left`.
 ///
-/// Pinned as a fact, not as a defect: this is what the conflict indicator (docs-internal/
-/// HOTKEYS_UNIFIED_PLAN.md) has to report, and it is what a change to `gesture_matches` must not
-/// widen. Everything NOT listed here stays unambiguous.
+/// Pinned as a fact, not as a defect: the settings page reports exactly these pairs through
+/// `MouseGestureBinding::single_twin` (`settings::hotkeys::clash`), checked at the end of this
+/// test, and a change to `gesture_matches` must not widen them. Everything NOT listed here stays
+/// unambiguous.
 #[test]
 fn only_the_modified_doubles_overlap_their_single_click_twins() {
     use MouseGestureBinding as G;
@@ -285,6 +286,24 @@ fn only_the_modified_doubles_overlap_their_single_click_twins() {
             }
         }
     }
+
+    // The settings page reads these overlaps through `MouseGestureBinding::single_twin` to warn
+    // about a double-click row whose first click performs another row. Its table must be exactly
+    // this one, or the page warns about a pair that does not overlap — or stays silent about one.
+    for (_, _, _, both) in &known {
+        let (single, double) = (both[0], both[1]);
+        assert_eq!(double.single_twin(), Some(single), "{double:?}");
+        assert_eq!(single.double_twin(), Some(double), "{single:?}");
+    }
+    let twins = G::TERMINAL
+        .into_iter()
+        .filter(|g| g.single_twin().is_some())
+        .count();
+    assert_eq!(
+        twins,
+        known.len(),
+        "the vocabulary names a twin the matcher does not overlap"
+    );
 }
 
 /// Pins which of the four placement gestures a press satisfies, and that a pending is a SEPARATE
