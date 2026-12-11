@@ -373,8 +373,9 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A directory of this machine removed when it goes out of scope, whichever way.
-struct DropDir(PathBuf);
+/// A directory of this machine removed when it goes out of scope, whichever way. Shared with
+/// the station update, which fetches a release here when the server has no binary of its own.
+pub(crate) struct DropDir(pub(crate) PathBuf);
 
 impl Drop for DropDir {
     fn drop(&mut self) {

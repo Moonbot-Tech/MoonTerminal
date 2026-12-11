@@ -42,6 +42,12 @@ pub enum StationError {
     LinuxNotOwner,
     /// The Linux update failed on the server; the error's context is the helper's words.
     LinuxFailed,
+    /// A setup that stopped part way: no station binary and no `station.toml` on the server.
+    /// Only "Set up again" finishes it — an update alone has no cores to start the station with.
+    InstallUnfinished,
+    /// The station was removed from this server on purpose ("Remove the station", here or from
+    /// another terminal): "Set up again" leaves it removed rather than give its core keys back.
+    StationRemoved,
 }
 
 impl std::fmt::Display for StationError {
@@ -78,6 +84,12 @@ impl std::fmt::Display for StationError {
                 Self::LinuxNothing => "there is nothing to install",
                 Self::LinuxNotOwner => "a MoonBot core keeps this server's Linux packages",
                 Self::LinuxFailed => "the Linux update failed",
+                Self::InstallUnfinished => {
+                    "the station's setup did not finish on this server: run setup again"
+                }
+                Self::StationRemoved => {
+                    "the station was removed from this server on purpose; nothing was changed"
+                }
                 Self::CoreMissing(_) | Self::CoreWithoutKey(_) => unreachable!(),
             }),
         }

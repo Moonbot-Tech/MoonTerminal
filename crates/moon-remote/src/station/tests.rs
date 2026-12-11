@@ -1688,3 +1688,28 @@ fn tape_switches_sent_to_a_pre_switch_station_fail_at_once() {
         TapeVerdict::Pending
     );
 }
+
+/// A dropped first install leaves `bin=none` and `config=no` in the helper's status, and only
+/// those lines mark it unfinished: an answer that lacks them — an unexpected helper, a cut-off
+/// read — must read as complete, or "Set up again" would send an install over a working station.
+#[test]
+fn install_gap_comes_only_from_the_helpers_own_none_lines() {
+    let dropped = "active=activating\nenabled=enabled\nbin=none\nconfig=no\ncreds=\ntoken=no\n";
+    assert_eq!(
+        InstallGap::of(dropped),
+        InstallGap {
+            binary: true,
+            config: true
+        }
+    );
+    let binary_only = "bin=none\nconfig=yes\ncreds=core-3\n";
+    let gap = InstallGap::of(binary_only);
+    assert!(gap.binary && !gap.config);
+    let working = format!(
+        "active=active\nbin={}\nconfig=yes\ncreds=core-3\n",
+        "a".repeat(64)
+    );
+    assert!(InstallGap::of(&working).is_complete());
+    assert!(InstallGap::of("").is_complete());
+    assert!(InstallGap::of("active=active\nenabled=enabled\n").is_complete());
+}

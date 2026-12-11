@@ -107,6 +107,8 @@ fn station_error(kind: &StationError) -> String {
         StationError::LinuxNothing => t!("station.error.LinuxNothing").to_string(),
         StationError::LinuxNotOwner => t!("station.error.LinuxNotOwner").to_string(),
         StationError::LinuxFailed => t!("station.error.LinuxFailed").to_string(),
+        StationError::InstallUnfinished => t!("station.error.InstallUnfinished").to_string(),
+        StationError::StationRemoved => t!("station.error.StationRemoved").to_string(),
     }
 }
 

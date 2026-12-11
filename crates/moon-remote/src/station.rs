@@ -1463,14 +1463,19 @@ fn commit_cores_config(
 /// `update-from-release` has the installed binary find the release and download it, checked
 /// against its immutable digest, then installs it as `update` does — a restart that must stay up,
 /// or the previous binary back. The same the bot's "Update" starts through its request file.
+/// A server with no binary at all is given the release by the terminal instead
+/// ([`install_missing_from_release`]); one that has no `station.toml` either is a setup that
+/// stopped part way, which "Set up again" finishes ([`StationError::InstallUnfinished`]).
 pub fn update_from_release(target: &Target, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     let conn = admin_conn(target)?;
     let status = current_helper_status(&conn)?;
-    anyhow::ensure!(
-        script::value(&status, "bin") != Some("none"),
-        "no station is installed on {} yet",
-        target.addr()
-    );
+    let gap = InstallGap::of(&status);
+    if gap.binary {
+        // Restarted without a configuration the station would not stay up, and the health check
+        // would fail an install that is only missing its cores.
+        anyhow::ensure!(!gap.config, StationError::InstallUnfinished);
+        return install_missing_from_release(target, &conn, say);
+    }
     // The connection, not the update, failed — an error, or an end without an exit status: the
     // update goes on without it (the helper detaches the restart), and what the server says it
     // did is the answer, read through a new one.
@@ -1519,6 +1524,137 @@ pub fn update_from_release(target: &Target, say: &mut dyn FnMut(Progress)) -> an
             },
         ));
     }
+    Ok(())
+}
+
+/// Install the latest release on a server whose station binary is missing (`bin=none`): a setup
+/// whose binary step never landed, or a binary deleted by hand, leaves the unit restarting on
+/// nothing (`203/EXEC`), and `update-from-release` cannot help — it runs the installed binary to
+/// find the release. "Set up again" keeps the binary as it is, so without this nothing in the
+/// terminal could put one back. The release is fetched here for the server's architecture and
+/// checked against its digest, as the setup does, then sent through the helper's `update`: an
+/// enabled unit is restarted on it and must stay up; a removed station is refused there.
+fn install_missing_from_release(
+    target: &Target,
+    conn: &AdminConn,
+    say: &mut dyn FnMut(Progress),
+) -> anyhow::Result<()> {
+    say(Progress::Diagnostic(
+        "no station binary on the server: installing the latest release".to_owned(),
+    ));
+    let (_dir, file) = fetch_release_binary(conn, say)?;
+    let app = app_key::load_or_create()?;
+    crate::setup::install_station(target, conn.user(), &app, conn.fingerprint(), &file, say)
+}
+
+/// The latest release's station binary for this server's architecture (`uname -m`), downloaded
+/// and checked against its published digest as the first install does. The file lives in the
+/// returned directory, which is removed when it goes out of scope.
+fn fetch_release_binary(
+    conn: &AdminConn,
+    say: &mut dyn FnMut(Progress),
+) -> anyhow::Result<(crate::setup::DropDir, std::path::PathBuf)> {
+    let arch = script::checked(conn.run("uname -m", &[], STEP_TIMEOUT)?)?.stdout_text();
+    // Its own directory per process.
+    let dir = crate::setup::DropDir(
+        std::env::temp_dir().join(format!("moon-station-update-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let file = crate::release::fetch_station(arch.trim(), &dir.0, say)?;
+    Ok((dir, file))
+}
+
+/// What a setup that stopped part way left out on the server, as the helper's `status` reports
+/// it: the station binary (`bin=none`) and its `station.toml` (`config=no`). The first install
+/// sends both last — the binary, then the cores with the configuration — so a dropped install
+/// leaves exactly these two behind, with everything else in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstallGap {
+    /// No station binary on the server.
+    pub binary: bool,
+    /// No `station.toml`: no cores, so nothing for the station to run.
+    pub config: bool,
+}
+
+impl InstallGap {
+    /// Read from the helper's status lines. A status without a line counts as present, so an
+    /// unexpected answer never sends an install over a working station.
+    fn of(status: &str) -> Self {
+        Self {
+            binary: script::value(status, "bin") == Some("none"),
+            config: script::value(status, "config") == Some("no"),
+        }
+    }
+
+    /// Nothing left out: the installation finished.
+    pub fn is_complete(&self) -> bool {
+        !self.binary && !self.config
+    }
+}
+
+/// What the installation on `target` still lacks, after the helper there is current.
+pub fn install_gap(target: &Target) -> anyhow::Result<InstallGap> {
+    let conn = admin_conn(target)?;
+    Ok(InstallGap::of(&current_helper_status(&conn)?))
+}
+
+/// The marker the helper's `remove-station` leaves (its `$REMOVED`): the station was taken off
+/// this server on purpose. The setup's `service` step deletes it, so it must be read before a
+/// setup runs.
+const REMOVED_MARKER: &str = "/etc/moon-station/removed";
+
+/// Whether the station on `target` was removed on purpose ("Remove the station", from this
+/// terminal or another). Its configuration is gone then, exactly as after an install that never
+/// sent one, and the marker is the only difference: a removed station must not get its core keys
+/// back from a setup run again.
+///
+/// `None` when sudo still wants the old administrator password (a server from before key-only
+/// sudo): such a server cannot carry the marker — removing needs the current helper, which only a
+/// setup puts there, and that setup moves sudo to the key. An error for anything else that keeps
+/// the marker unread (a dropped connection): never a "no".
+pub fn removed_on_purpose(target: &Target) -> anyhow::Result<Option<bool>> {
+    let conn = admin_conn(target)?;
+    let sudo = conn.run("sudo -n true", &[], STEP_TIMEOUT)?;
+    if sudo.status.is_some() && !sudo.ok() {
+        return Ok(None);
+    }
+    let out = conn.run(
+        &format!(
+            "sudo -n sh -c 'if test -e {REMOVED_MARKER}; then echo removed=yes; \
+             else echo removed=no; fi'"
+        ),
+        &[],
+        STEP_TIMEOUT,
+    )?;
+    let text = script::checked(out)?.stdout_text();
+    match script::value(&text, "removed") {
+        Some("yes") => Ok(Some(true)),
+        Some("no") => Ok(Some(false)),
+        _ => anyhow::bail!("the removal marker could not be read: {}", text.trim()),
+    }
+}
+
+/// Put the latest release's station binary on a server that has none, without starting it: the
+/// helper's `install-bin` (checked against the digest, under its lock, refused on a removed
+/// station). For finishing a setup that stopped part way — the core push after it starts the
+/// station, and reads what this binary supports before it writes the configuration.
+pub fn install_release_binary(
+    target: &Target,
+    say: &mut dyn FnMut(Progress),
+) -> anyhow::Result<()> {
+    let conn = admin_conn(target)?;
+    let (_dir, file) = fetch_release_binary(&conn, say)?;
+    let bytes = std::fs::read(&file).with_context(|| format!("read {}", file.display()))?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let out = script::checked(conn.run(
+        &script::helper("install-bin", &[&digest]),
+        &bytes,
+        script::APT_TIMEOUT,
+    )?)?;
+    for line in out.stdout_text().lines().filter(|l| !l.trim().is_empty()) {
+        say(Progress::Diagnostic(line.to_owned()));
+    }
+    say(Progress::step(Step::Install, "station binary installed"));
     Ok(())
 }
 

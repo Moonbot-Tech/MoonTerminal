@@ -663,7 +663,7 @@ telegram.server.update_to: "%{version} sürümüne güncelle"
 telegram.server.older_service: "Hizmet (%{station}) bu terminalden (%{terminal}) eski. Şu düğmeye basın: «%{button}»."
 telegram.server.update_hint: "İstasyonu GitHub'daki son MoonTerminal sürümünden kurar (SHA-256 denetlenir), yeniden başlatır ve denetler; ayakta kalmazsa önceki döner. Kurulu olandan yenisi yoksa hiçbir şey değişmez."
 telegram.server.resetup: "Yeniden kur"
-telegram.server.resetup_hint: "Sunucu kurulumunu yeniden çalıştırır: yardımcı betikleri ve birimi günceller. Eski bir sürümün kurduğu sunucu bir kez moon'un eski parolasını ister."
+telegram.server.resetup_hint: "Sunucu kurulumunu yeniden çalıştırır: yardımcı betikleri ve birimi günceller. Eski bir sürümün kurduğu sunucu bir kez moon'un eski parolasını ister. İlk kurulum yarıda kaldıysa onu tamamlar: istasyonu kurar, çekirdekleri gönderir ve başlatır; bot olduğu yerde kalır."
 telegram.server.logs: "Log"
 telegram.server.forget: "Sunucuyu unut"
 telegram.server.forget_hint: "Terminal sunucuyu ve anahtar parmak izini unutur; sunucunun kendisinde hiçbir şey değişmez. Sunucu yeniden kurulduktan sonra istasyonu yeniden kurmak için gerekir."
@@ -727,7 +727,7 @@ telegram.server.install_confirm: "Bu anahtara güven ve kur"
 
 telegram.server.chats_hint: "Sohbetleri kodla ekleyin; ilki sahibidir, diğerleri Sunucuda uygula'dan sonra atanmış çekirdekleri görür."
 telegram.server.cores_changed: "İstasyon değişti — listeyi yenileyip tekrar deneyin."
-telegram.server.cores_not_configured: "İstasyon yapılandırılmamış — yeniden kurun, ardından çekirdekleri gönderin."
+telegram.server.cores_not_configured: "İstasyon yapılandırılmamış. Kurulumu yarıda kaldıysa “Yeniden kur”a basın: kurulumu tamamlar ve çekirdekleri gönderir."
 
 # Settings redesign (phases 3-5)
 telegram.host.local: "Bot bu terminalde çalışıyor"

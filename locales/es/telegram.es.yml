@@ -663,7 +663,7 @@ telegram.server.update_to: "Actualizar a %{version}"
 telegram.server.older_service: "El servicio %{station} es anterior a este terminal %{terminal}: pulsa «%{button}»."
 telegram.server.update_hint: "Instala la estación desde la última versión de MoonTerminal en GitHub (SHA-256 comprobado), la reinicia y la comprueba; si no se mantiene, vuelve la anterior. Si no hay nada más nuevo que lo instalado, no cambia nada."
 telegram.server.resetup: "Configurar de nuevo"
-telegram.server.resetup_hint: "Repite la configuración del servidor: actualiza los scripts auxiliares y la unidad. Un servidor configurado por una versión anterior pedirá una vez la contraseña anterior de moon."
+telegram.server.resetup_hint: "Repite la configuración del servidor: actualiza los scripts auxiliares y la unidad. Un servidor configurado por una versión anterior pedirá una vez la contraseña anterior de moon. Si la primera instalación se cortó, la termina: instala la estación, envía los núcleos y la inicia; el bot se queda donde está."
 telegram.server.logs: "Registro"
 telegram.server.forget: "Olvidar el servidor"
 telegram.server.forget_hint: "El terminal olvida el servidor y su clave de host; en el servidor no cambia nada. Hace falta tras reinstalar el servidor, para instalar la estación de nuevo."
@@ -727,7 +727,7 @@ telegram.server.install_confirm: "Confiar en esta clave e instalar"
 
 telegram.server.chats_hint: "Añade chats por código; el primero es propietario, los demás ven núcleos asignados al Aplicar en el servidor."
 telegram.server.cores_changed: "La estación cambió — actualiza la lista e inténtalo de nuevo."
-telegram.server.cores_not_configured: "La estación no está configurada — instálala de nuevo y envía los núcleos."
+telegram.server.cores_not_configured: "La estación no está configurada. Si su instalación se cortó, pulsa “Configurar de nuevo”: termina la instalación y envía los núcleos."
 
 # Settings redesign (phases 3-5)
 telegram.host.local: "El bot funciona en este terminal"
