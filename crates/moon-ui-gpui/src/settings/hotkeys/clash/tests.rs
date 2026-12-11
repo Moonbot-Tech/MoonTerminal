@@ -789,8 +789,9 @@ fn move_twins_keep_the_chain_and_name_the_reverse_side_effect() {
     assert_eq!(super::conflict_count(&hotkeys), 0);
 }
 
-/// A Moonbot import or core pull writes Moonbot's New Long key into the market-entry row, and the
-/// shipped `new_long` default is the same Alt+1 Moonbot users carry. The market entry must win that
+/// A Moonbot import writes Moonbot's New Long key into the market-entry row with no clash check
+/// (the core pull refuses a key another slot holds), and the shipped `new_long` default is the same
+/// Alt+1 Moonbot users carry. The market entry must win that
 /// key — it is what Moonbot means by it — and the cursor row must be told, in red, that it lost it.
 ///
 /// Plausible breakage: the cursor rows dispatched first again, so an imported Moonbot key places

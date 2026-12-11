@@ -299,7 +299,8 @@ fn build_rows() -> Vec<Row> {
         key(G::Draw, KeySlot::DrawSegment),
         key(G::Draw, KeySlot::DrawTriangle),
         key(G::Draw, KeySlot::DrawChannel),
-        // The key deletes the selected figure, the gesture the one under the pointer: the one
+        // The key deletes the figure under the pointer, else cancels the order there, else deletes
+        // the selected figure (`hotkeys::fig_target`); the gesture the one under the pointer: the one
         // two-editor row whose gesture has a field of its own, from before the table existed.
         both(G::Draw, KeySlot::FigDelete, GestureSlot::FigDelete),
         key(G::Draw, KeySlot::FigAlert),

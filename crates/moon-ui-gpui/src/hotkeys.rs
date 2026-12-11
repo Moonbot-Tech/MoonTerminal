@@ -685,8 +685,9 @@ pub const DISPATCH: &[Step] = &[
     Step::Slot(KeySlot::SplitOrder),
     Step::Slot(KeySlot::SplitOrderX),
     Step::Slot(KeySlot::SellsToRect),
-    // The market entries above the cursor rows: a Moonbot import or a core pull writes Moonbot's
-    // own New Long key into them, and that key is the shipped `new_long` default too. On a shared
+    // The market entries above the cursor rows: a Moonbot import writes Moonbot's own New Long
+    // key into them with no clash check, and that key is the shipped `new_long` default too (the
+    // core pull refuses a key another slot holds, so only the import makes the pair). On a shared
     // key the action Moonbot means fires, and the settings page marks the cursor row dead in red.
     Step::Slot(KeySlot::MarketEntryLong),
     Step::Slot(KeySlot::MarketEntryShort),
