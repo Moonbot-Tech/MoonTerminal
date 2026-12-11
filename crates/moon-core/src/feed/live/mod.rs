@@ -1379,6 +1379,7 @@ pub(super) fn run(
         let mut catalog_changed = false;
         // `Some(included_funding)` once a market-list price update was applied in this batch.
         let mut prices_applied: Option<bool> = None;
+        let mut prices_skipped = false;
         for ev in &events {
             let Event::Markets(markets_ev) = ev else {
                 continue;
@@ -1387,6 +1388,9 @@ pub(super) fn run(
                 included_funding, ..
             } = markets_ev
             {
+                // The retained snapshot only has the latest prices. Earlier lists in this drain
+                // cannot vouch for the stretch before it.
+                prices_skipped |= prices_applied.is_some();
                 prices_applied = Some(prices_applied.unwrap_or(false) | *included_funding);
             }
             list_applied |= matches!(
@@ -1419,7 +1423,12 @@ pub(super) fn run(
         turnover_armed |= list_applied;
         // The station's filter below drops market events; the price recorder reads the list here.
         if let Some(included_funding) = prices_applied {
-            crate::market::price_recorder::on_prices_updated(server.id, included_funding, &client);
+            crate::market::price_recorder::on_prices_updated(
+                server.id,
+                included_funding,
+                prices_skipped,
+                &client,
+            );
         }
         if catalog_changed {
             client_slot.note_catalog_change();

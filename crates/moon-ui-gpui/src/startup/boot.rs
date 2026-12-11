@@ -594,8 +594,10 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
             b.telegram.stop();
         });
         // What the open trades' prices hold since the last 30-second flush; a few milliseconds.
-        if !moon_core::market::price_recorder::shutdown(std::time::Duration::from_secs(2)) {
-            log::warn!("the price recorder did not finish its last writes in time");
+        if let Err(error) =
+            moon_core::market::price_recorder::shutdown(std::time::Duration::from_secs(2))
+        {
+            log::warn!("price recorder shutdown failed: {error}");
         }
         async move {}
     })
