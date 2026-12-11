@@ -6,7 +6,7 @@ use crate::{
     fields::{OmittedField, strat_display_name, strat_kind_name},
     ops::{
         SyncOutcome,
-        create::{CreateItem, insert_specs},
+        create::{CreateItem, draw_strategy_id, insert_specs},
         rebuild_sync,
     },
     placement::PlacementGuard,
@@ -98,7 +98,7 @@ pub fn copy_between(
             now,
             &specs,
             &mut reserved_ids,
-            rand::random,
+            draw_strategy_id,
         );
         creates.iter().flatten().count()
     });

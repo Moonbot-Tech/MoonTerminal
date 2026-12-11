@@ -1,6 +1,13 @@
 //! Create and restore snapshots with the destination core's format and placement.
 
-use std::collections::HashSet;
+use std::{
+    collections::{HashSet, hash_map::RandomState},
+    hash::BuildHasher,
+    sync::{
+        LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use moonproto::{StrategyKind, StrategySchema, StrategySnapshot};
 
@@ -75,7 +82,7 @@ pub fn create_batch(
         strategy_placements,
         now,
         specs,
-        rand::random,
+        draw_strategy_id,
     )
 }
 
@@ -133,7 +140,15 @@ pub(crate) fn create_batch_with_draw(
 
 /// Draw and reserve a new nonzero ID against the destination's live and known historical IDs.
 pub fn allocate_strategy_id(reserved_ids: &mut HashSet<u64>) -> u64 {
-    allocate_with(reserved_ids, rand::random)
+    allocate_with(reserved_ids, draw_strategy_id)
+}
+
+/// Hash a distinct counter input for each draw with a process-local random key.
+pub(crate) fn draw_strategy_id() -> u64 {
+    static STATE: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    STATE.hash_one(COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Keep drawing until the candidate is valid and reserve it for the rest of the batch.

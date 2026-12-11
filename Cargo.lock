@@ -4948,7 +4948,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "moonproto",
- "rand 0.9.5",
  "toml 0.8.23",
 ]
 
