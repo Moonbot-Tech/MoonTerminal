@@ -208,7 +208,9 @@ pub struct HotkeysConfig {
     pub draw_triangle: String,
     #[serde(default = "default_draw_channel")]
     pub draw_channel: String,
-    /// Deletes the selected figure.
+    /// Deletes the figure under the pointer; with none there it cancels the entry order under the
+    /// pointer, and only with no order deletes the selected figure (`hotkeys::fig_target` in the
+    /// UI crate).
     #[serde(default = "default_fig_delete")]
     pub fig_delete: String,
     /// Toggles the "Alert" checkbox on the selected figure (arms/disarms the chart alert).
@@ -240,8 +242,9 @@ pub struct HotkeysConfig {
     /// Mouse gesture that deletes the figure UNDER THE CURSOR, the pointing counterpart of the
     /// [`Self::fig_delete`] key.
     ///
-    /// A key has no position, so it can only act on the selected figure; a click carries one, so it
-    /// deletes what it points at and needs no selection first. Settable to any gesture, or to
+    /// The key aims at the hovered figure, then the entry order under the pointer, and only then at
+    /// the selected figure; a click carries its own position, so it deletes exactly what it points
+    /// at and never falls through to an order or the selection. Settable to any gesture, or to
     /// `None`, which turns the gesture off and leaves the key.
     ///
     /// Middle by default because that is the button Moonbot deletes with — from its UI, not from

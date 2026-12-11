@@ -140,7 +140,8 @@ pub enum HotkeyAction {
     /// The group-window caller routes this through its revision mechanism; detached chart windows
     /// do not handle it.
     SwitchCharts,
-    /// Delete the selected figure.
+    /// Delete the figure under the pointer; with none there, cancel the entry order under it; with
+    /// no order either, delete the selected figure ([`fig_target::press_fig_delete`]).
     FigDelete,
     /// Delete the LAST figure drawn on the chart the pointer rests on — Moonbot's Ctrl+Z.
     ///
@@ -810,7 +811,9 @@ pub fn recorded_keystroke(mut keystroke: Keystroke) -> Keystroke {
 /// figure is aimed at. The default `fig_delete = Delete` resolves before the built-in branch and
 /// would otherwise shadow hovered-order cancellation. Returns `false` when no hovered chart or
 /// order exists, allowing the key event to continue propagating. Arms the cancel hold here — the
-/// single shared entry — so a Del that deleted a selected figure never starts a sweep.
+/// single shared entry. A Del that goes on to delete the selected figure (no order was under the
+/// pointer) does not start a sweep because [`fig_delete_or_cancel`]'s `Selected` branch clears
+/// that hold with `cancel_hold.clear()`.
 pub fn cancel_hovered_order(
     backend: &Entity<Backend>,
     press: &HotkeyPress,
