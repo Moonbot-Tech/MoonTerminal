@@ -28,7 +28,7 @@ fn v2_trade_layout_discards_payloads_on_open() -> anyhow::Result<()> {
         .sync(WAIT)
         .context("legacy trade cache startup did not settle")?;
     let spans = cache
-        .read(EXCHANGE, MARKET, 0, i64::MAX)
+        .read_fixture(EXCHANGE, MARKET, 0, i64::MAX, WAIT)
         .context("read migrated cache")?;
     assert!(spans.is_empty());
     cache.close_fixture(WAIT)?;
@@ -58,7 +58,7 @@ fn v3_trade_layout_keeps_both_span_formats() -> anyhow::Result<()> {
         .sync(WAIT)
         .context("compatible trade cache startup did not settle")?;
     let spans = cache
-        .read(EXCHANGE, MARKET, 0, i64::MAX)
+        .read_fixture(EXCHANGE, MARKET, 0, i64::MAX, WAIT)
         .context("read compatible cache")?;
     cache.close_fixture(WAIT)?;
     let [printed, quiet] = spans.as_slice() else {

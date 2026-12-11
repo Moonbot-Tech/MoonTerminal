@@ -29,22 +29,27 @@ fn writer_inherits_frozen_clock() {
     assert_eq!(updated_ms, timestamp_ms);
 }
 
-/// Full compaction must stay in the writer queue so inserts on either side remain durable.
+/// A SQLite VACUUM on the cache worker must preserve inserts on both sides of the queue boundary.
 #[test]
 fn full_compaction_preserves_queued_inserts() {
-    let dir = BenchDir::new("trade-daily-compact");
-    let cache = TradeCache::open_with_ceiling(dir.0.join("tape.sqlite"), || None).unwrap();
+    // The disk reserve has its own tests. The queue invariant only needs a real SQLite VACUUM.
+    let conn = conn();
+    let (tx, ops) = mpsc::sync_channel(OP_QUEUE);
+    let cache = TradeCache { tx };
     cache.insert("x", "M", 1, 1, vec![], TileSource::Venue);
     let (reply, rx) = mpsc::channel();
     cache.tx.send(Op::CompactFull { reply }).unwrap();
     cache.insert("x", "M", 3, 3, vec![], TileSource::Venue);
-    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), Ok(()));
-    cache.sync(Duration::from_secs(10)).unwrap();
-    assert_eq!(
-        cache.held_spans("x", "M", 0, 4).unwrap(),
-        vec![(1, 1), (3, 3)]
-    );
+    let worker = std::thread::spawn(move || run(conn, ops, 0, || None, None, &mut None));
+
+    let wait = Duration::from_secs(10);
+    assert_eq!(rx.recv_timeout(wait).unwrap(), Ok(()));
+    cache.sync(wait).unwrap();
+    let spans = cache.held_spans_start("x", "M", 0, 4);
+    assert_eq!(spans.recv_timeout(wait).unwrap().unwrap(), [(1, 1), (3, 3)]);
     assert_eq!(cache.compact_full(), Ok(Ok(())));
+    drop(cache);
+    worker.join().unwrap();
 }
 
 /// A live worker's late reply must differ from a dead queue or a dropped reply sender.

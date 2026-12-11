@@ -605,6 +605,37 @@ impl TradeCache {
         from_ms: i64,
         to_ms: i64,
     ) -> Option<Vec<StoredSpan>> {
+        let rx = self.read_start(exchange, market, from_ms, to_ms)?;
+        let raw = rx.recv_timeout(READ_TIMEOUT).ok()?.ok()?;
+        Some(self.decode_read(raw, exchange, market))
+    }
+
+    /// Read a fixture with its own deadline so compatibility checks can wait through repacking.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn read_fixture(
+        &self,
+        exchange: &str,
+        market: &str,
+        from_ms: i64,
+        to_ms: i64,
+        timeout: Duration,
+    ) -> anyhow::Result<Vec<StoredSpan>> {
+        let rx = self
+            .read_start(exchange, market, from_ms, to_ms)
+            .ok_or_else(|| anyhow::anyhow!("could not queue trade cache fixture read"))?;
+        let raw = rx.recv_timeout(timeout)??;
+        Ok(self.decode_read(raw, exchange, market))
+    }
+
+    /// Queue a read without blocking the caller if the writer queue is full.
+    fn read_start(
+        &self,
+        exchange: &str,
+        market: &str,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Option<mpsc::Receiver<rusqlite::Result<Vec<RawSpan>>>> {
         let (reply, rx) = mpsc::channel();
         self.tx
             .try_send(Op::Read {
@@ -615,12 +646,16 @@ impl TradeCache {
                 reply,
             })
             .ok()?;
-        let raw = rx.recv_timeout(READ_TIMEOUT).ok()?.ok()?;
+        Some(rx)
+    }
+
+    /// Decode off the writer thread and queue cleanup of rows with broken payloads.
+    fn decode_read(&self, raw: Vec<RawSpan>, exchange: &str, market: &str) -> Vec<StoredSpan> {
         let (spans, broken) = decode_raw(raw, exchange, market);
         for row in broken {
             let _ = self.tx.send(Op::DropBroken { row });
         }
-        Some(spans)
+        spans
     }
 
     /// The bounds `(from_ms, to_ms)` of every stored span of a market intersecting
