@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use super::{
-    CoreStatusMode, CoreStatusView, chart, frame_cache, health, health_strip, problems, same_line,
-    servers_view, table, updates_pane, warnings,
+    CoreStatusMode, CoreStatusView, chart, health, health_strip, problems, same_line, servers_view,
+    table, updates_pane, warnings,
 };
 use crate::Backend;
 use crate::design;
@@ -182,16 +182,12 @@ impl Render for CoreStatusView {
                 }
                 CoreStatusMode::Updates => {
                     let model = self.frame_updates(self.backend.read(cx));
-                    // Only the selection-dependent counts are per frame, and they walk the selected
-                    // cores alone; an empty selection reads the memoized counts.
-                    let (_, all_n, behind_n) =
-                        frame_cache::selection_counts(&model, self.core_selection.iter());
-                    let selected_ids: std::collections::HashSet<_> =
-                        self.core_selection.iter().copied().collect();
+                    // Updates draws every scoped row and holds no row selection, so the memoized
+                    // counts are the whole answer.
+                    let (all_n, behind_n) = model.counts;
                     let latest = updates_pane::latest_facts::latest_facts(
                         model.latest.release.clone(),
                         &model.latest.builds,
-                        &selected_ids,
                     );
                     let weak = cx.entity().downgrade();
                     updates_pane::updates_pane(

@@ -52,7 +52,6 @@ core_status.updates.latest.downloaded_many: "завантажено на %{n} я
 core_status.updates.latest.install: "Встановити (%{n})"
 core_status.updates.latest.disabled.updating: "Відповідні ядра вже оновлюються"
 core_status.updates.latest.disabled.offline: "Відповідні ядра не на зв'язку"
-core_status.updates.latest.disabled.not_selected: "Відповідні ядра не вибрано"
 core_status.warn.where: "Де"
 core_status.empty.no_cores_title: "Ядер поки немає"
 core_status.empty.no_cores_body: "Додайте ядро в Налаштуваннях → Ядра — тут з'явиться його зв'язок, навантаження і версія."

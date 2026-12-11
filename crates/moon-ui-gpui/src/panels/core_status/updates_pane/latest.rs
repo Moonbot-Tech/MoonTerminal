@@ -20,7 +20,7 @@ const LATEST_MAX_H: f32 = 104.0;
 /// Draw the optional header, or nothing when neither source has a line to show.
 ///
 /// Args:
-///     facts: Release and test rows already resolved for the current selection.
+///     facts: Release and test rows, already resolved.
 ///     install: Opens the existing named-update dialog with the line's name and exact scope.
 ///     p: Active Moon palette.
 ///     cx: Application context for density-scaled geometry and text.
@@ -222,7 +222,7 @@ fn test_row(
 /// Locale key explaining one zero-count install button.
 ///
 /// Args:
-///     reason: Why no suitable selected core is free to update.
+///     reason: Why no suitable core is free to update.
 ///
 /// Returns:
 ///     The localized tooltip's dictionary key.
@@ -230,7 +230,6 @@ fn disabled_key(reason: TestDisabled) -> &'static str {
     match reason {
         TestDisabled::Updating => "core_status.updates.latest.disabled.updating",
         TestDisabled::Offline => "core_status.updates.latest.disabled.offline",
-        TestDisabled::NotSelected => "core_status.updates.latest.disabled.not_selected",
     }
 }
 

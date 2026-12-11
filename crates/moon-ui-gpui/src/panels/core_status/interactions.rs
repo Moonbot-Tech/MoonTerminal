@@ -1255,7 +1255,7 @@ impl CoreStatusView {
     /// Open the same named-update confirm as «До версии…», prefilled and scoped by a header line.
     ///
     /// Args:
-    ///     line: Test build and the currently offered/free/selected scope that enabled its button.
+    ///     line: Test build and the currently offered/free scope that enabled its button.
     ///     window: Window that owns the unique dialog.
     ///     cx: View context used to re-resolve the plan and build the input.
     ///

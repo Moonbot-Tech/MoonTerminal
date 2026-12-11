@@ -193,11 +193,10 @@ fn a_strip_with_only_old_alarms_never_expires() {
     assert_eq!(model.valid_until_ms, i64::MAX);
 }
 
-/// The footer counts must match what `fleet_update_plan` enqueues: the selection narrows only
-/// when it is non-empty. Counting the whole candidate list under a selection would label the
-/// button with cores the press does not reach.
+/// The footer counts must match what `fleet_update_plan` enqueues with nothing selected: every
+/// offerable core for "update all", and only the lagging ones for "update behind".
 #[test]
-fn plan_counts_follow_the_selection_only_when_one_exists() {
+fn plan_counts_count_every_candidate_and_the_behind_ones() {
     let lane = IpAddr::from([10, 0, 0, 1]);
     let candidates = [
         UpdateCandidate {
@@ -216,9 +215,7 @@ fn plan_counts_follow_the_selection_only_when_one_exists() {
             behind: true,
         },
     ];
-    assert_eq!(plan_counts(&candidates, None), (3, 2));
-    let only_two = |core: CoreId| core == 2;
-    assert_eq!(plan_counts(&candidates, Some(&only_two)), (1, 0));
+    assert_eq!(plan_counts(&candidates), (3, 2));
 }
 
 /// Only the first record of each core in a newest-first history may offer a retry.
@@ -295,34 +292,4 @@ fn bench_body() {
     time("any memo hit (after)", &mut || {
         std::hint::black_box(memo.cached_while(&1, |model| NOW_MS < model.valid_until_ms));
     });
-}
-
-/// The selection figures must equal the old per-frame walk: selected-and-visible, then the plan
-/// over the selection, or the whole visible plan when nothing is selected. A selected core that
-/// left the view must count for nothing, or the footer names a core its press cannot reach.
-#[test]
-fn selection_counts_match_the_visible_walk() {
-    let model = UpdatesModel {
-        latest: LatestModel {
-            release: None,
-            builds: Vec::new(),
-        },
-        visible: HashMap::from([(1, Some(true)), (2, Some(false)), (3, None)]),
-        unselected_counts: (2, 1),
-        summary: String::new(),
-        shares: Vec::new(),
-        lags: false,
-        behind_any: false,
-        newest: String::new(),
-        live_rows: Rc::new(Vec::new()),
-        history: Rc::new(Vec::new()),
-        history_newest: Rc::new(Vec::new()),
-        phases: Rc::new(HashMap::new()),
-        server_names: Rc::new(HashMap::new()),
-        zone: chrono_tz::UTC,
-    };
-    assert_eq!(selection_counts(&model, &[]), (0, 2, 1));
-    // 3 is visible but not offerable; 9 is not visible at all.
-    assert_eq!(selection_counts(&model, &[1, 3, 9]), (2, 1, 1));
-    assert_eq!(selection_counts(&model, &[2]), (1, 1, 0));
 }
