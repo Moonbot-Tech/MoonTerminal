@@ -45,7 +45,12 @@ fn strategy_name_query(filter: &ReportFilter) -> Option<StrategyQuery> {
 ///     f: Complete Report filter.
 ///
 /// Errors:
-///     Returns the SQLite error of the strategy-name lookup.
+///     Returns the SQLite error of the strategy-name lookup, or of the "enabled only" head scan.
+///     A strategies database that is absent or fails the attach probe
+///     (`analytics::strategies_attached`) is not an error: "enabled only" then keeps every row.
+///     One that attaches and then fails mid-scan IS an error, and the whole Report read fails —
+///     as it does for the name mask beside it, because an error is better than a report that
+///     silently stopped filtering.
 pub(super) fn report_strategy_meta(
     conn: &Connection,
     f: &ReportFilter,
@@ -179,8 +184,10 @@ pub(super) struct StrategyMeta {
     pub(super) names: bool,
     /// The resolved name mask, `None` when the filter has none or it cannot be resolved.
     name_mask: Option<NameMaskSet>,
-    /// The strategies replica's enabled heads, `None` when "enabled only" is off or the replica is
-    /// unreadable — then the filter cannot judge any row and keeps them all.
+    /// The strategies replica's enabled heads, `None` when "enabled only" is off or the strategies
+    /// database is absent or fails the attach probe — then the filter cannot judge any row and
+    /// keeps them all. A database that attaches but fails during the head scan never reaches this
+    /// field: [`report_strategy_meta`] returns the error and the read fails.
     enabled: Option<crate::db::analytics::EnabledStrategies>,
 }
 
@@ -334,9 +341,10 @@ pub(super) fn append_strategy_name_mask(
 /// liquidation follows the checkbox of the strategy it is listed under. The predicate fails OPEN,
 /// the opposite of the mask: a mask is a request for something, and an unprovable match must not
 /// claim it; this filter removes trades, and a trade it cannot judge must not silently vanish. So
-/// it keeps every row when the replica is unreadable, when the source lacks an identity column,
-/// and for a core whose replica holds no head yet. [`enabled_filter_bypassed`] tells the caller
-/// when that happened.
+/// it keeps every row when the strategies database is absent or fails the attach probe, when the
+/// source lacks an identity column, and for a core whose replica holds no head yet.
+/// [`enabled_filter_bypassed`] tells the caller when that happened. A head scan that fails on an
+/// attached database is not one of these cases: it fails the read in [`report_strategy_meta`].
 ///
 /// Args:
 ///     sql: Mutable WHERE clause receiving the predicate.
@@ -396,8 +404,8 @@ fn enabled_heads<'a>(
 /// Whether "enabled only" kept trades it could not judge under this filter.
 ///
 /// True when at least one row the filter returns belongs to a strategy (effective id other than 0)
-/// whose core's strategies replica has not arrived, or when the replica cannot be read at all, or
-/// a source without identity columns contributes such rows. The Report says so beside the checkbox
+/// whose core's strategies replica has not arrived, or when the strategies database is absent or
+/// fails the attach probe, or a source without identity columns contributes such rows. The Report says so beside the checkbox
 /// instead of presenting those trades as enabled ones.
 ///
 /// Args:

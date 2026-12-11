@@ -576,9 +576,11 @@ and persisted with the other toolbar filters) keeps only trades whose effective 
 id)` — the identity the exact selector filters by, liquidation attribution included — is checked
 and not deleted in the strategies replica today. The classification is
 `db::analytics::strategy_meta::head_alive`, the one Analytics' «Только включённые» uses. Manual rows
-stay. It fails open: a core with no strategy heads yet, an unattached replica, or a source without
-identity columns keeps its rows, and `db::enabled_filter_bypassed` tells the panel to say so beside
-the checkbox. Rows, totals and export share the one filter, so the saved file follows it with no
+stay. It fails open only where nothing can be judged: a core with no strategy heads yet, a
+strategies database that is absent or fails the attach probe, or a source without identity columns
+keeps its rows, and `db::enabled_filter_bypassed` tells the panel to say so beside the checkbox. A
+strategies database that attaches and then fails while its heads are read fails the whole Report
+read instead, as the name mask does — an error, not a report that silently stopped filtering. Rows, totals and export share the one filter, so the saved file follows it with no
 column of its own. The Auto core trigger takes
 its current full name from the live group roster, falls back to report metadata only when offline,
 and exposes the complete text through a fitted trigger and tooltip. The toolbar consists of small
