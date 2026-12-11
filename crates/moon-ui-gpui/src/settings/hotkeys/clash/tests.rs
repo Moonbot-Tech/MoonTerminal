@@ -813,3 +813,26 @@ fn an_imported_new_long_key_fires_the_market_entry_over_the_cursor_row() {
     assert_eq!(cursor.severity, Severity::Shadowed, "{}", cursor.text);
     assert!(cursor.text.contains("Market entry Long"), "{}", cursor.text);
 }
+
+/// The import preview's warning names exactly the rows the incoming keys kill, with the page's own
+/// sentence, and nothing that was already dead or is unaffected.
+///
+/// Plausible breakage: listing every shadowed row rather than the NEW ones, which blames the import
+/// for a clash the user already had; or comparing the layout with itself, which never warns.
+#[test]
+fn the_import_preview_names_only_the_rows_the_import_kills() {
+    let _locale = crate::test_locale::force("en");
+    let mut before = quiet();
+    before.set_key(KeySlot::NewLong, "alt-1".into());
+    // Already dead before the import: Panic Sell loses Alt+6 to the figure layer.
+    before.set_key(KeySlot::DrawHline, "alt-6".into());
+    before.set_key(KeySlot::PanicSell, "alt-6".into());
+    let mut after = before.clone();
+    after.set_key(KeySlot::MarketEntryLong, "alt-1".into());
+
+    let dead = super::newly_shadowed_keys(&before, &after);
+    assert_eq!(dead.len(), 1, "{dead:?}");
+    assert_eq!(dead[0].0, "New Long");
+    assert!(dead[0].1.contains("Market entry Long"), "{}", dead[0].1);
+    assert!(super::newly_shadowed_keys(&before, &before).is_empty());
+}

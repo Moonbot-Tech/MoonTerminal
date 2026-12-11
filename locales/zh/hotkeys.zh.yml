@@ -21,6 +21,7 @@ hotkeys.clash.double_taken: "不会触发：此双击的两次点击都被 %{row
 hotkeys.clash.double_wins: "还会抢占 %{rows} 双击的第二次点击，在那里它不会触发。"
 hotkeys.clash.first_click: "此双击的第一次点击还会触发 %{rows}。"
 hotkeys.clash.double_after: "双击时，第一次点击触发本行，第二次触发 %{rows}。"
+hotkeys.clash.after_import: "导入后，%{row}：%{text}"
 hotkeys.clash.builtin.esc_close: "内置的关闭图表（Esc）"
 hotkeys.clash.builtin.close_all: "内置的关闭全部图表（Shift+Esc）"
 hotkeys.clash.builtin.reset_windows: "内置的窗口重置（Ctrl+Shift+F10）"

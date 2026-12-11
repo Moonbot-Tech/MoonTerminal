@@ -17,7 +17,7 @@ mod tab;
 
 use moon_core::config::{GestureSlot, HotkeysConfig, MouseGestureBinding};
 
-pub(in crate::settings) use clash::conflict_count;
+pub(in crate::settings) use clash::{conflict_count, newly_shadowed_keys};
 pub(in crate::settings) use registry::HotkeyGroup;
 
 /// Writes one gesture the way the EDITOR must: carrying the mirror "same for move" demands.

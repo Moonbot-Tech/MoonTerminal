@@ -531,8 +531,39 @@ impl SettingsView {
         Some(group.into_any_element())
     }
 
-    /// Render mapped hotkeys, including unchanged matches, plus unsupported reasons and the
-    /// MoonBot empty-slot summary.
+    /// The keyboard rows the selected hotkey items would leave dead, as `(row title, caption)`.
+    ///
+    /// The import has no clash check by design, so a key it brings can take another row's binding
+    /// — Moonbot's New Long on Alt+1, the terminal's own default for «Новый Long». This says so
+    /// before Apply, with the Hotkeys page's own verdict: the selected hotkey items are written
+    /// into a copy of the draft through the import's own `apply_local`, and the page's clash index
+    /// compares that copy with the draft. Nothing here decides a clash on its own.
+    fn import_shadows(
+        &self,
+        cx: &Context<Self>,
+        plan: &moon_core::config::moonbot_import::MoonBotImportPlan,
+    ) -> Vec<(String, String)> {
+        let Some(state) = self.import_ready() else {
+            return Vec::new();
+        };
+        let picked: HashSet<String> = plan
+            .hotkeys
+            .iter()
+            .filter(|item| !item.same && state.selected.contains(&item.id))
+            .map(|item| item.id.clone())
+            .collect();
+        if picked.is_empty() {
+            return Vec::new();
+        }
+        let b = self.backend.read(cx);
+        let draft = b.preview.as_ref().unwrap_or(&b.config);
+        let mut after = draft.clone();
+        moonbot_import::apply_local(&mut after, plan, &picked, &[]);
+        super::hotkeys::newly_shadowed_keys(&draft.hotkeys, &after.hotkeys)
+    }
+
+    /// Render mapped hotkeys, including unchanged matches, plus unsupported reasons, the rows the
+    /// selected keys would leave dead, and the MoonBot empty-slot summary.
     fn hotkeys_group(
         &self,
         cx: &Context<Self>,
@@ -549,6 +580,14 @@ impl SettingsView {
         );
         for item in &plan.hotkeys {
             group = group.child(self.change_row(cx, item, p));
+        }
+        for (row, text) in self.import_shadows(cx, plan) {
+            group = group.child(
+                div()
+                    .text_size(design::t_caption(cx))
+                    .text_color(rgba_from(p.red_text, 1.0))
+                    .child(t!("hotkeys.clash.after_import", row = row, text = text).to_string()),
+            );
         }
         if plan.hotkeys_empty > 0 {
             group = group.child(

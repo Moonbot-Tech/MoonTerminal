@@ -21,6 +21,7 @@ hotkeys.clash.double_taken: "Não dispara: %{rows} fica com os dois cliques dest
 hotkeys.clash.double_wins: "Também tira o segundo clique do duplo clique de %{rows}, onde ele não dispara."
 hotkeys.clash.first_click: "O primeiro clique deste duplo clique também dispara %{rows}."
 hotkeys.clash.double_after: "Um duplo clique dispara esta linha no primeiro clique e %{rows} no segundo."
+hotkeys.clash.after_import: "Após a importação, %{row}: %{text}"
 hotkeys.clash.builtin.esc_close: "o fechamento de gráfico embutido (Esc)"
 hotkeys.clash.builtin.close_all: "o fechamento embutido de todos os gráficos (Shift+Esc)"
 hotkeys.clash.builtin.reset_windows: "a restauração de janelas embutida (Ctrl+Shift+F10)"

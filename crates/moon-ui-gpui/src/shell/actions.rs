@@ -571,9 +571,10 @@ impl Shell {
             HotkeyAction::CancelHoveredOrder => {
                 crate::hotkeys::cancel_hovered_order(&self.backend, &press, window, cx)
             }
-            // Delete aims at the figure under the cursor, then the selected one, and only with
-            // neither falls back to hovered-order cancellation. The default figure binding resolves
-            // before built-in Tab/Delete and would otherwise shadow order cancellation permanently.
+            // Delete aims at the figure under the cursor, then cancels the entry order under the
+            // cursor, and only with no order deletes the selected figure (`hotkeys::fig_target`).
+            // The default figure binding resolves before built-in Tab/Delete and would otherwise
+            // shadow order cancellation permanently.
             HotkeyAction::FigDelete => {
                 crate::hotkeys::fig_delete_or_cancel(&self.backend, &press, window, cx)
             }

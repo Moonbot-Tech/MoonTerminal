@@ -813,6 +813,41 @@ fn same_move_row(a: GestureSlot, b: GestureSlot) -> bool {
 #[cfg(test)]
 mod tests;
 
+/// Keyboard rows a layout change leaves dead that were not dead before it, as
+/// `(row title, caption)` — a row that was unbound before and is written straight onto a taken key
+/// counts too, because the import is what kills it.
+///
+/// The Moonbot import preview's warning, read off the same index this page captions by, so the two
+/// cannot disagree: the import writes keys with no clash check, and a key it brings can take
+/// another row's binding — Moonbot's New Long on the shipped Alt+1 takes «Новый Long»'s — which
+/// otherwise only this page would say, after the import was already applied. Only NEW shadows are
+/// listed: a row that was dead before the import is not news the import has to explain.
+///
+/// Args:
+///     before: The hotkeys as they are now.
+///     after: The same hotkeys with the import's selected keys written in.
+///
+/// Returns:
+///     One entry per keyboard row that is not dead under `before` and never fires under `after`.
+pub(in crate::settings) fn newly_shadowed_keys(
+    before: &HotkeysConfig,
+    after: &HotkeysConfig,
+) -> Vec<(String, String)> {
+    let (was, now) = (Clashes::build(before), Clashes::build(after));
+    KeySlot::all()
+        .into_iter()
+        .filter_map(|slot| {
+            let dead = now
+                .key(after, slot)
+                .filter(|c| c.severity == Severity::Shadowed)?;
+            let dead_before = was
+                .key(before, slot)
+                .is_some_and(|c| c.severity == Severity::Shadowed);
+            (!dead_before).then(|| (registry::key_title(slot), dead.text))
+        })
+        .collect()
+}
+
 /// Rows that never fire because another holder takes their binding first, keyboard and mouse
 /// together; the number the Settings navigation shows beside Hotkeys.
 ///
