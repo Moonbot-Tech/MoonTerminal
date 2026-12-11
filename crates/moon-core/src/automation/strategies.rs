@@ -479,7 +479,13 @@ pub(crate) fn apply(
     let schema = schema.context("strategy schema unavailable")?;
     // Work on a copy until every field validates and the previous snapshot still matches.
     let mut next = full.clone();
-    let preview = transform(&mut next, schema, action, Some(now), schema_current)?;
+    let preview = transform(
+        &mut next,
+        schema,
+        action,
+        Some((now, expected)),
+        schema_current,
+    )?;
     let sent_ids: Vec<u64> = match action {
         // Every listed strategy's whole before AND after, unchanged ones included: one of them
         // moving during the preview's lifetime refuses the batch.
@@ -648,14 +654,32 @@ fn replace(full: &mut Vec<StrategySnapshot>, mut changed: StrategySnapshot, now:
 const LIMITS: &str = "No server-side compare-and-swap. An external edit after submission can \
                       still race. Settings confirmation does not confirm BUY replacement.";
 
+/// Draw a fresh ID for a preview, or validate the retained preview ID before building its row.
+fn create_id(full: &[StrategySnapshot], expected: Option<&Value>) -> Result<u64> {
+    if let Some(expected) = expected {
+        let id = super::ids::parse(&expected["id"])?;
+        ensure!(
+            id != 0 && full.iter().all(|row| row.strategy_id != id),
+            "strategy ID is unavailable; preview again"
+        );
+        Ok(id)
+    } else {
+        let mut reserved = full.iter().map(|row| row.strategy_id).collect();
+        Ok(moon_strategy_ops::ops::create::allocate_strategy_id(
+            &mut reserved,
+        ))
+    }
+}
+
 /// Build one complete, validated replacement without overwriting untouched or future fields.
 fn transform(
     full: &mut Vec<StrategySnapshot>,
     schema: &StrategySchema,
     action: &Action,
-    now: Option<u64>,
+    apply: Option<(u64, &Value)>,
     schema_current: bool,
 ) -> Result<Value> {
+    let now = apply.map(|(now, _)| now);
     let (before, changed, offer) = match action {
         Action::StrategyEdit {
             edits,
@@ -708,13 +732,7 @@ fn transform(
                 "strategy name must contain 1..128 bytes"
             );
             ensure_name_free(full, None, name)?;
-            let id = full
-                .iter()
-                .map(|s| s.strategy_id)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)
-                .context("strategy ID exhausted")?;
+            let id = create_id(full, apply.map(|(_, expected)| expected))?;
             let kind = StrategyKind::from_ordinal(*strategy_kind);
             let offer = schema_view::pick_kind(schema, kind, schema_current)?;
             let kind_name = schema

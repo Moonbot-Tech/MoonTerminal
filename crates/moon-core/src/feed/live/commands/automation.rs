@@ -15,7 +15,7 @@ use crate::automation::{Action, Receipt, Submission};
 /// Validate current authorization and preview before dispatch; queue success is never execution proof.
 pub(super) fn execute(
     client: &MoonClient,
-    core: u64,
+    server: &crate::config::ServerConfig,
     request: &Submission,
     strategy_proof: crate::automation::StrategyProofs<'_>,
     placements: &mut PlacementGuard,
@@ -63,6 +63,14 @@ pub(super) fn execute(
         }
         Action::StrategyEdit { .. } | Action::StrategyCreate { .. } => {
             check_saved_base()?;
+            if matches!(&request.action, Action::StrategyCreate { .. }) {
+                let id = crate::automation::ids::parse(&request.expected["id"])?;
+                placements.reserve_strategy_ids(crate::strat_db::known_strategy_ids(server.uid));
+                ensure!(
+                    !placements.reserved_strategy_ids().contains(&id),
+                    "strategy ID was already used; preview again"
+                );
+            }
             let apply_orders = matches!(
                 &request.action,
                 Action::StrategyEdit {
@@ -89,7 +97,7 @@ pub(super) fn execute(
                 outcome.as_ref().map_or(0, |(_, sent)| sent.len())
             });
             let queued = sync.queued();
-            log_sync(core, "automation", sync);
+            log_sync(server.id, "automation", sync);
             let (_, sent) = outcome?;
             ensure!(queued, "ActiveLib rejected the strategy submission");
             for revision in &sent {

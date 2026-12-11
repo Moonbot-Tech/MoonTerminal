@@ -7,13 +7,12 @@ use std::{
 
 use moonproto::StrategySnapshot;
 
-use crate::view::StrategyView;
+use crate::{order::resequence, view::StrategyView};
 
 /// Resolve a spec's placement anchor for the core it is actually being applied to.
 ///
-/// THE one place a foreign anchor is dropped. Strategy ids are small per-core sequences, so an
-/// id borrowed from another core almost certainly EXISTS here — it just belongs to an unrelated
-/// strategy, and the copy would land silently beside that one instead of appending.
+/// A foreign ID can belong to an unrelated strategy on this core. Such a match must append
+/// rather than place the copy beside the wrong row.
 pub fn anchor_on_core(insert_after: Option<(u64, u64)>, core: u64) -> Option<u64> {
     insert_after
         .filter(|(anchor_core, _)| *anchor_core == core)
@@ -97,6 +96,7 @@ pub struct PlacementGuard {
     queued_order: Option<QueuedOrder>,
     queued_folders: Option<QueuedFolders>,
     queued_creates: Vec<QueuedCreate>,
+    reserved_strategy_ids: HashSet<u64>,
 }
 
 /// Maximum time to replay a reserved row without confirmation or an authoritative replacement.
@@ -148,6 +148,16 @@ impl PlacementGuard {
         Self::default()
     }
 
+    /// Keep IDs already observed on this destination, including IDs retained in local history.
+    pub fn reserve_strategy_ids(&mut self, ids: impl IntoIterator<Item = u64>) {
+        self.reserved_strategy_ids.extend(ids);
+    }
+
+    /// IDs that a fresh strategy must avoid even if no corresponding row is currently live.
+    pub fn reserved_strategy_ids(&self) -> &HashSet<u64> {
+        &self.reserved_strategy_ids
+    }
+
     /// Carry unpublished creates once, preferring confirmed rows and runtime-owned edits.
     pub(crate) fn replay_creates(
         &mut self,
@@ -180,9 +190,6 @@ impl PlacementGuard {
             .filter(|create| !open.contains(&create.row.strategy_id))
             .map(|create| (create.row.strategy_id, &create.row))
             .collect();
-        if pending.is_empty() {
-            return;
-        }
         let mut next = 0;
         if let Some(order) = &self.queued_order {
             for id in &order.ids {
@@ -201,6 +208,19 @@ impl PlacementGuard {
                 .iter()
                 .filter_map(|create| pending.remove(&create.row.strategy_id).cloned()),
         );
+        if self.queued_order.is_none() {
+            // The runtime's open-edit map has no within-batch order. Keep the known
+            // submission order even after the full-list order shadow retires.
+            let ranks: HashMap<_, _> = self
+                .queued_creates
+                .iter()
+                .enumerate()
+                .map(|(index, create)| (create.row.strategy_id, index))
+                .collect();
+            if ranks.len() > 1 {
+                resequence(full, |row| ranks.get(&row.strategy_id).copied());
+            }
+        }
     }
 
     /// Refresh still-reserved rows and reserve any new IDs only after the wire accepted the batch.
@@ -218,6 +238,7 @@ impl PlacementGuard {
             {
                 pending.row = row;
             } else if !before.contains(&row.strategy_id) {
+                self.reserved_strategy_ids.insert(row.strategy_id);
                 self.queued_creates.push(QueuedCreate {
                     row,
                     submitted_at,

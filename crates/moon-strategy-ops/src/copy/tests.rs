@@ -9,6 +9,24 @@ use crate::recording::{
 };
 use crate::view::StrategyState;
 
+/// Extract the ID accepted by the recording wire from a copy result.
+fn copied_id(outcome: &CopyOutcome) -> u64 {
+    let CopyResult::Create(CreateItem::Queued(id)) = outcome.items[0].result else {
+        panic!("expected a queued copy");
+    };
+    assert_ne!(id, 0);
+    id
+}
+
+/// Extract the ID accepted by the recording wire from a create result.
+fn created_id(outcome: &crate::ops::create::CreateOutcome) -> u64 {
+    let [CreateItem::Queued(id)] = outcome.items.as_slice() else {
+        panic!("expected one queued create");
+    };
+    assert_ne!(*id, 0);
+    *id
+}
+
 /// A same-core copy lands immediately after its source and keeps the checks on the original.
 #[test]
 fn copy_on_the_same_core_uses_the_source_anchor() {
@@ -23,17 +41,15 @@ fn copy_on_the_same_core_uses_the_source_anchor() {
         100,
         &mut PlacementGuard::new(),
     );
-    assert_eq!(
-        outcome.items[0].result,
-        CopyResult::Create(CreateItem::Queued(21))
-    );
+    let id = copied_id(&outcome);
+    assert!(![10, 20].contains(&id));
     let calls = wire.into_calls();
     let [WireCall::Sync { rows }] = calls.as_slice() else {
         panic!("expected one full-list submission");
     };
     assert_eq!(
         rows.iter().map(|row| row.strategy_id).collect::<Vec<_>>(),
-        [10, 21, 20]
+        [10, id, 20]
     );
     assert!(rows[0].checked);
     assert!(!rows[1].checked);
@@ -52,12 +68,12 @@ fn cross_core_copies_reserve_names_and_ids_until_published() {
     collision.strategy_ver = 15;
     let dst = core(vec![collision, row(20, "UNIT_01", "")]);
     let mut pending = PlacementGuard::new();
-    for (now, expected) in [(100, 21), (101, 22)] {
+    let mut ids = Vec::new();
+    for now in [100, 101] {
         let outcome = copy_between((1, &src), (2, &dst), &[10, 30], &[], now, &mut pending);
-        assert_eq!(
-            outcome.items[0].result,
-            CopyResult::Create(CreateItem::Queued(expected))
-        );
+        let id = copied_id(&outcome);
+        assert!(![10, 20].contains(&id) && !ids.contains(&id));
+        ids.push(id);
         assert_eq!(outcome.items[1].source_id, 30);
         assert_eq!(outcome.items[1].result, CopyResult::Missing);
     }
@@ -67,7 +83,7 @@ fn cross_core_copies_reserve_names_and_ids_until_published() {
     };
     assert_eq!(
         rows.iter().map(|row| row.strategy_id).collect::<Vec<_>>(),
-        [10, 20, 21, 22]
+        [10, 20, ids[0], ids[1]]
     );
     for (row, name) in rows[2..].iter().zip(["(2) XALPHA", "(3) XALPHA"]) {
         assert_eq!(row.strategy_name(), Some(name));
@@ -76,17 +92,14 @@ fn cross_core_copies_reserve_names_and_ids_until_published() {
     }
 }
 
-/// A copy that was confirmed and then deleted leaves both its name and its ID free.
+/// A deleted copy frees its name but its reserved ID must never identify the next copy.
 #[test]
 fn confirmed_then_deleted_copy_is_not_replayed() {
     let src = core(vec![row(10, "XALPHA", "")]);
     let dst = core(vec![row(20, "UNIT_01", "")]);
     let mut placements = PlacementGuard::new();
     let first = copy_between((1, &src), (2, &dst), &[10], &[], 100, &mut placements);
-    assert_eq!(
-        first.items[0].result,
-        CopyResult::Create(CreateItem::Queued(21))
-    );
+    let first_id = copied_id(&first);
     dst.echo();
     // Let the guard observe confirmation before the row is deleted.
     assert!(
@@ -94,18 +107,17 @@ fn confirmed_then_deleted_copy_is_not_replayed() {
             .sync
             .queued()
     );
-    dst.delete(21, "").unwrap();
+    dst.delete(first_id, "").unwrap();
     dst.echo();
     let second = copy_between((1, &src), (2, &dst), &[10], &[], 101, &mut placements);
-    assert_eq!(
-        second.items[0].result,
-        CopyResult::Create(CreateItem::Queued(21))
-    );
+    let second_id = copied_id(&second);
+    assert_ne!(first_id, second_id);
     let calls = dst.into_calls();
     let Some(WireCall::Sync { rows }) = calls.last() else {
         panic!("expected a new copy submission");
     };
     assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].strategy_id, second_id);
     assert_eq!(rows[1].strategy_name(), Some("XALPHA"));
 }
 
@@ -116,16 +128,18 @@ fn copy_avoids_the_name_and_id_of_an_unconfirmed_create() {
     let dst = core(vec![row(20, "UNIT_01", "")]);
     let mut placements = PlacementGuard::new();
     let created = create_batch(&dst, 2, &mut placements, 100, &[spec("XALPHA", None)]);
-    assert_eq!(created.items, [CreateItem::Queued(21)]);
+    let first_id = created_id(&created);
     let copied = copy_between((1, &src), (2, &dst), &[10], &[], 101, &mut placements);
-    assert_eq!(
-        copied.items[0].result,
-        CopyResult::Create(CreateItem::Queued(22))
-    );
+    let second_id = copied_id(&copied);
+    assert_ne!(first_id, second_id);
     let calls = dst.into_calls();
     let Some(WireCall::Sync { rows }) = calls.last() else {
         panic!("expected a copy submission");
     };
+    assert_eq!(
+        [rows[1].strategy_id, rows[2].strategy_id],
+        [first_id, second_id]
+    );
     assert_eq!(rows[1].strategy_name(), Some("XALPHA"));
     assert_eq!(rows[2].strategy_name(), Some("(2) XALPHA"));
 }
@@ -136,7 +150,7 @@ fn unrelated_full_does_not_release_the_create_reservation() {
     let mut placements = PlacementGuard::new();
     let before = core(vec![row(20, "UNIT_01", "")]);
     let created = create_batch(&before, 2, &mut placements, 100, &[spec("XALPHA", None)]);
-    assert_eq!(created.items, [CreateItem::Queued(21)]);
+    let first_id = created_id(&created);
 
     // Model the next published view on the same connection. No open edit or row is visible yet.
     let after = RecordingCore::new(StrategyState {
@@ -145,14 +159,15 @@ fn unrelated_full_does_not_release_the_create_reservation() {
         ..Default::default()
     });
     let next = create_batch(&after, 2, &mut placements, 101, &[spec("UNIT_03", None)]);
-    assert_eq!(next.items, [CreateItem::Queued(22)]);
+    let next_id = created_id(&next);
+    assert_ne!(first_id, next_id);
     let calls = after.into_calls();
     let [WireCall::Sync { rows }] = calls.as_slice() else {
         panic!("expected a full-list submission");
     };
     assert_eq!(
         rows.iter().map(|row| row.strategy_id).collect::<Vec<_>>(),
-        [20, 21, 22]
+        [20, first_id, next_id]
     );
 }
 
@@ -162,18 +177,19 @@ fn retired_order_does_not_drop_the_pending_create() {
     let dst = core(vec![row(20, "UNIT_01", "")]);
     let mut placements = PlacementGuard::new();
     let created = create_batch(&dst, 2, &mut placements, 100, &[spec("XALPHA", None)]);
-    assert_eq!(created.items, [CreateItem::Queued(21)]);
+    let first_id = created_id(&created);
     placements.retire_order();
 
     let next = create_batch(&dst, 2, &mut placements, 101, &[spec("UNIT_02", None)]);
-    assert_eq!(next.items, [CreateItem::Queued(22)]);
+    let next_id = created_id(&next);
+    assert_ne!(first_id, next_id);
     let calls = dst.into_calls();
     let Some(WireCall::Sync { rows }) = calls.last() else {
         panic!("expected a full-list submission");
     };
     assert_eq!(
         rows.iter().map(|row| row.strategy_id).collect::<Vec<_>>(),
-        [20, 21, 22]
+        [20, first_id, next_id]
     );
 }
 

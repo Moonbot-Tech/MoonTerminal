@@ -596,16 +596,15 @@ pub enum CoreCmd {
         expected_placements: Vec<(u64, String)>,
     },
     /// Create new strategies, including clipboard pastes within or between cores. The feed adds
-    /// each strategy to the full set through `StrategySnapshot::new`, assigns `max + 1` from the
-    /// target core, converts string fields through the schema, sets `last_date=now`, and sends one
-    /// `sync_local_strategies` per core.
+    /// each strategy to the full set with a fresh nonzero ID, avoiding live and known historical IDs
+    /// on the destination core. It converts string fields through the schema, sets `last_date=now`,
+    /// and sends one `sync_local_strategies` per core.
     CreateStrategies {
         specs: Vec<NewStrategySpec>,
     },
     /// Restore a deleted strategy under its previous ID, preserving version history and
     /// order-profit joins through `strategyid`. The feed inserts a snapshot carrying that ID into
-    /// the full set. `sync_local_strategies` sends the client ID unchanged, and the core accepts
-    /// arbitrary unique IDs just as it accepts `max + 1` on normal creation. Fields come from the
+    /// the full set. `sync_local_strategies` sends the historical ID unchanged. Fields come from the
     /// latest `strat_db` version.
     RestoreStrategy {
         id: u64,
