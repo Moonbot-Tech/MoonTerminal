@@ -19,6 +19,7 @@ The crate documentation includes a copy between two recording cores.
 
 - Checked state travels as its own delta. Snapshot carry confirms IDs, kinds, strategy paths, and acknowledged checks. On a destination with a versioned folder tree, every requested folder must be present, ignoring case. Confirmation accepts the destination's row order, normalized fields, and extra folders.
 - Creation uses the destination set's strategy revision stamp. An empty set uses the MoonBot strategy format, including on the first write covered by #1286.
+- A new strategy gets a random nonzero `u64` ID over the full range, never one already live, pending, handed out earlier in the batch, or reserved on the guard (`PlacementGuard::reserve_strategy_ids`), so a deleted strategy's ID is not reused. Restore keeps the original ID.
 - A placement anchor applies only on the core where it was captured. A copy with a foreign anchor appends on the destination.
 - Create and restore preserve caller-supplied names. Cross-core copy plans unique names from the destination's confirmed and pending rows. Create and copy refuse each path longer than 255 UTF-8 bytes before sending it.
 - Share the destination guard across copy, create, and restore. It carries an unpublished row in later full-list submissions until confirmation, removal from the runtime's open edits, or 45 seconds after submission. A new list alone can retire the queued order while those rows stay reserved. Use a fresh guard for a replacement connection.
@@ -33,7 +34,7 @@ The crate documentation includes a copy between two recording cores.
 | `names` | `STRATEGY_NAME_FIELD`, `set_field`, `unique_name` | Build and deduplicate strategy names. |
 | `ops` | `rebuild_sync`, `SyncOutcome` | Overlay pending state and submit a full list. |
 | `ops::checked` | `strategies_action`, `CheckedFailure` | Submit checked deltas and engine actions. |
-| `ops::create` | `create_batch`, `restore`, `RestoreStrategy`, `CreateItem`, `CreateOutcome`, `CreateRefusal`, `RestoreOutcome` | Create or restore rows and report field omissions. |
+| `ops::create` | `create_batch`, `restore`, `allocate_strategy_id`, `RestoreStrategy`, `CreateItem`, `CreateOutcome`, `CreateRefusal`, `RestoreOutcome` | Create or restore rows, allocate new strategy IDs, and report field omissions. |
 | `ops::delete` | `delete_stopped`, `delete_if_unchanged`, `delete_folder`, `delete_empty_folder`, `strategy_is_active`, `require_deletable`, `ActivitySource`, `DeleteRefused`, `NotDeletable` | Guard and queue deletes. |
 | `ops::edit` | `edit_fields`, `StrategyFieldEdits`, `EditOutcome`, `EditRefusal` | Apply field edits and report refusals. |
 | `ops::folders` | `folder_edit`, `add_folder`, `remove_folder`, `move_strategies`, `FolderOutcome`, `MoveOutcome` | Submit folder changes and strategy moves. |
