@@ -78,6 +78,9 @@ report.search_strategies: "Buscar estratégias..."
 # !word = exclude; see common.strategy_query_syntax).
 report.filter.strategy_mask_ph: "Máscara da estratégia"
 report.filter.strategy_mask_tip: "Filtra o relatório pelo nome da estratégia."
+report.filter.enabled_only: "Só as ligadas"
+report.filter.enabled_only_tip: "Mostra só as operações das estratégias cuja caixa está marcada agora no núcleo — na tabela, no total e no arquivo salvo. As operações manuais ficam."
+report.filter.enabled_only_unavailable: "A réplica de estratégias de alguns núcleos ainda não chegou: não dá para identificar quais estratégias deles estão ligadas. As operações desses núcleos ainda não são filtradas."
 report.filter.from: "De:"
 report.filter.to: "Até:"
 # Doubles as the field's caption: there is no label beside it, so the placeholder names it.

@@ -36,6 +36,7 @@ fn data(groups: Vec<(Option<i64>, f64, i64)>, shown_rows: usize) -> ReportData {
         totals: QuoteBreakdown::from_groups(groups),
         valuation: ValuationMode::Historical,
         full_summary: false,
+        enabled_filter_bypassed: false,
     }
 }
 

@@ -210,6 +210,10 @@ pub(super) struct ReportData {
     /// the previous snapshot stays on screen while the next query runs. Reading the live scope at
     /// render would put the new scope's decision under the previous scope's totals.
     pub(super) full_summary: bool,
+    /// Whether "enabled only" kept trades it could not judge, because the strategies replica of
+    /// their core has not arrived (or cannot be read). Travels with the rows it describes, for
+    /// the reason [`Self::valuation`] does.
+    pub(super) enabled_filter_bypassed: bool,
 }
 
 /// One completed background batch with optional selector-metadata refresh.
@@ -235,6 +239,9 @@ fn strategy_catalog_scope(filter: &ReportFilter) -> ReportFilter {
     let mut scope = filter.clone();
     scope.strategies = None;
     scope.strategy_name_mask.clear();
+    // The checklist lists every strategy that traded, enabled or not; toggling the switch must
+    // not even refresh it.
+    scope.enabled_strategies_only = false;
     scope.core_uids.sort_unstable();
     scope.core_uids.dedup();
     // The exact-ticker trailing space survives: `io` and `io ` select different strategy sets.
@@ -332,6 +339,8 @@ fn run_report_query(
     let mut table = db::query_reports(&snap, &filter, &sort_key, sort_desc, MAX_REPORT_ROWS)?;
     ordering::sort_open_prefix(&mut table, filter.rows, &sort_key, sort_desc);
     let totals = db::query_totals(&snap, &filter)?;
+    // Same snapshot as the rows, so the hint describes exactly the trades on screen.
+    let enabled_filter_bypassed = db::enabled_filter_bypassed(&snap, &filter)?;
     let row_keys = selection::row_keys(&table.cols, &table.rows, &table.core_uids, &table.rec_ids);
     let width_rows = widths::row_identities(&table.rows, &table.core_uids);
     // Log measured query latency so slow refreshes are visible; the panel controls their frequency.
@@ -361,6 +370,7 @@ fn run_report_query(
             open: totals.open,
             valuation: filter.valuation,
             full_summary,
+            enabled_filter_bypassed,
         },
     })
 }
@@ -416,6 +426,7 @@ impl ReportPanel {
             axis: (*self.report_axis()).clone(),
             strategies: normalized_strategy_filter_keys(self.selected_strategies.as_ref()),
             strategy_name_mask,
+            enabled_strategies_only: self.enabled_strategies_only,
             // Read from the backend at build time rather than mirrored into the panel: the rows,
             // the totals and the export all derive from this ONE filter, so they convert alike.
             valuation: backend.valuation_mode(),

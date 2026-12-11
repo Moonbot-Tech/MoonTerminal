@@ -420,7 +420,11 @@ impl Render for ReportPanel {
             design::chrome_section(cx).child(core_combo),
             &line,
         );
-        let strategy_filter = design::chrome_section(cx).child(self.strategy_combo(compact, cx));
+        // "Enabled only" travels in the strategy section: it narrows by the same identity the
+        // selector picks, so the two must never wrap apart.
+        let strategy_filter = design::chrome_section(cx)
+            .child(self.strategy_combo(compact, cx))
+            .child(self.enabled_strategies_toggle(cx));
         let strategy_mask = self
             .strategy_name_mask_field(cx)
             .map(|field| design::chrome_section(cx).child(field));

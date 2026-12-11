@@ -387,6 +387,7 @@ pub(super) fn next_prefs_for_period_pick(
     prefs.show_open = Some(live.show_open);
     prefs.period_basis = Some(period_basis_id(live.period_basis).to_string());
     prefs.strategy_name_mask = Some(live.strategy_name_mask.clone());
+    prefs.enabled_strategies_only = Some(live.enabled_strategies_only);
     if let Some(period) = picked_period {
         let key = Some(period.menu_key().to_string());
         match bucket {
@@ -957,6 +958,10 @@ pub struct ReportPanel {
     /// Show ONLY soft-deleted trades when set; hide them when clear (the default). Persisted beside
     /// [`Self::side`].
     pub(super) deleted_only: bool,
+    /// Keep only trades of strategies whose checkbox is on on the core today
+    /// ([`ReportFilter::enabled_strategies_only`]). OFF by default, so neither an upgrade nor a
+    /// restart hides a trade nobody asked to hide. Persisted beside [`Self::side`].
+    pub(super) enabled_strategies_only: bool,
     /// Show still-running positions alongside closed trades. ON by default, which is what the
     /// panel has always done. Persisted beside [`Self::side`].
     ///

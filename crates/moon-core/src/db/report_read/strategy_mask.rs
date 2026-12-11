@@ -5,7 +5,9 @@ use super::*;
 /// Return whether one filter needs the attached strategy-name metadata.
 ///
 /// Exact keys need it only when attribution may change a physical strategy id. A non-empty name
-/// mask always needs it because the report source stores ids rather than strategy names.
+/// mask always needs it because the report source stores ids rather than strategy names, and
+/// "enabled only" needs it both for the checkbox state and so that an attributed liquidation is
+/// judged by the strategy the checklist shows it under.
 ///
 /// Args:
 ///     filter: Complete Report filter.
@@ -18,6 +20,7 @@ fn strategy_metadata_required(filter: &ReportFilter) -> bool {
         .as_ref()
         .is_some_and(|strategies| !strategies.is_empty())
         || strategy_name_query(filter).is_some()
+        || filter.enabled_strategies_only
 }
 
 /// Parse the Report's strategy-name mask — the ONE emptiness decision for it.
@@ -51,6 +54,11 @@ pub(super) fn report_strategy_meta(
     Ok(StrategyMeta {
         names,
         name_mask: resolve_strategy_name_mask(conn, f, names)?,
+        enabled: if f.enabled_strategies_only && names {
+            Some(crate::db::analytics::enabled_strategies(conn)?)
+        } else {
+            None
+        },
     })
 }
 
@@ -120,17 +128,24 @@ fn core_sid_groups_sql(sid: &str, by_core: &BTreeMap<i64, BTreeSet<i64>>) -> Str
         .join(" OR ")
 }
 
-/// Render exclusion pairs as CASE: 60 ms versus 1706 ms for per-row OR groups at 200k rows / 100 cores.
+/// Render per-core id lists as CASE: 60 ms versus 1706 ms for per-row OR groups at 200k rows /
+/// 100 cores.
 ///
 /// Args:
 ///     sid: SQL expression of the row's effective strategy id.
-///     by_core: Strategy ids grouped by the stored (`i64`) core uid.
+///     by_core: Strategy ids grouped by the stored (`i64`) core uid; a core with an empty set
+///         matches none of its rows.
+///     unlisted: Result for a core absent from `by_core`, and for a NULL core.
 ///
 /// Returns:
-///     A CASE expression selecting one core's IN list, or zero for an unlisted or NULL core.
-fn core_sid_case_sql(sid: &str, by_core: &BTreeMap<i64, BTreeSet<i64>>) -> String {
+///     A CASE expression selecting one core's IN list, or `unlisted` for an unlisted or NULL core.
+fn core_sid_case_sql(sid: &str, by_core: &BTreeMap<i64, BTreeSet<i64>>, unlisted: bool) -> String {
     let mut sql = String::from("CASE r.core_uid");
     for (core_uid, strategy_ids) in by_core {
+        if strategy_ids.is_empty() {
+            sql.push_str(&format!(" WHEN {core_uid} THEN 0"));
+            continue;
+        }
         let ids = strategy_ids
             .iter()
             .map(|strategy_id| strategy_id.to_string())
@@ -140,7 +155,11 @@ fn core_sid_case_sql(sid: &str, by_core: &BTreeMap<i64, BTreeSet<i64>>) -> Strin
             " WHEN {core_uid} THEN COALESCE({sid}, 0) IN ({ids})"
         ));
     }
-    sql.push_str(" ELSE 0 END");
+    sql.push_str(if unlisted {
+        " ELSE 1 END"
+    } else {
+        " ELSE 0 END"
+    });
     sql
 }
 
@@ -160,6 +179,9 @@ pub(super) struct StrategyMeta {
     pub(super) names: bool,
     /// The resolved name mask, `None` when the filter has none or it cannot be resolved.
     name_mask: Option<NameMaskSet>,
+    /// The strategies replica's enabled heads, `None` when "enabled only" is off or the replica is
+    /// unreadable — then the filter cannot judge any row and keeps them all.
+    enabled: Option<crate::db::analytics::EnabledStrategies>,
 }
 
 impl StrategyMeta {
@@ -171,6 +193,7 @@ impl StrategyMeta {
         Self {
             names,
             name_mask: None,
+            enabled: None,
         }
     }
 }
@@ -300,7 +323,132 @@ pub(super) fn append_strategy_name_mask(
         let groups = core_sid_groups_sql(&sid, &mask.pairs);
         sql.push_str(&format!(" AND ({groups})"));
     } else {
-        let case = core_sid_case_sql(&sid, &mask.pairs);
+        let case = core_sid_case_sql(&sid, &mask.pairs, false);
         sql.push_str(&format!(" AND NOT COALESCE({case}, 0)"));
     }
+}
+
+/// Append the "enabled only" predicate: keep manual rows and trades of enabled strategies.
+///
+/// The row's strategy is the EFFECTIVE id the checklist and the name mask use, so an attributed
+/// liquidation follows the checkbox of the strategy it is listed under. The predicate fails OPEN,
+/// the opposite of the mask: a mask is a request for something, and an unprovable match must not
+/// claim it; this filter removes trades, and a trade it cannot judge must not silently vanish. So
+/// it keeps every row when the replica is unreadable, when the source lacks an identity column,
+/// and for a core whose replica holds no head yet. [`enabled_filter_bypassed`] tells the caller
+/// when that happened.
+///
+/// Args:
+///     sql: Mutable WHERE clause receiving the predicate.
+///     filter: Complete Report filter.
+///     columns: Columns available on the current report source.
+///     meta: Strategy metadata of this read, carrying the enabled heads.
+///
+/// Returns:
+///     Nothing; `sql` is unchanged when the switch is off or nothing can be judged.
+pub(super) fn append_enabled_strategies(
+    sql: &mut String,
+    filter: &ReportFilter,
+    columns: &std::collections::HashSet<String>,
+    meta: &StrategyMeta,
+) {
+    let Some(heads) = enabled_heads(filter, columns, meta) else {
+        return;
+    };
+    let mut by_core: BTreeMap<i64, BTreeSet<i64>> = heads
+        .known_cores
+        .iter()
+        .map(|core_uid| (*core_uid, BTreeSet::new()))
+        .collect();
+    for (core_uid, ids) in &heads.enabled {
+        by_core.entry(*core_uid).or_default().extend(ids);
+    }
+    let sid = crate::db::analytics::effective_sid_expr("r", columns, meta.names);
+    let case = core_sid_case_sql(&sid, &by_core, true);
+    sql.push_str(&format!(" AND (COALESCE({sid}, 0) = 0 OR {case})"));
+}
+
+/// The enabled heads "enabled only" can judge this source by, or `None` when it judges nothing.
+///
+/// Args:
+///     filter: Complete Report filter.
+///     columns: Columns available on the current report source.
+///     meta: Strategy metadata of this read.
+///
+/// Returns:
+///     The heads when the switch is on, the replica was read, at least one core has arrived, and
+///     the source carries both identity columns.
+fn enabled_heads<'a>(
+    filter: &ReportFilter,
+    columns: &std::collections::HashSet<String>,
+    meta: &'a StrategyMeta,
+) -> Option<&'a crate::db::analytics::EnabledStrategies> {
+    if !filter.enabled_strategies_only {
+        return None;
+    }
+    let heads = meta.enabled.as_ref()?;
+    (!heads.known_cores.is_empty()
+        && columns.contains("core_uid")
+        && columns.contains("strategyid"))
+    .then_some(heads)
+}
+
+/// Whether "enabled only" kept trades it could not judge under this filter.
+///
+/// True when at least one row the filter returns belongs to a strategy (effective id other than 0)
+/// whose core's strategies replica has not arrived, or when the replica cannot be read at all, or
+/// a source without identity columns contributes such rows. The Report says so beside the checkbox
+/// instead of presenting those trades as enabled ones.
+///
+/// Args:
+///     conn: Open report reader or snapshot — the one the rows were read from.
+///     f: Complete Report filter.
+///
+/// Returns:
+///     `false` whenever the switch is off.
+///
+/// Errors:
+///     Returns `Failed` for source discovery, the replica read, or the probe query.
+pub fn enabled_filter_bypassed(conn: &Connection, f: &ReportFilter) -> ReadResult<bool> {
+    const CTX: &str = "reports: enabled_filter_bypassed";
+    if !f.enabled_strategies_only {
+        return Ok(false);
+    }
+    let meta = report_strategy_meta(conn, f).map_err(|error| read_fail(CTX, error))?;
+    for src in read_sources_res(conn)? {
+        let (mut where_sql, params) = build_where(f, &src.cols, &meta);
+        match enabled_heads(f, &src.cols, &meta) {
+            // Judged by core: only a strategy row of a core the replica does not cover was kept
+            // unjudged. A NULL core is never covered.
+            Some(heads) => {
+                let sid = crate::db::analytics::effective_sid_expr("r", &src.cols, meta.names);
+                let known = heads
+                    .known_cores
+                    .iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                where_sql.push_str(&format!(
+                    " AND COALESCE({sid}, 0) <> 0 \
+                     AND (r.core_uid IS NULL OR r.core_uid NOT IN ({known}))"
+                ));
+            }
+            // Nothing judged on this source: any strategy row it returns was kept unjudged.
+            None if src.cols.contains("strategyid") => {
+                where_sql.push_str(" AND COALESCE(r.\"strategyid\", 0) <> 0");
+            }
+            None => {}
+        }
+        let sql = format!("SELECT 1 FROM {} r{where_sql} LIMIT 1", src.table);
+        let refs: Vec<&dyn rusqlite::types::ToSql> =
+            params.iter().map(|value| value.as_ref()).collect();
+        let mut stmt = conn.prepare(&sql).map_err(|e| read_fail(CTX, e))?;
+        if stmt
+            .exists(refs.as_slice())
+            .map_err(|e| read_fail(CTX, e))?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
