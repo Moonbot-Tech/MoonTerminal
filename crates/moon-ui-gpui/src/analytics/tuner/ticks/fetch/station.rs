@@ -715,11 +715,13 @@ pub(super) fn fill<T>(
     });
     // Whatever came before an error or a stop is filed too: the pass judges the rows by the file
     // right after this.
-    if filled.pieces > 0 && !cache.sync(FILE_SYNC) {
+    if filled.pieces > 0
+        && let Err(error) = cache.sync(FILE_SYNC)
+    {
         filled.failed = true;
         log::warn!(
             target: moon_core::diagnostics::TICKS_AXIS_TARGET,
-            "[x] ticks autoload: the station's tape did not reach the file in time; the rest is judged without it"
+            "[x] ticks autoload: could not confirm the station tape writes: {error}"
         );
     }
     match pulled {

@@ -2375,7 +2375,7 @@ fn archive_trade_latches_only_when_every_day_is_unknown() {
         std::path::PathBuf::from(":memory:"),
     )
     .unwrap();
-    assert!(cache.sync(std::time::Duration::from_secs(2)));
+    cache.sync(std::time::Duration::from_secs(2)).unwrap();
     let partial = executor::run_pass_with(
         vec![row.clone()],
         || NOW,

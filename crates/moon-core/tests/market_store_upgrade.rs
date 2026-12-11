@@ -27,10 +27,9 @@ fn replay_host_resets_old_payloads_beside_unrelated_tables() -> anyhow::Result<(
             "CREATE TABLE unrelated(note TEXT); INSERT INTO unrelated VALUES('UNIT_01');",
         )?;
         let store = TradeCache::open_fixture(path)?;
-        assert!(
-            store.sync(WAIT),
-            "replay did not open version {schema_version}"
-        );
+        store
+            .sync(WAIT)
+            .with_context(|| format!("replay did not open version {schema_version}"))?;
         store.close_fixture(WAIT)?;
         assert_eq!(version(&conn)?, 3);
         for table in ["spans", "packs"] {
@@ -54,7 +53,9 @@ fn replay_host_resets_an_unrecognized_v2_payload_shape() -> anyhow::Result<()> {
     let conn = Connection::open(&path)?;
     conn.execute_batch("CREATE TABLE spans(marker TEXT); INSERT INTO spans VALUES('UNIT_01'); PRAGMA user_version=2;")?;
     let store = TradeCache::open_fixture(path)?;
-    assert!(store.sync(WAIT), "replay refused a resettable v2 payload");
+    store
+        .sync(WAIT)
+        .context("replay refused a resettable v2 payload")?;
     store.close_fixture(WAIT)?;
     assert_eq!(version(&conn)?, 3);
     assert_eq!(
@@ -96,7 +97,10 @@ fn replay_host_refuses_a_future_trade_file_with_a_warning() -> anyhow::Result<()
     let conn = Connection::open(&path)?;
     conn.execute_batch("CREATE TABLE spans(marker TEXT); INSERT INTO spans VALUES('UNIT_01'); PRAGMA user_version=4;")?;
     let store = TradeCache::open_fixture(path.clone())?;
-    assert!(!store.sync(WAIT));
+    assert!(matches!(
+        store.sync(WAIT),
+        Err(moon_market_record::store::trade::TradeSyncError::Disconnected)
+    ));
     assert_eq!(version(&conn)?, 4);
     let marker: String = conn.query_row("SELECT marker FROM spans", [], |row| row.get(0))?;
     assert_eq!(marker, "UNIT_01");
@@ -117,10 +121,9 @@ fn v2_trade_layout_discards_payloads_on_open() -> anyhow::Result<()> {
     let path = dir.path().join("trades.sqlite");
     create_trade_fixture(&path, 2)?;
     let cache = TradeCache::open_fixture(path.clone()).context("start legacy trade cache")?;
-    assert!(
-        cache.sync(WAIT),
-        "legacy trade cache startup did not settle"
-    );
+    cache
+        .sync(WAIT)
+        .context("legacy trade cache startup did not settle")?;
     let spans = cache
         .read(EXCHANGE, MARKET, 0, i64::MAX)
         .context("read migrated cache")?;
@@ -148,10 +151,9 @@ fn v3_trade_layout_keeps_both_span_formats() -> anyhow::Result<()> {
     let path = dir.path().join("trades.sqlite");
     create_trade_fixture(&path, 3)?;
     let cache = TradeCache::open_fixture(path).context("start compatible trade cache")?;
-    assert!(
-        cache.sync(WAIT),
-        "compatible trade cache startup did not settle"
-    );
+    cache
+        .sync(WAIT)
+        .context("compatible trade cache startup did not settle")?;
     let spans = cache
         .read(EXCHANGE, MARKET, 0, i64::MAX)
         .context("read compatible cache")?;

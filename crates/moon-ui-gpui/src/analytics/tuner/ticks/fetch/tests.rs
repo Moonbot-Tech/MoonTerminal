@@ -151,7 +151,7 @@ fn an_unlisted_coin_resolves_to_the_market_its_tape_is_filed_under() {
         vec![],
         TileSource::Venue,
     );
-    assert!(archive.sync(std::time::Duration::from_secs(10)));
+    archive.sync(std::time::Duration::from_secs(10)).unwrap();
 
     let spellings = |name: &str| vec![format!("{name}_USDT"), format!("{name}USDT")];
     assert_eq!(

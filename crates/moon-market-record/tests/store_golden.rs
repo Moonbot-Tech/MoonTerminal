@@ -90,7 +90,9 @@ fn write_trades(cache: TradeCache, start: i64, source: TileSource) -> anyhow::Re
         Vec::new(),
         source,
     );
-    ensure!(cache.sync(WAIT), "trade fixture writes did not settle");
+    cache
+        .sync(WAIT)
+        .context("trade fixture writes did not settle")?;
     cache.close_fixture(WAIT)
 }
 

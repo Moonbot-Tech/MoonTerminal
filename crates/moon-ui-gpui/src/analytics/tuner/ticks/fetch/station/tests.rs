@@ -339,7 +339,7 @@ fn a_fill_evicted_by_the_injected_cap_is_not_requested_again() {
                     );
                 }
             }
-            assert!(cache.sync(std::time::Duration::from_secs(5)));
+            cache.sync(std::time::Duration::from_secs(5)).unwrap();
             Filled {
                 markets: 1,
                 pieces: 1,

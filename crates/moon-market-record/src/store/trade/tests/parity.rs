@@ -45,16 +45,10 @@ fn insert_batch_matches_independent_commits_and_preserves_order() {
         serve(&old, op, &mut old_held, || None);
     }
 
-    let (reply, barrier) = mpsc::channel();
+    let (reply, barrier) = mpsc::sync_channel(1);
     let (tx, rx) = mpsc::sync_channel(256);
     let mut queued = inserts();
-    queued.insert(
-        2,
-        Op::Sync {
-            reply,
-            reservation: None,
-        },
-    );
+    queued.insert(2, Op::Sync { reply });
     for op in queued {
         tx.send(op).unwrap();
     }
@@ -62,12 +56,14 @@ fn insert_batch_matches_independent_commits_and_preserves_order() {
     let first = batch_inserts(rx.recv().unwrap(), &rx, &mut deferred);
     assert!(matches!(first, Op::InsertBatch(ref ops) if ops.len() == 2));
     let mut new_held = held_bytes(&new).unwrap();
-    serve(&new, first, &mut new_held, || None);
+    let mut insert_failure = None;
+    serve(&new, first, &mut new_held, || None).finish(&mut insert_failure);
     let barrier_op = deferred.pop_front().expect("queued barrier");
-    serve(&new, barrier_op, &mut new_held, || None);
+    serve(&new, barrier_op, &mut new_held, || None).finish(&mut insert_failure);
     barrier
         .try_recv()
-        .expect("preceding inserts reached their barrier");
+        .expect("preceding inserts reached their barrier")
+        .unwrap();
     let last = batch_inserts(rx.recv().unwrap(), &rx, &mut deferred);
     serve(&new, last, &mut new_held, || None);
 

@@ -322,7 +322,7 @@ fn synthetic_tape_paged_decode_measurement() {
             TileSource::Core,
         );
     }
-    assert!(writer.sync(std::time::Duration::from_secs(120)));
+    writer.sync(std::time::Duration::from_secs(120)).unwrap();
     let file = TapeFile::open(&path).unwrap();
     let before = measured_pull(&file, true);
     let after = measured_pull(&file, false);

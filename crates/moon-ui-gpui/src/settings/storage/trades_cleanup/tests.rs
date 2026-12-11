@@ -29,7 +29,7 @@ fn failed_owner_metadata_never_applies_a_keep_map() {
         vec![],
         moon_core::market::trade_replay::TileSource::Venue,
     );
-    assert!(cache.sync(std::time::Duration::from_secs(5)));
+    cache.sync(std::time::Duration::from_secs(5)).unwrap();
     let context = super::CleanupContext {
         source: moon_core::market::MarketDataSource::new(moon_core::market::MarketStore::shared(
             0.0,

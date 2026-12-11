@@ -259,7 +259,7 @@ fn replay_over_data_copy() {
         !selected.is_empty(),
         "no unambiguous tape markets for copied deals"
     );
-    assert!(cache.sync(Duration::from_secs(30)));
+    cache.sync(Duration::from_secs(30)).unwrap();
     let place = |row: &QueuedRow| {
         (
             row.address.exchange_key.clone(),
@@ -343,7 +343,7 @@ fn replay_over_data_copy() {
                             }
                         }
                     }
-                    assert!(cache.sync(Duration::from_secs(30)));
+                    cache.sync(Duration::from_secs(30)).unwrap();
                     Filled {
                         pieces,
                         ..Default::default()
