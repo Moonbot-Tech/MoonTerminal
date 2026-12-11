@@ -727,18 +727,24 @@ fn begin_connection_attempt_clears_the_clock_skew_estimate() {
 /// An estimate that only becomes adoptable on a LATER batch must repair the lines a prior batch
 /// already retained with raw wire time, not just correct batches from that point forward.
 ///
-/// Uses a NEGATIVE skew (`raw` in the PAST) rather than a positive one: a positive skew's raw
-/// future-dated time would be folded to "now" by `order_lines.rs:wire_line_start`'s own pre-
-/// existing guard before this estimator ever gets a second vote, masking exactly the pre-adoption
-/// state this test needs to observe.
+/// Uses a core two hours AHEAD with orders three hours old, so the raw wire time is still in the
+/// PAST: a raw time in the future would be folded to "now" by `order_lines.rs:wire_line_start`'s
+/// own guard before this estimator ever gets a second vote, masking exactly the pre-adoption state
+/// this test needs to observe. A lagging clock cannot stand in here: a LOOSE sample is a lower
+/// bound, and a negative one is refused (#1661). Each trace moved 30 s after its creation, so its
+/// sample is the skew less those 30 s.
 #[test]
 fn a_later_adoption_repairs_lines_retained_by_an_earlier_batch() {
     let now = crate::util::now_unix_ms();
     let mut cd = CoreData::new();
-    let raw = now - 7_200_000.0;
+    let created = now - 10_800_000.0;
+    let raw = created + 7_200_000.0;
+    let first_move = created + 30_000.0;
 
     // Batch 1: a single new order — one vote, not enough to adopt yet, so it is retained raw.
-    cd.apply(FeedMsg::Orders(vec![traced_order_row(1, raw, now)].into()));
+    cd.apply(FeedMsg::Orders(
+        vec![traced_order_row(1, raw, first_move)].into(),
+    ));
     let rev_after_batch1 = cd.order_lines_rev;
     let retained_before = cd
         .order_lines
@@ -754,9 +760,9 @@ fn a_later_adoption_repairs_lines_retained_by_an_earlier_batch() {
     // Batch 2: two more new orders agreeing on the same bucket — now enough votes to adopt.
     cd.apply(FeedMsg::Orders(
         vec![
-            traced_order_row(1, raw, now),
-            traced_order_row(2, raw, now),
-            traced_order_row(3, raw, now),
+            traced_order_row(1, raw, first_move),
+            traced_order_row(2, raw, first_move),
+            traced_order_row(3, raw, first_move),
         ]
         .into(),
     ));
@@ -768,8 +774,8 @@ fn a_later_adoption_repairs_lines_retained_by_an_earlier_batch() {
         .expect("order must still be retained")
         .create_ms;
     assert!(
-        (retained_after - now).abs() < 1_000.0,
-        "batch 1's line must be repaired once the estimate is adopted, got {retained_after} against {now}"
+        (retained_after - created).abs() < 1_000.0,
+        "batch 1's line must be repaired once the estimate is adopted, got {retained_after} against {created}"
     );
     assert!(cd.order_lines_rev > rev_after_batch1);
 }
@@ -807,18 +813,21 @@ fn a_reconnect_then_a_new_adoption_leaves_retained_create_ms_correct() {
     cd.begin_connection_attempt();
     assert_eq!(cd.clock_skew.skew_ms(), 0.0);
 
-    // The new connection is a DIFFERENT clock: a -1.5h skew this time. uid 1 reappears alongside a
-    // fresh uid agreeing on the same bucket.
+    // The new connection is a DIFFERENT clock: +3h this time, on orders four hours old so the raw
+    // time stays in the past and no fold can mask a compounded shift. uid 1 reappears alongside a
+    // fresh uid agreeing on the same bucket; each trace moved 30 s after its creation.
     let now2 = crate::util::now_unix_ms();
-    let raw2 = now2 - 5_400_000.0;
+    let created2 = now2 - 14_400_000.0;
+    let raw2 = created2 + 10_800_000.0;
+    let first_move2 = created2 + 30_000.0;
     cd.apply(FeedMsg::Orders(
         vec![
-            traced_order_row(1, raw2, now2),
-            traced_order_row(10, raw2, now2),
+            traced_order_row(1, raw2, first_move2),
+            traced_order_row(10, raw2, first_move2),
         ]
         .into(),
     ));
-    assert_eq!(cd.clock_skew.skew_ms(), -5_400_000.0);
+    assert_eq!(cd.clock_skew.skew_ms(), 10_800_000.0);
 
     let retained_second = cd
         .order_lines
@@ -827,9 +836,9 @@ fn a_reconnect_then_a_new_adoption_leaves_retained_create_ms_correct() {
         .expect("order must still be retained")
         .create_ms;
     assert!(
-        (retained_second - now2).abs() < 1_000.0,
+        (retained_second - created2).abs() < 1_000.0,
         "must re-derive under the NEW connection's skew, not compound it with the old one's shift, \
-         got {retained_second} against {now2}"
+         got {retained_second} against {created2}"
     );
 }
 
