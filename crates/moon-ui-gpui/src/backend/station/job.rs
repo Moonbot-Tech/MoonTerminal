@@ -108,8 +108,11 @@ pub(crate) enum Job {
         bot: BotPlan,
     },
     /// Run the setup again on a server set up before: updates the helper and the unit, and moves a
-    /// server from before key-only sudo over (with its old administrator password).
-    Resetup { setup: Setup },
+    /// server from before key-only sudo over (with its old administrator password). On a server
+    /// whose first install stopped part way (no binary or no `station.toml`, and not removed on
+    /// purpose) it then finishes that install with `cores`, the bot left where it runs. A station
+    /// removed on purpose is refused before anything runs ([`StationError::StationRemoved`]).
+    Resetup { setup: Setup, cores: Vec<u64> },
     /// Update the station from the latest release (health-checked, rolled back when it does not
     /// stay up).
     Update { target: Target },
@@ -566,57 +569,54 @@ fn run(
             // install a station for.
             let (keys, skipped) = core_keys(&cores)?;
             setup::run(&setup, say)?;
-            // Before the first start: the station opens the cache as its own.
-            send_valuation(&target, say);
-            let status = bot::bot_state(&target).ok().and_then(|state| state.station);
-            let listing = status.as_ref().and_then(|status| status.cores.as_deref());
-            let high_water = status
-                .as_ref()
-                .and_then(|status| status.core_uid_high_water);
-            let changes = install_changes(&keys, listing, high_water)?;
-            if !changes.is_empty() {
-                let keys: Vec<_> = changes
-                    .iter()
-                    .map(|change| {
-                        let key = keys
-                            .iter()
-                            .find(|key| key.uid == change.terminal_uid)
-                            .ok_or(CoresChanged)?;
-                        Ok(CoreKey {
-                            uid: change.station_uid,
-                            name: key.name.clone(),
-                            transport: key.transport,
-                            key: key.key.clone(),
-                            endpoint_override: key.endpoint_override.clone(),
-                        })
-                    })
-                    .collect::<anyhow::Result<_>>()?;
-                let adds: Vec<_> = changes.iter().map(|change| change.add).collect();
-                // The terminal's window only starts a station that has none.
-                station::push_cores_with_add_flags(
-                    &target,
-                    &keys,
-                    &adds,
-                    station::terminal_tape(),
-                    say,
-                )?;
-            }
-            let (transferred, bot) = set_bot(&target, bot, here, unmapped, say)?;
-            Ok(Done::Installed {
-                transferred,
-                bot,
-                bot_off: false,
-                configured: keys.len(),
-                skipped,
-            })
+            finish_install(&target, keys, skipped, bot, here, unmapped, say)
         }
-        Job::Resetup { setup } => {
+        Job::Resetup { setup, cores } => {
+            let target = setup.target.clone();
+            // Read before the setup, which deletes the marker: a station removed on purpose has no
+            // configuration either, and must not get its core keys back from here — not on this
+            // press, and not on the next one after a setup had re-armed it. So it is left alone,
+            // and a marker that could not be read stops the job before the setup touches it.
+            let marker_read = match station::removed_on_purpose(&target)? {
+                Some(true) => return Err(StationError::StationRemoved.into()),
+                Some(false) => true,
+                // An old administrator still on a sudo password: no marker can be there, and the
+                // setup below moves the server over first.
+                None => false,
+            };
             setup::run(&setup, say)?;
-            Ok(Done::Ok {
-                transferred: false,
-                bot: None,
-                bot_off: false,
-            })
+            let gap = station::install_gap(&target)?;
+            if gap.is_complete() {
+                return Ok(Done::Ok {
+                    transferred: false,
+                    bot: None,
+                    bot_off: false,
+                });
+            }
+            // Finished only on a press that read the marker: this one moved sudo over, the next
+            // reads it and finishes.
+            anyhow::ensure!(marker_read, StationError::InstallUnfinished);
+            if !gap.config {
+                // Configured, only the binary gone: put the release back and restart on it,
+                // health-checked — the cores are already there.
+                station::update_from_release(&target, say)?;
+                return Ok(Done::Ok {
+                    transferred: false,
+                    bot: None,
+                    bot_off: false,
+                });
+            }
+            // The first install stopped after the server was prepared: what it did not get to —
+            // the binary, the cores, the start — is done now, as the install would have.
+            say(Progress::Text(
+                rust_i18n::t!("station.progress.finish_install").to_string(),
+            ));
+            let (keys, skipped) = core_keys(&cores)?;
+            if gap.binary {
+                station::install_release_binary(&target, say)?;
+            }
+            // The bot stays where it runs now: moving it is the bot block's own button.
+            finish_install(&target, keys, skipped, BotPlan::Keep, here, unmapped, say)
         }
         Job::Update { target } => {
             station::update_from_release(&target, say)?;
@@ -1114,6 +1114,58 @@ fn show_journal(text: &str, say: &mut dyn FnMut(Progress)) {
     for line in text.lines() {
         say(Progress::Text(line.to_owned()));
     }
+}
+
+/// The end of an install, once the server is prepared and has its binary: the valuation cache,
+/// the picked cores with their keys (which writes `station.toml` and starts the station), then
+/// the bot plan. Shared by "Install" and by "Set up again" finishing an install that stopped
+/// before these steps.
+fn finish_install(
+    target: &Target,
+    keys: Vec<CoreKey>,
+    skipped: Vec<String>,
+    bot: BotPlan,
+    here: &[cores_sync::LocalCore],
+    unmapped: &mut dyn FnMut(usize),
+    say: &mut dyn FnMut(Progress),
+) -> anyhow::Result<Done> {
+    // Before the first start: the station opens the cache as its own.
+    send_valuation(target, say);
+    let status = bot::bot_state(target).ok().and_then(|state| state.station);
+    let listing = status.as_ref().and_then(|status| status.cores.as_deref());
+    let high_water = status
+        .as_ref()
+        .and_then(|status| status.core_uid_high_water);
+    let changes = install_changes(&keys, listing, high_water)?;
+    if !changes.is_empty() {
+        let keys: Vec<_> = changes
+            .iter()
+            .map(|change| {
+                let key = keys
+                    .iter()
+                    .find(|key| key.uid == change.terminal_uid)
+                    .ok_or(CoresChanged)?;
+                Ok(CoreKey {
+                    uid: change.station_uid,
+                    name: key.name.clone(),
+                    transport: key.transport,
+                    key: key.key.clone(),
+                    endpoint_override: key.endpoint_override.clone(),
+                })
+            })
+            .collect::<anyhow::Result<_>>()?;
+        let adds: Vec<_> = changes.iter().map(|change| change.add).collect();
+        // The terminal's window only starts a station that has none.
+        station::push_cores_with_add_flags(target, &keys, &adds, station::terminal_tape(), say)?;
+    }
+    let (transferred, bot) = set_bot(target, bot, here, unmapped, say)?;
+    Ok(Done::Installed {
+        transferred,
+        bot,
+        bot_off: false,
+        configured: keys.len(),
+        skipped,
+    })
 }
 
 /// Apply a bot plan, returning ownership and observed state for either install or bot completion.

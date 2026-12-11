@@ -455,6 +455,7 @@ fn station_tape_job_button_names_the_control_that_starts_it() {
         (
             Job::Resetup {
                 setup: synthetic_setup(),
+                cores: Vec::new(),
             },
             false,
             JobButton::Key("telegram.server.resetup"),

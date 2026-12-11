@@ -663,7 +663,7 @@ telegram.server.update_to: "Update to %{version}"
 telegram.server.older_service: "The service %{station} is older than this terminal %{terminal}: press «%{button}»."
 telegram.server.update_hint: "Installs the station from the latest MoonTerminal release on GitHub (SHA-256 checked), restarts and checks it; if it does not stay up, the previous one comes back. Nothing newer than the installed one — nothing changes."
 telegram.server.resetup: "Set up again"
-telegram.server.resetup_hint: "Runs the server setup again: updates the helper scripts and the unit. A server set up by an older version asks once for the old password of moon."
+telegram.server.resetup_hint: "Runs the server setup again: updates the helper scripts and the unit. A server set up by an older version asks once for the old password of moon. If the first install stopped part way, it finishes it: installs the station, sends the cores and starts it; the bot stays where it is."
 telegram.server.logs: "Log"
 telegram.server.forget: "Forget the server"
 telegram.server.forget_hint: "The terminal forgets the server and its host key; nothing changes on the server itself. Needed after the server was reinstalled, to install the station anew."
@@ -727,7 +727,7 @@ telegram.server.install_confirm: "Trust this key and install"
 
 telegram.server.chats_hint: "Add chats by code; the first is the owner, others see assigned cores after Apply on the server."
 telegram.server.cores_changed: "The station changed — refresh the list and try again."
-telegram.server.cores_not_configured: "The station is not configured — install it again, then send the cores."
+telegram.server.cores_not_configured: "The station is not configured. If its install stopped part way, press “Set up again”: it finishes the install and sends the cores."
 
 # Settings redesign (phases 3-5)
 telegram.host.local: "The bot runs in this terminal"

@@ -524,7 +524,8 @@ impl SettingsView {
 
     /// "Set up again" on a known server: the administrator comes in by the terminal's key, so no
     /// provider login is needed. A server that refuses that key cannot be reached from here:
-    /// "Forget the server", then install it anew from the form.
+    /// "Forget the server", then install it anew from the form. On a server whose first install
+    /// stopped part way the job finishes it with the cores the install would have sent.
     fn server_bot_resetup_job(&self, target: Target, cx: &App) -> Result<Job, String> {
         let ed = &self.telegram.server;
         Ok(Job::Resetup {
@@ -535,10 +536,12 @@ impl SettingsView {
                     password: Zeroizing::new(String::new()),
                 },
                 legacy_admin_password: secret(&ed.old_admin, cx),
-                // The installed station stays; "Update the service" moves it to the release.
+                // An installed station stays; "Update the service" moves it to the release. One
+                // the first install never sent is put there by the job itself.
                 station: StationBinary::Keep,
                 host_key: None,
             },
+            cores: self.server_bot_cores(cx),
         })
     }
 

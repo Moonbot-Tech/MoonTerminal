@@ -663,7 +663,7 @@ telegram.server.update_to: "更新到 %{version}"
 telegram.server.older_service: "服务 %{station} 比此终端 %{terminal} 旧：请点击“%{button}”。"
 telegram.server.update_hint: "从 GitHub 上最新的 MoonTerminal 正式版安装服务站（校验 SHA-256），重启并检查；如果无法稳定运行，则恢复之前的版本。没有比已安装版本更新的版本时，不做任何更改。"
 telegram.server.resetup: "重新设置"
-telegram.server.resetup_hint: "重新执行服务器配置：更新辅助脚本和服务单元。由旧版本配置的服务器会要求输入一次 moon 的旧密码。"
+telegram.server.resetup_hint: "重新执行服务器配置：更新辅助脚本和服务单元。由旧版本配置的服务器会要求输入一次 moon 的旧密码。如果首次安装中途中断，会把它完成：安装服务站、发送内核并启动；机器人保持原处。"
 telegram.server.logs: "日志"
 telegram.server.forget: "忘记服务器"
 telegram.server.forget_hint: "终端会忘记该服务器及其主机密钥；服务器本身不会有任何变化。服务器重装后需要这样做，以便重新安装服务站。"
@@ -727,7 +727,7 @@ telegram.server.install_confirm: "信任此密钥并安装"
 
 telegram.server.chats_hint: "通过代码添加聊天；第一个为所有者，其余聊天在“应用到服务器”后可查看所选内核。"
 telegram.server.cores_changed: "服务站已发生变化 — 请刷新列表后重试。"
-telegram.server.cores_not_configured: "服务站尚未配置 — 请重新安装，然后发送内核。"
+telegram.server.cores_not_configured: "服务站尚未配置。如果安装中途中断，请点击“重新设置”：它会完成安装并发送内核。"
 
 # Settings redesign (phases 3-5)
 telegram.host.local: "机器人在此终端中运行"
