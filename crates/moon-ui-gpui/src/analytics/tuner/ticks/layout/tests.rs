@@ -1421,3 +1421,172 @@ fn the_ticks_column_fits_all_languages_light_theme_zooms_and_widths(cx: &mut gpu
 fn the_ticks_column_fits_all_languages_dark_theme_zooms_and_widths(cx: &mut gpui::TestAppContext) {
     assert_ticks_column_fits(cx, UiThemeMode::Dark);
 }
+
+/// Callbacks that do nothing: the anchor probes only lay the card out.
+fn noop_acts() -> SummaryActs {
+    let noop: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(|_, _| {});
+    SummaryActs {
+        write: noop.clone(),
+        confirm: noop.clone(),
+        cancel: noop.clone(),
+        copy: noop.clone(),
+        reset: noop.clone(),
+        stop: noop.clone(),
+        details: noop.clone(),
+        refresh: noop,
+    }
+}
+
+/// The scrolling Parameters body as production composes it (`parameters_body_el`): two real field
+/// rows, each tagged `probe-field-<key>`, and the result card of `face`.
+struct BodyProbe {
+    face: usize,
+    variants: [Entity<MoonInputState>; 2],
+}
+
+impl Render for BodyProbe {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = MoonPalette::active(cx);
+        let ranges_visible = ranges_fit(window.viewport_size().width - design::ui_px(cx, 2.0), cx);
+        let mut grid = v_flex().w_full().min_w_0();
+        for (i, key) in fields().into_iter().enumerate() {
+            let parts = FieldRowParts {
+                checkbox: div().flex_none().into_any_element(),
+                name: field_name_el(key, false, true, None, p).into_any_element(),
+                current: current_cell_el(key, true, Some(&NowValue::Same("1.31".into())), p, cx)
+                    .into_any_element(),
+                variant: variant_cell_el(key, &self.variants[i], cx).into_any_element(),
+                clear: div().flex_none().into_any_element(),
+            };
+            grid = grid.child(
+                div()
+                    .debug_selector(move || format!("probe-field-{key}"))
+                    .child(field_row_el(key, false, parts, None, p, cx)),
+            );
+        }
+        let card = summary_card_el(&model(self.face), &noop_acts(), ranges_visible, p, cx);
+        v_flex()
+            .w_full()
+            .font_family(design::mono())
+            .child(super::super::grid::parameters_body_el(
+                None,
+                grid.into_any_element(),
+                Some(card),
+            ))
+    }
+}
+
+/// Catches the finished result going back ABOVE the field grid (issue #1342): the card grows by a
+/// row per changed field, warnings and Reset as values are typed, and the field
+/// rows must keep their rectangles whether the card is calm (face 0) or at its tallest (faces 3
+/// and 6), in every language at the side-dock and a narrow width.
+#[gpui::test]
+fn typing_a_value_never_moves_the_field_rows(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Dark, 1.0),
+            cx,
+        )
+    });
+    let side =
+        cx.update(|cx| f32::from(design::font_w_px(cx, super::super::super::layout::SIDE_W)));
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for width in [side, 400.0] {
+            let mut drawn = Vec::new();
+            for face in [0, 3, 6] {
+                let window =
+                    cx.open_window(gpui::size(px(width), px(900.0)), |window, cx| BodyProbe {
+                        face,
+                        variants: std::array::from_fn(|_| {
+                            cx.new(|cx| MoonInputState::new(window, cx).default_value("2.47"))
+                        }),
+                    });
+                let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+                for _ in 0..3 {
+                    visual.update(|window, cx| {
+                        let _ = window.draw(cx);
+                    });
+                }
+                let rows: Vec<_> = fields()
+                    .into_iter()
+                    .map(|key| {
+                        visual
+                            .debug_bounds(selector(format!("probe-field-{key}")))
+                            .unwrap_or_else(|| panic!("probe-field-{key} not laid out"))
+                    })
+                    .collect();
+                drawn.push((face, rows));
+            }
+            let (_, calm) = &drawn[0];
+            for (face, rows) in &drawn[1..] {
+                assert_eq!(
+                    calm,
+                    rows,
+                    "a field row moved with the result card of face {face} ({} at {width})",
+                    language.code()
+                );
+            }
+        }
+    }
+}
+
+/// A running search's card alone, at its pinned place in the header.
+struct StopProbe {
+    face: usize,
+}
+
+impl Render for StopProbe {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = MoonPalette::active(cx);
+        v_flex()
+            .w_full()
+            .font_family(design::mono())
+            .child(summary_card_el(
+                &model(self.face),
+                &noop_acts(),
+                true,
+                p,
+                cx,
+            ))
+    }
+}
+
+/// Catches "Stopping…" going back above the Stop button (issue #1342): the click that sets it must
+/// not move the button, running (face 1) against stopping (face 7), in every language at the
+/// side-dock width.
+#[gpui::test]
+fn pressing_stop_never_moves_the_stop_button(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Dark, 1.0),
+            cx,
+        )
+    });
+    let side =
+        cx.update(|cx| f32::from(design::font_w_px(cx, super::super::super::layout::SIDE_W)));
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        let mut drawn = Vec::new();
+        for face in [1, 7] {
+            let window = cx.open_window(gpui::size(px(side), px(600.0)), |_, _| StopProbe { face });
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            for _ in 0..3 {
+                visual.update(|window, cx| {
+                    let _ = window.draw(cx);
+                });
+            }
+            drawn.push(
+                visual
+                    .debug_bounds("an-ticks-sum-stop")
+                    .expect("Stop laid out"),
+            );
+        }
+        assert_eq!(
+            drawn[0],
+            drawn[1],
+            "Stop moved when the search started stopping ({})",
+            language.code()
+        );
+    }
+}

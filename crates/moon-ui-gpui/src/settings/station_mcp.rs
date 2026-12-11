@@ -1078,6 +1078,8 @@ impl SettingsView {
                             .into_iter()
                             .map(|line| div().child(line)),
                     );
+                // Why the open form's Apply is off, drawn after Revoke (see below).
+                let mut edit_hint = None;
                 if let Some(edit) = self
                     .mcp
                     .edit
@@ -1091,44 +1093,47 @@ impl SettingsView {
                     let disabled = blocked.is_some();
                     let id = grant_id.clone();
                     let expected = edit.base.clone();
-                    clients = clients
-                        .children(blocked.map(|hint| div().text_color(muted).child(hint)))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .gap(design::ui_px(cx, 8.0))
-                                .child(
-                                    v_flex().flex_1().min_w_0().child(
-                                        MoonButton::new("mcp-apply-access")
-                                            .label(t!("station_mcp.apply_access").to_string())
-                                            .disabled(disabled)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.mcp_admin(
-                                                    AdminRequest::SetAccess {
-                                                        grant_id: id.clone(),
-                                                        expected: expected.clone(),
-                                                        access: chosen.clone(),
-                                                    },
-                                                    cx,
-                                                );
-                                                if let Some(edit) = &mut this.mcp.edit {
-                                                    edit.sent = Some(chosen.clone());
-                                                }
-                                            })),
-                                    ),
-                                )
-                                .child(
-                                    v_flex().flex_1().min_w_0().child(
-                                        MoonButton::new("mcp-cancel-edit")
-                                            .label(t!("station_mcp.cancel_edit").to_string())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.mcp.edit = None;
-                                                cx.notify();
-                                            })),
-                                    ),
+                    // Why Apply is off goes UNDER this client's buttons, after Revoke too (issue
+                    // #1342): above Apply and Cancel, the line came and went as cores were ticked
+                    // — and appeared ("busy") right after a click — moving them; between them and
+                    // Revoke, it moved the destructive button instead.
+                    clients = clients.child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(design::ui_px(cx, 8.0))
+                            .child(
+                                v_flex().flex_1().min_w_0().child(
+                                    MoonButton::new("mcp-apply-access")
+                                        .label(t!("station_mcp.apply_access").to_string())
+                                        .disabled(disabled)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.mcp_admin(
+                                                AdminRequest::SetAccess {
+                                                    grant_id: id.clone(),
+                                                    expected: expected.clone(),
+                                                    access: chosen.clone(),
+                                                },
+                                                cx,
+                                            );
+                                            if let Some(edit) = &mut this.mcp.edit {
+                                                edit.sent = Some(chosen.clone());
+                                            }
+                                        })),
                                 ),
-                        );
+                            )
+                            .child(
+                                v_flex().flex_1().min_w_0().child(
+                                    MoonButton::new("mcp-cancel-edit")
+                                        .label(t!("station_mcp.cancel_edit").to_string())
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.mcp.edit = None;
+                                            cx.notify();
+                                        })),
+                                ),
+                            ),
+                    );
+                    edit_hint = blocked;
                 } else if state.enabled {
                     let loaded = access_of(grant);
                     let base = grant.access.clone();
@@ -1161,6 +1166,8 @@ impl SettingsView {
                             );
                         })),
                 );
+                clients =
+                    clients.children(edit_hint.map(|hint| div().text_color(muted).child(hint)));
             }
             let mut history = MoonGroupBox::new("mcp-audit")
                 .padding(14.0)

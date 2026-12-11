@@ -629,17 +629,6 @@ pub fn metric_popup_content(
                 p,
                 cx,
             ))
-            // The whole-position cap at the CURRENT leverage, beside the coin's maximum leverage
-            // because it moves with it. Hidden when the core stated none.
-            .children(position_cap_text(limits, quote).map(|text| {
-                limit_row(
-                    t!("toolbar.position_cap").to_string(),
-                    text,
-                    t!("toolbar.position_cap_tip").to_string(),
-                    p,
-                    cx,
-                )
-            }))
             // Said out loud rather than left to be inferred from a slider that happens to end at
             // 125: without a stated maximum the range is a TERMINAL DEFAULT, not this coin's limit.
             //
@@ -651,16 +640,33 @@ pub fn metric_popup_content(
             )
     });
 
-    // Notes that come and go while the popup is in use. They sit UNDER Apply, at the popup's
+    // Lines that come and go while the popup is in use. They sit UNDER Apply, at the popup's
     // bottom edge (issue #1342): above the slider, the over-limit note appeared mid-drag and
     // pushed the slider, the presets, the field and Apply down from under the pointer. The popup
     // grows downward from its button, so a line added at its end moves no control.
     let over_cap = is_lev && coin_max > 0 && current_lev(input, cx) > coin_max as f32;
     let range_stale = is_lev && limits.is_some() && coin_max != open.lev_coin_max;
+    // The whole-position cap at the CURRENT leverage, hidden when the core stated none. It is
+    // here rather than beside the coin's maximum leverage because it comes and goes too: the
+    // limits may arrive after the popup opened, and `market_limits` reads `None` for the length
+    // of a reconnect, so among the limits above the slider it appeared and vanished on its own.
+    let position_cap = is_lev
+        .then(|| position_cap_text(limits, quote))
+        .flatten()
+        .map(|text| {
+            limit_row(
+                t!("toolbar.position_cap").to_string(),
+                text,
+                t!("toolbar.position_cap_tip").to_string(),
+                p,
+                cx,
+            )
+        });
     // Nothing at all while calm: an empty block would still take the content column's gap.
-    let lev_transient = (over_cap || range_stale).then(|| {
+    let lev_transient = (over_cap || range_stale || position_cap.is_some()).then(|| {
         v_flex()
             .gap(design::ui_px(cx, 2.0))
+            .children(position_cap)
             // The value about to be applied is above the coin's stated cap. NOT an error and NOT
             // corrected here: clamping the display would misstate live position risk, and clamping
             // the value would make Apply send a leverage change nobody requested.
