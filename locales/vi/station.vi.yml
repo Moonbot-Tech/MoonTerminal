@@ -91,6 +91,7 @@ station.progress.AddressVerify: "Đang xác minh đăng nhập với vân tay đ
 station.progress.StationRemove: "Đang dừng trạm và xóa khóa cùng bot."
 station.progress.FirewallWillClose: "Tường lửa sẽ đóng các cổng đang được dùng: %{ports}."
 station.progress.FirewallPortsUnknown: "Không liệt kê được các cổng đang dùng; tường lửa sẽ đóng mọi cổng vào trừ SSH."
+station.progress.AptWaited: "Đã chờ %{secs} giây để một apt-get khác trên máy chủ chạy xong."
 
 # Settings redesign (phases 3-5)
 station.over.status: "Trạng thái"

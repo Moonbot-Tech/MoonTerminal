@@ -91,6 +91,7 @@ station.progress.AddressVerify: "Doğrulanmış parmak iziyle giriş denetleniyo
 station.progress.StationRemove: "İstasyon durduruluyor, anahtarlar ve bot kaldırılıyor."
 station.progress.FirewallWillClose: "Güvenlik duvarı şu an kullanılan bu portları kapatacak: %{ports}."
 station.progress.FirewallPortsUnknown: "Şu an kullanılan portlar listelenemedi; güvenlik duvarı SSH dışında her gelen portu kapatacak."
+station.progress.AptWaited: "Sunucudaki başka bir apt-get'in bitmesi %{secs} sn beklendi."
 
 # Settings redesign (phases 3-5)
 station.over.status: "Durum"

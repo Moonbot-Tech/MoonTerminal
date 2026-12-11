@@ -91,6 +91,7 @@ station.progress.AddressVerify: "Проверяем вход с подтверж
 station.progress.StationRemove: "Останавливаем станцию и удаляем ключи и бота."
 station.progress.FirewallWillClose: "Межсетевой экран закроет эти порты, которые сейчас используются: %{ports}."
 station.progress.FirewallPortsUnknown: "Не удалось перечислить используемые сейчас порты; межсетевой экран закроет все входящие порты, кроме SSH."
+station.progress.AptWaited: "Ждали %{secs} с, пока другой apt-get на сервере закончит работу."
 
 # Settings redesign (phases 3-5)
 station.over.status: "Состояние"

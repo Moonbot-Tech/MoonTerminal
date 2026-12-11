@@ -91,6 +91,7 @@ station.progress.AddressVerify: "Verificando el acceso con la huella confirmada.
 station.progress.StationRemove: "Deteniendo la estación y eliminando las claves y el bot."
 station.progress.FirewallWillClose: "El cortafuegos cerrará estos puertos que están en uso ahora: %{ports}."
 station.progress.FirewallPortsUnknown: "No se pudieron listar los puertos en uso ahora; el cortafuegos cerrará todos los puertos entrantes excepto SSH."
+station.progress.AptWaited: "Se esperó %{secs} s a que terminara otro apt-get en el servidor."
 
 # Settings redesign (phases 3-5)
 station.over.status: "Estado"

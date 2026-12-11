@@ -74,11 +74,60 @@ put_file() {
     fi
 }
 
+# How long one package step waits, in all, for another apt-get to let go of apt's locks: the
+# package check the helper step has just started (an `apt-get update`, minutes on one vCPU) or an
+# apt-get the image still runs from its first boot. Inside the terminal's package deadline
+# (`APT_TIMEOUT`, 900 s), which leaves the rest for the download and the install themselves.
+APT_LOCK_WAIT_S=600
+
+# apt_get <apt-get arguments>: apt-get, waiting out another apt-get that holds one of apt's locks,
+# until $apt_deadline (apt_install sets it). `DPkg::Lock::Timeout` waits for dpkg's lock only;
+# the package lists' lock (`update`) and the archives' lock (a download) are taken in one try, and
+# a held one fails at once with "Could not get lock" — retried here every 5 s. Any other failure,
+# or a lock still held at the deadline, fails with apt's own words and exit status. The first wait
+# prints `apt_wait=<apt's line>` and the end of it `apt_wait=over after <n> s`, so the step's
+# output says what it waited for.
+apt_get() {
+    err=$(mktemp)
+    waited_from=
+    while :; do
+        left=$((apt_deadline - $(date +%s)))
+        [ "$left" -ge 1 ] || left=1
+        LC_ALL=C apt-get -o DPkg::Lock::Timeout="$left" "$@" >/dev/null 2>"$err" && rc=0 || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            [ -z "$waited_from" ] || echo "apt_wait=over after $(($(date +%s) - waited_from)) s"
+            cat "$err" >&2
+            rm -f "$err"
+            return 0
+        fi
+        if ! grep -q 'Could not get lock' "$err"; then
+            cat "$err" >&2
+            rm -f "$err"
+            return "$rc"
+        fi
+        if [ "$(date +%s)" -ge "$apt_deadline" ]; then
+            cat "$err" >&2
+            rm -f "$err"
+            if [ -n "$waited_from" ]; then
+                echo "error: another apt-get still held apt's lock after $(($(date +%s) - waited_from)) s" >&2
+            fi
+            return "$rc"
+        fi
+        if [ -z "$waited_from" ]; then
+            waited_from=$(date +%s)
+            echo "apt_wait=$(grep -m 1 'Could not get lock' "$err")"
+        fi
+        sleep 5
+    done
+}
+
 apt_install() {
     command -v apt-get >/dev/null || die "no apt-get: install $* by hand"
     export DEBIAN_FRONTEND=noninteractive
-    apt-get -q -o DPkg::Lock::Timeout=300 update >/dev/null
-    apt-get -q -y -o DPkg::Lock::Timeout=300 install "$@" >/dev/null
+    apt_deadline=$(($(date +%s) + APT_LOCK_WAIT_S))
+    # Returned explicitly: a caller testing this in an `if` has errexit off.
+    apt_get -q update || return "$?"
+    apt_get -q -y install "$@" || return "$?"
 }
 
 reload_sshd() {

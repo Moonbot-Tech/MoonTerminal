@@ -24,6 +24,9 @@ pub enum Step {
     FirewallWillClose,
     /// The ports that listen now could not be listed before the firewall closes them.
     FirewallPortsUnknown,
+    /// A package step waited for another apt-get to let go of apt's locks before it could run;
+    /// the diagnostic is how long, in whole seconds.
+    AptWaited,
     Extras,
     Install,
     Download,
