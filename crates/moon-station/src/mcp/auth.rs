@@ -9,7 +9,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
 use moon_core::station_api::mcp::{
     AdminRequest, AdminState, AuditEntry, CoreAccess, GrantInfo, OWNER_CODE_LEN, PendingConsent,
-    Scope, consent_code_check, normalized_consent_code,
+    Scope, TracedOrder, consent_code_check, normalized_consent_code,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -828,6 +828,7 @@ impl Auth {
                         changes: summary.changes,
                         changes_omitted: summary.omitted,
                         strategies: 0,
+                        order: None,
                     });
                     self.save(next)?;
                 }
@@ -966,6 +967,23 @@ impl Auth {
             return Ok(());
         };
         entry.outcome = outcome.to_owned();
+        self.save(next)
+    }
+
+    /// Store the order an `order_place` created on its operation's journal entry, so the
+    /// operation ID still finds its trade after a Station restart. An entry aged out of the
+    /// bounded journal is simply gone.
+    pub fn audit_order(&mut self, operation: &str, order: &TracedOrder) -> Result<()> {
+        let mut next = self.disk.clone();
+        let Some(entry) = next
+            .audit
+            .iter_mut()
+            .rev()
+            .find(|entry| entry.operation == operation)
+        else {
+            return Ok(());
+        };
+        entry.order = Some(order.clone());
         self.save(next)
     }
 }

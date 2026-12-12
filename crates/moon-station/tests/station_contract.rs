@@ -241,6 +241,13 @@ fn the_station_calls_only_its_share_of_the_session() {
                     "automation_market_probe",
                     "automation_market_probe_current",
                     "automation_order_review",
+                    // An applied order_place follows the order it created and its report row;
+                    // these read the order list and the market's report spellings, nothing more.
+                    "automation_order_baseline",
+                    "automation_order_bind",
+                    "automation_order_follow",
+                    "automation_order_locate",
+                    "automation_report_coins",
                     "automation_orders_page",
                     "automation_positions",
                     "automation_preview",

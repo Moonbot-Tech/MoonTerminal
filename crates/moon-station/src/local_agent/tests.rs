@@ -89,6 +89,7 @@ fn audit_receipt_requires_same_uid_and_core_and_live_binding() {
         changes: Vec::new(),
         changes_omitted: 0,
         strategies: 0,
+        order: None,
     };
     let binding = Binding {
         config: toml::from_str::<Config>(

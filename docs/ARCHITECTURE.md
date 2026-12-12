@@ -1674,8 +1674,14 @@ listed strategy's whole before/after and compares it again at apply; the client 
 names and differing fields (`mcp/edit_view.rs`), a strategy already holding the values is left
 out of the send, and the result lists each sent id under its own resolution. Several cores stay
 several previews. Guarded order moves/cancels bind preview to local incarnation and phase,
-then recheck on the ActiveLib runtime thread. New-order tickets are not exactly correlated to
-server UIDs by the current wire protocol, so a send receipt never claims an exchange fill.
+then recheck on the ActiveLib runtime thread. The wire protocol does not echo a new order's
+client ID, so a send receipt never claims an exchange fill. The Station matches the created
+order itself (`automation/order_trace.rs`): the one new order on the requested market and side
+after dispatch, followed while that core process lives, its entry's creation instant kept on the
+operation's journal entry (`AuditEntry.order`). `operation_get` answers that order's trade from
+the live order list, or after a core or Station restart from the report replica, where the core
+files the same instant on its own clock as `buysetdatems` (`db/traced_entry.rs`,
+`automation/reports/deal.rs`). No unique match answers unknown.
 
 Settings use the SDK's SharedConfig JSON catalog and exact-field patching, preserving unedited
 float bits and opaque tails. The feed's `LiveSharedConfig` adapter uses the same

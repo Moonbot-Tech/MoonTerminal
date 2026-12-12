@@ -310,7 +310,15 @@ fn drain_calls(
                 }
             })
         } else {
-            bridge.call(session, cfg, shared, &call.who, &call.name, call.arguments)
+            bridge.call(
+                session,
+                cfg,
+                shared,
+                &call.who,
+                &call.name,
+                call.arguments,
+                &call.runtime,
+            )
         };
         let _ = call.reply.send(result);
     }

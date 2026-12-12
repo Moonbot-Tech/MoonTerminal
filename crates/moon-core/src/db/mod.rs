@@ -49,6 +49,7 @@ mod strategy_name_match;
 pub mod tape_owners;
 #[cfg(test)]
 mod test_support;
+pub mod traced_entry;
 pub use moon_market_record::sqlite::trace;
 mod trade_meta;
 pub mod tuner;

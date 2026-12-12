@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use moon_core::config::paths;
-use moon_core::station_api::mcp::{AuditEntry, CoreAccess, Scope};
+use moon_core::station_api::mcp::{AuditEntry, CoreAccess, Scope, TracedOrder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -214,6 +214,22 @@ impl ActionAccess for Binding {
                 return false;
             };
             entry.outcome = outcome.into();
+            true
+        })
+    }
+
+    /// Store the matched order on the admitted record, so a later restart can still find it.
+    fn audit_order(&self, operation: &str, order: &TracedOrder) -> Result<()> {
+        let identity = format!("unix:{}", self.config.peer_uid);
+        self.journal()?.change(|entries| {
+            let Some(entry) = entries
+                .iter_mut()
+                .rev()
+                .find(|e| e.operation == operation && e.grant_id == identity)
+            else {
+                return false;
+            };
+            entry.order = Some(order.clone());
             true
         })
     }

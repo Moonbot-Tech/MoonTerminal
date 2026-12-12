@@ -27,7 +27,7 @@ pub struct Args {
 }
 
 /// Columns returned when the client names none.
-const DEFAULT_FIELDS: &[&str] = &[
+pub(super) const DEFAULT_FIELDS: &[&str] = &[
     "core",
     "coin",
     "strategy_id",

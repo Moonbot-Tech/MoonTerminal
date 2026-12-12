@@ -6,6 +6,7 @@
 pub mod candles;
 pub mod ids;
 pub mod journal;
+pub mod order_trace;
 mod origin;
 pub use origin::ConnectionOrigin;
 pub use strategies::evidence::{
@@ -1121,7 +1122,7 @@ pub(crate) fn execute(
             }
             let ticket = client.trade().new_order(params)?;
             return Ok(json!({"status":"submitted","client_order_id":ticket.client_order_id.to_string(),"execution_confirmed":false,
-                "correlation":"The core does not echo this client ID in its order stream. Do not infer a server order UID or retry automatically."}).into());
+                "correlation":"The core does not echo this client ID in its order stream. The Station matches the created order itself: read operation_get with this operation's ID for the order and its trade. Never retry automatically."}).into());
         }
         Action::OrderCancel { uid }
         | Action::OrderMove { uid, .. }
