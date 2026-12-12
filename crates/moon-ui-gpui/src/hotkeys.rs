@@ -114,23 +114,15 @@ pub enum HotkeyAction {
     /// The count comes from the binding that matched: plain Split Order always splits into
     /// [`SPLIT_ORDER_PARTS`], as Moonbot does, while `Split N` uses the configured `split_parts`.
     SplitOrder { parts: i32 },
-    /// Place a manual long order at the hovered chart price.
+    /// New Long: a limit at the pointer's price while the pointer is in a chart's order-book zone,
+    /// and Moonbot's own New Long — one crossing limit, priced through the spread, on the pane under
+    /// the pointer, or the caller's market with the pointer on no pane — anywhere else.
     ///
-    /// The caller routes this through `Backend::hovered_chart`, because only the chart can map the
-    /// cursor's pane-relative Y coordinate to a price.
+    /// The caller routes this through [`new_long`], because only the chart under the pointer can
+    /// tell whether the pointer is in its book and map the pane-relative Y coordinate to a price.
     NewLong,
-    /// Place a manual short order at the hovered chart price through the caller.
+    /// The short twin of [`Self::NewLong`], routed the same way.
     NewShort,
-    /// Moonbot's own New Long / New Short: one crossing limit on the caller's target market,
-    /// priced through the spread rather than at the pointer, so it works wherever the pointer is.
-    ///
-    /// Handled in [`apply`] like Panic Sell, against the same `target`. The wire has no market
-    /// order type (`NewOrderParams` always carries a price), and Moonbot's own command is a priced
-    /// limit too — see [`market_entry_price`].
-    MarketEntry {
-        /// Position side: `false` Long, `true` Short.
-        short: bool,
-    },
     /// Select or toggle a drawing tool in the global figure state.
     FigTool(FigureTool),
     /// Cycle to the next drawing tool and keep drawing mode enabled.
@@ -543,7 +535,6 @@ impl HotkeyAction {
                 | Self::SellsToRect
                 | Self::NewLong
                 | Self::NewShort
-                | Self::MarketEntry { .. }
                 | Self::JoinSells
                 | Self::PanicSell
                 | Self::PanicSellOne
@@ -686,12 +677,6 @@ pub const DISPATCH: &[Step] = &[
     Step::Slot(KeySlot::SplitOrder),
     Step::Slot(KeySlot::SplitOrderX),
     Step::Slot(KeySlot::SellsToRect),
-    // The market entries above the cursor rows: a Moonbot import writes Moonbot's own New Long
-    // key into them with no clash check, and that key is the shipped `new_long` default too (the
-    // core pull refuses a key another slot holds, so only the import makes the pair). On a shared
-    // key the action Moonbot means fires, and the settings page marks the cursor row dead in red.
-    Step::Slot(KeySlot::MarketEntryLong),
-    Step::Slot(KeySlot::MarketEntryShort),
     Step::Slot(KeySlot::NewLong),
     Step::Slot(KeySlot::NewShort),
     Step::Slot(KeySlot::ShiftBuyUp),
@@ -748,8 +733,6 @@ pub fn action_of(slot: KeySlot, hk: &HotkeysConfig) -> HotkeyAction {
         KeySlot::SwitchCharts => A::SwitchCharts,
         KeySlot::NewLong => A::NewLong,
         KeySlot::NewShort => A::NewShort,
-        KeySlot::MarketEntryLong => A::MarketEntry { short: false },
-        KeySlot::MarketEntryShort => A::MarketEntry { short: true },
         KeySlot::SplitOrder => A::SplitOrder {
             parts: SPLIT_ORDER_PARTS,
         },
@@ -918,22 +901,56 @@ const CHART_TRADE_TRACE: &str = moon_core::diagnostics::CHART_INPUT_TARGET;
 /// interceptor is registered there and would otherwise log outside `log.hotkeys` entirely.
 const HOTKEYS_TRACE: &str = moon_core::diagnostics::HOTKEYS_TARGET;
 
-/// Place a manual order at the cursor price through the chart under the pointer.
+/// New Long / New Short: a limit at the pointer's price while the pointer is in a chart's
+/// order-book zone, and Moonbot's own New Long — [`market_entry`] — anywhere else.
 ///
-/// Shared by every window's `on_hotkey`, because the binding is addressed by the POINTER and not by
-/// focus: the chart the pointer rests on owns both the market and the pane-Y-to-price conversion,
-/// whichever window happens to hold the keyboard. This is the only refusal visible from HERE; the
-/// rest live in [`crate::panels::ChartPanel::place_order_at_cursor`] and trace themselves there.
-pub fn place_order_at_hovered_chart(backend: &Entity<Backend>, short: bool, cx: &mut App) -> bool {
-    let Some(chart) = hovered_chart(backend, cx) else {
-        log::debug!(
-            target: CHART_TRADE_TRACE,
-            "manual order refused: no chart under the pointer for the new-{} hotkey",
-            if short { "short" } else { "long" }
-        );
-        return false;
-    };
-    chart.update(cx, |panel, pcx| panel.place_order_at_cursor(short, pcx))
+/// Shared by every window's `on_hotkey`. The pointer decides, not focus: the chart it rests on owns
+/// the pane-Y-to-price conversion whichever window holds the keyboard. Only a pointer OUTSIDE the
+/// book hands the press on to the market entry. A placement the chart refuses — no order size, a
+/// core this window may not trade — stays refused, and says why in
+/// [`crate::panels::ChartPanel::place_order_at_cursor`]: turning a refused limit into a buy through
+/// the spread would spend money on an order the trader did not aim.
+///
+/// The market entry buys the market under the pointer too — the pane the pointer rests on, in
+/// whichever window — authorised by that chart's own workspace group, exactly as a placement in
+/// its book would be. Only with the pointer on no pane that names a market (on no chart, or on a
+/// chart's strip outside every pane) does it fall back to `fallback`, the keyboard window's market,
+/// authorised by `group`, that window's workspace group. One rule for both halves, so the key
+/// never buys one market while the pointer shows another.
+///
+/// Returns whether the press was spent; the market entry always is, because every way it sends
+/// nothing is put on screen.
+pub fn new_long(
+    backend: &Entity<Backend>,
+    short: bool,
+    fallback: Option<(CoreId, String)>,
+    group: &str,
+    cx: &mut App,
+) -> bool {
+    let mut target = fallback;
+    let mut workspace_group = Some(group.to_string());
+    if let Some(chart) = hovered_chart(backend, cx) {
+        let (owns, aim) = {
+            let panel = chart.read(cx);
+            (panel.cursor_owns_new_long(), panel.market_entry_aim())
+        };
+        if owns {
+            return chart.update(cx, |panel, pcx| panel.place_order_at_cursor(short, pcx));
+        }
+        if let Some((aimed, aimed_group)) = aim {
+            target = Some(aimed);
+            workspace_group = aimed_group;
+        }
+    }
+    log::debug!(
+        target: CHART_TRADE_TRACE,
+        "new-{} key: the pointer is in no order book, market entry on {target:?}",
+        if short { "short" } else { "long" }
+    );
+    backend.update(cx, |b, bcx| {
+        market_entry(b, bcx, target, workspace_group.as_deref(), short)
+    });
+    true
 }
 
 /// The chart under the pointer, whichever window holds it, or `None` when there is none.
@@ -1291,12 +1308,7 @@ pub fn apply(
             Some((core, market)) => shift_orders(b, core, &market, sell, up),
             None => false,
         },
-        // Consumed with or without a target: a press that sends nothing says why on screen rather
-        // than falling through, which is exactly the silence #1398 reported about New Long.
-        A::MarketEntry { short } => {
-            market_entry(b, bcx, target, short);
-            true
-        }
+
         // Arms the draw; it sends nothing by itself, so it needs no target. The band is placed on
         // the chart that is clicked, and THAT chart's market is the one the command addresses.
         A::SellsToRect => {
@@ -1382,7 +1394,7 @@ pub(crate) fn market_entry_price(
 }
 
 /// Send one immediate manual order with the stop the trader sees — the one send step every manual
-/// entry shares, the chart's placement click and the market-entry key alike.
+/// entry shares, the chart's placement click and the New Long key's market entry alike.
 ///
 /// The visible stop is queued before the order because it attaches to whatever order appears next
 /// in this market; a send that fails takes it back, or it would land on somebody else's next order.
@@ -1425,12 +1437,14 @@ pub(crate) fn send_manual_limit(
     sent
 }
 
-/// Place Moonbot's New Long / New Short on the caller's target market (#1398).
+/// Place Moonbot's New Long / New Short on the caller's target market (#1398) — what [`new_long`]
+/// does when the pointer is not in an order book.
 ///
-/// The market is the one Panic Sell acts on — `apply`'s `target` — and the price never comes from
-/// the pointer: [`market_entry_price`] reads the core's quote and the last trade. Size, strategy
-/// and exits come from `Backend::manual_order_terms`, the same resolution a chart click uses, and
-/// the send is [`send_manual_limit`], the same step.
+/// The market is the one [`new_long`] aims at, and the price never comes from the pointer:
+/// [`market_entry_price`] reads the core's quote and the last trade. Size, strategy and exits come
+/// from `Backend::manual_order_terms`, the same resolution a chart click uses, and the send is
+/// [`send_manual_limit`], the same step. A core `workspace_group` may not trade is refused, as the
+/// chart's own placement refuses it (`ChartPanel::place_order_at_pos`).
 ///
 /// Every way this press can send nothing is put on screen as well as in the log. A key gives no
 /// visual feedback of its own, and a silent refusal is what the issue's traders read as "the
@@ -1439,6 +1453,7 @@ fn market_entry(
     b: &mut Backend,
     cx: &mut Context<Backend>,
     target: Option<(CoreId, String)>,
+    workspace_group: Option<&str>,
     short: bool,
 ) {
     let side = if short { "short" } else { "long" };
@@ -1450,6 +1465,18 @@ fn market_entry(
         );
         return;
     };
+    if !b.workspace_action_allows_core(workspace_group, core) {
+        log::warn!(
+            "market entry {side}: core={} market={market} is outside this window's workspace, \
+             nothing sent",
+            moon_core::feed::core_label(core)
+        );
+        warn_in_active_window(
+            cx,
+            rust_i18n::t!("hotkeys.market_entry.not_in_workspace", market = market).to_string(),
+        );
+        return;
+    }
     let kind = b
         .session
         .core_venues()

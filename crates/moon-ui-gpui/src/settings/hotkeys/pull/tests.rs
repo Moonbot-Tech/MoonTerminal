@@ -36,6 +36,23 @@ fn cancel_buy_row(hotkeys: &HotkeysConfig, raw: u16) -> PullRow {
         .expect("the preview covers every named slot")
 }
 
+/// Moonbot's New Long / New Short keys land on the terminal's rows of that name, which do what the
+/// Moonbot key does outside the order book.
+///
+/// Plausible breakage: pointing them back at a separate market-entry row or at nothing — the pull
+/// would then hand Moonbot's own key to a row that does something else, or drop it.
+#[test]
+fn moonbots_new_long_keys_land_on_new_long() {
+    assert_eq!(
+        slot_for_action(CoreHotkeyAction::NewLong),
+        Some(KeySlot::NewLong)
+    );
+    assert_eq!(
+        slot_for_action(CoreHotkeyAction::NewShort),
+        Some(KeySlot::NewShort)
+    );
+}
+
 /// Regression target: the pull decided "already bound elsewhere" by comparing STRINGS, so a key the
 /// terminal already holds under another spelling read as free and was applied — double-binding the
 /// file, after which the dispatcher answers the first branch and the loser silently stops working.

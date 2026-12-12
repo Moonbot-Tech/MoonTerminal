@@ -100,22 +100,15 @@ pub struct HotkeysConfig {
     pub join_sells: String,
     #[serde(default = "default_switch_charts")]
     pub switch_charts: String,
+    /// New Long: a limit at the pointer's price while the pointer is in a chart's order-book
+    /// zone, and Moonbot's own New Long — a long through the spread on the aimed market — anywhere
+    /// else. One key for both, as Moonbot has one; the Moonbot import and the core pull write
+    /// Moonbot's key here.
     #[serde(default = "default_new_long")]
     pub new_long: String,
+    /// The short twin of [`Self::new_long`].
     #[serde(default = "default_new_short")]
     pub new_short: String,
-    /// Moonbot's New Long proper: a long on the window's active market, priced through the spread
-    /// (`max(ask, last)` times a margin), whatever the pointer is over. `new_long` is the
-    /// terminal's limit at the cursor price, which only works inside the order-book strip.
-    ///
-    /// Unbound by default, as Moonbot ships its own, so serde's empty default leaves every existing
-    /// file exactly as it was: no backfill and no collision generation. The Moonbot import and the
-    /// core pull write Moonbot's own New Long key here, never into `new_long`.
-    #[serde(default)]
-    pub market_entry_long: String,
-    /// The short twin of [`Self::market_entry_long`]: `min(bid, last)` divided by the margin.
-    #[serde(default)]
-    pub market_entry_short: String,
     #[serde(default = "default_split_order")]
     pub split_order: String,
     /// Moonbot's "Split to N (click to set)": splits into [`HotkeysConfig::split_n_parts`] parts
@@ -357,8 +350,6 @@ impl Default for HotkeysConfig {
             switch_charts: default_switch_charts(),
             new_long: default_new_long(),
             new_short: default_new_short(),
-            market_entry_long: String::new(),
-            market_entry_short: String::new(),
             split_order: default_split_order(),
             split_order_x: default_split_order_x(),
             sells_to_rect: default_sells_to_rect(),

@@ -534,7 +534,7 @@ impl SettingsView {
     /// The keyboard rows the selected hotkey items would leave dead, as `(row title, caption)`.
     ///
     /// The import has no clash check by design, so a key it brings can take another row's binding
-    /// — Moonbot's New Long on Alt+1, the terminal's own default for «Новый Long». This says so
+    /// — Moonbot's Cancel Buy on the key this layout gave «Новый Long». This says so
     /// before Apply, with the Hotkeys page's own verdict: the selected hotkey items are written
     /// into a copy of the draft through the import's own `apply_local`, and the page's clash index
     /// compares that copy with the draft. Nothing here decides a clash on its own.

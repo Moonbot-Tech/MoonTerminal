@@ -890,7 +890,7 @@ fn historical_trade_windows_leave_no_live_order_or_market_action_route() {
     for forbidden in [
         "hotkeys::apply(",
         "hotkeys::pre_dispatch(",
-        "place_order_at_hovered_chart(",
+        "hotkeys::new_long(",
         "cancel_hovered_order(",
         "undo_last_figure(",
     ] {

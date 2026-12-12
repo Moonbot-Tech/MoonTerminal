@@ -89,6 +89,22 @@ fn find<'a>(items: &'a [SettingChange], id: &str) -> Option<&'a SettingChange> {
     items.iter().find(|c| c.id == id)
 }
 
+/// Moonbot's New Long / New Short keys import into the terminal's rows of that name, which do what
+/// the Moonbot key does outside the order book.
+///
+/// Plausible breakage: aiming them back at a separate market-entry row, or at nothing.
+#[test]
+fn moonbots_new_long_keys_import_into_new_long() {
+    assert_eq!(
+        action_target(ShortcutAction::NewLong),
+        Some(KeySlot::NewLong)
+    );
+    assert_eq!(
+        action_target(ShortcutAction::NewShort),
+        Some(KeySlot::NewShort)
+    );
+}
+
 /// Pins the mapping and typed refusal, catching a missing-action hotkey being offered.
 #[test]
 fn theme_mode_and_hotkeys_mapped() {

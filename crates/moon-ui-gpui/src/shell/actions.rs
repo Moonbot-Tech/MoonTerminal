@@ -392,8 +392,9 @@ impl Shell {
     /// Route a group-window root hotkey through the shared [`crate::hotkeys`] resolver.
     ///
     /// Actions delegated to [`crate::hotkeys::apply`] target the group's fullscreen Main-chart
-    /// market and active trading core. NewLong and NewShort are exceptions routed through the
-    /// globally hovered chart. Scaling uses the group's revision mechanism rather than `apply`.
+    /// market and active trading core. NewLong and NewShort go through [`crate::hotkeys::new_long`]
+    /// with the same target, because the globally hovered chart decides between a placement at the
+    /// pointer and a market entry. Scaling uses the group's revision mechanism rather than `apply`.
     /// Stop propagation only when the resolved action reports that it was handled.
     ///
     /// Args:
@@ -547,12 +548,16 @@ impl Shell {
                 });
                 true
             }
-            // Place a manual order through the globally hovered chart, which alone can translate
-            // the cursor position into a price. This is independent of which window has focus.
+            // The globally hovered chart places at the pointer when the pointer is in its book and
+            // is bought through the spread when it is elsewhere on it, whichever window has focus;
+            // with the pointer on no chart, this group's Main chart is.
             HotkeyAction::NewLong | HotkeyAction::NewShort => {
-                crate::hotkeys::place_order_at_hovered_chart(
+                let target = self.backend.read(cx).main_chart_target(&group);
+                crate::hotkeys::new_long(
                     &self.backend,
                     matches!(action, HotkeyAction::NewShort),
+                    target,
+                    &group,
                     cx,
                 )
             }
@@ -599,27 +604,32 @@ impl Shell {
                 true
             }
             other => {
-                let hovered_target = self
-                    .backend
-                    .read(cx)
-                    .hovered_chart
-                    .clone()
-                    .and_then(|weak| weak.upgrade())
-                    .and_then(|chart| chart.read(cx).target_at_cursor());
+                let target = self.aimed_target(cx);
                 self.backend.update(cx, |b, bcx| {
-                    let hovered_belongs_to_group = hovered_target
-                        .as_ref()
-                        .is_some_and(|(core, _)| b.core_belongs_to_group(&group, *core));
-                    let target = select_hotkey_target(
-                        hovered_target,
-                        hovered_belongs_to_group,
-                        b.main_chart_target(&group),
-                    );
                     let active_core = b.active_trade_core(&group);
                     crate::hotkeys::apply(other, b, bcx, &group, target, active_core)
                 })
             }
         }
+    }
+
+    /// The market a keyboard action aims at: the chart under the pointer when it belongs to this
+    /// group, otherwise the group's Main chart ([`select_hotkey_target`]).
+    fn aimed_target(&self, cx: &App) -> Option<(moon_core::session::CoreId, String)> {
+        let b = self.backend.read(cx);
+        let hovered_target = b
+            .hovered_chart
+            .clone()
+            .and_then(|weak| weak.upgrade())
+            .and_then(|chart| chart.read(cx).target_at_cursor());
+        let hovered_belongs_to_group = hovered_target
+            .as_ref()
+            .is_some_and(|(core, _)| b.core_belongs_to_group(&self.group, *core));
+        select_hotkey_target(
+            hovered_target,
+            hovered_belongs_to_group,
+            b.main_chart_target(&self.group),
+        )
     }
 }
 

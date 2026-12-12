@@ -1355,18 +1355,18 @@ fn an_older_reader_without_the_field_still_parses_the_new_file() {
     assert_eq!(old.new_long, "f9");
 }
 
-/// The two market-entry slots arrived after files existed, unbound like Moonbot's own New Long:
-/// a file without them must load them EMPTY and keep every key it had.
+/// A file written by a build that had separate market-entry rows still loads, and keeps every
+/// other key: those rows were folded into New Long / New Short before any release.
 ///
-/// Plausible breakage: giving them a shipped key through serde's default — every existing file
-/// would then hold that key twice wherever the user had already bound it, and the dispatcher
-/// would silently answer whichever slot it tests first, an order-sending one included.
+/// Plausible breakage: rejecting unknown fields on the hotkeys table — one stray key would then
+/// throw away the user's whole layout and leave the shipped defaults in its place.
 #[test]
-fn a_file_from_before_the_market_entry_slots_loads_them_unbound() {
-    let old: HotkeysConfig = toml::from_str("new_long = \"alt-1\"\npanic_sell = \"alt-6\"\n")
-        .expect("an older file still loads");
-    assert_eq!(old.key(KeySlot::MarketEntryLong), "");
-    assert_eq!(old.key(KeySlot::MarketEntryShort), "");
+fn a_file_with_the_retired_market_entry_keys_still_loads() {
+    let old: HotkeysConfig = toml::from_str(
+        "new_long = \"alt-1\"\nmarket_entry_long = \"alt-7\"\nmarket_entry_short = \"alt-8\"\n\
+         panic_sell = \"alt-6\"\n",
+    )
+    .expect("a file with the retired keys still loads");
     assert_eq!(old.new_long, "alt-1");
     assert_eq!(old.panic_sell, "alt-6");
 }

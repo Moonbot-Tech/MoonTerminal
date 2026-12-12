@@ -57,14 +57,13 @@ fn the_figure_delete_key_admits_its_order_cancelling_fallback() {
 
 /// Order gestures live in the book zone on every tab, so the row names that surface alone.
 ///
-/// Plausible breakage: putting `PLOT` back on BuySet / NewLong after the whole-pane trading
-/// mode was removed, so the settings page would claim a click on the plot still places.
+/// Plausible breakage: putting `PLOT` back on BuySet after the whole-pane trading mode was
+/// removed, so the settings page would claim a click on the plot still places.
 #[test]
 fn a_trading_gesture_names_the_book_zone() {
     for scope in [
         gesture_slot_meta(GestureSlot::BuySet).scope,
         gesture_slot_meta(GestureSlot::BuyMove).scope,
-        key_slot_meta(KeySlot::NewLong).scope,
     ] {
         assert!(scope.intersects(Scope::BOOK));
         assert!(

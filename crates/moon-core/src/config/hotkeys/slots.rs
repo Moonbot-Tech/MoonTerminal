@@ -30,13 +30,11 @@ pub enum KeySlot {
     CancelAllBuysAllCores,
     JoinSells,
     SwitchCharts,
+    /// A limit at the pointer's price in a chart's order-book zone; anywhere else Moonbot's New
+    /// Long, a long through the spread on the aimed market.
     NewLong,
+    /// The short twin of [`Self::NewLong`].
     NewShort,
-    /// Moonbot's own New Long: a long through the spread on the window's active market, wherever
-    /// the pointer is. `NewLong` above is this terminal's limit at the cursor price.
-    MarketEntryLong,
-    /// The short twin of [`Self::MarketEntryLong`].
-    MarketEntryShort,
     SplitOrder,
     SplitOrderX,
     SellsToRect,
@@ -74,7 +72,7 @@ impl KeySlot {
     /// unenumerated. What checks it is a test that serializes the config with every slot written a
     /// marker and looks for a stored keystroke that kept its own value: the STRUCT is the reference,
     /// never this list, because a test that walks this list to verify this list proves nothing.
-    pub const NAMED: [Self; 34] = [
+    pub const NAMED: [Self; 32] = [
         Self::CancelBuy,
         Self::PanicSell,
         Self::PanicSellOne,
@@ -83,8 +81,6 @@ impl KeySlot {
         Self::SwitchCharts,
         Self::NewLong,
         Self::NewShort,
-        Self::MarketEntryLong,
-        Self::MarketEntryShort,
         Self::SplitOrder,
         Self::SplitOrderX,
         Self::SellsToRect,
@@ -149,8 +145,6 @@ impl KeySlot {
             Self::SwitchCharts => "switch_charts",
             Self::NewLong => "new_long",
             Self::NewShort => "new_short",
-            Self::MarketEntryLong => "market_entry_long",
-            Self::MarketEntryShort => "market_entry_short",
             Self::SplitOrder => "split_order",
             Self::SplitOrderX => "split_order_x",
             Self::SellsToRect => "sells_to_rect",

@@ -209,14 +209,11 @@ pub fn key_slot_meta(slot: KeySlot) -> SlotMeta {
         // Both split slots resolve to the SAME `HotkeyAction::SplitOrder` (`hotkeys.rs`), which
         // `pre_dispatch` offers to the hovered ORDER before any market-level split.
         S::SplitOrder | S::SplitOrderX => meta(Shared, AIMED),
-        // Placed at the pointer's price, and refused unless the pointer is inside the order-book
-        // zone (`ChartPanel::place_order_at_pos`). The terminal's own: Moonbot's key of this name
-        // is a market entry, so a paste and a pull write the market-entry rows instead.
-        S::NewLong | S::NewShort => meta(Local, Scope::BOOK),
-        // Moonbot's New Long proper: `hotkeys::apply`'s target, like Panic Sell, priced from the
-        // quote instead of the pointer. Shared: the Moonbot import (`plan::action_target`) and the
-        // core pull (`settings::hotkeys::pull`) write Moonbot's NewLong/NewShort key here.
-        S::MarketEntryLong | S::MarketEntryShort => meta(Shared, AIMED),
+        // At the pointer's price inside the order-book zone, and a market entry on the aimed
+        // market anywhere else (`hotkeys::new_long`) — the book is a narrower form of the cursor.
+        // Shared: the Moonbot import (`plan::action_target`) and the core pull
+        // (`settings::hotkeys::pull`) write Moonbot's NewLong/NewShort key here.
+        S::NewLong | S::NewShort => meta(Shared, AIMED),
         // Addresses the core, not a chart: every market of the window's active core at once.
         S::CancelAllBuys => meta(Shared, Scope::WINDOW),
         // Every connected core, whichever chart window has the keyboard (the trade-detail window
