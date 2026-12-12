@@ -196,7 +196,7 @@ pub(super) struct ProblemsModel {
     pub(super) mark_sig: u64,
 }
 
-/// One visible core a footer bulk update could enqueue, before the selection narrows it.
+/// One visible core a footer bulk update could enqueue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct UpdateCandidate {
     pub(super) core: CoreId,
@@ -206,7 +206,7 @@ pub(super) struct UpdateCandidate {
     pub(super) behind: bool,
 }
 
-/// Snapshot inputs of the optional Updates header; only its install scopes depend on selection.
+/// Snapshot inputs of the optional Updates header.
 pub(super) struct LatestModel {
     /// Highest own-newer prepared release across the whole fleet.
     pub(super) release: Option<ReleaseLine>,
@@ -214,15 +214,13 @@ pub(super) struct LatestModel {
     pub(super) builds: Vec<TestBuildModel>,
 }
 
-/// Everything the Updates arm draws apart from the selection-dependent counts.
+/// Everything the Updates arm draws.
 pub(super) struct UpdatesModel {
     /// Release and test-build facts above the version distribution.
     pub(super) latest: LatestModel,
-    /// Visible cores mapped to whether a bulk update could enqueue them and whether they are
-    /// behind: `None` when not offerable. Lets a selection count in O(selected).
-    pub(super) visible: HashMap<CoreId, Option<bool>>,
-    /// `(all, behind)` footer counts with no selection, over every visible core.
-    pub(super) unselected_counts: (usize, usize),
+    /// `(all, behind)`: how many cores the "update all" and "update behind" buttons would enqueue,
+    /// over every visible core. The Updates arm draws every scoped row and holds no row selection.
+    pub(super) counts: (usize, usize),
     pub(super) summary: String,
     pub(super) shares: Vec<VersionShare>,
     pub(super) lags: bool,
@@ -240,66 +238,22 @@ pub(super) struct UpdatesModel {
 
 /// Plan counts for the footer: how many cores either bulk button would enqueue.
 ///
-/// Mirrors `fleet_update_plan` over [`UpdateCandidate`]s: the selection narrows when it is
-/// non-empty, the whole visible list counts otherwise.
+/// Mirrors `fleet_update_plan` over [`UpdateCandidate`]s with nothing selected: the whole visible
+/// list counts.
 ///
 /// Args:
 ///     candidates: Offerable visible cores from the snapshot.
-///     selected: Membership test for the row selection, or `None` when nothing is selected.
 ///
 /// Returns:
 ///     `(all, behind)`: how many cores "update all" and "update behind" would enqueue.
-pub(super) fn plan_counts(
-    candidates: &[UpdateCandidate],
-    selected: Option<&dyn Fn(CoreId) -> bool>,
-) -> (usize, usize) {
+pub(super) fn plan_counts(candidates: &[UpdateCandidate]) -> (usize, usize) {
     let mut all = 0;
     let mut behind = 0;
     for candidate in candidates {
-        if selected.is_some_and(|is_selected| !is_selected(candidate.core)) {
-            continue;
-        }
         all += 1;
         behind += usize::from(candidate.behind);
     }
     (all, behind)
-}
-
-/// Footer figures for the current selection: `(selected visible, all, behind)`.
-///
-/// Counts the selected cores the presentation draws (not `core_selection.len()`: the footer label
-/// must match what its own confirm names) and mirrors `fleet_update_plan`, without walking the
-/// visible list: an empty selection reads the precomputed counts, a non-empty one walks only the
-/// selected cores.
-///
-/// Args:
-///     model: The snapshot's Updates model.
-///     selected: The selected cores, empty when nothing is selected.
-///
-/// Returns:
-///     How many selected cores are visible, and how many each bulk button would enqueue.
-pub(super) fn selection_counts<'a>(
-    model: &UpdatesModel,
-    selected: impl IntoIterator<Item = &'a CoreId>,
-) -> (usize, usize, usize) {
-    let mut any = false;
-    let (mut shown, mut all, mut behind) = (0, 0, 0);
-    for core in selected {
-        any = true;
-        let Some(offer) = model.visible.get(core) else {
-            continue;
-        };
-        shown += 1;
-        if let Some(is_behind) = offer {
-            all += 1;
-            behind += usize::from(*is_behind);
-        }
-    }
-    if !any {
-        let (all, behind) = model.unselected_counts;
-        return (0, all, behind);
-    }
-    (shown, all, behind)
 }
 
 /// Whether each history record is the newest one of its core; history is newest-first.
@@ -761,12 +715,9 @@ impl CoreStatusView {
                 })
             })
             .collect();
-        let unselected_counts = plan_counts(&candidates, None);
-        let mut visible: HashMap<CoreId, Option<bool>> =
-            visible.into_iter().map(|core| (core, None)).collect();
-        for candidate in &candidates {
-            visible.insert(candidate.core, Some(candidate.behind));
-        }
+        let counts = plan_counts(&candidates);
+        let offerable: HashSet<CoreId> =
+            candidates.iter().map(|candidate| candidate.core).collect();
         let store = b.session.store();
         let release = latest_facts::release_line(store.cores().map(|(_, core)| {
             (
@@ -780,7 +731,7 @@ impl CoreStatusView {
             .iter()
             .map(|row| {
                 let data = store.core(row.id);
-                let availability = if matches!(visible.get(&row.id), Some(Some(_))) {
+                let availability = if offerable.contains(&row.id) {
                     TestAvailability::Available
                 } else if matches!(
                     row.update,
@@ -877,8 +828,7 @@ impl CoreStatusView {
             .collect();
         UpdatesModel {
             latest,
-            visible,
-            unselected_counts,
+            counts,
             summary,
             shares,
             lags,

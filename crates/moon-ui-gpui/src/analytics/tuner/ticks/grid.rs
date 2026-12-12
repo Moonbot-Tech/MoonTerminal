@@ -334,9 +334,36 @@ pub(super) fn section_body_el(
         .into_any_element()
 }
 
+/// The scrolling body of Parameters: coverage, the field grid, then the finished result.
+///
+/// The result goes UNDER the grid (issue #1342). Above it, the card grew by a row with every field
+/// whose value changed — plus warnings, Reset with its note, the write consent and the write
+/// error — so typing a value pushed the field being typed into down from under the caret. Below
+/// the grid it grows into empty space and moves no field.
+///
+/// Args:
+///     accuracy: The model-coverage footer, once a tape has been read.
+///     grid: The field grid with its section headings.
+///     summary: The finished result card; `None` while a running search pins it in the header.
+///
+/// Returns:
+///     The body column the Parameters card scrolls.
+pub(super) fn parameters_body_el(
+    accuracy: Option<AnyElement>,
+    grid: AnyElement,
+    summary: Option<AnyElement>,
+) -> AnyElement {
+    v_flex()
+        .w_full()
+        .children(accuracy)
+        .child(grid)
+        .children(summary)
+        .into_any_element()
+}
+
 impl AnalyticsView {
-    /// Pin the toolbar and the search row (and a running search's status); coverage, the
-    /// finished result and the expandable sections scroll together inside Parameters.
+    /// Pin the toolbar and the search row (and a running search's status); coverage, the field
+    /// grid and the finished result under it scroll together inside Parameters.
     pub(in crate::analytics::tuner) fn ticks_grid(
         &mut self,
         host_w: Pixels,
@@ -430,9 +457,10 @@ impl AnalyticsView {
         // Coverage is useful before a search too: it explains which trades can teach it.
         let accuracy = self.ticks_accuracy_row(p, cx);
         // The finished result grows with every changed field, warning and detail row: pinned, it
-        // took the whole card and left the fields a zero-height viewport, so it scrolls above
-        // them. A running search shows only its status, progress and Stop — bounded, and the
-        // one control that must stay in reach — so it stays pinned until the search ends.
+        // took the whole card and left the fields a zero-height viewport, so it scrolls with
+        // them, under the grid (`parameters_body_el`). A running search shows only its status,
+        // progress and Stop — bounded, and the one control that must stay in reach — so it
+        // stays pinned until the search ends.
         let running = matches!(self.ticks.sugg, SuggState::Running { .. });
         let (pinned_summary, scrolled_summary) = if running {
             (Some(summary), None)
@@ -446,12 +474,7 @@ impl AnalyticsView {
             .child(cfg_row)
             .children(pinned_summary)
             .into_any_element();
-        let body = v_flex()
-            .w_full()
-            .children(accuracy)
-            .children(scrolled_summary)
-            .child(grid)
-            .into_any_element();
+        let body = parameters_body_el(accuracy, grid.into_any_element(), scrolled_summary);
         super::super::layout::parameters(fixed, body, p, window, cx)
     }
 

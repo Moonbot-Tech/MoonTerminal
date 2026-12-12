@@ -133,7 +133,7 @@ analytics.ticks.sum.open_line: "Akışta kapanmayan: %{n} · son fiyatla ek %{pr
 analytics.ticks.sum.changed: "Değişenler · alan sayısı: %{n}"
 analytics.ticks.sum.varies: "farklı"
 analytics.ticks.sum.reset: "V1’i sıfırla"
-analytics.ticks.sum.write_note: "«Yaz» çekirdekteki stratejiyi değiştirir. «Kopya» bu değerlerle yanında yeni bir strateji oluşturur ve aslını korur."
+analytics.ticks.sum.write_note: "«Kaydet» çekirdekteki stratejiyi değiştirir. «Kopya oluştur» bu değerlerle yanında yeni bir strateji oluşturur ve aslını korur."
 analytics.ticks.sum.confirm: "%{core} çekirdeğindeki «%{name}» stratejisine yazılsın mı? Değer sayısı: %{n}."
 analytics.ticks.sum.confirm_bulk: "Değerler stratejilere yazılsın mı? Değer sayısı: %{n} · strateji sayısı: %{targets}."
 analytics.ticks.sum.confirm_worse: "V1 ayrılmış işlemlerde daha kötü."

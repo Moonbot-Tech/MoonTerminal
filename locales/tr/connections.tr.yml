@@ -36,7 +36,7 @@ conn.endpoint_no_address: "Anahtarda adres yok — terminal 127.0.0.1'e, yani bu
 
 
 # Tooltips.
-conn.tip.key: "Anahtar sitede değil Moonbot'ta üretilir ve çekirdek kurulduktan SONRA kopyalanır — adres, port ve kipi kendisi taşır; adres ve port gerekirse Adres:port sütununda değiştirilir. Sıra: 1) Moonbot sunucusunda çekirdeğin UDP portunu gelen trafiğe açın; 2) Moonbot'ta: sol alttaki yeşil nokta (Info penceresi) → Moon Kernel → Settings → Moon Proto penceresi, Settings sekmesi: anahtar yoksa önce New Key'e basın; sonra Kernel (VPS) işaretleyin, Port verin, V0/V1/V2 seçin (varsayılan V0), Apply'a basın; 3) orada Key: → Copy Key; 4) Yapıştır düğmesiyle buraya yapıştırın ve Kaydet'e basın. Göz gösterir/gizler."
+conn.tip.key: "Anahtar sitede değil Moonbot'ta üretilir ve çekirdek kurulduktan SONRA kopyalanır — adres, port ve kipi kendisi taşır; adres ve port gerekirse aşağıdaki Adres alanında değiştirilir. Sıra: 1) Moonbot sunucusunda çekirdeğin UDP portunu gelen trafiğe açın; 2) Moonbot'ta: sol alttaki yeşil nokta (Info penceresi) → Moon Kernel → Settings → Moon Proto penceresi, Settings sekmesi: anahtar yoksa önce New Key'e basın; sonra Kernel (VPS) işaretleyin, Port verin, V0/V1/V2 seçin (varsayılan V0), Apply'a basın; 3) orada Key: → Copy Key; 4) Yapıştır düğmesiyle buraya yapıştırın ve Kaydet'e basın. Göz gösterir/gizler."
 conn.key_ph: "Moonbot'ta Copy Key"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
@@ -119,7 +119,7 @@ conn.card.delete_title: "Çekirdek silinsin mi?"
 conn.card.delete_body: "«%{name}» çekirdeği kaydettiğinizde ayarlardan çıkar. Grafikleri ve raporları kalır."
 conn.card.delete_confirm: "Sil"
 conn.card.cancel: "İptal"
-conn.card.bad_key: "Çekirdek anahtarı reddetti ya da anahtar okunamıyor. Anahtarı Moonbot'ta yeniden kopyalayıp aşağıya yapıştırın."
+conn.card.bad_key: "Çekirdek anahtarı reddetti ya da anahtar okunamıyor. Anahtarı Moonbot'ta yeniden kopyalayıp Anahtar alanına yapıştırın."
 conn.empty.title: "Henüz çekirdek yok"
 conn.empty.body: "«Çekirdek bağla…» düğmesine basın: sihirbaz bağlantı noktası, Moon Proto penceresi ve anahtar adımlarında yol gösterir."
 conn.empty.import: "Moonbot'tan içe aktar…"

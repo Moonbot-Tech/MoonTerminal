@@ -34,11 +34,11 @@ workspace.status.ready: "Ready"
 # the count survives when the preset name clips: "режим: AUTO · 12 из 20 ядер".
 workspace.scope.preset: "mode: %{mode}"
 workspace.scope.cores_n_of_m: "%{n} of %{total} cores"
-workspace.scope.hint: "Some cores are hidden by the active workspace preset — switch the preset or check visibility in Settings → Connections"
+workspace.scope.hint: "Some cores are hidden by the active workspace preset — switch the preset or check visibility in Settings → Connections → Cores → Advanced → Visible in mode"
 # The same recovery advice for the case where the preset hid EVERY core, so the opening clause
 # cannot say "some". Only the first clause differs from `workspace.scope.hint`; the two are one
 # choice inside `ScopeMarker::tooltip`, gated on `hides_everything`.
-workspace.scope.all_hidden_hint: "Every core is hidden by the active workspace preset — switch the preset or check visibility in Settings → Connections"
+workspace.scope.all_hidden_hint: "Every core is hidden by the active workspace preset — switch the preset or check visibility in Settings → Connections → Cores → Advanced → Visible in mode"
 # The empty state of a surface the preset emptied COMPLETELY, shared by every such surface
 # (`workspace::scope_marker::scope_empty_text`). Deliberately not per-surface and deliberately not
 # the surface's own "no orders" / "no data" / "connect a core" line: those assert that nothing

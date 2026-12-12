@@ -559,6 +559,7 @@ telegram.server.bot_no_api: "Станція не відповідає: вона 
 telegram.server.cores_hint: "Ключі кожного активного ядра йдуть на сервер зашифрованими; з ними сервер може торгувати."
 telegram.server.install: "Встановити"
 telegram.server.known: "Станція працює на сервері %{addr}: термінал входить власним ключем."
+telegram.server.known_unfinished: "Станція на сервері %{addr} не готова: там немає її програми або списку ядер. Якщо встановлення обірвалося, натисніть «Налаштувати знову»: воно встановить те, чого бракує, і надішле ядра."
 telegram.server.bot_stopped: "Службу на сервері зупинено."
 telegram.server.bot_pair: "Надішліть боту: /pair %{code}"
 telegram.station.title: "Станція %{version}"

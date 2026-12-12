@@ -641,3 +641,198 @@ fn the_ruler_yields_to_a_key_half_and_leaves_the_book_gestures_alone() {
     );
     assert!(clashes.ruler(&hotkeys).is_empty());
 }
+
+/// The caption a row's rival is named by.
+fn rival(slot: GestureSlot) -> String {
+    super::super::pull_gestures::target_label(super::super::pull_gestures::GestureTarget::Gesture(
+        slot,
+    ))
+}
+
+/// Whether one of the captions is a share carrying both phrases.
+fn shares(notes: &[super::Clash], phrase: &str, name: &str) -> bool {
+    notes
+        .iter()
+        .any(|c| c.severity == Severity::Shares && c.text.contains(phrase) && c.text.contains(name))
+}
+
+/// The report this page owed: «Поставить Short» on Ctrl+Left dbl beside Move TP on Ctrl+Left.
+/// Ctrl+Left answers both presses of the double, so the first click moves the take profit and the
+/// second places the short — neither row said so.
+///
+/// Plausible breakage: indexing gestures by exact value only, which is what the page did — both
+/// rows read clean while a double click on one of them also reprices live exit orders.
+#[test]
+fn a_double_click_row_is_told_its_first_click_fires_the_single_row() {
+    let _locale = crate::test_locale::force("en");
+    let mut hotkeys = quiet();
+    hotkeys.set_gesture(GestureSlot::ShortSet, MouseGestureBinding::LeftCtrlDouble);
+    hotkeys.set_gesture(GestureSlot::SellMove, MouseGestureBinding::LeftCtrl);
+    hotkeys.set_move_kind(MoveKindSlot::SellMove, MoveKind::ParallelShift);
+    let clashes = Clashes::build(&hotkeys);
+
+    let double = clashes.mouse(&hotkeys, GestureSlot::ShortSet);
+    assert!(
+        double.iter().all(|c| c.severity != Severity::Shadowed),
+        "placement is asked before the move layer, so the second click is its own: {double:?}"
+    );
+    assert!(
+        shares(&double, "first click", &rival(GestureSlot::SellMove)),
+        "{double:?}"
+    );
+    let single = clashes.mouse(&hotkeys, GestureSlot::SellMove);
+    assert!(
+        shares(&single, "double click", &rival(GestureSlot::ShortSet)),
+        "{single:?}"
+    );
+    assert_eq!(super::conflict_count(&hotkeys), 0);
+}
+
+/// A single row on a layer asked BEFORE the double row's takes the second click too, so the double
+/// row never fires at all — red, and counted.
+///
+/// Plausible breakage: reporting only the first click, which tells the trader the short is placed
+/// on the second when in fact Cancel Buy runs twice and nothing is placed.
+#[test]
+fn a_single_row_asked_first_takes_both_clicks_of_the_double() {
+    let _locale = crate::test_locale::force("en");
+    let mut hotkeys = quiet();
+    let half = GestureSlot::ForKey(KeySlot::CancelBuy);
+    hotkeys.set_gesture(half, MouseGestureBinding::LeftAlt);
+    hotkeys.set_gesture(GestureSlot::ShortSet, MouseGestureBinding::LeftAltDouble);
+    let clashes = Clashes::build(&hotkeys);
+
+    let double = clashes.mouse(&hotkeys, GestureSlot::ShortSet);
+    assert_eq!(double.len(), 1, "{double:?}");
+    assert_eq!(double[0].severity, Severity::Shadowed);
+    assert!(double[0].text.contains("both clicks"), "{}", double[0].text);
+    assert!(double[0].text.contains("Cancel Buy"), "{}", double[0].text);
+    let single = clashes.mouse(&hotkeys, half);
+    assert!(
+        shares(&single, "second click", &rival(GestureSlot::ShortSet)),
+        "{single:?}"
+    );
+    assert_eq!(super::conflict_count(&hotkeys), 1);
+}
+
+/// Within one layer the dispatcher's own order decides the second click, exactly as for one shared
+/// gesture: `placement_intent` asks Place Long before Place Short, whichever holds the double.
+///
+/// Plausible breakage: always crediting the second click to the double row, which reads "fires"
+/// on a Place Short that a Ctrl double click never places, or to the single row, which hides that
+/// a double click on Place Long opens a short first.
+#[test]
+fn within_one_layer_the_dispatch_order_decides_the_second_click() {
+    let _locale = crate::test_locale::force("en");
+    let mut hotkeys = quiet();
+    hotkeys.set_gesture(GestureSlot::BuySet, MouseGestureBinding::LeftAlt);
+    hotkeys.set_gesture(GestureSlot::ShortSet, MouseGestureBinding::LeftAltDouble);
+    let clashes = Clashes::build(&hotkeys);
+    let dead = clashes.mouse(&hotkeys, GestureSlot::ShortSet);
+    assert_eq!(dead.len(), 1, "{dead:?}");
+    assert_eq!(dead[0].severity, Severity::Shadowed);
+
+    hotkeys.set_gesture(GestureSlot::ShortSet, MouseGestureBinding::LeftAlt);
+    hotkeys.set_gesture(GestureSlot::BuySet, MouseGestureBinding::LeftAltDouble);
+    let clashes = Clashes::build(&hotkeys);
+    let double = clashes.mouse(&hotkeys, GestureSlot::BuySet);
+    assert!(
+        double.iter().all(|c| c.severity != Severity::Shadowed),
+        "{double:?}"
+    );
+    assert!(
+        shares(&double, "first click", &rival(GestureSlot::ShortSet)),
+        "{double:?}"
+    );
+    assert_eq!(super::conflict_count(&hotkeys), 0);
+}
+
+/// #1370 kept: Move TP on the single click and Move Open on its double read as the one-gesture
+/// chain — the take profit is asked first on both presses, so the first click adds nothing the
+/// chain would not do. The other way round the first click moves the ENTRY while a double click
+/// meant the take profit, and that is a side effect the row must name.
+///
+/// Plausible breakage: treating every twin as a first-click warning, which flags the Moonbot-style
+/// pair #1370 made a non-conflict; or every move twin as a chain, which hides the reverse case.
+#[test]
+fn move_twins_keep_the_chain_and_name_the_reverse_side_effect() {
+    let _locale = crate::test_locale::force("en");
+    let mut hotkeys = quiet();
+    hotkeys.set_move_kind(MoveKindSlot::SellMove, MoveKind::ParallelShift);
+    hotkeys.set_move_kind(MoveKindSlot::BuyMove, MoveKind::ParallelShift);
+    hotkeys.set_gesture(GestureSlot::SellMove, MouseGestureBinding::LeftAlt);
+    hotkeys.set_gesture(GestureSlot::BuyMove, MouseGestureBinding::LeftAltDouble);
+    let clashes = Clashes::build(&hotkeys);
+    let entry = clashes.mouse(&hotkeys, GestureSlot::BuyMove);
+    assert!(
+        shares(
+            &entry,
+            "has orders on the market",
+            &rival(GestureSlot::SellMove)
+        ),
+        "{entry:?}"
+    );
+    assert!(
+        entry.iter().all(|c| !c.text.contains("first click")),
+        "{entry:?}"
+    );
+    assert_eq!(super::conflict_count(&hotkeys), 0);
+
+    hotkeys.set_gesture(GestureSlot::BuyMove, MouseGestureBinding::LeftAlt);
+    hotkeys.set_gesture(GestureSlot::SellMove, MouseGestureBinding::LeftAltDouble);
+    let clashes = Clashes::build(&hotkeys);
+    let take = clashes.mouse(&hotkeys, GestureSlot::SellMove);
+    assert!(
+        shares(&take, "first click", &rival(GestureSlot::BuyMove)),
+        "{take:?}"
+    );
+    assert_eq!(super::conflict_count(&hotkeys), 0);
+}
+
+/// A Moonbot import writes Moonbot's New Long key into the market-entry row with no clash check
+/// (the core pull refuses a key another slot holds), and the shipped `new_long` default is the same
+/// Alt+1 Moonbot users carry. The market entry must win that
+/// key — it is what Moonbot means by it — and the cursor row must be told, in red, that it lost it.
+///
+/// Plausible breakage: the cursor rows dispatched first again, so an imported Moonbot key places
+/// a cursor limit (refused outside the order book) while the page reads "takes this binding" on
+/// the market-entry row that in fact never fires.
+#[test]
+fn an_imported_new_long_key_fires_the_market_entry_over_the_cursor_row() {
+    let _locale = crate::test_locale::force("en");
+    let mut hotkeys = quiet();
+    hotkeys.set_key(KeySlot::NewLong, "alt-1".into());
+    hotkeys.set_key(KeySlot::MarketEntryLong, "alt-1".into());
+    let clashes = Clashes::build(&hotkeys);
+
+    let entry = clashes
+        .key(&hotkeys, KeySlot::MarketEntryLong)
+        .expect("winner");
+    assert_eq!(entry.severity, Severity::Shares, "{}", entry.text);
+    let cursor = clashes.key(&hotkeys, KeySlot::NewLong).expect("loser");
+    assert_eq!(cursor.severity, Severity::Shadowed, "{}", cursor.text);
+    assert!(cursor.text.contains("Market entry Long"), "{}", cursor.text);
+}
+
+/// The import preview's warning names exactly the rows the incoming keys kill, with the page's own
+/// sentence, and nothing that was already dead or is unaffected.
+///
+/// Plausible breakage: listing every shadowed row rather than the NEW ones, which blames the import
+/// for a clash the user already had; or comparing the layout with itself, which never warns.
+#[test]
+fn the_import_preview_names_only_the_rows_the_import_kills() {
+    let _locale = crate::test_locale::force("en");
+    let mut before = quiet();
+    before.set_key(KeySlot::NewLong, "alt-1".into());
+    // Already dead before the import: Panic Sell loses Alt+6 to the figure layer.
+    before.set_key(KeySlot::DrawHline, "alt-6".into());
+    before.set_key(KeySlot::PanicSell, "alt-6".into());
+    let mut after = before.clone();
+    after.set_key(KeySlot::MarketEntryLong, "alt-1".into());
+
+    let dead = super::newly_shadowed_keys(&before, &after);
+    assert_eq!(dead.len(), 1, "{dead:?}");
+    assert_eq!(dead[0].0, "New Long");
+    assert!(dead[0].1.contains("Market entry Long"), "{}", dead[0].1);
+    assert!(super::newly_shadowed_keys(&before, &before).is_empty());
+}

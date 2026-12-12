@@ -559,6 +559,7 @@ telegram.server.bot_no_api: "Trạm không trả lời: nó đang khởi động
 telegram.server.cores_hint: "Khóa của mọi core đang bật được gửi lên máy chủ đã mã hóa; với chúng máy chủ có thể giao dịch."
 telegram.server.install: "Cài"
 telegram.server.known: "Trạm chạy trên máy chủ %{addr}: terminal đăng nhập bằng khóa của nó."
+telegram.server.known_unfinished: "Trạm trên máy chủ %{addr} chưa sẵn sàng: thiếu chương trình trạm hoặc danh sách core. Nếu việc cài bị ngắt giữa chừng, nhấn “Thiết lập lại”: nó sẽ cài phần còn thiếu và gửi core."
 telegram.server.bot_stopped: "Dịch vụ trên máy chủ đã dừng."
 telegram.server.bot_pair: "Gửi cho bot: /pair %{code}"
 telegram.station.title: "Trạm %{version}"

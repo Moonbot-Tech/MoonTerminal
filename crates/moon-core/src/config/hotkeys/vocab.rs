@@ -193,6 +193,31 @@ impl MouseGestureBinding {
         Self::Mouse5,
     ];
 
+    /// The single-click gesture that also answers BOTH presses of this double click, or `None`.
+    ///
+    /// A modifier click matches at any click count (`panels::chart::trade::gesture_matches` in the
+    /// UI crate): Ctrl+Left answers the first press of a Ctrl double click and its second one too.
+    /// So a double gesture on one row and its single twin on another are not two separate bindings
+    /// — the double's first click always performs the single row, and its second goes to whichever
+    /// of the two is offered the press first. The plain double clicks have no twin: an unmodified
+    /// single left or right click is not a gesture at all.
+    pub fn single_twin(self) -> Option<Self> {
+        Some(match self {
+            Self::LeftCtrlDouble => Self::LeftCtrl,
+            Self::LeftShiftDouble => Self::LeftShift,
+            Self::LeftAltDouble => Self::LeftAlt,
+            _ => return None,
+        })
+    }
+
+    /// The double click whose presses this single gesture also answers: [`Self::single_twin`] read
+    /// the other way round.
+    pub fn double_twin(self) -> Option<Self> {
+        Self::TERMINAL
+            .into_iter()
+            .find(|double| double.single_twin() == Some(self))
+    }
+
     /// Moonbot's `TOrderReplaceClick` name, or `None` for a side button, which Moonbot does not
     /// have.
     pub fn moonbot_name(self) -> Option<&'static str> {

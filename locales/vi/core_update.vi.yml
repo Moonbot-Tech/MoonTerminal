@@ -70,7 +70,6 @@ core_update.notice.partial: "Đã xếp hàng: %{n}; bỏ qua: %{reasons}."
 core_update.fleet.all: "Cập nhật tất cả lên bản phát hành"
 core_update.fleet.behind_none: "Không core nào tụt lại so với các core của bạn và các bản phát hành chúng đã tải"
 core_update.fleet.behind_blocked: "Các core tụt lại đang cập nhật, không trực tuyến hoặc chưa được chọn"
-core_update.fleet.selected: "Cập nhật đã chọn lên bản phát hành (%{n})"
 core_update.fleet.named: "Tới một bản dựng…"
 core_update.confirm.title: "Cập nhật core"
 # The question is composed: cores and servers are the counted phrases below.

@@ -382,3 +382,197 @@ fn a_firewall_this_run_enabled_is_rolled_back_exactly() {
     let undo = firewall_rollback(half, "inactive").expect("it was off before");
     assert!(undo.ends_with(" moon-bootstrap firewall-off 'DROP' '2222'"));
 }
+
+/// What `apt_install fail2ban python3-systemd` did against a stub `apt-get` whose `update` finds
+/// the package lists' lock held by another apt-get for its first `held` calls (`mirror_down`:
+/// after those it fails as an unreachable mirror), on a fake clock that starts at 1000 s and that
+/// every reading and `sleep` advance. The wait is told on stderr, beside apt's own words. Returns the
+/// exit status, stdout, stderr and the stub's argument lines, one per call.
+fn apt_fixture(held: u32, mirror_down: bool) -> (i32, String, String, Vec<String>) {
+    let (functions, _) = script::BOOTSTRAP
+        .split_once("\nstep=${1:-}\n")
+        .expect("bootstrap.sh has a dispatcher");
+    let mirror = if mirror_down {
+        r#"touch "$T/mirror-down""#
+    } else {
+        ""
+    };
+    let code = format!(
+        r#"T=$(mktemp -d)
+mkdir "$T/bin"
+cat >"$T/bin/apt-get" <<'STUB'
+#!/bin/sh
+echo "$*" >>"$T/apt.log"
+case " $* " in
+*" update "*)
+    held=$(cat "$T/held")
+    if [ "$held" -gt 0 ]; then
+        echo $((held - 1)) >"$T/held"
+        echo "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 1750 (apt-get)" >&2
+        echo "E: Unable to lock directory /var/lib/apt/lists/" >&2
+        exit 100
+    fi
+    if [ -f "$T/mirror-down" ]; then
+        echo "E: Failed to fetch http://deb.example/dists/stable/InRelease" >&2
+        exit 100
+    fi
+    ;;
+esac
+STUB
+chmod +x "$T/bin/apt-get"
+export T
+# The shell's own spelling of the directory: a Windows `C:/` would split PATH at its colon.
+PATH="$(cd "$T/bin" && pwd):$PATH"
+echo 1000 >"$T/now"
+echo {held} >"$T/held"
+: >"$T/apt.log"
+{mirror}
+id() {{ printf '0\n'; }}
+date() {{ n=$(cat "$T/now"); echo $((n + 1)) >"$T/now"; echo "$n"; }}
+sleep() {{ n=$(cat "$T/now"); echo $((n + $1)) >"$T/now"; }}
+{functions}
+set +e
+(set -e; apt_install fail2ban python3-systemd) >"$T/out" 2>"$T/err"
+echo "==RC==$?"
+echo '==OUT=='
+cat "$T/out"
+echo '==ERR=='
+cat "$T/err"
+echo '==LOG=='
+cat "$T/apt.log"
+rm -rf "$T"
+"#
+    );
+    // As in the firewall fixture, stdin carries code without Windows argv length limits.
+    let mut child = std::process::Command::new("sh")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("Git Bash sh or POSIX sh is required for the package fixture");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(code.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "package fixture failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout).replace('\r', "");
+    let (_, rest) = text.split_once("==RC==").expect("fixture marker");
+    let (rc, rest) = rest.split_once("\n==OUT==\n").expect("fixture marker");
+    let (stdout, rest) = rest.split_once("==ERR==\n").expect("fixture marker");
+    let (stderr, log) = rest.split_once("==LOG==\n").expect("fixture marker");
+    (
+        rc.trim().parse().expect("exit status"),
+        stdout.to_owned(),
+        stderr.to_owned(),
+        log.lines().map(str::to_owned).collect(),
+    )
+}
+
+/// #1664: the package step's `apt-get update` exited 100 at once because the package check the
+/// helper step had just started held `/var/lib/apt/lists/lock` — `DPkg::Lock::Timeout` waits for
+/// dpkg's lock only. Back to a single `apt-get update`, the first held lock fails the step again.
+/// The wait is said once, and the install runs after it.
+#[test]
+fn the_package_step_waits_out_another_apt_get_holding_the_lists_lock() {
+    let (rc, stdout, stderr, log) = apt_fixture(2, false);
+    assert_eq!(rc, 0, "{stderr}");
+    // apt's own output stays where the step sends it: nowhere.
+    assert_eq!(stdout, "");
+    let updates = log.iter().filter(|l| l.ends_with(" update")).count();
+    assert_eq!(updates, 3, "{log:?}");
+    let install = log
+        .iter()
+        .find(|l| l.contains(" install "))
+        .expect("the install ran after the wait");
+    assert!(
+        install.ends_with("install fail2ban python3-systemd"),
+        "{install}"
+    );
+    let waits: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.starts_with("apt_wait="))
+        .collect();
+    assert_eq!(waits.len(), 2, "{stderr}");
+    assert!(
+        waits[0].contains("Could not get lock /var/lib/apt/lists/lock")
+            && waits[0].contains("process 1750"),
+        "{}",
+        waits[0]
+    );
+    assert!(waits[1].starts_with("apt_wait=over after "), "{}", waits[1]);
+}
+
+/// A lock that is never let go fails the step within its own budget, with apt's words and how
+/// long it waited — an unbounded wait would outlive the terminal's deadline and report nothing.
+#[test]
+fn a_lock_held_past_the_budget_fails_the_package_step_with_apt_s_words() {
+    let (rc, _, stderr, log) = apt_fixture(u32::MAX / 2, false);
+    assert_eq!(rc, 100, "{stderr}");
+    assert!(
+        stderr.contains("Could not get lock /var/lib/apt/lists/lock"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("still held apt's lock after"), "{stderr}");
+    assert!(!log.iter().any(|l| l.contains(" install ")), "{log:?}");
+    // The budget is 600 s from the step's start (1000 s, read once): the first try hands apt the
+    // rest of it for dpkg's lock, the last one only what is left, and nothing is tried past it.
+    assert!(log[0].contains("DPkg::Lock::Timeout=599 "), "{}", log[0]);
+    let last = log.last().unwrap();
+    let left: u32 = last
+        .split("DPkg::Lock::Timeout=")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .expect("every try passes a lock timeout");
+    assert!(left <= 10, "{last}");
+}
+
+/// Only a held lock is waited for: an unreachable mirror fails the step on its first answer.
+#[test]
+fn another_apt_failure_is_not_retried_as_a_lock() {
+    let (rc, _, stderr, log) = apt_fixture(0, true);
+    assert_eq!(rc, 100, "{stderr}");
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(stderr.contains("Failed to fetch"), "{stderr}");
+    assert!(!stderr.contains("apt_wait="), "{stderr}");
+}
+
+/// A lock let go after a wait, then another failure: the step fails with that failure's words,
+/// never blamed on the apt-get it already outwaited.
+#[test]
+fn a_failure_after_the_wait_is_not_reported_as_a_held_lock() {
+    let (rc, _, stderr, log) = apt_fixture(2, true);
+    assert_eq!(rc, 100, "{stderr}");
+    assert_eq!(log.len(), 3, "{log:?}");
+    assert!(stderr.contains("Failed to fetch"), "{stderr}");
+    assert!(!stderr.contains("still held"), "{stderr}");
+}
+
+/// The step that waited must say so in the progress the user reads, with its seconds: the line
+/// `bootstrap.sh` prints and the one `say_apt_wait` reads are one contract — renaming either side
+/// silently drops the wait from the Settings' progress again.
+#[test]
+fn a_waited_package_step_is_said_with_its_seconds() {
+    let (rc, _, stderr, _) = apt_fixture(2, false);
+    assert_eq!(rc, 0, "{stderr}");
+    let mut steps = Vec::new();
+    say_apt_wait(
+        &mut |event| {
+            if let Progress::Step { step, diagnostic } = event {
+                steps.push((step, diagnostic));
+            }
+        },
+        &stderr,
+    );
+    assert_eq!(steps.len(), 1, "{stderr}");
+    assert_eq!(steps[0].0, Step::AptWaited);
+    let secs: u64 = steps[0].1.parse().expect("whole seconds");
+    assert!(secs >= 10, "two 5 s waits: {secs}");
+}

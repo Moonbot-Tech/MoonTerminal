@@ -59,6 +59,12 @@ pub(super) enum PullVerdict {
 /// Every [`CoreHotkeyAction`] this terminal has a matching hotkey for. `None` for an action with
 /// no Terminal command behind it at all; there is nothing here to preview or apply.
 ///
+/// Moonbot's `NewLong` / `NewShort` land on the market-entry slots, not on the terminal's own
+/// `new_long` / `new_short`: in Moonbot the key buys the fullscreen chart through the spread
+/// (`ActionNewLongExecute`, #1398), which is what the market-entry slots do, while the terminal's
+/// rows of that name place a limit at the cursor price inside the order book. The pull writes only
+/// the slot it targets, so a key the user put on the cursor rows stays where it is.
+///
 /// `MakeShot` maps to `KeySlot::ChartShot`: `chart_shot` needs no protocol command at all,
 /// only a way to read the chart's own pixels (`HotkeysConfig`'s own "no command" note,
 /// `config/hotkeys.rs`), so it is not commandless the way the remaining discards are. Those
@@ -74,8 +80,8 @@ fn slot_for_action(action: CoreHotkeyAction) -> Option<KeySlot> {
         A::CancelAllBuys => KeySlot::CancelAllBuys,
         A::JoinSells => KeySlot::JoinSells,
         A::SwitchCharts => KeySlot::SwitchCharts,
-        A::NewLong => KeySlot::NewLong,
-        A::NewShort => KeySlot::NewShort,
+        A::NewLong => KeySlot::MarketEntryLong,
+        A::NewShort => KeySlot::MarketEntryShort,
         A::SplitOrder => KeySlot::SplitOrder,
         A::SplitOrderX => KeySlot::SplitOrderX,
         A::ShiftBuyUp => KeySlot::ShiftBuyUp,

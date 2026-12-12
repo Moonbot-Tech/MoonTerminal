@@ -3,9 +3,11 @@
 use gpui::{IntoElement, ParentElement, Styled, div};
 use moon_core::config::AppConfig;
 
-use super::{SecurityParts, password_card, security_body, unrecoverable_alert, write_saved};
+use super::{
+    SecurityParts, feedback_slot, password_card, security_body, unrecoverable_alert, write_saved,
+};
 use crate::settings::general::probe_host::{host, stub};
-use crate::settings::layout_probe::{ProbeSpec, sweep};
+use crate::settings::layout_probe::{AnchorSpec, ProbeSpec, SIZES, sweep, sweep_anchors};
 
 /// Catches the revocation writing the draft again: with a dirty draft, the write receives the
 /// saved configuration without the draft's edit, and the draft is still dirty against what was
@@ -131,6 +133,80 @@ fn security_page_fits_the_body(cx: &mut gpui::TestAppContext) {
             ],
             last: Some("security-machines".into()),
             ..Default::default()
+        },
+    );
+}
+
+/// Catches the cards' feedback going back to an inserted line (issue #1342): the launch card's
+/// "passwords differ" while its confirmation is typed, and the encryption card's Save rejection
+/// (the longest one addressed to a card), must
+/// not move the encryption card's fields or the machines row, whether the cards stand side by
+/// side or stacked, in every language at every swept window size.
+#[gpui::test]
+fn card_feedback_moves_no_field(cx: &mut gpui::TestAppContext) {
+    sweep_anchors(
+        cx,
+        &SIZES,
+        |window, cx, body, transient| {
+            host(move |_, cx| {
+                let p = moon_ui::MoonPalette::active(cx);
+                let field = |id: &'static str| {
+                    div()
+                        .w_full()
+                        .flex()
+                        .gap_2()
+                        .child(div().w(gpui::px(90.0)).flex_none().child("label"))
+                        .child(stub(id, 200.0, 28.0))
+                        .into_any_element()
+                };
+                let says = |key: &str, color: u32| {
+                    transient.then(|| (rust_i18n::t!(key).to_string(), color))
+                };
+                let launch = password_card(
+                    "security-launch-card",
+                    rust_i18n::t!("security.launch.title").to_string(),
+                    rust_i18n::t!("security.launch.hint").to_string(),
+                    stub("probe-launch-check", 18.0, 18.0),
+                    vec![
+                        field("probe-launch-pw"),
+                        field("probe-launch-confirm"),
+                        feedback_slot("security-launch-card", says("security.mismatch", p.red)),
+                    ],
+                    cx,
+                );
+                let file = password_card(
+                    "security-file-card",
+                    rust_i18n::t!("security.file.title").to_string(),
+                    rust_i18n::t!("security.file.hint").to_string(),
+                    stub("probe-file-check", 18.0, 18.0),
+                    vec![
+                        field("probe-file-pw"),
+                        field("probe-file-confirm"),
+                        feedback_slot("security-file-card", says("security.err.weak", p.red)),
+                        unrecoverable_alert(),
+                    ],
+                    cx,
+                );
+                security_body(
+                    SecurityParts {
+                        not_editable: false,
+                        launch,
+                        file,
+                        machines: stub("probe-machines", 240.0, 28.0),
+                        status: None,
+                    },
+                    cx,
+                )
+            })(window, cx, body)
+        },
+        &AnchorSpec {
+            marker: Some("security-launch-card-feedback-text"),
+            anchors: vec![
+                "probe-file-pw",
+                "probe-file-confirm",
+                "security-unrecoverable",
+                "probe-machines",
+            ],
         },
     );
 }

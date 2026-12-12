@@ -14,7 +14,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_remote::core_cmds::Cmd;
 use moon_ui::{
-    MoonAlert, MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonCheckbox,
+    MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonCheckbox,
     MoonColorPickerState, MoonDisclosure, MoonDisclosureDirection, MoonDropdown, MoonInput,
     MoonInputState, MoonMenuItem, MoonPalette, MoonSegmentItem, MoonSegmentSelection,
     MoonSegmentedControl, MoonTag, MoonToggle, MoonTone, h_flex, rgba_from, v_flex,
@@ -545,7 +545,7 @@ pub(crate) struct CoreCard {
     pub(crate) uid: u64,
     pub(crate) name: String,
     pub(crate) active: bool,
-    /// The key cannot be read: the card says so above the fields.
+    /// The key cannot be read: the Key row's caption says so in place of its hint.
     pub(crate) key_bad: bool,
     /// The address field's state: `Some(text)` explains a problem (danger when `addr_invalid`).
     pub(crate) addr_note: Option<String>,
@@ -1063,17 +1063,6 @@ pub(crate) fn core_card(
         .rounded(design::r_container(cx))
         .bg(rgba_from(p.shell_high, 1.0))
         .child(header)
-        .when(card.key_bad, |el| {
-            el.child(
-                div()
-                    .debug_selector(|| "core-bad-key".into())
-                    .pb(design::ui_px(cx, 6.0))
-                    .child(MoonAlert::error(
-                        "core-card-bad-key",
-                        t!("conn.card.bad_key").to_string(),
-                    )),
-            )
-        })
         .child(row(
             "core-card-name",
             t!("conn.card.name").to_string(),
@@ -1090,10 +1079,18 @@ pub(crate) fn core_card(
                 )
                 .into_any_element(),
         ))
+        // An unreadable key is said in the Key row's own caption, under the field, in place of
+        // the usual hint — the way the address row states its problem (issue #1342). A banner
+        // above the fields came and went while the key was being typed and moved the field
+        // from under the caret. The field's danger tone carries the colour.
         .child(row(
             "core-card-key-row",
             t!("conn.card.key").to_string(),
-            Some(t!("conn.card.key_hint").to_string()),
+            Some(if card.key_bad {
+                t!("conn.card.bad_key").to_string()
+            } else {
+                t!("conn.card.key_hint").to_string()
+            }),
             Some(t!("conn.tip.key").to_string()),
             key,
         ))

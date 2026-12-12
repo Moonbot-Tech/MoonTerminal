@@ -162,7 +162,7 @@ strat.count_strategies_all_cores: "%{n} видалених стратегій н
 # --- Strategy tree: the one irreversible confirmation ---
 strat.forget_title: "Забути назавжди?"
 strat.forget_ok: "Забути"
-strat.forget_confirm: "Забути %{what} назавжди? Історію версій буде стерто, і відновлення стане неможливим."
+strat.forget_confirm: "Забути %{what} назавжди? Історію версій буде стерто на цьому комп'ютері, відновити її тут буде неможливо."
 
 # --- Strategy tree: context menu and toolbar ---
 strat.menu_create: "Створити"

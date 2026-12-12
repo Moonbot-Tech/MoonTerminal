@@ -13,7 +13,7 @@ general.main_idle_close_hint: "Idle = the Main window is not focused OR focused 
 general.log_to_file: "Write log to files"
 general.log_to_file_hint: "App and core logs are written to logs/<date>_<source>.log (one file per source per day)."
 general.log_retention: "Keep log"
-general.log_retention_hint: "Files older than this are deleted on startup and once a day. 0 — keep everything."
+general.log_retention_hint: "Files older than this are deleted on startup and when you change these settings. 0 — keep everything."
 
 # Settings redesign (phases 3-5)
 general.sec.lang_money: "Language and money"
@@ -44,7 +44,7 @@ general.unit.days: "days"
 general.log_files.label: "Write the log to files"
 general.log_files.hint: "The logs folder, one file per source per day."
 general.log_retention.label: "Keep"
-general.log_retention.hint: "Older files are deleted at startup and once a day."
+general.log_retention.hint: "Older files are deleted at startup and when you change these settings."
 general.notation.label: "Number shortening"
 general.notation.hint: "Applies after you save."
 general.notation.more: "How the terminal writes thousands, millions and billions in volumes and amounts. \"Like MoonBot\": a lowercase letter after a space, 12.3 k, 1.2 m, 1.5 b. \"Compact\": a capital letter with no space, 12.3K, 1.2M, 1.5B.\n\nHow many digits stay is decided by the place itself: table columns always keep one decimal so the points line up, chart captions keep three significant digits. In the Report, sorting, CSV and Excel export and row copying use the full number."

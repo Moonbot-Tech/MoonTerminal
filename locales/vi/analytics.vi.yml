@@ -133,7 +133,7 @@ analytics.ticks.sum.open_line: "Chưa đóng trong dữ liệu: %{n} · theo gi�
 analytics.ticks.sum.changed: "Thay đổi · số trường: %{n}"
 analytics.ticks.sum.varies: "khác nhau"
 analytics.ticks.sum.reset: "Đặt lại V1"
-analytics.ticks.sum.write_note: "«Ghi» thay đổi chiến lược trên lõi. «Bản sao» tạo chiến lược mới bên cạnh với các giá trị này và giữ nguyên bản gốc."
+analytics.ticks.sum.write_note: "«Lưu» thay đổi chiến lược trên lõi. «Tạo bản sao» tạo chiến lược mới bên cạnh với các giá trị này và giữ nguyên bản gốc."
 analytics.ticks.sum.confirm: "Ghi vào «%{name}» trên lõi %{core}? Số giá trị: %{n}."
 analytics.ticks.sum.confirm_bulk: "Ghi giá trị vào các chiến lược? Số giá trị: %{n} · số chiến lược: %{targets}."
 analytics.ticks.sum.confirm_worse: "V1 kém hơn trên các giao dịch giữ lại."

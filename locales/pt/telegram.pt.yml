@@ -559,6 +559,7 @@ telegram.server.bot_no_api: "A estação não responde: está iniciando, ou o se
 telegram.server.cores_hint: "As chaves de cada núcleo ativo vão ao servidor criptografadas; com elas o servidor pode operar."
 telegram.server.install: "Instalar"
 telegram.server.known: "A estação roda no servidor %{addr}: o terminal entra com a própria chave."
+telegram.server.known_unfinished: "A estação no servidor %{addr} não está pronta: falta o programa ou a lista de núcleos. Se a instalação parou no meio, clique em “Configurar de novo”: ela instala o que falta e envia os núcleos."
 telegram.server.bot_stopped: "O serviço no servidor está parado."
 telegram.server.bot_pair: "Envie ao bot: /pair %{code}"
 telegram.station.title: "Estação %{version}"

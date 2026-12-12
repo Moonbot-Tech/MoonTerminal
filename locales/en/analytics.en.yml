@@ -131,7 +131,7 @@ analytics.ticks.sum.open_line: "Not closed in the tape: %{n} · at the last pric
 analytics.ticks.sum.changed: "What changed · fields: %{n}"
 analytics.ticks.sum.varies: "varies"
 analytics.ticks.sum.reset: "Reset V1"
-analytics.ticks.sum.write_note: "“Write” changes the strategy on the core. “Copy” creates a new strategy alongside it with these values and keeps the original."
+analytics.ticks.sum.write_note: "“Save” changes the strategy on the core. “Make a copy” creates a new strategy alongside it with these values and keeps the original."
 analytics.ticks.sum.confirm: "Write to “%{name}” on core %{core}? Values: %{n}."
 analytics.ticks.sum.confirm_bulk: "Write values to strategies? Values: %{n} · strategies: %{targets}."
 analytics.ticks.sum.confirm_worse: "V1 is worse on held-back trades."

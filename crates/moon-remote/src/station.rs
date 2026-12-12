@@ -1567,8 +1567,9 @@ fn fetch_release_binary(
 /// What a setup that stopped part way left out on the server, as the helper's `status` reports
 /// it: the station binary (`bin=none`) and its `station.toml` (`config=no`). The first install
 /// sends both last — the binary, then the cores with the configuration — so a dropped install
-/// leaves exactly these two behind, with everything else in place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// leaves exactly these two behind, with everything else in place. The default is nothing left
+/// out, as for a status without these lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InstallGap {
     /// No station binary on the server.
     pub binary: bool,

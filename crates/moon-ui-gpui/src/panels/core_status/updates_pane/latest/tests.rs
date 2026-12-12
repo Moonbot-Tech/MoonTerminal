@@ -57,7 +57,6 @@ impl Render for UpdatesFlowProbe {
             install,
             &self.shares,
             0,
-            0,
             true,
             true,
             false,
@@ -118,7 +117,7 @@ fn latest_header_fits_320px_in_every_locale(cx: &mut gpui::TestAppContext) {
                 display: "7.74 N7".to_string(),
                 install_name: "MoonBot-N7".to_string(),
                 cores: Rc::from([]),
-                disabled: Some(TestDisabled::NotSelected),
+                disabled: Some(TestDisabled::Offline),
             },
         ],
     };

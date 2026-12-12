@@ -162,7 +162,7 @@ strat.count_strategies_all_cores: "%{n} estratégias excluídas em %{cores} núc
 # --- Strategy tree: the one irreversible confirmation ---
 strat.forget_title: "Esquecer para sempre?"
 strat.forget_ok: "Esquecer"
-strat.forget_confirm: "Esquecer %{what} para sempre? O histórico de versões é apagado e restaurar fica impossível."
+strat.forget_confirm: "Esquecer %{what} para sempre? O histórico de versões é apagado neste computador e não dá para restaurá-lo aqui."
 
 # --- Strategy tree: context menu and toolbar ---
 strat.menu_create: "Criar"

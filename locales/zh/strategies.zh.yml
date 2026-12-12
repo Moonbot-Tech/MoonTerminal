@@ -162,7 +162,7 @@ strat.count_strategies_all_cores: "此窗口中 %{cores} 个内核上的 %{n} �
 # --- Strategy tree: the one irreversible confirmation ---
 strat.forget_title: "永久遗忘？"
 strat.forget_ok: "遗忘"
-strat.forget_confirm: "永久遗忘 %{what}？版本历史将被清除，且无法恢复。"
+strat.forget_confirm: "永久遗忘 %{what}？版本历史将在这台电脑上被清除，且无法在此恢复。"
 
 # --- Strategy tree: context menu and toolbar ---
 strat.menu_create: "新建"

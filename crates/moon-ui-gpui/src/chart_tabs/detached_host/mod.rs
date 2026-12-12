@@ -563,8 +563,9 @@ impl DetachedChartHost {
             HotkeyAction::CancelHoveredOrder => {
                 crate::hotkeys::cancel_hovered_order(&self.backend, &press, window, cx)
             }
-            // Delete aims at the figure under the cursor, then the selected one. With neither, fall
-            // back to built-in order cancellation; otherwise `fig_delete=Delete` would shadow it.
+            // Delete aims at the figure under the cursor, then cancels the entry order under the
+            // cursor, and only with no order deletes the selected figure (`hotkeys::fig_target`);
+            // otherwise `fig_delete=Delete` would shadow the built-in cancellation.
             HotkeyAction::FigDelete => {
                 crate::hotkeys::fig_delete_or_cancel(&self.backend, &press, window, cx)
             }

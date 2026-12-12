@@ -91,6 +91,7 @@ station.progress.AddressVerify: "正在用已确认的指纹验证登录。"
 station.progress.StationRemove: "正在停止服务站并移除密钥和机器人。"
 station.progress.FirewallWillClose: "防火墙将关闭以下当前正在使用的端口：%{ports}。"
 station.progress.FirewallPortsUnknown: "无法列出当前正在使用的端口；防火墙将关闭除 SSH 以外的所有入站端口。"
+station.progress.AptWaited: "已等待 %{secs} 秒，直到服务器上的另一个 apt-get 运行结束。"
 
 # Settings redesign (phases 3-5)
 station.over.status: "状态"

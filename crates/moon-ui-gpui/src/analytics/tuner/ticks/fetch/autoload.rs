@@ -236,7 +236,7 @@ fn station_target_of(st: &Autoload) -> Option<moon_remote::ssh::Target> {
     if st.station_back_at.is_some_and(|at| Instant::now() < at) {
         return None;
     }
-    crate::backend::station::known_target()
+    crate::backend::station::usable_target()
 }
 
 /// Share station reachability between background and table-triggered passes.
@@ -287,10 +287,12 @@ pub(crate) fn station_wake_due(now_ms: i64) -> bool {
 /// The coordination tick's call: start, continue or finish the autoload. Cheap when nothing is
 /// due — a lock and a clock compare.
 pub(crate) fn tick(backend: &Backend) {
+    // A server whose install is unfinished runs no station: the venues are asked, and the station
+    // "arrives" once its install has finished (`known_cached`, `usable_target`).
     tick_with(
         crate::settings::trades_cleanup_startup::clear_for_autoload,
         crate::backend::station::known_cached,
-        crate::backend::station::known_target,
+        crate::backend::station::usable_target,
         |left, attempts, generation, station, station_only, whole_history| {
             start_pass(
                 backend,

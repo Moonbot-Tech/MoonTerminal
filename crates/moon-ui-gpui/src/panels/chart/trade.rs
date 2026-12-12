@@ -503,7 +503,6 @@ impl ChartPanel {
         };
 
         let workspace_group = self.workspace_group.clone();
-        let notification_window = cx.active_window();
         let mut quote_refusal = None;
         let placed = self.backend.update(cx, |b, _| {
             // Warn, not debug, and for the reason the identical guard on `move_orders_to_price`
@@ -542,8 +541,6 @@ impl ChartPanel {
                 );
                 return false;
             };
-            // Whether THIS click queued a stop, which a failed send must take back.
-            let mut queued_stop = false;
             let sent = if pending {
                 // NOTHING derived from an entry price rides with a pending, because it has no entry
                 // yet: the core prices it at the trigger moved by its own pending spread
@@ -574,18 +571,9 @@ impl ChartPanel {
                     terms.sync_exit,
                 )
             } else {
-                queued_stop = b.queue_visible_stop(core, &market, price, short, terms.exit);
-                b.session.place_order(
-                    core,
-                    market.clone(),
-                    short,
-                    price,
-                    terms.size_base,
-                    terms.strategy_id,
-                    terms.exit,
-                    terms.planned_sell.unwrap_or(0.0),
-                    terms.sync_exit,
-                )
+                // The visible stop rides with it, and a failed send takes it back: the step every
+                // manual entry shares, the market-entry key included.
+                crate::hotkeys::send_manual_limit(b, core, &market, price, short, &terms)
             };
             match sent {
                 Ok(()) => {
@@ -604,14 +592,6 @@ impl ChartPanel {
                     true
                 }
                 Err(err) => {
-                    // The stop was queued before the order was sent, and it attaches to whatever
-                    // order appears next in this market. With no order on its way, leaving it armed
-                    // would put THIS click's stop on somebody else's next order. Only a click that
-                    // queued one cancels — the queue keeps one entry per click, and popping on a
-                    // click that queued nothing would take an earlier click's stop instead.
-                    if queued_stop {
-                        b.cancel_pending_stop(core, &market);
-                    }
                     log::warn!(
                         "manual chart order failed: core={} market={market} price={price:.8}: {err:#}",
                         moon_core::feed::core_label(core)
@@ -621,14 +601,7 @@ impl ChartPanel {
             }
         });
         if let Some(reason) = quote_refusal {
-            cx.defer(move |app| {
-                if let Some(handle) = notification_window {
-                    let _ = handle.update(app, |_, window, app| {
-                        use moon_ui::MoonWindowExt as _;
-                        window.push_notification(moon_ui::MoonNotification::warning(reason), app);
-                    });
-                }
-            });
+            crate::hotkeys::warn_in_active_window(cx, reason);
         }
         // Per-window/tab auto-pin keeps a chart that accepted an order from expiring through TTL
         // or inactivity.

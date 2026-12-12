@@ -1354,3 +1354,19 @@ fn an_older_reader_without_the_field_still_parses_the_new_file() {
     let old: Old = toml::from_str(&text).expect("an older build ignores the new key");
     assert_eq!(old.new_long, "f9");
 }
+
+/// The two market-entry slots arrived after files existed, unbound like Moonbot's own New Long:
+/// a file without them must load them EMPTY and keep every key it had.
+///
+/// Plausible breakage: giving them a shipped key through serde's default — every existing file
+/// would then hold that key twice wherever the user had already bound it, and the dispatcher
+/// would silently answer whichever slot it tests first, an order-sending one included.
+#[test]
+fn a_file_from_before_the_market_entry_slots_loads_them_unbound() {
+    let old: HotkeysConfig = toml::from_str("new_long = \"alt-1\"\npanic_sell = \"alt-6\"\n")
+        .expect("an older file still loads");
+    assert_eq!(old.key(KeySlot::MarketEntryLong), "");
+    assert_eq!(old.key(KeySlot::MarketEntryShort), "");
+    assert_eq!(old.new_long, "alt-1");
+    assert_eq!(old.panic_sell, "alt-6");
+}

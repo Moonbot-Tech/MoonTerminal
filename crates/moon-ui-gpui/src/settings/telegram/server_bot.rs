@@ -1219,6 +1219,11 @@ impl SettingsView {
         let p = MoonPalette::active(cx);
         let busy = self.backend.read(cx).station.busy();
         let (service, version) = self.server_versions(cx);
+        // The administrator login is saved before the install's last steps: a server whose
+        // status says the binary or `station.toml` is missing is not a station yet, and "Set up
+        // again" is what finishes a dropped install. A removal from another terminal reads the
+        // same, so the words say "if the setup broke off" and that job refuses a removed station.
+        let unfinished = self.backend.read(cx).station.install_unfinished();
         let button = |id: &'static str, label: String| {
             MoonButton::new(id)
                 .size(design::CONTROL_TIER)
@@ -1272,6 +1277,7 @@ impl SettingsView {
             )
             .child(
                 button("server-resetup", t!("telegram.server.resetup").to_string())
+                    .when(unfinished, |b| b.primary())
                     .on_click(on(|this, target, cx| {
                         this.server_bot_resetup_job(target, cx)
                     }))
@@ -1290,9 +1296,17 @@ impl SettingsView {
                 .render(),
             );
         let section = section.child(
-            div()
-                .text_color(rgba_from(p.text, 1.0))
-                .child(t!("telegram.server.known", addr = target.addr()).to_string()),
+            div().text_color(rgba_from(p.text, 1.0)).child(
+                t!(
+                    if unfinished {
+                        "telegram.server.known_unfinished"
+                    } else {
+                        "telegram.server.known"
+                    },
+                    addr = target.addr()
+                )
+                .to_string(),
+            ),
         );
         let section = section.child(self.server_version_block(service, version, cx));
         let more = self.more_note(
@@ -1445,9 +1459,12 @@ impl SettingsView {
         .on_click(on(|_, target, _| Ok(Job::Update { target })))
         .render()
         .into_any_element();
+        // An unfinished install is finished by this button, as on the Station page.
+        let unfinished = self.backend.read(cx).station.install_unfinished();
         let resetup = MoonButton::new("maint-resetup")
             .size(design::CONTROL_TIER)
             .variant(MoonButtonVariant::Neutral)
+            .when(unfinished, |b| b.primary())
             .label(t!("telegram.server.resetup").to_string())
             .disabled(busy)
             .on_click(on(|this, target, cx| {

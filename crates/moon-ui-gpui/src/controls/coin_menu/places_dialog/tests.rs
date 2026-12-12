@@ -444,6 +444,55 @@ fn places_column_fits_every_locale(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// Catches the removal outcome returning between the header and the list (issue #1342): a refused
+/// Remove keeps every row, and each row's buttons must stay exactly where the click found them
+/// when the red line appears, in every locale.
+#[gpui::test]
+fn a_removal_outcome_moves_no_row_button(cx: &mut gpui::TestAppContext) {
+    install_theme(cx);
+    for language in Language::ALL {
+        let _locale = force(language.code());
+        let mut drawn = Vec::with_capacity(2);
+        for refused in [false, true] {
+            let mut face = face_rows(false);
+            face.confirm = refused.then(|| FaceConfirm {
+                text: confirm_text(ConfirmKind::Refused, "XALPHA", ""),
+                ok: false,
+            });
+            let window = cx.open_window(gpui::size(px(1800.0), px(900.0)), |_, _| Host { face });
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            for _ in 0..3 {
+                visual.update(|window, cx| {
+                    let _ = window.draw(cx);
+                });
+            }
+            assert_eq!(
+                visual.debug_bounds("coin-bl-confirm").is_some(),
+                refused,
+                "the outcome line in the wrong draw ({})",
+                language.code()
+            );
+            let buttons: Vec<Bounds<Pixels>> = (0..3)
+                .flat_map(|index| {
+                    [
+                        format!("coin-bl-row-{index}-remove"),
+                        format!("coin-bl-row-{index}-open"),
+                    ]
+                })
+                .filter_map(|sel| visual.debug_bounds(leak(sel)))
+                .collect();
+            assert_eq!(buttons.len(), 5, "two rows with Open, one without");
+            drawn.push(buttons);
+        }
+        assert_eq!(
+            drawn[0],
+            drawn[1],
+            "a row button moved when the outcome line appeared ({})",
+            language.code()
+        );
+    }
+}
+
 /// Independent shaping gives the height and last-glyph position of the complete unclamped text.
 fn assert_wrapped(
     visual: &mut VisualTestContext,

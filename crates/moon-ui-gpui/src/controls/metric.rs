@@ -629,17 +629,6 @@ pub fn metric_popup_content(
                 p,
                 cx,
             ))
-            // The whole-position cap at the CURRENT leverage, beside the coin's maximum leverage
-            // because it moves with it. Hidden when the core stated none.
-            .children(position_cap_text(limits, quote).map(|text| {
-                limit_row(
-                    t!("toolbar.position_cap").to_string(),
-                    text,
-                    t!("toolbar.position_cap_tip").to_string(),
-                    p,
-                    cx,
-                )
-            }))
             // Said out loud rather than left to be inferred from a slider that happens to end at
             // 125: without a stated maximum the range is a TERMINAL DEFAULT, not this coin's limit.
             //
@@ -649,6 +638,35 @@ pub fn metric_popup_content(
                 (open.lev_coin_max <= 0)
                     .then(|| limit_note(t!("toolbar.lev_max_unknown").to_string(), p, cx)),
             )
+    });
+
+    // Lines that come and go while the popup is in use. They sit UNDER Apply, at the popup's
+    // bottom edge (issue #1342): above the slider, the over-limit note appeared mid-drag and
+    // pushed the slider, the presets, the field and Apply down from under the pointer. The popup
+    // grows downward from its button, so a line added at its end moves no control.
+    let over_cap = is_lev && coin_max > 0 && current_lev(input, cx) > coin_max as f32;
+    let range_stale = is_lev && limits.is_some() && coin_max != open.lev_coin_max;
+    // The whole-position cap at the CURRENT leverage, hidden when the core stated none. It is
+    // here rather than beside the coin's maximum leverage because it comes and goes too: the
+    // limits may arrive after the popup opened, and `market_limits` reads `None` for the length
+    // of a reconnect, so among the limits above the slider it appeared and vanished on its own.
+    let position_cap = is_lev
+        .then(|| position_cap_text(limits, quote))
+        .flatten()
+        .map(|text| {
+            limit_row(
+                t!("toolbar.position_cap").to_string(),
+                text,
+                t!("toolbar.position_cap_tip").to_string(),
+                p,
+                cx,
+            )
+        });
+    // Nothing at all while calm: an empty block would still take the content column's gap.
+    let lev_transient = (over_cap || range_stale || position_cap.is_some()).then(|| {
+        v_flex()
+            .gap(design::ui_px(cx, 2.0))
+            .children(position_cap)
             // The value about to be applied is above the coin's stated cap. NOT an error and NOT
             // corrected here: clamping the display would misstate live position risk, and clamping
             // the value would make Apply send a leverage change nobody requested.
@@ -657,15 +675,13 @@ pub fn metric_popup_content(
             // opened before the limits loaded carries a 1..125 fallback slider, and if the cap then
             // arrives at 20 a drag to 50 is exactly the case that needs saying — gating this on the
             // seeded value silenced the warning in the one situation it exists for.
-            .children(
-                (coin_max > 0 && current_lev(input, cx) > coin_max as f32).then(|| {
-                    limit_note(
-                        t!("toolbar.lev_max_exceeded", max = coin_max.to_string()).to_string(),
-                        p,
-                        cx,
-                    )
-                }),
-            )
+            .when(over_cap, |notes| {
+                notes.child(limit_note(
+                    t!("toolbar.lev_max_exceeded", max = coin_max.to_string()).to_string(),
+                    p,
+                    cx,
+                ))
+            })
             // The coin's cap is no longer the one the slider was seeded with — the exchange revised
             // it, or it simply loaded after the popup opened. The slider keeps its seeded range,
             // because rewriting bounds under a live drag is worse than leaving them, so the popup
@@ -681,10 +697,9 @@ pub fn metric_popup_content(
             // brief reconnect is enough — and `coin_max` then drops to 0 without anything having
             // been revised. Without this gate the popup accuses the exchange of changing a limit
             // every time the connection blinks.
-            .children(
-                (limits.is_some() && coin_max != open.lev_coin_max)
-                    .then(|| limit_note(t!("toolbar.lev_range_stale").to_string(), p, cx)),
-            )
+            .when(range_stale, |notes| {
+                notes.child(limit_note(t!("toolbar.lev_range_stale").to_string(), p, cx))
+            })
     });
 
     // One-click presets. They choose a VALUE exactly as a slider drag does and send nothing: this
@@ -914,7 +929,7 @@ pub fn metric_popup_content(
                 .render(),
         );
     }
-    content.into_any_element()
+    content.children(lev_transient).into_any_element()
 }
 
 #[cfg(test)]

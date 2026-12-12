@@ -417,22 +417,38 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                         )
                     })),
             )
-            // A sentence, not a short label: it wraps instead of pushing past a narrow card.
-            .children((*stopping).then(|| {
-                prose(
-                    t!("analytics.ticks.sum.stopping").to_string(),
-                    p.text_muted,
-                    cx,
-                )
-            }))
-            .child(h_flex().child(button(
-                "an-ticks-sum-stop",
-                "analytics.ticks.sum.stop",
-                MoonButtonVariant::Soft,
-                !*stopping,
-                acts.stop.clone(),
-                cx,
-            )));
+            // "Stopping…" goes BESIDE Stop, never above it (issue #1342): above, it appeared at the
+            // moment of the click and pushed the button down from under the pointer. Stop opens
+            // the row and is pinned to its top, so a sentence that wraps to more lines than the
+            // button is tall grows the row downward and never re-centres the button.
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(design::ui_px(cx, 8.0))
+                    .child(
+                        button(
+                            "an-ticks-sum-stop",
+                            "analytics.ticks.sum.stop",
+                            MoonButtonVariant::Soft,
+                            !*stopping,
+                            acts.stop.clone(),
+                            cx,
+                        )
+                        .flex_none()
+                        .self_start(),
+                    )
+                    // A sentence, not a short label: it wraps instead of pushing past a narrow
+                    // card.
+                    .children((*stopping).then(|| {
+                        prose(
+                            t!("analytics.ticks.sum.stopping").to_string(),
+                            p.text_muted,
+                            cx,
+                        )
+                        .flex_1()
+                    })),
+            );
     } else {
         if m.train.is_some() || m.holdout.is_some() {
             let unit = crate::analytics::pnl_unit_label();
@@ -558,9 +574,9 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                 cx,
             ));
         }
-        if let Some(confirm) = &m.confirm {
-            body = body.child(confirmation(confirm, acts, m.write_enabled, p, cx));
-        }
+        // The write consent is NOT drawn here: the card scrolls under the field grid, out of sight
+        // of the Save that asks for it, so the consent opens in the pinned header instead
+        // (`parameters_header`).
         if let Some(error) = &m.write_error {
             body = body.child(prose(error.clone(), p.red, cx));
         }
@@ -639,12 +655,30 @@ pub(super) fn header_write_enabled(m: &SummaryModel) -> bool {
     m.write_enabled && m.can_reset && !matches!(m.verdict, Verdict::Running { .. })
 }
 
-/// Put Copy and Save in the shared header without changing their guarded consent callbacks.
+/// Put Copy and Save in the shared header without changing their guarded consent callbacks, and
+/// the write consent under them while it is open.
+///
+/// The consent belongs to Save, and since the result card moved under the field grid (issue
+/// #1342) the card is usually out of sight when Save is pressed: drawn there, the question was
+/// asked where nobody could see it and Save looked dead. Under Save, in the pinned header, it
+/// opens beneath the button that asked it, and the fields stay untouched while it is answered.
 pub(in crate::analytics::tuner) fn parameters_header(
     m: &SummaryModel,
     acts: &SummaryActs,
     cx: &App,
 ) -> AnyElement {
+    let p = MoonPalette::active(cx);
+    let consent = m.confirm.as_ref().map(|confirm| {
+        div()
+            .w_full()
+            .min_w_0()
+            .px(design::ui_px(cx, 12.0))
+            .pb(design::ui_px(cx, 10.0))
+            .font_family(design::ui_font())
+            .text_size(design::t_body(cx))
+            .text_color(moon(p.text))
+            .child(confirmation(confirm, acts, m.write_enabled, p, cx))
+    });
     let handlers = crate::analytics::tuner::shell::ToolbarActs {
         on_copy: acts.copy.clone(),
         on_save: acts.write.clone(),
@@ -655,7 +689,7 @@ pub(in crate::analytics::tuner) fn parameters_header(
         copy: m.copy_visible,
         dirty: m.can_reset,
     };
-    div()
+    let toolbar = div()
         .id("tuner-ticks-parameters-header")
         .tooltip(crate::panels::common::text_tooltip(format!(
             "{} · {}",
@@ -668,6 +702,11 @@ pub(in crate::analytics::tuner) fn parameters_header(
             Some(&write),
             &handlers,
             cx,
-        ))
+        ));
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .child(toolbar)
+        .children(consent)
         .into_any_element()
 }

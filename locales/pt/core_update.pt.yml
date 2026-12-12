@@ -70,7 +70,6 @@ core_update.notice.partial: "Na fila: %{n}; ignorados: %{reasons}."
 core_update.fleet.all: "Atualizar todos para o release"
 core_update.fleet.behind_none: "Nenhum núcleo está atrás dos seus núcleos e dos releases que eles baixaram"
 core_update.fleet.behind_blocked: "Os núcleos atrasados já estão atualizando, offline ou não selecionados"
-core_update.fleet.selected: "Atualizar selecionados para o release (%{n})"
 core_update.fleet.named: "Para uma build…"
 core_update.confirm.title: "Atualizar núcleos"
 # The question is composed: cores and servers are the counted phrases below.

@@ -13,7 +13,7 @@ general.main_idle_close_hint: "Ocioso = a janela Main não está em foco OU est�
 general.log_to_file: "Gravar log em arquivos"
 general.log_to_file_hint: "Os logs do app e dos núcleos são gravados em logs/<data>_<fonte>.log (um arquivo por fonte por dia)."
 general.log_retention: "Manter o log"
-general.log_retention_hint: "Arquivos mais antigos que isto são excluídos na inicialização e uma vez por dia. 0 — manter tudo."
+general.log_retention_hint: "Arquivos mais antigos que isto são excluídos na inicialização e quando você altera estas configurações. 0 — manter tudo."
 
 # Settings redesign (phases 3-5)
 general.sec.lang_money: "Idioma e dinheiro"
@@ -44,7 +44,7 @@ general.unit.days: "dias"
 general.log_files.label: "Gravar o log em arquivos"
 general.log_files.hint: "A pasta logs, um arquivo por fonte por dia."
 general.log_retention.label: "Manter"
-general.log_retention.hint: "Arquivos antigos são apagados ao iniciar e uma vez por dia."
+general.log_retention.hint: "Arquivos antigos são apagados ao iniciar e ao alterar estas configurações."
 general.notation.label: "Abreviação de números"
 general.notation.hint: "Aplica-se ao salvar."
 general.notation.more: "Como o terminal escreve milhares, milhões e bilhões em volumes e valores. «Como no MoonBot»: letra minúscula depois de um espaço, 12.3 k, 1.2 m, 1.5 b. «Compacto»: letra maiúscula sem espaço, 12.3K, 1.2M, 1.5B.\n\nQuantos dígitos ficam é o próprio lugar que decide: as colunas das tabelas mantêm sempre uma casa decimal para que os pontos fiquem alinhados, os rótulos do gráfico mantêm três algarismos significativos. No Relatório, a ordenação, a exportação para CSV e Excel e a cópia de linhas usam o número completo."

@@ -168,6 +168,7 @@ fn groups_sync_deferral_waits_for_a_fresh_listing_despite_retained_core_cache() 
         stopped: false,
         no_api: false,
         linux: None,
+        install_gap: Default::default(),
         bot: None,
         pairing_until: None,
         access: Some(access.clone()),

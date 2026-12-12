@@ -433,6 +433,7 @@ fn tape_min_tail_job_changes_only_the_supported_floor() {
         stopped: false,
         no_api: false,
         linux: None,
+        install_gap: Default::default(),
         bot: None,
         pairing_until: None,
         access: None,
@@ -649,6 +650,145 @@ fn telegram_station_presence_blocks_local_polling_until_removed() {
     jobs.pending = None;
     jobs.journal_unreadable = true;
     assert!(!jobs.allows_terminal_bot());
+}
+
+/// #1664: a first install that stopped part way leaves the login saved and no station on the
+/// server. Counted as the bot's host, it held the terminal's own bot down and sent the Telegram
+/// pages to a station that does not run. A server that does hold a bot token keeps the bot, even
+/// with its binary gone; an unread server keeps the old answer; a pending hand-over still wins.
+#[test]
+fn an_unfinished_install_without_a_bot_leaves_the_bot_to_the_terminal() {
+    use moon_remote::station::InstallGap;
+    use moon_remote::station::bot::BotState;
+    let mut jobs = StationJobs {
+        known: true,
+        ..StationJobs::default()
+    };
+    assert!(!jobs.install_unfinished());
+    assert!(jobs.station_hosts_bot());
+    jobs.bot = Some(BotState {
+        stopped: true,
+        install_gap: InstallGap {
+            binary: true,
+            config: true,
+        },
+        ..BotState::default()
+    });
+    assert!(jobs.install_unfinished());
+    assert!(!jobs.station_hosts_bot());
+    assert!(jobs.allows_terminal_bot());
+    jobs.bot.as_mut().unwrap().has_token = true;
+    assert!(jobs.install_unfinished());
+    assert!(jobs.station_hosts_bot());
+    assert!(!jobs.allows_terminal_bot());
+    jobs.bot.as_mut().unwrap().has_token = false;
+    jobs.pending = Some(super::recovery::Pending::new(&Target {
+        host: "synthetic".into(),
+        port: 22,
+    }));
+    assert!(!jobs.allows_terminal_bot());
+    jobs.pending = None;
+    jobs.bot.as_mut().unwrap().install_gap = InstallGap::default();
+    assert!(jobs.station_hosts_bot());
+    assert!(!jobs.allows_terminal_bot());
+}
+
+/// While the saved server's install is unfinished the tuner does not use it (`known_cached` is
+/// false), so the tape tick's status read stops too; without a read of its own an install finished
+/// from outside — another terminal, or by hand — would stay unnoticed until a Settings page or a
+/// restart, the terminal's bot polling and the tuner off the station meanwhile. The tick still
+/// schedules a quiet read of the saved server then, on its own interval, and only then.
+#[test]
+fn an_unfinished_install_is_still_read_again_on_the_tick() {
+    use moon_remote::station::InstallGap;
+    use moon_remote::station::bot::BotState;
+    let target = Target {
+        host: "synthetic".into(),
+        port: 22,
+    };
+    let now = 10_000_000;
+    let mut jobs = StationJobs {
+        known: true,
+        bot: Some(BotState {
+            stopped: true,
+            install_gap: InstallGap {
+                binary: true,
+                config: true,
+            },
+            ..BotState::default()
+        }),
+        bot_read_ms: Some(now - super::UNFINISHED_STATUS_EVERY_MS),
+        ..StationJobs::default()
+    };
+    let (read, kind) = jobs
+        .unfinished_read(now, Some(target.clone()))
+        .expect("an unfinished install is read again");
+    assert!(matches!(read, job::Job::BotState { .. }));
+    assert!(kind == super::Kind::Quiet);
+    // Asked now: not again within the interval, answered or not.
+    assert!(
+        jobs.unfinished_read(now + 1, Some(target.clone()))
+            .is_none()
+    );
+    assert!(
+        jobs.unfinished_read(
+            now + super::UNFINISHED_STATUS_EVERY_MS,
+            Some(target.clone())
+        )
+        .is_some()
+    );
+    // A finished install, a running job, or no saved server: no read from here.
+    jobs.unfinished_asked_ms = None;
+    jobs.running = true;
+    assert!(jobs.unfinished_read(now, Some(target.clone())).is_none());
+    jobs.running = false;
+    assert!(jobs.unfinished_read(now, None).is_none());
+    jobs.bot.as_mut().unwrap().install_gap = InstallGap::default();
+    assert!(jobs.unfinished_read(now, Some(target)).is_none());
+}
+
+/// A server gone from the hosts file while the last read said unfinished: the attempt is still
+/// stamped, so the tick does not read that file again on every pass.
+#[test]
+fn an_unfinished_read_without_a_target_waits_its_interval() {
+    use moon_remote::station::InstallGap;
+    use moon_remote::station::bot::BotState;
+    let now = 10_000_000;
+    let mut jobs = StationJobs {
+        known: true,
+        bot: Some(BotState {
+            install_gap: InstallGap {
+                binary: true,
+                config: true,
+            },
+            ..BotState::default()
+        }),
+        ..StationJobs::default()
+    };
+    assert!(jobs.unfinished_read_due(now));
+    assert!(jobs.unfinished_read(now, None).is_none());
+    assert!(!jobs.unfinished_read_due(now + 1));
+}
+
+/// The tick owns the read: removing its call leaves an unfinished install unread until a Settings
+/// page or a restart. The tick needs the production host, so its wiring is checked as source.
+#[test]
+fn the_tape_tick_reads_an_unfinished_install() {
+    let source = include_str!("../station.rs");
+    let tick = source
+        .split("    pub(crate) fn station_tape_tick(")
+        .nth(1)
+        .unwrap()
+        .split("\n    }\n")
+        .next()
+        .unwrap();
+    let due = tick
+        .find("self.station.unfinished_read_due(now_ms)")
+        .expect("the tick asks");
+    let read = tick
+        .find("self.station.unfinished_read(now_ms, known_target())")
+        .expect("the tick reads");
+    assert!(due < read && read < tick.find("if !known_cached()").unwrap());
 }
 
 /// Clearing only the token leaves stale ownership/grants; clearing all settings loses Mini App choice.
@@ -890,6 +1030,7 @@ fn bot_reads_without_station_status_preserve_the_last_core_listing() {
         stopped: false,
         no_api: false,
         linux: None,
+        install_gap: Default::default(),
         bot: None,
         pairing_until: None,
         access: None,
@@ -1077,6 +1218,7 @@ fn synthetic_station_answer() -> job::Done {
         stopped: false,
         no_api: false,
         linux: None,
+        install_gap: Default::default(),
         bot: None,
         pairing_until: None,
         access: Some(access),

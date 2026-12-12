@@ -70,7 +70,6 @@ core_update.notice.partial: "Kuyruğa alınan: %{n}; atlanan: %{reasons}."
 core_update.fleet.all: "Tümünü yayın sürümüne güncelle"
 core_update.fleet.behind_none: "Hiçbir çekirdek, çekirdeklerinizden ve indirdikleri yayınlardan geride değil"
 core_update.fleet.behind_blocked: "Geride kalanlar zaten güncelleniyor, çevrimdışı veya seçili değil"
-core_update.fleet.selected: "Seçilenleri yayın sürümüne güncelle (%{n})"
 core_update.fleet.named: "Bir sürüme…"
 core_update.confirm.title: "Çekirdekleri güncelle"
 # The question is composed: cores and servers are the counted phrases below.
