@@ -98,9 +98,20 @@ pub(crate) struct StationTape;
 ///     read_ms: When the status was last read, by anyone.
 ///     asked_ms: When this tick last started a read.
 fn tape_status_due(now_ms: i64, read_ms: Option<i64>, asked_ms: Option<i64>) -> bool {
+    read_due(now_ms, read_ms, asked_ms, TAPE_STATUS_EVERY_MS)
+}
+
+/// How often a saved server whose install the last read found unfinished is read again: nothing
+/// else asks it while the tuner keeps off it, and an install finished from outside (another
+/// terminal, by hand) is noticed only by a read — the bot and the tuner come back with it.
+const UNFINISHED_STATUS_EVERY_MS: i64 = 300_000;
+
+/// Whether a status read is due: `every_ms` after the newer of the last read and the last
+/// attempt; at once when neither happened.
+fn read_due(now_ms: i64, read_ms: Option<i64>, asked_ms: Option<i64>, every_ms: i64) -> bool {
     read_ms
         .max(asked_ms)
-        .is_none_or(|last| now_ms.saturating_sub(last) >= TAPE_STATUS_EVERY_MS)
+        .is_none_or(|last| now_ms.saturating_sub(last) >= every_ms)
 }
 
 /// Who started a job, which decides what its end may change.
@@ -161,6 +172,9 @@ pub(crate) struct StationJobs {
     /// ([`Backend::station_tape_tick`]). The attempt is stamped, not its success: a station
     /// that does not answer is asked again an interval later, not on every tick.
     tape_status_asked_ms: Option<i64>,
+    /// When the tick last started a read of a server whose install was unfinished
+    /// ([`StationJobs::unfinished_read`]); stamped like `tape_status_asked_ms`.
+    unfinished_asked_ms: Option<i64>,
     /// Outer None means unread; inner None means an older station without listing support.
     pub(crate) cores_seen: Option<Option<Vec<moon_core::station_api::ListedCore>>>,
     /// Retain the allocation floor with its listing across restart gaps.
@@ -381,6 +395,37 @@ impl StationJobs {
         let read = self.bot_read(target)?;
         self.reconnect_at = None;
         Some(read)
+    }
+
+    /// Whether [`Self::unfinished_read`] is due: the install was last read unfinished, no job runs,
+    /// and [`UNFINISHED_STATUS_EVERY_MS`] passed since the last read or attempt. Cached state
+    /// alone, so the tick asks it before it reads the hosts file for a target.
+    fn unfinished_read_due(&self, now_ms: i64) -> bool {
+        !self.running
+            && self.install_unfinished()
+            && read_due(
+                now_ms,
+                self.bot_read_ms,
+                self.unfinished_asked_ms,
+                UNFINISHED_STATUS_EVERY_MS,
+            )
+    }
+
+    /// The quiet read of a saved server whose install the last read found unfinished, every
+    /// [`UNFINISHED_STATUS_EVERY_MS`]: the tape tick's own read sits behind `known_cached`, which
+    /// is false then, so nothing else would notice an install finished from outside. The attempt
+    /// is stamped before the target is known: a server gone from the hosts file costs one check
+    /// an interval, not a read of that file every tick. `None` while not due or without a target.
+    fn unfinished_read(
+        &mut self,
+        now_ms: i64,
+        target: Option<moon_remote::ssh::Target>,
+    ) -> Option<(job::Job, Kind)> {
+        if !self.unfinished_read_due(now_ms) {
+            return None;
+        }
+        self.unfinished_asked_ms = Some(now_ms);
+        self.bot_read(target)
     }
 
     /// Keep host-file reads off ordinary coordination ticks until a reconnect is due.
@@ -791,7 +836,7 @@ impl Backend {
     /// live recording completes a trade's tail minutes after the close, and its catch-up
     /// completes older trades hourly, which only its status (`tape_trades`) says. The observer
     /// is the refusal memory, which drops its rows on a new count; the consumer is the
-    /// Entry/Exit table alone. So two things happen here, each only when due:
+    /// Entry/Exit table alone. So two things happen here, each only when due — and a third:
     ///
     /// - the open table is woken ([`StationTape`]) when a refusal was lifted or a row asked
     ///   about too early has reached the moment its tail is final — an idle table has no
@@ -800,12 +845,25 @@ impl Backend {
     ///   The attempt is stamped before it starts, so a station that is gone or does not answer
     ///   costs one cached check a tick, not a read of the hosts file.
     ///
+    /// While the saved server's install is unfinished there is no station to hold refusals for
+    /// (`known_cached` is false), and the read above never comes; the server is read on its own
+    /// interval instead ([`StationJobs::unfinished_read`]), so an install finished from outside
+    /// brings the bot and the tuner back.
+    ///
     /// Args:
     ///     now_ms: The tick's clock, UTC milliseconds.
     ///     cx: Backend context that notifies the channel and starts the quiet read.
     pub(crate) fn station_tape_tick(&mut self, now_ms: i64, cx: &mut Context<Self>) {
         if crate::analytics::tape_autoload::station_wake_due(now_ms) {
             self.station_tape.update(cx, |_, cx| cx.notify());
+        }
+        // Checked first, on the cached state alone: `known_target` reads the hosts file only when
+        // the read is due, and the attempt is stamped whatever it finds.
+        if self.station.unfinished_read_due(now_ms) {
+            if let Some((job, kind)) = self.station.unfinished_read(now_ms, known_target()) {
+                self.station_begin(job, false, kind, cx);
+            }
+            return;
         }
         if !known_cached()
             || self.station.running
