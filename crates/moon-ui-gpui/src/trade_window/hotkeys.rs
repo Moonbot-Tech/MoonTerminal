@@ -63,7 +63,6 @@ pub(super) fn route(action: crate::hotkeys::HotkeyAction) -> Option<TradeHotkey>
         | A::SplitOrder { .. }
         | A::NewLong
         | A::NewShort
-        | A::MarketEntry { .. }
         | A::FigTool(_)
         | A::SwitchFigure
         | A::SwitchCharts

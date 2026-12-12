@@ -272,6 +272,17 @@ impl ChartPanel {
                 None => return false,
             }
         };
+        // A click on the plot never sends an order. New Long's click half places in the book and
+        // nowhere else; the market entry the KEY falls back to outside the book is not a click's.
+        // Claimed all the same, as before the two were one action: the press was bound.
+        if matches!(
+            action,
+            crate::hotkeys::HotkeyAction::NewLong | crate::hotkeys::HotkeyAction::NewShort
+        ) && !self.cursor_owns_new_long()
+        {
+            log::debug!("manual order refused: a New Long click outside the order-book zone");
+            return true;
+        }
         let backend = self.backend.clone();
         let clicked = self.target_at_cursor();
         window.defer(cx, move |window, cx| {
@@ -393,6 +404,29 @@ impl ChartPanel {
         let pane = self.input.hovered_pane?;
         self.chart
             .with_container(|container| container.target(pane))
+    }
+
+    /// Whether a New Long / New Short press belongs to this chart rather than to a market entry:
+    /// the pointer is inside an order-book zone, where the key places at the pointer's price
+    /// (`hotkeys::new_long`).
+    ///
+    /// A historical viewer claims the press wherever the pointer is. It places nothing, and a
+    /// trader pointing at a replay is not aiming at the live market: handing the key on would buy
+    /// it through the spread. The press sends nothing there, as it always has.
+    pub(crate) fn cursor_owns_new_long(&self) -> bool {
+        self.historical
+            || self
+                .input
+                .cursor
+                .is_some_and(|pos| self.glass_pane_at(pos).is_some())
+    }
+
+    /// The market a New Long press outside the book buys from this chart, with the workspace group
+    /// that authorises it: the pane under the pointer and the group this chart trades for. `None`
+    /// when the pointer rests on no pane that names a market.
+    pub(crate) fn market_entry_aim(&self) -> Option<((CoreId, String), Option<String>)> {
+        self.target_at_cursor()
+            .map(|target| (target, self.workspace_group.clone()))
     }
 
     /// Place a manual order at the price under the chart cursor for the new-long/new-short hotkey.
@@ -572,7 +606,7 @@ impl ChartPanel {
                 )
             } else {
                 // The visible stop rides with it, and a failed send takes it back: the step every
-                // manual entry shares, the market-entry key included.
+                // manual entry shares, the New Long key's market entry included.
                 crate::hotkeys::send_manual_limit(b, core, &market, price, short, &terms)
             };
             match sent {

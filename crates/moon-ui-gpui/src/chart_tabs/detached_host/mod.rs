@@ -534,7 +534,9 @@ impl DetachedChartHost {
     /// in rather than taken from the window.
     ///
     /// A key press has no position, so it acts on the WINDOW's market — the compare anchor, or the
-    /// only coin — and on a multi-coin window without an anchor it acts on nothing. A click has one:
+    /// only coin — and on a multi-coin window without an anchor it acts on nothing. New Long is the
+    /// exception: it reads the pane under the pointer itself (`hotkeys::new_long`) and takes the
+    /// window's market only with the pointer on no pane. A click has one:
     /// the chart's action layer passes the pane the press landed on, so a middle click on ETH in a
     /// window anchored on BTC panic-sells ETH, which is what was clicked, and not the anchor.
     /// Global chart revisions notify their existing observers even on an otherwise idle core.
@@ -608,14 +610,16 @@ impl DetachedChartHost {
                 });
                 true
             }
-            // Place a manual order at the cursor price through the hovered chart.
-            HotkeyAction::NewLong | HotkeyAction::NewShort => {
-                crate::hotkeys::place_order_at_hovered_chart(
-                    &self.backend,
-                    matches!(action, HotkeyAction::NewShort),
-                    cx,
-                )
-            }
+            // At the pointer's price in the hovered chart's book, a market entry on the pane under
+            // the pointer elsewhere on it, and on this window's market with the pointer on no chart
+            // (`hotkeys::new_long`).
+            HotkeyAction::NewLong | HotkeyAction::NewShort => crate::hotkeys::new_long(
+                &self.backend,
+                matches!(action, HotkeyAction::NewShort),
+                target,
+                &self.group,
+                cx,
+            ),
             other => {
                 let active_core = target.as_ref().map(|(c, _)| *c);
                 self.backend.update(cx, |b, bcx| {

@@ -819,7 +819,7 @@ mod tests;
 ///
 /// The Moonbot import preview's warning, read off the same index this page captions by, so the two
 /// cannot disagree: the import writes keys with no clash check, and a key it brings can take
-/// another row's binding — Moonbot's New Long on the shipped Alt+1 takes «Новый Long»'s — which
+/// another row's binding — Moonbot's Cancel Buy on the key this layout gave «Новый Long» — which
 /// otherwise only this page would say, after the import was already applied. Only NEW shadows are
 /// listed: a row that was dead before the import is not news the import has to explain.
 ///
