@@ -222,14 +222,7 @@ fn deal_step(
         // A disconnected core still has its trades in the report replica.
         Ok(Located::Missing) | Err(_) => (order.clone(), None),
     };
-    let label = session
-        .market_source()
-        .market_label(core, &order.market)
-        .coin;
-    let mut coins = vec![order.market.clone()];
-    if !label.is_empty() && !label.eq_ignore_ascii_case(&order.market) {
-        coins.push(label);
-    }
+    let coins = session.automation_report_coins(core, &order.market);
     let live_names = session
         .store()
         .core(core)

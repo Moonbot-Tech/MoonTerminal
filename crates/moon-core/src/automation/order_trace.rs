@@ -242,6 +242,17 @@ impl SessionManager {
         })
     }
 
+    /// The spellings the core's report may use for `market`: the market name itself and its coin
+    /// label, the pair the chart's own trade history reads a market's report rows by.
+    pub fn automation_report_coins(&self, core: CoreId, market: &str) -> Vec<String> {
+        let label = self.market_source().market_label(core, market).coin;
+        let mut coins = vec![market.to_owned()];
+        if !label.is_empty() && !label.eq_ignore_ascii_case(market) {
+            coins.push(label);
+        }
+        coins
+    }
+
     /// Every order the core lists on `market`, narrowed to what a trace compares.
     fn automation_seen_orders(&self, core: CoreId, market: &str) -> Result<Vec<Seen>> {
         let client = self.automation_client(core)?;
