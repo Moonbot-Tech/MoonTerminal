@@ -306,6 +306,35 @@ pub struct AuditEntry {
     /// for the whole batch and `subject` is empty. 0 for other actions and for older entries.
     #[serde(default)]
     pub strategies: u32,
+    /// The order an `order_place` created, once the Station matched it. Kept here, on disk, so
+    /// the operation ID still finds its trade after a Station restart. Absent for other actions,
+    /// for an order not matched yet, and in older entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<TracedOrder>,
+}
+
+/// The order an MCP `order_place` created, as the Station matched it right after dispatch.
+///
+/// MoonProto does not echo the client order ID, so the order is recognised as the one new order on
+/// the requested market and side. Its server `uid` names it only inside the core process that
+/// created it; after a core restart it is found again by its entry's creation time, which the core
+/// keeps across a restart and also files in its report as `buysetdatems`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TracedOrder {
+    pub market: String,
+    pub short: bool,
+    /// Server order UID in the core process that created the order.
+    pub uid: u64,
+    /// When the core created the entry leg's current exchange order, Unix milliseconds as the
+    /// order stream carries them. `None` until the entry is placed on the exchange; follows a
+    /// re-placement while the order is visible, as the report's `buysetdatems` does.
+    #[serde(default)]
+    pub entry_created_ms: Option<i64>,
+    /// The core clock's offset east of UTC, in seconds, measured when the order was matched. The
+    /// report stores the same creation on the core's clock: `buysetdatems` is `entry_created_ms`
+    /// plus this offset.
+    #[serde(default)]
+    pub core_offset_secs: Option<i32>,
 }
 
 /// One value an action changed. Either side is absent when there was no earlier value (a new

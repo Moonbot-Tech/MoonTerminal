@@ -293,6 +293,7 @@ fn journal_entry(operation: &str, grant_id: &str) -> AuditEntry {
         changes: Vec::new(),
         changes_omitted: 0,
         strategies: 1,
+        order: None,
     }
 }
 

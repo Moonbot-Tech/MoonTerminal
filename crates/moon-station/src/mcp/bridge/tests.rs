@@ -424,6 +424,7 @@ mod local_actions {
                 result: json!({"status":"preview"}),
                 sent: Vec::new(),
                 outcomes: BTreeMap::new(),
+                trace: None,
             },
         );
     }

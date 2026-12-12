@@ -219,7 +219,7 @@ impl SessionManager {
 
 /// The per-leg review of one active order: phase, leg timestamps, remainders and protection,
 /// with every fact the order model cannot establish left null.
-fn order_review(order: &moonproto::state::Order) -> Value {
+pub(super) fn order_review(order: &moonproto::state::Order) -> Value {
     use moonproto::OrderWorkerStatus as Status;
     let entry = order.buy_order;
     let exit = order.sell_order;

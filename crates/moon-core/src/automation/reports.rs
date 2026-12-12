@@ -11,6 +11,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
 mod aggregate;
+pub mod deal;
 mod filter;
 mod rows;
 mod stats;
