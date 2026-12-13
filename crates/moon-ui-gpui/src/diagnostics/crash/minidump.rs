@@ -22,6 +22,7 @@ use windows::Win32::System::Diagnostics::Debug::{
     EXCEPTION_POINTERS, MINIDUMP_EXCEPTION_INFORMATION, MiniDumpFilterMemory, MiniDumpNormal,
     MiniDumpWithThreadInfo, MiniDumpWithUnloadedModules, MiniDumpWriteDump,
 };
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId,
 };
@@ -45,7 +46,15 @@ const PREFIX: &str = "crash-";
 ///     The dump's path and size in KiB, or the reason nothing was written.
 pub(super) fn write(info: *const EXCEPTION_POINTERS) -> Result<(PathBuf, u64), String> {
     let dir = moon_core::config::paths::logs_dir_no_create();
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    // The machine's wall clock straight from the OS, so the stamp reads no zone database and takes
+    // none of the app's own locks inside a crash filter. The name itself still allocates, as the
+    // path below always has.
+    // SAFETY: GetLocalTime has no preconditions and only fills the returned struct.
+    let now = unsafe { GetLocalTime() };
+    let stamp = format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
+    );
     let path = dir.join(format!("{PREFIX}{stamp}-{}.dmp", std::process::id()));
     let file = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let exception = MINIDUMP_EXCEPTION_INFORMATION {

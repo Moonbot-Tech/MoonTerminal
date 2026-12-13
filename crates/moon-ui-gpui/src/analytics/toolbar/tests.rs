@@ -54,7 +54,7 @@ fn every_preset_label_fits_its_fitted_cell_without_truncation(cx: &mut gpui::Tes
     let _locale = crate::test_locale::force("ru");
     // Every preset in the bar must fit at the default scale -- the task's baseline done-condition.
     for per in super::Period::ALL {
-        let title = per.title(chrono_tz::Tz::UTC);
+        let title = per.title(&jiff::tz::TimeZone::UTC);
         let (natural, ceiling) = cx.update(|cx| {
             let natural = moon_ui::MoonSegmentItem::new("", title.clone())
                 .fit_width(cx, 0.0, f32::MAX)
@@ -81,7 +81,7 @@ fn every_preset_label_fits_its_fitted_cell_without_truncation(cx: &mut gpui::Tes
             if matches!(per, super::Period::Week) {
                 continue;
             }
-            let title = per.title(chrono_tz::Tz::UTC);
+            let title = per.title(&jiff::tz::TimeZone::UTC);
             let natural = cx.update(|cx| {
                 moon_ui::MoonSegmentItem::new("", title.clone())
                     .fit_width(cx, 0.0, f32::MAX)

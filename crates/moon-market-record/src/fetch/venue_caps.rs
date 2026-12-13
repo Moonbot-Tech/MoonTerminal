@@ -648,7 +648,7 @@ impl ArchiveRoute {
     }
 
     /// Build the daily HTTPS URL for an exchange-native market name and UTC day.
-    pub fn day_url(self, market: &str, day: chrono::NaiveDate) -> String {
+    pub fn day_url(self, market: &str, day: jiff::civil::Date) -> String {
         let host = self.host();
         match self {
             Self::BinanceUmDaily => format!(

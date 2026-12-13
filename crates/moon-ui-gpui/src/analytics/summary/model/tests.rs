@@ -205,7 +205,7 @@ fn insights_keep_their_order_and_omit_missing_facts() {
     let _locale = crate::test_locale::force("en");
     usdt();
     let tags = |d: &Summary| {
-        insights(d, chrono_tz::UTC)
+        insights(d, &jiff::tz::TimeZone::UTC)
             .into_iter()
             .map(|i| i.tag)
             .collect::<Vec<_>>()
@@ -221,7 +221,7 @@ fn insights_keep_their_order_and_omit_missing_facts() {
             InsightTag::Quality
         ]
     );
-    let all = insights(&full, chrono_tz::UTC);
+    let all = insights(&full, &jiff::tz::TimeZone::UTC);
     assert_eq!(
         all[2].why.as_deref(),
         Some("50% of the period drawdown fell on this day")
@@ -248,7 +248,7 @@ fn quality_insight_keeps_two_decimals_of_profit_factor() {
     usdt();
     let mut d = rich();
     d.cur.pf = 1.3;
-    let all = insights(&d, chrono_tz::UTC);
+    let all = insights(&d, &jiff::tz::TimeZone::UTC);
     let quality = all.iter().find(|i| i.tag == InsightTag::Quality).unwrap();
     assert_eq!(quality.what, "Profit factor 1.30");
 }
@@ -261,12 +261,12 @@ fn hourly_and_weekly_grids_skip_day_facts() {
     for bucket in [3_600, 7 * 86_400] {
         let mut d = rich();
         d.bucket_secs = bucket;
-        let all = insights(&d, chrono_tz::UTC);
+        let all = insights(&d, &jiff::tz::TimeZone::UTC);
         assert!(all.iter().all(|i| i.tag != InsightTag::Day), "{bucket}");
         let quality = all.iter().find(|i| i.tag == InsightTag::Quality).unwrap();
         assert_eq!(quality.why, None, "{bucket}");
     }
-    let daily = insights(&rich(), chrono_tz::UTC);
+    let daily = insights(&rich(), &jiff::tz::TimeZone::UTC);
     let quality = daily.iter().find(|i| i.tag == InsightTag::Quality).unwrap();
     assert_eq!(
         quality.why.as_deref(),
@@ -280,10 +280,10 @@ fn insight_sentence_unit_follows_the_metric() {
     let _locale = crate::test_locale::force("en");
     set_pnl_unit(Some(ProfitUnit::Percent));
     assert_eq!(pnl_unit_label(), "%");
-    let pct = insights(&rich(), chrono_tz::UTC);
+    let pct = insights(&rich(), &jiff::tz::TimeZone::UTC);
     assert!(pct[0].value.ends_with('%'), "{}", pct[0].value);
     usdt();
-    let money = insights(&rich(), chrono_tz::UTC);
+    let money = insights(&rich(), &jiff::tz::TimeZone::UTC);
     assert!(!money[0].value.contains('%'), "{}", money[0].value);
 }
 

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::config::telegram_access::TelegramReportAccess;
 use moon_core::config::telegram_layout::CardLayout;
 use moon_core::db::CoreNames;
@@ -78,7 +78,7 @@ struct ChatApply {
 /// What one notification read is going to load.
 struct ReadPlan {
     names: CoreNames,
-    zone: Tz,
+    zone: TimeZone,
     from_utc: Option<i64>,
     shots: Vec<ChatShot>,
     now_utc: i64,
@@ -281,7 +281,7 @@ fn step_down(host: &mut dyn TgHost, store: &Arc<Mutex<NotifyStore>>, now_utc: i6
     let links = configured_links(host);
     let zone = host.report_zone();
     for chat in chats {
-        step_one_down(host, store, chat, &links, zone, now_utc);
+        step_one_down(host, store, chat, &links, &zone, now_utc);
     }
 }
 
@@ -386,7 +386,7 @@ fn step_one_down(
     store: &Mutex<NotifyStore>,
     chat: i64,
     links: &[(u64, String, Link)],
-    zone: Tz,
+    zone: &TimeZone,
     now_utc: i64,
 ) {
     let Some(access) = host.config().telegram.report_access(chat) else {
@@ -524,7 +524,7 @@ fn visible_links(links: &[(u64, String, Link)], visible: &[u64]) -> Vec<(u64, Li
 ///
 /// Returns:
 ///     One plain HTML line. An unknown core renders with an empty name.
-fn event_html(event: DownEvent, links: &[(u64, String, Link)], zone: Tz) -> String {
+fn event_html(event: DownEvent, links: &[(u64, String, Link)], zone: &TimeZone) -> String {
     let name = link_name(links, event_core(event));
     match event {
         DownEvent::Down { since_utc, .. } => down_line(name, since_utc, zone),
@@ -837,7 +837,7 @@ fn read_trades(plan: &ReadPlan) -> Result<Vec<ClosedTrade>, ReadMiss> {
     let Some(from_utc) = plan.from_utc else {
         return Ok(Vec::new());
     };
-    crate::report::read_closed_since(plan.zone, plan.names.clone(), from_utc).map_err(|_| ReadMiss)
+    crate::report::read_closed_since(&plan.zone, plan.names.clone(), from_utc).map_err(|_| ReadMiss)
 }
 
 /// Apply a finished read on the owner thread and always clear the busy flag.

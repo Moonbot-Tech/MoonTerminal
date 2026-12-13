@@ -53,7 +53,7 @@ fn trade_row_keeps_the_unresolved_strategy_tooltip_and_the_whole_coin() {
     tr.strategy_is_id = true;
     tr.strategy_alive = Some(0);
     tr.is_short = true;
-    let c = trade_cells(&tr, chrono_tz::UTC);
+    let c = trade_cells(&tr, &jiff::tz::TimeZone::UTC);
     assert_eq!(c.coin, "XVERYLONGCOINNAMEUSDT");
     assert!(c.is_short);
     assert_eq!(c.strategy.text, "deleted strategy #…682234");

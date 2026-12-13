@@ -1,6 +1,6 @@
 //! Unit tests for Versions-pane fact priority and narrow-width degradation.
 
-use chrono_tz::UTC;
+use jiff::tz::TimeZone;
 use moon_core::strat_db::stats::VersionInfo;
 use moon_core::util::fmt;
 use rust_i18n::t;
@@ -29,7 +29,7 @@ fn version_row_facts_keep_the_tail_clip_priority() {
     let facts = version_row_facts(
         &populated_version(),
         VersionSlot::InEffect,
-        UTC,
+        &TimeZone::UTC,
         1_120_000,
         false,
         200,
@@ -71,7 +71,7 @@ fn version_row_facts_degrade_money_before_adding_or_shortening_lines() {
     let full_beside = version_row_facts(
         &version,
         VersionSlot::Older,
-        UTC,
+        &TimeZone::UTC,
         1_120_000,
         false,
         1 + 1 + full.chars().count(),
@@ -93,7 +93,7 @@ fn version_row_facts_degrade_money_before_adding_or_shortening_lines() {
     let compact_beside = version_row_facts(
         &version,
         VersionSlot::Older,
-        UTC,
+        &TimeZone::UTC,
         1_120_000,
         false,
         1 + 1 + compact.chars().count(),
@@ -115,7 +115,7 @@ fn version_row_facts_degrade_money_before_adding_or_shortening_lines() {
     let full_on_second_line = version_row_facts(
         &version,
         VersionSlot::Older,
-        UTC,
+        &TimeZone::UTC,
         1_120_000,
         false,
         full.chars().count(),
@@ -137,7 +137,7 @@ fn version_row_facts_degrade_money_before_adding_or_shortening_lines() {
     let si_on_second_line = version_row_facts(
         &version,
         VersionSlot::Older,
-        UTC,
+        &TimeZone::UTC,
         1_120_000,
         false,
         compact.chars().count() - 1,

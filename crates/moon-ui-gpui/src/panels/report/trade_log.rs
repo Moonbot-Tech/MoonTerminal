@@ -107,7 +107,7 @@ struct TradeLog {
     request: TradeLogRequest,
     state: TradeLogState,
     /// Zone used to build every cached visible and copied clock.
-    display_zone: chrono_tz::Tz,
+    display_zone: jiff::tz::TimeZone,
     selection: RowSelection,
     /// Character budget of the widest line, sizing the horizontal scroll area.
     widest_chars: usize,
@@ -157,13 +157,13 @@ pub(super) fn open_trade_log(
         cx.observe(
             &display_time_revision,
             move |this: &mut TradeLog, _revision, cx| {
-                let zone = moon_core::util::display_time::zone_or_utc(
+                let zone = &moon_core::util::display_time::zone_or_utc(
                     zone_backend.read(cx).header_clock_zone(),
                 );
-                if zone == this.display_zone {
+                if *zone == this.display_zone {
                     return;
                 }
-                this.display_zone = zone;
+                this.display_zone = zone.clone();
                 let widest = match &mut this.state {
                     TradeLogState::Ready { lines, .. } => {
                         view::rezone_lines(lines, zone);
@@ -211,7 +211,7 @@ pub(super) fn open_trade_log(
                 return;
             }
             scan_entity.update(cx, |this, cx| {
-                let lines = view::build_lines(found.lines, this.display_zone);
+                let lines = view::build_lines(found.lines, &this.display_zone);
                 this.widest_chars = view::widest_chars(&lines);
                 this.state = TradeLogState::Ready {
                     lines,

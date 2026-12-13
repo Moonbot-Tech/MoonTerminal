@@ -107,11 +107,14 @@ fn clock_ms(line: &str) -> Option<i64> {
 /// File dates are UTC, never the workstation's civil timezone.
 fn midnight(date: &str) -> Option<i64> {
     Some(
-        chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        jiff::tz::Offset::UTC
+            .to_timestamp(
+                jiff::civil::Date::strptime("%Y-%m-%d", date)
+                    .ok()?
+                    .to_datetime(jiff::civil::Time::midnight()),
+            )
             .ok()?
-            .and_hms_opt(0, 0, 0)?
-            .and_utc()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
 }
 

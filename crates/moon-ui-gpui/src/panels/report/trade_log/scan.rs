@@ -255,9 +255,10 @@ fn without_core_clock(msg: &str) -> &str {
 
 /// A stored line's timestamp in whole seconds, or `None` when it carries no full timestamp.
 fn line_second(line: &LogLine) -> Option<i64> {
-    chrono::NaiveDateTime::parse_from_str(line.ts.get(..19)?, "%Y-%m-%d %H:%M:%S")
+    jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", line.ts.get(..19)?)
         .ok()
-        .map(|at| at.and_utc().timestamp())
+        .and_then(moon_core::util::display_time::wall_millis)
+        .map(|ms| ms.div_euclid(1000))
 }
 
 #[cfg(test)]

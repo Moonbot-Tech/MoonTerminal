@@ -1122,7 +1122,7 @@ fn resolve_bottom_wallet_core(
 fn as_of_text(at_ms: i64, b: &Backend) -> Option<String> {
     let zone = moon_core::util::display_time::zone_or_utc(b.header_clock_zone());
     let now_secs = moon_core::util::now_unix_ms_i64() / 1000;
-    let text = moon_core::util::display_time::format_short_minute(at_ms / 1000, zone, now_secs);
+    let text = moon_core::util::display_time::format_short_minute(at_ms / 1000, &zone, now_secs);
     (!text.is_empty()).then_some(text)
 }
 

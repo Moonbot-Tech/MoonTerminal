@@ -158,7 +158,7 @@ impl Render for CoreStatusView {
                         &model.scope,
                         model.picked,
                         &self.problems_table_state,
-                        model.zone,
+                        &model.zone,
                         cx,
                     )
                     .into_any_element()
@@ -174,7 +174,7 @@ impl Render for CoreStatusView {
                         &self.alarms,
                         &self.warn_table_state,
                         &self.warn_scroll,
-                        zone,
+                        &zone,
                         now_ms,
                         window,
                         cx,
@@ -205,7 +205,7 @@ impl Render for CoreStatusView {
                         model.phases.clone(),
                         model.server_names.clone(),
                         &self.updates_table_state,
-                        model.zone,
+                        &model.zone,
                         now_ms,
                         &model.newest,
                         weak,

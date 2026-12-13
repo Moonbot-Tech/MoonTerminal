@@ -1168,7 +1168,7 @@ impl ReportPanel {
             // must not disagree, which they would the moment one of the two stopped being
             // corrected.
             self.report_axis().as_ref(),
-            self.display_zone,
+            &self.display_zone,
         );
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         window.push_notification(
@@ -1349,7 +1349,7 @@ impl ReportPanel {
             fmt,
             all_cols,
             self.report_axis().as_ref(),
-            self.display_zone,
+            &self.display_zone,
         );
         let handle = window.window_handle();
         let rx = cx.prompt_for_new_path(&export::default_dir(), Some(&suggested));
@@ -1377,7 +1377,7 @@ impl ReportPanel {
                         this.filter(cx),
                         this.sort_key.clone(),
                         this.sort_desc,
-                        this.display_zone,
+                        this.display_zone.clone(),
                     ))
                 })
             }) else {
@@ -1397,7 +1397,7 @@ impl ReportPanel {
                         // after the panel was last read, and the export must be stamped on the
                         // same axis the query that produced its rows was built on.
                         &filter.axis,
-                        zone,
+                        &zone,
                     )
                         .map(|n| (n, path))
                 })

@@ -765,7 +765,7 @@ pub(super) fn summary_on(
     let len = (q.to - q.from).max(1);
     let civil_len = crate::util::display_time::at(q.from, q.axis.zone())
         .zip(crate::util::display_time::at(q.to, q.axis.zone()))
-        .map(|(from, to)| (to.naive_local() - from.naive_local()).num_seconds().max(1))
+        .map(|(from, to)| to.duration_since(from).as_secs().max(1))
         .unwrap_or(len);
     // A day or less: a daily series would be a single bar and a cumulative curve a single
     // point, so the grid drops to HOURS — the same series, the same charts, just a scale
@@ -893,9 +893,9 @@ fn previous_period_start(q: &Query, len: i64) -> i64 {
         PreviousPeriodBasis::Civil => crate::util::display_time::at(q.from, q.axis.zone())
             .zip(crate::util::display_time::at(q.to, q.axis.zone()))
             .and_then(|(from, to)| {
-                let civil_span = to.naive_local() - from.naive_local();
+                let civil_span = to.duration_since(from);
                 crate::util::display_time::unix_from_local(
-                    from.naive_local() - civil_span,
+                    from.checked_sub(civil_span).ok()?,
                     q.axis.zone(),
                     crate::util::display_time::LocalBoundary::Lower,
                 )
@@ -1088,9 +1088,9 @@ fn scan_period(
         st.max_dd = st.max_dd.max(peak - cum);
 
         // Same rationale as `summary_stream::Accumulator::push`: `bucket_start` returning `None`
-        // means the axis-corrected instant is outside chrono's representable range — a
+        // means the axis-corrected instant is outside jiff's representable range — a
         // genuinely broken row, not a display edge case. An unaligned fallback here is exactly
-        // what let the fill loop below run away toward chrono's own limit.
+        // what let the fill loop below run away toward jiff's own limit.
         let Some(start) = crate::util::display_time::bucket_start(close_utc, bucket, axis.zone())
         else {
             return Err(read_fail_on(
@@ -1098,7 +1098,7 @@ fn scan_period(
                 CTX,
                 rusqlite::Error::InvalidColumnType(
                     0,
-                    "scan_period row bucket_start outside chrono's representable range".to_string(),
+                    "scan_period row bucket_start outside jiff's representable range".to_string(),
                     rusqlite::types::Type::Null,
                 ),
             ));

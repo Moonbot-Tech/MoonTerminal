@@ -10,11 +10,18 @@ use super::{
     strategy_trades_filter,
 };
 use crate::workspace::{RetainedCoreScope, resolve_group_scope};
-use chrono::{TimeZone as _, Utc};
 use moon_core::config::{WorkspaceMode, paths};
 use moon_core::db::{OffsetSegment, ReportAxis, ReportFilter, RowScope, report_recovery};
 use rusqlite::Connection;
 use std::path::PathBuf;
+
+/// UTC Unix seconds of a UTC civil time.
+fn utc_secs(year: i16, month: i8, day: i8, hour: i8, minute: i8, second: i8) -> i64 {
+    jiff::tz::Offset::UTC
+        .to_timestamp(jiff::civil::date(year, month, day).at(hour, minute, second, 0))
+        .expect("valid UTC instant")
+        .as_second()
+}
 
 /// Published report page with a cold/revision control and an instrumented virtual table.
 struct BenchReportPage {
@@ -56,8 +63,16 @@ impl gpui::Render for BenchReportPage {
         let cols = self.cols.clone();
         let axis = self.axis.clone();
         let visible: Vec<_> = (0..cols.len()).collect();
-        self.widths
-            .refresh(&cols, &rows, &cores, &visible, p, &axis, chrono_tz::UTC, cx);
+        self.widths.refresh(
+            &cols,
+            &rows,
+            &cores,
+            &visible,
+            p,
+            &axis,
+            &jiff::tz::TimeZone::UTC,
+            cx,
+        );
         let columns = super::columns::report_columns(&cols, &visible, &self.widths.widths);
         assert_eq!(columns.len(), cols.len());
         assert_eq!(rows.len(), 500);
@@ -68,7 +83,7 @@ impl gpui::Render for BenchReportPage {
             let quote = super::columns::row_quote(&cols, row);
             MoonDataRow::new(cols.iter().zip(row).map(|(col, value)| {
                 let (text, color) =
-                    super::columns::cell(col, value, quote, p, &axis, 1, chrono_tz::UTC);
+                    super::columns::cell(col, value, quote, p, &axis, 1, &jiff::tz::TimeZone::UTC);
                 MoonDataCell::text(text)
                     .text_color(color.unwrap_or_else(|| super::columns::cell_color(col, p)))
             }))
@@ -133,7 +148,7 @@ fn bench_report_page() -> BenchReportPage {
         scroll: moon_ui::MoonVirtualListScrollHandle::new(),
         active: 0,
         widths: Default::default(),
-        axis: ReportAxis::from_measured(Default::default(), chrono_tz::UTC),
+        axis: ReportAxis::from_measured(Default::default(), jiff::tz::TimeZone::UTC),
     }
 }
 
@@ -272,7 +287,7 @@ fn csv_export_uses_parallel_core_uid_without_correcting_terminal_utc_stamps() {
                 offset_secs: 14_400,
             }],
         )]),
-        chrono_tz::America::Los_Angeles,
+        jiff::tz::TimeZone::get("America/Los_Angeles").unwrap(),
     );
     let path = root.join("export.csv");
     assert_eq!(
@@ -284,7 +299,7 @@ fn csv_export_uses_parallel_core_uid_without_correcting_terminal_utc_stamps() {
             "closedate",
             false,
             &axis,
-            chrono_tz::America::Los_Angeles,
+            &jiff::tz::TimeZone::get("America/Los_Angeles").unwrap(),
         )
         .expect("export the report row"),
         1
@@ -408,14 +423,10 @@ fn code_only(body: &str) -> String {
 /// makes Apia Yesterday empty on December 31 instead of selecting December 29.
 #[test]
 fn yesterday_uses_the_previous_existing_day_across_a_dateline_skip() {
-    let now = Utc
-        .with_ymd_and_hms(2011, 12, 30, 12, 0, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
+    let now = utc_secs(2011, 12, 30, 12, 0, 0);
 
     assert_eq!(
-        Period::Yesterday.range_at(now, chrono_tz::Pacific::Apia),
+        Period::Yesterday.range_at(now, &jiff::tz::TimeZone::get("Pacific/Apia").unwrap()),
         (Some(1_325_152_800), Some(1_325_239_199))
     );
 }
@@ -438,27 +449,19 @@ fn report_navigation_cannot_override_current_auto_scope() {
 /// `Period::CurWeek` is a CALENDAR preset: mid-week it must resolve to that week's own Monday, not
 /// to today or to a fixed rolling offset.
 ///
-/// Mutation: swap `today.weekday().num_days_from_monday()` for `num_days_from_sunday()` (an easy
+/// Mutation: swap `today.weekday().to_monday_zero_offset()` for `to_sunday_zero_offset()` (an easy
 /// Sunday-week-start slip) — on a Wednesday this shifts the boundary to Sunday instead of Monday.
 ///
 /// Independent oracle: the expected Monday is built from a literal calendar date via
-/// `chrono::Utc`, never by calling any `Period` method.
+/// UTC civil times, never by calling any `Period` method.
 #[test]
 fn cur_week_mid_week_resolves_to_that_weeks_monday() {
     // 2024-01-10 is a Wednesday; 2024-01-08 is the Monday of the same week.
-    let now = Utc
-        .with_ymd_and_hms(2024, 1, 10, 15, 30, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
-    let monday_start = Utc
-        .with_ymd_and_hms(2024, 1, 8, 0, 0, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
+    let now = utc_secs(2024, 1, 10, 15, 30, 0);
+    let monday_start = utc_secs(2024, 1, 8, 0, 0, 0);
 
     assert_eq!(
-        Period::CurWeek.range_at(now, chrono_tz::UTC),
+        Period::CurWeek.range_at(now, &jiff::tz::TimeZone::UTC),
         (Some(monday_start), None)
     );
 }
@@ -469,19 +472,11 @@ fn cur_week_mid_week_resolves_to_that_weeks_monday() {
 /// previous Monday; the literal same-day midnight is an independent oracle for that edge case.
 #[test]
 fn cur_week_on_a_monday_resolves_to_that_same_day() {
-    let now = Utc
-        .with_ymd_and_hms(2024, 1, 8, 9, 0, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
-    let monday_start = Utc
-        .with_ymd_and_hms(2024, 1, 8, 0, 0, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
+    let now = utc_secs(2024, 1, 8, 9, 0, 0);
+    let monday_start = utc_secs(2024, 1, 8, 0, 0, 0);
 
     assert_eq!(
-        Period::CurWeek.range_at(now, chrono_tz::UTC),
+        Period::CurWeek.range_at(now, &jiff::tz::TimeZone::UTC),
         (Some(monday_start), None)
     );
 }
@@ -490,25 +485,17 @@ fn cur_week_on_a_monday_resolves_to_that_same_day() {
 /// month.
 ///
 /// Mutation: the plausible copy-paste from the `CurMonth` arm right above it —
-/// `calendar(today.with_day(1))` — silently drops the `with_month(1)` step and resolves to the
+/// `calendar(Some(today.first_of_month()))` in place of `first_of_year()` — resolves to the
 /// current month's 1st instead of the year's.
 ///
-/// Independent oracle: the expected January 1st is a literal `chrono::Utc` date.
+/// Independent oracle: the expected January 1st is a literal UTC date.
 #[test]
 fn cur_year_resolves_to_january_first() {
-    let now = Utc
-        .with_ymd_and_hms(2024, 6, 15, 12, 0, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
-    let jan_first = Utc
-        .with_ymd_and_hms(2024, 1, 1, 0, 0, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
+    let now = utc_secs(2024, 6, 15, 12, 0, 0);
+    let jan_first = utc_secs(2024, 1, 1, 0, 0, 0);
 
     assert_eq!(
-        Period::CurYear.range_at(now, chrono_tz::UTC),
+        Period::CurYear.range_at(now, &jiff::tz::TimeZone::UTC),
         (Some(jan_first), None)
     );
 }
@@ -521,12 +508,8 @@ fn cur_year_resolves_to_january_first() {
 /// second of the prior month, not an output of `range_at` or `prev_month_start`.
 #[test]
 fn last_month_resolves_previous_calendar_month_with_inclusive_edges() {
-    let utc = |year, month, day, hour, minute, second| {
-        Utc.with_ymd_and_hms(year, month, day, hour, minute, second)
-            .single()
-            .expect("valid UTC instant")
-            .timestamp()
-    };
+    let utc =
+        |year, month, day, hour, minute, second| utc_secs(year, month, day, hour, minute, second);
 
     for (now, expected, why) in [
         (
@@ -571,7 +554,7 @@ fn last_month_resolves_previous_calendar_month_with_inclusive_edges() {
         ),
     ] {
         assert_eq!(
-            Period::LastMonth.range_at(now, chrono_tz::UTC),
+            Period::LastMonth.range_at(now, &jiff::tz::TimeZone::UTC),
             expected,
             "{why}"
         );
@@ -702,22 +685,14 @@ fn period_groups_home_every_variant_exactly_once_in_the_approved_order() {
 /// from the fixed Monday (Tuesday through Sunday), because a rolling window and a fixed calendar
 /// boundary only ever coincide once, on Sunday.
 ///
-/// Mutation: swap `today.weekday().num_days_from_monday()` for `num_days_from_sunday()`, or alias
+/// Mutation: swap `today.weekday().to_monday_zero_offset()` for `to_sunday_zero_offset()`, or alias
 /// the whole arm onto `Days7`'s formula.
 #[test]
 fn cur_week_lower_bound_is_that_weeks_monday_on_every_day_of_the_week() {
-    let monday_start = Utc
-        .with_ymd_and_hms(2024, 1, 8, 0, 0, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
+    let monday_start = utc_secs(2024, 1, 8, 0, 0, 0);
     for day in 8..=14 {
-        let now = Utc
-            .with_ymd_and_hms(2024, 1, day, 12, 0, 0)
-            .single()
-            .expect("valid UTC instant")
-            .timestamp();
-        let (cur_week_from, _) = Period::CurWeek.range_at(now, chrono_tz::UTC);
+        let now = utc_secs(2024, 1, day, 12, 0, 0);
+        let (cur_week_from, _) = Period::CurWeek.range_at(now, &jiff::tz::TimeZone::UTC);
         assert_eq!(
             cur_week_from,
             Some(monday_start),

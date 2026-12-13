@@ -278,7 +278,7 @@ pub(in crate::analytics) struct TradeCells {
 }
 
 /// Turn one trade into its row cells.
-pub(in crate::analytics) fn trade_cells(tr: &TopTrade, zone: chrono_tz::Tz) -> TradeCells {
+pub(in crate::analytics) fn trade_cells(tr: &TopTrade, zone: &jiff::tz::TimeZone) -> TradeCells {
     TradeCells {
         closed: fmt_dm_hm(tr.closedate, zone),
         coin: tr.coin.clone(),
@@ -320,7 +320,7 @@ pub(in crate::analytics) fn strategy_tip(s: &StratLabel) -> String {
 pub(in crate::analytics) fn trades_el(
     rows: &[TopTrade],
     side: TradeSide,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     acts: &TradesActs,
     p: MoonPalette,
     cx: &App,

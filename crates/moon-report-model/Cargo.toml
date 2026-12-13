@@ -8,12 +8,15 @@ publish = false
 test-fixtures = []
 
 [dependencies]
-chrono-tz = "0.10"
+# The Report axis carries the display zone; zones are resolved by moon-core, not here.
+jiff = { version = "0.2.35", default-features = false, features = ["std"] }
 moon-tape-model = { path = "../moon-tape-model" }
 serde = { version = "1", features = ["derive"] }
 unicode-casefold = "0.2"
 
 [dev-dependencies]
+# The tests name real IANA zones without linking moon-core, so they need a database of their own.
+jiff = { version = "0.2.35", default-features = false, features = ["std", "tzdb-bundle-always"] }
 toml = "0.8"
 
 [lints]

@@ -25,7 +25,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::config::telegram_layout::CardLayout;
 use moon_core::db::CoreNames;
 use moon_core::db::order_traces::{self, TraceEntry};
@@ -114,7 +114,7 @@ pub(crate) fn run(host: &mut dyn TgHost, store: &Arc<Mutex<NotifyStore>>, now_ut
         // A picture that panics costs this job's pictures, never the busy flag: the finish
         // always comes back.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            draw_all(due, zone, names, &spool, &layout)
+            draw_all(due, &zone, names, &spool, &layout)
         }))
         .unwrap_or_else(|_| {
             log::error!("telegram charts: drawing panicked, this job's pictures are lost");
@@ -186,7 +186,7 @@ fn finish(host: &mut dyn TgHost, store: &Mutex<NotifyStore>, outcome: Outcome, n
 /// Draw ready pictures once per trade, using the owner's captured layout for captions.
 fn draw_all(
     due: Vec<Due>,
-    zone: Tz,
+    zone: &TimeZone,
     names: CoreNames,
     spool: &Path,
     layout: &CardLayout,
@@ -441,7 +441,7 @@ fn draw_one(
     lines: &Lines,
     figures: &Figures,
     day_result: Option<f64>,
-    zone: Tz,
+    zone: &TimeZone,
     spool: &Path,
 ) -> Option<String> {
     let money = figures.money;
@@ -463,7 +463,7 @@ fn draw_one(
         day: day_result,
         ticks: &tape.ticks,
         window: window(tape.open_ms, tape.close_ms, run_up_ms()),
-        zone,
+        zone: zone.clone(),
     };
     let started = Instant::now();
     let Some(png) = render(&chart) else {
@@ -519,7 +519,7 @@ fn window(open_ms: i64, close_ms: i64, max_lead_ms: i64) -> (i64, i64) {
 /// once per job, from the earliest midnight a picture asks for, and only when one is drawn. A read
 /// that failed is not tried again in the same job.
 struct DaySums {
-    zone: Tz,
+    zone: TimeZone,
     names: CoreNames,
     /// The midnight the read started from, and the closed trades since.
     read: Option<(i64, Vec<ClosedTrade>)>,
@@ -527,9 +527,9 @@ struct DaySums {
 }
 
 impl DaySums {
-    fn new(zone: Tz, names: CoreNames) -> Self {
+    fn new(zone: &TimeZone, names: CoreNames) -> Self {
         Self {
-            zone,
+            zone: zone.clone(),
             names,
             read: None,
             failed: false,
@@ -541,12 +541,12 @@ impl DaySums {
     /// no amount in `money` yet or the report cannot be read — a sum missing a trade would be a
     /// wrong number on the picture.
     fn of(&mut self, core: u64, close_utc: i64, money: Money) -> Option<f64> {
-        let midnight = midnight_utc(self.zone, close_utc)?;
+        let midnight = midnight_utc(&self.zone, close_utc)?;
         if self.failed {
             return None;
         }
         if self.read.as_ref().is_none_or(|(from, _)| *from > midnight) {
-            match crate::report::read_closed_since(self.zone, self.names.clone(), midnight) {
+            match crate::report::read_closed_since(&self.zone, self.names.clone(), midnight) {
                 Ok(trades) => self.read = Some((midnight, trades)),
                 Err(error) => {
                     log::debug!("telegram chart: the day's trades unreadable: {error:?}");
@@ -561,10 +561,8 @@ impl DaySums {
 }
 
 /// The start of the day `at_utc` falls on in `zone`, UTC Unix seconds.
-fn midnight_utc(zone: Tz, at_utc: i64) -> Option<i64> {
-    let day = chrono::DateTime::from_timestamp(at_utc, 0)?
-        .with_timezone(&zone)
-        .date_naive();
+fn midnight_utc(zone: &TimeZone, at_utc: i64) -> Option<i64> {
+    let day = moon_core::util::display_time::date(at_utc, zone)?;
     moon_core::util::display_time::day_start(day, zone)
 }
 

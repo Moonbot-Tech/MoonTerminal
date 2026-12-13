@@ -4,10 +4,9 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use chrono::TimeZone as _;
-use chrono_tz::Tz;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use jiff::tz::TimeZone;
 use moon_core::config::storage as storage_cfg;
 use moon_core::market::trade_replay::venue_caps::{self, VenueReach};
 use moon_core::station_api::{CatchupSwitches, TapeCatchup, TapeKeep, TapePurge, TapeWindow};
@@ -354,10 +353,9 @@ pub(super) fn catchup_state(catchup: Option<&TapeCatchup>) -> CatchupState {
 }
 
 /// Wall-clock `HH:MM` of a UTC instant in `zone`.
-pub(super) fn clock(ms: i64, zone: Tz) -> String {
-    zone.timestamp_millis_opt(ms)
-        .single()
-        .map(|at| at.format("%H:%M").to_string())
+pub(super) fn clock(ms: i64, zone: &TimeZone) -> String {
+    moon_core::util::display_time::at_millis(ms, zone)
+        .map(|at| at.strftime("%H:%M").to_string())
         .unwrap_or_else(|| UNKNOWN_VALUE.to_string())
 }
 
@@ -381,7 +379,7 @@ fn catchup_tag(state: CatchupState) -> (&'static str, MoonTone) {
 pub(super) fn catchup_sentence(
     state: CatchupState,
     catchup: Option<&TapeCatchup>,
-    zone: Tz,
+    zone: &TimeZone,
 ) -> String {
     let Some(c) = catchup else {
         return t!("telegram.server.catchup_nodata").to_string();
@@ -1310,7 +1308,7 @@ impl SettingsView {
         let snapshot = backend.station.bot_read_ms.map(|at| {
             t!(
                 "telegram.server.catchup_snapshot",
-                at = clock(at, crate::chartdx::axes::display_zone())
+                at = clock(at, &crate::chartdx::axes::display_zone())
             )
             .to_string()
         });

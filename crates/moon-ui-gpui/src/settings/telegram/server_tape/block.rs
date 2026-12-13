@@ -435,7 +435,7 @@ pub(super) fn server_tape_block(
         )
         .child(tape_status_strip(
             kind,
-            catchup_sentence(kind, c, crate::chartdx::axes::display_zone()),
+            catchup_sentence(kind, c, &crate::chartdx::axes::display_zone()),
             snapshot,
             cx,
         ))

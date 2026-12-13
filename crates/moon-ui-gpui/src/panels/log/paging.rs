@@ -134,7 +134,9 @@ impl NamedPage {
             page.open(&name);
             page.clock = core.map(|uid| {
                 let axis = moon_core::db::open_reader()
-                    .and_then(|conn| moon_core::db::ReportAxis::load(&conn, chrono_tz::UTC))
+                    .and_then(|conn| {
+                        moon_core::db::ReportAxis::load(&conn, &jiff::tz::TimeZone::UTC)
+                    })
                     .unwrap_or_default();
                 (uid, axis)
             });
@@ -166,33 +168,48 @@ impl NamedPage {
 fn stored_clock(
     shown: [u8; 8],
     date: &str,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     file_seconds: impl Fn(i64) -> i64,
 ) -> [u8; 8] {
-    use chrono::{NaiveDate, NaiveTime, TimeZone, Utc};
+    use jiff::civil::{Date, Time};
+    use jiff::tz::{AmbiguousOffset, Offset};
 
-    let Ok(file_day) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
+    let Ok(file_day) = Date::strptime("%Y-%m-%d", date) else {
         return shown;
     };
-    let Ok(time) = NaiveTime::parse_from_str(std::str::from_utf8(&shown).unwrap_or(""), "%H:%M:%S")
-    else {
+    let Ok(time) = Time::strptime("%H:%M:%S", std::str::from_utf8(&shown).unwrap_or("")) else {
         return shown;
     };
-    for day in [Some(file_day), file_day.pred_opt(), file_day.succ_opt()]
-        .into_iter()
-        .flatten()
+    for day in [
+        Some(file_day),
+        file_day.yesterday().ok(),
+        file_day.tomorrow().ok(),
+    ]
+    .into_iter()
+    .flatten()
     {
-        let instants = zone.from_local_datetime(&day.and_time(time));
-        for instant in [instants.earliest(), instants.latest()]
-            .into_iter()
-            .flatten()
-        {
-            if let Some(stamp) =
-                chrono::DateTime::<Utc>::from_timestamp(file_seconds(instant.timestamp()), 0)
-                && stamp.date_naive() == file_day
+        let local = day.to_datetime(time);
+        // Earliest, then latest: a repeated fall-back clock offers both of its instants.
+        let offsets = match zone.to_ambiguous_timestamp(local).offset() {
+            AmbiguousOffset::Unambiguous { offset } => [Some(offset), None],
+            AmbiguousOffset::Fold { before, after } => [Some(before), Some(after)],
+            AmbiguousOffset::Gap { .. } => [None, None],
+        };
+        for offset in offsets.into_iter().flatten() {
+            let Ok(instant) = offset.to_timestamp(local) else {
+                continue;
+            };
+            if let Ok(stamp) = jiff::Timestamp::from_second(file_seconds(instant.as_second()))
+                && Offset::UTC.to_datetime(stamp).date() == file_day
             {
                 let mut clock = [0; 8];
-                clock.copy_from_slice(stamp.format("%H:%M:%S").to_string().as_bytes());
+                clock.copy_from_slice(
+                    Offset::UTC
+                        .to_datetime(stamp)
+                        .strftime("%H:%M:%S")
+                        .to_string()
+                        .as_bytes(),
+                );
                 return clock;
             }
         }
@@ -254,7 +271,7 @@ impl LogPanel {
         };
         let backend = self.backend.read(cx);
         let zone = moon_core::util::display_time::zone_or_utc(backend.header_clock_zone());
-        let clock = stored_clock(shown, self.named_page.page.date(), zone, |utc| {
+        let clock = stored_clock(shown, self.named_page.page.date(), &zone, |utc| {
             self.named_page
                 .page
                 .clock

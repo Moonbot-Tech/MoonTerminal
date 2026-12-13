@@ -38,8 +38,7 @@
 //! Deliberately free of GPUI, of GDI and of the `windows` crate: nothing here measures or draws,
 //! and that is what lets its unit tests run on every platform.
 
-use chrono::TimeZone as _;
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::util::fmt;
 use rust_i18n::t;
 
@@ -125,7 +124,7 @@ pub(super) struct HeaderInputs {
     /// Capture instant, Unix milliseconds UTC.
     pub(super) when_ms: i64,
     /// The user's selected display zone, the one every chart axis already states times in.
-    pub(super) zone: Tz,
+    pub(super) zone: TimeZone,
     /// Candle timeframe in minutes.
     pub(super) tf_min: u32,
     /// The chart's own Y-scale badge: the visible price range as a whole percentage.
@@ -192,7 +191,7 @@ pub(super) fn header_strip(inputs: &HeaderInputs) -> ShotStrip {
     // and the timeframe leads the tail carrying a `Field` gap — harmless, because the first field
     // actually PLACED is never charged a leading gap at all (see `fit_tail` and `group_width`).
     // Said out loud because it reads like a missing case otherwise.
-    if let Some(stamp) = stamp(inputs.when_ms, inputs.zone) {
+    if let Some(stamp) = stamp(inputs.when_ms, &inputs.zone) {
         tail.push(plain(&stamp, RunStyle::Secondary, LeadGap::Group));
     }
     tail.push(plain(
@@ -434,12 +433,11 @@ fn window_field(label: &str, value: Option<f64>, lead_gap: LeadGap) -> Option<St
 ///     zone: The user's selected display zone.
 ///
 /// Returns:
-///     `DD.MM.YYYY HH:MM:SS`, or nothing when the zone cannot resolve the instant unambiguously.
-fn stamp(when_ms: i64, zone: Tz) -> Option<String> {
+///     `DD.MM.YYYY HH:MM:SS`, or nothing when the instant is outside jiff's range.
+fn stamp(when_ms: i64, zone: &TimeZone) -> Option<String> {
     Some(
-        zone.timestamp_millis_opt(when_ms)
-            .single()?
-            .format("%d.%m.%Y %H:%M:%S")
+        moon_core::util::display_time::at_millis(when_ms, zone)?
+            .strftime("%d.%m.%Y %H:%M:%S")
             .to_string(),
     )
 }

@@ -85,7 +85,10 @@ fn every_query_operand_prevents_a_false_hit() {
     changed.to += 1;
     variants.push(changed);
     let mut changed = base.clone();
-    changed.axis = ReportAxis::from_measured(HashMap::new(), chrono_tz::Europe::Warsaw);
+    changed.axis = ReportAxis::from_measured(
+        HashMap::new(),
+        jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
+    );
     variants.push(changed);
     let mut changed = base.clone();
     changed.previous_period_basis = PreviousPeriodBasis::Elapsed;
@@ -700,7 +703,7 @@ fn publication_fixture(groups: usize, cores: usize, strategies: bool) -> (CacheK
                 )
             })
             .collect(),
-        chrono_tz::Europe::Warsaw,
+        jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
     );
     let strategy_rows = rows(groups * 9 / 10, false);
     let coin_rows = rows(groups - groups * 9 / 10, true);

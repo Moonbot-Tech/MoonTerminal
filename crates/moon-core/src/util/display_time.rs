@@ -4,9 +4,9 @@
 //! shared seam for UI dates and analytical grouping that must follow one selected IANA zone,
 //! including historical daylight-saving transitions.
 
-use chrono::{DateTime, Datelike, Days, Duration, LocalResult, NaiveDate, NaiveDateTime};
-use chrono::{TimeZone as _, Timelike as _, Utc};
-use chrono_tz::Tz;
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::{AmbiguousOffset, Offset, TimeZone, TimeZoneDatabase};
+use jiff::{SignedDuration, Span, Timestamp};
 
 /// How a local picker value resolves when the wall clock repeats during a fall-back transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,6 +15,26 @@ pub enum LocalBoundary {
     Lower,
     /// The last occurrence, used by inclusive or exclusive upper bounds.
     Upper,
+}
+
+/// Resolve an IANA zone id through jiff's database, the one lookup every zone name goes through.
+///
+/// jiff reads the system's zoneinfo first (Linux, macOS), so a tzdata update refreshes the rules
+/// without a release; Windows and a host with no zoneinfo at all get the compiled-in copy. A host
+/// whose zoneinfo exists but lacks the requested zone (a trimmed container) would otherwise fail
+/// the lookup outright, so the compiled-in copy is asked second rather than letting a valid id
+/// turn into UTC on that machine alone.
+///
+/// Args:
+///     id: IANA zone id such as `Europe/Warsaw`.
+///
+/// Returns:
+///     The zone, or `None` when neither database knows the id.
+pub fn zone_by_name(id: &str) -> Option<TimeZone> {
+    jiff::tz::db()
+        .get(id)
+        .or_else(|_| TimeZoneDatabase::bundled().get(id))
+        .ok()
 }
 
 /// Resolve a persisted IANA zone id into the display zone, UTC when it is absent or unknown.
@@ -28,8 +48,8 @@ pub enum LocalBoundary {
 ///
 /// Returns:
 ///     The exact zone, or UTC.
-pub fn zone_or_utc(zone_id: Option<&str>) -> Tz {
-    zone_id.and_then(|id| id.parse().ok()).unwrap_or(Tz::UTC)
+pub fn zone_or_utc(zone_id: Option<&str>) -> TimeZone {
+    zone_id.and_then(zone_by_name).unwrap_or(TimeZone::UTC)
 }
 
 /// Convert UTC Unix seconds into the selected IANA zone.
@@ -39,9 +59,11 @@ pub fn zone_or_utc(zone_id: Option<&str>) -> Tz {
 ///     zone: Selected display zone.
 ///
 /// Returns:
-///     Zone-aware date and time, or `None` outside chrono's representable range.
-pub fn at(secs: i64, zone: Tz) -> Option<DateTime<Tz>> {
-    DateTime::from_timestamp(secs, 0).map(|value| value.with_timezone(&zone))
+///     The zone's civil date and time, or `None` outside jiff's representable range.
+pub fn at(secs: i64, zone: &TimeZone) -> Option<DateTime> {
+    Timestamp::from_second(secs)
+        .ok()
+        .map(|value| zone.to_datetime(value))
 }
 
 /// Convert UTC Unix milliseconds into the selected IANA zone.
@@ -51,9 +73,39 @@ pub fn at(secs: i64, zone: Tz) -> Option<DateTime<Tz>> {
 ///     zone: Selected display zone.
 ///
 /// Returns:
-///     Zone-aware date and time, or `None` outside chrono's representable range.
-pub fn at_millis(millis: i64, zone: Tz) -> Option<DateTime<Tz>> {
-    DateTime::from_timestamp_millis(millis).map(|value| value.with_timezone(&zone))
+///     The zone's civil date and time, or `None` outside jiff's representable range.
+pub fn at_millis(millis: i64, zone: &TimeZone) -> Option<DateTime> {
+    Timestamp::from_millisecond(millis)
+        .ok()
+        .map(|value| zone.to_datetime(value))
+}
+
+/// Read a civil date-time as if it were UTC, in Unix milliseconds: the "wall-clock axis" on which
+/// civil grids (buckets, chart ticks) are laid out before each boundary is resolved in a zone.
+///
+/// Args:
+///     local: Civil date and time.
+///
+/// Returns:
+///     Wall-clock milliseconds, or `None` outside jiff's representable range.
+pub fn wall_millis(local: DateTime) -> Option<i64> {
+    Offset::UTC
+        .to_timestamp(local)
+        .ok()
+        .map(Timestamp::as_millisecond)
+}
+
+/// Inverse of [`wall_millis`]: the civil date-time a wall-clock millisecond value stands for.
+///
+/// Args:
+///     millis: Wall-clock milliseconds.
+///
+/// Returns:
+///     Civil date and time, or `None` outside jiff's representable range.
+pub fn wall_from_millis(millis: i64) -> Option<DateTime> {
+    Timestamp::from_millisecond(millis)
+        .ok()
+        .map(|value| Offset::UTC.to_datetime(value))
 }
 
 /// Resolve a whole-minute civil picker value into a UTC Unix instant.
@@ -69,19 +121,25 @@ pub fn at_millis(millis: i64, zone: Tz) -> Option<DateTime<Tz>> {
 ///
 /// Returns:
 ///     UTC Unix seconds, or `None` when no valid local instant exists within the following 48 hours.
-pub fn unix_from_local(local: NaiveDateTime, zone: Tz, boundary: LocalBoundary) -> Option<i64> {
+pub fn unix_from_local(local: DateTime, zone: &TimeZone, boundary: LocalBoundary) -> Option<i64> {
+    let unix = |offset: Offset, candidate: DateTime| {
+        offset
+            .to_timestamp(candidate)
+            .ok()
+            .map(Timestamp::as_second)
+    };
     for minute in 0..=48 * 60 {
-        let candidate = local.checked_add_signed(Duration::minutes(minute))?;
-        match zone.from_local_datetime(&candidate) {
-            LocalResult::Single(value) => return Some(value.timestamp()),
-            LocalResult::Ambiguous(first, second) => {
-                let value = match boundary {
+        let candidate = local.checked_add(SignedDuration::from_mins(minute)).ok()?;
+        match zone.to_ambiguous_timestamp(candidate).offset() {
+            AmbiguousOffset::Unambiguous { offset } => return unix(offset, candidate),
+            AmbiguousOffset::Fold { before, after } => {
+                let (first, second) = (unix(before, candidate)?, unix(after, candidate)?);
+                return Some(match boundary {
                     LocalBoundary::Lower => first.min(second),
                     LocalBoundary::Upper => first.max(second),
-                };
-                return Some(value.timestamp());
+                });
             }
-            LocalResult::None => {}
+            AmbiguousOffset::Gap { .. } => {}
         }
     }
     None
@@ -97,9 +155,13 @@ pub fn unix_from_local(local: NaiveDateTime, zone: Tz, boundary: LocalBoundary) 
 ///     zone: Selected display zone.
 ///
 /// Returns:
-///     UTC Unix seconds of the first valid minute on or after the date, or `None` at chrono limits.
-pub fn day_start(date: NaiveDate, zone: Tz) -> Option<i64> {
-    unix_from_local(date.and_hms_opt(0, 0, 0)?, zone, LocalBoundary::Lower)
+///     UTC Unix seconds of the first valid minute on or after the date, or `None` at jiff's limits.
+pub fn day_start(date: Date, zone: &TimeZone) -> Option<i64> {
+    unix_from_local(
+        date.to_datetime(Time::midnight()),
+        zone,
+        LocalBoundary::Lower,
+    )
 }
 
 /// Resolve a civil date only when that date exists in the selected zone.
@@ -113,7 +175,7 @@ pub fn day_start(date: NaiveDate, zone: Tz) -> Option<i64> {
 ///
 /// Returns:
 ///     First real instant belonging to `date`, or `None` when the date is fully skipped.
-pub fn exact_day_start(date: NaiveDate, zone: Tz) -> Option<i64> {
+pub fn exact_day_start(date: Date, zone: &TimeZone) -> Option<i64> {
     let start = day_start(date, zone)?;
     (self::date(start, zone) == Some(date)).then_some(start)
 }
@@ -126,8 +188,8 @@ pub fn exact_day_start(date: NaiveDate, zone: Tz) -> Option<i64> {
 ///     direction: Negative to search earlier dates, non-negative to search later dates.
 ///
 /// Returns:
-///     First existing civil-day start in the requested direction, or `None` at chrono limits.
-pub fn resolve_day_start(date: NaiveDate, zone: Tz, direction: i64) -> Option<i64> {
+///     First existing civil-day start in the requested direction, or `None` at jiff's limits.
+pub fn resolve_day_start(date: Date, zone: &TimeZone, direction: i64) -> Option<i64> {
     let step = if direction < 0 { -1 } else { 1 };
     let mut candidate = date;
     for _ in 0..=366 {
@@ -154,8 +216,8 @@ pub fn resolve_day_start(date: NaiveDate, zone: Tz, direction: i64) -> Option<i6
 ///     zone: Selected display zone.
 ///
 /// Returns:
-///     Target existing civil-day start, or `None` at chrono limits.
-pub fn shift_day_start(start: i64, days: i64, zone: Tz) -> Option<i64> {
+///     Target existing civil-day start, or `None` at jiff's limits.
+pub fn shift_day_start(start: i64, days: i64, zone: &TimeZone) -> Option<i64> {
     let direction = if days < 0 { -1 } else { 1 };
     let mut current = exact_day_start(self::date(start, zone)?, zone)?;
     for _ in 0..days.unsigned_abs() {
@@ -176,15 +238,12 @@ pub fn shift_day_start(start: i64, days: i64, zone: Tz) -> Option<i64> {
 ///     days: Signed number of calendar dates.
 ///
 /// Returns:
-///     Shifted date, or the input date at chrono's representable boundary.
-pub fn shift_date(date: NaiveDate, days: i64) -> NaiveDate {
-    if days >= 0 {
-        date.checked_add_days(Days::new(days as u64))
-            .unwrap_or(date)
-    } else {
-        date.checked_sub_days(Days::new(days.unsigned_abs()))
-            .unwrap_or(date)
-    }
+///     Shifted date, or the input date at jiff's representable boundary.
+pub fn shift_date(date: Date, days: i64) -> Date {
+    Span::new()
+        .try_days(days)
+        .and_then(|span| date.checked_add(span))
+        .unwrap_or(date)
 }
 
 /// First civil day of the calendar month preceding `date`'s month.
@@ -199,15 +258,15 @@ pub fn shift_date(date: NaiveDate, days: i64) -> NaiveDate {
 ///     date: Civil date whose preceding month is required.
 ///
 /// Returns:
-///     First day of the preceding calendar month, or `date` itself at chrono's representable
+///     First day of the preceding calendar month, or `date` itself at jiff's representable
 ///     boundary.
-pub fn prev_month_start(date: NaiveDate) -> NaiveDate {
+pub fn prev_month_start(date: Date) -> Date {
     let (year, month) = if date.month() == 1 {
         (date.year() - 1, 12)
     } else {
         (date.year(), date.month() - 1)
     };
-    NaiveDate::from_ymd_opt(year, month, 1).unwrap_or(date)
+    Date::new(year, month, 1).unwrap_or(date)
 }
 
 /// Both civil-month starts a "previous calendar month" preset needs, from today's civil date.
@@ -221,8 +280,8 @@ pub fn prev_month_start(date: NaiveDate) -> NaiveDate {
 ///
 /// Returns:
 ///     `(previous month's first day, current month's first day)`.
-pub fn prev_and_cur_month_start(today: NaiveDate) -> (NaiveDate, NaiveDate) {
-    let cur_month_start = today.with_day(1).unwrap_or(today);
+pub fn prev_and_cur_month_start(today: Date) -> (Date, Date) {
+    let cur_month_start = today.first_of_month();
     (prev_month_start(cur_month_start), cur_month_start)
 }
 
@@ -233,9 +292,9 @@ pub fn prev_and_cur_month_start(today: NaiveDate) -> (NaiveDate, NaiveDate) {
 ///     zone: Selected display zone.
 ///
 /// Returns:
-///     Local civil date, or `None` outside chrono's representable range.
-pub fn date(secs: i64, zone: Tz) -> Option<NaiveDate> {
-    at(secs, zone).map(|value| value.date_naive())
+///     Local civil date, or `None` outside jiff's representable range.
+pub fn date(secs: i64, zone: &TimeZone) -> Option<Date> {
+    at(secs, zone).map(|value| value.date())
 }
 
 /// Format UTC Unix seconds as `YYYY-MM-DD HH:MM` in the selected zone.
@@ -246,12 +305,12 @@ pub fn date(secs: i64, zone: Tz) -> Option<NaiveDate> {
 ///
 /// Returns:
 ///     Formatted civil time or an empty string for an unknown/out-of-range value.
-pub fn format_minute(secs: i64, zone: Tz) -> String {
+pub fn format_minute(secs: i64, zone: &TimeZone) -> String {
     if secs <= 0 {
         return String::new();
     }
     at(secs, zone)
-        .map(|value| value.format(MINUTE_FORMAT).to_string())
+        .map(|value| value.strftime(MINUTE_FORMAT).to_string())
         .unwrap_or_default()
 }
 
@@ -268,19 +327,19 @@ const MINUTE_FORMAT: &str = "%Y-%m-%d %H:%M";
 /// Returns:
 ///     `HH:MM` when `secs` falls on today's civil date in `zone`, otherwise `DD.MM HH:MM`;
 ///     empty for an unknown or unrepresentable time.
-pub fn format_short_minute(secs: i64, zone: Tz, now_secs: i64) -> String {
+pub fn format_short_minute(secs: i64, zone: &TimeZone, now_secs: i64) -> String {
     if secs <= 0 {
         return String::new();
     }
     let Some(value) = at(secs, zone) else {
         return String::new();
     };
-    let pattern = if date(now_secs, zone) == Some(value.date_naive()) {
+    let pattern = if date(now_secs, zone) == Some(value.date()) {
         "%H:%M"
     } else {
         "%d.%m %H:%M"
     };
-    value.format(pattern).to_string()
+    value.strftime(pattern).to_string()
 }
 
 /// Format UTC Unix seconds as `YYYY-MM-DD` in the selected zone.
@@ -291,12 +350,12 @@ pub fn format_short_minute(secs: i64, zone: Tz, now_secs: i64) -> String {
 ///
 /// Returns:
 ///     Formatted civil date or an empty string for an unknown/out-of-range value.
-pub fn format_date(secs: i64, zone: Tz) -> String {
+pub fn format_date(secs: i64, zone: &TimeZone) -> String {
     if secs <= 0 {
         return String::new();
     }
     at(secs, zone)
-        .map(|value| value.format("%Y-%m-%d").to_string())
+        .map(|value| value.strftime("%Y-%m-%d").to_string())
         .unwrap_or_default()
 }
 
@@ -312,12 +371,12 @@ pub fn format_date(secs: i64, zone: Tz) -> String {
 ///
 /// Returns:
 ///     Formatted civil time or an empty string for an unknown/out-of-range value.
-pub fn format_second(secs: i64, zone: Tz) -> String {
+pub fn format_second(secs: i64, zone: &TimeZone) -> String {
     if secs <= 0 {
         return String::new();
     }
     at(secs, zone)
-        .map(|value| value.format("%Y-%m-%d %H:%M:%S").to_string())
+        .map(|value| value.strftime("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or_default()
 }
 
@@ -329,15 +388,10 @@ pub fn format_second(secs: i64, zone: Tz) -> String {
 ///
 /// Returns:
 ///     Selected-zone `HH:MM:SS.mmm`, or the original clock suffix when parsing fails.
-pub fn format_utc_millis_clock(text: &str, zone: Tz) -> String {
-    NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.3f")
-        .map(|value| {
-            value
-                .and_utc()
-                .with_timezone(&zone)
-                .format("%H:%M:%S%.3f")
-                .to_string()
-        })
+pub fn format_utc_millis_clock(text: &str, zone: &TimeZone) -> String {
+    DateTime::strptime("%Y-%m-%d %H:%M:%S%.f", text)
+        .and_then(|value| Offset::UTC.to_timestamp(value))
+        .map(|value| zone.to_datetime(value).strftime("%H:%M:%S%.3f").to_string())
         .unwrap_or_else(|_| text.rsplit(' ').next().unwrap_or(text).to_string())
 }
 
@@ -347,21 +401,21 @@ pub fn format_utc_millis_clock(text: &str, zone: Tz) -> String {
 /// Args:
 ///     unix_ms: Event timestamp in UTC Unix milliseconds.
 ///     zone: Selected display zone.
-///     pattern: Chrono clock pattern, including any fraction.
+///     pattern: strftime clock pattern, including any fraction.
 ///     now_ms: Current UTC Unix milliseconds used for the local-day comparison.
 ///
 /// Returns:
 ///     The formatted clock, or `DD.MM` plus that clock for another local date, or empty when
 ///     the instant is unrepresentable.
-fn chart_clock(unix_ms: i64, zone: Tz, pattern: &str, now_ms: i64) -> String {
+fn chart_clock(unix_ms: i64, zone: &TimeZone, pattern: &str, now_ms: i64) -> String {
     let Some(value) = at_millis(unix_ms, zone) else {
         return String::new();
     };
-    let clock = value.format(pattern).to_string();
-    if at_millis(now_ms, zone).is_some_and(|now| now.date_naive() == value.date_naive()) {
+    let clock = value.strftime(pattern).to_string();
+    if at_millis(now_ms, zone).is_some_and(|now| now.date() == value.date()) {
         clock
     } else {
-        format!("{} {clock}", value.format("%d.%m"))
+        format!("{} {clock}", value.strftime("%d.%m"))
     }
 }
 
@@ -375,7 +429,12 @@ fn chart_clock(unix_ms: i64, zone: Tz, pattern: &str, now_ms: i64) -> String {
 ///
 /// Returns:
 ///     `HH:MM[:SS]`, or `DD.MM HH:MM[:SS]` for another local date.
-pub fn format_chart_clock(unix_ms: i64, zone: Tz, with_seconds: bool, now_ms: i64) -> String {
+pub fn format_chart_clock(
+    unix_ms: i64,
+    zone: &TimeZone,
+    with_seconds: bool,
+    now_ms: i64,
+) -> String {
     chart_clock(
         unix_ms,
         zone,
@@ -395,15 +454,14 @@ pub fn format_chart_clock(unix_ms: i64, zone: Tz, with_seconds: bool, now_ms: i6
 ///
 /// Returns:
 ///     `DD.MM`, or `YYYY` on 1 January, or empty when the instant is unrepresentable.
-pub fn format_chart_date(unix_ms: i64, zone: Tz) -> String {
-    use chrono::Datelike as _;
+pub fn format_chart_date(unix_ms: i64, zone: &TimeZone) -> String {
     let Some(value) = at_millis(unix_ms, zone) else {
         return String::new();
     };
     if value.month() == 1 && value.day() == 1 {
-        value.format("%Y").to_string()
+        value.strftime("%Y").to_string()
     } else {
-        value.format("%d.%m").to_string()
+        value.strftime("%d.%m").to_string()
     }
 }
 
@@ -420,7 +478,7 @@ pub fn format_chart_date(unix_ms: i64, zone: Tz) -> String {
 ///
 /// Returns:
 ///     `HH:MM:SS.mmm`, or `DD.MM HH:MM:SS.mmm` for another local date.
-pub fn format_chart_clock_ms(unix_ms: i64, zone: Tz, now_ms: i64) -> String {
+pub fn format_chart_clock_ms(unix_ms: i64, zone: &TimeZone, now_ms: i64) -> String {
     chart_clock(unix_ms, zone, "%H:%M:%S%.3f", now_ms)
 }
 
@@ -437,14 +495,13 @@ pub fn format_chart_clock_ms(unix_ms: i64, zone: Tz, now_ms: i64) -> String {
 ///
 /// Returns:
 ///     UTC Unix seconds of the bucket start, or `None` for an invalid timestamp or bucket width.
-pub fn bucket_start(secs: i64, bucket_secs: i64, zone: Tz) -> Option<i64> {
+pub fn bucket_start(secs: i64, bucket_secs: i64, zone: &TimeZone) -> Option<i64> {
     if bucket_secs <= 0 {
         return None;
     }
-    let local = at(secs, zone)?.naive_local();
-    let local_axis = local.and_utc().timestamp();
+    let local_axis = wall_secs(at(secs, zone)?)?;
     let bucket_axis = local_axis.div_euclid(bucket_secs) * bucket_secs;
-    let bucket_local = DateTime::<Utc>::from_timestamp(bucket_axis, 0)?.naive_utc();
+    let bucket_local = wall_from_secs(bucket_axis)?;
     unix_from_local(bucket_local, zone, LocalBoundary::Lower)
 }
 
@@ -456,17 +513,31 @@ pub fn bucket_start(secs: i64, bucket_secs: i64, zone: Tz) -> Option<i64> {
 ///     zone: Selected display zone.
 ///
 /// Returns:
-///     UTC instant of the next civil bucket, or `None` at chrono limits.
-pub fn next_bucket(start: i64, bucket_secs: i64, zone: Tz) -> Option<i64> {
+///     UTC instant of the next civil bucket, or `None` at jiff's limits.
+pub fn next_bucket(start: i64, bucket_secs: i64, zone: &TimeZone) -> Option<i64> {
     if bucket_secs <= 0 {
         return None;
     }
-    let local = at(start, zone)?.naive_local();
-    let local_axis = local.and_utc().timestamp();
+    let local_axis = wall_secs(at(start, zone)?)?;
     let boundary_axis = local_axis.div_euclid(bucket_secs) * bucket_secs;
     let next_axis = boundary_axis.checked_add(bucket_secs)?;
-    let next_local = DateTime::<Utc>::from_timestamp(next_axis, 0)?.naive_utc();
+    let next_local = wall_from_secs(next_axis)?;
     unix_from_local(next_local, zone, LocalBoundary::Lower)
+}
+
+/// [`wall_millis`] in whole seconds, for the second-based analytical buckets.
+fn wall_secs(local: DateTime) -> Option<i64> {
+    Offset::UTC
+        .to_timestamp(local)
+        .ok()
+        .map(Timestamp::as_second)
+}
+
+/// [`wall_from_millis`] from whole seconds.
+fn wall_from_secs(secs: i64) -> Option<DateTime> {
+    Timestamp::from_second(secs)
+        .ok()
+        .map(|value| Offset::UTC.to_datetime(value))
 }
 
 /// Return local minute-of-day for a historical UTC instant.
@@ -476,9 +547,9 @@ pub fn next_bucket(start: i64, bucket_secs: i64, zone: Tz) -> Option<i64> {
 ///     zone: Selected display zone.
 ///
 /// Returns:
-///     `0..=1439`, or `None` outside chrono's representable range.
-pub fn minute_of_day(secs: i64, zone: Tz) -> Option<i64> {
-    at(secs, zone).map(|value| i64::from(value.hour() * 60 + value.minute()))
+///     `0..=1439`, or `None` outside jiff's representable range.
+pub fn minute_of_day(secs: i64, zone: &TimeZone) -> Option<i64> {
+    at(secs, zone).map(|value| i64::from(value.hour()) * 60 + i64::from(value.minute()))
 }
 
 /// Return local minute-of-week for a historical UTC instant, Monday as day zero.
@@ -488,11 +559,12 @@ pub fn minute_of_day(secs: i64, zone: Tz) -> Option<i64> {
 ///     zone: Selected display zone.
 ///
 /// Returns:
-///     `0..=10079`, or `None` outside chrono's representable range.
-pub fn minute_of_week(secs: i64, zone: Tz) -> Option<i64> {
+///     `0..=10079`, or `None` outside jiff's representable range.
+pub fn minute_of_week(secs: i64, zone: &TimeZone) -> Option<i64> {
     at(secs, zone).map(|value| {
-        i64::from(value.weekday().num_days_from_monday()) * 1_440
-            + i64::from(value.hour() * 60 + value.minute())
+        i64::from(value.weekday().to_monday_zero_offset()) * 1_440
+            + i64::from(value.hour()) * 60
+            + i64::from(value.minute())
     })
 }
 

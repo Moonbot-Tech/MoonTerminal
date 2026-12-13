@@ -16,8 +16,9 @@
 
 use std::rc::Rc;
 
-use chrono::{DateTime, Utc};
 use gpui::*;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use moon_ui::{
     MoonMenuItem, MoonPalette, MoonPopover, MoonPopoverPlacement, MoonPopupMenu, MoonSize,
     MoonTooltipView, h_flex,
@@ -36,16 +37,16 @@ use cities::City;
 
 /// The current instant, as the type every zone conversion takes.
 ///
-/// Not `Utc::now()`: this crate pins `chrono` without its clock feature. The system clock is read
-/// through `moon_core::util::now_unix_ms_i64`, which holds the one copy of that formula, and only a
-/// timestamp outside chrono's year range can fail the conversion — the epoch fallback keeps the
+/// Not `Timestamp::now()`: the system clock is read through `moon_core::util::now_unix_ms_i64`,
+/// which holds the one copy of that formula (and the frozen clock of tests and captures). Only a
+/// timestamp outside jiff's year range can fail the conversion — the epoch fallback keeps the
 /// header drawing rather than panicking a window on it.
-fn now_utc() -> DateTime<Utc> {
+fn now_utc() -> Timestamp {
     let now_ms = moon_core::util::now_unix_ms_i64();
     // A picture of the interface should not differ from the last one by the second it was taken in.
     #[cfg(uidoc)]
     let now_ms = crate::uidoc::steady_clock_ms(now_ms);
-    DateTime::from_timestamp_millis(now_ms).unwrap_or(DateTime::UNIX_EPOCH)
+    Timestamp::from_millisecond(now_ms).unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
 /// How long a resolved system zone is reused.
@@ -68,25 +69,25 @@ const SYSTEM_ZONE_TTL_MS: i64 = 60_000;
 ///
 /// Returns:
 ///     The machine's zone, or `None` when the platform has never named a resolvable one.
-pub(crate) fn system_zone() -> Option<chrono_tz::Tz> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<(i64, Option<chrono_tz::Tz>)>> =
+pub(crate) fn system_zone() -> Option<TimeZone> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<(i64, Option<TimeZone>)>> =
         std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new((0, None)));
     let now = moon_core::util::now_unix_ms_i64();
     {
         let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         if guard.1.is_some() && now.saturating_sub(guard.0) < SYSTEM_ZONE_TTL_MS {
-            return guard.1;
+            return guard.1.clone();
         }
     }
     let fresh = iana_time_zone::get_timezone()
         .ok()
-        .and_then(|id| cities::zone_by_id(&id));
+        .and_then(|id| moon_core::util::display_time::zone_by_name(&id));
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     if fresh.is_some() {
         *guard = (now, fresh);
     }
-    guard.1
+    guard.1.clone()
 }
 
 /// Resolve the saved zone shown by the header clock.
@@ -97,7 +98,7 @@ pub(crate) fn system_zone() -> Option<chrono_tz::Tz> {
 ///
 /// Returns:
 ///     Matching curated or uncurated zone, or UTC when the saved value is invalid.
-fn selected_zone(backend: &Entity<Backend>, cx: &App) -> chrono_tz::Tz {
+fn selected_zone(backend: &Entity<Backend>, cx: &App) -> TimeZone {
     moon_core::util::display_time::zone_or_utc(backend.read(cx).header_clock_zone())
 }
 
@@ -132,9 +133,9 @@ const OFFSET_LABEL_WIDTH: usize = 6;
 ///
 /// Returns:
 ///     `"HH:MM:SS  <offset>"`, offset right-padded to [`OFFSET_LABEL_WIDTH`].
-fn picker_right_label(zone: chrono_tz::Tz, now: DateTime<Utc>) -> String {
+fn picker_right_label(zone: &TimeZone, now: Timestamp) -> String {
     let time = cities::local_hms(zone, now);
-    let offset = cities::offset_label(zone, chrono_tz::Tz::UTC, now);
+    let offset = cities::offset_label(zone, &TimeZone::UTC, now);
     format!("{time}  {offset:>OFFSET_LABEL_WIDTH$}")
 }
 
@@ -158,18 +159,16 @@ enum ClockPrecision {
 ///
 /// Returns:
 ///     Local time text and curated city code, or the zone's current abbreviation when uncurated.
-fn clock_parts(
-    zone: chrono_tz::Tz,
-    now: DateTime<Utc>,
-    precision: ClockPrecision,
-) -> (String, String) {
+fn clock_parts(zone: &TimeZone, now: Timestamp, precision: ClockPrecision) -> (String, String) {
     let mut time = cities::local_hms(zone, now);
     if precision == ClockPrecision::Minutes {
         time.truncate(5);
     }
-    let code = cities::by_zone_id(zone.name())
+    let code = zone
+        .iana_name()
+        .and_then(cities::by_zone_id)
         .map(|city| city.code.to_string())
-        .unwrap_or_else(|| now.with_timezone(&zone).format("%Z").to_string());
+        .unwrap_or_else(|| zone.to_offset_info(now).abbreviation().to_string());
     (time, code)
 }
 
@@ -191,7 +190,7 @@ fn clock_parts(
 ///     Full `HH:MM:SS CODE` trigger width used by the main-header ticker offset.
 pub(crate) fn header_clock_width(backend: &Entity<Backend>, cx: &App) -> f32 {
     let (time, code) = clock_parts(
-        selected_zone(backend, cx),
+        &selected_zone(backend, cx),
         now_utc(),
         ClockPrecision::Seconds,
     );
@@ -215,10 +214,10 @@ pub(crate) fn header_clock_width(backend: &Entity<Backend>, cx: &App) -> f32 {
 ///
 /// Returns:
 ///     Nothing; layout state and observers are updated in place.
-fn commit_city(b: &mut Backend, city: &City, now: DateTime<Utc>, cx: &mut Context<Backend>) {
+fn commit_city(b: &mut Backend, city: &City, now: Timestamp, cx: &mut Context<Backend>) {
     b.set_header_clock_zone(
-        city.zone.name(),
-        cities::current_offset_min(city.zone, now),
+        city.zone_id,
+        cities::current_offset_min(&city.zone, now),
         cx,
     );
 }
@@ -294,13 +293,14 @@ struct ClockMenuRow {
 }
 
 /// Build the clock picker rows from the same instant as the header clock.
-fn clock_menu_rows(selected: chrono_tz::Tz, now: DateTime<Utc>) -> Vec<ClockMenuRow> {
-    let show_system = cities::by_zone_id(selected.name()).is_none();
+fn clock_menu_rows(selected: &TimeZone, now: Timestamp) -> Vec<ClockMenuRow> {
+    let selected_id = selected.iana_name().unwrap_or("UTC");
+    let show_system = cities::by_zone_id(selected_id).is_none();
     let mut rows = Vec::with_capacity(cities::CITIES.len() + usize::from(show_system));
     if show_system {
         rows.push(ClockMenuRow {
             key: "tz-system".into(),
-            label: t!("header.clock_system", zone = selected.name()).to_string(),
+            label: t!("header.clock_system", zone = selected_id).to_string(),
             right: picker_right_label(selected, now),
             city: None,
             selected: true,
@@ -309,9 +309,9 @@ fn clock_menu_rows(selected: chrono_tz::Tz, now: DateTime<Utc>) -> Vec<ClockMenu
     rows.extend(cities::CITIES.iter().map(|city| ClockMenuRow {
         key: format!("tz-{}", city.code),
         label: format!("{}  {}", city.code, city.name()),
-        right: picker_right_label(city.zone, now),
+        right: picker_right_label(&city.zone, now),
         city: Some(city),
-        selected: city.zone == selected,
+        selected: city.zone_id == selected_id,
     }));
     rows
 }
@@ -320,8 +320,8 @@ fn clock_menu_rows(selected: chrono_tz::Tz, now: DateTime<Utc>) -> Vec<ClockMenu
 #[derive(IntoElement)]
 struct ClockMenu {
     backend: Entity<Backend>,
-    selected: chrono_tz::Tz,
-    now: DateTime<Utc>,
+    selected: TimeZone,
+    now: Timestamp,
 }
 
 impl RenderOnce for ClockMenu {
@@ -334,7 +334,7 @@ impl RenderOnce for ClockMenu {
         } = self;
         // Clone the entity once; every city action shares this handle.
         let backend = Rc::new(backend);
-        let items: Vec<_> = clock_menu_rows(selected, now)
+        let items: Vec<_> = clock_menu_rows(&selected, now)
             .into_iter()
             .map(
                 |ClockMenuRow {
@@ -396,7 +396,7 @@ fn render_header_clock(
     precision: ClockPrecision,
     cx: &App,
 ) -> AnyElement {
-    let selected = selected_zone(backend, cx);
+    let selected = &selected_zone(backend, cx);
     // An open menu shares the trigger's instant so their clocks cannot straddle a second.
     let now = now_utc();
     let (time, code) = clock_parts(selected, now, precision);
@@ -433,7 +433,7 @@ fn render_header_clock(
         .trigger(row)
         .content(ClockMenu {
             backend: backend.clone(),
-            selected,
+            selected: selected.clone(),
             now,
         })
         .into_any_element()

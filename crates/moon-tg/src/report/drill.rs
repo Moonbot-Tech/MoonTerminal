@@ -174,8 +174,8 @@ pub(super) fn html(page: &Page) -> String {
     };
     let all = !page.request.by_exchange;
     let now = i64::try_from(moon_core::util::time::now_unix_secs()).unwrap_or(i64::MAX);
-    let year = moon_core::util::display_time::at(now, page.zone)
-        .map_or(i32::MIN, |now| chrono::Datelike::year(&now));
+    let year = moon_core::util::display_time::at(now, &page.zone)
+        .map_or(i32::MIN, |now| i32::from(now.year()));
     let mut html = format!(
         "<p><b>{} {}</b> · {}</p>",
         render::exchange_icon(page.request.scope),

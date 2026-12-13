@@ -52,12 +52,17 @@ fn the_field_follows_the_edit_not_the_saved_list() {
         black: vec![row("BTC", &["BTC"], "BB1", Some(NOW - DAY))],
     };
     // Ticked but not saved.
-    let f = build(&data, &set(&["BTC", "ETH"]), &set(&["BTC"]), chrono_tz::UTC);
+    let f = build(
+        &data,
+        &set(&["BTC", "ETH"]),
+        &set(&["BTC"]),
+        &jiff::tz::TimeZone::UTC,
+    );
     assert_eq!(texts(&f), vec!["ETH", "BTC"], "the new tick leads");
     assert!(f[0].pending && !f[1].pending);
 
     // Unticked: still drawn, but as a removal to undo — not as a listed coin.
-    let f = build(&data, &set(&[]), &set(&["BTC"]), chrono_tz::UTC);
+    let f = build(&data, &set(&[]), &set(&["BTC"]), &jiff::tz::TimeZone::UTC);
     assert_eq!(f.len(), 1);
     assert!(f[0].removed && !f[0].pending);
 }
@@ -71,7 +76,7 @@ fn a_pending_tick_claims_no_date_and_no_core() {
         &CoinListRows::default(),
         &set(&["ETH"]),
         &set(&[]),
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
     );
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].at, None);
@@ -92,7 +97,12 @@ fn every_written_entry_survives_the_fold() {
             Some(NOW - DAY),
         )],
     };
-    let f = build(&data, &set(&["BTC"]), &set(&["BTC"]), chrono_tz::UTC);
+    let f = build(
+        &data,
+        &set(&["BTC"]),
+        &set(&["BTC"]),
+        &jiff::tz::TimeZone::UTC,
+    );
     assert_eq!(texts(&f), vec!["BTC", "BTC_0626", "BTC_0925"]);
 }
 
@@ -112,7 +122,7 @@ fn an_exact_date_outranks_another_cores_bound() {
         },
         &set(&["MAGMA"]),
         &set(&["MAGMA"]),
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
     );
     assert_eq!(f.len(), 1);
     assert_eq!(
@@ -137,7 +147,12 @@ fn a_single_date_list_is_uniformly_bright() {
                 row("B", &["B"], "BB1", Some(NOW - age)),
             ],
         };
-        let f = build(&data, &set(&["A", "B"]), &set(&["A", "B"]), chrono_tz::UTC);
+        let f = build(
+            &data,
+            &set(&["A", "B"]),
+            &set(&["A", "B"]),
+            &jiff::tz::TimeZone::UTC,
+        );
         assert!(
             f.iter().all(|c| c.fresh == 1.0),
             "a list saved in one go is all bright, age={age}"
@@ -159,7 +174,7 @@ fn a_spread_runs_newest_bright_to_oldest_dim() {
         ],
     };
     let picked = set(&["NEW", "MID", "OLD"]);
-    let f = build(&data, &picked, &picked, chrono_tz::UTC);
+    let f = build(&data, &picked, &picked, &jiff::tz::TimeZone::UTC);
     assert_eq!(texts(&f), vec!["NEW", "MID", "OLD"]);
     assert_eq!(f[0].fresh, 1.0);
     assert_eq!(f[2].fresh, 0.0);
@@ -181,7 +196,7 @@ fn a_future_date_stays_inside_the_ramp() {
         ],
     };
     let picked = set(&["FUTURE", "PAST"]);
-    let f = build(&data, &picked, &picked, chrono_tz::UTC);
+    let f = build(&data, &picked, &picked, &jiff::tz::TimeZone::UTC);
     assert!(f.iter().all(|c| (0.0..=1.0).contains(&c.fresh)));
     assert_eq!(f[0].fresh, 1.0);
     assert_eq!(f[1].fresh, 0.0);
@@ -202,7 +217,7 @@ fn a_removed_saved_coin_stays_flagged_and_is_never_written() {
     let saved = lists(&["XAAA", "XBBB"], &["XWWW"]);
     let work = lists(&["XAAA"], &[]);
 
-    let f = build(&data, &work.black, &saved.black, chrono_tz::UTC);
+    let f = build(&data, &work.black, &saved.black, &jiff::tz::TimeZone::UTC);
     let gone: Vec<_> = f
         .iter()
         .filter(|c| c.removed)
@@ -219,10 +234,16 @@ fn a_removed_saved_coin_stays_flagged_and_is_never_written() {
     assert_eq!(w.len(), 1);
     assert!(w[0].removed && w[0].tip.contains("removed on save"));
 
-    let changes =
-        list_changes(Some(&data), &work, &saved, chrono_tz::UTC, None).expect("lists read");
+    let changes = list_changes(Some(&data), &work, &saved, &jiff::tz::TimeZone::UTC, None)
+        .expect("lists read");
     // The value read off the built field is the value folded afresh.
-    let cached = list_changes(Some(&data), &work, &saved, chrono_tz::UTC, Some(&f));
+    let cached = list_changes(
+        Some(&data),
+        &work,
+        &saved,
+        &jiff::tz::TimeZone::UTC,
+        Some(&f),
+    );
     assert_eq!(cached.as_ref(), Some(&changes));
     assert_eq!(
         changes,
@@ -239,7 +260,7 @@ fn nothing_is_written_before_the_saved_lists_are_read() {
     let saved = lists(&["XAAA"], &[]);
     let work = lists(&["XAAA", "XBBB"], &[]);
     assert_eq!(
-        list_changes(None, &work, &saved, chrono_tz::UTC, None),
+        list_changes(None, &work, &saved, &jiff::tz::TimeZone::UTC, None),
         None
     );
 }
@@ -272,7 +293,7 @@ fn hover_date_uses_the_selected_zone() {
         &data,
         &set(&["BTC"]),
         &set(&["BTC"]),
-        chrono_tz::Europe::Warsaw,
+        &jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
     );
 
     assert!(

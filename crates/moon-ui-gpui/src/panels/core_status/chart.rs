@@ -438,9 +438,9 @@ fn x_axis_row(now_sec: i64, window: ChartWindow, p: MoonPalette, cx: &App) -> im
 ///     unix_sec: Absolute UTC Unix timestamp.
 ///
 /// Returns:
-///     Selected-zone wall-clock time, or an empty string outside chrono's range.
+///     Selected-zone wall-clock time, or an empty string outside jiff's range.
 fn hms(unix_sec: i64) -> String {
-    moon_core::util::display_time::at(unix_sec, crate::chartdx::axes::display_zone())
-        .map(|value| value.format("%H:%M:%S").to_string())
+    moon_core::util::display_time::at(unix_sec, &crate::chartdx::axes::display_zone())
+        .map(|value| value.strftime("%H:%M:%S").to_string())
         .unwrap_or_default()
 }

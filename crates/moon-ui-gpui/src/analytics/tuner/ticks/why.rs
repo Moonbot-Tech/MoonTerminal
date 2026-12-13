@@ -359,9 +359,9 @@ impl DealWhy {
             | Self::NoVerdict
             | Self::LostTape => (0, 0, 0, 0, 0, 0),
         };
-        let expected = chrono::DateTime::from_timestamp_millis(retry_at_ms)
-            .map(|time| time.format("%Y-%m-%d %H:%M UTC").to_string())
-            .unwrap_or_else(|| retry_at_ms.to_string());
+        let expected = jiff::Timestamp::from_millisecond(retry_at_ms)
+            .map(|time| time.strftime("%Y-%m-%d %H:%M UTC").to_string())
+            .unwrap_or_else(|_| retry_at_ms.to_string());
         t!(
             key.as_str(),
             trail = duration(trail_ms),

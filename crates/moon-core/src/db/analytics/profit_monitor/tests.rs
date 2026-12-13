@@ -39,7 +39,7 @@ fn monitor_refresh_scale_probe() {
 ///     A quote-profit query over all cores and strategies.
 fn query(from: i64, to: i64) -> Query {
     Query {
-        axis: crate::db::ReportAxis::from_measured(Default::default(), chrono_tz::UTC),
+        axis: crate::db::ReportAxis::from_measured(Default::default(), jiff::tz::TimeZone::UTC),
         previous_period_basis: Default::default(),
         from,
         to,

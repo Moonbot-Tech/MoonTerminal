@@ -84,7 +84,7 @@ async fn named_page_rejects_out_of_order_completion(cx: &mut gpui::TestAppContex
 async fn pending_named_file_clears_display_and_copy_rows(cx: &mut gpui::TestAppContext) {
     let (_temp, a, b) = named_page_fixture();
     let mut page = NamedPage::default();
-    let mut buf = super::buffer::RowBuffer::new(chrono_tz::UTC);
+    let mut buf = super::buffer::RowBuffer::new(&jiff::tz::TimeZone::UTC);
     let filters = super::buffer::Filters {
         errors_only: false,
         query: "",

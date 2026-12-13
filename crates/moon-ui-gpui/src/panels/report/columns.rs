@@ -21,7 +21,7 @@ struct RowCellCtx<'a> {
     p: MoonPalette,
     axis: &'a ReportAxis,
     core_uid: u64,
-    display_zone: Tz,
+    display_zone: &'a TimeZone,
     /// Second-resolution date columns that paint their minute form in this frame, because their
     /// stored width (a drag, the first drag's snapshot, or an older build's saved width) is
     /// narrower than their seconds need. Resolved once per render by
@@ -70,7 +70,7 @@ pub(super) fn date_text(
     v: &Value,
     axis: &ReportAxis,
     core_uid: u64,
-    display_zone: Tz,
+    display_zone: &TimeZone,
     form: DateForm,
 ) -> String {
     let Some((secs, zone)) = date_cell_instant(col, v, axis, core_uid, display_zone) else {
@@ -273,7 +273,7 @@ pub(super) fn report_data_row(
     selected: bool,
     p: MoonPalette,
     axis: &ReportAxis,
-    display_zone: Tz,
+    display_zone: &TimeZone,
     minute_dates: &[&'static str],
 ) -> MoonDataRow {
     let mut cells = Vec::with_capacity(vis.len());
@@ -778,13 +778,13 @@ fn report_data_cell(row: usize, col: &str, val: &Value, ctx: &RowCellCtx<'_>) ->
 ///
 /// Returns:
 ///     `(UTC seconds, zone to render in)`, or `None` for a non-date column or an unreadable value.
-pub(super) fn date_cell_instant(
+pub(super) fn date_cell_instant<'a>(
     col: &str,
     v: &Value,
-    axis: &ReportAxis,
+    axis: &'a ReportAxis,
     core_uid: u64,
-    display_zone: Tz,
-) -> Option<(i64, Tz)> {
+    display_zone: &'a TimeZone,
+) -> Option<(i64, &'a TimeZone)> {
     match col {
         "buydate" | "closedate" | "sellsetdate" => as_i64(v)
             .filter(|secs| col != "closedate" || *secs > 0)
@@ -909,7 +909,7 @@ pub(crate) fn cell(
     p: MoonPalette,
     axis: &ReportAxis,
     core_uid: u64,
-    display_zone: Tz,
+    display_zone: &TimeZone,
 ) -> (String, Option<u32>) {
     match col {
         // Replicated columns are on the CORE's own wall clock (the axis owns both halves of that

@@ -1,4 +1,4 @@
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::station_api::linux::{
     LinuxEvent, LinuxEventKind, LinuxOwner, LinuxPhase, LinuxUpdate,
 };
@@ -31,7 +31,7 @@ fn state() -> LinuxUpdate {
 /// The journal reads newest first: the line on top is what happened last.
 #[test]
 fn the_journal_is_newest_first() {
-    let lines = journal_lines(&state(), Tz::UTC);
+    let lines = journal_lines(&state(), &TimeZone::UTC);
     assert_eq!(lines.len(), 2);
     assert!(lines[0].starts_with("10.12"), "{lines:?}");
     assert!(lines[0].contains("18:08"), "{lines:?}");
@@ -48,7 +48,7 @@ fn a_failure_keeps_its_words_under_the_state() {
         detail: "E: dpkg was interrupted".into(),
         ..state()
     };
-    let note = checked_note(&failed, Tz::UTC).expect("a note");
+    let note = checked_note(&failed, &TimeZone::UTC).expect("a note");
     assert!(note.contains("E: dpkg was interrupted"), "{note}");
 }
 

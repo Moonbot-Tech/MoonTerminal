@@ -75,7 +75,7 @@ fn trade_mark_places_a_clock_skewed_trade_on_its_true_utc_candles() {
                 offset_secs: 3_600,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     let mark = trade_mark_with(&record, &axis, true, true);

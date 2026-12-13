@@ -255,8 +255,8 @@ impl StrategiesView {
             }
         };
 
-        let axis = self.backend.read(cx).report_axis_arc(self.display_zone);
-        let zone = self.display_zone;
+        let axis = self.backend.read(cx).report_axis_arc(&self.display_zone);
+        let zone = self.display_zone.clone();
         let count = rows.order.len();
         let shown = Rc::new(shown);
         let view = cx.entity();
@@ -271,7 +271,7 @@ impl StrategiesView {
                     Col::Strategy => MoonDataCell::text(rows.names[ix].clone()),
                     Col::Report(col_ix, name) => {
                         let (text, color) =
-                            report_cell(name, &row[*col_ix], quote, p, &axis, core_uid, zone);
+                            report_cell(name, &row[*col_ix], quote, p, &axis, core_uid, &zone);
                         match color {
                             Some(color) => MoonDataCell::element(
                                 div().text_color(rgb(color)).truncate().child(text),

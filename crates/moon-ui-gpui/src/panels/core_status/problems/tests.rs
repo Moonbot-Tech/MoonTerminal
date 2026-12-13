@@ -383,7 +383,7 @@ fn sorted_pairs(
             problem,
         })
         .collect();
-    let truncated = order_and_cap(&mut refs, key, ascending, names, chrono_tz::UTC);
+    let truncated = order_and_cap(&mut refs, key, ascending, names, &jiff::tz::TimeZone::UTC);
     (
         refs.iter()
             .map(|row| (row.core, row.problem.kind))
@@ -526,11 +526,11 @@ fn a_dash_sorts_last_when_newest_confirmation_leads() {
 /// event inside that minute would stay under the earlier one whenever it was listed second.
 #[test]
 fn rows_in_the_same_printed_minute_keep_timestamp_order() {
-    let zone = chrono_tz::UTC;
+    let zone = jiff::tz::TimeZone::UTC;
     let early_ms = 1_700_000_040_100_i64;
     let late_ms = 1_700_000_080_900_i64;
-    let early_text = format_minute(early_ms / 1000, zone);
-    let late_text = format_minute(late_ms / 1000, zone);
+    let early_text = format_minute(early_ms / 1000, &zone);
+    let late_text = format_minute(late_ms / 1000, &zone);
     assert_eq!(
         early_text, late_text,
         "the fixture must share one printed minute"

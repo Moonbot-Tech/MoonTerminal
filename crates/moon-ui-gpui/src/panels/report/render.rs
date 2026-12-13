@@ -50,7 +50,7 @@ impl ReportPanel {
         let backend = self.backend.clone();
         let table_state = self.table_state.clone();
         let row_cols = self.cols.clone();
-        let display_zone = self.display_zone;
+        let display_zone = self.display_zone.clone();
         let axis = self.report_axis();
         self.natural_widths.refresh(
             &self.cols,
@@ -59,7 +59,7 @@ impl ReportPanel {
             vis,
             p,
             axis.as_ref(),
-            self.display_zone,
+            &self.display_zone,
             cx,
         );
         let cols = columns::report_columns(&self.cols, vis, &self.natural_widths.widths);
@@ -110,7 +110,7 @@ impl ReportPanel {
                     selection.contains(data.row_keys.get(ri).copied().flatten()),
                     p,
                     axis.as_ref(),
-                    display_zone,
+                    &display_zone,
                     &minute_dates,
                 )
             })

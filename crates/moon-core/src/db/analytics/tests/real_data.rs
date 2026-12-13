@@ -5,14 +5,12 @@
 //! MOON_ANALYTICS_BENCH_SQL_DUMP optionally writes the top 30 expanded statements outside the repo.
 //! The profiler and path override are process-global; never combine this probe with other tests.
 
+use rusqlite::StatementStatus;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Barrier, Mutex};
 use std::time::Instant;
-
-use chrono::Datelike;
-use rusqlite::StatementStatus;
 
 use super::super::{self as analytics, Query};
 use crate::config::paths;
@@ -277,7 +275,7 @@ fn replay(sql: &str) -> Plan {
             &*reader
         };
         if !strategy || reports {
-            let axis = ReportAxis::load(conn, chrono_tz::UTC).ok()?;
+            let axis = ReportAxis::load(conn, &jiff::tz::TimeZone::UTC).ok()?;
             analytics::time_zone::install(conn, &axis).ok()?;
         }
         let mut statement = conn.prepare(sql).ok()?;
@@ -503,11 +501,14 @@ fn real_data_read_bench() {
         "copy must contain cores and strategies"
     );
     let conn = checked("setup.open_reader", db::open_reader());
-    let axis = checked("setup.report_axis", ReportAxis::load(&conn, chrono_tz::UTC));
+    let axis = checked(
+        "setup.report_axis",
+        ReportAxis::load(&conn, &jiff::tz::TimeZone::UTC),
+    );
     drop(conn);
-    let now = chrono::DateTime::from_timestamp(crate::util::now_unix_ms_i64().div_euclid(1000), 0)
+    let now = jiff::Timestamp::from_second(crate::util::now_unix_ms_i64().div_euclid(1000))
         .expect("current timestamp");
-    let to = now.timestamp().div_euclid(DAY) * DAY + DAY;
+    let to = now.as_second().div_euclid(DAY) * DAY + DAY;
     assert!(
         trace::install_read_profiler(record),
         "run this test in a fresh process"
@@ -588,14 +589,16 @@ fn real_data_read_bench() {
         for days in [30, 365, 1] {
             let mut q = query(to, days, metric, &axis);
             if days == 30 {
-                q.from = now
-                    .date_naive()
-                    .with_day(1)
+                q.from = jiff::tz::Offset::UTC
+                    .to_timestamp(
+                        jiff::tz::Offset::UTC
+                            .to_datetime(now)
+                            .date()
+                            .first_of_month()
+                            .to_datetime(jiff::civil::Time::midnight()),
+                    )
                     .expect("month start")
-                    .and_hms_opt(0, 0, 0)
-                    .expect("midnight")
-                    .and_utc()
-                    .timestamp();
+                    .as_second();
             }
             let mut previous = q.clone();
             previous.to = q.from;

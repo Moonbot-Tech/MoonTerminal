@@ -16,7 +16,7 @@ mod format;
 mod png;
 mod raster;
 
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::feed::{Side, Tick};
 
 use canvas::{Canvas, Rgb, cross_mask, rgb};
@@ -172,7 +172,7 @@ pub(crate) struct DealChart<'a> {
     pub ticks: &'a [Tick],
     /// The stretch of time the picture shows.
     pub window: (i64, i64),
-    pub zone: Tz,
+    pub zone: TimeZone,
 }
 
 /// Whether [`render`] draws `tick` in a picture of `window`: a real price and quantity inside
@@ -225,7 +225,7 @@ pub(crate) fn render(chart: &DealChart<'_>) -> Option<Vec<u8>> {
         canvas.rect((a, PLOT_TOP), (b.max(a + 2.0), PLOT_BOTTOM), band, 0.10);
     }
     price_grid(&mut canvas, &mut text, &plot, &scale);
-    clock_axis(&mut canvas, &mut text, &plot, chart.zone);
+    clock_axis(&mut canvas, &mut text, &plot, &chart.zone);
     let peak_volume = volume(&mut canvas, &plot, &ticks);
     crosses(&mut canvas, &plot, &ticks);
     // What the volume scale's label must not cover: the stop, the orders and the fills.
@@ -381,7 +381,7 @@ fn price_grid(canvas: &mut Canvas, text: &mut Text, plot: &Plot, scale: &PriceSc
 /// The moments are round on the zone's own clock: each next one is a step later in local time,
 /// turned back into UTC with the offset in force then, so a change of offset inside the window
 /// (summer time) keeps them on the hour. A window of a day or more names the date as well.
-fn clock_axis(canvas: &mut Canvas, text: &mut Text, plot: &Plot, zone: Tz) {
+fn clock_axis(canvas: &mut Canvas, text: &mut Text, plot: &Plot, zone: &TimeZone) {
     let span_s = (plot.t1 - plot.t0) / 1_000;
     let step_s = CLOCK_STEPS
         .into_iter()
@@ -754,7 +754,7 @@ fn header(canvas: &mut Canvas, text: &mut Text, chart: &DealChart<'_>, scale: &P
     let right = format!(
         "range {:.1}%   {}",
         scale.range_percent(),
-        format::clock(chart.zone, chart.entry.0, "%Y-%m-%d %H:%M:%S")
+        format::clock(&chart.zone, chart.entry.0, "%Y-%m-%d %H:%M:%S")
     );
     let width = text.width(&right, SIZE_SMALL);
     text.draw(

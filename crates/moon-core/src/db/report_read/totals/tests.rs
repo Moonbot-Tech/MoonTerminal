@@ -174,7 +174,7 @@ fn axis() -> crate::db::ReportAxis {
     };
     crate::db::ReportAxis::from_measured(
         std::collections::HashMap::from([(1, segment(3_600)), (2, segment(-7_200))]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     )
 }
 

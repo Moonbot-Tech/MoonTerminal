@@ -1,7 +1,9 @@
 //! Civil-month bounds and the bot's shared closed-trade day totals, without GPUI.
 
-use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
-use chrono_tz::Tz;
+use jiff::Timestamp;
+use jiff::ToSpan as _;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use moon_core::db::{self, QuoteBreakdown, ReportAxisLoad, ReportFilter, TotalsSlice};
 use moon_core::util::display_time;
 
@@ -9,7 +11,7 @@ use moon_core::util::display_time;
 #[derive(Clone, Debug)]
 pub(super) struct DayRow {
     /// Civil date on the report's selected display axis.
-    pub date: NaiveDate,
+    pub date: Date,
     /// The same breakdown the Telegram day row consumes.
     pub quotes: QuoteBreakdown,
 }
@@ -24,47 +26,40 @@ pub(super) struct DayReport {
     /// Exact core scope represented by this report after optional replica discovery.
     pub core_uids: Vec<u64>,
     /// Refresh instant used for the current-month period label.
-    pub refreshed: DateTime<Utc>,
+    pub refreshed: Timestamp,
 }
 
 /// Return the first civil date of the current month in the selected zone.
-pub(super) fn current_month(now: DateTime<Utc>, zone: Tz) -> NaiveDate {
-    now.with_timezone(&zone)
-        .date_naive()
-        .with_day(1)
-        .expect("first day exists")
+pub(super) fn current_month(now: Timestamp, zone: &TimeZone) -> Date {
+    zone.to_datetime(now).date().first_of_month()
 }
 
 /// Step by one civil month, rejecting a next month beyond the current one.
-pub(super) fn step_month(month: NaiveDate, forward: bool, current: NaiveDate) -> Option<NaiveDate> {
+pub(super) fn step_month(month: Date, forward: bool, current: Date) -> Option<Date> {
     let next = if forward {
-        month.checked_add_months(Months::new(1))?
+        month.checked_add(1.month()).ok()?
     } else {
-        month.checked_sub_months(Months::new(1))?
+        month.checked_sub(1.month()).ok()?
     };
     (next <= current).then_some(next)
 }
 
 /// Resolve inclusive bot-compatible bounds: month start through now, or a complete past month.
-pub(super) fn month_range(month: NaiveDate, now: DateTime<Utc>, zone: Tz) -> (i64, i64) {
+pub(super) fn month_range(month: Date, now: Timestamp, zone: &TimeZone) -> (i64, i64) {
     let start = display_time::day_start(month, zone).expect("month start has a nearby instant");
-    let next = month
-        .checked_add_months(Months::new(1))
-        .expect("next month exists");
+    let next = month.checked_add(1.month()).expect("next month exists");
     let end = display_time::day_start(next, zone).expect("month end has a nearby instant") - 1;
-    (start, end.min(now.timestamp()))
+    (start, end.min(now.as_second()))
 }
 
 /// State the full past range or the current range and its last refresh time, as in the mockup.
-pub(super) fn period_label(month: NaiveDate, now: DateTime<Utc>, zone: Tz) -> String {
+pub(super) fn period_label(month: Date, now: Timestamp, zone: &TimeZone) -> String {
     let (_, to) = month_range(month, now, zone);
-    let end = DateTime::from_timestamp(to, 0)
-        .expect("civil bounds are valid")
-        .with_timezone(&zone);
+    let end = display_time::at(to, zone).expect("civil bounds are valid");
     format!(
         "{} — {}",
-        month.format("%d.%m"),
-        end.format(if month == current_month(now, zone) {
+        month.strftime("%d.%m"),
+        end.strftime(if month == current_month(now, zone) {
             "%d.%m %H:%M"
         } else {
             "%d.%m"
@@ -73,7 +68,7 @@ pub(super) fn period_label(month: NaiveDate, now: DateTime<Utc>, zone: Tz) -> St
 }
 
 /// Build clipped civil-day slices using the bot's inclusive bounds, including DST-short days.
-pub(super) fn day_slices(from: i64, to: i64, zone: Tz) -> Vec<(NaiveDate, TotalsSlice)> {
+pub(super) fn day_slices(from: i64, to: i64, zone: &TimeZone) -> Vec<(Date, TotalsSlice)> {
     let mut slices = Vec::new();
     let Some(mut date) = display_time::date(from, zone) else {
         return slices;
@@ -82,7 +77,7 @@ pub(super) fn day_slices(from: i64, to: i64, zone: Tz) -> Vec<(NaiveDate, Totals
         return slices;
     };
     while date <= end {
-        let Some(next) = date.checked_add_days(Days::new(1)) else {
+        let Ok(next) = date.tomorrow() else {
             break;
         };
         if let (Some(start), Some(stop)) = (
@@ -109,9 +104,7 @@ pub(super) fn day_slices(from: i64, to: i64, zone: Tz) -> Vec<(NaiveDate, Totals
 }
 
 /// Retain the bot's activity rule rather than treating zero profit as an empty day.
-pub(super) fn active_rows(
-    rows: impl IntoIterator<Item = (NaiveDate, QuoteBreakdown)>,
-) -> Vec<DayRow> {
+pub(super) fn active_rows(rows: impl IntoIterator<Item = (Date, QuoteBreakdown)>) -> Vec<DayRow> {
     rows.into_iter()
         .filter(|(_, quotes)| quotes.orders > 0)
         .map(|(date, quotes)| DayRow { date, quotes })
@@ -161,9 +154,9 @@ fn discover_day_core_scope(
 ///     failure.
 pub(super) fn read_days_with_replica_scope(
     mut filter: ReportFilter,
-    month: NaiveDate,
-    now: DateTime<Utc>,
-    zone: Tz,
+    month: Date,
+    now: Timestamp,
+    zone: &TimeZone,
     replica_hidden: Option<&[u64]>,
 ) -> db::ReadResult<DayReport> {
     let conn = db::open_reader()?;
@@ -213,9 +206,9 @@ pub(super) fn core_count_key(count: usize, locale: &str) -> &'static str {
 pub(super) fn read_days_on(
     conn: &rusqlite::Connection,
     filter: ReportFilter,
-    month: NaiveDate,
-    now: DateTime<Utc>,
-    zone: Tz,
+    month: Date,
+    now: Timestamp,
+    zone: &TimeZone,
 ) -> db::ReadResult<DayReport> {
     let snapshot = db::read_snapshot(conn)?;
     read_days_on_snapshot(&snapshot, filter, month, now, zone)
@@ -235,9 +228,9 @@ pub(super) fn read_days_on(
 fn read_days_on_snapshot(
     conn: &rusqlite::Connection,
     mut filter: ReportFilter,
-    month: NaiveDate,
-    now: DateTime<Utc>,
-    zone: Tz,
+    month: Date,
+    now: Timestamp,
+    zone: &TimeZone,
 ) -> db::ReadResult<DayReport> {
     // Fallback slices must see the same current-rate generation as the complete-period total.
     let _rates = db::valuation::pin_current_rates();

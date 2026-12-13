@@ -4,16 +4,15 @@ use super::{
     active_rows, current_month, day_slices, discover_day_core_scope, month_range, period_label,
     read_days_on, step_month,
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use moon_core::db::QuoteBreakdown;
 
 /// Parse a synthetic UTC instant without depending on the machine clock.
-fn instant(value: &str) -> DateTime<Utc> {
+fn instant(value: &str) -> jiff::Timestamp {
     value.parse().expect("synthetic RFC3339 timestamp")
 }
 
 /// Parse an independent expected civil date.
-fn date(value: &str) -> NaiveDate {
+fn date(value: &str) -> jiff::civil::Date {
     value.parse().expect("synthetic ISO date")
 }
 
@@ -28,7 +27,10 @@ fn stepping_crosses_years_and_never_reaches_a_future_month() {
     assert_eq!(step_month(date("2024-02-01"), true, current), Some(current));
     assert_eq!(step_month(current, true, current), None);
     assert_eq!(
-        current_month(instant("2024-02-29T23:30:00Z"), chrono_tz::Europe::Warsaw),
+        current_month(
+            instant("2024-02-29T23:30:00Z"),
+            &jiff::tz::TimeZone::get("Europe/Warsaw").unwrap()
+        ),
         current
     );
 }
@@ -37,22 +39,25 @@ fn stepping_crosses_years_and_never_reaches_a_future_month() {
 #[test]
 fn labels_and_bounds_distinguish_full_months_from_month_to_now() {
     let now = instant("2024-03-10T17:16:00Z");
-    let zone = chrono_tz::Europe::Warsaw;
+    let zone = jiff::tz::TimeZone::get("Europe/Warsaw").unwrap();
     assert_eq!(
-        period_label(date("2024-03-01"), now, zone),
+        period_label(date("2024-03-01"), now, &zone),
         "01.03 — 10.03 18:16"
     );
-    assert_eq!(period_label(date("2024-02-01"), now, zone), "01.02 — 29.02");
     assert_eq!(
-        month_range(date("2024-02-01"), now, zone),
+        period_label(date("2024-02-01"), now, &zone),
+        "01.02 — 29.02"
+    );
+    assert_eq!(
+        month_range(date("2024-02-01"), now, &zone),
         (
-            instant("2024-01-31T23:00:00Z").timestamp(),
-            instant("2024-02-29T22:59:59Z").timestamp()
+            instant("2024-01-31T23:00:00Z").as_second(),
+            instant("2024-02-29T22:59:59Z").as_second()
         )
     );
     assert_eq!(
-        month_range(date("2024-03-01"), now, zone).1,
-        now.timestamp()
+        month_range(date("2024-03-01"), now, &zone).1,
+        now.as_second()
     );
 }
 
@@ -63,9 +68,9 @@ fn day_slices_cover_short_and_long_days_once_with_inclusive_bounds() {
         ("2024-03-01", "2024-04-02T00:00:00Z", "2024-03-31", 23),
         ("2024-10-01", "2024-11-02T00:00:00Z", "2024-10-27", 25),
     ] {
-        let zone = chrono_tz::Europe::Warsaw;
-        let (from, to) = month_range(date(month), instant(now), zone);
-        let slices = day_slices(from, to, zone);
+        let zone = jiff::tz::TimeZone::get("Europe/Warsaw").unwrap();
+        let (from, to) = month_range(date(month), instant(now), &zone);
+        let slices = day_slices(from, to, &zone);
         assert_eq!(slices.len(), 31);
         let slice = &slices
             .iter()
@@ -108,9 +113,9 @@ fn activity_keeps_zero_profit_and_unknown_money_but_omits_days_without_deals() {
 /// Forward-clamping a skipped date must not add the following date's profit twice.
 #[test]
 fn apia_skipped_date_is_not_a_second_slice_of_december_31() {
-    let zone = chrono_tz::Pacific::Apia;
-    let (from, to) = month_range(date("2011-12-01"), instant("2012-01-02T00:00:00Z"), zone);
-    let slices = day_slices(from, to, zone);
+    let zone = jiff::tz::TimeZone::get("Pacific/Apia").unwrap();
+    let (from, to) = month_range(date("2011-12-01"), instant("2012-01-02T00:00:00Z"), &zone);
+    let slices = day_slices(from, to, &zone);
     assert_eq!(slices.len(), 30);
     assert!(!slices.iter().any(|(day, _)| *day == date("2011-12-30")));
 }
@@ -128,7 +133,7 @@ fn shared_reader_scopes_corrected_days_and_total_on_one_synthetic_snapshot() {
     let insert = |core: i64, id: i64, timestamp: &str, profit: f64, spent: f64| {
         conn.execute(
             "INSERT INTO orders_rep VALUES (?1, 'Fixture', ?2, ?3, ?4, ?5, 0, '')",
-            rusqlite::params![core, id, instant(timestamp).timestamp(), profit, spent],
+            rusqlite::params![core, id, instant(timestamp).as_second(), profit, spent],
         )
         .unwrap();
     };
@@ -149,7 +154,7 @@ fn shared_reader_scopes_corrected_days_and_total_on_one_synthetic_snapshot() {
         filter.clone(),
         date("2024-03-01"),
         instant("2024-03-10T17:16:00Z"),
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
     )
     .unwrap();
     assert_eq!(
@@ -178,7 +183,7 @@ fn shared_reader_scopes_corrected_days_and_total_on_one_synthetic_snapshot() {
         },
         date("2024-03-01"),
         instant("2024-03-10T17:16:00Z"),
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
     )
     .unwrap();
     assert!(empty.rows.is_empty());
@@ -193,7 +198,7 @@ fn shared_reader_scopes_corrected_days_and_total_on_one_synthetic_snapshot() {
             Default::default(),
             date("2024-03-01"),
             instant("2024-03-10T17:16:00Z"),
-            chrono_tz::UTC
+            &jiff::tz::TimeZone::UTC
         )
         .is_err(),
         "an axis read failure must not become an empty month"
@@ -236,7 +241,7 @@ fn first_scoped_day_read_discovers_replica_only_core() {
         filter,
         date("2024-03-01"),
         instant("2024-03-10T17:16:00Z"),
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
     )
     .expect("read daily totals with discovered scope");
     assert_eq!(report.total.orders, 2);

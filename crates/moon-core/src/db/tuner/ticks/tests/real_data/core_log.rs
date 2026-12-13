@@ -8,8 +8,6 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use chrono::NaiveDate;
-
 #[cfg(test)]
 mod tests;
 
@@ -47,14 +45,17 @@ pub(super) fn date_of_file(name: &str) -> Option<(i64, &str)> {
         return None;
     }
     let mut parts = date.split('-');
-    let year: i32 = parts.next()?.parse().ok()?;
-    let month: u32 = parts.next()?.parse().ok()?;
-    let day: u32 = parts.next()?.parse().ok()?;
+    let year: i16 = parts.next()?.parse().ok()?;
+    let month: i8 = parts.next()?.parse().ok()?;
+    let day: i8 = parts.next()?.parse().ok()?;
     if parts.next().is_some() {
         return None;
     }
-    let midnight = NaiveDate::from_ymd_opt(year, month, day)?.and_hms_opt(0, 0, 0)?;
-    Some((midnight.and_utc().timestamp_millis(), label))
+    let midnight = jiff::civil::Date::new(year, month, day)
+        .ok()?
+        .to_datetime(jiff::civil::Time::midnight());
+    let midnight = jiff::tz::Offset::UTC.to_timestamp(midnight).ok()?;
+    Some((midnight.as_millisecond(), label))
 }
 
 /// First `(<digits>)` after the first `[<digits>]` counter.

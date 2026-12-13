@@ -89,4 +89,4 @@ host_replay | THIN_LADDER_MS | [1_000,2_000,5_000,10_000,15_000,30_000,60_000,12
 route | futures_kline_weight tiers | match rows { 0..=99 => 1, 100..=499 => 2, 500..=1_000 => 5, _ => 10, }
 gate | Binance IP limits | match host { "fapi.binance.com" | "dapi.binance.com" => Some(2_400), "data-api.binance.vision" => Some(6_000), _ => None, }
 gate | refusal steps | match previous { None => RETRY_MIN_S, Some(prev) => match prev.saturating_mul(2) { n if n > RETRY_MAX_S => RETRY_MAX_S, n if n < RETRY_MIN_S => RETRY_MIN_S, n => n, }, }
-archive | missing-day cutoff | let end = day .and_hms_opt(0, 0, 0) .expect("UTC midnight") .and_utc() .timestamp_millis() .saturating_add(86_400_000); if now_ms.saturating_sub(end) > route.publish_lag_ms() + 7 * 86_400_000 { ArchiveError::UnknownSymbol } else { ArchiveError::NotPublished }
+archive | missing-day cutoff | let end = utc_midnight_ms(day).saturating_add(86_400_000); if now_ms.saturating_sub(end) > route.publish_lag_ms() + 7 * 86_400_000 { ArchiveError::UnknownSymbol } else { ArchiveError::NotPublished }

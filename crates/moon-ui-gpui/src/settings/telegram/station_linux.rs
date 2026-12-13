@@ -4,9 +4,9 @@
 //! `BotState::linux`); the actions are station jobs (`Job::LinuxUpdate`, `Job::LinuxAuto`), and
 //! each job's end reads the station again, so the card shows what the server did.
 
-use chrono_tz::Tz;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use jiff::tz::TimeZone;
 use moon_core::station_api::linux::{LinuxOwner, LinuxPhase, LinuxUpdate};
 use moon_remote::ssh::Target;
 use moon_ui::{
@@ -34,14 +34,14 @@ pub(super) fn state_color(linux: &LinuxUpdate, p: MoonPalette) -> u32 {
 }
 
 /// A server time in the terminal's display zone, day and minute.
-fn when(at: i64, zone: Tz) -> String {
+fn when(at: i64, zone: &TimeZone) -> String {
     moon_core::util::display_time::at(at, zone)
-        .map(|at| at.format("%d.%m %H:%M").to_string())
+        .map(|at| at.strftime("%d.%m %H:%M").to_string())
         .unwrap_or_default()
 }
 
 /// The muted line under the state: when the last check finished, and a failure's own words.
-pub(super) fn checked_note(linux: &LinuxUpdate, zone: Tz) -> Option<String> {
+pub(super) fn checked_note(linux: &LinuxUpdate, zone: &TimeZone) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(at) = linux.checked {
         parts.push(t!("telegram.server.linux_checked", at = when(at, zone)).to_string());
@@ -57,7 +57,7 @@ pub(super) fn checked_note(linux: &LinuxUpdate, zone: Tz) -> Option<String> {
 }
 
 /// The journal, newest first: its time in the terminal's zone and what happened.
-pub(super) fn journal_lines(linux: &LinuxUpdate, zone: Tz) -> Vec<String> {
+pub(super) fn journal_lines(linux: &LinuxUpdate, zone: &TimeZone) -> Vec<String> {
     linux
         .events
         .iter()
@@ -111,7 +111,7 @@ impl SettingsView {
                     .text_color(rgba_from(state_color, 1.0))
                     .child(moon_tg::linux_line(&linux)),
             );
-        if let Some(note) = checked_note(&linux, zone) {
+        if let Some(note) = checked_note(&linux, &zone) {
             section = section.child(
                 crate::settings::common::cap_prose(div(), cx)
                     .debug_selector(|| "station-linux-note".into())
@@ -133,7 +133,7 @@ impl SettingsView {
         let section = section
             .child(self.station_linux_actions(target, &linux, busy, cx))
             .child(self.station_linux_switch(target, &linux, busy, cx));
-        let lines = journal_lines(&linux, zone);
+        let lines = journal_lines(&linux, &zone);
         let section = match lines.is_empty() {
             true => section,
             false => section.child(self.more_note(

@@ -11,15 +11,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::t;
-use chrono::Offset;
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::config::telegram_access::TelegramReportAccess;
 use moon_core::db::{self, CoreNames};
 use moon_core::session::core_order::CoreOrder;
 use moon_core::telegram::notify::{AutoReport, AutoRow, NotifyFile};
 use moon_core::telegram::report::{AutoWindow, auto_window};
 use moon_core::telegram::runtime::{NotifyStore, push_auto_report};
-use moon_core::util::display_time;
 
 use crate::notify::tick::{current_store, lock_store};
 use crate::report::{AutoCaption, AutoInputs, AutoPage, read_auto_report};
@@ -121,7 +119,7 @@ fn due_reports(host: &dyn TgHost, file: &NotifyFile, now_utc: i64) -> Vec<Due> {
             if !entry.settings.reports.on(kind) {
                 continue;
             }
-            let Some(window) = auto_window(kind, now_utc, zone) else {
+            let Some(window) = auto_window(kind, now_utc, &zone) else {
                 continue;
             };
             let recorded = entry.ledger.reports.slot(kind).slot_utc;
@@ -171,7 +169,7 @@ fn read_all(due: &[Due], inputs: &AutoInputs, injected: Option<&InjectedAuto>) -
 fn read_all_on(conn: &rusqlite::Connection, due: &[Due], inputs: &AutoInputs) -> Vec<Read> {
     due.iter()
         .map(|item| {
-            let caption = caption(item.kind, &item.window, inputs.zone);
+            let caption = caption(item.kind, &item.window, &inputs.zone);
             let inputs = AutoInputs {
                 view: item.view,
                 ..inputs.clone()
@@ -189,7 +187,7 @@ fn read_all_on(conn: &rusqlite::Connection, due: &[Due], inputs: &AutoInputs) ->
 
 /// What heads an automatic report: what it is, in the reply keyboard's short words where they
 /// fit, and the zone its period is in. The table marks a period read by open time itself.
-fn caption(kind: AutoReport, window: &AutoWindow, zone: Tz) -> AutoCaption {
+fn caption(kind: AutoReport, window: &AutoWindow, zone: &TimeZone) -> AutoCaption {
     let title = match kind {
         AutoReport::Hourly => t!("telegram.auto.hourly"),
         AutoReport::Today => t!("telegram.button_today"),
@@ -202,11 +200,11 @@ fn caption(kind: AutoReport, window: &AutoWindow, zone: Tz) -> AutoCaption {
 }
 
 /// `UTC+3`, `UTC−5`, `UTC+5:45`: the zone's offset at `at`.
-fn offset_label(at: i64, zone: Tz) -> String {
-    let Some(local) = display_time::at(at, zone) else {
-        return zone.to_string();
+fn offset_label(at: i64, zone: &TimeZone) -> String {
+    let Ok(at) = jiff::Timestamp::from_second(at) else {
+        return zone.iana_name().unwrap_or_default().to_string();
     };
-    let seconds = local.offset().fix().local_minus_utc();
+    let seconds = zone.to_offset(at).seconds();
     let sign = if seconds < 0 { '\u{2212}' } else { '+' };
     let (hours, minutes) = (seconds.abs() / 3600, seconds.abs() % 3600 / 60);
     match (hours, minutes) {

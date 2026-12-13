@@ -24,12 +24,12 @@ fn axis_servers_key(servers: impl Iterator<Item = (CoreId, u64)>) -> u64 {
 
 /// Return the shared axis only when both its display zone and source inputs match.
 fn axis_cache_lookup(
-    entries: &[(chrono_tz::Tz, AxisKey, Arc<moon_core::db::ReportAxis>)],
-    zone: chrono_tz::Tz,
+    entries: &[(jiff::tz::TimeZone, AxisKey, Arc<moon_core::db::ReportAxis>)],
+    zone: &jiff::tz::TimeZone,
     key: AxisKey,
 ) -> Option<Arc<moon_core::db::ReportAxis>> {
     entries.iter().find_map(|(cached_zone, cached_key, axis)| {
-        (*cached_zone == zone && *cached_key == key).then(|| axis.clone())
+        (cached_zone == zone && *cached_key == key).then(|| axis.clone())
     })
 }
 
@@ -133,7 +133,7 @@ impl Backend {
     ///
     /// Returns:
     ///     The axis to render and to build period bounds on.
-    pub(crate) fn report_axis(&self, zone: chrono_tz::Tz) -> moon_core::db::ReportAxis {
+    pub(crate) fn report_axis(&self, zone: &jiff::tz::TimeZone) -> moon_core::db::ReportAxis {
         (*self.report_axis_arc(zone)).clone()
     }
 
@@ -151,14 +151,18 @@ impl Backend {
     }
 
     /// Return a cheap invalidation token for the measured axis in this display zone.
-    pub(crate) fn report_axis_rev(&self, zone: chrono_tz::Tz) -> u64 {
+    pub(crate) fn report_axis_rev(&self, zone: &jiff::tz::TimeZone) -> u64 {
         let mut revision = std::collections::hash_map::DefaultHasher::new();
-        (self.report_axis_key(), zone).hash(&mut revision);
+        // A zone is identified by its IANA id; `TimeZone` itself has no `Hash`.
+        (self.report_axis_key(), zone.iana_name()).hash(&mut revision);
         revision.finish()
     }
 
     /// Share one measured axis per zone until an offset or configured identity changes.
-    pub(crate) fn report_axis_arc(&self, zone: chrono_tz::Tz) -> Arc<moon_core::db::ReportAxis> {
+    pub(crate) fn report_axis_arc(
+        &self,
+        zone: &jiff::tz::TimeZone,
+    ) -> Arc<moon_core::db::ReportAxis> {
         let key = self.report_axis_key();
         if let Some(axis) = axis_cache_lookup(&self.report_axes.borrow(), zone, key) {
             return axis;
@@ -180,10 +184,13 @@ impl Backend {
                 ))
             })
             .collect();
-        let axis = Arc::new(moon_core::db::ReportAxis::from_measured(measured, zone));
+        let axis = Arc::new(moon_core::db::ReportAxis::from_measured(
+            measured,
+            zone.clone(),
+        ));
         let mut entries = self.report_axes.borrow_mut();
-        entries.retain(|(cached_zone, _, _)| *cached_zone != zone);
-        entries.push((zone, key, axis.clone()));
+        entries.retain(|(cached_zone, _, _)| cached_zone != zone);
+        entries.push((zone.clone(), key, axis.clone()));
         axis
     }
 

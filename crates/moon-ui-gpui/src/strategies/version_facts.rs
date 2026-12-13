@@ -64,7 +64,7 @@ pub(super) struct VersionRowFacts {
 ///     A muted timestamp fact with full tooltip text in the display timezone.
 fn stamp_fact(
     v: &VersionInfo,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     now_ms: i64,
     with_seconds: bool,
     bare_stamp: &str,
@@ -78,7 +78,7 @@ fn stamp_fact(
         bare_stamp.to_string()
     };
     let spelled = display_time::at_millis(v.valid_from, zone)
-        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+        .map(|dt| dt.strftime("%Y-%m-%d %H:%M:%S").to_string())
         .map(|full| t!("strat.version_stamp_tip", stamp = full).to_string());
     VersionFact {
         text,
@@ -301,7 +301,7 @@ pub(super) fn relative_age(valid_from_ms: i64, now_ms: i64) -> Option<String> {
 pub(super) fn version_row_facts(
     v: &VersionInfo,
     slot: VersionSlot,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     now_ms: i64,
     with_seconds: bool,
     budget_chars: usize,

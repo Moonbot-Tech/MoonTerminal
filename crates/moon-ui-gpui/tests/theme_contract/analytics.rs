@@ -297,7 +297,7 @@ fn profit_monitor_clock_ticks_in_one_retained_child_view() {
         full_clock.contains("render_header_clock(backend, p, ClockPrecision::Seconds, cx)")
             && compact_clock
                 .contains("render_header_clock(backend, p, ClockPrecision::Minutes, cx)")
-            && shared_clock_render.contains("let selected = selected_zone(backend, cx);")
+            && shared_clock_render.contains("let selected = &selected_zone(backend, cx);")
             && shared_clock_render.contains("MoonPopover::new(\"header-clock-popover\")"),
         "both clock precisions must share one selected-zone renderer and picker"
     );

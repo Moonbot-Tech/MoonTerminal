@@ -38,7 +38,7 @@ fn row(ts: &str, msg: String) -> LogLine {
 fn multiline_message_flattens_and_keeps_the_coin_range_valid() {
     let line = LogLine::core(0, "SPK order failed\r\n  at retry 2".to_string());
     let known = HashSet::from(["SPK".to_string()]);
-    let view = LineView::parse(&line, &known, chrono_tz::UTC);
+    let view = LineView::parse(&line, &known, &jiff::tz::TimeZone::UTC);
 
     assert!(
         !view.flat.contains('\n') && !view.flat.contains('\r'),
@@ -59,7 +59,7 @@ fn multiline_message_flattens_and_keeps_the_coin_range_valid() {
 fn core_head_clock_moves_only_the_drawn_prefix_while_preserving_search_and_coin_offsets() {
     let message = "09:25:06   SPK<Short> : [1] Panic sell";
     let line = LogLine::core(0, message.to_string());
-    let view = LineView::parse(&line, &HashSet::new(), chrono_tz::UTC);
+    let view = LineView::parse(&line, &HashSet::new(), &jiff::tz::TimeZone::UTC);
 
     assert_eq!(view.core_time(), Some("09:25:06"));
     assert_eq!(
@@ -83,19 +83,22 @@ fn core_head_clock_moves_only_the_drawn_prefix_while_preserving_search_and_coin_
     );
 
     let ordinary = LogLine::core(0, "connection restored".to_string());
-    let ordinary = LineView::parse(&ordinary, &HashSet::new(), chrono_tz::UTC);
+    let ordinary = LineView::parse(&ordinary, &HashSet::new(), &jiff::tz::TimeZone::UTC);
     assert_eq!(ordinary.msg_start(), 0);
     assert_eq!(ordinary.core_time(), None);
 
     let colons_without_digits = LogLine::core(0, "ab:cd:ef stays visible".to_string());
-    let colons_without_digits =
-        LineView::parse(&colons_without_digits, &HashSet::new(), chrono_tz::UTC);
+    let colons_without_digits = LineView::parse(
+        &colons_without_digits,
+        &HashSet::new(),
+        &jiff::tz::TimeZone::UTC,
+    );
     assert_eq!(colons_without_digits.msg_start(), 0);
     assert_eq!(colons_without_digits.core_time(), None);
 
     let multi_byte = std::panic::catch_unwind(|| {
         let line = LogLine::core(0, "12:34:5🚀 stays visible".to_string());
-        let view = LineView::parse(&line, &HashSet::new(), chrono_tz::UTC);
+        let view = LineView::parse(&line, &HashSet::new(), &jiff::tz::TimeZone::UTC);
         (view.msg_start(), view.core_time().map(str::to_string))
     });
     assert!(

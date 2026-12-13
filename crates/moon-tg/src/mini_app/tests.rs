@@ -1247,7 +1247,7 @@ fn chart_report_lookup_uses_display_id_and_carries_recorder_identity() {
     let read = |core, identity| {
         crate::report::read_mini_chart_trade_on(
             &conn,
-            chrono_tz::UTC,
+            &jiff::tz::TimeZone::UTC,
             moon_core::db::CoreNames::default(),
             core,
             identity,
@@ -1274,7 +1274,7 @@ fn chart_report_lookup_uses_display_id_and_carries_recorder_identity() {
     execution.sell_price = 1000.4;
     let dto = super::dto::trade_row_dto(
         &execution,
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
         300,
         "UNIT_01".into(),
         None,
@@ -1341,7 +1341,7 @@ fn station_row_without_display_id_resolves_by_recorder_id() {
     let read = |core, rec_id, new_rec_id| {
         crate::report::read_mini_chart_trade_on(
             &conn,
-            chrono_tz::UTC,
+            &jiff::tz::TimeZone::UTC,
             moon_core::db::CoreNames::default(),
             core,
             Ok(crate::report::TradeKey { rec_id, new_rec_id }),
@@ -1353,7 +1353,14 @@ fn station_row_without_display_id_resolves_by_recorder_id() {
         (trade.core_uid, trade.rec_id, trade.new_rec_id),
         (7, 0, 901)
     );
-    let row = super::dto::trade_row_dto(&trade, chrono_tz::UTC, 300, "UNIT_01".into(), None, true);
+    let row = super::dto::trade_row_dto(
+        &trade,
+        &jiff::tz::TimeZone::UTC,
+        300,
+        "UNIT_01".into(),
+        None,
+        true,
+    );
     assert_eq!((row.rec_id, row.new_rec_id), (0, 901));
     assert!(
         crate::report::TradeKey {
@@ -2351,12 +2358,12 @@ fn create_chat_settings_preserves_old_rows_and_enable_time() {
     let legacy = root.path("legacy.json");
     std::fs::write(&legacy, r#"{"chats":{"7":{"revision":3}}}"#).unwrap();
     store.file = NotifyFile::load(&legacy).unwrap();
-    super::settings::create_chat_settings(&mut store, 8, 1_000, chrono_tz::UTC).unwrap();
+    super::settings::create_chat_settings(&mut store, 8, 1_000, &jiff::tz::TimeZone::UTC).unwrap();
     assert_eq!(store.file.chats[&8].settings, NotifySettings::new_chat());
     assert_eq!(store.file.chats[&8].ledger.trades_enabled_utc, Some(1_000));
     let bytes = std::fs::read(&path).unwrap();
-    super::settings::create_chat_settings(&mut store, 8, 2_000, chrono_tz::UTC).unwrap();
-    super::settings::create_chat_settings(&mut store, 7, 2_000, chrono_tz::UTC).unwrap();
+    super::settings::create_chat_settings(&mut store, 8, 2_000, &jiff::tz::TimeZone::UTC).unwrap();
+    super::settings::create_chat_settings(&mut store, 7, 2_000, &jiff::tz::TimeZone::UTC).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     assert_eq!(store.file.chats[&7].settings, NotifySettings::default());
     assert_eq!(store.file.chats[&7].revision, 3);
@@ -2365,7 +2372,10 @@ fn create_chat_settings_preserves_old_rows_and_enable_time() {
     store.path = root.path("directory");
     std::fs::create_dir(&store.path).unwrap();
     let before = store.file.clone();
-    assert!(super::settings::create_chat_settings(&mut store, 9, 3_000, chrono_tz::UTC).is_err());
+    assert!(
+        super::settings::create_chat_settings(&mut store, 9, 3_000, &jiff::tz::TimeZone::UTC)
+            .is_err()
+    );
     assert_eq!(
         store.file, before,
         "a failed initial save must not publish enabled rules"
@@ -2400,7 +2410,7 @@ fn initial_settings_draft_saves_without_changing_sparse_chats() {
             draft.settings,
             &[],
             1_000,
-            chrono_tz::UTC,
+            &jiff::tz::TimeZone::UTC,
             draft.revision
         ),
         SaveResult::Saved
@@ -2432,7 +2442,7 @@ fn save_known(
         settings,
         visible,
         now_utc,
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
         revision,
     )
 }
@@ -2811,7 +2821,15 @@ fn store_settings_refuses_a_stale_revision_and_stores_a_match() {
     stale_invalid.down.after_minutes = 0;
     stale_invalid.trades.on = true;
     assert_eq!(
-        store_settings(&mut store, 9, stale_invalid, &[1], 50, chrono_tz::UTC, 1,),
+        store_settings(
+            &mut store,
+            9,
+            stale_invalid,
+            &[1],
+            50,
+            &jiff::tz::TimeZone::UTC,
+            1,
+        ),
         SaveResult::Refused(SaveFault::Stale)
     );
     assert_eq!(
@@ -2821,7 +2839,7 @@ fn store_settings_refuses_a_stale_revision_and_stores_a_match() {
             NotifySettings::default(),
             &[],
             50,
-            chrono_tz::UTC,
+            &jiff::tz::TimeZone::UTC,
             4,
         ),
         SaveResult::Refused(SaveFault::Stale)
@@ -2834,7 +2852,7 @@ fn store_settings_refuses_a_stale_revision_and_stores_a_match() {
     let mut matched = NotifySettings::default();
     matched.trades.on = true;
     assert_eq!(
-        store_settings(&mut store, 9, matched, &[], 80, chrono_tz::UTC, 2),
+        store_settings(&mut store, 9, matched, &[], 80, &jiff::tz::TimeZone::UTC, 2),
         SaveResult::Saved
     );
     assert!(store.file.chats[&9].settings.trades.on);
@@ -2848,7 +2866,7 @@ fn store_settings_refuses_a_stale_revision_and_stores_a_match() {
             NotifySettings::default(),
             &[],
             81,
-            chrono_tz::UTC,
+            &jiff::tz::TimeZone::UTC,
             0,
         ),
         SaveResult::Saved
@@ -2998,14 +3016,12 @@ fn settings_window_rows_are_checked_before_any_write() {
 /// comes at the next slot; a re-save while it stays on, and another report turning on, leave it.
 #[test]
 fn store_settings_marks_the_current_slot_when_an_auto_report_turns_on() {
-    use chrono::TimeZone;
     use moon_core::telegram::notify::AutoReport;
     let at = |hour, minute| {
-        chrono_tz::UTC
-            .with_ymd_and_hms(2026, 10, 3, hour, minute, 0)
-            .single()
+        jiff::tz::Offset::UTC
+            .to_timestamp(jiff::civil::date(2026, 10, 3).at(hour, minute, 0, 0))
             .expect("utc instant")
-            .timestamp()
+            .as_second()
     };
     let root = NotifyTemp::new("auto-slot");
     let mut store = empty_store(root.path("notifications.json"));
@@ -3227,7 +3243,13 @@ fn notification_saves_preserve_the_chat_report_view() {
             ..Default::default()
         },
     );
-    super::settings::commit_settings(&mut file, 42, Default::default(), 100, chrono_tz::UTC);
+    super::settings::commit_settings(
+        &mut file,
+        42,
+        Default::default(),
+        100,
+        &jiff::tz::TimeZone::UTC,
+    );
     assert_eq!(file.chats[&42].report_view, Some(ReportView::Groups));
 }
 

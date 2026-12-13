@@ -72,17 +72,14 @@ gpui-component = { package = "moon-ui-components", git = "https://github.com/Moo
 
 anyhow = "1"
 log = "0.4"
-# Civil date/time conversion across Report, Analytics, charts, logs, and their controls;
-# compatible Cargo resolution with MoonUI shares the NaiveDate type used by MoonDate.
+# Civil date/time conversion across Report, Analytics, charts, logs, and their controls, and the
+# IANA zones of every application-wide civil-time surface. The zone database (system zoneinfo
+# first, compiled-in copy as the fallback and on Windows) is configured once, in moon-core.
+jiff = { version = "0.2.35", default-features = false, features = ["std"] }
+# ONLY for the values of MoonUI's `MoonDateTimePicker`, whose API speaks `chrono::NaiveDateTime` /
+# `NaiveTime`: those values are passed through as they are, and `controls/date_range.rs` converts
+# them to jiff before any arithmetic. Drop it once MoonUI's picker moves off chrono.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-# IANA time zones for every application-wide civil-time surface: summer-time transitions come from
-# the tz database instead of rules of our own. The database is compiled INTO the binary, which is
-# what makes it work on Windows (no system tzdata) — and what freezes it at build time, so a zone
-# whose government moves a transition needs a dependency bump and a release.
-# `filter-by-regex` is deliberately not used: it is driven by a build-time environment variable
-# this repo has no tracked mechanism for, and it makes every zone outside the filter unparsable —
-# a live hazard, since layout.toml holds a hand-editable zone id.
-chrono-tz = "0.10"
 # Read the operating system's IANA zone once for profiles that have never chosen a display zone.
 # The exact id is persisted immediately through the normal layout path; later startups do not
 # consult the OS again unless the saved clock fields are still absent.
@@ -106,7 +103,7 @@ getrandom = "0.2"
 rust_xlsxwriter = "0.100.0"
 
 # Native Windows APIs for the DX11 renderer, window integration, audio, and crash handling.
-# Application-wide time-zone conversion is cross-platform through chrono-tz above; moon-chart
+# Application-wide time-zone conversion is cross-platform through jiff above; moon-chart
 # remains Windows-free.
 # Version 0.61 aligns with MoonUI's windows dependency to share the same windows-rs types.
 [target.'cfg(windows)'.dependencies]
@@ -134,6 +131,8 @@ windows = { version = "0.61", features = [
     "Win32_System_LibraryLoader",
     # K32EnumProcessModules/K32GetProcessMemoryInfo for the crash report (diagnostics/crash/context.rs).
     "Win32_System_ProcessStatus",
+    # GetLocalTime, the crash dump's file-name stamp (diagnostics/crash/minidump.rs).
+    "Win32_System_SystemInformation",
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
     # The CF_DIB clipboard format id.

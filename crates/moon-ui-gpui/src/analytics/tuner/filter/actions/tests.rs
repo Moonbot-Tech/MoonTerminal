@@ -48,7 +48,10 @@ fn seam_scope_expansion_omits_detect_from_the_actual_save_payload() {
 #[test]
 fn analyzer_stamp_follows_the_selected_display_zone() {
     assert_eq!(
-        analyzer_stamp(1_784_968_010, chrono_tz::Europe::Warsaw),
+        analyzer_stamp(
+            1_784_968_010,
+            &jiff::tz::TimeZone::get("Europe/Warsaw").unwrap()
+        ),
         "25.07.2026 10:26:50 (Save from analyzer)"
     );
 }

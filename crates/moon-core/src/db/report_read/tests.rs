@@ -108,7 +108,7 @@ fn a_zero_core_uid_filter_matches_no_rows_and_zero_totals() {
                 }],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let no_match = ReportFilter {
         core_uids: vec![crate::config::NO_MATCH_CORE_UID],
@@ -948,7 +948,7 @@ fn mixed_offset_row_scope_resolves_open_positions_independently_per_core() {
                 }],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let filter = ReportFilter {
         core_uids: vec![BEHIND_CORE, AHEAD_CORE],
@@ -1016,7 +1016,7 @@ fn coarse_closed_range_keeps_open_rows_outside_its_date_predicate() {
                     }],
                 ),
             ]),
-            chrono_tz::UTC,
+            jiff::tz::TimeZone::UTC,
         ),
         ..ReportFilter::default()
     };
@@ -1093,7 +1093,7 @@ fn offset_disjunction_seeks_the_index_from_the_window_not_from_zero() {
                 offset_secs: 3_600,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     // An unbounded (owner) read with one measured core: its branch plus the catch-all is the
     // two-group disjunction, factored under the coarse range when both ends are bounded.
@@ -1182,7 +1182,7 @@ fn same_offset_group_shifts_every_cores_window_bound_identically() {
                 }],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let filter = ReportFilter {
         core_uids: vec![CORE_A, CORE_B],
@@ -1250,7 +1250,7 @@ fn window_bound_stays_on_a_bare_unwrapped_closedate_column() {
                     offset_secs: 3_600,
                 }],
             )]),
-            chrono_tz::UTC,
+            jiff::tz::TimeZone::UTC,
         ),
         ..ReportFilter::default()
     };

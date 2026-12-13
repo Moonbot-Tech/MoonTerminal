@@ -8,7 +8,7 @@ use super::{
     value_to_string,
 };
 use crate::panels::common::side_word;
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::db::ReportAxis;
 use moon_ui::MoonPalette;
 use rusqlite::types::Value;
@@ -26,7 +26,7 @@ fn open_position_close_is_blank_in_grid_and_exports_before_clock_projection() {
                     offset_secs,
                 }],
             )]),
-            Tz::Europe__Warsaw,
+            jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
         );
         for value in [
             Value::Null,
@@ -42,13 +42,19 @@ fn open_position_close_is_blank_in_grid_and_exports_before_clock_projection() {
                     MoonPalette::default(),
                     &axis,
                     7,
-                    Tz::UTC
+                    &TimeZone::UTC
                 )
                 .0,
                 ""
             );
             assert_eq!(
-                crate::panels::report::export::field_text("closedate", &value, &axis, 7, Tz::UTC),
+                crate::panels::report::export::field_text(
+                    "closedate",
+                    &value,
+                    &axis,
+                    7,
+                    &TimeZone::UTC
+                ),
                 ""
             );
         }
@@ -62,13 +68,19 @@ fn open_position_close_is_blank_in_grid_and_exports_before_clock_projection() {
                 MoonPalette::default(),
                 &axis,
                 7,
-                Tz::UTC
+                &TimeZone::UTC
             )
             .0,
             "2026-09-10 14:00:00"
         );
         assert_eq!(
-            crate::panels::report::export::field_text("closedate", &closed, &axis, 7, Tz::UTC),
+            crate::panels::report::export::field_text(
+                "closedate",
+                &closed,
+                &axis,
+                7,
+                &TimeZone::UTC
+            ),
             "2026-09-10 14:00:00"
         );
     }
@@ -177,15 +189,42 @@ fn profit_abs_formats_like_profit_percent() {
     assert!(is_numeric_report_column(column));
     assert_eq!(header_for(column), column);
     assert_eq!(
-        cell(column, &Value::Real(5.0), None, palette, &axis, 0, Tz::UTC).0,
+        cell(
+            column,
+            &Value::Real(5.0),
+            None,
+            palette,
+            &axis,
+            0,
+            &TimeZone::UTC
+        )
+        .0,
         "+5.00%"
     );
     assert_eq!(
-        cell(column, &Value::Real(-2.5), None, palette, &axis, 0, Tz::UTC).0,
+        cell(
+            column,
+            &Value::Real(-2.5),
+            None,
+            palette,
+            &axis,
+            0,
+            &TimeZone::UTC
+        )
+        .0,
         "-2.50%"
     );
     assert_eq!(
-        cell(column, &Value::Null, None, palette, &axis, 0, Tz::UTC).0,
+        cell(
+            column,
+            &Value::Null,
+            None,
+            palette,
+            &axis,
+            0,
+            &TimeZone::UTC
+        )
+        .0,
         ""
     );
 }
@@ -329,7 +368,7 @@ fn cell_keeps_the_long_date_form_even_for_a_row_from_today() {
         p,
         &axis,
         0,
-        Tz::UTC,
+        &TimeZone::UTC,
     );
 
     assert_eq!(
@@ -350,9 +389,10 @@ fn only_opened_and_closed_print_seconds_and_the_exports_follow_the_grid() {
     let p = MoonPalette::default();
     // 2023-11-14 22:13:20 UTC.
     let stamp = Value::Integer(1_700_000_000);
-    let grid = |col: &str| cell(col, &stamp, None, p, &axis, 0, Tz::UTC).0;
-    let file =
-        |col: &str| crate::panels::report::export::field_text(col, &stamp, &axis, 0, Tz::UTC);
+    let grid = |col: &str| cell(col, &stamp, None, p, &axis, 0, &TimeZone::UTC).0;
+    let file = |col: &str| {
+        crate::panels::report::export::field_text(col, &stamp, &axis, 0, &TimeZone::UTC)
+    };
 
     for col in ["buydate", "closedate"] {
         assert_eq!(grid(col), "2023-11-14 22:13:20", "{col} in the grid");
@@ -362,7 +402,7 @@ fn only_opened_and_closed_print_seconds_and_the_exports_follow_the_grid() {
             "{col} in CSV, XLSX and the copy"
         );
         assert_eq!(
-            date_text(col, &stamp, &axis, 0, Tz::UTC, DateForm::Minute),
+            date_text(col, &stamp, &axis, 0, &TimeZone::UTC, DateForm::Minute),
             "2023-11-14 22:13",
             "{col} in a column too narrow for seconds"
         );
@@ -392,13 +432,13 @@ fn an_unknown_open_time_stays_blank_in_the_second_form() {
                 MoonPalette::default(),
                 &axis,
                 0,
-                Tz::UTC
+                &TimeZone::UTC
             )
             .0,
             ""
         );
         assert_eq!(
-            crate::panels::report::export::field_text("buydate", &value, &axis, 0, Tz::UTC),
+            crate::panels::report::export::field_text("buydate", &value, &axis, 0, &TimeZone::UTC),
             ""
         );
     }
@@ -413,8 +453,24 @@ fn cell_isshort_text_matches_the_shared_side_word() {
     let axis = ReportAxis::identity_core_local();
     let p = MoonPalette::default();
 
-    let (short_text, _) = cell("isshort", &Value::Integer(1), None, p, &axis, 0, Tz::UTC);
-    let (long_text, _) = cell("isshort", &Value::Integer(0), None, p, &axis, 0, Tz::UTC);
+    let (short_text, _) = cell(
+        "isshort",
+        &Value::Integer(1),
+        None,
+        p,
+        &axis,
+        0,
+        &TimeZone::UTC,
+    );
+    let (long_text, _) = cell(
+        "isshort",
+        &Value::Integer(0),
+        None,
+        p,
+        &axis,
+        0,
+        &TimeZone::UTC,
+    );
 
     assert_eq!(short_text, side_word(true));
     assert_eq!(long_text, side_word(false));
@@ -430,7 +486,16 @@ fn cell_isshort_text_matches_the_shared_side_word() {
 fn market_deltas_print_at_most_two_places() {
     let axis = ReportAxis::identity_core_local();
     let text = |col: &str, value: Value| {
-        cell(col, &value, None, MoonPalette::default(), &axis, 0, Tz::UTC).0
+        cell(
+            col,
+            &value,
+            None,
+            MoonPalette::default(),
+            &axis,
+            0,
+            &TimeZone::UTC,
+        )
+        .0
     };
     for (raw, shown) in [
         (424.19039569, "424.19"),
@@ -460,7 +525,16 @@ fn market_deltas_print_at_most_two_places() {
 fn turnover_columns_print_moonbots_report_ladder() {
     let axis = ReportAxis::identity_core_local();
     let text = |col: &str, value: Value| {
-        cell(col, &value, None, MoonPalette::default(), &axis, 0, Tz::UTC).0
+        cell(
+            col,
+            &value,
+            None,
+            MoonPalette::default(),
+            &axis,
+            0,
+            &TimeZone::UTC,
+        )
+        .0
     };
     for col in ["hvol", "hvolf", "dvol"] {
         assert_eq!(text(col, Value::Real(188_790_000.0)), "188.8 m", "{col}");

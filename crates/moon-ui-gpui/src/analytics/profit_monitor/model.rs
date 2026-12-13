@@ -3,8 +3,8 @@
 use std::cmp::Ordering as SortOrdering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Datelike, Utc};
-use chrono_tz::Tz;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use moon_core::session::CoreId;
 use rust_i18n::t;
 
@@ -153,8 +153,8 @@ impl MonitorPeriod {
     ///
     /// Returns:
     ///     Inclusive lower and exclusive upper bound.
-    pub(super) fn range_at(self, now: DateTime<Utc>, zone: Tz) -> (i64, i64) {
-        let today = now.with_timezone(&zone).date_naive();
+    pub(super) fn range_at(self, now: Timestamp, zone: &TimeZone) -> (i64, i64) {
+        let today = zone.to_datetime(now).date();
         let shift = |days| moon_core::util::display_time::shift_date(today, days);
         let start = |date| {
             moon_core::util::display_time::day_start(date, zone)
@@ -170,13 +170,10 @@ impl MonitorPeriod {
             Self::Today => (today_start, tomorrow),
             Self::Yesterday => (shifted(-1), today_start),
             Self::CurWeek => {
-                let week_start = shift(-i64::from(today.weekday().num_days_from_monday()));
+                let week_start = shift(-i64::from(today.weekday().to_monday_zero_offset()));
                 (start(week_start), tomorrow)
             }
-            Self::CurMonth => {
-                let month_start = today.with_day(1).unwrap_or(today);
-                (start(month_start), tomorrow)
-            }
+            Self::CurMonth => (start(today.first_of_month()), tomorrow),
             Self::LastMonth => {
                 let (prev_month_start_date, cur_month_start_date) =
                     moon_core::util::display_time::prev_and_cur_month_start(today);
@@ -184,13 +181,7 @@ impl MonitorPeriod {
                 // longer previous month (28/29/30/31 days) needs no explicit length check.
                 (start(prev_month_start_date), start(cur_month_start_date))
             }
-            Self::CurYear => {
-                let year_start = today
-                    .with_month(1)
-                    .and_then(|date| date.with_day(1))
-                    .unwrap_or(today);
-                (start(year_start), tomorrow)
-            }
+            Self::CurYear => (start(today.first_of_year()), tomorrow),
             Self::Days7 => (shifted(-6), tomorrow),
             Self::Days30 => (shifted(-29), tomorrow),
             Self::Days365 => (shifted(-364), tomorrow),
@@ -558,7 +549,7 @@ pub(super) fn duration_until_wall_clock_boundary(now: SystemTime, interval_ms: u
 ///     Next local midnight for every bounded preset, or `None` for `All`.
 pub(super) fn duration_until_period_refresh(
     period: MonitorPeriod,
-    zone: Tz,
+    zone: &TimeZone,
     now: SystemTime,
 ) -> Option<Duration> {
     match period {
@@ -574,7 +565,7 @@ pub(super) fn duration_until_period_refresh(
         | MonitorPeriod::Days365 => {
             let since_epoch = now.duration_since(UNIX_EPOCH).ok()?;
             let now_utc =
-                DateTime::from_timestamp_millis(i64::try_from(since_epoch.as_millis()).ok()?)?;
+                Timestamp::from_millisecond(i64::try_from(since_epoch.as_millis()).ok()?).ok()?;
             let (_, next_midnight) = MonitorPeriod::Today.range_at(now_utc, zone);
             let target_ms = u128::try_from(next_midnight).ok()?.saturating_mul(1_000);
             let remaining_ms = target_ms.saturating_sub(since_epoch.as_millis()).max(1);

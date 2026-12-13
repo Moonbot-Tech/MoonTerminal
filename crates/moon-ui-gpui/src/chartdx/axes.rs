@@ -2,11 +2,11 @@
 
 use std::sync::{LazyLock, RwLock};
 
-use chrono::{LocalResult, TimeZone as _};
-use chrono_tz::Tz;
+use jiff::tz::{AmbiguousOffset, TimeZone};
+use moon_core::util::display_time::{wall_from_millis, wall_millis};
 
 /// Process-wide display zone mirrored from the single persisted header-clock selection.
-static DISPLAY_ZONE: LazyLock<RwLock<Tz>> = LazyLock::new(|| RwLock::new(Tz::UTC));
+static DISPLAY_ZONE: LazyLock<RwLock<TimeZone>> = LazyLock::new(|| RwLock::new(TimeZone::UTC));
 
 /// Publish a selected display zone to retained chart renderers.
 ///
@@ -15,9 +15,9 @@ static DISPLAY_ZONE: LazyLock<RwLock<Tz>> = LazyLock::new(|| RwLock::new(Tz::UTC
 ///
 /// Returns:
 ///     Nothing; subsequent chart text preparation reads the published zone.
-pub fn set_display_zone(zone: Tz) {
+pub fn set_display_zone(zone: &TimeZone) {
     if let Ok(mut current) = DISPLAY_ZONE.write() {
-        *current = zone;
+        *current = zone.clone();
     }
 }
 
@@ -25,8 +25,11 @@ pub fn set_display_zone(zone: Tz) {
 ///
 /// Returns:
 ///     Published IANA zone, or UTC after lock poisoning.
-pub fn display_zone() -> Tz {
-    DISPLAY_ZONE.read().map(|zone| *zone).unwrap_or(Tz::UTC)
+pub fn display_zone() -> TimeZone {
+    DISPLAY_ZONE
+        .read()
+        .map(|zone| zone.clone())
+        .unwrap_or(TimeZone::UTC)
 }
 
 /// Return selected-zone civil boundaries that fall inside one chart window.
@@ -41,7 +44,7 @@ pub fn display_zone() -> Tz {
 /// Returns:
 ///     UTC instants whose selected-zone wall clocks land on the requested round boundaries.
 pub fn aligned_ticks_ms(left_ms: f64, right_ms: f64, step_ms: f64) -> Vec<f64> {
-    aligned_ticks_ms_in_zone(left_ms, right_ms, step_ms, display_zone())
+    aligned_ticks_ms_in_zone(left_ms, right_ms, step_ms, &display_zone())
 }
 
 /// Calculate chart ticks against an explicit zone so DST behavior is deterministic in tests.
@@ -54,7 +57,12 @@ pub fn aligned_ticks_ms(left_ms: f64, right_ms: f64, step_ms: f64) -> Vec<f64> {
 ///
 /// Returns:
 ///     Deduplicated UTC instants for valid civil boundaries inside the window.
-fn aligned_ticks_ms_in_zone(left_ms: f64, right_ms: f64, step_ms: f64, zone: Tz) -> Vec<f64> {
+fn aligned_ticks_ms_in_zone(
+    left_ms: f64,
+    right_ms: f64,
+    step_ms: f64,
+    zone: &TimeZone,
+) -> Vec<f64> {
     let left = left_ms as i64;
     let right = right_ms as i64;
     let step = step_ms.round() as i64;
@@ -65,7 +73,9 @@ fn aligned_ticks_ms_in_zone(left_ms: f64, right_ms: f64, step_ms: f64, zone: Tz)
         return Vec::new();
     };
     // Wall-clock milliseconds: the local reading of the left edge, counted as if it were UTC.
-    let local_axis = local_left.naive_local().and_utc().timestamp_millis();
+    let Some(local_axis) = wall_millis(local_left) else {
+        return Vec::new();
+    };
     match moon_chart::axes::calendar_months(step_ms / 1000.0) {
         Some(months) => resolve_boundaries(
             month_boundaries(local_axis, months),
@@ -113,17 +123,16 @@ const MIDNIGHT_GAP_PROBE_MS: i64 = 15 * 60_000;
 /// Returns:
 ///     Wall-clock milliseconds of each boundary, ascending.
 fn month_boundaries(local_axis: i64, months: u32) -> impl Iterator<Item = i64> {
-    use chrono::Datelike as _;
     let step = i64::from(months.max(1));
     let first_of = |index: i64| {
-        let year = i32::try_from(index.div_euclid(12)).ok()?;
-        let month = u32::try_from(index.rem_euclid(12)).ok()? + 1;
-        chrono::NaiveDate::from_ymd_opt(year, month, 1)
-            .and_then(|date| date.and_hms_opt(0, 0, 0))
-            .map(|midnight| midnight.and_utc().timestamp_millis())
+        let year = i16::try_from(index.div_euclid(12)).ok()?;
+        let month = i8::try_from(index.rem_euclid(12)).ok()? + 1;
+        jiff::civil::Date::new(year, month, 1)
+            .ok()
+            .and_then(|date| wall_millis(date.to_datetime(jiff::civil::Time::midnight())))
     };
-    let start = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(local_axis).map(|value| {
-        let index = i64::from(value.year()) * 12 + i64::from(value.month0());
+    let start = wall_from_millis(local_axis).map(|value| {
+        let index = i64::from(value.year()) * 12 + i64::from(value.month() - 1);
         let index = index.div_euclid(step) * step;
         if first_of(index).is_some_and(|ms| ms < local_axis) {
             index + step
@@ -155,34 +164,43 @@ fn resolve_boundaries(
     boundaries: impl Iterator<Item = i64>,
     left: i64,
     right: i64,
-    zone: Tz,
+    zone: &TimeZone,
     whole_days: bool,
 ) -> Vec<f64> {
+    // The UTC instant(s) of one wall-clock millisecond value: one, two across a fall-back fold,
+    // none inside a spring-forward gap.
     let resolve = |boundary: i64| {
-        chrono::DateTime::<chrono::Utc>::from_timestamp_millis(boundary)
-            .map(|value| zone.from_local_datetime(&value.naive_utc()))
+        let local = wall_from_millis(boundary)?;
+        let unix = |offset: jiff::tz::Offset| {
+            offset
+                .to_timestamp(local)
+                .ok()
+                .map(jiff::Timestamp::as_millisecond)
+        };
+        Some(match zone.to_ambiguous_timestamp(local).offset() {
+            AmbiguousOffset::Unambiguous { offset } => [unix(offset), None],
+            AmbiguousOffset::Fold { before, after } => [unix(before), unix(after)],
+            AmbiguousOffset::Gap { .. } => [None, None],
+        })
     };
     let mut ticks = Vec::new();
     for boundary in boundaries.take(4096) {
         let Some(mut resolved) = resolve(boundary) else {
             break;
         };
-        if whole_days && matches!(resolved, LocalResult::None) {
+        if whole_days && resolved[0].is_none() {
             let mut probe = MIDNIGHT_GAP_PROBE_MS;
-            while matches!(resolved, LocalResult::None) && probe <= MIDNIGHT_GAP_SEARCH_MS {
-                resolved = resolve(boundary + probe).unwrap_or(LocalResult::None);
+            while resolved[0].is_none() && probe <= MIDNIGHT_GAP_SEARCH_MS {
+                resolved = resolve(boundary + probe).unwrap_or([None, None]);
                 probe += MIDNIGHT_GAP_PROBE_MS;
             }
         }
         let candidates = match resolved {
-            LocalResult::Single(value) => [Some(value.timestamp_millis()), None],
-            LocalResult::Ambiguous(first, second) => {
-                let first = first.timestamp_millis();
-                let second = second.timestamp_millis();
+            [Some(first), Some(second)] => {
                 let later = (!whole_days).then_some(first.max(second));
                 [Some(first.min(second)), later]
             }
-            LocalResult::None => [None, None],
+            single => single,
         };
         if candidates[0].is_some_and(|unix| unix > right) {
             break;
@@ -210,7 +228,7 @@ fn resolve_boundaries(
 pub fn format_clock_dated(unix_ms: f64, with_seconds: bool, now_ms: f64) -> String {
     moon_core::util::display_time::format_chart_clock(
         unix_ms as i64,
-        display_zone(),
+        &display_zone(),
         with_seconds,
         now_ms as i64,
     )
@@ -225,7 +243,7 @@ pub fn format_clock_dated(unix_ms: f64, with_seconds: bool, now_ms: f64) -> Stri
 /// Returns:
 ///     The date caption.
 pub fn format_date_caption(unix_ms: f64) -> String {
-    moon_core::util::display_time::format_chart_date(unix_ms as i64, display_zone())
+    moon_core::util::display_time::format_chart_date(unix_ms as i64, &display_zone())
 }
 
 /// Format a chart instant in the selected zone WITH milliseconds, adding a date outside
@@ -241,7 +259,7 @@ pub fn format_date_caption(unix_ms: f64) -> String {
 /// Returns:
 ///     Selected-zone `HH:MM:SS.mmm` label, optionally prefixed by `DD.MM`.
 pub fn format_clock_dated_ms(unix_ms: i64, now_ms: i64) -> String {
-    moon_core::util::display_time::format_chart_clock_ms(unix_ms, display_zone(), now_ms)
+    moon_core::util::display_time::format_chart_clock_ms(unix_ms, &display_zone(), now_ms)
 }
 
 /// Format the short caption of a millisecond-step mark between two whole seconds: `.250`.

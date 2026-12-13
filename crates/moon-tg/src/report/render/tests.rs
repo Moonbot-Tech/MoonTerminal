@@ -64,7 +64,7 @@ fn exchanges_page() -> Page {
         request,
         from: 0,
         to: 1,
-        zone: chrono_tz::UTC,
+        zone: jiff::tz::TimeZone::UTC,
         total: money(&[
             (USDT, -193.03, 1, 1, -193.03),
             (USDC, 212.40, 11, 11, 212.35),

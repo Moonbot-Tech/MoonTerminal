@@ -67,7 +67,7 @@ fn normalized_strategy_groups_match_the_unfenced_reference() {
                                 offset_secs: 3600,
                             }],
                         )]),
-                        chrono_tz::UTC,
+                        jiff::tz::TimeZone::UTC,
                     ),
                     from: -1,
                     to: 20_000,
@@ -134,7 +134,7 @@ fn reference_with_raw(src: &str, raw_src: Option<&str>) -> String {
 /// The report scope every case here uses: all cores, all history, no filters.
 fn q() -> Query {
     Query {
-        axis: crate::db::ReportAxis::from_measured(Default::default(), chrono_tz::UTC),
+        axis: crate::db::ReportAxis::from_measured(Default::default(), jiff::tz::TimeZone::UTC),
         previous_period_basis: Default::default(),
         from: 0,
         to: i64::MAX,

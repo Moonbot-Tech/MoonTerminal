@@ -92,7 +92,7 @@ impl RenderOnce for Phone {
                                 div()
                                     .text_center()
                                     .text_color(rgba_from(p.text_muted, 1.0))
-                                    .child(local_clock().format("%d.%m.%Y").to_string()),
+                                    .child(local_clock().strftime("%d.%m.%Y").to_string()),
                             )
                             .child(
                                 v_flex()
@@ -112,7 +112,7 @@ impl RenderOnce for Phone {
                                         div()
                                             .text_right()
                                             .text_color(rgba_from(p.text_muted, 1.0))
-                                            .child(local_clock().format("%H:%M").to_string()),
+                                            .child(local_clock().strftime("%H:%M").to_string()),
                                     ),
                             ),
                     ),
@@ -358,14 +358,15 @@ fn report_table(table: &PreviewTable, window: &Window, cx: &App) -> AnyElement {
     body.into_any_element()
 }
 
-/// Use the shared safe system offset rather than Chrono's fallible Windows Local path.
-fn local_clock() -> chrono::DateTime<chrono::Utc> {
+/// This machine's wall clock now, from the shared safe system offset (`local_utc_offset_ms`).
+fn local_clock() -> jiff::civil::DateTime {
     let now_ms = moon_core::util::time::now_unix_ms_i64();
     // A picture of the interface should not differ from the last one by the minute it was taken in.
     #[cfg(uidoc)]
     let now_ms = crate::uidoc::steady_clock_ms(now_ms);
     let millis = now_ms.saturating_add(moon_core::util::time::local_utc_offset_ms());
-    chrono::DateTime::from_timestamp_millis(millis).unwrap_or(chrono::DateTime::UNIX_EPOCH)
+    let now = jiff::Timestamp::from_millisecond(millis).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    jiff::tz::Offset::UTC.to_datetime(now)
 }
 
 #[cfg(test)]

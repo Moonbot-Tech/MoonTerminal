@@ -191,7 +191,7 @@ pub(super) struct ProblemsModel {
     pub(super) core_names: Rc<HashMap<CoreId, String>>,
     pub(super) scope: problems::ProblemsScope,
     pub(super) picked: Option<CoreId>,
-    pub(super) zone: chrono_tz::Tz,
+    pub(super) zone: jiff::tz::TimeZone,
     /// [`problems::mark_signature`] of `rows`, so the read-mark's early-out costs nothing.
     pub(super) mark_sig: u64,
 }
@@ -233,7 +233,7 @@ pub(super) struct UpdatesModel {
     pub(super) history_newest: Rc<Vec<bool>>,
     pub(super) phases: Rc<HashMap<CoreId, CoreUpdatePhase>>,
     pub(super) server_names: Rc<HashMap<IpAddr, String>>,
-    pub(super) zone: chrono_tz::Tz,
+    pub(super) zone: jiff::tz::TimeZone,
 }
 
 /// Plan counts for the footer: how many cores either bulk button would enqueue.
@@ -623,7 +623,7 @@ impl CoreStatusView {
         // silence, for the same reason a silent core is named. Only the rows that survive the cut
         // are cloned.
         let truncated =
-            problems::order_and_cap(&mut refs, &sort_key, sort_ascending, &core_names, zone);
+            problems::order_and_cap(&mut refs, &sort_key, sort_ascending, &core_names, &zone);
         let rows: Vec<problems::ProblemRow> = refs
             .into_iter()
             .map(|row| problems::ProblemRow {

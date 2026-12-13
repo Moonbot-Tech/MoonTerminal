@@ -586,10 +586,10 @@ impl StrategiesView {
     /// The period the profits and trades cover — the Analytics presets.
     fn distribution_period_dropdown(&self, cx: &Context<Self>) -> AnyElement {
         let view = cx.entity();
-        let zone = self.display_zone;
+        let zone = self.display_zone.clone();
         let items = Period::ALL.into_iter().map(|period| {
             let view = view.clone();
-            MoonMenuItem::with_key(period.id(), period.title(zone)).on_click(
+            MoonMenuItem::with_key(period.id(), period.title(&zone)).on_click(
                 move |_, _window, app| {
                     view.update(app, |this, cx| {
                         this.dist.stats.period = period;
@@ -599,7 +599,7 @@ impl StrategiesView {
             )
         });
         MoonDropdown::new("strat-dist-period")
-            .label(self.dist.stats.period.title(zone))
+            .label(self.dist.stats.period.title(&zone))
             .trigger_caret(true)
             .trigger_variant(MoonButtonVariant::Soft)
             .trigger_size(MoonButtonSize::density(cx))

@@ -220,9 +220,9 @@ fn build_label() -> String {
 /// overwrite each other; the logs folder when the platform names no Downloads folder.
 fn save(text: &str) -> Result<PathBuf, String> {
     let now = moon_core::util::now_unix_ms_i64();
-    let stamp = chrono::DateTime::from_timestamp_millis(now)
-        .map(|t| t.format("%Y%m%d-%H%M%S").to_string())
-        .unwrap_or_else(|| now.to_string());
+    let stamp = jiff::Timestamp::from_millisecond(now)
+        .map(|t| t.strftime("%Y%m%d-%H%M%S").to_string())
+        .unwrap_or_else(|_| now.to_string());
     let name = format!("moonterminal-tuner-report-{stamp}.txt");
     let path = moon_core::config::paths::user_download_path(&name)
         .unwrap_or_else(|| moon_core::config::paths::logs_dir().join(&name));

@@ -234,7 +234,7 @@ fn clipboard_tsv_uses_visual_column_and_row_order_without_embedded_delimiters() 
         &indices,
         &selection,
         &moon_core::db::ReportAxis::identity_core_local(),
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
     );
 
     assert_eq!(

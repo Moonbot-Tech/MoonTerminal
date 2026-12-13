@@ -78,7 +78,7 @@ fn the_trade_pass_agrees_with_report_totals_on_a_real_replica() {
             date_to: Some((to - 1).div_euclid(1000)),
             emulator: Some(false),
             rows: crate::db::RowScope::Closed,
-            axis: crate::db::ReportAxis::load(&snapshot, chrono_tz::UTC).unwrap(),
+            axis: crate::db::ReportAxis::load(&snapshot, &jiff::tz::TimeZone::UTC).unwrap(),
             ..Default::default()
         },
     )

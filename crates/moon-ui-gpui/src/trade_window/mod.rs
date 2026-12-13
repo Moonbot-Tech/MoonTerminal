@@ -786,7 +786,7 @@ impl TradeWindowView {
             &self
                 .backend
                 .read(cx)
-                .report_axis(crate::chartdx::axes::display_zone()),
+                .report_axis(&crate::chartdx::axes::display_zone()),
         );
         let fitted = if self.fit_trade && self.fit_engaged {
             self.fit_frame
@@ -1016,7 +1016,7 @@ impl TradeWindowView {
             &self
                 .backend
                 .read(cx)
-                .report_axis(crate::chartdx::axes::display_zone()),
+                .report_axis(&crate::chartdx::axes::display_zone()),
         );
         let Some(window) = replay_window_ms(
             buy_utc_ms,

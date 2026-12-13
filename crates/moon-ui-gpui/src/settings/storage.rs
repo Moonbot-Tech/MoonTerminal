@@ -725,30 +725,32 @@ fn first_failure(info: &StorageInfo) -> Option<(String, String)> {
 /// "Сжатие и бэкап — сами, раз в сутки в 14:00. Последний бэкап: …": the coordinator's noon-UTC
 /// slot in the local clock, and the newest completed backup.
 fn maint_text(last_backup_ms: Option<i64>) -> String {
-    use chrono::{Local, TimeZone, Utc};
-    let noon = Utc
-        .from_utc_datetime(
-            &Utc::now()
-                .date_naive()
-                .and_hms_opt(12, 0, 0)
-                .unwrap_or_default(),
+    use jiff::tz::{Offset, TimeZone};
+    // The machine's own zone, with the offset of each instant, summer time included.
+    let local = crate::chrome::clock::system_zone().unwrap_or(TimeZone::UTC);
+    let now = jiff::Timestamp::now();
+    let noon = Offset::UTC
+        .to_timestamp(
+            Offset::UTC
+                .to_datetime(now)
+                .date()
+                .to_datetime(jiff::civil::Time::constant(12, 0, 0, 0)),
         )
-        .with_timezone(&Local);
-    let auto = t!(
-        "storage.auto_maint",
-        time = noon.format("%H:%M").to_string()
-    );
-    let last = match last_backup_ms.and_then(|ms| Local.timestamp_millis_opt(ms).single()) {
-        Some(at) if at.date_naive() == Local::now().date_naive() => t!(
-            "storage.last_backup",
-            when = t!("storage.today", time = at.format("%H:%M").to_string())
-        ),
-        Some(at) => t!(
-            "storage.last_backup",
-            when = at.format("%d.%m.%Y %H:%M").to_string()
-        ),
-        None => t!("storage.no_backup_yet"),
-    };
+        .map(|noon| local.to_datetime(noon).strftime("%H:%M").to_string())
+        .unwrap_or_default();
+    let auto = t!("storage.auto_maint", time = noon);
+    let last =
+        match last_backup_ms.and_then(|ms| moon_core::util::display_time::at_millis(ms, &local)) {
+            Some(at) if at.date() == local.to_datetime(now).date() => t!(
+                "storage.last_backup",
+                when = t!("storage.today", time = at.strftime("%H:%M").to_string())
+            ),
+            Some(at) => t!(
+                "storage.last_backup",
+                when = at.strftime("%d.%m.%Y %H:%M").to_string()
+            ),
+            None => t!("storage.no_backup_yet"),
+        };
     format!("{auto} {last}")
 }
 

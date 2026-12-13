@@ -12,7 +12,7 @@ use moon_market_record::fetch::archive::{self, ArchiveStorage};
 
 pub use moon_market_record::fetch::archive::{ArchiveError, ArchiveFill};
 pub(crate) use moon_market_record::fetch::archive::{
-    next_retry_at, publication_pending, transport, utc_days, with_pacing,
+    next_retry_at, publication_pending, transport, utc_days, utc_midnight_ms, with_pacing,
 };
 
 type DiskGuard = fn() -> Option<u64>;

@@ -1224,7 +1224,7 @@ impl AnalyticsView {
         Period::ALL
             .into_iter()
             .map(|per| {
-                let title = per.title(self.display_zone);
+                let title = per.title(&self.display_zone);
                 let natural_width = MoonSegmentItem::new("", title.clone())
                     .fit_width(cx, 0.0, f32::MAX)
                     .resolved_width();
@@ -1293,7 +1293,7 @@ impl AnalyticsView {
             .into_iter()
             .map(|per| {
                 let view = view.clone();
-                let title = per.title(self.display_zone);
+                let title = per.title(&self.display_zone);
                 MoonMenuItem::with_key(per.id(), title)
                     .selected(active == per)
                     .on_click(move |_, window, app| {
@@ -1302,7 +1302,7 @@ impl AnalyticsView {
             })
             .collect();
         MoonDropdown::new("an-period-presets-dd")
-            .label(active.title(self.display_zone))
+            .label(active.title(&self.display_zone))
             .trigger_caret(true)
             .trigger_variant(MoonButtonVariant::Soft)
             .trigger_size(MoonButtonSize::density(cx))

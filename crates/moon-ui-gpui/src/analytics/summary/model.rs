@@ -413,7 +413,7 @@ const DAY_SECS: i64 = 86_400;
 ///
 /// Returns:
 ///     At most five insights; empty only for an empty period.
-pub(in crate::analytics) fn insights(d: &Summary, zone: chrono_tz::Tz) -> Vec<Insight> {
+pub(in crate::analytics) fn insights(d: &Summary, zone: &jiff::tz::TimeZone) -> Vec<Insight> {
     let cur = &d.cur;
     let mut out = Vec::with_capacity(5);
     let share = |part: f64, whole: f64| fmt::pct(part / whole * 100.0, 0).map(|(s, _)| s);

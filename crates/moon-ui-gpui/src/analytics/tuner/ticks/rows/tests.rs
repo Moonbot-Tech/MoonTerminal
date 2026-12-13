@@ -121,7 +121,7 @@ fn unpublished_rows_are_offered_by_reload_and_marked_fetching() {
 fn covered_short_tails_are_fetchable_only_while_a_source_can_extend_them() {
     use super::super::state::RowAddress;
     use std::sync::Arc;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = jiff::Timestamp::now().as_millisecond();
     let day = 86_400_000;
     let mut row = DealRow {
         deal: deal(91, now - 21 * day, 100.0, 101.0, false),
@@ -908,7 +908,7 @@ fn parameter_selection_survives_restart_and_scope_changes() {
 #[test]
 fn a_reload_carries_only_the_trade_it_judged() {
     let before = deal(7, 1_000, 100.0, 101.0, false);
-    assert!(super::super::load::carryable(&before, &before.clone()));
+    assert!(super::super::load::carryable(&before, &before));
     let mut moved = before.clone();
     moved.close_ms += 1;
     assert!(!super::super::load::carryable(&before, &moved));
@@ -1240,7 +1240,7 @@ fn heavy_rows(n: usize) -> Vec<DealRow> {
             })
         })
         .collect();
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = jiff::Timestamp::now().as_millisecond();
     (0..n)
         .map(|i| {
             let mut d = deal(
@@ -1383,7 +1383,7 @@ fn scale_probe_ticks_render_passes() {
         });
         let readiness = time_ms(10, || {
             std::hint::black_box(data.readiness(
-                chrono::Utc::now().timestamp_millis(),
+                jiff::Timestamp::now().as_millisecond(),
                 super::super::tail::effective_s(),
             ));
         });

@@ -49,7 +49,7 @@ impl TradeLine {
 ///
 /// Returns:
 ///     Render-ready rows whose visible and copied clocks use `zone`.
-pub(super) fn build_lines(lines: Vec<LogLine>, zone: chrono_tz::Tz) -> Vec<TradeLine> {
+pub(super) fn build_lines(lines: Vec<LogLine>, zone: &jiff::tz::TimeZone) -> Vec<TradeLine> {
     lines
         .into_iter()
         .map(|line| {
@@ -75,7 +75,7 @@ pub(super) fn build_lines(lines: Vec<LogLine>, zone: chrono_tz::Tz) -> Vec<Trade
 ///
 /// Returns:
 ///     Nothing; clocks and their width budgets are updated in place.
-pub(super) fn rezone_lines(lines: &mut [TradeLine], zone: chrono_tz::Tz) {
+pub(super) fn rezone_lines(lines: &mut [TradeLine], zone: &jiff::tz::TimeZone) {
     for line in lines {
         line.clock = moon_core::util::display_time::format_utc_millis_clock(&line.utc_ts, zone);
         line.width_chars = line.clock.chars().count() + 1 + line.msg.chars().count();

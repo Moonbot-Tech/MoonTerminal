@@ -149,7 +149,7 @@ pub fn edit_date_now(now_ms: i64, core_offset_secs: Option<i32>) -> String {
         i64::from(s) * 1000
     });
     let wall_secs = now_ms.saturating_add(offset_ms).div_euclid(1000);
-    moon_core::util::display_time::format_minute(wall_secs, chrono_tz::Tz::UTC)
+    moon_core::util::display_time::format_minute(wall_secs, &jiff::tz::TimeZone::UTC)
 }
 
 /// Return distinct folder names the core will split, in first-seen order.

@@ -258,7 +258,7 @@ fn new_view(
         &record,
         &owner
             .read(vcx)
-            .report_axis(crate::chartdx::axes::display_zone()),
+            .report_axis(&crate::chartdx::axes::display_zone()),
     );
     // The chart's time origin sits at the ENTRY, not at the moment the window opens. GPU geometry
     // is f32 milliseconds from this origin, whose step grows with the distance: a deal a week old
@@ -326,7 +326,7 @@ fn new_view(
             &record,
             &owner
                 .read(pcx)
-                .report_axis(crate::chartdx::axes::display_zone()),
+                .report_axis(&crate::chartdx::axes::display_zone()),
         );
         // The trade itself, by the one opening rule `publish` and "Show trade" apply too.
         if let Some(((start_ms, end_ms), pad)) =

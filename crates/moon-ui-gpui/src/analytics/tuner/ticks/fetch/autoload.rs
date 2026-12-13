@@ -417,7 +417,7 @@ fn start_pass(
 ) -> bool {
     let resolver = FetchResolver::of(backend);
     let defaults = strategy_field_defaults(backend);
-    let axis = backend.report_axis(chrono_tz::UTC);
+    let axis = backend.report_axis(&jiff::tz::TimeZone::UTC);
     let attempt = attempts + 1;
     // A thread of its own, not the background executor: the station's round trips are blocking
     // SSH and may take minutes over a month of trades.

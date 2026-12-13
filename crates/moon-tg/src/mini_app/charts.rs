@@ -215,7 +215,7 @@ pub(super) fn mini_trade_ticks(
             cached
                 .map(Ok)
                 .unwrap_or_else(|| {
-                    crate::report::read_mini_chart_trade(zone, names, core, Ok(key))
+                    crate::report::read_mini_chart_trade(&zone, names, core, Ok(key))
                         .map_err(|_| MiniAppApiError::ReadFailed)
                         .and_then(|trade| trade.ok_or(MiniAppApiError::NotFound))
                 })
@@ -768,7 +768,7 @@ pub(super) fn mini_order_ticks(
             let trade = if closing {
                 if let Some(snapshot) = &snapshot {
                     crate::report::read_mini_chart_trade(
-                        zone,
+                        &zone,
                         names,
                         core,
                         Err((snapshot.coin.clone(), snapshot.entry_ms)),
@@ -823,7 +823,7 @@ pub(super) fn mini_order_ticks(
                     }
                     dto.trade = trade
                         .as_ref()
-                        .map(|trade| trade_dto(host, &core_quotes(&host.config().servers), &mut Default::default(), zone, now / 1000, trade));
+                        .map(|trade| trade_dto(host, &core_quotes(&host.config().servers), &mut Default::default(), &zone, now / 1000, trade));
                     dto
                 })
             });
@@ -954,7 +954,7 @@ pub(super) fn mini_coin_ticks(
                 prints.iter().map(liquidation_dto).collect()
             });
             dto.session_usd = session_from_ms.and_then(|from_ms| {
-                session_usd(core, &coin, &deal_ids, from_ms, now, zone, &names)
+                session_usd(core, &coin, &deal_ids, from_ms, now, &zone, &names)
             });
             for (id, name, row) in &orders {
                 let control = LineControl {
@@ -965,7 +965,7 @@ pub(super) fn mini_coin_ticks(
             }
             let window_from = coin_deal_from(tf, now);
             let trades = crate::report::read_mini_trades(
-                zone, TelegramReportAccess::Viewer(deal_ids), names, 50,
+                &zone, TelegramReportAccess::Viewer(deal_ids), names, 50,
                 Some(crate::report::MiniTradeWindow {
                     coin: coin.clone(), from: window_from.saturating_add(999).div_euclid(1000),
                     to: now.div_euclid(1000),
@@ -1538,7 +1538,7 @@ fn session_usd(
     deal_ids: &[u64],
     from_ms: i64,
     now_ms: i64,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     names: &CoreNames,
 ) -> Option<f64> {
     if !deal_ids.contains(&core) {

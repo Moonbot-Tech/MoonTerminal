@@ -125,7 +125,7 @@ impl Render for ChartPanel {
             // Only fetch the shared axis when the signature's revision has moved.
             let report_axis = (self.applied_report_axis_rev
                 != Some(self.settings_sig.report_axis_rev))
-            .then(|| b.report_axis_arc(crate::chartdx::axes::display_zone()));
+            .then(|| b.report_axis_arc(&crate::chartdx::axes::display_zone()));
             (
                 theme,
                 (orders, draw_take_profit, show_position_age),

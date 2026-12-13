@@ -139,7 +139,7 @@ struct StratMetricWidths {
 pub struct AnalyticsView {
     backend: Entity<Backend>,
     /// User-selected zone applied to all civil Analytics periods and timestamps.
-    display_zone: chrono_tz::Tz,
+    display_zone: jiff::tz::TimeZone,
     /// The measured time axis this window reads replicated timestamps on, cached.
     ///
     /// This window is ONE gpui entity with none of the shell's repaint throttles, so any work in

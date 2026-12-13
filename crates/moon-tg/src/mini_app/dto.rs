@@ -1,6 +1,6 @@
 //! Mapping the session's and the replica's rows onto the Mini App's JSON.
 
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::db::QuoteBreakdown;
 use moon_core::feed::order_math::{MONEY_DECIMALS, pct_to_entry, pnl_at_mark, position_qty};
 use moon_core::feed::{ConnStatus, OrderRow};
@@ -225,7 +225,7 @@ pub(super) fn trade_dto(
     host: &dyn TgHost,
     quotes: &HashMap<u64, String>,
     markets: &mut HashMap<(u64, String), Option<String>>,
-    zone: Tz,
+    zone: &TimeZone,
     now_secs: i64,
     trade: &MiniTrade,
 ) -> TradeDto {
@@ -259,7 +259,7 @@ pub(super) fn trade_dto(
 /// Build the wire row from recorded executions independently of host display lookups.
 pub(super) fn trade_row_dto(
     trade: &MiniTrade,
-    zone: Tz,
+    zone: &TimeZone,
     now_secs: i64,
     exchange: String,
     strategy: Option<String>,
@@ -453,13 +453,13 @@ pub(super) fn command_miss(error: CommandErrorDto) -> CommandResultDto {
 ///     The report, or `ReadFailed` when a window edge has no civil date.
 pub(super) fn report_dto(report: MiniReport) -> Result<ReportDto, MiniAppApiError> {
     let zone = report.zone;
-    let from = iso_day(report.from, zone).ok_or(MiniAppApiError::ReadFailed)?;
-    let to = iso_day(report.to, zone).ok_or(MiniAppApiError::ReadFailed)?;
+    let from = iso_day(report.from, &zone).ok_or(MiniAppApiError::ReadFailed)?;
+    let to = iso_day(report.to, &zone).ok_or(MiniAppApiError::ReadFailed)?;
     Ok(ReportDto {
         from,
         to,
-        from_text: stamp(report.from, zone),
-        to_text: stamp(report.to, zone),
+        from_text: stamp(report.from, &zone),
+        to_text: stamp(report.to, &zone),
         total: money_of(&report.total),
         by_exchange: report
             .by_exchange
@@ -504,10 +504,10 @@ pub(super) fn report_dto(report: MiniReport) -> Result<ReportDto, MiniAppApiErro
 ///     zone: Display zone.
 ///
 /// Returns:
-///     The stamp, or an empty string outside chrono's range.
-fn stamp(secs: i64, zone: Tz) -> String {
+///     The stamp, or an empty string outside jiff's range.
+fn stamp(secs: i64, zone: &TimeZone) -> String {
     display_time::at(secs, zone)
-        .map(|value| value.format("%d.%m.%Y %H:%M").to_string())
+        .map(|value| value.strftime("%d.%m.%Y %H:%M").to_string())
         .unwrap_or_default()
 }
 
@@ -518,8 +518,8 @@ fn stamp(secs: i64, zone: Tz) -> String {
 ///     zone: Display zone.
 ///
 /// Returns:
-///     The civil date, or `None` outside chrono's range.
-fn iso_day(secs: i64, zone: Tz) -> Option<String> {
+///     The civil date, or `None` outside jiff's range.
+fn iso_day(secs: i64, zone: &TimeZone) -> Option<String> {
     display_time::date(secs, zone).map(|date| date.to_string())
 }
 

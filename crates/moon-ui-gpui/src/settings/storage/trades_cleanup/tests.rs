@@ -283,7 +283,7 @@ fn stamps_claim_the_lifted_clock_only() {
                 offset_secs: 3,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let (buy, close) = axis.stamp_pair_to_utc_ms(row.buy, row.close, 1);
     assert_ne!((buy, close), (1_000_000, 1_010_000));
@@ -405,7 +405,7 @@ fn an_offset_clock_counts_a_deal_once() {
                 offset_secs: 3,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let (buy, close) = axis.stamp_pair_to_utc_ms(ace.buy, ace.close, 1);
     let lifted_only = if buy < 1_000_000 {
@@ -460,7 +460,7 @@ fn the_replicas_and_the_sessions_clocks_both_claim() {
                 offset_secs: 3,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let context = super::CleanupContext {
         source: moon_core::market::MarketDataSource::new(moon_core::market::MarketStore::shared(

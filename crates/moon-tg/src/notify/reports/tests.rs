@@ -1,6 +1,5 @@
 //! Automatic reports through the owner tick, with injected pages and a UTC host.
 
-use chrono::TimeZone;
 use moon_core::telegram::notify::{AutoReport, ChatNotify};
 
 use super::{InjectedAuto, offset_label};
@@ -26,7 +25,7 @@ fn scheduled_reports_follow_the_chat_pick_and_only_fall_back_when_unset() {
     )
     .unwrap();
     let inputs = crate::report::AutoInputs {
-        zone: chrono_tz::UTC,
+        zone: jiff::tz::TimeZone::UTC,
         basis: ReportBasis::Close,
         layout: ReportLayout::default(),
         view: ReportView::Exchanges,
@@ -102,12 +101,11 @@ fn a_scheduled_read_with_a_stale_view_does_not_spend_the_slot() {
 }
 
 /// UTC seconds of 2026-10-03 at `hour:minute`.
-fn at(hour: u32, minute: u32) -> i64 {
-    chrono_tz::UTC
-        .with_ymd_and_hms(2026, 10, 3, hour, minute, 0)
-        .single()
+fn at(hour: i8, minute: i8) -> i64 {
+    jiff::tz::Offset::UTC
+        .to_timestamp(jiff::civil::date(2026, 10, 3).at(hour, minute, 0, 0))
         .expect("utc instant")
-        .timestamp()
+        .as_second()
 }
 
 /// A paired owner chat with `kinds` on and every slot recorded at `recorded`.
@@ -233,14 +231,26 @@ fn one_read_at_a_time_and_none_inside_the_interval() {
 /// The caption names the zone by its offset at the slot.
 #[test]
 fn the_offset_label_reads_like_a_clock() {
-    assert_eq!(offset_label(at(14, 0), chrono_tz::UTC), "UTC");
-    assert_eq!(offset_label(at(14, 0), chrono_tz::Europe::Moscow), "UTC+3");
+    assert_eq!(offset_label(at(14, 0), &jiff::tz::TimeZone::UTC), "UTC");
     assert_eq!(
-        offset_label(at(14, 0), chrono_tz::Asia::Kathmandu),
+        offset_label(
+            at(14, 0),
+            &jiff::tz::TimeZone::get("Europe/Moscow").unwrap()
+        ),
+        "UTC+3"
+    );
+    assert_eq!(
+        offset_label(
+            at(14, 0),
+            &jiff::tz::TimeZone::get("Asia/Kathmandu").unwrap()
+        ),
         "UTC+5:45"
     );
     assert_eq!(
-        offset_label(at(14, 0), chrono_tz::America::New_York),
+        offset_label(
+            at(14, 0),
+            &jiff::tz::TimeZone::get("America/New_York").unwrap()
+        ),
         "UTC\u{2212}4"
     );
 }
@@ -295,7 +305,7 @@ fn today_keeps_its_hourly_schedule_with_hourly_off() {
     let window = moon_core::telegram::report::auto_window(
         AutoReport::Today,
         at(0, 0) + 86_400,
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
     )
     .unwrap();
     assert_eq!((window.from, window.to), (at(0, 0), at(0, 0) + 86_400 - 1));
@@ -310,10 +320,13 @@ fn today_keeps_its_hourly_schedule_with_hourly_off() {
 #[test]
 fn hourly_caption_keeps_the_delivered_report_title() {
     let _locale = crate::test_locale::force("en");
-    let window =
-        moon_core::telegram::report::auto_window(AutoReport::Hourly, at(14, 0), chrono_tz::UTC)
-            .unwrap();
-    let caption = super::caption(AutoReport::Hourly, &window, chrono_tz::UTC);
+    let window = moon_core::telegram::report::auto_window(
+        AutoReport::Hourly,
+        at(14, 0),
+        &jiff::tz::TimeZone::UTC,
+    )
+    .unwrap();
+    let caption = super::caption(AutoReport::Hourly, &window, &jiff::tz::TimeZone::UTC);
     assert_eq!(caption.title, "\u{1f4ca} Hourly report");
     assert_eq!(caption.zone, "UTC");
 }

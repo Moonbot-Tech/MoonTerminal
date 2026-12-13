@@ -117,7 +117,7 @@ impl CleanupContext {
                 .iter()
                 .map(|s| (s.uid, s.market.clone()))
                 .collect(),
-            axis: backend.report_axis(chrono_tz::UTC),
+            axis: backend.report_axis(&jiff::tz::TimeZone::UTC),
         }
     }
 
@@ -235,7 +235,7 @@ impl CleanupContext {
 /// Fails closed: a pass that cannot tell which tape the tuner asks for removes none of it.
 fn persisted_axis() -> anyhow::Result<ReportAxis> {
     let conn = moon_core::db::open_reader().map_err(|e| anyhow::anyhow!("{e}"))?;
-    ReportAxis::load(&conn, chrono_tz::UTC).map_err(|e| anyhow::anyhow!("{e}"))
+    ReportAxis::load(&conn, &jiff::tz::TimeZone::UTC).map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 /// The replica's rows that can claim prints of a file spanning `from_ms..=to_ms`: read wider by

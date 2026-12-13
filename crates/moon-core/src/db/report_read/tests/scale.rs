@@ -449,7 +449,7 @@ fn strategy_window_filter(days: i64, shifted: bool) -> ReportFilter {
                     }],
                 ),
             ]),
-            chrono_tz::UTC,
+            jiff::tz::TimeZone::UTC,
         );
     }
     filter

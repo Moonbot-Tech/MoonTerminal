@@ -58,8 +58,8 @@ impl TgHost for ProbeHost {
         &mut self.state
     }
     /// Use stable UTC calendar boundaries.
-    fn report_zone(&self) -> chrono_tz::Tz {
-        chrono_tz::UTC
+    fn report_zone(&self) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::UTC
     }
     /// Keep every notification inside the private fixture root.
     fn notifications_path(&self) -> PathBuf {
@@ -129,7 +129,7 @@ fn chart_until_stopped(stop: &AtomicBool, entered: mpsc::Sender<()>) {
         day: None,
         ticks: &[],
         window: (0, 40_000),
-        zone: chrono_tz::UTC,
+        zone: jiff::tz::TimeZone::UTC,
     };
     entered.send(()).unwrap();
     while !stop.load(Ordering::Acquire) {
@@ -219,7 +219,7 @@ fn probe_interactive_pipeline() {
     let mut request = moon_core::telegram::report::ReportRequest::preset(
         moon_core::telegram::report::Period::Today,
     );
-    let (from, to) = request.bounds(now, chrono_tz::UTC).unwrap();
+    let (from, to) = request.bounds(now, &jiff::tz::TimeZone::UTC).unwrap();
     request.window = Some((from, to));
     let mut resolved = request
         .clone()
@@ -231,7 +231,7 @@ fn probe_interactive_pipeline() {
         resolved,
         from,
         to,
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
         moon_core::config::telegram_menu::ReportBasis::Close,
         &Default::default(),
         |_| {

@@ -43,10 +43,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use chrono::{DateTime, Utc};
-use chrono_tz::Tz;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use jiff::tz::TimeZone;
 use moon_core::db::analytics::{
     PreviousPeriodBasis, ProfitMonitorCore, ProfitMonitorCurrency, ProfitMonitorSummary, Query,
 };
@@ -95,7 +94,7 @@ pub(crate) struct ProfitMonitorView {
     db_active: bool,
     seq: u64,
     period: MonitorPeriod,
-    zone: Tz,
+    zone: TimeZone,
     group: GroupMode,
     sort: Option<MonitorSort>,
     prefs: MonitorPrefs,
@@ -106,7 +105,7 @@ pub(crate) struct ProfitMonitorView {
     /// Transient third view; reopening always selects the current month.
     days_open: bool,
     /// First civil date of the independently selected report month.
-    days_month: chrono::NaiveDate,
+    days_month: jiff::civil::Date,
     /// Classified day read, kept separate from the existing core/exchange snapshot.
     days_data: super::LoadState<days_model::DayReport>,
     /// Native partitions published atomically with a split-currency snapshot.
@@ -236,6 +235,7 @@ impl ProfitMonitorView {
             .and_then(MonitorPeriod::from_id)
             .unwrap_or_default();
         let zone = moon_core::util::display_time::zone_or_utc(backend.read(cx).header_clock_zone());
+        let days_month = days_model::current_month(now_utc(), &zone);
         let group = backend
             .read(cx)
             .layout
@@ -304,7 +304,7 @@ impl ProfitMonitorView {
             live,
             data: ProfitLoadState::default(),
             days_open: false,
-            days_month: days_model::current_month(now_utc(), zone),
+            days_month,
             days_data: super::LoadState::default(),
             currencies: Vec::new(),
             refresh_error: None,

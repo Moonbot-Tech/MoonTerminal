@@ -93,7 +93,7 @@ fn neighbours_use_the_report_axis_for_inclusive_bounds() {
                 offset_secs: 3600,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let filter = ReportFilter {
         date_from: Some(-3500),
@@ -226,7 +226,7 @@ fn prepared_trade_window_matches_synchronous_history() {
                     offset_secs: 1,
                 }],
             )]),
-            chrono_tz::UTC,
+            jiff::tz::TimeZone::UTC,
         );
         for (conn, count) in [(fixture(), None), (large_fixture(), Some(50_000))] {
             let rows =

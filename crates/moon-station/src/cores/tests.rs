@@ -365,7 +365,10 @@ fn the_mini_app_turns_the_account_feed_on() {
     );
     let telegram = bot.telegram.as_ref().unwrap();
     assert_eq!(telegram.token.as_ref().map(Secret::expose), Some("123:abc"));
-    assert_eq!(telegram.zone, chrono_tz::Europe::Moscow);
+    assert_eq!(
+        telegram.zone,
+        jiff::tz::TimeZone::get("Europe/Moscow").unwrap()
+    );
     assert_eq!(telegram.language, Language::Ru);
 
     let mini =
@@ -391,8 +394,8 @@ fn the_mini_app_turns_the_account_feed_on() {
     assert!(feed.orders && feed.strategies && !feed.detects && !feed.alerts);
     let telegram = mini.telegram.as_ref().unwrap();
     assert_eq!(
-        (telegram.zone, telegram.language),
-        (chrono_tz::Tz::UTC, Language::En)
+        (telegram.zone.clone(), telegram.language),
+        (jiff::tz::TimeZone::UTC, Language::En)
     );
 }
 

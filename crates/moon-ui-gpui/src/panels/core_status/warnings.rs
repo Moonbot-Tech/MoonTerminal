@@ -116,7 +116,7 @@ pub(super) fn warnings_table(
     list: &AlarmsList,
     state: &Entity<MoonDataTableState>,
     scroll: &MoonVirtualListScrollHandle,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     now_ms: i64,
     window: &mut Window,
     cx: &mut App,
@@ -127,6 +127,7 @@ pub(super) fn warnings_table(
     let episodes = list.episodes.clone();
     let server_names = list.server_names.clone();
     let core_names = list.core_names.clone();
+    let zone = zone.clone();
     alarms_table(
         id,
         episodes.len(),
@@ -135,7 +136,7 @@ pub(super) fn warnings_table(
                 &episodes[ix],
                 &server_names,
                 &core_names,
-                zone,
+                &zone,
                 now_ms,
                 MoonPalette::active(app),
                 app,
@@ -325,7 +326,7 @@ fn warn_row(
     episode: &WarnEpisode,
     server_names: &HashMap<IpAddr, String>,
     core_names: &HashMap<CoreId, String>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     now_ms: i64,
     p: MoonPalette,
     cx: &App,

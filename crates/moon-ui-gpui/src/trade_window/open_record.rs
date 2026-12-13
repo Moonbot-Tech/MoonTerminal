@@ -8,7 +8,6 @@
 //! opinion about what a trade is. One opener for every list, so a second list cannot grow a
 //! second opinion either.
 
-use chrono::TimeZone;
 use gpui::*;
 use moon_core::db::{self, ChartTradeRecord, ReportFilter};
 use std::collections::HashMap;
@@ -108,16 +107,14 @@ impl RecordKey {
 /// Returns:
 ///     `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DD HH:MM:SS.mmm`, or a dash for an unusable stamp.
 fn stamp(axis: &db::ReportAxis, core: u64, stamp: db::ReportStamp) -> String {
-    let Some(moment) = axis
-        .zone()
-        .timestamp_millis_opt(axis.stamp_to_utc_ms(stamp, core))
-        .single()
+    let Some(moment) =
+        moon_core::util::display_time::at_millis(axis.stamp_to_utc_ms(stamp, core), axis.zone())
     else {
         return "-".to_string();
     };
     match stamp {
-        db::ReportStamp::Seconds(_) => moment.format("%Y-%m-%d %H:%M:%S"),
-        db::ReportStamp::Millis(_) => moment.format("%Y-%m-%d %H:%M:%S%.3f"),
+        db::ReportStamp::Seconds(_) => moment.strftime("%Y-%m-%d %H:%M:%S"),
+        db::ReportStamp::Millis(_) => moment.strftime("%Y-%m-%d %H:%M:%S%.3f"),
     }
     .to_string()
 }

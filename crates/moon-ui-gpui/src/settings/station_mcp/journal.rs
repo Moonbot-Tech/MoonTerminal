@@ -111,10 +111,10 @@ fn scope_word(word: &str) -> String {
 
 /// The entry's first line. Parts an older entry does not have are left out rather than blank.
 fn headline(entry: &AuditEntry, cores: &[CoreInfo], action: &str, outcome: &str) -> String {
-    let time = chrono::DateTime::from_timestamp_millis(entry.at_ms)
-        .map_or_else(String::new, |time| {
-            time.format("%Y-%m-%d %H:%M:%S UTC").to_string()
-        });
+    let time = jiff::Timestamp::from_millisecond(entry.at_ms).map_or_else(
+        |_| String::new(),
+        |time| time.strftime("%Y-%m-%d %H:%M:%S UTC").to_string(),
+    );
     // A batch has no one name to quote; how many strategies it changed is what identifies it.
     let what = match &entry.subject {
         _ if entry.strategies > 1 => format!(

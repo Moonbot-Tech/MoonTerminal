@@ -117,7 +117,7 @@ impl StrategiesView {
     pub(super) fn version_date(&self, vf: i64) -> String {
         moon_core::util::display_time::format_chart_clock(
             vf,
-            self.display_zone,
+            &self.display_zone,
             false,
             moon_core::util::now_unix_ms_i64(),
         )

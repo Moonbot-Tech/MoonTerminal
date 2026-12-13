@@ -26,7 +26,8 @@ fn csv_header_row_stays_the_raw_db_column_names() {
         rand_suffix()
     ));
 
-    write_csv(&path, &idx, &core_uids, &rows, &axis, Tz::UTC).expect("csv write must succeed");
+    write_csv(&path, &idx, &core_uids, &rows, &axis, &TimeZone::UTC)
+        .expect("csv write must succeed");
     let text = std::fs::read_to_string(&path).expect("csv file must be readable");
     std::fs::remove_file(&path).ok();
 
@@ -61,7 +62,8 @@ fn xlsx_export_writes_a_workbook_excel_opens() {
         rand_suffix()
     ));
 
-    write_xlsx(&path, &idx, &core_uids, &rows, &axis, Tz::UTC).expect("xlsx write must succeed");
+    write_xlsx(&path, &idx, &core_uids, &rows, &axis, &TimeZone::UTC)
+        .expect("xlsx write must succeed");
     let bytes = std::fs::read(&path).expect("xlsx file must be readable");
     std::fs::remove_file(&path).ok();
 

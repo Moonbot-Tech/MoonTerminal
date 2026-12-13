@@ -7,8 +7,7 @@ use super::render::{profit, render};
 use super::{Page, Row, page_rows, relabel, report_html, rich_message_fits, scope_of, sections};
 use crate::labels::section_label;
 use crate::t;
-use chrono::Days;
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::config::telegram_menu::ReportBasis;
 use moon_core::config::{CoreGroup, telegram_access::TelegramReportAccess};
 use moon_core::config::{GroupRowStyle, ReportColumn, ReportLayout, TotalPlace, TotalSeparation};
@@ -44,7 +43,7 @@ fn layout_page(layout: ReportLayout) -> Page {
         request: ReportRequest::new(Period::Today, false),
         from: 0,
         to: 1,
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         total: total.clone(),
         rows: vec![super::Row::Line(None, "Fixture".into(), total)],
         pages: 1,
@@ -509,7 +508,7 @@ fn report_four_columns_page_within_rich_message_caps_and_auto_uses_layout() {
             request.clone(),
             100,
             200,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             ReportBasis::Close,
             layout.clone(),
             &Default::default(),
@@ -541,7 +540,7 @@ fn report_four_columns_page_within_rich_message_caps_and_auto_uses_layout() {
     }
     assert_eq!(seen, 300);
     let inputs = super::AutoInputs {
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         basis: ReportBasis::Close,
         layout,
         view: moon_core::config::telegram_menu::ReportView::Cores,
@@ -596,7 +595,7 @@ fn viewer_membership_filters_every_report_view_and_total() {
             request,
             100,
             200,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             ReportBasis::Close,
             &Default::default(),
             |_| (venues.clone(), super::TelegramReportAccess::Viewer(vec![1])),
@@ -638,7 +637,7 @@ fn viewer_empty_or_unavailable_scope_never_becomes_global() {
             request,
             100,
             200,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             ReportBasis::Close,
             &Default::default(),
             |_| {
@@ -694,7 +693,7 @@ fn full_total_is_the_tables_last_row_under_column_titles() {
         request: ReportRequest::new(Period::Today, false),
         from: 0,
         to: 1,
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         total: total.clone(),
         rows: vec![super::Row::Line(
             None,
@@ -777,7 +776,7 @@ fn inline_buttons_keep_the_current_period() {
         request,
         from: 0,
         to: 1,
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         total: QuoteBreakdown::default(),
         rows: Vec::new(),
         pages: 1,
@@ -820,7 +819,7 @@ fn unavailable_average_keeps_nonzero_exclusion_disclosure() {
         request: ReportRequest::new(Period::Today, false),
         from: 0,
         to: 1,
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         total: total.clone(),
         rows: vec![super::Row::Line(None, "Fixture".into(), total)],
         pages: 1,
@@ -895,7 +894,7 @@ fn inactive_cores_do_not_consume_page_slots() {
         request,
         100,
         200,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         &Default::default(),
         |rows| {
@@ -930,7 +929,7 @@ fn exchanges_group_real_identities_and_filter_idle_groups_before_paging() {
         request.clone(),
         100,
         200,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         &Default::default(),
         |_| (venues.clone(), super::TelegramReportAccess::Owner),
@@ -953,7 +952,7 @@ fn exchanges_group_real_identities_and_filter_idle_groups_before_paging() {
         scoped,
         100,
         200,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         &Default::default(),
         |_| (venues, super::TelegramReportAccess::Owner),
@@ -968,7 +967,7 @@ fn exchanges_group_real_identities_and_filter_idle_groups_before_paging() {
 fn daily_pages_include_partial_day_after_zone_change() {
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     let mut request = ReportRequest::dates("2024-01-01", "2024-12-31").unwrap();
-    let (from, to) = request.bounds(0, chrono_tz::UTC).unwrap();
+    let (from, to) = request.bounds(0, &TimeZone::UTC).unwrap();
     conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER, core_name TEXT, newrecid INTEGER, closedate INTEGER, profitbtc REAL, spentbtc REAL, basecurrency INTEGER);").unwrap();
     conn.execute(
         "INSERT INTO orders_rep VALUES (1,'Fixture',1,?1,1,100,0)",
@@ -982,7 +981,7 @@ fn daily_pages_include_partial_day_after_zone_change() {
         request,
         from,
         to,
-        chrono_tz::Europe::Warsaw,
+        &jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
         ReportBasis::Close,
         &Default::default(),
         |_| (Default::default(), super::TelegramReportAccess::Owner),
@@ -1003,7 +1002,7 @@ fn breakdown_views_render_every_row_until_the_rich_message_limit() {
     let mut daily = ReportRequest::dates("2026-01-01", "2026-01-31").unwrap();
     daily.daily = true;
     daily.by_exchange = false;
-    let (from, to) = daily.bounds(0, chrono_tz::UTC).unwrap();
+    let (from, to) = daily.bounds(0, &TimeZone::UTC).unwrap();
     for day in 0..31 {
         let closedate = from + day * 86_400 + 3_600;
         conn.execute(
@@ -1017,7 +1016,7 @@ fn breakdown_views_render_every_row_until_the_rich_message_limit() {
         daily,
         from,
         to,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         &Default::default(),
         |_| (Default::default(), super::TelegramReportAccess::Owner),
@@ -1067,7 +1066,7 @@ fn breakdown_views_render_every_row_until_the_rich_message_limit() {
         request,
         100,
         200,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         &Default::default(),
         |_| (venues.clone(), super::TelegramReportAccess::Owner),
@@ -1111,7 +1110,7 @@ fn oversized_daily_report_still_pages() {
     let mut request = ReportRequest::dates("2026-01-01", "2026-06-30").unwrap();
     request.daily = true;
     request.by_exchange = false;
-    let (from, to) = request.bounds(0, chrono_tz::UTC).unwrap();
+    let (from, to) = request.bounds(0, &TimeZone::UTC).unwrap();
     let days = ((to - from) / 86_400) + 1;
     for day in 0..days {
         let closedate = from + day * 86_400 + 3_600;
@@ -1126,7 +1125,7 @@ fn oversized_daily_report_still_pages() {
         request,
         from,
         to,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         &Default::default(),
         |_| (Default::default(), super::TelegramReportAccess::Owner),
@@ -1194,7 +1193,7 @@ fn an_oversized_core_list_pages_with_large_fitting_pages() {
             request.clone(),
             100,
             200,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             ReportBasis::Close,
             &Default::default(),
             |rows| {
@@ -1236,7 +1235,7 @@ fn native_average_keeps_small_btc_amount_visible() {
         request: ReportRequest::new(Period::Today, false),
         from: 0,
         to: 1,
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         total: total.clone(),
         rows: vec![super::Row::Line(None, "Fixture".into(), total)],
         pages: 1,
@@ -1293,7 +1292,7 @@ fn report_reader_preserves_filters_and_full_total_across_pages() {
         request.clone(),
         100,
         200,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         &Default::default(),
         |rows| {
@@ -1314,7 +1313,7 @@ fn report_reader_preserves_filters_and_full_total_across_pages() {
         request,
         100,
         200,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         &Default::default(),
         |rows| {
@@ -1343,7 +1342,7 @@ fn station_reports_and_help_limit_navigation_to_the_owner() {
         request: ReportRequest::new(Period::Today, false),
         from: 0,
         to: 1,
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         total: QuoteBreakdown::default(),
         rows: Vec::new(),
         pages: 1,
@@ -1428,7 +1427,7 @@ fn rich_report_escapes_names_and_bounds_long_labels() {
         request: ReportRequest::new(Period::Today, false),
         from: 0,
         to: 1,
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         total: total.clone(),
         rows: vec![super::Row::Line(
             None,
@@ -1545,7 +1544,7 @@ fn a_core_is_one_row_with_its_full_name_in_details() {
         request,
         from: 0,
         to: 1,
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         total: QuoteBreakdown::default(),
         rows: vec![
             super::Row::Line(None, name.into(), QuoteBreakdown::default()),
@@ -1646,7 +1645,7 @@ fn chat_report_names_a_renamed_core_by_its_configured_name() {
         request,
         100,
         200,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         &names,
         |rows| {
@@ -1691,7 +1690,7 @@ fn mini_app_coin_window_filters_before_limit() {
     }
     let trades = super::read_mini_trades_on(
         &conn,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         super::TelegramReportAccess::Viewer(vec![1]),
         Default::default(),
         50,
@@ -1728,7 +1727,7 @@ fn mini_app_coin_window_overreads_before_utc_sorting() {
     }
     let trades = super::read_mini_trades_on(
         &conn,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         super::TelegramReportAccess::Viewer(vec![1, 2]),
         Default::default(),
         50,
@@ -1756,7 +1755,7 @@ fn mini_app_names_a_renamed_core_by_its_configured_name() {
         &conn,
         100,
         200,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         &names,
         Default::default(),
         super::TelegramReportAccess::Owner,
@@ -1773,7 +1772,7 @@ fn mini_app_names_a_renamed_core_by_its_configured_name() {
 
     let trades = super::read_mini_trades_on(
         &conn,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         super::TelegramReportAccess::Owner,
         names,
         10,
@@ -1822,7 +1821,7 @@ fn mini_app_trades_keep_safe_entry_inputs_separate_from_exit_quantity() {
     .unwrap();
     let trades = super::read_mini_trades_on(
         &conn,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         super::TelegramReportAccess::Owner,
         Default::default(),
         10,
@@ -1869,7 +1868,7 @@ fn mini_app_trades_carry_millisecond_fills() {
         (1,'CORE_A',4,4,'XALPHA',0,40010,40000250,40010125,1,100,1,0);").unwrap();
     let trades = super::read_mini_trades_on(
         &conn,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         super::TelegramReportAccess::Owner,
         Default::default(),
         10,
@@ -1892,7 +1891,7 @@ fn mini_app_trades_carry_millisecond_fills() {
     );
     let chart = super::read_mini_chart_trade_on(
         &conn,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         Default::default(),
         1,
         Ok(super::TradeKey {
@@ -1920,7 +1919,7 @@ fn a_window_ending_now_learns_whether_rows_lie_past_its_end() {
             &conn,
             100,
             to,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             &names,
             Default::default(),
             super::TelegramReportAccess::Owner,
@@ -1985,7 +1984,7 @@ fn closed_reads_page_past_the_ui_limit_and_keep_equal_close_times() {
     drop(insert);
 
     let names = moon_core::db::CoreNames::default();
-    let since = super::read_closed_since_on(&conn, chrono_tz::UTC, &names, 1000).unwrap();
+    let since = super::read_closed_since_on(&conn, &TimeZone::UTC, &names, 1000).unwrap();
     let since_ids: std::collections::BTreeSet<i64> =
         since.iter().map(|trade| trade.rec_id).collect();
     let mut expected_since = std::collections::BTreeSet::new();
@@ -2038,7 +2037,7 @@ fn the_open_basis_counts_trades_by_when_they_opened() {
             ReportRequest::new(Period::Today, false),
             100,
             200,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             basis,
             &Default::default(),
             |_| (Default::default(), super::TelegramReportAccess::Owner),
@@ -2080,7 +2079,7 @@ fn an_auto_report_reads_the_frozen_slot_with_its_caption() {
         period: Period::Hour,
     };
     let inputs = super::AutoInputs {
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         basis: ReportBasis::Close,
         layout: moon_core::config::ReportLayout::default(),
         view: moon_core::config::telegram_menu::ReportView::Cores,
@@ -2159,7 +2158,7 @@ fn closed_trades_carry_their_own_money() {
     )
     .unwrap();
     let names = moon_core::db::CoreNames::default();
-    let rows = super::read_closed_since_on(&conn, chrono_tz::UTC, &names, 0).unwrap();
+    let rows = super::read_closed_since_on(&conn, &TimeZone::UTC, &names, 0).unwrap();
     assert_eq!(rows.len(), 3);
     let usdc = &rows[0];
     assert_eq!(usdc.quote.map(|q| q.ticker()), Some("USDC"));
@@ -2186,7 +2185,7 @@ fn a_days_report_is_compact() {
             request,
             from: 0,
             to: 8 * 3600 + 59 * 60,
-            zone: chrono_tz::UTC,
+            zone: TimeZone::UTC,
             total: QuoteBreakdown::default(),
             rows: vec![super::Row::Line(
                 None,
@@ -2244,7 +2243,7 @@ fn funding_is_not_a_trade_card() {
     )
     .unwrap();
     let names = moon_core::db::CoreNames::default();
-    let rows = super::read_closed_since_on(&conn, chrono_tz::UTC, &names, 0).unwrap();
+    let rows = super::read_closed_since_on(&conn, &TimeZone::UTC, &names, 0).unwrap();
     assert_eq!(
         rows.iter().map(|row| row.rec_id).collect::<Vec<_>>(),
         vec![2],
@@ -2277,7 +2276,7 @@ fn cores_are_listed_under_their_groups() {
             request,
             100,
             200,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             ReportBasis::Close,
             moon_core::config::ReportLayout::default(),
             &Default::default(),
@@ -2376,7 +2375,7 @@ fn cores_are_listed_under_their_groups() {
         flat,
         100,
         200,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         moon_core::config::ReportLayout::default(),
         &Default::default(),
@@ -2432,7 +2431,7 @@ fn groups_summarize_activity_and_keep_the_scope_total() {
             ReportRequest::new(Period::Today, false).in_view(ReportView::Groups),
             100,
             200,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             ReportBasis::Close,
             moon_core::config::ReportLayout::default(),
             &Default::default(),
@@ -2553,7 +2552,7 @@ fn groups_choice_survives_restart_and_period_changes() {
             request,
             100,
             200,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             ReportBasis::Close,
             Default::default(),
             &Default::default(),
@@ -2697,7 +2696,7 @@ fn groups_pages_fit_the_saved_layout() {
             request,
             100,
             200,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             ReportBasis::Close,
             moon_core::config::ReportLayout {
                 columns: vec![
@@ -2775,7 +2774,7 @@ fn a_repeat_alone_on_its_page_keeps_its_details() {
         request: request.clone(),
         from: 0,
         to: 1,
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         total: QuoteBreakdown::default(),
         rows,
         pages: 2,
@@ -2818,7 +2817,7 @@ fn the_period_is_short() {
         request: ReportRequest::new(Period::Today, false),
         from,
         to,
-        zone: chrono_tz::UTC,
+        zone: TimeZone::UTC,
         total: QuoteBreakdown::default(),
         rows: Vec::new(),
         pages: 1,
@@ -2868,7 +2867,7 @@ fn per_row_page_with(
     mut request: ReportRequest,
     from: i64,
     to: i64,
-    zone: Tz,
+    zone: TimeZone,
     basis: ReportBasis,
     layout: ReportLayout,
     names: &db::CoreNames,
@@ -2919,7 +2918,7 @@ fn per_row_page_with(
         emulator: Some(false),
         rows: RowScope::Closed,
         period_basis: basis.period_basis(),
-        axis: db::ReportAxis::load(&snap, zone)?,
+        axis: db::ReportAxis::load(&snap, &zone)?,
         ..Default::default()
     };
     let total = db::query_totals(&snap, &filter)?.quotes;
@@ -2928,12 +2927,13 @@ fn per_row_page_with(
     // The core of each row of the view by cores, by position.
     let mut row_cores = Vec::new();
     if request.daily {
-        if let (Some(mut date), Some(end)) =
-            (display_time::date(from, zone), display_time::date(to, zone))
-        {
+        if let (Some(mut date), Some(end)) = (
+            display_time::date(from, &zone),
+            display_time::date(to, &zone),
+        ) {
             // A frozen range can cover additional partial days after a display-zone change.
             // Validate rather than silently dropping dates from a complete-period headline.
-            let days = (end - date).num_days();
+            let days = i64::from((end - date).get_days());
             if !(0..370).contains(&days) {
                 return Err(db::ReadFail::failed(
                     db::FailKind::Other,
@@ -2944,12 +2944,12 @@ fn per_row_page_with(
                 ));
             }
             for _ in 0..=days {
-                let Some(next) = date.checked_add_days(Days::new(1)) else {
+                let Ok(next) = date.tomorrow() else {
                     break;
                 };
                 if let (Some(start), Some(stop)) = (
-                    display_time::day_start(date, zone),
-                    display_time::day_start(next, zone),
+                    display_time::day_start(date, &zone),
+                    display_time::day_start(next, &zone),
                 ) {
                     let mut day = filter.clone();
                     day.date_from = Some(start.max(from));
@@ -3044,7 +3044,7 @@ fn per_row_page_with(
             request: probe,
             from,
             to,
-            zone,
+            zone: zone.clone(),
             total: total.clone(),
             rows: probed,
             pages: if partial { 10_000 } else { 1 },
@@ -3121,7 +3121,7 @@ fn groups_missing_shows_localized_note_and_total_without_core_rows() {
                 ReportRequest::new(Period::Today, false).in_view(ReportView::Groups),
                 0,
                 1000,
-                chrono_tz::UTC,
+                &TimeZone::UTC,
                 ReportBasis::Close,
                 ReportLayout::default(),
                 &Default::default(),
@@ -3181,7 +3181,7 @@ fn groups_missing_empty_period_keeps_note_and_totals_table() {
             ReportRequest::new(Period::Today, false).in_view(view),
             0,
             1000,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             ReportBasis::Close,
             ReportLayout::default(),
             &Default::default(),
@@ -3234,7 +3234,7 @@ fn chat_report_sliced_reads_match_per_row_totals() {
         ReportRequest::new(Period::Today, true),
         0,
         370 * 86400,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         ReportLayout::default(),
         &Default::default(),
@@ -3290,7 +3290,7 @@ fn chat_report_sliced_reads_match_per_row_totals() {
                         request.clone(),
                         100,
                         3 * 86400 + 200,
-                        chrono_tz::UTC,
+                        &TimeZone::UTC,
                         basis,
                         ReportLayout::default(),
                         &Default::default(),
@@ -3304,7 +3304,7 @@ fn chat_report_sliced_reads_match_per_row_totals() {
                         request,
                         100,
                         3 * 86400 + 200,
-                        chrono_tz::UTC,
+                        TimeZone::UTC,
                         basis,
                         ReportLayout::default(),
                         &Default::default(),
@@ -3338,7 +3338,7 @@ fn chat_report_sliced_bench() {
         request.clone(),
         100,
         119 * 86400 + 200,
-        chrono_tz::UTC,
+        TimeZone::UTC,
         ReportBasis::Close,
         ReportLayout::default(),
         &Default::default(),
@@ -3353,7 +3353,7 @@ fn chat_report_sliced_bench() {
         request,
         100,
         119 * 86400 + 200,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         ReportLayout::default(),
         &Default::default(),
@@ -3417,7 +3417,7 @@ fn paged_details_preserve_distinct_archived_cores_with_the_same_name() {
             request,
             100,
             200,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             ReportBasis::Close,
             Default::default(),
             &Default::default(),
@@ -3493,7 +3493,7 @@ fn mini_app_utc_top_n_segment_merge() {
 
     let trades = super::read_mini_trades_on(
         &conn,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         super::TelegramReportAccess::Viewer(vec![1, 2]),
         Default::default(),
         50,
@@ -3517,7 +3517,7 @@ fn groups_view_without_groups_on_the_terminal_host_promises_no_station_send() {
         ReportRequest::new(Period::Today, false).in_view(ReportView::Groups),
         0,
         1000,
-        chrono_tz::UTC,
+        &TimeZone::UTC,
         ReportBasis::Close,
         ReportLayout::default(),
         &Default::default(),

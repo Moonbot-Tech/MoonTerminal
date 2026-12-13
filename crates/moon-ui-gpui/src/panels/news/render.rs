@@ -41,10 +41,10 @@ pub(crate) fn badge(text: impl Into<SharedString>, color: u32) -> impl IntoEleme
 ///     zone: IANA display zone selected by the header clock.
 ///
 /// Returns:
-///     Selected-zone wall-clock time, or an empty string outside chrono's range.
-pub(super) fn hms_ms(ms: i64, zone: chrono_tz::Tz) -> String {
+///     Selected-zone wall-clock time, or an empty string outside jiff's range.
+pub(super) fn hms_ms(ms: i64, zone: &jiff::tz::TimeZone) -> String {
     moon_core::util::display_time::at_millis(ms, zone)
-        .map(|value| value.format("%H:%M:%S%.3f").to_string())
+        .map(|value| value.strftime("%H:%M:%S%.3f").to_string())
         .unwrap_or_default()
 }
 
@@ -92,7 +92,7 @@ pub(super) fn news_card(
     now_ms: i64,
     expanded: bool,
     arrived: Option<Instant>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     p: MoonPalette,
     cx: &mut Context<NewsView>,
 ) -> AnyElement {
@@ -278,7 +278,7 @@ pub(super) fn news_card(
 ///     Expanded latency-chain element with missing rows omitted.
 fn latency_block(
     item: &NewsItem,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     p: MoonPalette,
     cx: &App,
 ) -> impl IntoElement {

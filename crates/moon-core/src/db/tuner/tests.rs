@@ -178,7 +178,10 @@ fn time_validation_scan_uses_true_utc_closes() {
     let q = Query {
         from: 0,
         to: 5000,
-        axis: crate::db::ReportAxis::from_measured(Default::default(), chrono_tz::Europe::Warsaw),
+        axis: crate::db::ReportAxis::from_measured(
+            Default::default(),
+            jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
+        ),
         ..Default::default()
     };
     let mut closes = Vec::new();
@@ -213,7 +216,10 @@ fn by_time_drawdown_orders_closes_in_true_utc() {
     let query = Query {
         from: 0,
         to: 5000,
-        axis: crate::db::ReportAxis::from_measured(Default::default(), chrono_tz::Europe::Warsaw),
+        axis: crate::db::ReportAxis::from_measured(
+            Default::default(),
+            jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
+        ),
         ..Default::default()
     };
     let source =
@@ -409,7 +415,7 @@ fn deal_sources_match_independent_preflights() {
                 offset_secs: 3600,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     for split in [false, true] {
         conn.execute(
@@ -938,7 +944,7 @@ fn the_tuner_schedule_stays_on_the_cores_own_clock() {
     // Baseline: Warsaw display zone, no measured offset for the core.
     let warsaw = run(crate::db::ReportAxis::from_measured(
         Default::default(),
-        chrono_tz::Europe::Warsaw,
+        jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
     ));
     assert_eq!(warsaw.0, 1, "fact sees the seeded trade");
     assert_eq!(
@@ -958,7 +964,7 @@ fn the_tuner_schedule_stays_on_the_cores_own_clock() {
     // Same query, UTC display zone instead of Warsaw: the schedule must not move.
     let utc = run(crate::db::ReportAxis::from_measured(
         Default::default(),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     ));
     assert_eq!(
         utc.0, warsaw.0,
@@ -985,7 +991,7 @@ fn the_tuner_schedule_stays_on_the_cores_own_clock() {
         .expect("adopt a real offset for core 1");
     let offset = run(crate::db::ReportAxis::from_measured(
         Default::default(),
-        chrono_tz::Europe::Warsaw,
+        jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
     ));
     assert_eq!(
         offset.0, warsaw.0,
@@ -1196,7 +1202,7 @@ fn by_time_variants() -> Vec<Variant> {
 fn by_time_projection_keeps_every_variant_row_of_the_full_copy() {
     let conn = Connection::open_in_memory().expect("in-memory database");
     seed_wide_trades(&conn, 3_000);
-    let axis = crate::db::ReportAxis::from_measured(Default::default(), chrono_tz::UTC);
+    let axis = crate::db::ReportAxis::from_measured(Default::default(), jiff::tz::TimeZone::UTC);
     super::super::analytics::time_zone::install(&conn, &axis).expect("tuner scalars");
     let source =
         "(SELECT *, NULL AS buysetdatems FROM trades WHERE closedate >= ?1 AND closedate < ?2) o";
@@ -1237,7 +1243,7 @@ fn by_time_projection_keeps_every_variant_row_of_the_full_copy() {
 fn by_time_projection_timing_probe() {
     let conn = Connection::open_in_memory().expect("in-memory database");
     seed_wide_trades(&conn, 200_000);
-    let axis = crate::db::ReportAxis::from_measured(Default::default(), chrono_tz::UTC);
+    let axis = crate::db::ReportAxis::from_measured(Default::default(), jiff::tz::TimeZone::UTC);
     super::super::analytics::time_zone::install(&conn, &axis).expect("tuner scalars");
     let source =
         "(SELECT *, NULL AS buysetdatems FROM trades WHERE closedate >= ?1 AND closedate < ?2) o";

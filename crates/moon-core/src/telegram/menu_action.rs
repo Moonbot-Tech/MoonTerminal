@@ -4,7 +4,7 @@
 //! button that opens a report directly carries a report callback instead; only what needs the
 //! bot's state at press time (a preset counted from today, the calendar) lives here.
 
-use chrono::{Datelike, NaiveDate};
+use jiff::civil::Date;
 
 use super::report::Preset;
 use crate::config::telegram_menu::{MenuItem, ReportBasis, ReportView};
@@ -18,8 +18,8 @@ pub enum MenuAction {
     /// The custom-period screen: presets and a calendar of `month` (the current one when absent),
     /// with `from` picked as the first day when present.
     Custom {
-        month: Option<NaiveDate>,
-        from: Option<NaiveDate>,
+        month: Option<Date>,
+        from: Option<Date>,
     },
     /// A preset period, counted from today when pressed.
     Preset(Preset),
@@ -426,18 +426,18 @@ impl MenuAction {
 }
 
 /// `YYYY-MM` as the first day of that month, within the years a report can reach.
-fn parse_month(value: &str) -> Option<NaiveDate> {
+fn parse_month(value: &str) -> Option<Date> {
     let (year, month) = value.split_once('-')?;
     if year.len() != 4 || month.len() != 2 {
         return None;
     }
-    let date = NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, 1)?;
+    let date = Date::new(year.parse().ok()?, month.parse().ok()?, 1).ok()?;
     (1970..=9999).contains(&date.year()).then_some(date)
 }
 
 /// `YYYY-MM-DD`, within the years a report can reach.
-fn parse_day(value: &str) -> Option<NaiveDate> {
-    let date = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
+fn parse_day(value: &str) -> Option<Date> {
+    let date = Date::strptime("%Y-%m-%d", value).ok()?;
     (1970..=9999).contains(&date.year()).then_some(date)
 }
 

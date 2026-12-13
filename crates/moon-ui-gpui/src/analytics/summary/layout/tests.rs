@@ -471,7 +471,7 @@ fn no_summary_text_is_a_raw_key() {
             drawn.extend(line.prev_text.clone());
         }
         drawn.extend(m.risk.dd_of_profit.clone());
-        for ins in insights(&long_summary(), chrono_tz::UTC) {
+        for ins in insights(&long_summary(), &jiff::tz::TimeZone::UTC) {
             drawn.push(ins.what);
             drawn.push(ins.value);
             drawn.extend(ins.why);
@@ -560,7 +560,8 @@ fn profit_chart_card_fits_every_language_theme_and_width(cx: &mut gpui::TestAppC
                         ..Default::default()
                     };
                     let marker = Some(("XSCOPE".to_string(), "tip".to_string()));
-                    let m = ProfitChartModel::new(&derived, &ui, chrono_tz::UTC, marker, p);
+                    let m =
+                        ProfitChartModel::new(&derived, &ui, &jiff::tz::TimeZone::UTC, marker, p);
                     let acts = ChartActs {
                         on_lines: Rc::new(|_, _, _| {}),
                         on_area: Rc::new(|_, _, _| {}),
@@ -700,7 +701,7 @@ fn side_column_fits_every_language_theme_and_width(cx: &mut gpui::TestAppContext
                     .w_full()
                     .gap(px(8.0))
                     .child(insights_el(
-                        &insights(&d, chrono_tz::UTC),
+                        &insights(&d, &jiff::tz::TimeZone::UTC),
                         period_caption(&d),
                         p,
                         cx,
@@ -708,7 +709,7 @@ fn side_column_fits_every_language_theme_and_width(cx: &mut gpui::TestAppContext
                     .child(trades_el(
                         &trades,
                         TradeSide::Best,
-                        chrono_tz::UTC,
+                        &jiff::tz::TimeZone::UTC,
                         &acts,
                         p,
                         cx,
@@ -720,7 +721,7 @@ fn side_column_fits_every_language_theme_and_width(cx: &mut gpui::TestAppContext
             let col = bounds(visual, "probe-col", at);
             let card = bounds(visual, "sum-ins-card", at);
             assert!(inside(card, col), "insights card escaped ({at})");
-            let items = insights(&side_summary(), chrono_tz::UTC);
+            let items = insights(&side_summary(), &jiff::tz::TimeZone::UTC);
             assert!(items.len() >= 3, "fixture lost its insights ({at})");
             let line_h = visual.update(|_, cx| f32::from(design::t_body(cx)) * 1.8);
             let mut value_right: Option<Pixels> = None;
@@ -1056,7 +1057,7 @@ fn page(face: PageFace, width: f32) -> Rc<dyn Fn(MoonPalette, &gpui::App) -> Any
                 let blocks = DataBlocks {
                     kpi: kpi_band_el(&band(true), cols, p, cx),
                     chart: profit_chart_el(
-                        &ProfitChartModel::new(&derived, &ui, chrono_tz::UTC, None, p),
+                        &ProfitChartModel::new(&derived, &ui, &jiff::tz::TimeZone::UTC, None, p),
                         None,
                         &ChartActs {
                             on_lines: Rc::new(|_, _, _| {}),
@@ -1068,7 +1069,7 @@ fn page(face: PageFace, width: f32) -> Rc<dyn Fn(MoonPalette, &gpui::App) -> Any
                         cx,
                     ),
                     insights: insights_el(
-                        &insights(&side_summary(), chrono_tz::UTC),
+                        &insights(&side_summary(), &jiff::tz::TimeZone::UTC),
                         period_caption(&data),
                         p,
                         cx,
@@ -1076,7 +1077,7 @@ fn page(face: PageFace, width: f32) -> Rc<dyn Fn(MoonPalette, &gpui::App) -> Any
                     trades: trades_el(
                         &trades,
                         TradeSide::Best,
-                        chrono_tz::UTC,
+                        &jiff::tz::TimeZone::UTC,
                         &TradesActs {
                             on_side: Rc::new(|_, _, _| {}),
                         },
@@ -1361,7 +1362,7 @@ fn profit_legend_keeps_five_long_names_whole(cx: &mut gpui::TestAppContext) {
                     picked: picked.clone(),
                     ..Default::default()
                 };
-                let m = ProfitChartModel::new(&derived, &ui, chrono_tz::UTC, None, p);
+                let m = ProfitChartModel::new(&derived, &ui, &jiff::tz::TimeZone::UTC, None, p);
                 let acts = ChartActs {
                     on_lines: Rc::new(|_, _, _| {}),
                     on_area: Rc::new(|_, _, _| {}),
@@ -1429,7 +1430,7 @@ fn profit_legend_shrinks_a_very_long_name(cx: &mut gpui::TestAppContext) {
                     picked: picked.clone(),
                     ..Default::default()
                 };
-                let m = ProfitChartModel::new(&derived, &ui, chrono_tz::UTC, None, p);
+                let m = ProfitChartModel::new(&derived, &ui, &jiff::tz::TimeZone::UTC, None, p);
                 let acts = ChartActs {
                     on_lines: Rc::new(|_, _, _| {}),
                     on_area: Rc::new(|_, _, _| {}),

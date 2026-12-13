@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 use super::gate::ReplayGate;
 use super::venue_caps::{ArchiveFormat, ArchiveRoute};
 use crate::disk::ArchiveReserve;
-use chrono::NaiveDate;
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::Offset;
 use moon_tape_model::coverage::Coverage;
 use moon_tape_model::tape::Tick;
 
@@ -445,7 +447,7 @@ fn fill_with(
     market: &str,
     spans: &Coverage,
     gate: &ReplayGate,
-    storage: (&std::path::Path, Vec<NaiveDate>),
+    storage: (&std::path::Path, Vec<Date>),
     limits: (impl Fn() -> Option<u64>, u64),
     fetch: impl Fn(&str) -> Result<DayResponse, ArchiveError>,
 ) -> Result<ArchiveFill, ArchiveError> {
@@ -468,7 +470,7 @@ fn fill_with(
 /// Per-run inputs shared by production archive downloads and offline fixtures.
 struct ArchiveRun<'a, Clock> {
     root: &'a std::path::Path,
-    days: Vec<NaiveDate>,
+    days: Vec<Date>,
     now: Clock,
     cancel: Option<&'a AtomicBool>,
 }
@@ -616,11 +618,7 @@ fn fill_at(
                 cleanup.check_destination()?;
                 std::fs::rename(cleanup.part(), cleanup.file()).map_err(transient)?;
             }
-            let start = day
-                .and_hms_opt(0, 0, 0)
-                .expect("UTC midnight")
-                .and_utc()
-                .timestamp_millis();
+            let start = utc_midnight_ms(day);
             let inside = spans.clip(&Coverage::one((start, start + 86_400_000 - 1)));
             extract(
                 route,
@@ -690,13 +688,8 @@ fn fill_at(
 }
 
 /// Classify a daily 404 by publication age before caching it for this process.
-fn missing_day(route: ArchiveRoute, day: NaiveDate, now_ms: i64) -> ArchiveError {
-    let end = day
-        .and_hms_opt(0, 0, 0)
-        .expect("UTC midnight")
-        .and_utc()
-        .timestamp_millis()
-        .saturating_add(86_400_000);
+fn missing_day(route: ArchiveRoute, day: Date, now_ms: i64) -> ArchiveError {
+    let end = utc_midnight_ms(day).saturating_add(86_400_000);
     if now_ms.saturating_sub(end) > route.publish_lag_ms() + 7 * 86_400_000 {
         ArchiveError::UnknownSymbol
     } else {
@@ -829,7 +822,7 @@ fn transient(error: impl std::fmt::Display) -> ArchiveError {
 
 /// Enumerate published days using the selected archive's publication lag.
 #[doc(hidden)]
-pub fn utc_days(route: ArchiveRoute, spans: &Coverage) -> Vec<NaiveDate> {
+pub fn utc_days(route: ArchiveRoute, spans: &Coverage) -> Vec<Date> {
     utc_days_at(
         spans,
         crate::clock::now_unix_ms_i64(),
@@ -837,31 +830,39 @@ pub fn utc_days(route: ArchiveRoute, spans: &Coverage) -> Vec<NaiveDate> {
     )
 }
 
+/// Unix milliseconds of a UTC date's midnight.
+///
+/// Every date the archive handles came from a Unix millisecond value through [`utc_days`], so its
+/// midnight is always representable.
+pub fn utc_midnight_ms(day: Date) -> i64 {
+    Offset::UTC
+        .to_timestamp(day.to_datetime(jiff::civil::Time::midnight()))
+        .expect("UTC midnight")
+        .as_millisecond()
+}
+
 /// Enumerate unique UTC dates touched by spans, excluding days whose publication lag remains.
-fn utc_days_at(spans: &Coverage, now_ms: i64, lag_ms: i64) -> Vec<NaiveDate> {
+fn utc_days_at(spans: &Coverage, now_ms: i64, lag_ms: i64) -> Vec<Date> {
     let mut days = std::collections::BTreeSet::new();
     for &(from, to) in spans.spans() {
-        let Some(mut day) =
-            chrono::DateTime::from_timestamp_millis(from).map(|time| time.date_naive())
-        else {
+        let utc_day = |ms: i64| {
+            Timestamp::from_millisecond(ms)
+                .ok()
+                .map(|time| Offset::UTC.to_datetime(time).date())
+        };
+        let Some(mut day) = utc_day(from) else {
             continue;
         };
-        let Some(last) = chrono::DateTime::from_timestamp_millis(to).map(|time| time.date_naive())
-        else {
+        let Some(last) = utc_day(to) else {
             continue;
         };
         while day <= last {
-            let end = day
-                .and_hms_opt(0, 0, 0)
-                .expect("UTC midnight")
-                .and_utc()
-                .timestamp_millis()
-                .saturating_add(86_400_000);
+            let end = utc_midnight_ms(day).saturating_add(86_400_000);
             if end.saturating_add(lag_ms) > now_ms {
                 break;
             }
             days.insert(day);
-            let Some(next) = day.succ_opt() else {
+            let Ok(next) = day.tomorrow() else {
                 break;
             };
             day = next;

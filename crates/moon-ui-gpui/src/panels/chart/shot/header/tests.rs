@@ -1,6 +1,6 @@
 //! Unit coverage for the burnt-in header strip.
 
-use chrono_tz::UTC;
+use jiff::tz::TimeZone;
 
 use super::{
     Gaps, HeaderInputs, LeadGap, Measured, RunStyle, centred_start_x, fit_tail, header_strip,
@@ -13,7 +13,7 @@ fn inputs() -> HeaderInputs {
         coin: Some("BTCUSDT".to_string()),
         venue: "Binance".to_string(),
         when_ms: 1_704_164_645_000,
-        zone: UTC,
+        zone: TimeZone::UTC,
         tf_min: 15,
         scale_pct: Some(7),
         time_scale_ms: None,

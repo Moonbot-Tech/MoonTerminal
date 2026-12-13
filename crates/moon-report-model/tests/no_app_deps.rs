@@ -4,7 +4,7 @@
 #[test]
 fn no_app_deps() {
     const PERMITTED_DEPENDENCIES: &[&str] =
-        &["chrono-tz", "moon-tape-model", "serde", "unicode-casefold"];
+        &["jiff", "moon-tape-model", "serde", "unicode-casefold"];
     let manifest: toml::Table =
         toml::from_str(include_str!("../Cargo.toml")).expect("valid crate manifest");
     let targets = manifest

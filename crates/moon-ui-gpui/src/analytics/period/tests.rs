@@ -1,13 +1,19 @@
 //! Regression coverage for the minute-precise bounds of a custom Analytics period.
 
-use chrono::{NaiveDate, TimeZone as _, Utc};
-
 use super::{Period, Tab, custom_bounds as zoned_custom_bounds, exact_secs_of_day, seed_period};
 use crate::controls::date_range::{Bound, MINUTE, field_of_exclusive, secs_of_dt};
 
+/// UTC Unix seconds of a UTC civil time.
+fn utc_secs(year: i16, month: i8, day: i8, hour: i8, minute: i8, second: i8) -> i64 {
+    jiff::tz::Offset::UTC
+        .to_timestamp(jiff::civil::date(year, month, day).at(hour, minute, second, 0))
+        .expect("valid UTC instant")
+        .as_second()
+}
+
 /// Build a UTC timestamp out of a day and a clock time, the way the pickers hold their value.
 fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> chrono::NaiveDateTime {
-    NaiveDate::from_ymd_opt(year, month, day)
+    chrono::NaiveDate::from_ymd_opt(year, month, day)
         .expect("valid test date")
         .and_hms_opt(hour, minute, 0)
         .expect("valid test time")
@@ -15,8 +21,12 @@ fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> chrono::NaiveD
 
 /// Midnight of a day in UTC unix seconds.
 fn midnight(year: i32, month: u32, day: u32) -> i64 {
-    secs_of_dt(at(year, month, day, 0, 0), chrono_tz::UTC, Bound::From)
-        .expect("UTC midnight resolves")
+    secs_of_dt(
+        at(year, month, day, 0, 0),
+        &jiff::tz::TimeZone::UTC,
+        Bound::From,
+    )
+    .expect("UTC midnight resolves")
 }
 
 /// Apply the production custom-bound policy in UTC for legacy arithmetic assertions.
@@ -33,7 +43,7 @@ fn custom_bounds(
     to: Option<chrono::NaiveDateTime>,
     tomorrow: i64,
 ) -> (i64, i64) {
-    zoned_custom_bounds(from, to, tomorrow, chrono_tz::UTC)
+    zoned_custom_bounds(from, to, tomorrow, &jiff::tz::TimeZone::UTC)
 }
 
 /// Replacing `seed_period`'s `Tab::Strategies => strat` arm with `summary` restores the wrong
@@ -57,12 +67,15 @@ fn seed_period_uses_the_reopened_tabs_persisted_axis() {
 /// 31 and duplicates that day's profit in Calendar Month for the Apia dateline transition.
 #[test]
 fn a_fully_skipped_civil_date_has_no_month_cell_bucket() {
-    let skipped = NaiveDate::from_ymd_opt(2011, 12, 30).expect("valid date");
-    let following = NaiveDate::from_ymd_opt(2011, 12, 31).expect("valid date");
+    let skipped = jiff::civil::date(2011, 12, 30);
+    let following = jiff::civil::date(2011, 12, 31);
 
-    assert_eq!(exact_secs_of_day(skipped, chrono_tz::Pacific::Apia), None);
     assert_eq!(
-        exact_secs_of_day(following, chrono_tz::Pacific::Apia),
+        exact_secs_of_day(skipped, &jiff::tz::TimeZone::get("Pacific/Apia").unwrap()),
+        None
+    );
+    assert_eq!(
+        exact_secs_of_day(following, &jiff::tz::TimeZone::get("Pacific/Apia").unwrap()),
         Some(1_325_239_200)
     );
 }
@@ -71,63 +84,50 @@ fn a_fully_skipped_civil_date_has_no_month_cell_bucket() {
 /// Yesterday empty on December 31 because the skipped December 30 clamps forward onto today.
 #[test]
 fn yesterday_uses_the_previous_existing_civil_date() {
-    let now = Utc
-        .with_ymd_and_hms(2011, 12, 30, 12, 0, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
+    let now = utc_secs(2011, 12, 30, 12, 0, 0);
 
     assert_eq!(
-        Period::Yesterday.range_at(now, chrono_tz::Pacific::Apia),
+        Period::Yesterday.range_at(now, &jiff::tz::TimeZone::get("Pacific/Apia").unwrap()),
         (1_325_152_800, 1_325_239_200)
     );
 }
 
-/// Dropping `Period::range_at`'s CurYear `.with_month(1)` step leaves `today.with_day(1)` like
-/// CurMonth, so the This year chip filters the current month, not the civil year.
+/// Using `today.first_of_month()` in `Period::range_at`'s CurYear arm in place of
+/// `first_of_year()`, like CurMonth, makes the This year chip filter the current month, not the
+/// civil year.
 ///
 /// Independent oracle: pin `now` at 2024-06-15 12:00 UTC. January 1 and tomorrow are literal
-/// `chrono::Utc` midnights, not values `range_at` computed. Exclusive end is tomorrow of the
+/// UTC midnights, not values `range_at` computed. Exclusive end is tomorrow of the
 /// pinned civil day, not Report's open `None` upper bound. Apia repeats the same pin in a
 /// UTC+13 zone so January 1 is not UTC midnight.
 #[test]
 fn cur_year_range_starts_january_1_and_ends_tomorrow() {
-    let now = Utc
-        .with_ymd_and_hms(2024, 6, 15, 12, 0, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
-    let year_start = Utc
-        .with_ymd_and_hms(2024, 1, 1, 0, 0, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
-    let tomorrow = Utc
-        .with_ymd_and_hms(2024, 6, 16, 0, 0, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
+    let now = utc_secs(2024, 6, 15, 12, 0, 0);
+    let year_start = utc_secs(2024, 1, 1, 0, 0, 0);
+    let tomorrow = utc_secs(2024, 6, 16, 0, 0, 0);
 
     assert_eq!(
-        Period::CurYear.range_at(now, chrono_tz::UTC),
+        Period::CurYear.range_at(now, &jiff::tz::TimeZone::UTC),
         (year_start, tomorrow),
         "CurYear is [Jan 1 00:00, tomorrow) of the pinned day, not the current month"
     );
 
     // 2024-06-15 12:00 UTC is 2024-06-16 01:00 in Pacific/Apia (UTC+13).
-    let apia_year_start = chrono_tz::Pacific::Apia
-        .with_ymd_and_hms(2024, 1, 1, 0, 0, 0)
-        .single()
+    let apia_year_start = jiff::civil::date(2024, 1, 1)
+        .at(0, 0, 0, 0)
+        .to_zoned(jiff::tz::TimeZone::get("Pacific/Apia").unwrap())
         .expect("Apia Jan 1 midnight exists")
-        .timestamp();
-    let apia_tomorrow = chrono_tz::Pacific::Apia
-        .with_ymd_and_hms(2024, 6, 17, 0, 0, 0)
-        .single()
+        .timestamp()
+        .as_second();
+    let apia_tomorrow = jiff::civil::date(2024, 6, 17)
+        .at(0, 0, 0, 0)
+        .to_zoned(jiff::tz::TimeZone::get("Pacific/Apia").unwrap())
         .expect("Apia Jun 17 midnight exists")
-        .timestamp();
+        .timestamp()
+        .as_second();
 
     assert_eq!(
-        Period::CurYear.range_at(now, chrono_tz::Pacific::Apia),
+        Period::CurYear.range_at(now, &jiff::tz::TimeZone::get("Pacific/Apia").unwrap()),
         (apia_year_start, apia_tomorrow),
         "CurYear uses the selected zone's January 1 and civil tomorrow"
     );
@@ -142,12 +142,7 @@ fn cur_year_range_starts_january_1_and_ends_tomorrow() {
 /// from `range_at` or from the shared carry helper.
 #[test]
 fn last_month_range_uses_previous_calendar_month_boundaries() {
-    let midnight = |year, month, day| {
-        Utc.with_ymd_and_hms(year, month, day, 0, 0, 0)
-            .single()
-            .expect("valid UTC midnight")
-            .timestamp()
-    };
+    let midnight = |year, month, day| utc_secs(year, month, day, 0, 0, 0);
 
     for (now, expected, why) in [
         (
@@ -177,7 +172,7 @@ fn last_month_range_uses_previous_calendar_month_boundaries() {
         ),
     ] {
         assert_eq!(
-            Period::LastMonth.range_at(now, chrono_tz::UTC),
+            Period::LastMonth.range_at(now, &jiff::tz::TimeZone::UTC),
             expected,
             "{why}"
         );
@@ -198,7 +193,8 @@ fn last_month_persisted_id_round_trips_to_its_preset() {
 /// "04.08 – 04.08" to the single midnight minute and report an almost empty day.
 #[test]
 fn the_same_day_on_both_fields_spans_that_whole_day() {
-    let day = NaiveDate::from_ymd_opt(2026, 8, 4).expect("valid test date");
+    // A picker value: MoonUI's field speaks chrono.
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 8, 4).expect("valid test date");
     let from = day.and_time(Bound::From.default_time());
     let to = day.and_time(Bound::To.default_time());
 
@@ -224,7 +220,7 @@ fn an_equal_from_and_to_still_covers_the_picked_minute() {
     assert_eq!(upper - lower, MINUTE);
     assert_eq!(
         lower,
-        secs_of_dt(pick, chrono_tz::UTC, Bound::From).expect("UTC value resolves")
+        secs_of_dt(pick, &jiff::tz::TimeZone::UTC, Bound::From).expect("UTC value resolves")
     );
 }
 
@@ -276,14 +272,18 @@ fn the_to_field_shows_the_last_minute_inside_the_range() {
     let to = at(2026, 8, 4, 17, 45);
     let (_, upper) = custom_bounds(Some(from), Some(to), midnight(2026, 8, 5));
 
-    assert_eq!(field_of_exclusive(upper, chrono_tz::UTC), Some(to));
+    assert_eq!(
+        field_of_exclusive(upper, &jiff::tz::TimeZone::UTC),
+        Some(to)
+    );
 }
 
 /// Catches labelling the period with the exclusive edge, which would advertise a minute the range
 /// does not contain.
 #[test]
 fn the_period_label_names_the_last_minute_inside_the_range() {
-    let label = Period::Custom(midnight(2026, 8, 4), midnight(2026, 8, 5)).title(chrono_tz::UTC);
+    let label =
+        Period::Custom(midnight(2026, 8, 4), midnight(2026, 8, 5)).title(&jiff::tz::TimeZone::UTC);
 
     assert_eq!(label, "04.08.26 00:00 – 04.08.26 23:59");
 }

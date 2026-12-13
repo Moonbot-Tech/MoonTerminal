@@ -91,7 +91,7 @@ fn unlisted_tape_draws_a_deal_picture() {
         &Lines::default(),
         &Figures::of(&trade).unwrap(),
         None,
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
         &spool,
     )
     .expect("unlisted tape must draw");
@@ -235,11 +235,11 @@ fn a_day_in_a_currency_adds_only_that_currency() {
 /// counts in the day it closed.
 #[test]
 fn the_day_starts_at_the_closes_midnight() {
-    let zone = chrono_tz::Europe::Moscow;
+    let zone = jiff::tz::TimeZone::get("Europe/Moscow").unwrap();
     // 2026-10-03 23:58 MSK.
     let close = 1_791_061_080;
-    assert_eq!(midnight_utc(zone, close), Some(1_790_974_800));
-    assert_eq!(midnight_utc(zone, close + 180), Some(1_791_061_200));
+    assert_eq!(midnight_utc(&zone, close), Some(1_790_974_800));
+    assert_eq!(midnight_utc(&zone, close + 180), Some(1_791_061_200));
 }
 
 /// LinKvo 04.10: at least ten seconds before the entry and three after the exit; a long trade

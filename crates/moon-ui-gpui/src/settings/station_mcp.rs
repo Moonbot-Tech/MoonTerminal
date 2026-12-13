@@ -1076,10 +1076,10 @@ impl SettingsView {
                                 "station_mcp.last_access",
                                 time = grant
                                     .last_access_ms
-                                    .and_then(chrono::DateTime::from_timestamp_millis)
+                                    .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
                                     .map_or_else(
                                         || t!("station_mcp.never").to_string(),
-                                        |time| time.format("%Y-%m-%d %H:%M:%S UTC").to_string()
+                                        |time| time.strftime("%Y-%m-%d %H:%M:%S UTC").to_string()
                                     )
                             )
                             .to_string(),

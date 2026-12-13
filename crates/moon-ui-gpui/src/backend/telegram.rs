@@ -42,7 +42,7 @@ impl TgHost for GuiTgHost<'_, '_> {
         &mut self.backend.telegram
     }
 
-    fn report_zone(&self) -> chrono_tz::Tz {
+    fn report_zone(&self) -> jiff::tz::TimeZone {
         moon_core::util::display_time::zone_or_utc(self.backend.header_clock_zone())
     }
 

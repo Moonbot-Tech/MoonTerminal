@@ -11,7 +11,7 @@ fn one_strategy_name_on_several_cores_is_one_group() {
     b.name = std::sync::Arc::from("MainShotL");
     let keys = Keys {
         by: &[GroupBy::StrategyName],
-        tz: chrono_tz::UTC,
+        tz: jiff::tz::TimeZone::UTC,
         bucket: BucketSize::Day,
         bounds: None,
     };
@@ -76,7 +76,7 @@ fn hour_of_day_follows_the_zone() {
     let trade = Trade::sample(1, 7, "A", 1_793_662_200_000, 1.0);
     let keys = Keys {
         by: &[GroupBy::HourOfDay, GroupBy::Weekday],
-        tz: "Europe/Kyiv".parse().unwrap(),
+        tz: crate::util::display_time::zone_by_name("Europe/Kyiv").unwrap(),
         bucket: BucketSize::Day,
         bounds: None,
     };
@@ -98,7 +98,7 @@ fn entry_quantiles_split_evenly_and_keep_the_missing_apart() {
     trades[0].entry = vec![None];
     let keys = Keys {
         by: &[GroupBy::EntryQuantile],
-        tz: chrono_tz::UTC,
+        tz: jiff::tz::TimeZone::UTC,
         bucket: BucketSize::Day,
         bounds: Some(&bounds),
     };

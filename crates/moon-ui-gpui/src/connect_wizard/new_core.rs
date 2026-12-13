@@ -377,8 +377,8 @@ impl ConnectWizardView {
     /// The agreement: a checkbox until it is accepted, then the date it was.
     fn eula_block(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if let Some(accepted) = &self.eula {
-            let date = chrono::DateTime::from_timestamp_millis(accepted.accepted_at_ms)
-                .map(|d| d.format("%Y-%m-%d").to_string())
+            let date = jiff::Timestamp::from_millisecond(accepted.accepted_at_ms)
+                .map(|d| d.strftime("%Y-%m-%d").to_string())
                 .unwrap_or_default();
             return note(t!("connect_wizard.eula.accepted", date = date), cx).into_any_element();
         }

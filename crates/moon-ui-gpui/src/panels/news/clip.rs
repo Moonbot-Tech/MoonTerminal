@@ -25,7 +25,7 @@ use moon_core::feed::NewsItem;
 ///
 /// Returns:
 ///     Telegram-ready plain text, or an empty string when the item has no usable content.
-pub(super) fn telegram_text(item: &NewsItem, translate: bool, zone: chrono_tz::Tz) -> String {
+pub(super) fn telegram_text(item: &NewsItem, translate: bool, zone: &jiff::tz::TimeZone) -> String {
     // Head block: what the item is, on consecutive lines. Body and topics follow after a blank
     // line. Assembled from the parts that exist, so an item missing any of them cannot leave a
     // stray separator or a trailing newline behind.
@@ -61,7 +61,7 @@ pub(super) fn telegram_text(item: &NewsItem, translate: bool, zone: chrono_tz::T
 ///
 /// Returns:
 ///     Compact header text, or an empty string when no header data exists.
-fn header(item: &NewsItem, zone: chrono_tz::Tz) -> String {
+fn header(item: &NewsItem, zone: &jiff::tz::TimeZone) -> String {
     let source = item.source.to_uppercase();
     let time = match (stamp(item.time_ms, zone), delay(item)) {
         (s, _) if s.is_empty() => String::new(),
@@ -135,12 +135,20 @@ fn tags(item: &NewsItem) -> String {
 ///
 /// Returns:
 ///     `DD.MM.YYYY HH:MM:SS ZONE`, or an empty string for an unknown/out-of-range value.
-fn stamp(time_ms: i64, zone: chrono_tz::Tz) -> String {
+fn stamp(time_ms: i64, zone: &jiff::tz::TimeZone) -> String {
     if time_ms <= 0 {
         return String::new();
     }
-    moon_core::util::display_time::at_millis(time_ms, zone)
-        .map(|dt| dt.format("%d.%m.%Y %H:%M:%S %Z").to_string())
+    // The zone's abbreviation at that instant is appended by hand, not through `%Z`: jiff's `%Z`
+    // upper-cases it, and tzdata spells a few in mixed case (Guam's `ChST`).
+    jiff::Timestamp::from_millisecond(time_ms)
+        .map(|at| {
+            format!(
+                "{} {}",
+                zone.to_datetime(at).strftime("%d.%m.%Y %H:%M:%S"),
+                zone.to_offset_info(at).abbreviation()
+            )
+        })
         .unwrap_or_default()
 }
 

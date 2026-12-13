@@ -138,7 +138,7 @@ struct Backend {
     /// Current report axis per display zone, keyed by fleet offsets and configured identities.
     report_axes: std::cell::RefCell<
         Vec<(
-            chrono_tz::Tz,
+            jiff::tz::TimeZone,
             (u64, u64),
             std::sync::Arc<moon_core::db::ReportAxis>,
         )>,

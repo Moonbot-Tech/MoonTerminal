@@ -7,7 +7,6 @@ use super::{
 };
 use crate::design;
 use crate::load_state::LoadState;
-use chrono::{NaiveDate, TimeZone, Utc};
 use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, px};
 use moon_core::db::{QuoteBreakdown, UsdtTotal, ValuationCoverage};
 use moon_ui::{MoonPalette, MoonTheme, v_flex};
@@ -54,7 +53,9 @@ fn current_and_past_months_display_newest_first_without_changing_money() {
     for dates in [["2024-03-01", "2024-03-10"], ["2024-02-01", "2024-02-29"]] {
         let report = DayReport {
             core_uids: Vec::new(),
-            refreshed: Utc.with_ymd_and_hms(2024, 3, 10, 17, 16, 0).unwrap(),
+            refreshed: jiff::tz::Offset::UTC
+                .to_timestamp(jiff::civil::date(2024, 3, 10).at(17, 16, 0, 0))
+                .unwrap(),
             rows: dates
                 .iter()
                 .enumerate()
@@ -85,9 +86,11 @@ fn current_and_past_months_display_newest_first_without_changing_money() {
 fn background_read_retains_figures_but_navigation_and_failure_withhold_them() {
     let report = DayReport {
         core_uids: Vec::new(),
-        refreshed: Utc.with_ymd_and_hms(2024, 3, 10, 17, 16, 0).unwrap(),
+        refreshed: jiff::tz::Offset::UTC
+            .to_timestamp(jiff::civil::date(2024, 3, 10).at(17, 16, 0, 0))
+            .unwrap(),
         rows: vec![DayRow {
-            date: NaiveDate::from_ymd_opt(2024, 3, 10).unwrap(),
+            date: jiff::civil::date(2024, 3, 10),
             quotes: quotes(12.0, 3),
         }],
         total: quotes(12.0, 3),
@@ -174,9 +177,9 @@ impl Render for DaysLayoutProbe {
             .font_family(design::mono())
             .child(day_header(
                 DayHeader {
-                    month: NaiveDate::from_ymd_opt(2024, 3, 1).unwrap(),
+                    month: jiff::civil::date(2024, 3, 1),
                     now: self.report.refreshed,
-                    zone: chrono_tz::Europe::Warsaw,
+                    zone: jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
                     count: 42,
                     width,
                     palette,
@@ -187,7 +190,7 @@ impl Render for DaysLayoutProbe {
             .child(div().px(px(12.0)).child(day_table(
                 &self.report,
                 width,
-                chrono_tz::Europe::Warsaw,
+                &jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
                 palette,
                 cx,
             )))
@@ -214,9 +217,11 @@ fn every_locale_lays_out_the_header_and_cells_inside_the_default_window(
             for viewport in [720.0, 400.0] {
                 let report = DayReport {
                     core_uids: Vec::new(),
-                    refreshed: Utc.with_ymd_and_hms(2024, 3, 10, 17, 16, 0).unwrap(),
+                    refreshed: jiff::tz::Offset::UTC
+                        .to_timestamp(jiff::civil::date(2024, 3, 10).at(17, 16, 0, 0))
+                        .unwrap(),
                     rows: vec![DayRow {
-                        date: NaiveDate::from_ymd_opt(2024, 3, 10).unwrap(),
+                        date: jiff::civil::date(2024, 3, 10),
                         quotes: quotes(-412.60, 140),
                     }],
                     total: quotes(-412.60, 140),

@@ -273,7 +273,7 @@ impl Backend {
         offset_min: i32,
         cx: &mut Context<Self>,
     ) {
-        crate::chartdx::axes::set_display_zone(moon_core::util::display_time::zone_or_utc(Some(
+        crate::chartdx::axes::set_display_zone(&moon_core::util::display_time::zone_or_utc(Some(
             zone,
         )));
         let zone_changed = self.layout.header_clock_zone.as_deref() != Some(zone);
