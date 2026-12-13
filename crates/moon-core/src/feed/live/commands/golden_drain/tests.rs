@@ -14,6 +14,167 @@ use super::super::*;
 const NOW: u64 = 100;
 const CORE: u64 = 1;
 
+/// Two running strategies and a stopped sibling are enough to expose unintended starts and stops.
+fn running_pair() -> StrategyState {
+    let mut target = row(10, "alpha", "");
+    let mut other = row(20, "beta", "");
+    target.checked = true;
+    other.checked = true;
+    StrategyState {
+        confirmed: vec![target, other, row(30, "gamma", "")],
+        active_strategy_ids: Some(vec![10, 20].into()),
+        strategies_running: Some(true),
+        ..Default::default()
+    }
+}
+
+/// Start with a current catalogue and no outstanding commands.
+fn ready_selection() -> SelectionGuard {
+    SelectionGuard {
+        full: true,
+        ..Default::default()
+    }
+}
+
+/// The wire deliberately keeps publishing the old snapshot after enqueue. A purge
+/// must not undo an in-flight Stop or apply someone else's staged checkbox.
+#[test]
+fn purge_waits_for_current_selection_and_other_queued_actions() {
+    let wire = RecordingCore::new(running_pair());
+    let mut guard = SelectionGuard::default();
+    let disable =
+        |guard: &mut SelectionGuard| disable_running_strategy(&wire, guard, 10, &[10, 20]).unwrap();
+    assert_eq!(disable(&mut guard), StrategyDisable::AwaitingSnapshot);
+    guard.observe_checks(&wire, true);
+    handle_strategies_action(&wire, &mut guard, CORE, &[], Some(false));
+    assert_eq!(disable(&mut guard), StrategyDisable::Conflict);
+    guard.observe_runtime(true, Some(&[10, 20]));
+    assert_eq!(disable(&mut guard), StrategyDisable::Conflict);
+    guard.observe_runtime(false, Some(&[]));
+    handle_strategies_action(&wire, &mut guard, CORE, &[(20, false)], None);
+    guard.observe_checks(&wire, false);
+    assert_eq!(disable(&mut guard), StrategyDisable::Conflict);
+    let mut updated = running_pair();
+    updated.confirmed[1].checked = false;
+    guard.observe_checks(&RecordingCore::new(updated), false);
+    assert_eq!(
+        disable(&mut guard),
+        StrategyDisable::Submitted { unchecked: true }
+    );
+    assert_eq!(disable(&mut guard), StrategyDisable::Conflict);
+    assert_eq!(
+        wire.into_calls()
+            .iter()
+            .filter(|call| matches!(call, moon_strategy_ops::recording::WireCall::Start))
+            .count(),
+        1
+    );
+}
+
+/// Resuming can retain stale checks. A full catalogue alone cannot qualify them,
+/// and an unchanged manual Start may receive no new runtime packet.
+#[test]
+fn purge_after_resume_requires_fresh_checks_and_catalogue() {
+    let wire = RecordingCore::new(running_pair());
+    let mut guard = ready_selection();
+    guard.connection_changed();
+    guard.observe_checks(&wire, true);
+    assert_eq!(
+        disable_running_strategy(&wire, &mut guard, 10, &[10, 20]).unwrap(),
+        StrategyDisable::AwaitingSnapshot
+    );
+    guard.checks_synced();
+    handle_strategies_action(&wire, &mut guard, CORE, &[], Some(true));
+    assert_eq!(
+        disable_running_strategy(&wire, &mut guard, 10, &[10, 20]).unwrap(),
+        StrategyDisable::Submitted { unchecked: true }
+    );
+}
+
+/// A checked delta alone leaves the target running. Reapplying must also work after a
+/// previous attempt already cleared its checkbox.
+#[test]
+fn purge_reapplies_the_selection_without_the_target() {
+    use moon_strategy_ops::recording::WireCall;
+    for checked in [true, false] {
+        let mut state = running_pair();
+        state.confirmed[0].checked = checked;
+        let wire = RecordingCore::new(state);
+        assert_eq!(
+            disable_running_strategy(&wire, &mut ready_selection(), 10, &[10, 20]).unwrap(),
+            StrategyDisable::Submitted { unchecked: checked }
+        );
+        let calls = wire.into_calls();
+        if checked {
+            assert!(matches!(
+                calls.as_slice(),
+                [
+                    WireCall::SetChecked {
+                        strategy_id: 10,
+                        checked: false
+                    },
+                    WireCall::Start,
+                ]
+            ));
+        } else {
+            assert!(matches!(calls.as_slice(), [WireCall::Start]));
+        }
+    }
+}
+
+/// A global reapply must never pick up someone else's edit or stop the last strategy.
+#[test]
+fn purge_refuses_unsafe_reapply_without_staging_anything() {
+    let refuse = |state, ids: &[u64]| {
+        let wire = RecordingCore::new(state);
+        assert_eq!(
+            disable_running_strategy(&wire, &mut ready_selection(), 10, ids).unwrap(),
+            StrategyDisable::Conflict
+        );
+        assert!(wire.into_calls().is_empty());
+    };
+    let ids = &[10, 20];
+    let mut state = running_pair();
+    state.confirmed[1].checked = false;
+    refuse(state, ids);
+    let mut state = running_pair();
+    state.confirmed[2].checked = true;
+    refuse(state, ids);
+    let mut state = running_pair();
+    state.acknowledged_checks.insert(20, false);
+    refuse(state, ids);
+    let mut state = running_pair();
+    state.confirmed.remove(1);
+    refuse(state, ids);
+    let mut state = running_pair();
+    state.active_strategy_ids = None;
+    refuse(state, ids);
+    refuse(running_pair(), &[10, 30]);
+    let mut state = running_pair();
+    state.active_strategy_ids = Some(vec![10].into());
+    state.confirmed[1].checked = false;
+    let wire = RecordingCore::new(state);
+    assert_eq!(
+        disable_running_strategy(&wire, &mut ready_selection(), 10, &[10]).unwrap(),
+        StrategyDisable::LastActive
+    );
+    assert!(wire.into_calls().is_empty());
+}
+
+/// An uncheck that failed to queue must never be followed by Start.
+#[test]
+fn purge_aborts_when_the_runtime_rejects_the_uncheck() {
+    let wire = RecordingCore::new(running_pair()).rejecting_checks();
+    assert!(disable_running_strategy(&wire, &mut ready_selection(), 10, &[10, 20]).is_err());
+    assert!(matches!(
+        wire.into_calls().as_slice(),
+        [moon_strategy_ops::recording::WireCall::SetChecked {
+            strategy_id: 10,
+            checked: false
+        }]
+    ));
+}
+
 /// Reallocating the ID would break historical joins, and restoring checked could start trading.
 #[test]
 fn restore() {

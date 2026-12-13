@@ -48,6 +48,11 @@ fn fresh_delivers_and_old_drops() {
 /// Trading actions are live; settings and strategy edits are desired state.
 #[test]
 fn classification_separates_actions_from_state() {
+    assert!(is_live_action(&CoreCmd::DisableRunningStrategy {
+        id: 7,
+        expected_active: vec![7, 8].into(),
+        reply: std::sync::mpsc::channel().0,
+    }));
     assert!(is_live_action(&CoreCmd::CancelAllOrders));
     assert!(is_live_action(&CoreCmd::SetAutoDetect(false)));
     assert!(is_live_action(&CoreCmd::PanicSellMarket {

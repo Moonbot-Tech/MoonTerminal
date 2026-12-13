@@ -558,6 +558,13 @@ pub enum CoreCmd {
         checks: Vec<(u64, bool)>,
         start_stop: Option<bool>,
     },
+    /// Apply the checked set without one active strategy only if every other strategy
+    /// would keep its execution state. The reply reports submission, never execution.
+    DisableRunningStrategy {
+        id: u64,
+        expected_active: Arc<[u64]>,
+        reply: Sender<StrategyDisable>,
+    },
     /// Field edits for strategies belonging to one core, with one `(id, changes)` map from field
     /// name to string per strategy. All edits for the core must travel in one command: the feed
     /// clones the full snapshot, patches every listed strategy, and sends one

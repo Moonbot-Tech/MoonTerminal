@@ -14,7 +14,7 @@ use crate::config::ServerConfig;
 use crate::feed::assets::to_exchange_kind;
 use crate::feed::{
     CoreCmd, FeedMsg, FeedTx, LatestMarketRole, MarketRoleAssignment, NewStrategySpec,
-    UpdateTarget, order_edit, trade,
+    StrategyDisable, UpdateTarget, order_edit, trade,
 };
 use crate::util::now_unix_ms as now_ms;
 use moon_core_settings::CoreConfigEditEvent;
@@ -157,13 +157,80 @@ fn log_sync(server_id: u64, action: &str, outcome: ops::SyncOutcome) {
     }
 }
 
+/// A published SDK view can lag commands on the runtime queue. Keep their outstanding
+/// effects per connection so an automatic Start cannot overtake another window's Stop
+/// or apply checkbox changes that have yet to appear in the snapshot.
+#[derive(Default)]
+pub(super) struct SelectionGuard {
+    full: bool,
+    needs_check_sync: bool,
+    checks: std::collections::HashMap<u64, bool>,
+    stopping: bool,
+    disabling: Option<u64>,
+}
+
+impl SelectionGuard {
+    /// A resumed client can retain old checkboxes even on a full catalogue with
+    /// unchanged strategy versions. Require a separate full checkbox sync then.
+    pub(super) fn connection_changed(&mut self) {
+        *self = Self {
+            needs_check_sync: true,
+            ..Self::default()
+        };
+    }
+
+    /// A delta cannot vouch for the untouched checkboxes after reconnect.
+    pub(super) fn checks_synced(&mut self) {
+        self.needs_check_sync = false;
+    }
+
+    /// Require a complete list from this connection before trusting unchecked siblings.
+    pub(super) fn observe_checks(&mut self, wire: &impl StrategyWire, full: bool) {
+        self.full |= full;
+        if !self.checks.is_empty() {
+            wire.with_view(|view| {
+                self.checks.retain(|&id, checked| {
+                    view.confirmed_checked(id)
+                        .is_some_and(|actual| actual != *checked)
+                });
+            });
+        }
+    }
+
+    /// Runtime reports are independent of checked-state echoes.
+    pub(super) fn observe_runtime(&mut self, running: bool, active: Option<&[u64]>) {
+        if !running {
+            self.stopping = false;
+        }
+        if !running
+            || self
+                .disabling
+                .is_some_and(|id| active.is_some_and(|ids| !ids.contains(&id)))
+        {
+            self.disabling = None;
+        }
+    }
+
+    /// A manual Start supersedes Stop. A repeated Start with no changed checks
+    /// needs no latch because the core may send no reply for an unchanged set.
+    fn queued(&mut self, checks: &[(u64, bool)], start_stop: Option<bool>) {
+        self.checks.extend(checks.iter().copied());
+        if let Some(start) = start_stop {
+            self.stopping = !start;
+            self.disabling = None;
+        }
+    }
+}
+
 /// Stage checkbox edits and report any individual wire refusals.
 fn handle_strategies_action(
     wire: &impl StrategyWire,
+    guard: &mut SelectionGuard,
     server_id: u64,
     checks: &[(u64, bool)],
     start_stop: Option<bool>,
 ) {
+    guard.queued(checks, start_stop);
     for failure in ops::checked::strategies_action(wire, checks, start_stop) {
         let label = crate::feed::core_label(server_id);
         match failure {
@@ -181,6 +248,63 @@ fn handle_strategies_action(
             }
         }
     }
+}
+
+/// Start reapplies the entire checked set. Permit it only on a running engine when the
+/// sole membership change would be dropping this ID. Unconfirmed edits, missing rows
+/// and changes on another client can invalidate the UI's decision before dequeue.
+fn disable_running_strategy(
+    wire: &impl StrategyWire,
+    guard: &mut SelectionGuard,
+    id: u64,
+    expected_active: &[u64],
+) -> Result<StrategyDisable, moonproto::MoonClientError> {
+    if expected_active == [id] {
+        return Ok(StrategyDisable::LastActive);
+    }
+    if !guard.full || guard.needs_check_sync {
+        return Ok(StrategyDisable::AwaitingSnapshot);
+    }
+    if !guard.checks.is_empty() || guard.stopping || guard.disabling.is_some() {
+        return Ok(StrategyDisable::Conflict);
+    }
+    let checked = wire.with_view(|view| {
+        if expected_active.len() < 2
+            || !expected_active.contains(&id)
+            || view.strategies_running() != Some(true)
+            || view.active_strategy_ids().as_deref() != Some(expected_active)
+            || view.open_edits().next().is_some()
+        {
+            return None;
+        }
+        let mut remaining = expected_active
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>();
+        for row in view.confirmed() {
+            let active = remaining.remove(&row.strategy_id);
+            if view.confirmed_checked(row.strategy_id) != Some(row.checked)
+                || (row.strategy_id != id && row.checked != active)
+            {
+                return None;
+            }
+        }
+        if !remaining.is_empty() {
+            return None;
+        }
+        Some(view.snapshot(id)?.checked)
+    });
+    let Some(checked) = checked.flatten() else {
+        return Ok(StrategyDisable::Conflict);
+    };
+    // Start includes the checkbox delta. Never submit it if staging the uncheck failed.
+    if checked {
+        wire.set_checked(id, false)?;
+        guard.checks.insert(id, false);
+    }
+    wire.start()?;
+    guard.disabling = Some(id);
+    Ok(StrategyDisable::Submitted { unchecked: checked })
 }
 
 /// Report field refusals, mark accepted edits, and return the number of missing IDs handled.
@@ -366,6 +490,7 @@ pub(super) fn drain_commands(
     problems_relist: &mut bool,
     local_strat_edits: &mut LocalStratEdits,
     strategy_placements: &mut PlacementGuard,
+    selection_guard: &mut SelectionGuard,
     client_settings_sequence: &mut ClientSettingsSequence,
     shared_config_sequence: &mut LiveSharedConfig,
     core_config_events: &mut Vec<CoreConfigEditEvent>,
@@ -436,7 +561,7 @@ pub(super) fn drain_commands(
             }
             Ok(CoreCmd::SetMarket { .. }) => {}
             Ok(CoreCmd::StrategiesAction { checks, start_stop }) => {
-                handle_strategies_action(client, server.id, &checks, start_stop);
+                handle_strategies_action(client, selection_guard, server.id, &checks, start_stop);
                 log::info!(
                     "core {} strategies action: checks={} start_stop={:?}",
                     crate::feed::core_label(server.id),
@@ -444,6 +569,19 @@ pub(super) fn drain_commands(
                     start_stop
                 );
             }
+            Ok(CoreCmd::DisableRunningStrategy {
+                id,
+                expected_active,
+                reply,
+            }) => match disable_running_strategy(client, selection_guard, id, &expected_active) {
+                Ok(submitted) => {
+                    let _ = reply.send(submitted);
+                }
+                Err(error) => log::warn!(
+                    "core {} disable strategy {id} failed: {error}",
+                    crate::feed::core_label(server.id)
+                ),
+            },
             Ok(CoreCmd::EditStrategyFields {
                 edits,
                 apply_to_orders,

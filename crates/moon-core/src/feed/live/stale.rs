@@ -57,7 +57,8 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         CoreCmd::Automation(_) | CoreCmd::MarketProbe(_) | CoreCmd::ObserveBook(_) => true,
         // Checkbox edits alone are configuration; Start/Stop is the engine itself.
         CoreCmd::StrategiesAction { start_stop, .. } => start_stop.is_some(),
-        CoreCmd::TransferAsset { .. }
+        CoreCmd::DisableRunningStrategy { .. }
+        | CoreCmd::TransferAsset { .. }
         | CoreCmd::ConvertDust
         | CoreCmd::PlaceOrder { .. }
         | CoreCmd::PlacePendingOrder { .. }

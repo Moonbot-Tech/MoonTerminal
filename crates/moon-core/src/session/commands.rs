@@ -259,6 +259,31 @@ impl SessionManager {
         )
     }
 
+    /// Bind an Analytics disable to the running set at confirmation. A dropped reply
+    /// means the command was discarded or submission failed.
+    pub fn disable_running_strategy(
+        &self,
+        core: CoreId,
+        id: u64,
+    ) -> Result<std::sync::mpsc::Receiver<crate::feed::StrategyDisable>> {
+        let expected_active = self
+            .store()
+            .core(core)
+            .and_then(|data| data.active_strategy_ids.clone())
+            .ok_or_else(|| anyhow!("strategy runtime unavailable"))?;
+        let (reply, result) = std::sync::mpsc::channel();
+        self.send_core_cmd(
+            core,
+            CoreCmd::DisableRunningStrategy {
+                id,
+                expected_active,
+                reply,
+            },
+            "disable running strategy",
+        )?;
+        Ok(result)
+    }
+
     /// Start or stop one core's GLOBAL strategy engine — Moonbot's own Start/Stop, which the core
     /// reports back as `strategies_running`.
     ///

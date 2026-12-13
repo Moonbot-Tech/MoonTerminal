@@ -134,6 +134,19 @@ impl EngineActionResult {
     }
 }
 
+/// Feed decision for a single running strategy. Submission still needs a runtime echo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrategyDisable {
+    /// Only a new uncheck needs a checkbox acknowledgement.
+    Submitted { unchecked: bool },
+    /// The retained catalogue has yet to be refreshed on this connection.
+    AwaitingSnapshot,
+    /// Removing the last active ID would require the core-wide Stop action.
+    LastActive,
+    /// The selection is pending, changed, or would affect other strategies.
+    Conflict,
+}
+
 /// One core strategy for the Strategies window, decoupled from moonproto.
 #[derive(Debug, Clone)]
 pub struct StrategyRow {
