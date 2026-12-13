@@ -30,8 +30,6 @@ use crate::db::ReportAxis;
 ///     Returns SQLite's registration error if any scalar function cannot be installed.
 pub(crate) fn install(conn: &Connection, axis: &ReportAxis) -> rusqlite::Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
-    let zone = axis.zone();
-
     // Correction ALONE, with no bucketing and no zone: the one thing a caller needs when it must
     // ORDER rows that came from cores on different clocks. Sorting on the raw column puts a trade
     // from a core running behind UTC after one that happened later on a core running ahead, and
@@ -53,7 +51,7 @@ pub(crate) fn install(conn: &Connection, axis: &ReportAxis) -> rusqlite::Result<
         let bucket = ctx.get::<i64>(1)?;
         let core_uid = core_of(ctx, 2)?;
         let utc = bucket_axis.to_utc(secs, core_uid);
-        Ok(crate::util::display_time::bucket_start(utc, bucket, zone).unwrap_or(utc))
+        Ok(crate::util::display_time::bucket_start(utc, bucket, bucket_axis.zone()).unwrap_or(utc))
     })?;
 
     let day_axis = axis.clone();
@@ -61,7 +59,7 @@ pub(crate) fn install(conn: &Connection, axis: &ReportAxis) -> rusqlite::Result<
         let secs = ctx.get::<i64>(0)?;
         let core_uid = core_of(ctx, 1)?;
         let utc = day_axis.to_utc(secs, core_uid);
-        Ok(crate::util::display_time::minute_of_day(utc, zone).unwrap_or(0) as i64)
+        Ok(crate::util::display_time::minute_of_day(utc, day_axis.zone()).unwrap_or(0) as i64)
     })?;
 
     let week_axis = axis.clone();
@@ -69,7 +67,7 @@ pub(crate) fn install(conn: &Connection, axis: &ReportAxis) -> rusqlite::Result<
         let secs = ctx.get::<i64>(0)?;
         let core_uid = core_of(ctx, 1)?;
         let utc = week_axis.to_utc(secs, core_uid);
-        Ok(crate::util::display_time::minute_of_week(utc, zone).unwrap_or(0) as i64)
+        Ok(crate::util::display_time::minute_of_week(utc, week_axis.zone()).unwrap_or(0) as i64)
     })?;
 
     // The tuner's two, which take NO axis and NO zone on purpose.
@@ -86,11 +84,11 @@ pub(crate) fn install(conn: &Connection, axis: &ReportAxis) -> rusqlite::Result<
     // by two conversions cancelling.
     conn.create_scalar_function("mt_core_minute_of_day", 1, flags, move |ctx| {
         let secs = ctx.get::<i64>(0)?;
-        Ok(crate::util::display_time::minute_of_day(secs, chrono_tz::UTC).unwrap_or(0))
+        Ok(crate::util::display_time::minute_of_day(secs, &jiff::tz::TimeZone::UTC).unwrap_or(0))
     })?;
     conn.create_scalar_function("mt_core_minute_of_week", 1, flags, move |ctx| {
         let secs = ctx.get::<i64>(0)?;
-        Ok(crate::util::display_time::minute_of_week(secs, chrono_tz::UTC).unwrap_or(0))
+        Ok(crate::util::display_time::minute_of_week(secs, &jiff::tz::TimeZone::UTC).unwrap_or(0))
     })?;
 
     Ok(())

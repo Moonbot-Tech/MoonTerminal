@@ -1,8 +1,9 @@
 //! Bounded report navigation and civil-time periods shared by chat commands and callbacks.
 use crate::config::telegram_menu::ReportBasis;
 use crate::util::display_time::{self, LocalBoundary};
-use chrono::{Datelike, Days, NaiveDate, Timelike};
-use chrono_tz::Tz;
+use jiff::ToSpan as _;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 
 /// Stable exchange identity for report drill-down; an empty scoped roster never means all cores.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,16 +33,16 @@ impl Preset {
     pub const ALL: [Self; 3] = [Self::Days7, Self::Days30, Self::LastWeek];
 
     /// The first and the last day of this preset when today is `today`.
-    pub fn dates(self, today: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
+    pub fn dates(self, today: Date) -> Option<(Date, Date)> {
         match self {
-            Self::Days7 => Some((today.checked_sub_days(Days::new(6))?, today)),
-            Self::Days30 => Some((today.checked_sub_days(Days::new(29))?, today)),
+            Self::Days7 => Some((today.checked_sub(6.days()).ok()?, today)),
+            Self::Days30 => Some((today.checked_sub(29.days()).ok()?, today)),
             Self::LastWeek => {
-                let monday = today.checked_sub_days(Days::new(u64::from(
-                    today.weekday().num_days_from_monday(),
-                )))?;
-                let from = monday.checked_sub_days(Days::new(7))?;
-                Some((from, monday.checked_sub_days(Days::new(1))?))
+                let monday = today
+                    .checked_sub(today.weekday().to_monday_zero_offset().days())
+                    .ok()?;
+                let from = monday.checked_sub(7.days()).ok()?;
+                Some((from, monday.yesterday().ok()?))
             }
         }
     }
@@ -55,7 +56,7 @@ pub enum Period {
     Yesterday,
     Month,
     LastMonth,
-    Dates(NaiveDate, NaiveDate),
+    Dates(Date, Date),
 }
 
 /// One read-only report view, independent of a chat's previous navigation.
@@ -271,34 +272,35 @@ impl ReportRequest {
 
     /// Validate a manual range without accepting reversed dates or unbounded histories.
     pub fn dates(a: &str, b: &str) -> Option<Self> {
-        let from = NaiveDate::parse_from_str(a, "%Y-%m-%d").ok()?;
-        let to = NaiveDate::parse_from_str(b, "%Y-%m-%d").ok()?;
+        let from = Date::strptime("%Y-%m-%d", a).ok()?;
+        let to = Date::strptime("%Y-%m-%d", b).ok()?;
         Self::span(from, to)
     }
 
     /// A custom period whose view the chat did not pick, within the same limits as [`Self::dates`].
-    pub fn span(from: NaiveDate, to: NaiveDate) -> Option<Self> {
-        if from.year() < 1970 || !(0..MAX_SPAN_DAYS).contains(&(to - from).num_days()) {
+    pub fn span(from: Date, to: Date) -> Option<Self> {
+        let days = to.since(from).ok()?.get_days();
+        if from.year() < 1970 || !(0..MAX_SPAN_DAYS).contains(&i64::from(days)) {
             return None;
         }
         Some(Self::preset(Period::Dates(from, to)))
     }
 
     /// Resolve inclusive UTC bounds through the terminal's DST-aware calendar helpers.
-    pub fn bounds(&self, now: i64, zone: Tz) -> Option<(i64, i64)> {
+    pub fn bounds(&self, now: i64, zone: &TimeZone) -> Option<(i64, i64)> {
         if let Some(window) = self.window {
             return Some(window);
         }
         let local = display_time::at(now, zone)?;
-        let today = local.date_naive();
-        let month = today.with_day(1)?;
+        let today = local.date();
+        let month = today.first_of_month();
         let (from, to) = match self.period {
             Period::Hour => return Some((current_hour_start(now, zone)?, now)),
             Period::Today => return Some((display_time::day_start(today, zone)?, now)),
             Period::Month => return Some((display_time::day_start(month, zone)?, now)),
-            Period::Yesterday => (today.checked_sub_days(Days::new(1))?, today),
-            Period::LastMonth => (month.checked_sub_days(Days::new(1))?.with_day(1)?, month),
-            Period::Dates(a, b) => (a, b.checked_add_days(Days::new(1))?),
+            Period::Yesterday => (today.yesterday().ok()?, today),
+            Period::LastMonth => (month.yesterday().ok()?.first_of_month(), month),
+            Period::Dates(a, b) => (a, b.tomorrow().ok()?),
         };
         Some((
             display_time::day_start(from, zone)?,
@@ -318,9 +320,9 @@ impl ReportRequest {
 ///
 /// Returns:
 ///     UTC Unix seconds of the current civil hour's start, or `None` at conversion limits.
-fn current_hour_start(now: i64, zone: Tz) -> Option<i64> {
+fn current_hour_start(now: i64, zone: &TimeZone) -> Option<i64> {
     let local = display_time::at(now, zone)?;
-    let local = local.naive_local().with_minute(0)?.with_second(0)?;
+    let local = local.with().minute(0).second(0).build().ok()?;
     let last = display_time::unix_from_local(local, zone, LocalBoundary::Upper)?;
     if last <= now {
         Some(last)
@@ -340,7 +342,7 @@ fn current_hour_start(now: i64, zone: Tz) -> Option<i64> {
 ///
 /// Returns:
 ///     UTC Unix seconds of the latest real local hh:00, or `None` at conversion limits.
-fn hourly_slot(now: i64, zone: Tz) -> Option<i64> {
+fn hourly_slot(now: i64, zone: &TimeZone) -> Option<i64> {
     let start = current_hour_start(now, zone)?;
     if display_time::at(start, zone)?.minute() == 0 {
         Some(start)
@@ -374,7 +376,7 @@ pub struct AutoWindow {
 pub fn auto_window(
     kind: crate::telegram::notify::AutoReport,
     now: i64,
-    zone: Tz,
+    zone: &TimeZone,
 ) -> Option<AutoWindow> {
     use crate::telegram::notify::AutoReport;
     let local = display_time::at(now, zone)?;
@@ -390,11 +392,11 @@ pub fn auto_window(
         }
         AutoReport::Today => {
             let hour = hourly_slot(now, zone)?;
-            let date = display_time::at(hour, zone)?.date_naive();
+            let date = display_time::at(hour, zone)?.date();
             let start = display_time::day_start(date, zone)?;
             // At midnight today has nothing yet: the slot reports the day that just ended.
             let (from, period) = if hour <= start {
-                let previous = date.checked_sub_days(Days::new(1))?;
+                let previous = date.yesterday().ok()?;
                 (display_time::day_start(previous, zone)?, Period::Yesterday)
             } else {
                 (start, Period::Today)
@@ -407,12 +409,12 @@ pub fn auto_window(
             })
         }
         AutoReport::Month => {
-            let today = local.date_naive();
+            let today = local.date();
             let at = display_time::day_start(today, zone)?;
-            let first = today.with_day(1)?;
+            let first = today.first_of_month();
             // On the 1st the month just ended is reported whole.
             let (first, period) = if today.day() == 1 {
-                let previous = first.checked_sub_days(Days::new(1))?.with_day(1)?;
+                let previous = first.yesterday().ok()?.first_of_month();
                 (previous, Period::LastMonth)
             } else {
                 (first, Period::Month)

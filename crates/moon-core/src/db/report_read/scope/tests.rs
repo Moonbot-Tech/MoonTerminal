@@ -40,7 +40,7 @@ fn two_clocks() -> ReportAxis {
                 }],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     )
 }
 
@@ -60,7 +60,7 @@ fn changed_clock() -> ReportAxis {
                 },
             ],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     )
 }
 

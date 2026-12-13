@@ -1,7 +1,6 @@
 //! `reports_aggregate`: group the filtered trades, compute metrics, keep and order the groups.
 
 use anyhow::{Result, bail, ensure};
-use chrono::{Datelike, TimeZone, Timelike};
 use moon_report_model::stats::{GroupKey, group_stats};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -165,11 +164,10 @@ pub enum Dir {
 ///     A bad argument (with the allowed values named), a read failure or a time-out.
 pub fn run(scope: &Scope, args: Args) -> Result<Value> {
     let metrics = stats::metric_names(&args.metrics)?;
-    let tz: chrono_tz::Tz = match args.tz.as_deref() {
-        None => chrono_tz::UTC,
-        Some(name) => name
-            .parse()
-            .map_err(|_| anyhow::anyhow!("unknown time zone {name}"))?,
+    let tz = match args.tz.as_deref() {
+        None => jiff::tz::TimeZone::UTC,
+        Some(name) => crate::util::display_time::zone_by_name(name)
+            .ok_or_else(|| anyhow::anyhow!("unknown time zone {name}"))?,
     };
     let quantile_field = match (
         &args.entry_quantile,
@@ -322,7 +320,7 @@ pub(super) fn window_coverage(loaded: &Loaded, totals: &Stats, from: i64, to: i6
 /// Group keys of a trade under the requested dimensions.
 struct Keys<'a> {
     by: &'a [GroupBy],
-    tz: chrono_tz::Tz,
+    tz: jiff::tz::TimeZone,
     bucket: BucketSize,
     bounds: Option<&'a [f64]>,
 }
@@ -330,7 +328,7 @@ struct Keys<'a> {
 impl Keys<'_> {
     /// One key part per dimension, as text that also sorts sensibly.
     fn of(&self, trade: &Trade) -> Vec<String> {
-        let local = self.tz.timestamp_millis_opt(trade.close_ms).single();
+        let local = crate::util::display_time::at_millis(trade.close_ms, &self.tz);
         self.by
             .iter()
             .map(|by| match by {
@@ -343,17 +341,18 @@ impl Keys<'_> {
                 GroupBy::Strategy => format!("{}:{}", trade.core, trade.sid),
                 GroupBy::StrategyName => trade.name.to_string(),
                 GroupBy::Bucket => local.map_or_else(String::new, |t| match self.bucket {
-                    BucketSize::Hour => t.format("%Y-%m-%d %H:00").to_string(),
-                    BucketSize::Day => t.format("%Y-%m-%d").to_string(),
-                    BucketSize::Week => {
-                        let monday = t.date_naive()
-                            - chrono::Duration::days(i64::from(t.weekday().num_days_from_monday()));
-                        monday.format("%Y-%m-%d").to_string()
-                    }
+                    BucketSize::Hour => t.strftime("%Y-%m-%d %H:00").to_string(),
+                    BucketSize::Day => t.strftime("%Y-%m-%d").to_string(),
+                    BucketSize::Week => crate::util::display_time::shift_date(
+                        t.date(),
+                        -i64::from(t.weekday().to_monday_zero_offset()),
+                    )
+                    .strftime("%Y-%m-%d")
+                    .to_string(),
                 }),
                 GroupBy::HourOfDay => local.map_or(0, |t| t.hour()).to_string(),
                 GroupBy::Weekday => local
-                    .map_or(0, |t| t.weekday().number_from_monday())
+                    .map_or(0, |t| t.weekday().to_monday_one_offset())
                     .to_string(),
                 GroupBy::HoldBucket => hold_bucket(trade.hold_sec).to_string(),
                 GroupBy::EntryQuantile => {

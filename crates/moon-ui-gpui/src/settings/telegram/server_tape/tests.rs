@@ -3,10 +3,10 @@
 
 use std::rc::Rc;
 
-use chrono_tz::Tz;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window, div, px,
 };
+use jiff::tz::TimeZone;
 use moon_core::config::Language;
 use moon_core::market::trade_replay::venue_caps;
 use moon_core::station_api::{CatchupFailReason, CatchupSwitches, TapeCatchup};
@@ -268,7 +268,7 @@ fn completed_purge_with_auto_off_does_not_promise_catchup() {
     let mut probe = full_probe("done", 860.0);
     probe.c.auto = Some(false);
     assert_eq!(catchup_state(Some(&probe.c)), CatchupState::Off);
-    let text = super::keep::purge_sentence(&probe.c, chrono_tz::UTC).unwrap();
+    let text = super::keep::purge_sentence(&probe.c, &TimeZone::UTC).unwrap();
     assert!(text.contains("off") && text.contains("412"), "{text}");
     assert!(!text.contains("next pass"), "{text}");
 }
@@ -286,12 +286,12 @@ fn deferred_compaction_is_pending_and_old_failures_expire() {
     });
     assert_ne!(catchup_state(Some(&probe.c)), CatchupState::PurgeFailed);
     assert!(
-        super::keep::purge_sentence(&probe.c, chrono_tz::UTC)
+        super::keep::purge_sentence(&probe.c, &TimeZone::UTC)
             .unwrap()
             .contains("deferred")
     );
     probe.c.last_pass_ms = Some(at + 1);
-    assert!(super::keep::purge_sentence(&probe.c, chrono_tz::UTC).is_none());
+    assert!(super::keep::purge_sentence(&probe.c, &TimeZone::UTC).is_none());
 }
 
 /// A later catch-up pass must not hide a failed deletion or a permanent compaction warning.
@@ -312,7 +312,7 @@ fn review_purge_failures_remain_visible_after_catchup() {
         probe.c.purge = Some(TapePurge::Failed { at_ms: at, reason });
         probe.c.last_pass_ms = Some(at + 1);
         assert_eq!(keep_state(Some(&probe.c)), KeepState::Failed { reason });
-        assert!(super::keep::purge_sentence(&probe.c, chrono_tz::UTC).is_some());
+        assert!(super::keep::purge_sentence(&probe.c, &TimeZone::UTC).is_some());
     }
 }
 
@@ -322,7 +322,7 @@ fn disk_full_rollback_copy_reports_untouched_tape() {
     let _locale = crate::test_locale::force("ru");
     let probe = full_probe("delete_no_room", 860.0);
     assert_eq!(
-        super::keep::purge_sentence(&probe.c, chrono_tz::UTC).unwrap(),
+        super::keep::purge_sentence(&probe.c, &TimeZone::UTC).unwrap(),
         "Чистка не удалась: нет места на диске, лента не тронута; станция повторит сама."
     );
 }
@@ -614,7 +614,7 @@ fn station_catchup_permanent_and_mixed_failures() {
         note.contains("90 trades skipped for good; nothing to do."),
         "{note}"
     );
-    assert!(!catchup_sentence(CatchupState::Done, Some(&c), Tz::UTC).contains("retry"));
+    assert!(!catchup_sentence(CatchupState::Done, Some(&c), &TimeZone::UTC).contains("retry"));
     c.pending = 3;
     assert_eq!(catchup_state(Some(&c)), CatchupState::Waiting);
     c.running = true;
@@ -624,7 +624,7 @@ fn station_catchup_permanent_and_mixed_failures() {
     c.failed_by.push((CatchupFailReason::Network, 2));
     assert_eq!(catchup_state(Some(&c)), CatchupState::Errors);
     assert_eq!(
-        catchup_sentence(CatchupState::Errors, Some(&c), Tz::UTC),
+        catchup_sentence(CatchupState::Errors, Some(&c), &TimeZone::UTC),
         "2 trades did not download in the last pass. The station will retry them automatically; nothing to do."
     );
     assert_eq!(
@@ -670,18 +670,18 @@ fn station_catchup_tiles_swap_failed_for_no_route() {
 #[test]
 fn station_catchup_next_check_is_last_pass_plus_an_hour() {
     let _locale = crate::test_locale::force("ru");
-    let zone: Tz = "Asia/Kolkata".parse().expect("zone");
+    let zone = TimeZone::get("Asia/Kolkata").expect("zone");
     // 2023-11-14 22:13:20 UTC is 03:43 next day in UTC+05:30.
     let c = catchup();
-    assert_eq!(clock(1_700_000_000_000, zone), "03:43");
-    let done = catchup_sentence(CatchupState::Done, Some(&c), zone);
+    assert_eq!(clock(1_700_000_000_000, &zone), "03:43");
+    let done = catchup_sentence(CatchupState::Done, Some(&c), &zone);
     assert!(done.contains("03:43"), "{done}");
     assert!(done.contains("04:43"), "{done}");
     let failed = TapeCatchup {
         failed: 2,
         ..c.clone()
     };
-    let errors = catchup_sentence(CatchupState::Errors, Some(&failed), zone);
+    let errors = catchup_sentence(CatchupState::Errors, Some(&failed), &zone);
     assert_eq!(
         errors,
         "Не скачались 2 сделки за последний проход. Станция повторит их сама — ничего делать не нужно."
@@ -691,7 +691,7 @@ fn station_catchup_next_check_is_last_pass_plus_an_hour() {
         ..c
     };
     assert_eq!(
-        catchup_sentence(CatchupState::Done, Some(&never), zone),
+        catchup_sentence(CatchupState::Done, Some(&never), &zone),
         rust_i18n::t!("telegram.server.catchup_done_never")
     );
 }
@@ -829,7 +829,7 @@ impl Render for TapeProbe {
             .debug_selector(|| "probe-col".into())
             .child(tape_status_strip(
                 state,
-                catchup_sentence(state, catchup, Tz::UTC),
+                catchup_sentence(state, catchup, &TimeZone::UTC),
                 Some(snapshot),
                 cx,
             ))

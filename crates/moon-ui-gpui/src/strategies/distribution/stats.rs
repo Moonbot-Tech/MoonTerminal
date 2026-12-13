@@ -314,7 +314,7 @@ impl StrategiesView {
                 backend.report_core_names(),
             )
         };
-        let zone = self.display_zone;
+        let zone = self.display_zone.clone();
         let period = self.dist.stats.period;
         let mut h = DefaultHasher::new();
         scope_sig.hash(&mut h);
@@ -323,14 +323,14 @@ impl StrategiesView {
         // after midnight even when no trade has landed to bump a generation. Nothing wakes an
         // idle window AT midnight; the stale day lasts until the next repaint.
         let now = moon_core::util::now_unix_ms_i64() / 1000;
-        moon_core::util::display_time::date(now, zone).hash(&mut h);
-        zone.name().hash(&mut h);
+        moon_core::util::display_time::date(now, &zone).hash(&mut h);
+        zone.iana_name().hash(&mut h);
         generation.hash(&mut h);
         valuation.hash(&mut h);
         let read_sig = h.finish();
 
+        let (from, to) = period.range(&zone);
         let axis = moon_core::db::ReportAxis::from_measured(Default::default(), zone);
-        let (from, to) = period.range(zone);
 
         let profit = &mut self.dist.stats.profit;
         if profit.asked != Some(read_sig) && !profit.inflight {

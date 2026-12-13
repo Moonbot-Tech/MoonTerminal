@@ -82,11 +82,11 @@ impl AnalyticsView {
     ///     Nothing; an axis change retires in-flight read identities other than a live joint
     ///     suggestion, and schedules a writer-driven catch-up.
     pub(super) fn observe_report_axis(&mut self, cx: &mut Context<Self>) {
-        let revision = self.backend.read(cx).report_axis_rev(self.display_zone);
+        let revision = self.backend.read(cx).report_axis_rev(&self.display_zone);
         if revision == self.last_axis_rev {
             return;
         }
-        let axis = self.backend.read(cx).report_axis_arc(self.display_zone);
+        let axis = self.backend.read(cx).report_axis_arc(&self.display_zone);
         if *axis == self.axis {
             self.last_axis_rev = revision;
             return;

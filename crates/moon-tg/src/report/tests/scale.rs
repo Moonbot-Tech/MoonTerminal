@@ -46,7 +46,7 @@ fn probe_closing_identity() {
     .unwrap();
     super::super::read_mini_chart_trade_on(
         &conn,
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
         moon_core::db::CoreNames::default(),
         1,
         Err(("XALPHA".into(), 1_700_000_000_000)),
@@ -76,7 +76,7 @@ fn probe_closing_identity() {
         let start = Instant::now();
         let result = super::super::read_mini_chart_trade_on(
             &conn,
-            chrono_tz::UTC,
+            &jiff::tz::TimeZone::UTC,
             moon_core::db::CoreNames::default(),
             1,
             Err(("XALPHA".into(), 1_700_000_000_000)),
@@ -163,13 +163,14 @@ fn probe_notify_window_read() {
     let names = moon_core::db::CoreNames::default();
     let mut len = 0;
     let ms = mean_ms(|| {
-        len = super::super::read_closed_since_on(&conn, chrono_tz::UTC, &names, from)
+        len = super::super::read_closed_since_on(&conn, &jiff::tz::TimeZone::UTC, &names, from)
             .unwrap()
             .len();
     });
     eprintln!("probe notify read: {len} closes, {ms:.2} ms");
     assert_eq!(len, 5_000, "the probe must read the complete window");
-    let trades = super::super::read_closed_since_on(&conn, chrono_tz::UTC, &names, from).unwrap();
+    let trades =
+        super::super::read_closed_since_on(&conn, &jiff::tz::TimeZone::UTC, &names, from).unwrap();
     let mut sorted = trades.clone();
     let sort_ms = mean_ms(|| {
         sorted.clone_from(&trades);
@@ -227,7 +228,7 @@ fn probe_report_totals() {
                     request,
                     from,
                     to,
-                    chrono_tz::UTC,
+                    &jiff::tz::TimeZone::UTC,
                     basis,
                     &Default::default(),
                     |_| (venues.clone(), TelegramReportAccess::Owner),
@@ -261,7 +262,7 @@ fn probe_interactive_report() {
             ReportRequest::preset(Period::Today),
             from,
             to,
-            chrono_tz::UTC,
+            &jiff::tz::TimeZone::UTC,
             ReportBasis::Close,
             &Default::default(),
             |_| (Default::default(), TelegramReportAccess::Owner),
@@ -312,7 +313,7 @@ fn mini_app_utc_top_n_scale_probe() {
         let started = Instant::now();
         let trades = super::super::read_mini_trades_on(
             &conn,
-            chrono_tz::UTC,
+            &jiff::tz::TimeZone::UTC,
             TelegramReportAccess::Owner,
             Default::default(),
             50,

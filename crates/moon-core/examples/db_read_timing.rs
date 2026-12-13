@@ -183,7 +183,7 @@ fn measure<T>(
 /// Build the default query one open Analytics or tuner window issues for a period.
 fn query(from: i64, to: i64, metric: ProfitMetric, cores: Vec<u64>) -> Query {
     Query {
-        axis: moon_core::db::ReportAxis::from_measured(Default::default(), chrono_tz::UTC),
+        axis: moon_core::db::ReportAxis::from_measured(Default::default(), jiff::tz::TimeZone::UTC),
         previous_period_basis: Default::default(),
         from,
         to,

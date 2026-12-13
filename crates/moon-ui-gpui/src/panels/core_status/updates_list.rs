@@ -83,7 +83,7 @@ pub(super) fn updates_table(
     phases: Rc<HashMap<CoreId, CoreUpdatePhase>>,
     server_names: Rc<HashMap<IpAddr, String>>,
     state: &Entity<MoonDataTableState>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     now_ms: i64,
     backend: &Entity<Backend>,
     cx: &Context<CoreStatusView>,
@@ -100,21 +100,24 @@ pub(super) fn updates_table(
         t!("core_update.list_empty").to_string(),
         p,
         cx,
-        MoonDataTable::new(id, row_count, move |ix, _window, app| {
-            if ix < live_count {
-                live_row(ix, &live_rows[ix], &server_names, zone, now_ms)
-            } else {
-                let hist_ix = ix - live_count;
-                history_row(
-                    ix,
-                    &history[hist_ix],
-                    &server_names,
-                    zone,
-                    newest[hist_ix],
-                    phases.get(&history[hist_ix].core),
-                    &backend,
-                    app,
-                )
+        MoonDataTable::new(id, row_count, {
+            let zone = zone.clone();
+            move |ix, _window, app| {
+                if ix < live_count {
+                    live_row(ix, &live_rows[ix], &server_names, &zone, now_ms)
+                } else {
+                    let hist_ix = ix - live_count;
+                    history_row(
+                        ix,
+                        &history[hist_ix],
+                        &server_names,
+                        &zone,
+                        newest[hist_ix],
+                        phases.get(&history[hist_ix].core),
+                        &backend,
+                        app,
+                    )
+                }
             }
         })
         .columns(columns())
@@ -132,7 +135,7 @@ fn live_row(
     ix: usize,
     row: &CoreStatusRow,
     server_names: &HashMap<IpAddr, String>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     now_ms: i64,
 ) -> MoonDataRow {
     let server = row
@@ -314,7 +317,7 @@ fn history_row(
     ix: usize,
     record: &CoreUpdateRecord,
     server_names: &HashMap<IpAddr, String>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     is_newest: bool,
     phase: Option<&CoreUpdatePhase>,
     backend: &Entity<Backend>,
@@ -576,7 +579,7 @@ fn target_text(target: &UpdateTarget) -> String {
 
 /// Formatted start time, or a dash when no timestamp is available (a merely `Queued` core has
 /// none -- see [`live_row`]).
-fn time_text(ms: i64, zone: chrono_tz::Tz) -> String {
+fn time_text(ms: i64, zone: &jiff::tz::TimeZone) -> String {
     if ms <= 0 {
         return "—".to_string();
     }

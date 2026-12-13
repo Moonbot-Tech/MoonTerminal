@@ -22,7 +22,7 @@ pub(super) fn paths(
     root: &Path,
     route: ArchiveRoute,
     market: &str,
-    day: chrono::NaiveDate,
+    day: jiff::civil::Date,
 ) -> Result<Paths, ArchiveError> {
     if market.is_empty()
         || !market

@@ -122,8 +122,8 @@ fn write(replica: &Path, core_uid: u64, out: &Path) -> anyhow::Result<Option<Cor
         [uid],
     )?;
     // The dates only label the row; `dbver` is the field that matters.
-    let stamp = chrono::DateTime::from_timestamp_millis(crate::util::time::now_unix_ms_i64())
-        .map(|t| t.format("%d.%m.%Y %H:%M").to_string())
+    let stamp = jiff::Timestamp::from_millisecond(crate::util::time::now_unix_ms_i64())
+        .map(|t| t.strftime("%d.%m.%Y %H:%M").to_string())
         .unwrap_or_default();
     tx.execute(
         "INSERT INTO MainInfo (date, upd, dbver, version) VALUES (?1, ?1, ?2, ?3)",

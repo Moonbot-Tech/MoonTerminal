@@ -169,7 +169,7 @@ fn the_column_and_the_card_agree_on_can_few_and_no_tape() {
             ..Default::default()
         };
         let card = data.readiness(
-            chrono::Utc::now().timestamp_millis(),
+            jiff::Timestamp::now().as_millisecond(),
             super::super::tail::effective_s(),
         );
         assert_eq!(card.fit, ready.fit, "one count for both");

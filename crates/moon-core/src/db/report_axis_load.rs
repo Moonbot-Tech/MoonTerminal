@@ -1,6 +1,6 @@
 //! Load the report clock model and assemble its SQL predicates at the replica boundary.
 
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_report_model::report_axis::ReportAxis;
 use rusqlite::Connection;
 
@@ -22,12 +22,15 @@ pub trait ReportAxisLoad: Sized {
     ///
     /// Returns:
     ///     The axis in force, or a classified read failure.
-    fn load(conn: &Connection, zone: Tz) -> ReadResult<Self>;
+    fn load(conn: &Connection, zone: &TimeZone) -> ReadResult<Self>;
 }
 
 impl ReportAxisLoad for ReportAxis {
-    fn load(conn: &Connection, zone: Tz) -> ReadResult<Self> {
-        Ok(Self::from_measured(core_offset::load_all(conn)?, zone))
+    fn load(conn: &Connection, zone: &TimeZone) -> ReadResult<Self> {
+        Ok(Self::from_measured(
+            core_offset::load_all(conn)?,
+            zone.clone(),
+        ))
     }
 }
 

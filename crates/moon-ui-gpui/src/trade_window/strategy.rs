@@ -131,7 +131,7 @@ fn status_key(presence: Presence) -> Option<&'static str> {
 ///     `(text, tooltip key, version to open)`, or `None` for no line.
 pub(super) fn version_line(
     version: VersionAt,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     now_ms: i64,
 ) -> Option<(String, &'static str, Option<i64>)> {
     match version {
@@ -318,7 +318,7 @@ pub(super) fn render_block(
     let version_row = block.version.and_then(|version| {
         let now_ms = moon_core::util::now_unix_ms_i64();
         let zone = crate::chartdx::axes::display_zone();
-        let (text, tip_key, open) = version_line(version, zone, now_ms)?;
+        let (text, tip_key, open) = version_line(version, &zone, now_ms)?;
         let clickable = can_reveal && open.is_some();
         let tip = t!(tip_key).to_string();
         Some(

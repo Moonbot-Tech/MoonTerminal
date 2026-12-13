@@ -30,9 +30,9 @@ use crate::Backend;
 ///     see and change.
 fn quiet_zone(
     use_local: bool,
-    system: impl FnOnce() -> Option<chrono_tz::Tz>,
+    system: impl FnOnce() -> Option<jiff::tz::TimeZone>,
     header_zone_id: Option<&str>,
-) -> chrono_tz::Tz {
+) -> jiff::tz::TimeZone {
     use_local
         .then(system)
         .flatten()
@@ -57,11 +57,10 @@ impl Backend {
             crate::chrome::clock::system_zone,
             self.header_clock_zone(),
         );
-        let now = chrono::DateTime::from_timestamp_millis(moon_core::util::now_unix_ms_i64())
-            .unwrap_or(chrono::DateTime::UNIX_EPOCH)
-            .with_timezone(&zone);
-        use chrono::Timelike as _;
-        (now.hour() * 60 + now.minute()) as u16
+        let now = jiff::Timestamp::from_millisecond(moon_core::util::now_unix_ms_i64())
+            .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+        let now = zone.to_datetime(now);
+        (i16::from(now.hour()) * 60 + i16::from(now.minute())) as u16
     }
 
     /// The wall clock the sleep schedule is read on, as `HH:MM`.

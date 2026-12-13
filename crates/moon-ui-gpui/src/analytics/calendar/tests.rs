@@ -142,29 +142,33 @@ fn transient_split_preserves_calendar_snapshots_and_requests_a_catch_up() {
 /// Warsaw 02:00 and 03:00 to the same bucket and duplicate that hour's profit in the Day grid.
 #[test]
 fn spring_forward_gap_has_no_duplicate_calendar_hour() {
-    let zone = chrono_tz::Europe::Warsaw;
-    let day = moon_core::util::display_time::day_start(
-        chrono::NaiveDate::from_ymd_opt(2026, 3, 29).expect("valid date"),
-        zone,
-    )
-    .expect("day starts");
+    let zone = jiff::tz::TimeZone::get("Europe/Warsaw").unwrap();
+    let day = moon_core::util::display_time::day_start(jiff::civil::date(2026, 3, 29), &zone)
+        .expect("day starts");
 
-    assert_eq!(hour_start(day, 2, zone), None);
-    assert_eq!(hour_start(day, 3, zone), Some(1_774_746_000));
+    assert_eq!(hour_start(day, 2, &zone), None);
+    assert_eq!(hour_start(day, 3, &zone), Some(1_774_746_000));
 }
 
 /// Replacing `resolve_calendar_date` with the shared forward-clamping `day_start` makes backward
 /// navigation from Apia December 31 resolve the skipped December 30 back to December 31 and stick.
 #[test]
 fn backward_navigation_steps_over_a_fully_skipped_date() {
-    let skipped = chrono::NaiveDate::from_ymd_opt(2011, 12, 30).expect("valid date");
+    let skipped = jiff::civil::date(2011, 12, 30);
     assert_eq!(
-        resolve_calendar_date(skipped, chrono_tz::Pacific::Apia, -1),
+        resolve_calendar_date(
+            skipped,
+            &jiff::tz::TimeZone::get("Pacific/Apia").unwrap(),
+            -1
+        ),
         Some(1_325_152_800)
     );
     assert_eq!(
-        moon_core::util::display_time::date(1_325_152_800, chrono_tz::Pacific::Apia),
-        chrono::NaiveDate::from_ymd_opt(2011, 12, 29)
+        moon_core::util::display_time::date(
+            1_325_152_800,
+            &jiff::tz::TimeZone::get("Pacific/Apia").unwrap()
+        ),
+        Some(jiff::civil::date(2011, 12, 29))
     );
 }
 
@@ -173,13 +177,13 @@ fn backward_navigation_steps_over_a_fully_skipped_date() {
 #[test]
 fn day_comparison_uses_the_previous_existing_date() {
     let selected = moon_core::util::display_time::exact_day_start(
-        chrono::NaiveDate::from_ymd_opt(2011, 12, 31).expect("valid date"),
-        chrono_tz::Pacific::Apia,
+        jiff::civil::date(2011, 12, 31),
+        &jiff::tz::TimeZone::get("Pacific/Apia").unwrap(),
     )
     .expect("December 31 exists");
 
     assert_eq!(
-        previous_day(selected, chrono_tz::Pacific::Apia),
+        previous_day(selected, &jiff::tz::TimeZone::get("Pacific/Apia").unwrap()),
         1_325_152_800
     );
 }
@@ -189,15 +193,15 @@ fn day_comparison_uses_the_previous_existing_date() {
 #[test]
 fn day_window_keeps_thirty_existing_rows_across_a_skipped_date() {
     let selected = moon_core::util::display_time::exact_day_start(
-        chrono::NaiveDate::from_ymd_opt(2011, 12, 31).expect("valid date"),
-        chrono_tz::Pacific::Apia,
+        jiff::civil::date(2011, 12, 31),
+        &jiff::tz::TimeZone::get("Pacific/Apia").unwrap(),
     )
     .expect("December 31 exists");
-    let (top, bottom) = day_window(selected, chrono_tz::Pacific::Apia);
+    let (top, bottom) = day_window(selected, &jiff::tz::TimeZone::get("Pacific/Apia").unwrap());
     let mut rows = 1;
     let mut day = top;
     while day < bottom {
-        day = next_day(day, chrono_tz::Pacific::Apia);
+        day = next_day(day, &jiff::tz::TimeZone::get("Pacific/Apia").unwrap());
         rows += 1;
     }
 

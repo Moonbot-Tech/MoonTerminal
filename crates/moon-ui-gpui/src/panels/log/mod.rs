@@ -294,7 +294,7 @@ impl LogPanel {
             let zone = moon_core::util::display_time::zone_or_utc(
                 this.backend.read(cx).header_clock_zone(),
             );
-            this.buf.rezone(zone);
+            this.buf.rezone(&zone);
             this.after_view_change();
             cx.notify();
         })
@@ -315,7 +315,7 @@ impl LogPanel {
             day_sync: server_day::DaySync::default(),
             available_files_label: None,
             available_files: Vec::new(),
-            buf: buffer::RowBuffer::new(display_zone),
+            buf: buffer::RowBuffer::new(&display_zone),
             cursors: feed::LiveCursors::default(),
             exchange_membership: None,
             sources_sig: 0,
@@ -505,12 +505,12 @@ impl LogPanel {
                         );
                     }
                     for line in &mut lines {
-                        if let Ok(stamp) =
-                            chrono::NaiveDateTime::parse_from_str(&line.ts, "%Y-%m-%d %H:%M:%S%.3f")
+                        if let Some(stamp) =
+                            jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S%.f", &line.ts)
+                                .ok()
+                                .and_then(moon_core::util::display_time::wall_millis)
                         {
-                            line.ts = applog::ts_from_unix_ms(
-                                axis.to_utc_ms(stamp.and_utc().timestamp_millis(), *uid),
-                            );
+                            line.ts = applog::ts_from_unix_ms(axis.to_utc_ms(stamp, *uid));
                         }
                     }
                 }

@@ -24,7 +24,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use rusqlite::types::Value;
 
 use super::columns;
@@ -73,7 +73,7 @@ pub(super) fn suggested_name(
     fmt: Format,
     all_cols: bool,
     axis: &ReportAxis,
-    _display_zone: Tz,
+    _display_zone: &TimeZone,
 ) -> String {
     let day = |secs: i64| {
         let full = moon_core::util::display_time::format_minute(secs, axis.zone());
@@ -127,7 +127,7 @@ pub(super) fn run(
     sort_key: &str,
     sort_desc: bool,
     axis: &ReportAxis,
-    display_zone: Tz,
+    display_zone: &TimeZone,
 ) -> anyhow::Result<usize> {
     let conn = db::open_reader().map_err(|e| anyhow::anyhow!("БД отчётов недоступна: {e}"))?;
     let table = db::query_reports(&conn, filter, sort_key, sort_desc, EXPORT_MAX_ROWS)
@@ -196,7 +196,7 @@ fn write_csv(
     core_uids: &[u64],
     rows: &[Vec<Value>],
     axis: &ReportAxis,
-    display_zone: Tz,
+    display_zone: &TimeZone,
 ) -> anyhow::Result<()> {
     let mut out = String::with_capacity(64 * (rows.len() + 1));
     out.push('\u{FEFF}');
@@ -267,7 +267,7 @@ pub(super) fn field_text(
     v: &Value,
     axis: &ReportAxis,
     core_uid: u64,
-    display_zone: Tz,
+    display_zone: &TimeZone,
 ) -> String {
     if date_col(col) {
         // Share the grid's missing-close sentinel, clock projection and precision with CSV, XLSX,
@@ -323,7 +323,7 @@ fn write_xlsx(
     core_uids: &[u64],
     rows: &[Vec<Value>],
     axis: &ReportAxis,
-    display_zone: Tz,
+    display_zone: &TimeZone,
 ) -> anyhow::Result<()> {
     use rust_xlsxwriter::{Format as XFormat, Workbook};
 

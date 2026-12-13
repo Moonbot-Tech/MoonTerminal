@@ -177,7 +177,7 @@ pub(super) struct NaturalWidthsCache {
     environment: Option<NaturalWidthsEnvironment>,
     text_widths: TextWidths,
     axis: Option<ReportAxis>,
-    zone: Option<Tz>,
+    zone: Option<TimeZone>,
     identities: std::collections::HashMap<Arc<RowIdentity>, u64>,
     row_tokens: Vec<u64>,
     next_token: u64,
@@ -305,7 +305,7 @@ impl NaturalWidthsCache {
         visible: &[usize],
         p: MoonPalette,
         axis: &ReportAxis,
-        display_zone: Tz,
+        display_zone: &TimeZone,
         cx: &App,
     ) {
         let mut measurer = design::MonoBodyTextMeasurer::new(cx);
@@ -319,10 +319,10 @@ impl NaturalWidthsCache {
             self.environment = Some(environment);
             self.text_widths = TextWidths::default();
         }
-        if self.axis.as_ref() != Some(axis) || self.zone != Some(display_zone) {
+        if self.axis.as_ref() != Some(axis) || self.zone != Some(display_zone.clone()) {
             self.clear();
             self.axis = Some(axis.clone());
-            self.zone = Some(display_zone);
+            self.zone = Some(display_zone.clone());
         }
         let quote_index = cols.iter().position(|column| column == "basecurrency");
         for &index in visible {
@@ -402,7 +402,7 @@ fn natural_widths(
     bases: &std::collections::HashMap<String, f32>,
     p: MoonPalette,
     axis: &ReportAxis,
-    display_zone: Tz,
+    display_zone: &TimeZone,
     quote_index: Option<usize>,
     mut measure: impl FnMut(&str, FontWeight) -> f32,
 ) -> std::collections::HashMap<String, f32> {

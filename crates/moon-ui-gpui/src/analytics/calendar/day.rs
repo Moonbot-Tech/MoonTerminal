@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 
-use chrono::Datelike;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{MoonPalette, h_flex, v_flex};
@@ -242,7 +241,7 @@ impl AnalyticsView {
             let sel = d == self.cal_day;
             let dt = date_of(d, self.bound_zone());
             let wd = wdays
-                .get(dt.weekday().num_days_from_monday() as usize)
+                .get(dt.weekday().to_monday_zero_offset() as usize)
                 .cloned()
                 .unwrap_or_default();
             // Date + weekday on ONE line; the whole column is clickable, so
@@ -271,7 +270,7 @@ impl AnalyticsView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .whitespace_nowrap()
                         .text_color(moon(if sel { p.amber } else { p.text }))
-                        .child(dt.format("%d.%m").to_string()),
+                        .child(dt.strftime("%d.%m").to_string()),
                 )
                 .child(
                     div()

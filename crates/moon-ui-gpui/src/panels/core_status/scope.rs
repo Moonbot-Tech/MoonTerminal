@@ -101,7 +101,7 @@ impl CoreStatusView {
                     problem,
                 }),
         );
-        problems::order_and_cap(&mut refs, &key, ascending, &core_names, zone);
+        problems::order_and_cap(&mut refs, &key, ascending, &core_names, &zone);
         refs.iter()
             .filter(|row| {
                 !b.tab_badges.core_kind_seen(

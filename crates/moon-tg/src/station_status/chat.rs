@@ -40,15 +40,15 @@ pub(super) fn html(status: &Status, release: &ReleaseCheck) -> String {
             )
         });
         let time = healthy.and_then(|(time, _)| {
-            chrono::NaiveDateTime::parse_from_str(time, "%Y-%m-%dT%H:%MZ")
+            jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%MZ", time)
                 .ok()
-                .or_else(|| chrono::NaiveDateTime::parse_from_str(time, "%Y-%m-%dT%H:%M:%SZ").ok())
+                .or_else(|| jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%SZ", time).ok())
         });
         let text = match time {
             Some(time) => t!(
                 "telegram.station.chat_updated",
-                date = time.format("%d.%m"),
-                time = time.format("%H:%M")
+                date = time.strftime("%d.%m"),
+                time = time.strftime("%H:%M")
             )
             .to_string(),
             None => update_verdict(raw),

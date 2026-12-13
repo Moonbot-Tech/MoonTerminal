@@ -20,8 +20,7 @@ use moon_core::{
 
 use super::{Page, Row};
 use crate::HostKind;
-use chrono::{DateTime, Datelike, Timelike};
-use chrono_tz::Tz;
+use jiff::civil::{DateTime, Time};
 
 /// Telegram `sendRichMessage` cap: 32768 UTF-8 characters in the rich message text.
 const RICH_MESSAGE_CHAR_LIMIT: usize = 32_768;
@@ -318,39 +317,39 @@ pub(super) fn render(page: &Page, host: HostKind, navigation: ReplyMarkup) -> Re
 /// `04.10` for a whole day, `01.10 — 05.10 05:59` across days, where a bound on midnight or on
 /// the day's last second names only its date. The year shows only for a period outside `year`.
 pub(super) fn period(page: &Page, year: i32) -> String {
-    let at = |value| display_time::at(value, page.zone);
+    let at = |value| display_time::at(value, &page.zone);
     let (Some(from), Some(to)) = (at(page.from), at(page.to)) else {
-        let stamp = |value: Option<DateTime<Tz>>| {
+        let stamp = |value: Option<DateTime>| {
             value
-                .map(|v| v.format("%d.%m.%Y %H:%M").to_string())
+                .map(|v| v.strftime("%d.%m.%Y %H:%M").to_string())
                 .unwrap_or_default()
         };
         return format!("{} — {}", stamp(at(page.from)), stamp(at(page.to)));
     };
-    let date = if from.year() == year && to.year() == year {
+    let date = if i32::from(from.year()) == year && i32::from(to.year()) == year {
         "%d.%m"
     } else {
         "%d.%m.%Y"
     };
-    let starts_day = from.num_seconds_from_midnight() == 0;
+    let starts_day = from.time() == Time::midnight();
     // The inclusive end of a whole day is its last second.
-    let ends_day = to.num_seconds_from_midnight() == 86_399;
-    if from.date_naive() == to.date_naive() {
+    let ends_day = to.time() == Time::constant(23, 59, 59, 0);
+    if from.date() == to.date() {
         if starts_day && ends_day {
-            return from.format(date).to_string();
+            return from.strftime(date).to_string();
         }
         return format!(
             "{} · {}—{}",
-            from.format(date),
-            from.format("%H:%M"),
-            to.format("%H:%M")
+            from.strftime(date),
+            from.strftime("%H:%M"),
+            to.strftime("%H:%M")
         );
     }
-    let bound = |value: DateTime<Tz>, whole: bool| {
+    let bound = |value: DateTime, whole: bool| {
         if whole {
-            value.format(date).to_string()
+            value.strftime(date).to_string()
         } else {
-            format!("{} {}", value.format(date), value.format("%H:%M"))
+            format!("{} {}", value.strftime(date), value.strftime("%H:%M"))
         }
     };
     format!("{} — {}", bound(from, starts_day), bound(to, ends_day))
@@ -415,7 +414,7 @@ pub(super) fn report_html(page: &Page) -> String {
 fn preview_title_html(page: &Page, title: &str) -> String {
     // An unreadable clock names the year rather than guessing it.
     let now = i64::try_from(moon_core::util::time::now_unix_secs()).unwrap_or(i64::MAX);
-    let year = display_time::at(now, page.zone).map_or(i32::MIN, |now| now.year());
+    let year = display_time::at(now, &page.zone).map_or(i32::MIN, |now| i32::from(now.year()));
     let period = period(page, year);
     let mut preview_title = match &page.caption {
         Some(auto) => format!(
@@ -787,7 +786,14 @@ pub(super) fn preview_table(page: &Page) -> crate::preview::PreviewTable {
         .collect();
     PreviewTable {
         title,
-        caption: period(page, crate::preview::sample_clock().year()),
+        caption: period(
+            page,
+            i32::from(
+                jiff::tz::Offset::UTC
+                    .to_datetime(crate::preview::sample_clock())
+                    .year(),
+            ),
+        ),
         header,
         rows,
     }

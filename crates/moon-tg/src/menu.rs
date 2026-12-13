@@ -8,7 +8,7 @@
 use std::sync::mpsc::SyncSender;
 
 use crate::t;
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use moon_core::config::telegram_menu::{MenuItem, REPORT_SECTION};
 use moon_core::telegram::api::{InlineKeyboardButton, InlineKeyboardMarkup, ReplyMarkup};
 use moon_core::telegram::menu_action::MenuAction;
@@ -59,7 +59,7 @@ pub(crate) fn run(
             let hint = match from {
                 Some(from) => t!(
                     "telegram.menu.custom_pick_to",
-                    from = from.format("%d.%m.%Y").to_string()
+                    from = from.strftime("%d.%m.%Y").to_string()
                 ),
                 None => t!("telegram.menu.custom_pick_from"),
             };
@@ -102,9 +102,9 @@ pub(crate) fn answer_text(
 }
 
 /// Today in the zone reports are cut in.
-fn today(host: &dyn TgHost) -> Option<NaiveDate> {
+fn today(host: &dyn TgHost) -> Option<Date> {
     let now = i64::try_from(moon_core::util::time::now_unix_secs()).ok()?;
-    display_time::at(now, host.report_zone()).map(|at| at.date_naive())
+    display_time::at(now, &host.report_zone()).map(|at| at.date())
 }
 
 /// A section message: its title and hint above its inline buttons.
@@ -168,9 +168,9 @@ fn report_callback(item: MenuItem) -> Option<String> {
 
 /// The custom-period screen: presets, the calendar of `month`, and the way back to the section.
 fn custom_rows(
-    month: Option<NaiveDate>,
-    from: Option<NaiveDate>,
-    today: NaiveDate,
+    month: Option<Date>,
+    from: Option<Date>,
+    today: Date,
 ) -> Vec<Vec<InlineKeyboardButton>> {
     use moon_core::telegram::report::Preset;
     let presets = Preset::ALL

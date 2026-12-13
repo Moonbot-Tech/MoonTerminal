@@ -197,7 +197,7 @@ fn normalized_quote_breakdown_matches_unfenced_sql() {
                                         offset_secs: 3600,
                                     }],
                                 )]),
-                                chrono_tz::UTC,
+                                jiff::tz::TimeZone::UTC,
                             ),
                             ..Default::default()
                         };
@@ -262,7 +262,7 @@ fn recovery_factor_requires_a_visible_finite_drawdown() {
 /// Build the minimal real-trade query used by analytics regression tests.
 fn q(from: i64, to: i64) -> Query {
     Query {
-        axis: crate::db::ReportAxis::from_measured(Default::default(), chrono_tz::UTC),
+        axis: crate::db::ReportAxis::from_measured(Default::default(), jiff::tz::TimeZone::UTC),
         previous_period_basis: Default::default(),
         from,
         to,
@@ -397,11 +397,11 @@ fn single_day_uses_hourly_grid() {
 #[test]
 fn fall_back_civil_day_keeps_the_hourly_summary_grid() {
     let path = temp_db("fall-back-day");
-    let zone = chrono_tz::Europe::Warsaw;
-    let date = chrono::NaiveDate::from_ymd_opt(2026, 10, 25).expect("valid date");
-    let from = crate::util::display_time::day_start(date, zone).expect("day starts");
+    let zone = jiff::tz::TimeZone::get("Europe/Warsaw").unwrap();
+    let date = jiff::civil::date(2026, 10, 25);
+    let from = crate::util::display_time::day_start(date, &zone).expect("day starts");
     let to =
-        crate::util::display_time::day_start(crate::util::display_time::shift_date(date, 1), zone)
+        crate::util::display_time::day_start(crate::util::display_time::shift_date(date, 1), &zone)
             .expect("next day starts");
     assert_eq!(
         to - from,
@@ -425,7 +425,10 @@ fn fall_back_civil_day_keeps_the_hourly_summary_grid() {
 #[test]
 fn ambiguous_custom_range_keeps_an_equal_elapsed_comparison_window() {
     let query = Query {
-        axis: crate::db::ReportAxis::from_measured(Default::default(), chrono_tz::Europe::Warsaw),
+        axis: crate::db::ReportAxis::from_measured(
+            Default::default(),
+            jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
+        ),
         previous_period_basis: PreviousPeriodBasis::Elapsed,
         from: 1_792_888_200, // 2026-10-25 02:30 CEST, the first occurrence.
         to: 1_792_891_860,   // 2026-10-25 02:31 CET, after the selected later minute.
@@ -441,7 +444,10 @@ fn ambiguous_custom_range_keeps_an_equal_elapsed_comparison_window() {
 #[test]
 fn fall_back_day_comparison_still_starts_at_the_previous_civil_midnight() {
     let query = Query {
-        axis: crate::db::ReportAxis::from_measured(Default::default(), chrono_tz::Europe::Warsaw),
+        axis: crate::db::ReportAxis::from_measured(
+            Default::default(),
+            jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
+        ),
         previous_period_basis: PreviousPeriodBasis::Civil,
         from: 1_792_879_200, // 2026-10-25 00:00 CEST.
         to: 1_792_969_200,   // 2026-10-26 00:00 CET.
@@ -1443,7 +1449,7 @@ fn min_closedate_uses_the_axis_converted_instant_not_the_smaller_raw_value() {
                 offset_secs: BEHIND_OFFSET_SECS,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     assert_eq!(
@@ -1495,7 +1501,7 @@ fn min_closedate_skips_non_positive_cores_and_keeps_the_empty_floor() {
                 offset_secs: OFFSET_SECS,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     assert_eq!(
@@ -1658,7 +1664,7 @@ fn min_closedate_per_core_seek_matches_the_grouped_minimum() {
                 )
             })
             .collect(),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     assert_eq!(
         min_closedate(&conn, &axis).expect("resolve seeked floor"),

@@ -43,7 +43,7 @@ pub(super) fn current_comment(
         // Not a timestamp column, so none of the three projection arguments is consulted.
         &moon_core::db::ReportAxis::identity_core_local(),
         0,
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
     );
     let trimmed = text.trim();
     if trimmed.is_empty() {

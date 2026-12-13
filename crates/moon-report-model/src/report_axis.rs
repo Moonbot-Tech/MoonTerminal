@@ -66,7 +66,7 @@
 
 use std::collections::HashMap;
 
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 
 /// Widest offset from UTC any real time zone reaches, in seconds.
 ///
@@ -170,10 +170,17 @@ impl ReportStamp {
 /// Holds one append-only segment list per core uid plus the zone those corrected instants are
 /// finally displayed in. A core with no segments converts as the identity, which is what an
 /// honest UTC core needs and the only assumption that cannot make such a core worse.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportAxis {
     segments: HashMap<u64, Vec<OffsetSegment>>,
-    zone: Tz,
+    zone: TimeZone,
+}
+
+/// The default axis is the identity one: no offsets, displayed in UTC.
+impl Default for ReportAxis {
+    fn default() -> Self {
+        Self::identity_core_local()
+    }
 }
 
 impl ReportAxis {
@@ -188,7 +195,7 @@ impl ReportAxis {
     pub fn identity_core_local() -> Self {
         Self {
             segments: HashMap::new(),
-            zone: Tz::UTC,
+            zone: TimeZone::UTC,
         }
     }
 
@@ -205,7 +212,7 @@ impl ReportAxis {
     ///
     /// Returns:
     ///     An axis that converts each core's rows by its own measured offset.
-    pub fn from_measured(measured: HashMap<u64, Vec<OffsetSegment>>, zone: Tz) -> Self {
+    pub fn from_measured(measured: HashMap<u64, Vec<OffsetSegment>>, zone: TimeZone) -> Self {
         let segments = measured
             .into_iter()
             .filter_map(|(core_uid, mut list)| {
@@ -223,7 +230,7 @@ impl ReportAxis {
     /// row so damaged history cannot be mistaken for an empty or partially measured one.
     pub fn try_from_history<E>(
         rows: impl IntoIterator<Item = Result<(u64, i64, i64), E>>,
-        zone: Tz,
+        zone: TimeZone,
     ) -> Result<Self, OffsetHistoryError<E>> {
         let mut segments: HashMap<u64, Vec<OffsetSegment>> = HashMap::new();
         for row in rows {
@@ -255,8 +262,8 @@ impl ReportAxis {
     ///
     /// Returns:
     ///     The selected IANA zone, or UTC on the identity axis.
-    pub fn zone(&self) -> Tz {
-        self.zone
+    pub fn zone(&self) -> &TimeZone {
+        &self.zone
     }
 
     /// Whether two axes convert every core's stamps identically, whatever zone each displays in.

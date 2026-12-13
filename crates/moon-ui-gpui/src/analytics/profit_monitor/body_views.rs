@@ -75,10 +75,10 @@ pub(super) fn name_min_width(slots: RunSlots) -> f32 {
 /// Read the current UTC instant through the terminal's shared system-clock source.
 ///
 /// Returns:
-///     Current UTC time, or the Unix epoch when the platform clock is outside chrono's range.
-pub(super) fn now_utc() -> DateTime<Utc> {
-    DateTime::from_timestamp_millis(moon_core::util::now_unix_ms_i64())
-        .unwrap_or(DateTime::UNIX_EPOCH)
+///     Current UTC time, or the Unix epoch when the platform clock is outside jiff's range.
+pub(super) fn now_utc() -> jiff::Timestamp {
+    jiff::Timestamp::from_millisecond(moon_core::util::now_unix_ms_i64())
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
 }
 
 /// Return the arrow suffix for one sortable heading.

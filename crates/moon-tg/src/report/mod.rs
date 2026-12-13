@@ -1,7 +1,6 @@
 //! Localized rich reports over the same snapshot, time axis, and money reader as Report.
 use crate::t;
-use chrono::Days;
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::db::{CoreNamesExt, ReportFilterExt};
 use moon_core::session::core_order::{self, CoreOrder};
 use moon_core::{
@@ -67,7 +66,7 @@ struct Page {
     request: ReportRequest,
     from: i64,
     to: i64,
-    zone: Tz,
+    zone: TimeZone,
     total: QuoteBreakdown,
     rows: Vec<Row>,
     pages: usize,
@@ -115,16 +114,13 @@ pub(crate) fn preview_table(layout: &ReportLayout) -> crate::preview::PreviewTab
         total
     };
     let now = crate::preview::sample_clock();
-    let zone = chrono_tz::UTC;
-    let from = now
-        .date_naive()
-        .and_time(chrono::NaiveTime::MIN)
-        .and_utc()
-        .timestamp();
+    let zone = TimeZone::UTC;
+    // The UTC midnight of the synthetic clock's date: whole days of the UTC axis.
+    let from = now.as_second().div_euclid(86_400) * 86_400;
     let page = Page {
         request: ReportRequest::new(moon_core::telegram::report::Period::Today, false),
         from,
-        to: now.timestamp(),
+        to: now.as_second(),
         zone,
         total: money(12.40, 250.0, 2),
         rows: vec![
@@ -193,7 +189,7 @@ pub(crate) fn telegram_report(
     }
     let zone = host.report_zone();
     let now = moon_core::util::time::now_unix_secs() as i64;
-    let Some((from, to)) = request.bounds(now, zone) else {
+    let Some((from, to)) = request.bounds(now, &zone) else {
         report_notice(&reply, crate::labels::report_help(host.kind()), navigation);
         return;
     };
@@ -209,7 +205,7 @@ pub(crate) fn telegram_report(
             request,
             from,
             to,
-            zone,
+            &zone,
             basis,
             layout,
             order,
@@ -310,7 +306,7 @@ fn read_page(
     request: ReportRequest,
     from: i64,
     to: i64,
-    zone: Tz,
+    zone: &TimeZone,
     basis: ReportBasis,
     layout: ReportLayout,
     order: CoreOrder,
@@ -347,7 +343,7 @@ fn read_page_on(
     request: ReportRequest,
     from: i64,
     to: i64,
-    zone: Tz,
+    zone: &TimeZone,
     basis: ReportBasis,
     names: &db::CoreNames,
     order: impl FnOnce(
@@ -387,7 +383,7 @@ fn read_page_with(
     mut request: ReportRequest,
     from: i64,
     to: i64,
-    zone: Tz,
+    zone: &TimeZone,
     basis: ReportBasis,
     layout: ReportLayout,
     names: &db::CoreNames,
@@ -406,7 +402,7 @@ fn read_page_with(
     {
         // A frozen range can cover additional partial days after a display-zone change.
         // Validate rather than silently dropping dates from a complete-period headline.
-        let days = (end - date).num_days();
+        let days = i64::from((end - date).get_days());
         if !(0..370).contains(&days) {
             return Err(db::ReadFail::failed(
                 db::FailKind::Other,
@@ -493,7 +489,7 @@ fn read_page_with(
             request,
             from,
             to,
-            zone,
+            zone: zone.clone(),
             total: Default::default(),
             rows: Vec::new(),
             pages: 1,
@@ -517,9 +513,9 @@ fn read_page_with(
         if let (Some(mut date), Some(end)) =
             (display_time::date(from, zone), display_time::date(to, zone))
         {
-            let days = (end - date).num_days();
+            let days = i64::from((end - date).get_days());
             for _ in 0..=days {
-                let Some(next) = date.checked_add_days(Days::new(1)) else {
+                let Ok(next) = date.tomorrow() else {
                     break;
                 };
                 if let (Some(start), Some(stop)) = (
@@ -665,7 +661,7 @@ fn read_page_with(
             request: probe,
             from,
             to,
-            zone,
+            zone: zone.clone(),
             total: total.clone(),
             rows: probed,
             pages: if partial { 10_000 } else { 1 },
@@ -687,7 +683,7 @@ fn read_page_with(
         request,
         from,
         to,
-        zone,
+        zone: zone.clone(),
         total,
         rows,
         pages,
@@ -738,7 +734,7 @@ pub(crate) struct AutoPage {
 /// What every automatic report of one read shares.
 #[derive(Clone)]
 pub(crate) struct AutoInputs {
-    pub(crate) zone: Tz,
+    pub(crate) zone: TimeZone,
     pub(crate) basis: ReportBasis,
     /// Saved appearance for automatic reads and paging.
     pub(crate) layout: ReportLayout,
@@ -775,7 +771,7 @@ pub(crate) fn read_auto_report(
         request,
         window.from,
         window.to,
-        inputs.zone,
+        &inputs.zone,
         inputs.basis,
         inputs.layout.clone(),
         &inputs.names,
@@ -816,7 +812,7 @@ pub(crate) struct MiniReport {
     /// Inclusive window end, unix seconds.
     pub to: i64,
     /// Display zone the day buckets were cut in.
-    pub zone: Tz,
+    pub zone: TimeZone,
     /// Period total over the accessible cores.
     pub total: QuoteBreakdown,
     /// Active exchanges: stable key, caption, money.
@@ -854,7 +850,7 @@ pub(crate) struct MiniReport {
 pub(crate) fn read_mini_report(
     from: i64,
     to: i64,
-    zone: Tz,
+    zone: &TimeZone,
     order: CoreOrder,
     names: &db::CoreNames,
     venues: std::collections::HashMap<u64, moon_core::venue::CoreVenue>,
@@ -883,7 +879,7 @@ fn read_mini_report_on(
     conn: &rusqlite::Connection,
     from: i64,
     to: i64,
-    zone: Tz,
+    zone: &TimeZone,
     names: &db::CoreNames,
     venues: std::collections::HashMap<u64, moon_core::venue::CoreVenue>,
     access: TelegramReportAccess,
@@ -945,7 +941,7 @@ fn read_mini_report_on(
     if let (Some(mut date), Some(end)) =
         (display_time::date(from, zone), display_time::date(to, zone))
     {
-        let span = (end - date).num_days();
+        let span = i64::from((end - date).get_days());
         if !(0..370).contains(&span) {
             return Err(db::ReadFail::failed(
                 db::FailKind::Other,
@@ -956,7 +952,7 @@ fn read_mini_report_on(
             ));
         }
         for _ in 0..=span {
-            let Some(next) = date.checked_add_days(Days::new(1)) else {
+            let Ok(next) = date.tomorrow() else {
                 break;
             };
             if let (Some(start), Some(stop)) = (
@@ -1006,7 +1002,7 @@ fn read_mini_report_on(
     Ok(MiniReport {
         from,
         to,
-        zone,
+        zone: zone.clone(),
         total,
         by_exchange,
         by_core,
@@ -1079,7 +1075,7 @@ pub(crate) struct MiniTrade {
 /// Returns:
 ///     The trades, or the database error. No closed trades is an empty `Ok`.
 pub(crate) fn read_mini_trades(
-    zone: Tz,
+    zone: &TimeZone,
     access: TelegramReportAccess,
     names: db::CoreNames,
     limit: usize,
@@ -1099,7 +1095,7 @@ pub(crate) struct MiniTradeWindow {
 /// Read valued Mini App rows with optional SQL coin/window bounds before limiting the result.
 fn read_mini_trades_on(
     conn: &rusqlite::Connection,
-    zone: Tz,
+    zone: &TimeZone,
     access: TelegramReportAccess,
     names: db::CoreNames,
     limit: usize,
@@ -1161,7 +1157,7 @@ fn query_mini_trade_segments(
                     )
                 })
                 .collect(),
-            filter.axis.zone(),
+            filter.axis.zone().clone(),
         );
         if let Some(local_from) = group.local_from {
             let bound = local_from.saturating_sub(i64::from(group.offset_secs));
@@ -1228,7 +1224,7 @@ impl TradeKey {
 
 /// Read one authorized trade, or the newest closed row matching a previously observed order.
 pub(crate) fn read_mini_chart_trade(
-    zone: Tz,
+    zone: &TimeZone,
     names: db::CoreNames,
     core: u64,
     identity: Result<TradeKey, (String, i64)>,
@@ -1240,7 +1236,7 @@ pub(crate) fn read_mini_chart_trade(
 /// Read chart identity on an existing connection, allowing transport-free regression fixtures.
 pub(crate) fn read_mini_chart_trade_on(
     conn: &rusqlite::Connection,
-    zone: Tz,
+    zone: &TimeZone,
     names: db::CoreNames,
     core: u64,
     identity: Result<TradeKey, (String, i64)>,
@@ -1397,7 +1393,7 @@ const NOTIFY_READ_PAGE_CAP: usize = 1_048_576;
 /// Errors:
 ///     The report replica could not be opened or read.
 pub(crate) fn read_closed_since(
-    zone: Tz,
+    zone: &TimeZone,
     names: db::CoreNames,
     from_utc: i64,
 ) -> db::ReadResult<Vec<ClosedTrade>> {
@@ -1411,7 +1407,7 @@ pub(crate) fn read_closed_since(
 /// `LIMIT` can drop a later close on another core.
 fn read_closed_since_on(
     conn: &rusqlite::Connection,
-    zone: Tz,
+    zone: &TimeZone,
     names: &db::CoreNames,
     from_utc: i64,
 ) -> db::ReadResult<Vec<ClosedTrade>> {

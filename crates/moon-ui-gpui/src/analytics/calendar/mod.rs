@@ -17,9 +17,9 @@ mod day;
 mod month;
 mod year;
 
-use chrono::{Datelike, NaiveDate};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use jiff::civil::Date;
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonPalette, MoonSegmentItem, MoonSegmentedControl, h_flex,
     v_flex,
@@ -139,9 +139,29 @@ impl CalMode {
 ///     zone: Selected IANA display zone.
 ///
 /// Returns:
-///     Civil date, or chrono's default date outside its representable range.
-pub(super) fn date_of(secs: i64, zone: chrono_tz::Tz) -> NaiveDate {
-    super::day_of_secs(secs, zone).unwrap_or_default()
+///     Civil date, or 1970-01-01 outside jiff's representable range.
+pub(super) fn date_of(secs: i64, zone: &jiff::tz::TimeZone) -> Date {
+    super::day_of_secs(secs, zone).unwrap_or(EPOCH_DATE)
+}
+
+/// The fallback date of an unrepresentable instant: the Unix epoch's.
+const EPOCH_DATE: Date = jiff::civil::date(1970, 1, 1);
+
+/// A civil date's `(year, month)`, the key every Calendar month view pages and aggregates by.
+pub(super) fn ym(date: Date) -> (i32, u32) {
+    (
+        i32::from(date.year()),
+        u32::from(date.month().unsigned_abs()),
+    )
+}
+
+/// The first day of a Calendar `(year, month)`, or the epoch date for an impossible one.
+fn first_day(y: i32, m: u32) -> Date {
+    i16::try_from(y)
+        .ok()
+        .zip(i8::try_from(m).ok())
+        .and_then(|(y, m)| Date::new(y, m, 1).ok())
+        .unwrap_or(EPOCH_DATE)
 }
 
 /// Resolve a Calendar date while stepping past a fully skipped historical date.
@@ -152,10 +172,10 @@ pub(super) fn date_of(secs: i64, zone: chrono_tz::Tz) -> NaiveDate {
 ///     direction: Negative to search earlier dates, non-negative to search later dates.
 ///
 /// Returns:
-///     First existing civil-day start in the requested direction, or `None` at chrono limits.
+///     First existing civil-day start in the requested direction, or `None` at jiff's limits.
 pub(super) fn resolve_calendar_date(
-    date: NaiveDate,
-    zone: chrono_tz::Tz,
+    date: Date,
+    zone: &jiff::tz::TimeZone,
     direction: i64,
 ) -> Option<i64> {
     moon_core::util::display_time::resolve_day_start(date, zone, direction)
@@ -168,9 +188,8 @@ pub(super) fn resolve_calendar_date(
 ///
 /// Returns:
 ///     Current civil `(year, month)`.
-pub(super) fn now_ym(zone: chrono_tz::Tz) -> (i32, u32) {
-    let d = date_of(moon_core::util::now_unix_ms_i64() / 1000, zone);
-    (d.year(), d.month())
+pub(super) fn now_ym(zone: &jiff::tz::TimeZone) -> (i32, u32) {
+    ym(date_of(moon_core::util::now_unix_ms_i64() / 1000, zone))
 }
 
 /// Resolve the current selected-zone day's first instant for the future-grid boundary.
@@ -179,8 +198,8 @@ pub(super) fn now_ym(zone: chrono_tz::Tz) -> (i32, u32) {
 ///     zone: Selected IANA display zone.
 ///
 /// Returns:
-///     UTC Unix seconds, or zero outside chrono's range.
-pub(super) fn today_start(zone: chrono_tz::Tz) -> i64 {
+///     UTC Unix seconds, or zero outside jiff's range.
+pub(super) fn today_start(zone: &jiff::tz::TimeZone) -> i64 {
     moon_core::util::display_time::bucket_start(
         moon_core::util::now_unix_ms_i64() / 1000,
         86_400,
@@ -198,8 +217,8 @@ pub(super) fn today_start(zone: chrono_tz::Tz) -> i64 {
 ///
 /// Returns:
 ///     UTC Unix seconds, or zero for an invalid month or out-of-range instant.
-pub(super) fn month_start(y: i32, m: u32, zone: chrono_tz::Tz) -> i64 {
-    super::secs_of_day(NaiveDate::from_ymd_opt(y, m, 1).unwrap_or_default(), zone)
+pub(super) fn month_start(y: i32, m: u32, zone: &jiff::tz::TimeZone) -> i64 {
+    super::secs_of_day(first_day(y, m), zone)
 }
 
 pub(super) fn next_month(y: i32, m: u32) -> (i32, u32) {
@@ -210,12 +229,9 @@ fn prev_month(y: i32, m: u32) -> (i32, u32) {
     if m == 1 { (y - 1, 12) } else { (y, m - 1) }
 }
 
-/// Return the number of civil dates in a month from adjacent `NaiveDate` values.
+/// Return the number of civil dates in a month.
 fn days_in_month(y: i32, m: u32) -> u32 {
-    let (ny, nm) = next_month(y, m);
-    let current = NaiveDate::from_ymd_opt(y, m, 1).unwrap_or_default();
-    let next = NaiveDate::from_ymd_opt(ny, nm, 1).unwrap_or(current);
-    (next - current).num_days().max(28) as u32
+    u32::from(first_day(y, m).days_in_month().unsigned_abs())
 }
 
 /// Return one selected-zone month's absolute `[from, to)` range.
@@ -226,7 +242,7 @@ fn days_in_month(y: i32, m: u32) -> u32 {
 ///
 /// Returns:
 ///     UTC Unix-second bounds at consecutive civil month starts.
-pub(super) fn month_range((y, m): (i32, u32), zone: chrono_tz::Tz) -> (i64, i64) {
+pub(super) fn month_range((y, m): (i32, u32), zone: &jiff::tz::TimeZone) -> (i64, i64) {
     let (ny, nm) = next_month(y, m);
     (month_start(y, m, zone), month_start(ny, nm, zone))
 }
@@ -239,7 +255,7 @@ pub(super) fn month_range((y, m): (i32, u32), zone: chrono_tz::Tz) -> (i64, i64)
 ///
 /// Returns:
 ///     UTC Unix-second bounds for the preceding calendar month.
-pub(super) fn prev_month_range((y, m): (i32, u32), zone: chrono_tz::Tz) -> (i64, i64) {
+pub(super) fn prev_month_range((y, m): (i32, u32), zone: &jiff::tz::TimeZone) -> (i64, i64) {
     month_range(prev_month(y, m), zone)
 }
 
@@ -250,7 +266,7 @@ pub(super) fn prev_month_range((y, m): (i32, u32), zone: chrono_tz::Tz) -> (i64,
 ///
 /// Returns:
 ///     All-history sentinel and the next selected-zone midnight.
-pub(super) fn all_history_range(zone: chrono_tz::Tz) -> (i64, i64) {
+pub(super) fn all_history_range(zone: &jiff::tz::TimeZone) -> (i64, i64) {
     (-1, super::Period::Today.range(zone).1)
 }
 
@@ -269,7 +285,7 @@ pub(super) const DAY_ROWS: i64 = 30;
 ///
 /// Returns:
 ///     Inclusive top and bottom civil-day start instants.
-pub(super) fn day_window(sel: i64, zone: chrono_tz::Tz) -> (i64, i64) {
+pub(super) fn day_window(sel: i64, zone: &jiff::tz::TimeZone) -> (i64, i64) {
     let candidate =
         moon_core::util::display_time::shift_day_start(sel, DAY_ROWS / 2, zone).unwrap_or(sel);
     let bottom = candidate.min(today_start(zone));
@@ -285,8 +301,8 @@ pub(super) fn day_window(sel: i64, zone: chrono_tz::Tz) -> (i64, i64) {
 ///     zone: Selected IANA display zone.
 ///
 /// Returns:
-///     Previous existing day, or `day` at chrono limits.
-pub(super) fn previous_day(day: i64, zone: chrono_tz::Tz) -> i64 {
+///     Previous existing day, or `day` at jiff's limits.
+pub(super) fn previous_day(day: i64, zone: &jiff::tz::TimeZone) -> i64 {
     moon_core::util::display_time::shift_day_start(day, -1, zone).unwrap_or(day)
 }
 
@@ -299,15 +315,21 @@ pub(super) fn previous_day(day: i64, zone: chrono_tz::Tz) -> i64 {
 ///
 /// Returns:
 ///     The hour's first UTC instant, or `None` when DST skips that civil hour.
-pub(super) fn hour_start(day: i64, hour: u32, zone: chrono_tz::Tz) -> Option<i64> {
-    use chrono::{LocalResult, TimeZone as _};
+pub(super) fn hour_start(day: i64, hour: u32, zone: &jiff::tz::TimeZone) -> Option<i64> {
+    use jiff::tz::AmbiguousOffset;
 
-    let local = date_of(day, zone).and_hms_opt(hour, 0, 0)?;
-    match zone.from_local_datetime(&local) {
-        LocalResult::Single(value) => Some(value.timestamp()),
-        LocalResult::Ambiguous(first, second) => Some(first.min(second).timestamp()),
-        LocalResult::None => None,
-    }
+    let time = jiff::civil::Time::new(i8::try_from(hour).ok()?, 0, 0, 0).ok()?;
+    let local = date_of(day, zone).to_datetime(time);
+    // A repeated hour starts at its FIRST occurrence: both share one displayed cell.
+    let offset = match zone.to_ambiguous_timestamp(local).offset() {
+        AmbiguousOffset::Unambiguous { offset } => offset,
+        AmbiguousOffset::Fold { before, .. } => before,
+        AmbiguousOffset::Gap { .. } => return None,
+    };
+    offset
+        .to_timestamp(local)
+        .ok()
+        .map(jiff::Timestamp::as_second)
 }
 
 /// Step from one displayed calendar day to the next without assuming 24 elapsed hours.
@@ -318,7 +340,7 @@ pub(super) fn hour_start(day: i64, hour: u32, zone: chrono_tz::Tz) -> Option<i64
 ///
 /// Returns:
 ///     Next civil-day start, or the input when it cannot be resolved.
-pub(super) fn next_day(day: i64, zone: chrono_tz::Tz) -> i64 {
+pub(super) fn next_day(day: i64, zone: &jiff::tz::TimeZone) -> i64 {
     moon_core::util::display_time::next_bucket(day, 86_400, zone).unwrap_or(day)
 }
 

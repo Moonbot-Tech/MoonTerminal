@@ -152,7 +152,7 @@ fn core_axis(conn: &Connection, core_uid: u64) -> (crate::db::ReportAxis, i64, b
     }
     let measured = std::collections::HashMap::from([(core_uid, segments)]);
     (
-        crate::db::ReportAxis::from_measured(measured, chrono_tz::UTC),
+        crate::db::ReportAxis::from_measured(measured, jiff::tz::TimeZone::UTC),
         generation,
         true,
     )

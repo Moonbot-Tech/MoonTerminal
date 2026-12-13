@@ -100,7 +100,7 @@ pub(in crate::analytics) struct ProfitChartModel {
     /// The snapshot, for bar values and the popup's per-core values.
     pub(in crate::analytics) data: Arc<Summary>,
     /// Display zone of the bucket labels.
-    pub(in crate::analytics) zone: chrono_tz::Tz,
+    pub(in crate::analytics) zone: jiff::tz::TimeZone,
 }
 
 impl ProfitChartModel {
@@ -118,7 +118,7 @@ impl ProfitChartModel {
     pub(in crate::analytics) fn new(
         derived: &SummaryDerived,
         ui: &SummaryUi,
-        zone: chrono_tz::Tz,
+        zone: &jiff::tz::TimeZone,
         marker: Option<(String, String)>,
         p: MoonPalette,
     ) -> Self {
@@ -167,7 +167,7 @@ impl ProfitChartModel {
             day_min_ix: derived.day_min_ix,
             ticks,
             data,
-            zone,
+            zone: zone.clone(),
         }
     }
 
@@ -267,7 +267,7 @@ pub(in crate::analytics) struct PopupModel {
 pub(in crate::analytics) fn popup_model(m: &ProfitChartModel, bi: usize) -> Option<PopupModel> {
     let day = m.data.days.get(bi)?;
     Some(PopupModel {
-        date: bucket_label(day.start, m.data.bucket_secs, m.zone),
+        date: bucket_label(day.start, m.data.bucket_secs, &m.zone),
         day: day.profit,
         cum: m.cum.get(bi).copied().unwrap_or(0.0),
         trades: day.trades,

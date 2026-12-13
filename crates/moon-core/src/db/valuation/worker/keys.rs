@@ -44,7 +44,7 @@ pub(in crate::db::valuation::worker) fn refresh_axis(
     // else. Asking for the zone here would also put a second `axis.` call in this file, which the
     // never-routed contract test counts — and it counts it precisely so that a new route through
     // the axis has to be looked at rather than absorbed.
-    *axis = ReportAxis::load(conn, chrono_tz::Tz::UTC).map_err(report_fault)?;
+    *axis = ReportAxis::load(conn, &jiff::tz::TimeZone::UTC).map_err(report_fault)?;
     Ok(())
 }
 

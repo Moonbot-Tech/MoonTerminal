@@ -6,8 +6,13 @@ use super::*;
 #[test]
 fn absent_history_is_a_valid_identity_axis() {
     let history = std::iter::empty::<Result<_, &'static str>>();
-    let axis = ReportAxis::try_from_history(history, chrono_tz::Europe::Warsaw).unwrap();
-    assert_eq!(axis.zone(), chrono_tz::Europe::Warsaw);
+    let axis =
+        ReportAxis::try_from_history(history, jiff::tz::TimeZone::get("Europe/Warsaw").unwrap())
+            .unwrap();
+    assert_eq!(
+        *axis.zone(),
+        jiff::tz::TimeZone::get("Europe/Warsaw").unwrap()
+    );
     assert_eq!(axis.offset_secs(17, 100), None);
     assert_eq!(axis.to_utc(100, 17), 100);
 }
@@ -20,7 +25,7 @@ fn valid_history_keeps_segments_for_each_core() {
         Ok((18, 100, 7_200)),
         Ok((17, 200, 3_600)),
     ];
-    let axis = ReportAxis::try_from_history(history, Tz::UTC).unwrap();
+    let axis = ReportAxis::try_from_history(history, TimeZone::UTC).unwrap();
     assert_eq!(axis.offset_secs(17, 199), Some(-3_600));
     assert_eq!(axis.offset_secs(17, 200), Some(3_600));
     assert_eq!(axis.offset_secs(18, 200), Some(7_200));
@@ -31,7 +36,7 @@ fn valid_history_keeps_segments_for_each_core() {
 fn unreadable_history_rejects_the_entire_axis() {
     let history = [Ok((17, 100, 3_600)), Err("failed to decode row")];
     assert_eq!(
-        ReportAxis::try_from_history(history, Tz::UTC),
+        ReportAxis::try_from_history(history, TimeZone::UTC),
         Err(OffsetHistoryError::Unreadable("failed to decode row"))
     );
 }
@@ -46,7 +51,7 @@ fn bad_history_rejects_non_ascending_segment_keys() {
             Ok((17, bad_start, 3_600)),
         ];
         assert_eq!(
-            ReportAxis::try_from_history(history, Tz::UTC),
+            ReportAxis::try_from_history(history, TimeZone::UTC),
             Err(OffsetHistoryError::InvalidSegment(
                 OffsetSegmentError::NonAscendingSegment
             ))
@@ -66,7 +71,7 @@ fn bad_history_rejects_invalid_offsets() {
     ] {
         let history: [Result<_, ()>; 1] = [Ok((17, 100, offset))];
         assert_eq!(
-            ReportAxis::try_from_history(history, Tz::UTC),
+            ReportAxis::try_from_history(history, TimeZone::UTC),
             Err(OffsetHistoryError::InvalidSegment(error))
         );
     }
@@ -81,7 +86,7 @@ fn identity_axis_keeps_core_local_seconds_and_uses_utc() {
 
     assert_eq!(axis.to_utc(stored, 41), stored);
     assert_eq!(axis.from_utc(stored, 41), stored);
-    assert_eq!(axis.zone(), chrono_tz::UTC);
+    assert_eq!(*axis.zone(), jiff::tz::TimeZone::UTC);
 }
 
 /// `ReportAxis::offset_secs` -- coalescing an unmeasured core with a measured UTC core would make
@@ -96,7 +101,7 @@ fn offset_lookup_distinguishes_unmeasured_from_measured_utc() {
                 offset_secs: 0,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     assert_eq!(axis.offset_secs(6, 10), None);
@@ -117,7 +122,7 @@ fn utc_identity_requires_every_retained_segment_to_be_zero() {
                 offset_secs: 0,
             }],
         )]),
-        chrono_tz::Europe::Warsaw,
+        jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
     );
     let historical_mixed = ReportAxis::from_measured(
         HashMap::from([(
@@ -133,7 +138,7 @@ fn utc_identity_requires_every_retained_segment_to_be_zero() {
                 },
             ],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let invalid_only = ReportAxis::from_measured(
         HashMap::from([(
@@ -143,7 +148,7 @@ fn utc_identity_requires_every_retained_segment_to_be_zero() {
                 offset_secs: MAX_OFFSET_SECS + 1,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     assert!(empty.is_utc_identity());
@@ -170,7 +175,7 @@ fn segment_selection_uses_earliest_exact_boundary_and_latest_segments() {
                 },
             ],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     assert_eq!(axis.offset_secs(9, 99), Some(3_600));
@@ -201,7 +206,7 @@ fn measured_segments_are_sorted_and_invalid_offsets_are_dropped() {
                 },
             ],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     assert_eq!(axis.offset_secs(3, 50), Some(-3_600));
@@ -221,7 +226,7 @@ fn measured_offset_conversions_round_trip() {
                 offset_secs: 19_800,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let true_utc = 1_700_010_000;
 
@@ -258,7 +263,7 @@ fn groups_share_offsets_use_zero_for_unknown_and_preserve_input_order() {
                 }],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     assert_eq!(
@@ -298,7 +303,7 @@ fn measured_groups_orders_by_offset_then_by_core_within_each_group() {
                 }],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     assert_eq!(
@@ -332,7 +337,7 @@ fn measured_cores_lists_every_measured_core_uid_ascending() {
                 }],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     assert_eq!(axis.measured_cores(), vec![5, 40]);
@@ -382,7 +387,7 @@ fn millisecond_stamps_correct_the_seconds_axis_once_and_preserve_the_remainder()
                 ],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     assert_eq!(axis.to_utc_ms(1_700_000_000_766, 7), 1_699_989_200_766);

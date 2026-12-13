@@ -10,8 +10,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use chrono::NaiveDate;
-use chrono_tz::Tz;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use moon_core::config::telegram_access::TelegramReportAccess;
 use moon_core::db::CoreNames;
 use moon_core::session::core_order::CoreOrder;
@@ -36,7 +36,7 @@ pub(crate) enum Window {
     /// A window ending now (Today, Month) on the local day `day`. Its end moves on every request,
     /// but a later end selects no other row while none lies past the earlier one — which is why
     /// a read that found one is never filed under this key.
-    ToNow { from: i64, day: NaiveDate },
+    ToNow { from: i64, day: Date },
 }
 
 impl Window {
@@ -51,7 +51,7 @@ impl Window {
     /// Returns:
     ///     `ToNow` for a window that ends at `now`, `Fixed` otherwise; `None` when `to` has no
     ///     civil date, where no read succeeds either.
-    pub(super) fn of(from: i64, to: i64, now: i64, zone: Tz) -> Option<Self> {
+    pub(super) fn of(from: i64, to: i64, now: i64, zone: &TimeZone) -> Option<Self> {
         if to != now {
             return Some(Self::Fixed { from, to });
         }
@@ -82,7 +82,7 @@ impl Window {
 pub(crate) struct ReportInputs {
     pub(super) revision: ReportRevision,
     pub(super) window: Window,
-    pub(super) zone: Tz,
+    pub(super) zone: TimeZone,
     /// The process locale the exchange sections are captioned in.
     pub(super) locale: String,
     pub(super) names: CoreNames,
@@ -94,7 +94,7 @@ pub(crate) struct ReportInputs {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TradesInputs {
     pub(super) revision: ReportRevision,
-    pub(super) zone: Tz,
+    pub(super) zone: TimeZone,
     pub(super) names: CoreNames,
 }
 

@@ -285,7 +285,8 @@ pub fn load<T>(
     let deadline = Instant::now() + Duration::from_secs(20);
     conn.progress_handler(10_000, Some(move || Instant::now() >= deadline))?;
     let snapshot = crate::db::read_snapshot(&conn).map_err(read_error)?;
-    let axis = crate::db::ReportAxis::load(&snapshot, chrono_tz::UTC).map_err(read_error)?;
+    let axis =
+        crate::db::ReportAxis::load(&snapshot, &jiff::tz::TimeZone::UTC).map_err(read_error)?;
     let archive = crate::db::archive_strategy_names(&snapshot).map_err(read_error)?;
     let report = crate::db::ReportFilter {
         core_uids: scope.cores.clone(),

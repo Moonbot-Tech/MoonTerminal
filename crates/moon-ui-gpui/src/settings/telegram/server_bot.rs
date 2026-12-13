@@ -406,7 +406,7 @@ impl SettingsView {
             moon_core::util::display_time::zone_or_utc(self.backend.read(cx).header_clock_zone());
         BotChange {
             mini_app,
-            zone: Some(zone.name().to_owned()),
+            zone: Some(zone.iana_name().unwrap_or("UTC").to_owned()),
             language: Some(rust_i18n::locale().to_string()),
         }
     }

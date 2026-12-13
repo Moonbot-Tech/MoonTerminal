@@ -199,7 +199,7 @@ impl ScreenerView {
             Some(at) => {
                 let clock = moon_core::util::display_time::format_chart_clock(
                     at,
-                    crate::chartdx::axes::display_zone(),
+                    &crate::chartdx::axes::display_zone(),
                     false,
                     moon_core::util::time::now_unix_ms_i64(),
                 );

@@ -297,8 +297,8 @@ impl TgHost for ScaleHost {
     }
 
     /// Keep fixture timestamps in UTC.
-    fn report_zone(&self) -> chrono_tz::Tz {
-        chrono_tz::UTC
+    fn report_zone(&self) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::UTC
     }
 
     /// Pairing persistence is outside this probe.

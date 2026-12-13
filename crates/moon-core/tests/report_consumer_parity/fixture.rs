@@ -56,7 +56,7 @@ pub(super) fn render() -> String {
                 },
             ],
         )]),
-        "UTC".parse().unwrap(),
+        jiff::tz::TimeZone::UTC,
     );
     let btc = QuoteCurrency::btc();
     let usdt = QuoteCurrency::usdt();

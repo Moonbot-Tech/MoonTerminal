@@ -1,9 +1,21 @@
 //! Regression tests for selected-zone civil boundaries and historical offsets.
 
-use chrono::{NaiveDate, TimeZone as _, Utc};
-use chrono_tz::{America::Sao_Paulo, Europe::Warsaw, Pacific::Apia};
+use jiff::civil::date as ymd;
 
 use super::*;
+
+/// A zone the tests name, resolved through the production lookup.
+fn zone(id: &str) -> TimeZone {
+    zone_by_name(id).expect("zone in the tz database")
+}
+
+/// UTC Unix seconds of a UTC civil time.
+fn utc(year: i16, month: i8, day: i8, hour: i8, minute: i8, second: i8) -> i64 {
+    Offset::UTC
+        .to_timestamp(ymd(year, month, day).at(hour, minute, second, 0))
+        .expect("valid UTC instant")
+        .as_second()
+}
 
 /// Build a valid whole-minute picker value.
 ///
@@ -16,10 +28,8 @@ use super::*;
 ///
 /// Returns:
 ///     A valid naive date and time.
-fn local(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> NaiveDateTime {
-    NaiveDate::from_ymd_opt(year, month, day)
-        .and_then(|date| date.and_hms_opt(hour, minute, 0))
-        .expect("valid test civil time")
+fn local(year: i16, month: i8, day: i8, hour: i8, minute: i8) -> DateTime {
+    DateTime::new(year, month, day, hour, minute, 0, 0).expect("valid test civil time")
 }
 
 /// Regression target: `display_time::unix_from_local` choosing the same fall-back occurrence for
@@ -27,23 +37,29 @@ fn local(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> NaiveDateTi
 #[test]
 fn ambiguous_picker_bounds_cover_both_fall_back_occurrences() {
     let value = local(2026, 10, 25, 2, 30);
-    let lower = unix_from_local(value, Warsaw, LocalBoundary::Lower).expect("lower occurrence");
-    let upper = unix_from_local(value, Warsaw, LocalBoundary::Upper).expect("upper occurrence");
+    let lower = unix_from_local(value, &zone("Europe/Warsaw"), LocalBoundary::Lower)
+        .expect("lower occurrence");
+    let upper = unix_from_local(value, &zone("Europe/Warsaw"), LocalBoundary::Upper)
+        .expect("upper occurrence");
 
     assert_eq!(upper - lower, 3_600);
-    assert_eq!(at(lower, Warsaw).map(|dt| dt.naive_local()), Some(value));
-    assert_eq!(at(upper, Warsaw).map(|dt| dt.naive_local()), Some(value));
+    assert_eq!(at(lower, &zone("Europe/Warsaw")), Some(value));
+    assert_eq!(at(upper, &zone("Europe/Warsaw")), Some(value));
 }
 
 /// Regression target: `display_time::unix_from_local` reinterpreting a nonexistent picker minute
 /// as UTC. That edit makes a Warsaw 02:30 spring-gap filter point at 04:30 local instead of 03:00.
 #[test]
 fn nonexistent_picker_minute_clamps_to_the_first_real_minute() {
-    let resolved = unix_from_local(local(2026, 3, 29, 2, 30), Warsaw, LocalBoundary::Lower)
-        .expect("post-gap minute");
+    let resolved = unix_from_local(
+        local(2026, 3, 29, 2, 30),
+        &zone("Europe/Warsaw"),
+        LocalBoundary::Lower,
+    )
+    .expect("post-gap minute");
 
     assert_eq!(
-        at(resolved, Warsaw).map(|dt| dt.naive_local()),
+        at(resolved, &zone("Europe/Warsaw")),
         Some(local(2026, 3, 29, 3, 0))
     );
 }
@@ -52,27 +68,26 @@ fn nonexistent_picker_minute_clamps_to_the_first_real_minute() {
 /// Calendar skip Warsaw's 23-hour DST day or place the next cell at 01:00 local.
 #[test]
 fn civil_day_steps_across_spring_dst_without_fixed_seconds() {
-    let first_date = NaiveDate::from_ymd_opt(2026, 3, 29).expect("valid date");
-    let first = day_start(first_date, Warsaw).expect("first day start");
-    let next = next_bucket(first, 86_400, Warsaw).expect("next civil day");
+    let first_date = ymd(2026, 3, 29);
+    let first = day_start(first_date, &zone("Europe/Warsaw")).expect("first day start");
+    let next = next_bucket(first, 86_400, &zone("Europe/Warsaw")).expect("next civil day");
 
     assert_eq!(next - first, 82_800);
-    assert_eq!(date(next, Warsaw), Some(shift_date(first_date, 1)));
+    assert_eq!(
+        date(next, &zone("Europe/Warsaw")),
+        Some(shift_date(first_date, 1))
+    );
 }
 
 /// Regression target: `display_time::bucket_start` returning a fixed UTC-day floor. That edit puts
 /// a trade closed at Warsaw 00:30 into the previous Calendar date.
 #[test]
 fn daily_bucket_starts_at_selected_zone_midnight() {
-    let instant = Utc
-        .with_ymd_and_hms(2026, 3, 28, 23, 30, 0)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
-    let bucket = bucket_start(instant, 86_400, Warsaw).expect("local day bucket");
+    let instant = utc(2026, 3, 28, 23, 30, 0);
+    let bucket = bucket_start(instant, 86_400, &zone("Europe/Warsaw")).expect("local day bucket");
 
     assert_eq!(
-        at(bucket, Warsaw).map(|dt| dt.naive_local()),
+        at(bucket, &zone("Europe/Warsaw")),
         Some(local(2026, 3, 29, 0, 0))
     );
 }
@@ -81,45 +96,49 @@ fn daily_bucket_starts_at_selected_zone_midnight() {
 /// represent Apia's dateline skip and makes a selected calendar date panic or loop forever.
 #[test]
 fn skipped_civil_date_resolves_to_the_next_real_date() {
-    let skipped = NaiveDate::from_ymd_opt(2011, 12, 30).expect("valid skipped date");
-    let resolved = day_start(skipped, Apia).expect("first instant after skipped date");
+    let skipped = ymd(2011, 12, 30);
+    let resolved =
+        day_start(skipped, &zone("Pacific/Apia")).expect("first instant after skipped date");
 
-    assert_eq!(date(resolved, Apia), Some(shift_date(skipped, 1)));
+    assert_eq!(
+        date(resolved, &zone("Pacific/Apia")),
+        Some(shift_date(skipped, 1))
+    );
 }
 
 /// Replacing `shift_day_start` with `day_start(shift_date(...))` makes a backward step from Apia
 /// December 31 clamp through the skipped December 30 back onto December 31 instead of December 29.
 #[test]
 fn existing_day_steps_skip_a_missing_calendar_date_in_both_directions() {
-    let december_29 = exact_day_start(
-        NaiveDate::from_ymd_opt(2011, 12, 29).expect("valid date"),
-        Apia,
-    )
-    .expect("December 29 exists");
-    let december_31 = exact_day_start(
-        NaiveDate::from_ymd_opt(2011, 12, 31).expect("valid date"),
-        Apia,
-    )
-    .expect("December 31 exists");
+    let december_29 =
+        exact_day_start(ymd(2011, 12, 29), &zone("Pacific/Apia")).expect("December 29 exists");
+    let december_31 =
+        exact_day_start(ymd(2011, 12, 31), &zone("Pacific/Apia")).expect("December 31 exists");
 
-    assert_eq!(shift_day_start(december_31, -1, Apia), Some(december_29));
-    assert_eq!(shift_day_start(december_29, 1, Apia), Some(december_31));
+    assert_eq!(
+        shift_day_start(december_31, -1, &zone("Pacific/Apia")),
+        Some(december_29)
+    );
+    assert_eq!(
+        shift_day_start(december_29, 1, &zone("Pacific/Apia")),
+        Some(december_31)
+    );
 }
 
 /// Advancing from the resolved 01:00 value instead of the conceptual midnight boundary would
 /// keep every day after Sao Paulo's 2018 midnight gap anchored at 01:00 and lose normal buckets.
 #[test]
 fn daily_step_realigns_after_a_midnight_gap() {
-    let gap_date = NaiveDate::from_ymd_opt(2018, 11, 4).expect("valid date");
-    let start = day_start(gap_date, Sao_Paulo).expect("gap day resolves");
+    let gap_date = ymd(2018, 11, 4);
+    let start = day_start(gap_date, &zone("America/Sao_Paulo")).expect("gap day resolves");
     assert_eq!(
-        at(start, Sao_Paulo).map(|value| value.naive_local()),
+        at(start, &zone("America/Sao_Paulo")),
         Some(local(2018, 11, 4, 1, 0))
     );
 
-    let next = next_bucket(start, 86_400, Sao_Paulo).expect("next day resolves");
+    let next = next_bucket(start, 86_400, &zone("America/Sao_Paulo")).expect("next day resolves");
     assert_eq!(
-        at(next, Sao_Paulo).map(|value| value.naive_local()),
+        at(next, &zone("America/Sao_Paulo")),
         Some(local(2018, 11, 5, 0, 0))
     );
 }
@@ -129,10 +148,13 @@ fn daily_step_realigns_after_a_midnight_gap() {
 #[test]
 fn stored_utc_log_clocks_follow_the_selected_zone() {
     assert_eq!(
-        format_utc_millis_clock("2026-07-25 08:26:50.123", Warsaw),
+        format_utc_millis_clock("2026-07-25 08:26:50.123", &zone("Europe/Warsaw")),
         "10:26:50.123"
     );
-    assert_eq!(format_utc_millis_clock("malformed 12:34", Warsaw), "12:34");
+    assert_eq!(
+        format_utc_millis_clock("malformed 12:34", &zone("Europe/Warsaw")),
+        "12:34"
+    );
 }
 
 /// `display_time::prev_month_start` must decrement the year while rolling January back to
@@ -140,42 +162,33 @@ fn stored_utc_log_clocks_follow_the_selected_zone() {
 /// Year across Analytics, Report, and Profit Monitor.
 #[test]
 fn previous_month_start_rolls_january_into_the_prior_year() {
-    assert_eq!(
-        prev_month_start(NaiveDate::from_ymd_opt(2024, 1, 15).expect("valid January date")),
-        NaiveDate::from_ymd_opt(2023, 12, 1).expect("valid prior December"),
-    );
+    assert_eq!(prev_month_start(ymd(2024, 1, 15)), ymd(2023, 12, 1),);
 }
 
 /// `display_time::prev_month_start` must preserve the year outside January; decrementing it for
 /// an ordinary mid-year date makes Last month presets jump back a full year.
 #[test]
 fn previous_month_start_keeps_the_year_for_a_mid_year_date() {
-    assert_eq!(
-        prev_month_start(NaiveDate::from_ymd_opt(2024, 6, 15).expect("valid June date")),
-        NaiveDate::from_ymd_opt(2024, 5, 1).expect("valid May start"),
-    );
+    assert_eq!(prev_month_start(ymd(2024, 6, 15)), ymd(2024, 5, 1),);
 }
 
 /// Same-day closes show only the clock; earlier days carry the day and month.
 #[test]
 fn short_minute_drops_the_date_only_for_today_in_the_zone() {
     // 2026-03-10 22:30 UTC is already 2026-03-10 23:30 in Warsaw (UTC+1).
-    let close = Utc
-        .with_ymd_and_hms(2026, 3, 10, 22, 30, 0)
-        .unwrap()
-        .timestamp();
-    let same_day = Utc
-        .with_ymd_and_hms(2026, 3, 10, 22, 45, 0)
-        .unwrap()
-        .timestamp();
-    assert_eq!(format_short_minute(close, Warsaw, same_day), "23:30");
+    let close = utc(2026, 3, 10, 22, 30, 0);
+    let same_day = utc(2026, 3, 10, 22, 45, 0);
+    assert_eq!(
+        format_short_minute(close, &zone("Europe/Warsaw"), same_day),
+        "23:30"
+    );
     // 23:05 UTC is 00:05 on the 11th in Warsaw, so the close is no longer today there.
-    let next_day = Utc
-        .with_ymd_and_hms(2026, 3, 10, 23, 5, 0)
-        .unwrap()
-        .timestamp();
-    assert_eq!(format_short_minute(close, Warsaw, next_day), "10.03 23:30");
-    assert_eq!(format_short_minute(0, Warsaw, next_day), "");
+    let next_day = utc(2026, 3, 10, 23, 5, 0);
+    assert_eq!(
+        format_short_minute(close, &zone("Europe/Warsaw"), next_day),
+        "10.03 23:30"
+    );
+    assert_eq!(format_short_minute(0, &zone("Europe/Warsaw"), next_day), "");
 }
 
 /// Restricting resolution to the header clock's curated city list turns a valid first-run system
@@ -185,27 +198,30 @@ fn short_minute_drops_the_date_only_for_today_in_the_zone() {
 fn uncurated_persisted_iana_zone_remains_exact() {
     assert_eq!(
         zone_or_utc(Some("Europe/Prague")),
-        chrono_tz::Europe::Prague
+        jiff::tz::TimeZone::get("Europe/Prague").unwrap()
     );
-    assert_eq!(zone_or_utc(Some("Europe/Atlantis")), chrono_tz::UTC);
-    assert_eq!(zone_or_utc(None), chrono_tz::UTC);
+    assert_eq!(
+        zone_or_utc(Some("Europe/Atlantis")),
+        jiff::tz::TimeZone::UTC
+    );
+    assert_eq!(zone_or_utc(None), jiff::tz::TimeZone::UTC);
 }
 
 /// A date caption reads in the selected zone, and 1 January names the year instead: the same
 /// instant is 31 December in São Paulo and New Year's Day in Warsaw.
 #[test]
 fn chart_date_caption_names_the_year_on_new_years_day() {
-    let new_year_warsaw = Utc
-        .with_ymd_and_hms(2026, 12, 31, 23, 30, 0)
-        .unwrap()
-        .timestamp_millis();
-    assert_eq!(format_chart_date(new_year_warsaw, Warsaw), "2027");
-    assert_eq!(format_chart_date(new_year_warsaw, Sao_Paulo), "31.12");
-    let spring = Utc
-        .with_ymd_and_hms(2026, 3, 5, 12, 0, 0)
-        .unwrap()
-        .timestamp_millis();
-    assert_eq!(format_chart_date(spring, Warsaw), "05.03");
+    let new_year_warsaw = utc(2026, 12, 31, 23, 30, 0) * 1_000;
+    assert_eq!(
+        format_chart_date(new_year_warsaw, &zone("Europe/Warsaw")),
+        "2027"
+    );
+    assert_eq!(
+        format_chart_date(new_year_warsaw, &zone("America/Sao_Paulo")),
+        "31.12"
+    );
+    let spring = utc(2026, 3, 5, 12, 0, 0) * 1_000;
+    assert_eq!(format_chart_date(spring, &zone("Europe/Warsaw")), "05.03");
 }
 
 /// Regression target: dropping `format_second`'s non-positive guard, or formatting it in UTC.
@@ -214,16 +230,28 @@ fn chart_date_caption_names_the_year_on_new_years_day() {
 /// `1970-01-01 01:00:00` the moment the column is wide enough for seconds.
 #[test]
 fn second_form_is_blank_for_an_unknown_time_and_follows_the_zone() {
-    assert_eq!(format_second(0, Warsaw), "");
-    assert_eq!(format_second(-1, Warsaw), "");
-    assert_eq!(format_minute(0, Warsaw), "");
+    assert_eq!(format_second(0, &zone("Europe/Warsaw")), "");
+    assert_eq!(format_second(-1, &zone("Europe/Warsaw")), "");
+    assert_eq!(format_minute(0, &zone("Europe/Warsaw")), "");
 
     // Warsaw is UTC+1 in November, so 11:50:33 UTC reads 12:50:33 there.
-    let utc = Utc
-        .with_ymd_and_hms(2026, 11, 18, 11, 50, 33)
-        .single()
-        .expect("valid UTC instant")
-        .timestamp();
-    assert_eq!(format_second(utc, Warsaw), "2026-11-18 12:50:33");
-    assert_eq!(format_minute(utc, Warsaw), "2026-11-18 12:50");
+    let instant = utc(2026, 11, 18, 11, 50, 33);
+    assert_eq!(
+        format_second(instant, &zone("Europe/Warsaw")),
+        "2026-11-18 12:50:33"
+    );
+    assert_eq!(
+        format_minute(instant, &zone("Europe/Warsaw")),
+        "2026-11-18 12:50"
+    );
+}
+
+/// The station and the terminal compare zone ids as strings, and both write back the id a resolved
+/// zone reports: a lookup that renamed a still-valid link (`Europe/Kiev`) to its target would
+/// make every comparison differ and the zone push repeat forever.
+#[test]
+fn a_resolved_zone_reports_the_id_it_was_found_by() {
+    for id in ["Europe/Warsaw", "Europe/Kiev", "Europe/Kyiv", "UTC"] {
+        assert_eq!(zone(id).iana_name(), Some(id));
+    }
 }

@@ -50,10 +50,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use chrono::Datelike as _;
-use chrono_tz::Tz;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use jiff::tz::TimeZone;
 use moon_ui::MoonWindowExt as _;
 use moon_ui::{
     DockArea, MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonCheckbox,
@@ -211,7 +210,7 @@ impl Period {
     ///
     /// Returns:
     ///     Inclusive absolute bounds; `None` leaves that edge unbounded.
-    fn range_at(self, now: i64, zone: Tz) -> (Option<i64>, Option<i64>) {
+    fn range_at(self, now: i64, zone: &TimeZone) -> (Option<i64>, Option<i64>) {
         let Some(today) = moon_core::util::display_time::date(now, zone) else {
             return (None, None);
         };
@@ -220,7 +219,7 @@ impl Period {
         let shifted_start = |days| {
             day.and_then(|start| moon_core::util::display_time::shift_day_start(start, days, zone))
         };
-        let calendar = |first: Option<chrono::NaiveDate>| (first.and_then(day_start).or(day), None);
+        let calendar = |first: Option<jiff::civil::Date>| (first.and_then(day_start).or(day), None);
         match self {
             Self::All => (None, None),
             Self::Today => (day, None),
@@ -231,9 +230,9 @@ impl Period {
             // rather than silently unbounded.
             Self::CurWeek => calendar(Some(moon_core::util::display_time::shift_date(
                 today,
-                -i64::from(today.weekday().num_days_from_monday()),
+                -i64::from(today.weekday().to_monday_zero_offset()),
             ))),
-            Self::CurMonth => calendar(today.with_day(1)),
+            Self::CurMonth => calendar(Some(today.first_of_month())),
             Self::LastMonth => {
                 let (prev_month_start_date, cur_month_start_date) =
                     moon_core::util::display_time::prev_and_cur_month_start(today);
@@ -245,7 +244,7 @@ impl Period {
                     day_start(cur_month_start_date).map(|value| value - 1),
                 )
             }
-            Self::CurYear => calendar(today.with_month(1).and_then(|date| date.with_day(1))),
+            Self::CurYear => calendar(Some(today.first_of_year())),
             // Rolling windows count back from today INCLUSIVE, so the shift is one day short of the
             // window: seven days is today plus the six before it.
             Self::Days7 => (shifted_start(-6), None),
@@ -834,7 +833,7 @@ const DEFAULT_VISIBLE: &[&str] = &[
 pub struct ReportPanel {
     pub(super) backend: Entity<Backend>,
     /// User-selected zone applied to every visible date and civil period boundary.
-    pub(super) display_zone: Tz,
+    pub(super) display_zone: TimeZone,
     /// The measured time axis this panel reads replicated timestamps on, cached.
     ///
     /// Rebuilt from the retained core snapshots whenever the backend changes or the zone moves,
@@ -1115,8 +1114,8 @@ impl ReportPanel {
     ///
     /// Returns:
     ///     The display zone carried by the cached report axis.
-    pub(super) fn bound_zone(&self) -> Tz {
-        self.report_axis().zone()
+    pub(super) fn bound_zone(&self) -> TimeZone {
+        self.report_axis().zone().clone()
     }
 
     /// Return whether this host draws the manual From/To date fields.

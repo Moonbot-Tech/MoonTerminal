@@ -516,8 +516,10 @@ fn displayed_field(row: &StrategyRow, fields: &[(String, String)], f: &SchemaFie
     let value = resolved_field(fields, f);
     if value.is_empty() && f.name == super::tree::ops::LAST_EDIT_DATE_FIELD && row.last_edit_ms > 0
     {
-        let minute =
-            moon_core::util::display_time::format_minute(row.last_edit_ms / 1000, chrono_tz::UTC);
+        let minute = moon_core::util::display_time::format_minute(
+            row.last_edit_ms / 1000,
+            &jiff::tz::TimeZone::UTC,
+        );
         if !minute.is_empty() {
             return format!("{minute} UTC");
         }

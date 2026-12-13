@@ -108,7 +108,13 @@ fn model_draws_the_shown_cores_with_their_own_range() {
             picked: picked.clone(),
             ..Default::default()
         };
-        let m = ProfitChartModel::new(&derived, &ui, chrono_tz::UTC, None, MoonPalette::LIGHT);
+        let m = ProfitChartModel::new(
+            &derived,
+            &ui,
+            &jiff::tz::TimeZone::UTC,
+            None,
+            MoonPalette::LIGHT,
+        );
         let got: Vec<usize> = m.shown.iter().map(|c| c.ix).collect();
         assert_eq!(got, want, "{lines:?}");
         assert!(
@@ -126,7 +132,7 @@ fn model_draws_the_shown_cores_with_their_own_range() {
     let top = ProfitChartModel::new(
         &derived,
         &SummaryUi::default(),
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
         None,
         MoonPalette::LIGHT,
     );
@@ -137,7 +143,7 @@ fn model_draws_the_shown_cores_with_their_own_range() {
             picked: [100].into(),
             ..Default::default()
         },
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
         None,
         MoonPalette::LIGHT,
     );
@@ -156,7 +162,13 @@ fn popup_rows_list_exactly_the_shown_cores() {
         picked,
         ..Default::default()
     };
-    let m = ProfitChartModel::new(&derived, &ui, chrono_tz::UTC, None, MoonPalette::LIGHT);
+    let m = ProfitChartModel::new(
+        &derived,
+        &ui,
+        &jiff::tz::TimeZone::UTC,
+        None,
+        MoonPalette::LIGHT,
+    );
     let pm = popup_model(&m, 3).expect("bucket 3");
     assert_eq!(pm.cores.len(), 6);
     let names: Vec<&str> = pm.cores.iter().map(|c| c.name.as_str()).collect();

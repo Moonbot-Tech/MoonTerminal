@@ -65,8 +65,8 @@ impl crate::TgHost for StationHost {
         &mut self.state
     }
     /// Keep fixture report times deterministic.
-    fn report_zone(&self) -> chrono_tz::Tz {
-        chrono_tz::UTC
+    fn report_zone(&self) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::UTC
     }
     /// Point the fixture at a process-local path. The empty token never creates it.
     fn notifications_path(&self) -> std::path::PathBuf {
@@ -482,7 +482,13 @@ fn first_settings_routes_share_new_rules_for_both_hosts() {
         let mut rows = crate::notify_rows(&host.state, &host.config.telegram).unwrap();
         assert_eq!(rows[&10].settings, NotifySettings::default());
         rows.get_mut(&10).unwrap().settings.charts.on = true;
-        crate::save_notify_rows(&host.state, &host.config.telegram, &rows, chrono_tz::UTC).unwrap();
+        crate::save_notify_rows(
+            &host.state,
+            &host.config.telegram,
+            &rows,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .unwrap();
         let guard = store.lock().unwrap();
         assert!(!guard.file.chats[&10].settings.trades.on);
         assert!(!guard.file.chats[&10].settings.down.on);

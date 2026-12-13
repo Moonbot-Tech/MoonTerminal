@@ -257,7 +257,7 @@ impl TradeWindowView {
         let axis = self
             .backend
             .read(cx)
-            .report_axis(crate::chartdx::axes::display_zone());
+            .report_axis(&crate::chartdx::axes::display_zone());
         let input = |record: &ChartTradeRecord| {
             let (buy_utc_ms, close_utc_ms) = super::utc_stamps_ms(record, &axis);
             ArchivedOrdersInput {

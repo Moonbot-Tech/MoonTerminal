@@ -45,10 +45,10 @@ fn suggestion_inputs(field: &FieldSpec, from: Option<f64>, to: Option<f64>) -> (
 ///     zone: Selected application-wide IANA display zone.
 ///
 /// Returns:
-///     A selected-zone analyzer stamp, or the marker alone outside chrono's range.
-fn analyzer_stamp(now: i64, zone: chrono_tz::Tz) -> String {
+///     A selected-zone analyzer stamp, or the marker alone outside jiff's range.
+fn analyzer_stamp(now: i64, zone: &jiff::tz::TimeZone) -> String {
     moon_core::util::display_time::at(now, zone)
-        .map(|value| format!("{} {ANALYZER_MARK}", value.format("%d.%m.%Y %H:%M:%S")))
+        .map(|value| format!("{} {ANALYZER_MARK}", value.strftime("%d.%m.%Y %H:%M:%S")))
         .unwrap_or_else(|| ANALYZER_MARK.to_string())
 }
 
@@ -825,7 +825,7 @@ impl AnalyticsView {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let stamp = analyzer_stamp(now, self.display_zone);
+        let stamp = analyzer_stamp(now, &self.display_zone);
         let base: Vec<&str> = self
             .tuner
             .strat

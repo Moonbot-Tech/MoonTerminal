@@ -85,7 +85,7 @@ type FieldEditKey = (CoreId, u64, String);
 pub struct StrategiesView {
     backend: Entity<Backend>,
     /// IANA zone selected by the shared header clock for user-facing version dates.
-    display_zone: chrono_tz::Tz,
+    display_zone: jiff::tz::TimeZone,
     /// Search input whose value is synchronized into the filter.
     search: Entity<MoonInputState>,
     /// Tree filters for kind, direction, and search text synchronized from the input.

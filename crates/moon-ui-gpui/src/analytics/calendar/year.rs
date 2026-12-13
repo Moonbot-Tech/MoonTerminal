@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 
-use chrono::Datelike;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{MoonPalette, MoonScrollableElement, h_flex, v_flex};
@@ -12,7 +11,7 @@ use rust_i18n::t;
 
 use super::super::AnalyticsView;
 use super::super::summary::{fmt_signed, fmt_signed_unit, sign_color};
-use super::{date_of, now_ym, split_i18n};
+use super::{date_of, now_ym, split_i18n, ym};
 use crate::design;
 use crate::design::{moon, moon_alpha};
 use moon_core::db::analytics::DayCell;
@@ -38,8 +37,9 @@ impl AnalyticsView {
         let mut min_year = i32::MAX;
         for d in days {
             let dt = date_of(d.start, self.bound_zone());
-            min_year = min_year.min(dt.year());
-            let e = agg.entry((dt.year(), dt.month())).or_insert((0.0, 0));
+            let (year, month) = ym(dt);
+            min_year = min_year.min(year);
+            let e = agg.entry((year, month)).or_insert((0.0, 0));
             e.0 += d.totals.profit;
             e.1 += d.totals.trades;
         }

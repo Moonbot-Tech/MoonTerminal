@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::t;
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::telegram::notify::{AutoReport, ChatNotify, CoreScope, NotifyFile, NotifySettings};
 use moon_core::telegram::runtime::NotifyStore;
 use moon_core::telegram::web::MiniAppApiError;
@@ -129,7 +129,7 @@ pub(super) fn commit_settings(
     chat: i64,
     settings: NotifySettings,
     now_utc: i64,
-    zone: Tz,
+    zone: &TimeZone,
 ) {
     let previous = file.chats.get(&chat).cloned().unwrap_or_default();
     let mut ledger = previous.ledger;
@@ -194,7 +194,7 @@ pub(crate) fn create_chat_settings(
     store: &mut NotifyStore,
     chat: i64,
     now_utc: i64,
-    zone: Tz,
+    zone: &TimeZone,
 ) -> Result<(), String> {
     if !store.file.chats.contains_key(&chat) {
         store
@@ -227,7 +227,7 @@ pub(super) fn store_settings(
     settings: NotifySettings,
     visible: &[u64],
     now_utc: i64,
-    zone: Tz,
+    zone: &TimeZone,
     revision: u64,
 ) -> SaveResult {
     let stored = store
@@ -296,7 +296,9 @@ pub(crate) fn save_chat_notify(
         visible.extend(ids.iter().copied());
     }
     edit(&mut settings);
-    match store_settings(&mut guard, chat_id, settings, &visible, now, zone, revision) {
+    match store_settings(
+        &mut guard, chat_id, settings, &visible, now, &zone, revision,
+    ) {
         SaveResult::Saved => Ok(settings_row(&guard.file, chat_id).settings),
         SaveResult::Refused(fault) => Err(save_fault_text(fault)),
         SaveResult::Failed(error) => {
@@ -392,7 +394,7 @@ pub fn save_notify_rows(
     state: &crate::TelegramState,
     telegram: &moon_core::config::TelegramConfig,
     rows: &std::collections::BTreeMap<i64, moon_core::station_api::ChatNotifyRow>,
-    zone: Tz,
+    zone: &TimeZone,
 ) -> Result<(), String> {
     let store =
         settings_store(state).ok_or_else(|| t!("telegram.mini_settings_err_save").to_string())?;
@@ -444,7 +446,7 @@ struct NotifyView {
     /// Cores this chat may name, in Mini App order.
     cores: Vec<(u64, String, String)>,
     /// Host report zone.
-    zone: Tz,
+    zone: TimeZone,
     /// Settings stored for this chat, or initial rules when the chat is absent.
     settings: NotifySettings,
     /// Stored revision. `0` when the chat is absent.
@@ -543,7 +545,7 @@ pub(super) fn mini_notify_save(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     keep_stored_bot_fields(&guard.file, chat_id, &mut settings);
     let outcome = store_settings(
-        &mut guard, chat_id, settings, &visible, now, view.zone, revision,
+        &mut guard, chat_id, settings, &visible, now, &view.zone, revision,
     );
     let row = settings_row(&guard.file, chat_id);
     let (current, stored_revision) = (row.settings, row.revision);

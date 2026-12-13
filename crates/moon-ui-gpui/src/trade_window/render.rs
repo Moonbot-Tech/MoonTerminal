@@ -64,9 +64,9 @@ pub(super) fn tick_caption(thinning: TickThinning, core: bool) -> String {
 fn archive_pending_caption(retry_at_ms: i64) -> String {
     t!(
         "analytics.ticks.tape_archive_pending",
-        expected = chrono::DateTime::from_timestamp_millis(retry_at_ms)
-            .map(|time| time.format("%Y-%m-%d %H:%M UTC").to_string())
-            .unwrap_or_else(|| retry_at_ms.to_string())
+        expected = jiff::Timestamp::from_millisecond(retry_at_ms)
+            .map(|time| time.strftime("%Y-%m-%d %H:%M UTC").to_string())
+            .unwrap_or_else(|_| retry_at_ms.to_string())
     )
     .to_string()
 }

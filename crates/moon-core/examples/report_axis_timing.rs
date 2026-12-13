@@ -75,7 +75,7 @@ fn axis_of(assignments: &[(u64, i32)]) -> ReportAxis {
             }],
         );
     }
-    ReportAxis::from_measured(measured, chrono_tz::UTC)
+    ReportAxis::from_measured(measured, jiff::tz::TimeZone::UTC)
 }
 
 /// The filter one open Report window issues for a bounded period.

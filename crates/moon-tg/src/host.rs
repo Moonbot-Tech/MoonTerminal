@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::config::AppConfig;
 use moon_core::session::{CoreId, SessionManager};
 use moon_core::telegram::runtime::Response;
@@ -116,7 +116,7 @@ pub trait TgHost {
     fn state_mut(&mut self) -> &mut TelegramState;
 
     /// Zone every report and Mini App time is shown in.
-    fn report_zone(&self) -> Tz;
+    fn report_zone(&self) -> TimeZone;
 
     /// The revision of the report data, taken before a Mini App read so a later request can tell
     /// whether reading again would answer anything new.

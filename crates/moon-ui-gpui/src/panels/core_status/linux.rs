@@ -396,7 +396,7 @@ pub(super) fn menu_items(
 }
 
 /// The journal's lines: host, status, check time, step, errors, then the events.
-fn journal_lines(state: &LinuxUpdateState, zone: chrono_tz::Tz) -> Vec<String> {
+fn journal_lines(state: &LinuxUpdateState, zone: &jiff::tz::TimeZone) -> Vec<String> {
     use moon_core::util::display_time;
     let mut lines = vec![state.host.clone(), caption(state)];
     if let Some(checked) = state.checked_utc {
@@ -515,7 +515,7 @@ impl CoreStatusView {
     ) {
         let zone =
             moon_core::util::display_time::zone_or_utc(self.backend.read(cx).header_clock_zone());
-        let lines = journal_lines(&linux.state, zone);
+        let lines = journal_lines(&linux.state, &zone);
         let title = t!("core_status.linux.journal_title", host = linux.state.host).to_string();
         window.open_unique_moon_dialog(
             "core-status-linux-journal",

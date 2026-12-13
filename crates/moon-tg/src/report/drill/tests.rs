@@ -60,7 +60,7 @@ fn fixture_with_groups(
         request,
         100,
         200,
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
         ReportBasis::Close,
         ReportLayout::default(),
         &Default::default(),
@@ -312,7 +312,7 @@ fn every_drill_action_preserves_the_maximum_callback_contract() {
             .period;
         // Clear the fixture window before resolving the calendar period.
         page.request.window = None;
-        page.request.window = page.request.bounds(0, chrono_tz::UTC);
+        page.request.window = page.request.bounds(0, &jiff::tz::TimeZone::UTC);
         page.request.scope = ReportScope::Venue(moon_core::feed::ExchangeId {
             code: 255,
             dex: u32::MAX,

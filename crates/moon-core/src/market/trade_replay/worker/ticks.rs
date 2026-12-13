@@ -631,11 +631,7 @@ fn archive_request(
         days.truncate(3);
     }
     let admitted = Coverage::from_spans(days.into_iter().map(|day| {
-        let start = day
-            .and_hms_opt(0, 0, 0)
-            .expect("UTC midnight")
-            .and_utc()
-            .timestamp_millis();
+        let start = archive::utc_midnight_ms(day);
         (start, start + 86_400_000 - 1)
     }));
     missing.clip(&admitted)

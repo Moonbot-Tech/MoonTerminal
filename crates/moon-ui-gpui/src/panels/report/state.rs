@@ -598,8 +598,8 @@ impl ReportPanel {
         let seeded_valuation_mode = backend.read(cx).valuation_mode();
         let display_zone =
             moon_core::util::display_time::zone_or_utc(backend.read(cx).header_clock_zone());
-        let seeded_axis = backend.read(cx).report_axis_arc(display_zone);
-        let last_axis_rev = backend.read(cx).report_axis_rev(display_zone);
+        let seeded_axis = backend.read(cx).report_axis_arc(&display_zone);
+        let last_axis_rev = backend.read(cx).report_axis_rev(&display_zone);
         // The retained connection, schema, and preferences are loaded after construction so a
         // workspace transition never waits for SQLite open/schema work on the GPUI thread.
         let cores = Vec::new();
@@ -689,7 +689,8 @@ impl ReportPanel {
             .map(|secs| secs.div_euclid(date_range::MINUTE) * date_range::MINUTE);
         let coin = cx.new(|cx| MoonInputState::new(window, cx).default_value(coin_query.clone()));
         // A restored bound is read on the axis it will be COMPARED on, not on the display zone.
-        let bound_zone = moon_core::db::ReportAxis::identity_core_local().zone();
+        let bound_axis = moon_core::db::ReportAxis::identity_core_local();
+        let bound_zone = bound_axis.zone();
         let from = cx.new(|cx| {
             let mut state = date_range::bound_picker(Bound::From, window, cx);
             if let Some(value) =
@@ -907,10 +908,10 @@ impl ReportPanel {
             // period filter is built from, so it is compared and repainted here rather than polled
             // by the render path. Compare-then-notify, like every other counter above: the
             // backend wakes far more often than a core adopts an offset.
-            let revision = this.backend.read(cx).report_axis_rev(this.display_zone);
+            let revision = this.backend.read(cx).report_axis_rev(&this.display_zone);
             if revision != this.last_axis_rev {
                 this.last_axis_rev = revision;
-                let axis = this.backend.read(cx).report_axis_arc(this.display_zone);
+                let axis = this.backend.read(cx).report_axis_arc(&this.display_zone);
                 if axis != this.axis {
                     this.axis = axis;
                     this.request_requery(cx);
@@ -975,11 +976,11 @@ impl ReportPanel {
             if zone == this.display_zone {
                 return;
             }
-            this.display_zone = zone;
+            this.display_zone = zone.clone();
             // The axis carries the zone as well as the offsets, so a zone change invalidates the
             // cached copy even though nothing was measured.
-            this.axis = this.backend.read(cx).report_axis_arc(zone);
-            this.last_axis_rev = this.backend.read(cx).report_axis_rev(zone);
+            this.axis = this.backend.read(cx).report_axis_arc(&zone);
+            this.last_axis_rev = this.backend.read(cx).report_axis_rev(&zone);
             this.display_zone_fields_dirty = true;
             this.natural_widths.clear();
             if this.period == Period::All {
@@ -1166,10 +1167,10 @@ impl ReportPanel {
             .map(|secs| secs.div_euclid(date_range::MINUTE) * date_range::MINUTE);
         let from_value = self
             .from_query
-            .and_then(|secs| date_range::dt_of_secs(secs, self.bound_zone()));
+            .and_then(|secs| date_range::dt_of_secs(secs, &self.bound_zone()));
         let to_value = self
             .to_query
-            .and_then(|secs| date_range::dt_of_secs(secs, self.bound_zone()));
+            .and_then(|secs| date_range::dt_of_secs(secs, &self.bound_zone()));
 
         self.coin.update(cx, |input, input_cx| {
             input.set_value(coin_text, window, input_cx)
@@ -1235,7 +1236,7 @@ impl ReportPanel {
         // The picked civil value becomes a bound compared against the raw replicated column, so
         // it is resolved on the report axis. Reading it back through the display zone instead is
         // how a typed date filters a window several hours from the one it shows.
-        let secs = value.and_then(|dt| date_range::secs_of_dt(dt, self.bound_zone(), bound));
+        let secs = value.and_then(|dt| date_range::secs_of_dt(dt, &self.bound_zone(), bound));
         let slot = match bound {
             Bound::From => &mut self.from_query,
             Bound::To => &mut self.to_query,
@@ -1284,10 +1285,10 @@ impl ReportPanel {
         // re-projecting for the same reason.
         let from = self
             .from_query
-            .and_then(|secs| date_range::dt_of_secs(secs, self.bound_zone()));
+            .and_then(|secs| date_range::dt_of_secs(secs, &self.bound_zone()));
         let to = self
             .to_query
-            .and_then(|secs| date_range::dt_of_secs(secs, self.bound_zone()));
+            .and_then(|secs| date_range::dt_of_secs(secs, &self.bound_zone()));
         self.write_bound(Bound::From, from, window, cx);
         self.write_bound(Bound::To, to, window, cx);
     }

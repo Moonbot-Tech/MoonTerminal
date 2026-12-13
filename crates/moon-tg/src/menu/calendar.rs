@@ -5,7 +5,8 @@
 //! out of reach and does nothing; a day before the first one starts the pick again from there.
 
 use crate::t;
-use chrono::{Datelike, Days, Months, NaiveDate};
+use jiff::ToSpan as _;
+use jiff::civil::Date;
 use moon_core::telegram::api::InlineKeyboardButton;
 use moon_core::telegram::menu_action::MenuAction;
 use moon_core::telegram::report::{MAX_SPAN_DAYS, ReportRequest};
@@ -22,24 +23,30 @@ const OUT: &str = "\u{00b7}";
 ///     from: The first day, once picked.
 ///     today: Today in the report zone; nothing after it can be picked or browsed to.
 pub(super) fn rows(
-    month: Option<NaiveDate>,
-    from: Option<NaiveDate>,
-    today: NaiveDate,
+    month: Option<Date>,
+    from: Option<Date>,
+    today: Date,
 ) -> Vec<Vec<InlineKeyboardButton>> {
-    let this_month = first_of(today);
-    let month = first_of(month.or(from).unwrap_or(today)).min(this_month);
+    let this_month = today.first_of_month();
+    let month = month
+        .or(from)
+        .unwrap_or(today)
+        .first_of_month()
+        .min(this_month);
     let noop = || MenuAction::Noop.callback();
-    let browse = |month: NaiveDate| MenuAction::Custom {
+    let browse = |month: Date| MenuAction::Custom {
         month: Some(month),
         from,
     };
     let previous = month
-        .checked_sub_months(Months::new(1))
+        .checked_sub(1.month())
+        .ok()
         .filter(|m| m.year() >= 1970);
     let next = month
-        .checked_add_months(Months::new(1))
+        .checked_add(1.month())
+        .ok()
         .filter(|m| *m <= this_month);
-    let arrow = |glyph: &str, target: Option<NaiveDate>| match target {
+    let arrow = |glyph: &str, target: Option<Date>| match target {
         Some(target) => InlineKeyboardButton::callback(glyph, browse(target).callback()),
         None => InlineKeyboardButton::callback(BLANK, noop()),
     };
@@ -55,7 +62,7 @@ pub(super) fn rows(
             .map(|day| InlineKeyboardButton::callback(day, noop()))
             .collect(),
     );
-    let lead = month.weekday().num_days_from_monday() as usize;
+    let lead = month.weekday().to_monday_zero_offset() as usize;
     let mut week: Vec<InlineKeyboardButton> = (0..lead)
         .map(|_| InlineKeyboardButton::callback(BLANK, noop()))
         .collect();
@@ -65,7 +72,7 @@ pub(super) fn rows(
         if week.len() == 7 {
             rows.push(std::mem::take(&mut week));
         }
-        let Some(after) = day.checked_add_days(Days::new(1)) else {
+        let Ok(after) = day.tomorrow() else {
             break;
         };
         day = after;
@@ -78,7 +85,7 @@ pub(super) fn rows(
 }
 
 /// One day: picks the first day, picks the last and opens the report, or does nothing.
-fn day_cell(day: NaiveDate, from: Option<NaiveDate>, today: NaiveDate) -> InlineKeyboardButton {
+fn day_cell(day: Date, from: Option<Date>, today: Date) -> InlineKeyboardButton {
     let number = day.day().to_string();
     let noop = || InlineKeyboardButton::callback(OUT, MenuAction::Noop.callback());
     if day > today {
@@ -88,7 +95,7 @@ fn day_cell(day: NaiveDate, from: Option<NaiveDate>, today: NaiveDate) -> Inline
         InlineKeyboardButton::callback(
             number.clone(),
             MenuAction::Custom {
-                month: Some(first_of(day)),
+                month: Some(day.first_of_month()),
                 from: Some(day),
             }
             .callback(),
@@ -97,7 +104,7 @@ fn day_cell(day: NaiveDate, from: Option<NaiveDate>, today: NaiveDate) -> Inline
     let Some(from) = from.filter(|from| *from <= day) else {
         return pick_first();
     };
-    if (day - from).num_days() >= MAX_SPAN_DAYS {
+    if i64::from((day - from).get_days()) >= MAX_SPAN_DAYS {
         return noop();
     }
     let Some(request) = ReportRequest::span(from, day) else {
@@ -111,17 +118,12 @@ fn day_cell(day: NaiveDate, from: Option<NaiveDate>, today: NaiveDate) -> Inline
     InlineKeyboardButton::callback(text, request.callback())
 }
 
-/// The first day of `day`'s month.
-fn first_of(day: NaiveDate) -> NaiveDate {
-    day.with_day(1).unwrap_or(day)
-}
-
 /// "September 2026" in the chat's language.
-fn month_caption(month: NaiveDate) -> String {
+fn month_caption(month: Date) -> String {
     let names = t!("telegram.menu.months");
     let name = names
         .split_whitespace()
-        .nth(month.month0() as usize)
+        .nth((month.month() - 1) as usize)
         .unwrap_or_default()
         .to_string();
     format!("{name} {}", month.year())

@@ -13,8 +13,8 @@ moon-core = { path = "../moon-core", default-features = false }
 # The Detects feed's admission rule (`moon_app::detects`): the Mini App's feed applies the very
 # function the terminal's panel does. moon-app also takes moon-core without `desktop`.
 moon-app = { path = "../moon-app" }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-chrono-tz = "0.10"
+# Report periods and chart captions in the selected zone; the zone database comes from moon-core.
+jiff = { version = "0.2.35", default-features = false, features = ["std"] }
 log = "0.4"
 rusqlite = "0.41.1"
 rust-i18n = "4.1"

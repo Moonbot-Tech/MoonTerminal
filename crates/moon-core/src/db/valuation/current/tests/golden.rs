@@ -25,7 +25,7 @@ fn report_outputs_match_pre_extraction_baseline_current() {
     };
     let from = healthy::DAY - 86_400;
     let to = healthy::DAY + 86_400;
-    let axis = ReportAxis::from_measured(Default::default(), chrono_tz::UTC);
+    let axis = ReportAxis::from_measured(Default::default(), jiff::tz::TimeZone::UTC);
     let totals = query_totals(
         &conn,
         &ReportFilter {

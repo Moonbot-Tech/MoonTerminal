@@ -104,10 +104,10 @@ pub(crate) fn tag_palette_sig(p: MoonPalette) -> u64 {
 ///     zone: Selected IANA display zone.
 ///
 /// Returns:
-///     Civil date label, or an empty string outside chrono's range.
-fn fmt_date(ms: i64, zone: chrono_tz::Tz) -> String {
+///     Civil date label, or an empty string outside jiff's range.
+fn fmt_date(ms: i64, zone: &jiff::tz::TimeZone) -> String {
     moon_core::util::display_time::at_millis(ms, zone)
-        .map(|dt| dt.format("%d.%m.%Y").to_string())
+        .map(|dt| dt.strftime("%d.%m.%Y").to_string())
         .unwrap_or_default()
 }
 
@@ -124,7 +124,7 @@ fn item_matches_query(item: &NewsItem, q: &str) -> bool {
 pub struct NewsView {
     backend: Entity<Backend>,
     /// IANA zone selected by the shared header clock for subscription dates.
-    display_zone: chrono_tz::Tz,
+    display_zone: jiff::tz::TimeZone,
     group: String,
     /// Show the Russian translation (English fallback) when on; the delivered original when off.
     translate: bool,
@@ -482,7 +482,7 @@ impl NewsView {
         let Some(item) = self.cached.iter().find(|it| it.id == id) else {
             return;
         };
-        let text = clip::telegram_text(item, self.translate, self.display_zone);
+        let text = clip::telegram_text(item, self.translate, &self.display_zone);
         if text.is_empty() {
             return;
         }
@@ -1071,7 +1071,7 @@ impl NewsView {
                 format!(
                     "{} {}",
                     t!("news.sub.until"),
-                    fmt_date(ms, self.display_zone)
+                    fmt_date(ms, &self.display_zone)
                 ),
             ),
             Some(_) => (design::danger_color(p), t!("news.sub.expired").to_string()),
@@ -1312,7 +1312,7 @@ impl Render for NewsView {
                         now,
                         exp,
                         arrived,
-                        self.display_zone,
+                        &self.display_zone,
                         p,
                         cx,
                     )

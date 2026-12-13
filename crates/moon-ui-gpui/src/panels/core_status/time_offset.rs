@@ -136,7 +136,10 @@ pub(super) fn tz_offset_tooltip(f: &TzOffsetFacts) -> String {
         format!(
             "{}: {}",
             t!("core_status.tz_off.f.observed"),
-            moon_core::util::display_time::format_minute(f.observed_at_utc / 1000, chrono_tz::UTC)
+            moon_core::util::display_time::format_minute(
+                f.observed_at_utc / 1000,
+                &jiff::tz::TimeZone::UTC
+            )
         ),
         format!(
             "{}: {}",

@@ -105,10 +105,10 @@ fn sample_trade() -> ClosedTrade {
 }
 
 /// Synthetic civil clock encoded as UTC solely for local-date preview captions, never storage.
-pub(crate) fn sample_clock() -> chrono::DateTime<chrono::Utc> {
+pub(crate) fn sample_clock() -> jiff::Timestamp {
     let millis = moon_core::util::time::now_unix_ms_i64()
         .saturating_add(moon_core::util::time::local_utc_offset_ms());
-    chrono::DateTime::from_timestamp_millis(millis).unwrap_or(chrono::DateTime::UNIX_EPOCH)
+    jiff::Timestamp::from_millisecond(millis).unwrap_or(jiff::Timestamp::UNIX_EPOCH)
 }
 
 #[cfg(test)]

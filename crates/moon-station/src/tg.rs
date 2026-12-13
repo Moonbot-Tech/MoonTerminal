@@ -29,7 +29,7 @@ use std::sync::mpsc::{Receiver, SyncSender};
 use std::time::Instant;
 
 use anyhow::Context;
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::config::AppConfig;
 use moon_core::session::panic_override::{
     PanicLocal, effective_panic_armed, panic_local_settled, panic_snapshot_armed,
@@ -39,6 +39,7 @@ use moon_core::station_api::{Access, BotStatus, PairingCode, Status};
 use moon_core::telegram::TelegramStatus;
 use moon_core::telegram::runtime::Response;
 use moon_core::telegram::runtime::mini_app::MiniAppStatus;
+use moon_core::util::display_time::zone_by_name;
 use moon_tg::{Finish, HostKind, Job, ReportRevision, TelegramState, TgHost};
 
 use crate::cores::Telegram;
@@ -57,7 +58,7 @@ const CONFLICT_LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(6
 pub struct StationTg {
     state: TelegramState,
     /// The zone reports are cut in: [`Self::zone_pushed`] when there is one, else `station.toml`'s.
-    zone: Tz,
+    zone: TimeZone,
     /// The zone the terminal pushed (`telegram.json`), kept to be written back with the pairing.
     zone_pushed: Option<String>,
     /// Synced display order; absent preserves reports from legacy group payloads.
@@ -118,11 +119,17 @@ impl StationTg {
         }
         moon_tg::set_locale(telegram.language);
         // A pushed zone this build cannot read leaves the one `station.toml` names.
-        if let Some(name) = pairing.zone.as_deref().filter(|n| n.parse::<Tz>().is_err()) {
+        if let Some(name) = pairing
+            .zone
+            .as_deref()
+            .filter(|n| zone_by_name(n).is_none())
+        {
             log::warn!("telegram: zone {name:?} in {PAIRING_FILE} is not an IANA time zone");
         }
         let pushed = pushed_zone(&pairing);
-        let zone = pushed.as_ref().map_or(telegram.zone, |(_, zone)| *zone);
+        let zone = pushed
+            .as_ref()
+            .map_or_else(|| telegram.zone.clone(), |(_, zone)| zone.clone());
         // The core groups a terminal sent, for the report by cores; uids are the terminal's.
         config.core_groups = pairing.groups.clone().unwrap_or_default();
         moon_core::config::sanitize_core_groups(&mut config.core_groups);
@@ -139,6 +146,7 @@ impl StationTg {
             "telegram: bot starting, {} chat(s) paired, Mini App {}, zone {zone}",
             bot.authorized_chat_ids.len(),
             if bot.mini_app_enabled { "on" } else { "off" },
+            zone = zone.iana_name().unwrap_or("UTC"),
         );
         let (reads, finished_rx) = read_worker::ReadWorker::start();
         let mut state = TelegramState::new_with_notifications(
@@ -244,7 +252,7 @@ impl StationTg {
     /// The chats, the bot's settings and the zone in force, as the control API answers them.
     pub fn access(&self, config: &AppConfig) -> Access {
         Access {
-            zone: Some(self.zone.name().to_owned()),
+            zone: Some(self.zone.iana_name().unwrap_or("UTC").to_owned()),
             notify: moon_tg::notify_rows(&self.state, &config.telegram),
             groups: Some(config.core_groups.clone()),
             groups_order: self.groups_order.clone(),
@@ -303,7 +311,7 @@ impl StationTg {
         );
         // Chats' notifications go to their own file, against the chats just saved.
         if let Some(rows) = notify.filter(|rows| !rows.is_empty()) {
-            moon_tg::save_notify_rows(&self.state, &config.telegram, &rows, self.zone)?;
+            moon_tg::save_notify_rows(&self.state, &config.telegram, &rows, &self.zone)?;
             log::info!(
                 "telegram: notifications of {} chat(s) changed by the terminal",
                 rows.len()
@@ -466,8 +474,8 @@ impl TgHost for StationHost<'_> {
         &mut self.tg.state
     }
 
-    fn report_zone(&self) -> Tz {
-        self.tg.zone
+    fn report_zone(&self) -> TimeZone {
+        self.tg.zone.clone()
     }
 
     /// Return the station's notification file beside its pairing state without creating it.
@@ -597,9 +605,9 @@ pub fn keep_across_reload(running: &AppConfig, reloaded: &mut AppConfig) {
 }
 
 /// The zone a saved pairing carries, when it names one this build reads.
-fn pushed_zone(pairing: &Access) -> Option<(String, Tz)> {
+fn pushed_zone(pairing: &Access) -> Option<(String, TimeZone)> {
     let name = pairing.zone.as_deref()?;
-    name.parse::<Tz>().ok().map(|zone| (name.to_owned(), zone))
+    zone_by_name(name).map(|zone| (name.to_owned(), zone))
 }
 
 /// What a change from the terminal saves, or why it is refused.
@@ -625,7 +633,7 @@ fn plan_access(
         );
     }
     access.check()?;
-    if let Some(name) = access.zone.as_deref().filter(|n| n.parse::<Tz>().is_err()) {
+    if let Some(name) = access.zone.as_deref().filter(|n| zone_by_name(n).is_none()) {
         return Err(format!("zone {name:?} is not an IANA time zone"));
     }
     // Groups go on their own and are not part of the base: a terminal's set replaces the

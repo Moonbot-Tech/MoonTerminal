@@ -63,15 +63,15 @@ pub(super) fn mini_report(
     let now = moon_core::util::time::now_unix_secs() as i64;
     // Same `Period` values the Today / Yesterday / Month / Last month buttons construct.
     let request = ReportRequest::new(report_period(period), false);
-    let bounds = request.bounds(now, zone);
+    let bounds = request.bounds(now, &zone);
     let order = CoreOrder::new(host.config());
     let names = CoreNames::from_servers(&host.config().servers);
     let venues = host.session().core_venues().clone();
-    let window = bounds.and_then(|(from, to)| Window::of(from, to, now, zone));
+    let window = bounds.and_then(|(from, to)| Window::of(from, to, now, &zone));
     let inputs = revision.zip(window).map(|(revision, window)| ReportInputs {
         revision,
         window,
-        zone,
+        zone: zone.clone(),
         locale: rust_i18n::locale().to_string(),
         names: names.clone(),
         venues: venues.clone(),
@@ -121,7 +121,7 @@ pub(super) fn mini_report(
         let result = crate::report::read_mini_report(
             from,
             to,
-            zone,
+            &zone,
             order,
             &names,
             venues,
@@ -188,7 +188,7 @@ pub(super) fn mini_trades(
     let names = CoreNames::from_servers(&host.config().servers);
     let inputs = revision.map(|revision| TradesInputs {
         revision,
-        zone,
+        zone: zone.clone(),
         names: names.clone(),
     });
     let verdict = match &host.state().mini_trades_last {
@@ -212,7 +212,7 @@ pub(super) fn mini_trades(
             if let Some(cached) = &host.state().mini_trades_last {
                 // The same rows built again: their strategy names, exchanges and "today" are read
                 // from live state, as a new read would read them.
-                let _ = reply.try_send(Ok(trades_dto(&*host, zone, &cached.trades)));
+                let _ = reply.try_send(Ok(trades_dto(&*host, &zone, &cached.trades)));
             }
             return;
         }
@@ -227,7 +227,7 @@ pub(super) fn mini_trades(
     host.state_mut().mini_trades_pending = true;
     host.spawn(Box::new(move || {
         let result = crate::report::read_mini_trades(
-            zone,
+            &zone,
             read_access,
             names,
             crate::report::MINI_TRADES_LIMIT,
@@ -242,7 +242,7 @@ pub(super) fn mini_trades(
             }
             match result {
                 Ok(trades) => {
-                    let dto = trades_dto(&*host, zone, &trades);
+                    let dto = trades_dto(&*host, &zone, &trades);
                     host.state_mut().mini_trades_last = Some(CachedTrades {
                         chat: chat_id,
                         access,
@@ -264,7 +264,7 @@ pub(super) fn mini_trades(
 /// The Trades tab's answer for rows read from the report, with the page's fields from live state.
 fn trades_dto(
     host: &dyn TgHost,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     trades: &[crate::report::MiniTrade],
 ) -> TradesDto {
     let now_secs = moon_core::util::now_unix_ms_i64() / 1000;

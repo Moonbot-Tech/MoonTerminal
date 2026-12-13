@@ -444,7 +444,7 @@ impl AnalyticsView {
 ///
 /// Returns:
 ///     Civil date-time label, or the shared formatter's fallback text.
-pub(super) fn fmt_dm_hm(secs: i64, zone: chrono_tz::Tz) -> String {
+pub(super) fn fmt_dm_hm(secs: i64, zone: &jiff::tz::TimeZone) -> String {
     let s = moon_core::util::display_time::format_minute(secs, zone);
     // The shared formatter returns "YYYY-MM-DD HH:MM"; take "DD.MM.YY HH:MM".
     if s.len() >= 16 {

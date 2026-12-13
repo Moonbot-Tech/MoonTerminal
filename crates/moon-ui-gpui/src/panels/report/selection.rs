@@ -7,7 +7,7 @@ use std::collections::HashMap;
 #[cfg(test)]
 use std::collections::HashSet;
 
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::db::ReportAxis;
 use moon_ui::{MoonDataTable, MoonDataTableState};
 use rusqlite::types::Value;
@@ -167,7 +167,7 @@ pub(super) fn selected_tsv(
     indices: &[usize],
     selection: &ReportSelection,
     axis: &ReportAxis,
-    display_zone: Tz,
+    display_zone: &TimeZone,
 ) -> String {
     let mut lines = Vec::with_capacity(selection.len() + 1);
     lines.push(

@@ -90,7 +90,7 @@
 use std::path::Path;
 
 use anyhow::Context;
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::config::{AppConfig, FeedFlags, Language, Secret, ServerConfig, TransportVersion};
 use moon_core::feed::station::Profile;
 use moon_core::station_api::{ListedCore, core_address, key_fingerprint};
@@ -201,7 +201,7 @@ pub struct Telegram {
     /// The Mini App is open, and the station runs the account it shows.
     pub mini_app: bool,
     /// The zone every report and Mini App time is shown in.
-    pub zone: Tz,
+    pub zone: TimeZone,
     pub language: Language,
 }
 
@@ -508,10 +508,9 @@ fn from_station_file(text: &str, creds: Option<&Path>) -> anyhow::Result<Station
 /// credentials are logged and leave the bot disabled without rejecting the configuration.
 fn telegram(section: TelegramSection, creds: Option<&Path>) -> anyhow::Result<Telegram> {
     let zone = match section.zone {
-        Some(name) => name
-            .parse::<Tz>()
-            .map_err(|_| anyhow::anyhow!("zone {name:?} is not an IANA time zone"))?,
-        None => Tz::UTC,
+        Some(name) => moon_core::util::display_time::zone_by_name(&name)
+            .ok_or_else(|| anyhow::anyhow!("zone {name:?} is not an IANA time zone"))?,
+        None => TimeZone::UTC,
     };
     let language = match section.language {
         Some(code) => Language::from_code(&code).ok_or_else(|| {

@@ -47,7 +47,7 @@ fn chart<'a>(market: &'a str, ticks: &'a [Tick], lines: &'a [(i64, f64)]) -> Dea
         day: Some(15.39),
         ticks,
         window: (ENTRY_MS - 11_667, ENTRY_MS + 38_000),
-        zone: chrono_tz::Europe::Moscow,
+        zone: jiff::tz::TimeZone::get("Europe/Moscow").unwrap(),
     }
 }
 

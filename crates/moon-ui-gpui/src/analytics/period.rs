@@ -1,8 +1,7 @@
 //! Period and tabs of the "Analytics" window: period presets (`Period`) with their ranges and
 //! persist keys, the list of tabs (`Tab`) and the date helpers shared by the pages.
 
-use chrono::Datelike as _;
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::db::analytics::{ANALYTICS_HORIZON_SECS, ANALYTICS_MAX_SPAN_SECS};
 use rust_i18n::t;
 
@@ -159,7 +158,7 @@ impl Period {
     ///
     /// Returns:
     ///     Localized preset name or formatted custom range.
-    pub(crate) fn title(self, zone: Tz) -> String {
+    pub(crate) fn title(self, zone: &TimeZone) -> String {
         match self {
             Period::Today => t!("analytics.period.today"),
             Period::Yesterday => t!("analytics.period.yesterday"),
@@ -192,7 +191,7 @@ impl Period {
     ///
     /// Returns:
     ///     UTC Unix-second bounds; `from = -1` means the whole history.
-    pub(crate) fn range(self, zone: Tz) -> (i64, i64) {
+    pub(crate) fn range(self, zone: &TimeZone) -> (i64, i64) {
         let now = moon_core::util::now_unix_ms_i64() / 1000;
         self.range_at(now, zone)
     }
@@ -205,7 +204,7 @@ impl Period {
     ///
     /// Returns:
     ///     UTC Unix-second bounds; `from = -1` means the whole history.
-    fn range_at(self, now: i64, zone: Tz) -> (i64, i64) {
+    fn range_at(self, now: i64, zone: &TimeZone) -> (i64, i64) {
         let today = moon_core::util::display_time::date(now, zone).unwrap_or_default();
         let day0 = moon_core::util::display_time::day_start(today, zone).unwrap_or(now);
         let tomorrow = moon_core::util::display_time::day_start(
@@ -221,9 +220,7 @@ impl Period {
             Period::Week => (shifted(-6), tomorrow),
             Period::CurMonth => {
                 // Resolve the current civil month's first date through the selected zone.
-                let start = today
-                    .with_day(1)
-                    .and_then(|day| moon_core::util::display_time::day_start(day, zone))
+                let start = moon_core::util::display_time::day_start(today.first_of_month(), zone)
                     .unwrap_or(day0);
                 (start, tomorrow)
             }
@@ -242,10 +239,7 @@ impl Period {
             }
             Period::CurYear => {
                 // January 1 of today's civil year in the selected zone, exclusive tomorrow.
-                let start = today
-                    .with_month(1)
-                    .and_then(|date| date.with_day(1))
-                    .and_then(|day| moon_core::util::display_time::day_start(day, zone))
+                let start = moon_core::util::display_time::day_start(today.first_of_year(), zone)
                     .unwrap_or(day0);
                 (start, tomorrow)
             }
@@ -289,8 +283,8 @@ pub(super) fn seed_period(
 ///     zone: Selected IANA display zone.
 ///
 /// Returns:
-///     Civil date, or `None` outside chrono's range.
-pub(super) fn day_of_secs(secs: i64, zone: Tz) -> Option<chrono::NaiveDate> {
+///     Civil date, or `None` outside jiff's range.
+pub(super) fn day_of_secs(secs: i64, zone: &TimeZone) -> Option<jiff::civil::Date> {
     moon_core::util::display_time::date(secs, zone)
 }
 
@@ -302,7 +296,7 @@ pub(super) fn day_of_secs(secs: i64, zone: Tz) -> Option<chrono::NaiveDate> {
 ///
 /// Returns:
 ///     UTC Unix seconds, or zero when the date cannot be resolved.
-pub(super) fn secs_of_day(d: chrono::NaiveDate, zone: Tz) -> i64 {
+pub(super) fn secs_of_day(d: jiff::civil::Date, zone: &TimeZone) -> i64 {
     moon_core::util::display_time::day_start(d, zone).unwrap_or(0)
 }
 
@@ -317,7 +311,7 @@ pub(super) fn secs_of_day(d: chrono::NaiveDate, zone: Tz) -> i64 {
 ///
 /// Returns:
 ///     First real instant of `d`, or `None` when the date is skipped or out of range.
-pub(super) fn exact_secs_of_day(d: chrono::NaiveDate, zone: Tz) -> Option<i64> {
+pub(super) fn exact_secs_of_day(d: jiff::civil::Date, zone: &TimeZone) -> Option<i64> {
     moon_core::util::display_time::exact_day_start(d, zone)
 }
 
@@ -328,10 +322,10 @@ pub(super) fn exact_secs_of_day(d: chrono::NaiveDate, zone: Tz) -> Option<i64> {
 ///     zone: Selected IANA display zone.
 ///
 /// Returns:
-///     Civil date label, or an empty string outside chrono's range.
-pub(super) fn fmt_day(secs: i64, zone: Tz) -> String {
+///     Civil date label, or an empty string outside jiff's range.
+pub(super) fn fmt_day(secs: i64, zone: &TimeZone) -> String {
     day_of_secs(secs, zone)
-        .map(|d| d.format("%d.%m.%y").to_string())
+        .map(|d| d.strftime("%d.%m.%y").to_string())
         .unwrap_or_default()
 }
 
@@ -342,18 +336,18 @@ pub(super) fn fmt_day(secs: i64, zone: Tz) -> String {
 ///     zone: Selected IANA display zone.
 ///
 /// Returns:
-///     Civil date-time label, or an empty string outside chrono's range.
-pub(super) fn fmt_minute(secs: i64, zone: Tz) -> String {
-    date_range::dt_of_secs(secs, zone)
-        .map(|d| d.format("%d.%m.%y %H:%M").to_string())
+///     Civil date-time label, or an empty string outside jiff's range.
+pub(super) fn fmt_minute(secs: i64, zone: &TimeZone) -> String {
+    moon_core::util::display_time::at(secs, zone)
+        .map(|d| d.strftime("%d.%m.%y %H:%M").to_string())
         .unwrap_or_default()
 }
 
 /// Build the `[from, to)` bounds of a custom period out of the two picked field values.
 ///
 /// Args:
-///     from: Lower bound as picked, or `None` while the field is empty.
-///     to: Upper bound as picked, or `None` while the field is empty.
+///     from: Lower bound as the picker reports it, or `None` while the field is empty.
+///     to: Upper bound as the picker reports it, or `None` while the field is empty.
 ///     tomorrow: Midnight after today, used when the upper field is empty.
 ///     zone: Selected IANA display zone used to resolve both civil picker values.
 ///
@@ -366,7 +360,7 @@ pub(super) fn custom_bounds(
     from: Option<chrono::NaiveDateTime>,
     to: Option<chrono::NaiveDateTime>,
     tomorrow: i64,
-    zone: Tz,
+    zone: &TimeZone,
 ) -> (i64, i64) {
     let lower = from
         .and_then(|dt| date_range::secs_of_dt(dt, zone, date_range::Bound::From))

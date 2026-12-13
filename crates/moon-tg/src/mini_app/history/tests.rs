@@ -222,8 +222,8 @@ impl crate::TgHost for CatalogHost {
     fn state_mut(&mut self) -> &mut crate::TelegramState {
         &mut self.state
     }
-    fn report_zone(&self) -> chrono_tz::Tz {
-        chrono_tz::UTC
+    fn report_zone(&self) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::UTC
     }
     fn save_paired_chat(&mut self, _: i64) -> bool {
         unreachable!()

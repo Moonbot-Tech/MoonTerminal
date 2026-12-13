@@ -24,8 +24,8 @@ impl AnalyticsView {
     ///
     /// Returns:
     ///     The display zone carried by the cached report axis.
-    pub(super) fn bound_zone(&self) -> chrono_tz::Tz {
-        self.report_axis().zone()
+    pub(super) fn bound_zone(&self) -> &jiff::tz::TimeZone {
+        self.axis.zone()
     }
     /// Build an Analytics view from durable layout preferences and process-lifetime UI choices.
     ///
@@ -101,11 +101,11 @@ impl AnalyticsView {
             // here is what used to slide the selected day sideways and change which trades the
             // period held. The re-projection helper this used to call was deleted with the
             // change: the axis carries the display zone now, so nothing re-projects a day.
-            this.display_zone = zone;
+            this.display_zone = zone.clone();
             // The axis carries the zone beside the offsets, so it is stale even though nothing
             // new was measured.
-            this.axis = this.backend.read(cx).report_axis(zone);
-            this.last_axis_rev = this.backend.read(cx).report_axis_rev(zone);
+            this.axis = this.backend.read(cx).report_axis(&zone);
+            this.last_axis_rev = this.backend.read(cx).report_axis_rev(&zone);
             this.coin_lists.invalidate_display_time();
             this.cal_dirty = true;
             this.reload(cx);
@@ -280,7 +280,8 @@ impl AnalyticsView {
         let cal_to = cx.new(|cx| date_range::bound_picker(Bound::To, window, cx));
         // A seeded bound must be read on the axis it will be COMPARED on, not on the display zone;
         // `self` does not exist yet, so the same answer is resolved from a fresh axis here.
-        let bound_zone = ReportAxis::identity_core_local().zone();
+        let bound_axis = ReportAxis::identity_core_local();
+        let bound_zone = bound_axis.zone();
         // Armed probe → open straight on the surface under observation, so the channel
         // reports the coin table rather than the summary nobody asked about.
         let probe = probe_enabled();
@@ -328,8 +329,8 @@ impl AnalyticsView {
         let saved_core_names = backend.read(cx).report_core_names();
         // Seeded so a window opened on a fleet measured in an earlier session renders corrected
         // times on its first paint, not on the first backend wake after it.
-        let seeded_axis = backend.read(cx).report_axis(display_zone);
-        let last_axis_rev = backend.read(cx).report_axis_rev(display_zone);
+        let seeded_axis = backend.read(cx).report_axis(&display_zone);
+        let last_axis_rev = backend.read(cx).report_axis_rev(&display_zone);
         let mut this = Self {
             backend,
             display_zone,
@@ -419,12 +420,7 @@ impl AnalyticsView {
             cal_seq: 0,
             cal_dirty: true,
             cal_mode: saved_mode,
-            cal_ym: {
-                use chrono::Datelike;
-                let d = day_of_secs(moon_core::util::now_unix_ms_i64() / 1000, bound_zone)
-                    .unwrap_or_default();
-                (d.year(), d.month())
-            },
+            cal_ym: calendar::now_ym(bound_zone),
             cal_day: moon_core::util::display_time::bucket_start(
                 moon_core::util::now_unix_ms_i64() / 1000,
                 86_400,

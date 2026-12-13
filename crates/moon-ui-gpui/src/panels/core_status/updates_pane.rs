@@ -104,7 +104,7 @@ pub(super) fn updates_pane(
     phases: Rc<HashMap<CoreId, CoreUpdatePhase>>,
     server_names: Rc<HashMap<IpAddr, String>>,
     state: &Entity<MoonDataTableState>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     now_ms: i64,
     newest_label: &str,
     weak: WeakEntity<CoreStatusView>,

@@ -326,7 +326,7 @@ fn evicting_hidden_rows_does_not_disturb_the_visible_list() {
 /// in the previous zone until those rows were evicted and ingested again.
 #[test]
 fn changing_zone_reformats_rows_already_in_the_buffer() {
-    let mut buf = RowBuffer::new(chrono_tz::Europe::Warsaw);
+    let mut buf = RowBuffer::new(&jiff::tz::TimeZone::get("Europe/Warsaw").unwrap());
     buf.ingest(
         batch(&[("2026-07-25 08:26:50.123", "selected-zone clock")]),
         10,
@@ -337,7 +337,7 @@ fn changing_zone_reformats_rows_already_in_the_buffer() {
         "10:26:50.123"
     );
 
-    buf.rezone(chrono_tz::America::New_York);
+    buf.rezone(&jiff::tz::TimeZone::get("America/New_York").unwrap());
 
     assert_eq!(
         buf.at(0).expect("test row must remain visible").time(),

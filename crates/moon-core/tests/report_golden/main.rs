@@ -131,7 +131,7 @@ fn report_outputs_match_pre_extraction_baseline() {
     let _permit = db::report_recovery::prepare().expect("authorize the replica fixture");
     let from = healthy::DAY - 86_400;
     let to = healthy::DAY + 86_400;
-    let axis = ReportAxis::from_measured(Default::default(), chrono_tz::UTC);
+    let axis = ReportAxis::from_measured(Default::default(), jiff::tz::TimeZone::UTC);
     let totals = {
         let reader = db::open_reader().expect("open reports reader");
         let snapshot = db::read_snapshot(&reader).expect("pin reports snapshot");

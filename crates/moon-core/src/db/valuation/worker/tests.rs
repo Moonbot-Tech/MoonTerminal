@@ -2534,7 +2534,7 @@ fn a_non_minute_aligned_offset_converts_before_it_floors() {
             offset_secs: OFFSET_SECS,
         }],
     );
-    let offset_axis = ReportAxis::from_measured(measured, chrono_tz::Tz::UTC);
+    let offset_axis = ReportAxis::from_measured(measured, jiff::tz::TimeZone::UTC);
 
     // Chosen so closedate.div_euclid(60)*60 != (closedate - OFFSET_SECS).div_euclid(60)*60 —
     // the two candidate implementations must actually disagree here, or the assertion below would

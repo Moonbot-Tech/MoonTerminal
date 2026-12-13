@@ -545,7 +545,7 @@ fn gate_spot_crossing_29_day_edge_keeps_reachable_exit() {
 /// Changing a path family, day separator or host breaks public daily archive downloads.
 #[test]
 fn archive_urls_match_the_public_daily_layouts() {
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 10, 9).unwrap();
+    let day = jiff::civil::date(2026, 10, 9);
     for (route, url, format) in [
         (
             ArchiveRoute::BinanceUmDaily,

@@ -142,7 +142,11 @@ impl LineView {
     ///
     /// Returns:
     ///     One render-ready row whose visible and copied clock uses `zone`.
-    pub(super) fn parse(line: &LogLine, known: &HashSet<String>, zone: chrono_tz::Tz) -> Self {
+    pub(super) fn parse(
+        line: &LogLine,
+        known: &HashSet<String>,
+        zone: &jiff::tz::TimeZone,
+    ) -> Self {
         let time = moon_core::util::display_time::format_utc_millis_clock(&line.ts, zone);
         // Scan the flattened text because folding can change byte offsets.
         let flat = crate::display_text::flatten_lines(&line.msg);
@@ -170,7 +174,7 @@ impl LineView {
     ///
     /// Returns:
     ///     Nothing; the visible and copied clock is updated in place.
-    pub(super) fn rezone(&mut self, zone: chrono_tz::Tz) {
+    pub(super) fn rezone(&mut self, zone: &jiff::tz::TimeZone) {
         self.time = moon_core::util::display_time::format_utc_millis_clock(&self.ts, zone);
     }
 

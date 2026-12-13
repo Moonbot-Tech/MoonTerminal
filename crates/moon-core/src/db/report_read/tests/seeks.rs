@@ -203,7 +203,7 @@ fn two_offset_axis() -> ReportAxis {
                 }],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     )
 }
 

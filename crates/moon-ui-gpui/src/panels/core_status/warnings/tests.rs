@@ -83,7 +83,7 @@ impl Render for AlarmsHost {
                     &episodes[ix],
                     &names,
                     &cores,
-                    chrono_tz::UTC,
+                    &jiff::tz::TimeZone::UTC,
                     0,
                     MoonPalette::active(app),
                     app,

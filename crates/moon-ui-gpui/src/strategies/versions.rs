@@ -680,7 +680,7 @@ impl StrategiesView {
         // Taken ONCE: two rows built off different `now_ms` values in the same frame could land
         // on opposite sides of a minute boundary.
         let now_ms = moon_core::util::now_unix_ms_i64();
-        let zone = self.display_zone;
+        let zone = self.display_zone.clone();
         let effective = logic::selected_keys(self);
         let single = logic::selected_key(self).is_some() && effective.len() <= 1;
         if self.versions.collapsed {
@@ -820,7 +820,7 @@ impl StrategiesView {
                 .versions
                 .list
                 .first()
-                .map(|v| display_time::format_chart_clock(v.valid_from, zone, false, now_ms))
+                .map(|v| display_time::format_chart_clock(v.valid_from, &zone, false, now_ms))
                 .unwrap_or_default();
             let mut live_row = h_flex()
                 .id("ver-live")
@@ -914,7 +914,7 @@ impl StrategiesView {
             .versions
             .list
             .iter()
-            .map(|v| display_time::format_chart_clock(v.valid_from, zone, false, now_ms))
+            .map(|v| display_time::format_chart_clock(v.valid_from, &zone, false, now_ms))
             .collect();
         let mut stamp_counts: std::collections::HashMap<&str, usize> =
             std::collections::HashMap::new();
@@ -943,7 +943,7 @@ impl StrategiesView {
             let facts = version_facts::version_row_facts(
                 v,
                 slot,
-                zone,
+                &zone,
                 now_ms,
                 with_seconds,
                 budget_chars,

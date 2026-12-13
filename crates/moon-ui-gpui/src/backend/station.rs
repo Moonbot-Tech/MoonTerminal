@@ -958,7 +958,8 @@ impl Backend {
     /// next job or read, never straight from its own end (see [`Self::station_next`]).
     pub(crate) fn station_zone_sync(&mut self, cx: &mut Context<Self>) {
         let wanted = moon_core::util::display_time::zone_or_utc(self.header_clock_zone())
-            .name()
+            .iana_name()
+            .unwrap_or("UTC")
             .to_owned();
         let access = self
             .station
@@ -1209,7 +1210,8 @@ impl Backend {
         // Last: with the bot's state as now read, its zone may lag the header clock's. After a push
         // itself only when the header clock moved during it: the same zone refused would be sent
         // again at once, in a loop.
-        let wanted = moon_core::util::display_time::zone_or_utc(self.header_clock_zone()).name();
+        let wanted = moon_core::util::display_time::zone_or_utc(self.header_clock_zone());
+        let wanted = wanted.iana_name().unwrap_or("UTC");
         if self.station.kind != Kind::Zone || self.station.zone_pushed.as_deref() != Some(wanted) {
             self.station_zone_sync(cx);
         }

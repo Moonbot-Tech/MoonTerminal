@@ -1,8 +1,8 @@
 use super::*;
 use crate::telegram::report::ReportRequest;
 
-fn day(y: i32, m: u32, d: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, d).unwrap()
+fn day(y: i16, m: i8, d: i8) -> Date {
+    jiff::civil::date(y, m, d)
 }
 
 /// Every action survives its callback and stays inside Telegram's 64 bytes.

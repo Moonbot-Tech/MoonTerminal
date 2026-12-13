@@ -1,4 +1,4 @@
-//! Tz-offset presentation: the cell formatter, the never-measured marker, the sort rank, and the
+//! TimeZone-offset presentation: the cell formatter, the never-measured marker, the sort rank, and the
 //! hover being built FROM the facts rather than restated independently.
 
 use super::*;

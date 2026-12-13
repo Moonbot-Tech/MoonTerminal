@@ -660,7 +660,7 @@ impl SettingsView {
                 let result = self.backend.update(cx, |b, bcx| {
                     let zone = moon_core::util::display_time::zone_or_utc(b.header_clock_zone());
                     let result =
-                        moon_tg::save_notify_rows(&b.telegram, &b.config.telegram, &rows, zone);
+                        moon_tg::save_notify_rows(&b.telegram, &b.config.telegram, &rows, &zone);
                     bcx.notify();
                     result
                 });

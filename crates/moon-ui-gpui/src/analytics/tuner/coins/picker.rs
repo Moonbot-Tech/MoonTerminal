@@ -68,7 +68,7 @@ struct FieldCache {
     /// The working-list revision this was built for — the fields follow the EDIT.
     rev: u64,
     /// Display zone used to precompute the hover dates.
-    zone: chrono_tz::Tz,
+    zone: jiff::tz::TimeZone,
     black: Vec<PickCoin>,
     white: Vec<PickCoin>,
     /// How many blacklist entries carry a date, counted once per rebuild for the probe.
@@ -124,12 +124,12 @@ fn fields_for<'a>(
     work: &CoinLists,
     saved: &CoinLists,
     rev: u64,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
 ) -> (&'a [PickCoin], &'a [PickCoin]) {
     let stale = state
         .field
         .as_ref()
-        .is_none_or(|c| !Arc::ptr_eq(&c.src, data) || c.rev != rev || c.zone != zone);
+        .is_none_or(|c| !Arc::ptr_eq(&c.src, data) || c.rev != rev || c.zone != *zone);
     if stale {
         let black = build(data, &work.black, &saved.black, zone);
         let white = build_white(&data.white, &work.white, &saved.white);
@@ -137,7 +137,7 @@ fn fields_for<'a>(
             dated: black.iter().filter(|c| c.at.is_some()).count(),
             src: Arc::clone(data),
             rev,
-            zone,
+            zone: zone.clone(),
             black,
             white,
         });
@@ -178,7 +178,7 @@ fn build(
     data: &CoinListRows,
     work: &HashSet<String>,
     saved: &HashSet<String>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
 ) -> Vec<PickCoin> {
     let mut by_token: HashMap<&str, Saved> = HashMap::new();
     for row in &data.black {
@@ -361,7 +361,7 @@ fn black_value(
     data: &CoinListRows,
     work: &HashSet<String>,
     saved: &HashSet<String>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     cached: Option<&[PickCoin]>,
 ) -> String {
     let built;
@@ -399,7 +399,7 @@ fn list_changes(
     data: Option<&CoinListRows>,
     work: &CoinLists,
     saved: &CoinLists,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     cached: Option<&[PickCoin]>,
 ) -> Option<Vec<(String, String)>> {
     let data = data?;
@@ -447,7 +447,7 @@ impl AnalyticsView {
             self.coin_lists.rows.data().map(|d| d.as_ref()),
             &self.coins.work,
             &self.coins.saved,
-            self.display_zone,
+            &self.display_zone,
             self.cached_black(),
         )
     }
@@ -520,7 +520,7 @@ impl AnalyticsView {
                 data,
                 &self.coins.work.black,
                 &self.coins.saved.black,
-                self.display_zone,
+                &self.display_zone,
                 self.cached_black(),
             )
         } else {
@@ -597,7 +597,7 @@ impl AnalyticsView {
             ),
             (true, Err(note)) => crate::load_state::note_el("an-coin-pick-note", note, 10.0, p, cx),
             (true, Ok(data)) => {
-                let display_zone = self.display_zone;
+                let display_zone = self.display_zone.clone();
                 let Self {
                     coins: edit,
                     coin_lists: state,
@@ -609,7 +609,7 @@ impl AnalyticsView {
                     &edit.work,
                     &edit.saved,
                     edit.lists_rev,
-                    display_zone,
+                    &display_zone,
                 );
                 let black_m = ListFieldModel::new(true, Some(black.iter().map(chip_of).collect()));
                 let white_m = ListFieldModel::new(false, Some(white.iter().map(chip_of).collect()));

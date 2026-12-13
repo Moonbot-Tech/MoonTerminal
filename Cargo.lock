@@ -1211,16 +1211,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chrono-tz"
-version = "0.10.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
-dependencies = [
- "chrono",
- "phf 0.12.1",
-]
-
-[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3742,6 +3732,7 @@ dependencies = [
  "defmt",
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "log",
  "portable-atomic",
  "portable-atomic-util",
@@ -3768,6 +3759,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "jiff-tzdb"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa8377070c6bae868759445e5a77f66d84f0b72f3a054bfb00e6d038b8282da7"
 
 [[package]]
 name = "jni-sys"
@@ -4422,8 +4419,6 @@ dependencies = [
  "argon2 0.5.3",
  "base64 0.22.1",
  "bytemuck",
- "chrono",
- "chrono-tz",
  "crc32fast",
  "dirs",
  "env_filter",
@@ -4432,6 +4427,7 @@ dependencies = [
  "getrandom 0.2.17",
  "hmac 0.12.1",
  "iana-time-zone",
+ "jiff",
  "keyring",
  "libc",
  "log",
@@ -4814,8 +4810,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
- "chrono",
  "flate2",
+ "jiff",
  "libc",
  "log",
  "moon-tape-model",
@@ -4891,7 +4887,7 @@ dependencies = [
 name = "moon-report-model"
 version = "0.1.0"
 dependencies = [
- "chrono-tz",
+ "jiff",
  "moon-tape-model",
  "serde",
  "toml 0.8.23",
@@ -4920,9 +4916,9 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
- "chrono-tz",
  "getrandom 0.2.17",
  "hmac 0.12.1",
+ "jiff",
  "jsonschema",
  "libc",
  "log",
@@ -4977,9 +4973,8 @@ dependencies = [
 name = "moon-tg"
 version = "0.1.0"
 dependencies = [
- "chrono",
- "chrono-tz",
  "flate2",
+ "jiff",
  "log",
  "moon-app",
  "moon-core",
@@ -5080,7 +5075,6 @@ dependencies = [
  "block2 0.6.2",
  "bytemuck",
  "chrono",
- "chrono-tz",
  "core-graphics 0.24.0",
  "env_logger",
  "foreign-types",
@@ -5089,6 +5083,7 @@ dependencies = [
  "ico",
  "image",
  "include_dir",
+ "jiff",
  "libc",
  "log",
  "metal",
@@ -6102,15 +6097,6 @@ dependencies = [
 
 [[package]]
 name = "phf"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
-dependencies = [
- "phf_shared 0.12.1",
-]
-
-[[package]]
-name = "phf"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
@@ -6168,15 +6154,6 @@ name = "phf_shared"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5"
-dependencies = [
- "siphasher",
-]
-
-[[package]]
-name = "phf_shared"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
 dependencies = [
  "siphasher",
 ]

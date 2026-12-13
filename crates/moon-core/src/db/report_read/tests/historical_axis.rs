@@ -25,7 +25,7 @@ fn transition_axis() -> ReportAxis {
                 },
             ],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     )
 }
 
@@ -106,7 +106,7 @@ fn report_date_sort_orders_and_cuts_by_each_cores_corrected_instant() {
                 }],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let all_cores = ReportFilter {
         rows: RowScope::Closed,
@@ -198,7 +198,7 @@ fn correctness_2_report_axis_period_scale_probe() {
                 )
             })
             .collect(),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let filter = ReportFilter {
         date_from: Some(1),
@@ -231,7 +231,7 @@ fn long_history_axis() -> ReportAxis {
         from_utc: 10_000 + x,
         offset_secs: (x as i32 % 2) * 3600,
     }));
-    ReportAxis::from_measured(HashMap::from([(1, segments)]), chrono_tz::UTC)
+    ReportAxis::from_measured(HashMap::from([(1, segments)]), jiff::tz::TimeZone::UTC)
 }
 
 /// The Report date filter must read a core with 1500 stored offset slices (#1372). One `OR`

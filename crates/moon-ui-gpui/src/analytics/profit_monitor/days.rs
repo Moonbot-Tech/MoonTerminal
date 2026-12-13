@@ -22,7 +22,7 @@ impl ProfitMonitorView {
         self.busy_retries.reset();
         self.days_open = !self.days_open;
         if self.days_open {
-            self.days_month = current_month(now_utc(), self.zone);
+            self.days_month = current_month(now_utc(), &self.zone);
         }
         self.reload(false, cx);
         self.invalidate_content(cx);
@@ -34,7 +34,7 @@ impl ProfitMonitorView {
         if let Some(month) = step_month(
             self.days_month,
             forward,
-            current_month(now_utc(), self.zone),
+            current_month(now_utc(), &self.zone),
         ) {
             self.days_month = month;
             self.busy_retries.reset();
@@ -45,7 +45,7 @@ impl ProfitMonitorView {
     /// Load days on open, month change and the existing monitor refresh, with no repaint timer.
     pub(super) fn reload_days(&mut self, after_report: bool, cx: &mut Context<Self>) {
         // A clock-zone change at a month boundary can move the ceiling back one civil month.
-        self.days_month = self.days_month.min(current_month(now_utc(), self.zone));
+        self.days_month = self.days_month.min(current_month(now_utc(), &self.zone));
         if self.db_active {
             if !after_report {
                 self.seq = self.seq.wrapping_add(1);
@@ -75,7 +75,7 @@ impl ProfitMonitorView {
             ..Default::default()
         };
         let month = self.days_month;
-        let zone = self.zone;
+        let zone = self.zone.clone();
         let now = now_utc();
         self.db_active = true;
         self.invalidate_content(cx);
@@ -87,7 +87,7 @@ impl ProfitMonitorView {
                         filter,
                         month,
                         now,
-                        zone,
+                        &zone,
                         replica_hidden.as_deref(),
                     )
                 })
@@ -145,7 +145,7 @@ impl ProfitMonitorView {
             DayHeader {
                 month: self.days_month,
                 now: refreshed,
-                zone: self.zone,
+                zone: self.zone.clone(),
                 count: ids.len(),
                 width,
                 palette,
@@ -204,7 +204,7 @@ impl ProfitMonitorView {
             LoadState::Ready(report)
             | LoadState::Loading {
                 stale: Some(report),
-            } => day_table(report, width, self.zone, palette, cx),
+            } => day_table(report, width, &self.zone, palette, cx),
         };
         v_flex()
             .size_full()
@@ -225,9 +225,9 @@ impl ProfitMonitorView {
 
 /// Inputs for the backend-independent report header.
 pub(super) struct DayHeader {
-    pub month: chrono::NaiveDate,
-    pub now: DateTime<Utc>,
-    pub zone: Tz,
+    pub month: jiff::civil::Date,
+    pub now: jiff::Timestamp,
+    pub zone: TimeZone,
     pub count: usize,
     pub width: f32,
     pub palette: MoonPalette,
@@ -252,7 +252,7 @@ pub(super) fn day_header(
     } = header;
     let (previous, next) = navigation;
     let title = t!("profit_monitor.days.title").to_string();
-    let label = period_label(month, now, zone);
+    let label = period_label(month, now, &zone);
     let count_label = core_count_noun(count);
     let navigation_width = design::ui_value(cx, 26.0);
     let gap = design::ui_value(cx, 6.0);
@@ -310,7 +310,7 @@ pub(super) fn day_header(
                 .size(MoonButtonSize::density(cx))
                 .padding_x(4.0)
                 .width(navigation_width)
-                .disabled(month >= current_month(now_utc(), zone))
+                .disabled(month >= current_month(now_utc(), &zone))
                 .on_click(move |_, window, app| next(window, app))
                 .render(),
         );
@@ -374,7 +374,7 @@ fn newest_rows(report: &DayReport) -> Vec<&DayRow> {
 pub(super) fn day_table(
     report: &DayReport,
     width: f32,
-    zone: Tz,
+    zone: &TimeZone,
     palette: MoonPalette,
     cx: &App,
 ) -> AnyElement {
@@ -419,7 +419,7 @@ pub(super) fn day_table(
     table = table.child(day_table_row(
         &headings, layout, "head", true, None, palette, cx,
     ));
-    let today = now_utc().with_timezone(&zone).date_naive();
+    let today = zone.to_datetime(now_utc()).date();
     for (index, row) in rows.iter().enumerate() {
         let sign = day_profit(&row.quotes).1;
         table = table.child(

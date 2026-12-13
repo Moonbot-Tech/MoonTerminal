@@ -163,7 +163,7 @@ fn barrier_b6_mixed_window_remembers_missing_daily_files() {
             "SYNMIX",
             &Coverage::one((0, 2 * 86_400_000 - 1)),
             &ReplayGate::new(),
-            (root.path(), vec![day(), day().succ_opt().unwrap()]),
+            (root.path(), vec![day(), day().tomorrow().unwrap()]),
             (|| Some(u64::MAX), u64::MAX),
             |url| {
                 if url.contains("1970-01-01") {
@@ -225,10 +225,11 @@ fn barrier_b7_pre_http_no_room_recovers() {
 #[test]
 fn barrier_b7_recent_404_is_requested_again() {
     let root = root();
-    let recent = chrono::DateTime::from_timestamp_millis(crate::clock::now_unix_ms_i64())
-        .unwrap()
-        .date_naive()
-        .pred_opt()
+    let now = jiff::Timestamp::from_millisecond(crate::clock::now_unix_ms_i64()).unwrap();
+    let recent = jiff::tz::Offset::UTC
+        .to_datetime(now)
+        .date()
+        .yesterday()
         .unwrap();
     let calls = std::cell::Cell::new(0);
     for _ in 0..2 {
@@ -479,8 +480,8 @@ fn response(bytes: Vec<u8>) -> DayResponse {
 }
 
 /// Use a fixed published day so fixture rows need no wall-clock-relative timestamps.
-fn day() -> NaiveDate {
-    NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()
+fn day() -> jiff::civil::Date {
+    jiff::civil::date(1970, 1, 1)
 }
 
 /// Closing a chart after one decoded day prevents the next day's transport.
@@ -499,7 +500,7 @@ fn cancellation_between_days_preserves_only_completed_tape() {
         &ReplayGate::new(),
         ArchiveRun {
             root: root.path(),
-            days: vec![day(), day().succ_opt().unwrap()],
+            days: vec![day(), day().tomorrow().unwrap()],
             now: || {
                 let count = clock_calls.get() + 1;
                 clock_calls.set(count);
@@ -578,7 +579,7 @@ fn days_cross_midnight_and_exclude_unpublished_days() {
     let spans = Coverage::one((86_399_000, 3 * 86_400_000));
     assert_eq!(
         utc_days_at(&spans, 4 * 86_400_000, 36 * 3_600_000),
-        vec![day(), day().succ_opt().unwrap()]
+        vec![day(), day().tomorrow().unwrap()]
     );
 }
 
@@ -783,7 +784,7 @@ fn later_failure_preserves_earlier_day() {
         "SYNUSDT",
         &Coverage::one((1000, 86_401_000)),
         &ReplayGate::new(),
-        (root.path(), vec![day(), day().succ_opt().unwrap()]),
+        (root.path(), vec![day(), day().tomorrow().unwrap()]),
         (|| Some(u64::MAX), u64::MAX),
         |_| {
             let n = calls.get();
@@ -907,8 +908,8 @@ fn throttle_keeps_progress_and_stops_later_days() {
             root.path(),
             vec![
                 day(),
-                day().succ_opt().unwrap(),
-                day().succ_opt().unwrap().succ_opt().unwrap(),
+                day().tomorrow().unwrap(),
+                day().tomorrow().unwrap().tomorrow().unwrap(),
             ],
         ),
         (|| Some(u64::MAX), u64::MAX),
@@ -948,7 +949,7 @@ fn missing_day_is_skipped_before_later_success() {
         "SYNUSDT",
         &Coverage::one((0, 2 * 86_400_000 - 1)),
         &ReplayGate::new(),
-        (root.path(), vec![day(), day().succ_opt().unwrap()]),
+        (root.path(), vec![day(), day().tomorrow().unwrap()]),
         (|| Some(u64::MAX), u64::MAX),
         |_| {
             let n = calls.get();
@@ -981,7 +982,7 @@ fn missing_then_throttled_preserves_stopping_error() {
         "SYNUSDT",
         &Coverage::one((0, 2 * 86_400_000 - 1)),
         &ReplayGate::new(),
-        (root.path(), vec![day(), day().succ_opt().unwrap()]),
+        (root.path(), vec![day(), day().tomorrow().unwrap()]),
         (|| Some(u64::MAX), u64::MAX),
         |_| {
             let mut answer = response(Vec::new());
@@ -1009,7 +1010,7 @@ fn all_old_missing_days_refuse_symbol() {
         "SYNUSDT",
         &Coverage::one((0, 2 * 86_400_000 - 1)),
         &ReplayGate::new(),
-        (root.path(), vec![day(), day().succ_opt().unwrap()]),
+        (root.path(), vec![day(), day().tomorrow().unwrap()]),
         (|| Some(u64::MAX), u64::MAX),
         |_| {
             let mut answer = response(Vec::new());
@@ -1031,7 +1032,7 @@ fn corrupt_day_is_skipped_before_later_success() {
         "SYNUSDT",
         &Coverage::one((0, 2 * 86_400_000 - 1)),
         &ReplayGate::new(),
-        (root.path(), vec![day(), day().succ_opt().unwrap()]),
+        (root.path(), vec![day(), day().tomorrow().unwrap()]),
         (|| Some(u64::MAX), u64::MAX),
         |_| {
             let n = calls.get();
@@ -1274,7 +1275,7 @@ fn linked_archive_directories_are_confined() {
     assert!(unrelated.exists(), "sweep descended into a linked child");
 
     let route = super::ArchiveRoute::BinanceUmDaily;
-    let day = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+    let day = jiff::civil::date(2024, 1, 1);
     assert!(super::day_cache::paths(&root, route, "UNIT_01", day).is_ok());
 
     let route_link = owned.join("binance_um_daily");

@@ -3,8 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, UNIX_EPOCH};
 
-use chrono::{NaiveDate, TimeZone, Utc};
-use chrono_tz::{Europe::Warsaw, Pacific::Apia, Tz};
+use jiff::tz::TimeZone;
 use moon_core::db::analytics::{ProfitMonitorCore, ProfitMonitorSummary};
 use moon_core::db::{ProfitUnit, QuoteCurrency};
 use moon_core::feed::ExchangeId;
@@ -468,15 +467,19 @@ fn every_heading_sorts_its_own_value_and_repeated_click_reverses() {
 /// Warsaw from the user's Today report.
 #[test]
 fn today_includes_the_early_warsaw_hour() {
-    let now = Utc.with_ymd_and_hms(2026, 8, 5, 18, 16, 57).unwrap();
-    let hyperliquid_close = Utc.with_ymd_and_hms(2026, 8, 4, 23, 1, 18).unwrap();
-    let (from, to) = MonitorPeriod::Today.range_at(now, Warsaw);
+    let now = jiff::tz::Offset::UTC
+        .to_timestamp(jiff::civil::date(2026, 8, 5).at(18, 16, 57, 0))
+        .unwrap();
+    let hyperliquid_close = jiff::tz::Offset::UTC
+        .to_timestamp(jiff::civil::date(2026, 8, 4).at(23, 1, 18, 0))
+        .unwrap();
+    let (from, to) = MonitorPeriod::Today.range_at(now, &TimeZone::get("Europe/Warsaw").unwrap());
 
     assert_eq!((from, to), (1_785_880_800, 1_785_967_200));
-    assert!(from <= hyperliquid_close.timestamp() && hyperliquid_close.timestamp() < to);
+    assert!(from <= hyperliquid_close.as_second() && hyperliquid_close.as_second() < to);
     assert_ne!(
         (from, to),
-        MonitorPeriod::Today.range_at(now, Tz::UTC),
+        MonitorPeriod::Today.range_at(now, &TimeZone::UTC),
         "the selected city must change the calendar query bounds"
     );
 }
@@ -485,9 +488,9 @@ fn today_includes_the_early_warsaw_hour() {
 /// probe makes this assertion red and can drop a historical monitor day at a dateline jump.
 #[test]
 fn skipped_civil_date_advances_to_its_first_real_instant() {
-    let skipped = NaiveDate::from_ymd_opt(2011, 12, 30).unwrap();
+    let skipped = jiff::civil::date(2011, 12, 30);
     assert_eq!(
-        moon_core::util::display_time::day_start(skipped, Apia),
+        moon_core::util::display_time::day_start(skipped, &TimeZone::get("Pacific/Apia").unwrap()),
         Some(1_325_239_200)
     );
 }
@@ -496,10 +499,12 @@ fn skipped_civil_date_advances_to_its_first_real_instant() {
 /// makes Apia Yesterday empty on December 31 instead of selecting December 29.
 #[test]
 fn yesterday_uses_the_previous_existing_day_across_a_dateline_skip() {
-    let now = Utc.with_ymd_and_hms(2011, 12, 30, 12, 0, 0).unwrap();
+    let now = jiff::tz::Offset::UTC
+        .to_timestamp(jiff::civil::date(2011, 12, 30).at(12, 0, 0, 0))
+        .unwrap();
 
     assert_eq!(
-        MonitorPeriod::Yesterday.range_at(now, Apia),
+        MonitorPeriod::Yesterday.range_at(now, &TimeZone::get("Pacific/Apia").unwrap()),
         (1_325_152_800, 1_325_239_200)
     );
 }
@@ -509,10 +514,16 @@ fn yesterday_uses_the_previous_existing_day_across_a_dateline_skip() {
 /// shifts one edge of Profit Monitor Today around Warsaw daylight-saving changes.
 #[test]
 fn warsaw_calendar_days_follow_both_dst_transitions() {
-    let spring = Utc.with_ymd_and_hms(2026, 3, 29, 12, 0, 0).unwrap();
-    let autumn = Utc.with_ymd_and_hms(2026, 10, 25, 12, 0, 0).unwrap();
-    let (spring_from, spring_to) = MonitorPeriod::Today.range_at(spring, Warsaw);
-    let (autumn_from, autumn_to) = MonitorPeriod::Today.range_at(autumn, Warsaw);
+    let spring = jiff::tz::Offset::UTC
+        .to_timestamp(jiff::civil::date(2026, 3, 29).at(12, 0, 0, 0))
+        .unwrap();
+    let autumn = jiff::tz::Offset::UTC
+        .to_timestamp(jiff::civil::date(2026, 10, 25).at(12, 0, 0, 0))
+        .unwrap();
+    let (spring_from, spring_to) =
+        MonitorPeriod::Today.range_at(spring, &TimeZone::get("Europe/Warsaw").unwrap());
+    let (autumn_from, autumn_to) =
+        MonitorPeriod::Today.range_at(autumn, &TimeZone::get("Europe/Warsaw").unwrap());
 
     assert_eq!(spring_to - spring_from, 23 * 60 * 60);
     assert_eq!(autumn_to - autumn_from, 25 * 60 * 60);
@@ -545,16 +556,20 @@ fn legacy_rolling_period_ids_restore_the_renamed_presets() {
 fn cur_week_is_monday_anchored_on_and_after_monday() {
     for (now, expected_to) in [
         (
-            Utc.with_ymd_and_hms(2026, 8, 3, 12, 0, 0).unwrap(),
+            jiff::tz::Offset::UTC
+                .to_timestamp(jiff::civil::date(2026, 8, 3).at(12, 0, 0, 0))
+                .unwrap(),
             1_785_794_400,
         ),
         (
-            Utc.with_ymd_and_hms(2026, 8, 5, 18, 16, 57).unwrap(),
+            jiff::tz::Offset::UTC
+                .to_timestamp(jiff::civil::date(2026, 8, 5).at(18, 16, 57, 0))
+                .unwrap(),
             1_785_967_200,
         ),
     ] {
         assert_eq!(
-            MonitorPeriod::CurWeek.range_at(now, Warsaw),
+            MonitorPeriod::CurWeek.range_at(now, &TimeZone::get("Europe/Warsaw").unwrap()),
             (1_785_708_000, expected_to),
             "CurWeek must begin at the independently pinned Monday boundary"
         );
@@ -566,10 +581,12 @@ fn cur_week_is_monday_anchored_on_and_after_monday() {
 /// profit data from the monitor.
 #[test]
 fn cur_year_is_anchored_to_january_first_in_the_selected_zone() {
-    let now = Utc.with_ymd_and_hms(2026, 8, 5, 18, 16, 57).unwrap();
+    let now = jiff::tz::Offset::UTC
+        .to_timestamp(jiff::civil::date(2026, 8, 5).at(18, 16, 57, 0))
+        .unwrap();
 
     assert_eq!(
-        MonitorPeriod::CurYear.range_at(now, Warsaw),
+        MonitorPeriod::CurYear.range_at(now, &TimeZone::get("Europe/Warsaw").unwrap()),
         (1_767_222_000, 1_785_967_200),
         "CurYear must include every local calendar day from January 1 through today"
     );
@@ -585,8 +602,8 @@ fn cur_year_is_anchored_to_january_first_in_the_selected_zone() {
 #[test]
 fn last_month_range_uses_previous_calendar_month_boundaries() {
     let midnight = |year, month, day| {
-        Utc.with_ymd_and_hms(year, month, day, 0, 0, 0)
-            .single()
+        jiff::tz::Offset::UTC
+            .to_timestamp(jiff::civil::date(year, month, day).at(0, 0, 0, 0))
             .expect("valid UTC midnight")
     };
 
@@ -594,46 +611,46 @@ fn last_month_range_uses_previous_calendar_month_boundaries() {
         (
             midnight(2024, 6, 15),
             (
-                midnight(2024, 5, 1).timestamp(),
-                midnight(2024, 6, 1).timestamp(),
+                midnight(2024, 5, 1).as_second(),
+                midnight(2024, 6, 1).as_second(),
             ),
             "mid-year month",
         ),
         (
             midnight(2024, 1, 15),
             (
-                midnight(2023, 12, 1).timestamp(),
-                midnight(2024, 1, 1).timestamp(),
+                midnight(2023, 12, 1).as_second(),
+                midnight(2024, 1, 1).as_second(),
             ),
             "January rolls into the prior year",
         ),
         (
             midnight(2024, 9, 15),
             (
-                midnight(2024, 8, 1).timestamp(),
-                midnight(2024, 9, 1).timestamp(),
+                midnight(2024, 8, 1).as_second(),
+                midnight(2024, 9, 1).as_second(),
             ),
             "31-day August precedes a 30-day current month",
         ),
         (
             midnight(2024, 3, 15),
             (
-                midnight(2024, 2, 1).timestamp(),
-                midnight(2024, 3, 1).timestamp(),
+                midnight(2024, 2, 1).as_second(),
+                midnight(2024, 3, 1).as_second(),
             ),
             "leap-year February ends on the following month start",
         ),
         (
             midnight(2023, 3, 15),
             (
-                midnight(2023, 2, 1).timestamp(),
-                midnight(2023, 3, 1).timestamp(),
+                midnight(2023, 2, 1).as_second(),
+                midnight(2023, 3, 1).as_second(),
             ),
             "ordinary February has the same month-start boundary shape",
         ),
     ] {
         assert_eq!(
-            MonitorPeriod::LastMonth.range_at(now, Tz::UTC),
+            MonitorPeriod::LastMonth.range_at(now, &TimeZone::UTC),
             expected,
             "{why}"
         );
@@ -675,14 +692,18 @@ fn clock_refresh_uses_local_midnight_or_no_timer_by_period() {
     assert_eq!(
         duration_until_period_refresh(
             MonitorPeriod::Days365,
-            Warsaw,
+            &TimeZone::get("Europe/Warsaw").unwrap(),
             UNIX_EPOCH + Duration::from_secs(1_785_953_817)
         ),
         Some(Duration::from_secs(13_383)),
         "calendar presets must wait for Warsaw midnight instead of UTC midnight"
     );
     assert_eq!(
-        duration_until_period_refresh(MonitorPeriod::All, Warsaw, UNIX_EPOCH),
+        duration_until_period_refresh(
+            MonitorPeriod::All,
+            &TimeZone::get("Europe/Warsaw").unwrap(),
+            UNIX_EPOCH
+        ),
         None
     );
 }

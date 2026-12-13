@@ -160,16 +160,16 @@ impl Accumulator {
         // `clamp_period` has already capped this query's `to` at `ANALYTICS_HORIZON_SECS` and its
         // SPAN at `ANALYTICS_MAX_SPAN_SECS` — it deliberately floors nothing and reads no wall
         // clock. `bucket_start` returning `None` therefore means the axis correction produced an
-        // instant chrono cannot represent — a genuinely broken row, not a display edge case. An
+        // instant jiff cannot represent — a genuinely broken row, not a display edge case. An
         // unaligned fallback here is exactly what let a runaway fill loop start: `next_bucket`
         // re-aligns its input, so a raw unaligned entry can never be matched by the stepping grid
-        // and the loop fills forward until chrono's own limit.
+        // and the loop fills forward until jiff's own limit.
         let Some(bucket_start) =
             crate::util::display_time::bucket_start(closedate_utc, bucket, axis.zone())
         else {
             return Err(rusqlite::Error::InvalidColumnType(
                 0,
-                "summary row bucket_start outside chrono's representable range".to_string(),
+                "summary row bucket_start outside jiff's representable range".to_string(),
                 rusqlite::types::Type::Null,
             ));
         };
@@ -241,7 +241,7 @@ impl Accumulator {
     fn finish_period(
         &mut self,
         bucket: i64,
-        zone: chrono_tz::Tz,
+        zone: &jiff::tz::TimeZone,
         max_buckets: usize,
     ) -> rusqlite::Result<()> {
         if self.stats.n > 0 {
@@ -618,7 +618,7 @@ struct StreamReadConfig {
 /// Errors:
 ///     Also returns a classified failure once the dense grid `finish_period` builds would need
 ///     more buckets than `q`'s already-clamped span allows — the exact ceiling that keeps an
-///     off-grid or out-of-order first bucket from walking the civil grid toward chrono's own
+///     off-grid or out-of-order first bucket from walking the civil grid toward jiff's own
 ///     limit instead of surfacing a bounded, visible error.
 fn read_with_window(
     conn: &Connection,

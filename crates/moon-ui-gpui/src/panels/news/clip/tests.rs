@@ -1,12 +1,15 @@
 // `use super::*` is banned here: the parent chain re-exports `gpui::*`, whose own `test` attribute
 // shadows the built-in one and makes `#[test]` expand recursively.
 use crate::panels::news::clip::telegram_text;
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::feed::NewsItem;
 
 /// 2026-07-25 08:26:50 UTC.
 const TIME_MS: i64 = 1_784_968_010_000;
-const ZONE: Tz = Tz::Europe__Warsaw;
+/// The display zone the captions are read in.
+fn zone() -> TimeZone {
+    TimeZone::get("Europe/Warsaw").unwrap()
+}
 
 fn item() -> NewsItem {
     NewsItem {
@@ -27,7 +30,7 @@ fn item() -> NewsItem {
 /// body. Putting the hashtags back between the headline and the text is the regression here.
 #[test]
 fn tickers_head_the_post_and_topics_close_it() {
-    let text = telegram_text(&item(), true, ZONE);
+    let text = telegram_text(&item(), true, &zone());
     assert_eq!(
         text,
         "TOA · 25.07.2026 10:26:50 CEST\n$VANRY $PORTAL\n\nРусский текст\n#listing"
@@ -38,7 +41,7 @@ fn tickers_head_the_post_and_topics_close_it() {
 /// the selected-zone timestamp visible in the same card.
 #[test]
 fn the_absolute_stamp_follows_the_selected_zone() {
-    let text = telegram_text(&item(), true, ZONE);
+    let text = telegram_text(&item(), true, &zone());
     assert!(
         text.starts_with("TOA · 25.07.2026 10:26:50 CEST\n"),
         "{text}"
@@ -49,8 +52,8 @@ fn the_absolute_stamp_follows_the_selected_zone() {
 /// must pick the clipboard's body too.
 #[test]
 fn the_body_follows_the_cards_translate_toggle() {
-    assert!(telegram_text(&item(), true, ZONE).contains("\nРусский текст\n"));
-    assert!(telegram_text(&item(), false, ZONE).contains("\nEnglish body\n"));
+    assert!(telegram_text(&item(), true, &zone()).contains("\nРусский текст\n"));
+    assert!(telegram_text(&item(), false, &zone()).contains("\nEnglish body\n"));
 }
 
 /// Catches emitting stray separators for an item with no source, no stamp and no subjects — the
@@ -61,7 +64,7 @@ fn a_bare_item_yields_just_its_body() {
         en: "Body only".to_string(),
         ..NewsItem::default()
     };
-    assert_eq!(telegram_text(&bare, false, ZONE), "Body only");
+    assert_eq!(telegram_text(&bare, false, &zone()), "Body only");
 }
 
 /// Catches adding the two service offsets together: both are measured from publication, so their
@@ -76,7 +79,7 @@ fn the_delay_is_the_latest_service_mark_not_the_sum() {
         en: "x".to_string(),
         ..NewsItem::default()
     };
-    let text = telegram_text(&timed, false, ZONE);
+    let text = telegram_text(&timed, false, &zone());
     assert!(text.contains("(+2349"), "{text}");
     assert!(!text.contains("2355"), "{text}");
 }
@@ -91,7 +94,7 @@ fn the_terminal_receipt_is_not_part_of_the_delay() {
         en: "x".to_string(),
         ..NewsItem::default()
     };
-    let text = telegram_text(&timed, false, ZONE);
+    let text = telegram_text(&timed, false, &zone());
     assert_eq!(text, "25.07.2026 10:26:50 CEST\n\nx");
 }
 
@@ -106,7 +109,7 @@ fn a_body_less_item_ends_after_its_topics() {
         ..NewsItem::default()
     };
     assert_eq!(
-        telegram_text(&headless_body, false, ZONE),
+        telegram_text(&headless_body, false, &zone()),
         "TOA · 25.07.2026 10:26:50 CEST\n\n#listing"
     );
 }
@@ -115,5 +118,5 @@ fn a_body_less_item_ends_after_its_topics() {
 /// keys on this to leave whatever the user already had.
 #[test]
 fn an_empty_item_yields_nothing_at_all() {
-    assert_eq!(telegram_text(&NewsItem::default(), false, ZONE), "");
+    assert_eq!(telegram_text(&NewsItem::default(), false, &zone()), "");
 }

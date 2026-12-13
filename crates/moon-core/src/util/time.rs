@@ -48,11 +48,11 @@ const LOCAL_OFFSET_TTL_MS: i64 = 60_000;
 /// offset while reading the wire). Subtracting it puts such a value back on the one scale
 /// everything else here uses, so a countdown against [`now_unix_ms_i64`] is not off by a zone.
 ///
-/// Deliberately NOT `chrono::Local`, which is the obvious way to write this: its Windows path ends
-/// in an `unwrap` of an `Option` that the zone API can legitimately decline
-/// (`TzInfo::for_year` → `MappedLocalTime::None`), and this is read from the chart's update path,
-/// where a panic takes the whole application down. The system zone plus `chrono-tz` answers the
-/// same question and has no such edge.
+/// The OS zone id comes from `iana-time-zone` and is resolved through the same jiff database as a
+/// persisted display zone ([`super::display_time::zone_by_name`]), so the machine's own offset and
+/// the display clock follow one set of transition rules. Every step returns a value instead of
+/// panicking: this is read from the chart's update path, where a panic takes the whole application
+/// down (the reason the obvious `chrono::Local` was never used here).
 ///
 /// Returns:
 ///     Offset in milliseconds, or `0` when the platform states no usable zone — a terminal that
@@ -74,14 +74,13 @@ pub fn local_utc_offset_ms() -> i64 {
 
 /// The uncached reading behind [`local_utc_offset_ms`].
 fn resolve_local_utc_offset_ms(now_ms: i64) -> i64 {
-    use chrono::Offset as _;
-    let Some(utc) = chrono::DateTime::from_timestamp_millis(now_ms) else {
+    let Ok(now) = jiff::Timestamp::from_millisecond(now_ms) else {
         return 0;
     };
     iana_time_zone::get_timezone()
         .ok()
-        .and_then(|id| id.parse::<chrono_tz::Tz>().ok())
-        .map(|zone| i64::from(utc.with_timezone(&zone).offset().fix().local_minus_utc()) * 1000)
+        .and_then(|id| super::display_time::zone_by_name(&id))
+        .map(|zone| i64::from(zone.to_offset(now).seconds()) * 1000)
         .unwrap_or(0)
 }
 

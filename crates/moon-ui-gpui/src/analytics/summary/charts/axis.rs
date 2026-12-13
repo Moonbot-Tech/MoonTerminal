@@ -159,7 +159,7 @@ pub(in crate::analytics::summary) fn distinct_core_colors(
 pub(in crate::analytics::summary) fn bucket_label(
     secs: i64,
     bucket: i64,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
 ) -> String {
     if bucket < 86_400 {
         let s = moon_core::util::display_time::format_minute(secs, zone);
@@ -182,7 +182,7 @@ pub(in crate::analytics::summary) fn bucket_label(
 ///
 /// Returns:
 ///     Civil date label, or the shared formatter's fallback text.
-pub(in crate::analytics::summary) fn dm(secs: i64, zone: chrono_tz::Tz) -> String {
+pub(in crate::analytics::summary) fn dm(secs: i64, zone: &jiff::tz::TimeZone) -> String {
     let s = moon_core::util::display_time::format_minute(secs, zone);
     if s.len() >= 10 {
         format!("{}.{}", &s[8..10], &s[5..7])

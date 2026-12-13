@@ -64,7 +64,7 @@ fn widths_refresh_scale_probe(cx: &mut gpui::TestAppContext) {
             ),
             cx,
         );
-        let axis = moon_core::db::ReportAxis::from_measured(Default::default(), chrono_tz::UTC);
+        let axis = moon_core::db::ReportAxis::from_measured(Default::default(), TimeZone::UTC);
         let visible = (0..cols.len()).collect::<Vec<_>>();
         let cores = vec![1; rows.len()];
         let mut cache = super::NaturalWidthsCache::default();
@@ -79,7 +79,7 @@ fn widths_refresh_scale_probe(cx: &mut gpui::TestAppContext) {
                 &visible,
                 moon_ui::MoonPalette::default(),
                 &axis,
-                chrono_tz::UTC,
+                &TimeZone::UTC,
                 cx,
             );
             println!(
@@ -99,7 +99,7 @@ fn widths_refresh_scale_probe(cx: &mut gpui::TestAppContext) {
             &visible,
             MoonPalette::default(),
             &axis,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             cx,
         );
         println!(
@@ -154,8 +154,8 @@ fn natural_width_environment_changes_with_locale_notation_or_resolved_font() {
 use super::super::{columns, query};
 use super::width_bounds as column_width_bounds;
 use crate::design;
-use chrono_tz::Tz;
 use gpui::FontWeight;
+use jiff::tz::TimeZone;
 use moon_core::db::ReportAxis;
 use moon_ui::MoonPalette;
 use rusqlite::types::Value;
@@ -168,7 +168,7 @@ fn former_natural_widths(
     visible: &[usize],
     p: MoonPalette,
     axis: &ReportAxis,
-    display_zone: Tz,
+    display_zone: TimeZone,
     measurer: &mut design::MonoBodyTextMeasurer<'_>,
 ) -> std::collections::HashMap<String, f32> {
     visible
@@ -193,7 +193,7 @@ fn former_natural_widths(
                     p,
                     axis,
                     core_uids.get(row_index).copied().unwrap_or(0),
-                    display_zone,
+                    &display_zone,
                 )
                 .0;
                 width = width.max(measurer.text_width(&text, weight));
@@ -217,7 +217,7 @@ fn widths_refresh_cache_matches_full_measurement(cx: &mut gpui::TestAppContext) 
             ),
             cx,
         );
-        let axis = moon_core::db::ReportAxis::from_measured(Default::default(), chrono_tz::UTC);
+        let axis = moon_core::db::ReportAxis::from_measured(Default::default(), TimeZone::UTC);
         let visible = (0..cols.len()).collect::<Vec<_>>();
         let cores = vec![1; rows.len()];
         let mut cache = super::NaturalWidthsCache::default();
@@ -238,7 +238,7 @@ fn widths_refresh_cache_matches_full_measurement(cx: &mut gpui::TestAppContext) 
                 &visible,
                 moon_ui::MoonPalette::default(),
                 &axis,
-                chrono_tz::UTC,
+                &TimeZone::UTC,
                 cx,
             );
             let mut measurer = crate::design::MonoBodyTextMeasurer::new(cx);
@@ -249,7 +249,7 @@ fn widths_refresh_cache_matches_full_measurement(cx: &mut gpui::TestAppContext) 
                 &visible,
                 moon_ui::MoonPalette::default(),
                 &axis,
-                chrono_tz::UTC,
+                TimeZone::UTC,
                 &mut measurer,
             ) {
                 expected
@@ -270,7 +270,7 @@ fn widths_refresh_cache_matches_full_measurement(cx: &mut gpui::TestAppContext) 
                     offset_secs: 3600,
                 }],
             )]),
-            chrono_tz::Europe::Warsaw,
+            jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
         );
         cache.refresh(
             &cols,
@@ -279,7 +279,7 @@ fn widths_refresh_cache_matches_full_measurement(cx: &mut gpui::TestAppContext) 
             &visible,
             moon_ui::MoonPalette::default(),
             &shifted,
-            chrono_tz::Europe::Warsaw,
+            &jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
             cx,
         );
         let mut measurer = crate::design::MonoBodyTextMeasurer::new(cx);
@@ -292,7 +292,7 @@ fn widths_refresh_cache_matches_full_measurement(cx: &mut gpui::TestAppContext) 
                 &visible,
                 moon_ui::MoonPalette::default(),
                 &shifted,
-                chrono_tz::Europe::Warsaw,
+                jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
                 &mut measurer
             )
         );
@@ -305,7 +305,7 @@ fn widths_refresh_cache_matches_full_measurement(cx: &mut gpui::TestAppContext) 
             &[0],
             moon_ui::MoonPalette::default(),
             &axis,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             cx,
         );
         rows[3][2] = rusqlite::types::Value::Text("UNIT_01 ".repeat(50));
@@ -317,7 +317,7 @@ fn widths_refresh_cache_matches_full_measurement(cx: &mut gpui::TestAppContext) 
             &[0],
             moon_ui::MoonPalette::default(),
             &axis,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             cx,
         );
         cache.publish(super::row_identities(&rows, &cores), false);
@@ -328,7 +328,7 @@ fn widths_refresh_cache_matches_full_measurement(cx: &mut gpui::TestAppContext) 
             &visible,
             moon_ui::MoonPalette::default(),
             &axis,
-            chrono_tz::UTC,
+            &TimeZone::UTC,
             cx,
         );
         let mut measurer = crate::design::MonoBodyTextMeasurer::new(cx);
@@ -341,7 +341,7 @@ fn widths_refresh_cache_matches_full_measurement(cx: &mut gpui::TestAppContext) 
                 &visible,
                 moon_ui::MoonPalette::default(),
                 &axis,
-                chrono_tz::UTC,
+                TimeZone::UTC,
                 &mut measurer
             )
         );
@@ -357,7 +357,7 @@ fn a_date_column_is_always_as_wide_as_its_own_stamp(cx: &mut gpui::TestAppContex
     let _locale = crate::test_locale::force("en");
     let (cols, rows) = page();
     let cores = vec![1; rows.len()];
-    let axis = ReportAxis::from_measured(Default::default(), Tz::UTC);
+    let axis = ReportAxis::from_measured(Default::default(), TimeZone::UTC);
     let visible = (0..cols.len()).collect::<Vec<_>>();
     for font_delta in [design::DESIGN_FONT_DELTA, design::DESIGN_FONT_DELTA + 6.0] {
         cx.update(|cx| {
@@ -378,7 +378,7 @@ fn a_date_column_is_always_as_wide_as_its_own_stamp(cx: &mut gpui::TestAppContex
                 &visible,
                 MoonPalette::default(),
                 &axis,
-                Tz::UTC,
+                &TimeZone::UTC,
                 cx,
             );
             let mut measurer = design::MonoBodyTextMeasurer::new(cx);

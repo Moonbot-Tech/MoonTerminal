@@ -117,7 +117,7 @@ impl ProfitMonitorView {
         self.clock_timer_generation = self.clock_timer_generation.wrapping_add(1);
         let generation = self.clock_timer_generation;
         let Some(wait) =
-            duration_until_period_refresh(self.period, self.zone, moon_core::util::time::now())
+            duration_until_period_refresh(self.period, &self.zone, moon_core::util::time::now())
         else {
             return;
         };
@@ -174,7 +174,7 @@ impl ProfitMonitorView {
         //
         // Only the ZONE is carried: the offsets on this axis are replaced by the read path, which
         // loads them inside its own pinned snapshot.
-        let axis = moon_core::db::ReportAxis::from_measured(Default::default(), self.zone);
+        let axis = moon_core::db::ReportAxis::from_measured(Default::default(), self.zone.clone());
         let (from, to) = self.period.range_at(now_utc(), axis.zone());
         // This is only the configured fallback. The background snapshot read discovers replica-only
         // cores and applies the same hidden-id boundary before it aggregates the first result.

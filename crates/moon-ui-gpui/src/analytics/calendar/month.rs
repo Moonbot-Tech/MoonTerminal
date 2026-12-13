@@ -9,7 +9,6 @@
 
 use std::collections::HashMap;
 
-use chrono::Datelike;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{MoonPalette, h_flex, v_flex};
@@ -227,7 +226,7 @@ impl AnalyticsView {
 
         let first = month_start(y, m, self.bound_zone());
         let first_date = date_of(first, self.bound_zone());
-        let lead = first_date.weekday().num_days_from_monday() as i64;
+        let lead = i64::from(first_date.weekday().to_monday_zero_offset());
         let anchor = moon_core::util::display_time::shift_date(first_date, -lead);
         let ndays = days_in_month(y, m) as usize;
         let n_rows = (lead as usize + ndays).div_ceil(7);
@@ -238,8 +237,8 @@ impl AnalyticsView {
             for col in 0..7 {
                 let dt = moon_core::util::display_time::shift_date(anchor, (row * 7 + col) as i64);
                 let t = super::super::exact_secs_of_day(dt, self.bound_zone());
-                let dom = dt.day();
-                let in_month = dt.month() == m && dt.year() == y;
+                let dom = u32::from(dt.day().unsigned_abs());
+                let in_month = super::ym(dt) == (y, m);
                 let is_future = t.is_some_and(|start| start > today);
                 let day = if in_month {
                     t.and_then(|start| map.get(&start).copied())

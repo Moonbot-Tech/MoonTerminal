@@ -334,7 +334,7 @@ pub(super) fn order_and_cap(
     key: &str,
     ascending: bool,
     core_names: &HashMap<CoreId, String>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
 ) -> bool {
     rows.sort_by(|a, b| {
         let ordering = compare_problem_refs(a, b, key, core_names, zone);
@@ -360,7 +360,7 @@ fn compare_problem_refs(
     b: &ProblemRef<'_>,
     key: &str,
     core_names: &HashMap<CoreId, String>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
 ) -> Ordering {
     match key {
         "title" => a.problem.title.cmp(&b.problem.title),
@@ -376,12 +376,12 @@ fn compare_problem_refs(
 }
 
 /// Instant the Time column orders by, or `None` when the cell would print a dash.
-fn sort_time_ms(problem: &CoreProblem, zone: chrono_tz::Tz) -> Option<i64> {
+fn sort_time_ms(problem: &CoreProblem, zone: &jiff::tz::TimeZone) -> Option<i64> {
     printable_ms(problem.confirmed_ms, zone).or_else(|| printable_ms(problem.first_seen_ms, zone))
 }
 
 /// The millisecond instant when the Time cell would print it, otherwise `None`.
-fn printable_ms(ms: Option<i64>, zone: chrono_tz::Tz) -> Option<i64> {
+fn printable_ms(ms: Option<i64>, zone: &jiff::tz::TimeZone) -> Option<i64> {
     let ms = ms?;
     let text = moon_core::util::display_time::format_minute(ms / 1000, zone);
     (!text.is_empty()).then_some(ms)
@@ -413,7 +413,7 @@ pub(super) fn problems_view(
     scope: &ProblemsScope,
     picked: Option<CoreId>,
     state: &Entity<MoonDataTableState>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
     cx: &Context<CoreStatusView>,
 ) -> impl IntoElement {
     let empty = rows.is_empty();
@@ -432,7 +432,8 @@ pub(super) fn problems_view(
             cx,
             MoonDataTable::new(id, row_count, {
                 let rows = Rc::clone(&rows);
-                move |ix, _window, _app| problem_row(&rows[ix], &core_names, picked, zone)
+                let zone = zone.clone();
+                move |ix, _window, _app| problem_row(&rows[ix], &core_names, picked, &zone)
             })
             .columns(columns())
             // Deliberately NOT `controlled_row_selection`: that mode makes the table's own
@@ -786,10 +787,10 @@ fn problem_row(
     row: &ProblemRow,
     core_names: &HashMap<CoreId, String>,
     picked: Option<CoreId>,
-    zone: chrono_tz::Tz,
+    zone: &jiff::tz::TimeZone,
 ) -> MoonDataRow {
     let core = core_label(core_names, row.core);
-    // `format_minute` answers an EMPTY string for a time outside chrono's range, so the fallback
+    // `format_minute` answers an EMPTY string for a time outside jiff's range, so the fallback
     // is driven by the FORMATTED result rather than by `Option`: a garbage `confirmed` would
     // otherwise blank the cell while a perfectly good `first_seen` sat unused.
     let time = minute_text(row.problem.confirmed_ms, zone)
@@ -828,7 +829,7 @@ fn problem_row(
 }
 
 /// A formatted civil minute, or `None` when the value is absent or outside the printable range.
-fn minute_text(ms: Option<i64>, zone: chrono_tz::Tz) -> Option<String> {
+fn minute_text(ms: Option<i64>, zone: &jiff::tz::TimeZone) -> Option<String> {
     let text = moon_core::util::display_time::format_minute(ms? / 1000, zone);
     (!text.is_empty()).then_some(text)
 }

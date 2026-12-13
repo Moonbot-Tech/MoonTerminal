@@ -129,7 +129,7 @@ pub(super) fn chart_settings_sig(
             cfg.sanitize();
             std::rc::Rc::new(cfg)
         },
-        report_axis_rev: backend.report_axis_rev(crate::chartdx::axes::display_zone()),
+        report_axis_rev: backend.report_axis_rev(&crate::chartdx::axes::display_zone()),
     }
 }
 

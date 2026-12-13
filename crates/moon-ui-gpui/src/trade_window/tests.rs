@@ -381,12 +381,16 @@ mod strategy_version_line {
                 valid_from: vf,
                 current: false,
             },
-            chrono_tz::UTC,
+            &jiff::tz::TimeZone::UTC,
             NOW,
         )
         .expect("a known version has a line");
-        let stamp =
-            moon_core::util::display_time::format_chart_clock(vf, chrono_tz::UTC, false, NOW);
+        let stamp = moon_core::util::display_time::format_chart_clock(
+            vf,
+            &jiff::tz::TimeZone::UTC,
+            false,
+            NOW,
+        );
         assert_eq!(text, format!("version {stamp}"));
         assert_eq!(open, Some(vf));
     }
@@ -399,7 +403,7 @@ mod strategy_version_line {
                 valid_from: NOW - 1,
                 current: true,
             },
-            chrono_tz::UTC,
+            &jiff::tz::TimeZone::UTC,
             NOW,
         )
         .expect("a current version has a line");
@@ -411,14 +415,14 @@ mod strategy_version_line {
     fn before_history_is_stated_and_opens_nothing() {
         let _locale = crate::test_locale::force("en");
         let (text, _, open) =
-            version_line(VersionAt::BeforeHistory, chrono_tz::UTC, NOW).expect("stated");
+            version_line(VersionAt::BeforeHistory, &jiff::tz::TimeZone::UTC, NOW).expect("stated");
         assert_eq!(text, "version unknown");
         assert_eq!(open, None);
     }
 
     #[test]
     fn no_history_has_no_line() {
-        assert!(version_line(VersionAt::NoHistory, chrono_tz::UTC, NOW).is_none());
+        assert!(version_line(VersionAt::NoHistory, &jiff::tz::TimeZone::UTC, NOW).is_none());
     }
 }
 

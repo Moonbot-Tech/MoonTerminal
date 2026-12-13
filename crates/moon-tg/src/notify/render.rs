@@ -5,7 +5,7 @@
 //! oversized bodies rather than cutting HTML inside a tag or entity.
 
 use crate::t;
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::config::telegram_layout::{CardField, CardLayout};
 use moon_core::db::QuoteTotalDisplay;
 use moon_core::feed::order_math::MONEY_DECIMALS;
@@ -222,9 +222,9 @@ pub(crate) fn native_volume_text(
 ///     zone: Host report zone. The clock is that zone's `HH:MM`.
 ///
 /// Returns:
-///     A single plain line with a leading loss mark. An instant chrono cannot
+///     A single plain line with a leading loss mark. An instant jiff cannot
 ///     represent leaves the clock empty; the phrase still names the outage.
-pub(crate) fn down_line(core_name: &str, since_utc: i64, zone: Tz) -> String {
+pub(crate) fn down_line(core_name: &str, since_utc: i64, zone: &TimeZone) -> String {
     format!(
         "\u{1f534} {} \u{2014} {} {}",
         name_tag(core_name, TAG_NAME_CHARS, false),
@@ -410,10 +410,10 @@ fn bounded_name(value: &str) -> String {
     value.chars().take(NAME_CHARS).collect()
 }
 
-/// `HH:MM` in `zone`, or empty when `since_utc` is outside chrono's range.
-fn local_hhmm(since_utc: i64, zone: Tz) -> String {
+/// `HH:MM` in `zone`, or empty when `since_utc` is outside jiff's range.
+fn local_hhmm(since_utc: i64, zone: &TimeZone) -> String {
     display_time::at(since_utc, zone)
-        .map(|value| value.format("%H:%M").to_string())
+        .map(|value| value.strftime("%H:%M").to_string())
         .unwrap_or_default()
 }
 

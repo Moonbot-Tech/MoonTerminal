@@ -392,7 +392,7 @@ impl SessionManager {
                 return;
             }
         };
-        let axis = match crate::db::ReportAxis::load(&conn, chrono_tz::Tz::UTC) {
+        let axis = match crate::db::ReportAxis::load(&conn, &jiff::tz::TimeZone::UTC) {
             Ok(axis) => axis,
             Err(e) => {
                 log::error!("core_time_offset: не удалось прочитать сохранённые смещения: {e:?}");
@@ -1299,7 +1299,7 @@ impl SessionManager {
             })
             .into_iter()
             .collect();
-        crate::db::ReportAxis::from_measured(measured, chrono_tz::UTC)
+        crate::db::ReportAxis::from_measured(measured, jiff::tz::TimeZone::UTC)
     }
 
     /// Current connection token for delayed trade playback; removal makes it unavailable.

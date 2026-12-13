@@ -86,7 +86,7 @@ fn finish_period_rejects_a_distant_bucket_after_the_span_cap() {
     };
 
     let error = accumulator
-        .finish_period(DAY, chrono_tz::UTC, 2)
+        .finish_period(DAY, &jiff::tz::TimeZone::UTC, 2)
         .expect_err("two span slots cannot consume a bucket three days away");
 
     assert!(
@@ -340,7 +340,7 @@ fn shifted_two_core_rows_accumulate_in_true_utc_chronology() {
                 }],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let query = Query {
         from: 99_900,
@@ -391,7 +391,7 @@ fn shifted_window_padding_keeps_extreme_historical_boundary_row() {
                 },
             ],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let query = Query {
         from,
@@ -440,7 +440,7 @@ fn indexed_union_plan_searches_each_source_inside_bounded_window() {
                 offset_secs: 3_600,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     super::super::time_zone::install(&conn, &axis).expect("shifted scalar");
     let source = "(SELECT *, NULL AS sellreason FROM current_a WHERE closedate >= ?1 AND closedate < ?2
@@ -589,7 +589,7 @@ fn current_summary_ordering_uses_raw_dates_only_for_zero_offset_axes() {
                 offset_secs: 0,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
 
     conn.trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(record_sql))
@@ -621,7 +621,7 @@ fn current_summary_ordering_uses_raw_dates_only_for_zero_offset_axes() {
                 offset_secs: 3_600,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     conn.trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(record_sql))
         .unwrap();
@@ -959,7 +959,7 @@ fn time_key_with_tie_runs_streams_the_former_full_tuple_order() {
                 }],
             ),
         ]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     let identity = Query::default().axis;
     for (axis, true_time) in [

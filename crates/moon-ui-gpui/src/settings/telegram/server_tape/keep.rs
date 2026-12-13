@@ -1,7 +1,7 @@
 //! Retention capability, deletion estimates and station-reported maintenance copy.
 
 use super::{PASS_EVERY_MS, Tile, TileHint, TileValue, clock, plural_key};
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::station_api::{PurgeFail, TapeCatchup, TapeKeep, TapePurge, TapeWindow};
 use rust_i18n::t;
 
@@ -251,7 +251,7 @@ pub(super) fn widen_warning(
 }
 
 /// A rolled-back deletion differs from committed deletion whose file did not shrink.
-pub(super) fn purge_sentence(c: &TapeCatchup, zone: Tz) -> Option<String> {
+pub(super) fn purge_sentence(c: &TapeCatchup, zone: &TimeZone) -> Option<String> {
     match keep_state(Some(c)) {
         KeepState::Purging { .. } => Some(t!("telegram.server.keep_purging").to_string()),
         KeepState::Done { at, .. } if c.auto == Some(false) => Some(

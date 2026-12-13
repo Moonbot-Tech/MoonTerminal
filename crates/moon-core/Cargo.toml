@@ -45,12 +45,22 @@ toml_edit = "0.22"
 
 
 # Application-wide display-time conversion. Unix timestamps remain UTC at storage/protocol
-# boundaries; chrono-tz supplies historical IANA transitions for user-selected civil time.
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-chrono-tz = "0.10"
+# boundaries; jiff supplies the civil calendar and the historical IANA transitions for
+# user-selected civil time (`util::display_time`). Every other crate takes jiff with `std` only:
+# the zone database features below are declared once, here, and feature unification gives them
+# to every binary that links moon-core.
+# - `tzdb-zoneinfo`: on Linux and macOS the system's `/usr/share/zoneinfo` is read first, so a
+#   government's DST change arrives with an OS tzdata update instead of waiting for our release.
+# - `tzdb-bundle-always`: the IANA database is also compiled in. Windows has no system copy, and
+#   the station's static musl binary may run on a host with no tzdata package; without the bundle
+#   every named zone there would fail to resolve and the reports would silently print UTC.
+# - `tz-fat`, `perf-inline`: jiff's defaults, kept — extra precomputed transitions and inlining
+#   that keep the per-instant offset lookup and formatting fast on the chart and report paths.
+# Not `tz-system`: the machine's own zone is read through `iana-time-zone` below, once.
+jiff = { version = "0.2.35", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always", "tzdb-zoneinfo", "perf-inline"] }
 # The machine's OWN zone, for values that arrive on the client's wall clock rather than in UTC;
-# see `util::time::local_utc_offset_ms`. Deliberately not chrono's `clock` feature: its `Local`
-# panics when the Windows zone API declines, and this is read from the chart update path.
+# see `util::time::local_utc_offset_ms`. The id it returns is resolved through the same jiff
+# database as a persisted zone id, which is why jiff's `tz-system` feature is not used.
 iana-time-zone = "0.1"
 
 # The TeeLogger wrapper (applog.rs) delegates to env_logger and is installed in main.

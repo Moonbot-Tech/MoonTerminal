@@ -1,7 +1,6 @@
 //! Numbers and clocks as the picture writes them.
 
-use chrono::{DateTime, Offset, TimeZone};
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 
 /// A dollar amount: two decimals, none from a hundred up — decided on the amount as it rounds,
 /// so 99.996 is 100, not 100.00.
@@ -100,19 +99,14 @@ pub(super) fn exact_price(price: f64, decimals: usize) -> String {
 }
 
 /// How far `zone` is ahead of UTC at `unix_ms`, in milliseconds.
-pub(super) fn offset_ms(zone: Tz, unix_ms: i64) -> i64 {
-    DateTime::from_timestamp_millis(unix_ms).map_or(0, |at| {
-        i64::from(
-            zone.offset_from_utc_datetime(&at.naive_utc())
-                .fix()
-                .local_minus_utc(),
-        ) * 1_000
-    })
+pub(super) fn offset_ms(zone: &TimeZone, unix_ms: i64) -> i64 {
+    jiff::Timestamp::from_millisecond(unix_ms)
+        .map_or(0, |at| i64::from(zone.to_offset(at).seconds()) * 1_000)
 }
 
-/// The moment in `zone` with `pattern` (chrono's `strftime`).
-pub(super) fn clock(zone: Tz, unix_ms: i64, pattern: &str) -> String {
-    DateTime::from_timestamp_millis(unix_ms)
-        .map(|at| at.with_timezone(&zone).format(pattern).to_string())
+/// The moment in `zone` with `pattern` (a `strftime` pattern without a zone field).
+pub(super) fn clock(zone: &TimeZone, unix_ms: i64, pattern: &str) -> String {
+    moon_core::util::display_time::at_millis(unix_ms, zone)
+        .map(|at| at.strftime(pattern).to_string())
         .unwrap_or_default()
 }

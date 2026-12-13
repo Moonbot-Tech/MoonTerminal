@@ -439,7 +439,7 @@ fn depth_bound_and_millisecond_stamps_follow_measured_axis() {
                 offset_secs: 7200,
             }],
         )]),
-        chrono_tz::UTC,
+        jiff::tz::TimeZone::UTC,
     );
     assert_eq!(axis.from_utc(cutoff / 1000, 1), cutoff / 1000 + 7200);
     let row = CatchupRow {

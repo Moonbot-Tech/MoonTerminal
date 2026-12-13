@@ -241,8 +241,8 @@ impl TgHost for TickHost {
     }
 
     /// Report times are UTC, so unix 2000 is 1970-01-01 00:33:20.
-    fn report_zone(&self) -> chrono_tz::Tz {
-        chrono_tz::UTC
+    fn report_zone(&self) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::UTC
     }
 
     /// The temp notifications file. Constructing the path does not create it.

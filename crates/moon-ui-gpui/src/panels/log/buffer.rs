@@ -54,7 +54,7 @@ pub(super) struct RowBuffer {
     /// rebuild used to do that by accident), and one learned from an evicted row keeps working.
     known: HashSet<String>,
     /// Display zone used for clocks cached in every parsed row.
-    zone: chrono_tz::Tz,
+    zone: jiff::tz::TimeZone,
     /// Character budget of the widest row that passed the filters, sizing the horizontal scroll
     /// area. Raised as rows arrive and recomputed only by [`RowBuffer::refilter`], so eviction can
     /// leave it generous — a scroll area slightly wider than its content, never narrower.
@@ -67,7 +67,7 @@ impl Default for RowBuffer {
     /// Returns:
     ///     An empty row buffer whose incoming timestamps are displayed in UTC.
     fn default() -> Self {
-        Self::new(chrono_tz::UTC)
+        Self::new(&jiff::tz::TimeZone::UTC)
     }
 }
 
@@ -79,12 +79,12 @@ impl RowBuffer {
     ///
     /// Returns:
     ///     An empty buffer ready to ingest rows in `zone`.
-    pub(super) fn new(zone: chrono_tz::Tz) -> Self {
+    pub(super) fn new(zone: &jiff::tz::TimeZone) -> Self {
         Self {
             rows: Vec::new(),
             view: Vec::new(),
             known: HashSet::new(),
-            zone,
+            zone: zone.clone(),
             widest_chars: 0,
         }
     }
@@ -99,8 +99,8 @@ impl RowBuffer {
     ///
     /// Returns:
     ///     Nothing; cached clocks and visible-row width are updated in place.
-    pub(super) fn rezone(&mut self, zone: chrono_tz::Tz) {
-        self.zone = zone;
+    pub(super) fn rezone(&mut self, zone: &jiff::tz::TimeZone) {
+        self.zone = zone.clone();
         for row in &mut self.rows {
             row.rezone(zone);
         }
@@ -213,7 +213,7 @@ impl RowBuffer {
         crate::diag::bump_by(&crate::diag::LOG_LINES_PARSED, fresh.len() as u64);
         let mut parsed: Vec<LineView> = fresh
             .iter()
-            .map(|line| LineView::parse(line, &self.known, self.zone))
+            .map(|line| LineView::parse(line, &self.known, &self.zone))
             .collect();
         // The buffer's sortedness is this type's invariant, so it is established here rather than
         // trusted from the caller: a source whose lines are not perfectly ordered — two feed threads

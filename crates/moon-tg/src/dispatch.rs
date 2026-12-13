@@ -181,7 +181,7 @@ fn pair(host: &mut dyn TgHost, chat_id: i64, reply: SyncSender<Response>) {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Err(error) =
-                mini_app::create_chat_settings(&mut guard, chat_id, now, host.report_zone())
+                mini_app::create_chat_settings(&mut guard, chat_id, now, &host.report_zone())
             {
                 log::warn!(
                     "telegram initial notification settings not saved for chat {chat_id}: {error}"
@@ -267,7 +267,7 @@ pub(crate) fn run_command(
             let zone = host.report_zone();
             let navigation = navigation_keyboard(host.kind(), owner, &host.config().telegram);
             let _ = reply.try_send(report::help(
-                &zone.to_string(),
+                zone.iana_name().unwrap_or("UTC"),
                 host.kind(),
                 owner,
                 navigation,

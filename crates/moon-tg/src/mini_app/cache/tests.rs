@@ -44,16 +44,16 @@ fn past_the_ttl_an_unknown_revision_reads_as_before() {
 
 #[test]
 fn a_window_ending_now_keys_on_its_day_not_its_end() {
-    let zone = chrono_tz::UTC;
+    let zone = jiff::tz::TimeZone::UTC;
     // 2026-09-30 00:00:00 UTC and two instants later that day.
     let start = 1_790_726_400;
-    let early = Window::of(start, start + 3_600, start + 3_600, zone);
-    let later = Window::of(start, start + 7_200, start + 7_200, zone);
+    let early = Window::of(start, start + 3_600, start + 3_600, &zone);
+    let later = Window::of(start, start + 7_200, start + 7_200, &zone);
     assert_eq!(early, later);
-    let tomorrow = Window::of(start, start + 90_000, start + 90_000, zone);
+    let tomorrow = Window::of(start, start + 90_000, start + 90_000, &zone);
     assert_ne!(early, tomorrow);
     // A window whose end is not now keeps both ends.
-    let fixed = Window::of(start - 86_400, start - 1, start + 3_600, zone);
+    let fixed = Window::of(start - 86_400, start - 1, start + 3_600, &zone);
     assert_eq!(
         fixed,
         Some(Window::Fixed {
@@ -63,20 +63,20 @@ fn a_window_ending_now_keys_on_its_day_not_its_end() {
     );
     assert_ne!(
         fixed,
-        Window::of(start - 86_400, start - 2, start + 3_600, zone)
+        Window::of(start - 86_400, start - 2, start + 3_600, &zone)
     );
 }
 
 #[test]
 fn a_window_ending_now_is_filed_only_without_rows_past_its_end() {
-    let zone = chrono_tz::UTC;
+    let zone = jiff::tz::TimeZone::UTC;
     let start = 1_790_726_400;
-    let to_now = Window::of(start, start + 60, start + 60, zone).unwrap();
+    let to_now = Window::of(start, start + 60, start + 60, &zone).unwrap();
     assert!(to_now.ends_now());
     assert!(to_now.holds(Some(false)));
     assert!(!to_now.holds(Some(true)));
     assert!(!to_now.holds(None), "an unanswered check files nothing");
-    let fixed = Window::of(start - 86_400, start - 1, start + 60, zone).unwrap();
+    let fixed = Window::of(start - 86_400, start - 1, start + 60, &zone).unwrap();
     assert!(!fixed.ends_now());
     assert!(fixed.holds(Some(true)));
     assert!(fixed.holds(None));
@@ -98,20 +98,46 @@ fn a_moved_revision_window_zone_or_language_is_a_change() {
         order: CoreOrder::new(&moon_core::config::AppConfig::headless(Vec::new())),
     };
     let rev = |a, b, c, d| ReportRevision::from_parts(a, b, c, d);
-    let base = inputs(rev(1, 7, 3, 5), day, chrono_tz::UTC, "en");
-    assert_eq!(base, inputs(rev(1, 7, 3, 5), day, chrono_tz::UTC, "en"));
-    assert_ne!(base, inputs(rev(2, 7, 3, 5), day, chrono_tz::UTC, "en"));
-    assert_ne!(base, inputs(rev(1, 8, 3, 5), day, chrono_tz::UTC, "en"));
-    assert_ne!(base, inputs(rev(1, 7, 4, 5), day, chrono_tz::UTC, "en"));
-    assert_ne!(base, inputs(rev(1, 7, 3, 6), day, chrono_tz::UTC, "en"));
+    let base = inputs(rev(1, 7, 3, 5), day, jiff::tz::TimeZone::UTC, "en");
+    assert_eq!(
+        base,
+        inputs(rev(1, 7, 3, 5), day, jiff::tz::TimeZone::UTC, "en")
+    );
+    assert_ne!(
+        base,
+        inputs(rev(2, 7, 3, 5), day, jiff::tz::TimeZone::UTC, "en")
+    );
+    assert_ne!(
+        base,
+        inputs(rev(1, 8, 3, 5), day, jiff::tz::TimeZone::UTC, "en")
+    );
+    assert_ne!(
+        base,
+        inputs(rev(1, 7, 4, 5), day, jiff::tz::TimeZone::UTC, "en")
+    );
+    assert_ne!(
+        base,
+        inputs(rev(1, 7, 3, 6), day, jiff::tz::TimeZone::UTC, "en")
+    );
     let next = Window::Fixed {
         from: 86_400,
         to: 172_799,
     };
-    assert_ne!(base, inputs(rev(1, 7, 3, 5), next, chrono_tz::UTC, "en"));
     assert_ne!(
         base,
-        inputs(rev(1, 7, 3, 5), day, chrono_tz::Europe::Moscow, "en")
+        inputs(rev(1, 7, 3, 5), next, jiff::tz::TimeZone::UTC, "en")
     );
-    assert_ne!(base, inputs(rev(1, 7, 3, 5), day, chrono_tz::UTC, "ru"));
+    assert_ne!(
+        base,
+        inputs(
+            rev(1, 7, 3, 5),
+            day,
+            jiff::tz::TimeZone::get("Europe/Moscow").unwrap(),
+            "en"
+        )
+    );
+    assert_ne!(
+        base,
+        inputs(rev(1, 7, 3, 5), day, jiff::tz::TimeZone::UTC, "ru")
+    );
 }

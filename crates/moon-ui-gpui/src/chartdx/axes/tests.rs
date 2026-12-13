@@ -1,7 +1,5 @@
 //! Regression coverage for selected-zone chart-axis boundaries.
 
-use chrono::Timelike as _;
-
 use super::aligned_ticks_ms_in_zone;
 
 /// Replacing `axes::aligned_ticks_ms_in_zone` with one offset captured at the left edge would
@@ -9,14 +7,14 @@ use super::aligned_ticks_ms_in_zone;
 /// the six-hour civil grid at 00:00, 06:00, and 12:00.
 #[test]
 fn chart_ticks_realign_after_a_dst_offset_change() {
-    let zone = chrono_tz::Europe::Warsaw;
+    let zone = jiff::tz::TimeZone::get("Europe/Warsaw").unwrap();
     let left = 1_774_738_800_000.0; // 2026-03-29 00:00 Warsaw.
     let right = 1_774_782_000_000.0; // 2026-03-29 13:00 Warsaw.
 
-    let ticks = aligned_ticks_ms_in_zone(left, right, 6.0 * 3_600_000.0, zone);
+    let ticks = aligned_ticks_ms_in_zone(left, right, 6.0 * 3_600_000.0, &zone);
     let hours: Vec<_> = ticks
         .iter()
-        .filter_map(|tick| moon_core::util::display_time::at_millis(*tick as i64, zone))
+        .filter_map(|tick| moon_core::util::display_time::at_millis(*tick as i64, &zone))
         .map(|value| value.hour())
         .collect();
 
@@ -32,7 +30,7 @@ fn fall_back_axis_keeps_both_real_hour_boundaries_in_order() {
         1_792_879_200_000.0,
         1_792_897_200_000.0,
         3_600_000.0,
-        chrono_tz::Europe::Warsaw,
+        &jiff::tz::TimeZone::get("Europe/Warsaw").unwrap(),
     );
 
     assert_eq!(
@@ -57,7 +55,7 @@ fn fall_back_axis_keeps_both_real_hour_boundaries_in_order() {
 #[test]
 fn super_zoom_axis_keeps_three_distinct_second_boundaries() {
     let left = 1_700_000_000_250.0;
-    let ticks = aligned_ticks_ms_in_zone(left, left + 3000.0, 1000.0, chrono_tz::UTC);
+    let ticks = aligned_ticks_ms_in_zone(left, left + 3000.0, 1000.0, &jiff::tz::TimeZone::UTC);
     assert_eq!(
         ticks,
         vec![
@@ -71,15 +69,14 @@ fn super_zoom_axis_keeps_three_distinct_second_boundaries() {
 /// Week steps start the week: anchored on the epoch the lattice would fall on Thursdays.
 #[test]
 fn week_ticks_fall_on_monday_midnights() {
-    use chrono::Datelike as _;
-    let zone = chrono_tz::Europe::Warsaw;
+    let zone = jiff::tz::TimeZone::get("Europe/Warsaw").unwrap();
     let left = 1_767_222_000_000.0; // 2026-01-01 00:00 Warsaw, a Thursday.
     let right = left + 60.0 * 86_400_000.0;
-    let ticks = aligned_ticks_ms_in_zone(left, right, 7.0 * 86_400_000.0, zone);
+    let ticks = aligned_ticks_ms_in_zone(left, right, 7.0 * 86_400_000.0, &zone);
     assert!(ticks.len() >= 8);
     for tick in ticks {
-        let local = moon_core::util::display_time::at_millis(tick as i64, zone).unwrap();
-        assert_eq!(local.weekday(), chrono::Weekday::Mon);
+        let local = moon_core::util::display_time::at_millis(tick as i64, &zone).unwrap();
+        assert_eq!(local.weekday(), jiff::civil::Weekday::Monday);
         assert_eq!((local.hour(), local.minute()), (0, 0));
     }
 }
@@ -88,16 +85,15 @@ fn week_ticks_fall_on_monday_midnights() {
 /// fall on quarters; a fixed 30-day lattice would drift off the first within two months.
 #[test]
 fn month_ticks_fall_on_local_firsts_and_quarters() {
-    use chrono::Datelike as _;
-    let zone = chrono_tz::Europe::Warsaw;
+    let zone = jiff::tz::TimeZone::get("Europe/Warsaw").unwrap();
     let left = 1_767_222_000_000.0; // 2026-01-01 00:00 Warsaw.
     let right = left + 400.0 * 86_400_000.0;
     let month = moon_chart::axes::MONTH_SECS * 1000.0;
-    let dates = |step: f64| -> Vec<(i32, u32, u32, u32)> {
-        aligned_ticks_ms_in_zone(left, right, step, zone)
+    let dates = |step: f64| -> Vec<(i16, i8, i8, i8)> {
+        aligned_ticks_ms_in_zone(left, right, step, &zone)
             .into_iter()
             .map(|tick| {
-                let local = moon_core::util::display_time::at_millis(tick as i64, zone).unwrap();
+                let local = moon_core::util::display_time::at_millis(tick as i64, &zone).unwrap();
                 (local.year(), local.month(), local.day(), local.hour())
             })
             .collect()
@@ -110,7 +106,7 @@ fn month_ticks_fall_on_local_firsts_and_quarters() {
             .all(|&(_, _, day, hour)| day == 1 && hour == 0)
     );
     assert_eq!(monthly[3], (2026, 4, 1, 0));
-    let quarterly: Vec<u32> = dates(3.0 * month).iter().map(|d| d.1).collect();
+    let quarterly: Vec<i8> = dates(3.0 * month).iter().map(|d| d.1).collect();
     assert_eq!(quarterly, vec![1, 4, 7, 10, 1]);
 }
 
@@ -118,18 +114,19 @@ fn month_ticks_fall_on_local_firsts_and_quarters() {
 /// A day step must still caption it, at the first real instant, rather than drop the date.
 #[test]
 fn a_midnight_skipped_by_dst_still_gets_its_date_tick() {
-    use chrono::{Datelike as _, TimeZone as _};
-    let zone = chrono_tz::America::Havana;
-    let left = zone
-        .with_ymd_and_hms(2026, 3, 6, 0, 0, 0)
+    let zone = jiff::tz::TimeZone::get("America/Havana").unwrap();
+    let left = jiff::civil::date(2026, 3, 6)
+        .at(0, 0, 0, 0)
+        .to_zoned(zone.clone())
         .unwrap()
-        .timestamp_millis() as f64;
+        .timestamp()
+        .as_millisecond() as f64;
     let right = left + 4.5 * 86_400_000.0;
-    let ticks = aligned_ticks_ms_in_zone(left, right, 86_400_000.0, zone);
-    let days: Vec<(u32, u32)> = ticks
+    let ticks = aligned_ticks_ms_in_zone(left, right, 86_400_000.0, &zone);
+    let days: Vec<(i8, i8)> = ticks
         .iter()
         .map(|tick| {
-            let local = moon_core::util::display_time::at_millis(*tick as i64, zone).unwrap();
+            let local = moon_core::util::display_time::at_millis(*tick as i64, &zone).unwrap();
             (local.day(), local.hour())
         })
         .collect();
@@ -142,9 +139,9 @@ fn a_midnight_skipped_by_dst_still_gets_its_date_tick() {
 /// zero padding (`.5` for five milliseconds reads as half a second).
 #[test]
 fn millisecond_steps_and_their_short_captions() {
-    let zone = chrono_tz::Asia::Kolkata;
+    let zone = jiff::tz::TimeZone::get("Asia/Kolkata").unwrap();
     let left = 1_774_738_800_480.0;
-    let ticks = aligned_ticks_ms_in_zone(left, left + 1_000.0, 200.0, zone);
+    let ticks = aligned_ticks_ms_in_zone(left, left + 1_000.0, 200.0, &zone);
     let fields: Vec<String> = ticks
         .iter()
         .map(|unix| super::format_millis_caption(*unix))

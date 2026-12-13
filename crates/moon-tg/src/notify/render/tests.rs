@@ -1,6 +1,6 @@
 //! Pins for notification HTML. Each test names the edit that would break it.
 
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use moon_core::telegram::reply::TELEGRAM_MESSAGE_UTF16_LIMIT;
 
 use super::super::trades::ClosedTrade;
@@ -205,7 +205,9 @@ fn cards_and_outages_share_coin_and_core_hashtags() {
         card,
         "\u{1f7e2} <b>#SAMPLE714</b> \u{00b7} <b>+12.50$</b> (+1.25%) \u{00b7} 100$ \u{00b7} 2m\n#Desk_F_2_v1_test\n<i>grid&lt;&amp;&gt;</i>"
     );
-    assert!(down_line(&row.core_name, 0, Tz::UTC).starts_with("\u{1f534} #Desk_F_2_v1_test "));
+    assert!(
+        down_line(&row.core_name, 0, &TimeZone::UTC).starts_with("\u{1f534} #Desk_F_2_v1_test ")
+    );
     assert!(back_line(&row.core_name, 60).starts_with("\u{1f7e2} #Desk_F_2_v1_test "));
     assert_only_allowed_tags(&card);
 
@@ -395,14 +397,18 @@ fn down_line_uses_the_report_zone_clock() {
     let since = 1_790_953_440_i64;
     let marked = "<&>\"";
     assert_eq!(
-        down_line(marked, since, Tz::UTC),
+        down_line(marked, since, &TimeZone::UTC),
         "\u{1f534} &lt;&amp;&gt;&quot; \u{2014} lost connection since 15:04"
     );
     assert_eq!(
-        down_line("alpha", since, Tz::Europe__Moscow),
+        down_line(
+            "alpha",
+            since,
+            &jiff::tz::TimeZone::get("Europe/Moscow").unwrap()
+        ),
         "\u{1f534} #alpha \u{2014} lost connection since 18:04"
     );
-    assert_only_allowed_tags(&down_line(marked, since, Tz::UTC));
+    assert_only_allowed_tags(&down_line(marked, since, &TimeZone::UTC));
 }
 
 /// An empty strategy must not render as a blank line. The chat would not be

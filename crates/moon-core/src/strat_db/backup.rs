@@ -38,9 +38,10 @@ fn latest_snapshot_ms_in(backups: &Path) -> Option<i64> {
             if !is_completed_snapshot(&entry.path()) {
                 return None;
             }
-            chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%d-%H%M%S")
+            jiff::civil::DateTime::strptime("%Y%m%d-%H%M%S", stamp)
+                .and_then(|time| jiff::tz::Offset::UTC.to_timestamp(time))
                 .ok()
-                .map(|time| time.and_utc().timestamp_millis())
+                .map(jiff::Timestamp::as_millisecond)
         })
         .max()
 }
