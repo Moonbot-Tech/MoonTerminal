@@ -1191,7 +1191,7 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "market_stats_refresh",
-            "Explicitly ask the core to recalculate catalogue volumes and deltas once. Start with core only; follow next_poll after poll_after_ms until a final result. Ready reports rows applied, not full coverage or exact source times. Use the returned readback or market_catalogue. A blocked_stats_correlation result means an earlier SDK request is unresolved on this client; only a late completion or normal replacement of that SDK client releases it. Same-client reconnect and elapsed time do not release it. Do not reconnect to retry this read. Retained statistics remain readable with their existing provenance.",
+            "Explicitly ask the core to recalculate catalogue volumes and deltas once. Start with core only; follow next_poll after poll_after_ms until a final result. Ready reports rows applied, not full coverage or exact source times. Use the returned readback or market_catalogue. An unknown result after the deadline or a connection loss frees the core for a new request; a call after the per-core cooldown starts it (until then the answer is rate_limited with retry_after_ms), and a late reply to a timed-out request can still update the retained figures. Retained statistics remain readable with their existing provenance.",
             json!({"core":core,"request_id":id}),
             &["core"], true,
         ),

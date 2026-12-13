@@ -51,11 +51,6 @@ impl Receipt {
                 }
                 Ok(MarketProbeReceipt::StatsBusy) => json!({"status":"busy",
                     "reason":"Another stats refresh is still pending on this SDK client."}),
-                Ok(MarketProbeReceipt::StatsBlocked) => {
-                    json!({"status":"blocked_stats_correlation",
-                    "reason":"A previous refresh has no completion attributable on this SDK client. Stats remain unknown for that request.",
-                    "recovery":"A late completion drains the outstanding request or normal lifecycle replaces the SDK client. A timeout or same-client reconnect does not release it. Do not reconnect a core to retry this read."})
-                }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     json!({"status":"unknown","reason":"feed closed before a receipt"})
                 }

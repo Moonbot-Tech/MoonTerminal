@@ -28,17 +28,8 @@ fn market_receipt_rejects_unobserved_old_reply_but_keeps_historical_result() {
 }
 
 #[test]
-fn market_receipt_reports_stats_quarantine_as_distinct_from_busy_and_unknown() {
+fn market_receipt_reports_a_pending_stats_refresh_as_busy() {
     let now = Instant::now();
-    let mut blocked = pending(now, MarketProbeReceipt::StatsBlocked);
-    blocked.observe(true, now);
-    assert_eq!(blocked.result["status"], "blocked_stats_correlation");
-    assert!(
-        blocked.result["recovery"]
-            .as_str()
-            .unwrap()
-            .contains("late completion")
-    );
     let mut busy = pending(now, MarketProbeReceipt::StatsBusy);
     busy.observe(true, now);
     assert_eq!(busy.result["status"], "busy");

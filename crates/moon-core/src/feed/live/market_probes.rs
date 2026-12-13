@@ -16,7 +16,8 @@ mod books;
 type Reply = SyncSender<MarketProbeReceipt>;
 const RESTORE_RETRY: Duration = Duration::from_secs(2);
 
-/// One outstanding uncorrelated stats refresh per SDK client.
+/// One outstanding stats refresh per SDK client, matched to its completion by the SDK request
+/// UID. A late completion of an abandoned request carries its own UID and settles nothing.
 #[derive(Default)]
 enum StatsSlot {
     #[default]
@@ -24,10 +25,8 @@ enum StatsSlot {
     Waiting {
         reply: Reply,
         deadline: Instant,
+        request_uid: u64,
     },
-    // The pinned SDK completion events omit the request UID. The next completion drains this
-    // slot without updating the receipt. Elapsed time and same-client resume never release it.
-    Quarantined,
 }
 
 /// The Station feed's short-lived read requests and regular chart restoration.
@@ -95,10 +94,11 @@ impl MarketProbes {
                 match probe.kind {
                     MarketProbeKind::Stats => match self.stats {
                         StatsSlot::Idle => match client.markets().refresh_stats() {
-                            Ok(()) => {
+                            Ok(request_uid) => {
                                 self.stats = StatsSlot::Waiting {
                                     reply: probe.reply.clone(),
                                     deadline: probe.deadline,
+                                    request_uid,
                                 };
                                 None
                             }
@@ -109,7 +109,6 @@ impl MarketProbes {
                             ))),
                         },
                         StatsSlot::Waiting { .. } => Some(MarketProbeReceipt::StatsBusy),
-                        StatsSlot::Quarantined => Some(MarketProbeReceipt::StatsBlocked),
                     },
                     MarketProbeKind::ChartText(market) if !self.chart_active() => {
                         match ChartTextWanted::request_filters(client, &market) {
@@ -140,22 +139,33 @@ impl MarketProbes {
         }
     }
 
-    /// Complete timely waits and drain late evidence without reusing it for another request.
+    /// Complete the outstanding request from its own completion; a completion with another UID
+    /// belongs to an abandoned request and is ignored. Events are read before the deadline, so
+    /// a completion drained together with the expiry still counts.
     fn observe_stats(&mut self, events: &[Event], now: Instant, core_key: &str) {
-        if matches!(self.stats, StatsSlot::Waiting { deadline, .. } if now >= deadline) {
-            self.quarantine_stats();
-        }
         for event in events {
+            let StatsSlot::Waiting {
+                request_uid: waiting,
+                ..
+            } = self.stats
+            else {
+                break;
+            };
             let result = match event {
-                Event::Markets(MarketsEvent::StatsUpdated { count }) => {
+                Event::Markets(MarketsEvent::StatsUpdated { request_uid, count })
+                    if *request_uid == waiting =>
+                {
                     MarketProbeReceipt::Ready(json!({
                         "rows_applied":count,"source":"sdk_stats_updated",
-                        "correlation":"single outstanding local request; the SDK event does not expose the wire UID",
+                        "correlation":"sdk_request_uid",
                         "readback":"market_catalogue",
                         "receipt_at_ms":crate::util::now_unix_ms_i64()
                     }))
                 }
-                Event::Markets(MarketsEvent::StatsRefreshFailed { message }) => {
+                Event::Markets(MarketsEvent::StatsRefreshFailed {
+                    request_uid,
+                    message,
+                }) if *request_uid == waiting => {
                     MarketProbeReceipt::Failed(bounded_text(message, 240, core_key))
                 }
                 _ => continue,
@@ -164,13 +174,18 @@ impl MarketProbes {
                 let _ = reply.try_send(result);
             }
         }
+        if matches!(self.stats, StatsSlot::Waiting { deadline, .. } if now >= deadline) {
+            self.abandon_stats(
+                "no stats completion before the deadline; a late reply can still update the retained figures",
+            );
+        }
     }
 
-    /// Block a later start while a prior completion can still arrive on this client.
-    fn quarantine_stats(&mut self) {
-        if let StatsSlot::Waiting { reply, .. } = &self.stats {
-            let _ = reply.try_send(MarketProbeReceipt::StatsBlocked);
-            self.stats = StatsSlot::Quarantined;
+    /// Answer the outstanding request as unknown and free the slot. Any later completion of it
+    /// carries its own UID and cannot settle a later request.
+    fn abandon_stats(&mut self, reason: &str) {
+        if let StatsSlot::Waiting { reply, .. } = std::mem::take(&mut self.stats) {
+            let _ = reply.try_send(MarketProbeReceipt::Unknown(reason.into()));
         }
     }
 
@@ -182,7 +197,7 @@ impl MarketProbes {
     /// End pending observations at a link or process boundary without dispatching to the new core.
     pub(super) fn connection_lost(&mut self) {
         self.books.connection_lost();
-        self.quarantine_stats();
+        self.abandon_stats("connection lost before the stats completion");
         if let Some(chart) = self.chart.take() {
             let _ = chart.reply.try_send(MarketProbeReceipt::Unknown(
                 "connection lost before chart receipt; regular intent will be restored once ready"
