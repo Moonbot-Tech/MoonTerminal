@@ -9,7 +9,7 @@
 //! picture speaks one vocabulary; what sets a modelled trade apart is its pen (dashed or dotted),
 //! never a colour of its own.
 
-use moon_core::config::{ChartGraphicsCfg, OrdersStyle};
+use moon_core::config::{ChartGraphicsCfg, LineStyle, OrdersStyle};
 
 use crate::layers::rgb_with_alpha as rgba;
 use crate::layers::{
@@ -97,27 +97,11 @@ pub fn build_overlay_geometry(
     segs: &mut Vec<SegInstance>,
     markers: &mut Vec<MarkerInstance>,
 ) {
-    let to_rel = |t_ms: f64| (t_ms - epoch_ms) as f32;
-    let price_ok = |p: f32| p.is_finite() && p > 0.0;
-    for band in &overlay.bands {
-        let (a, b) = band.prices;
-        // Exactly flat is dropped, but no epsilon above that: an absolute one discards a real
-        // band on a market priced at 1e-8 (the same rule `figures` keeps).
-        if !price_ok(a) || !price_ok(b) || a == b || band.to_ms < band.from_ms {
-            continue;
-        }
-        zones.push(ZoneInstance {
-            price0: a.min(b),
-            price1: a.max(b),
-            t0_rel: to_rel(band.from_ms),
-            t1_rel: to_rel(band.to_ms),
-            color: rgba(style.take_profit.color, MB_MOONSHOT_ZONE_ALPHA),
-        });
-    }
+    push_bands(&overlay.bands, style, epoch_ms, zones);
     let arrow_scale = clamp_arrow_scale(graphics.trade_arrow_scale);
     let arrow = |t_ms: f64, price: f32, up: bool, color: [f32; 4]| {
         MarkerInstance::arrow(
-            to_rel(t_ms),
+            rel_ms(t_ms, epoch_ms),
             price,
             ARROW_HALF_H * scale * arrow_scale,
             ARROW_HALF_W * scale * arrow_scale,
@@ -131,86 +115,158 @@ pub fn build_overlay_geometry(
         )
     };
     for trade in &overlay.trades {
-        if !price_ok(trade.fill_price) {
+        push_trade(trade, style, epoch_ms, &arrow, segs, markers);
+    }
+}
+
+/// An instant relative to the pane's epoch, as every instance carries it.
+fn rel_ms(t_ms: f64, epoch_ms: f64) -> f32 {
+    (t_ms - epoch_ms) as f32
+}
+
+/// Whether a price can be drawn: finite and above zero.
+fn drawable_price(p: f32) -> bool {
+    p.is_finite() && p > 0.0
+}
+
+/// The entry corridors, shaded in the take-profit tint; a flat, unpriced or reversed band is skipped.
+fn push_bands(
+    bands: &[OverlayBand],
+    style: &OrdersStyle,
+    epoch_ms: f64,
+    zones: &mut Vec<ZoneInstance>,
+) {
+    for band in bands {
+        let (a, b) = band.prices;
+        // Exactly flat is dropped, but no epsilon above that: an absolute one discards a real
+        // band on a market priced at 1e-8 (the same rule `figures` keeps).
+        if !drawable_price(a) || !drawable_price(b) || a == b || band.to_ms < band.from_ms {
             continue;
         }
-        let (entry_style, exit_style) = if trade.is_short {
-            (&style.buy_short, &style.sell_short)
-        } else {
-            (&style.buy, &style.sell)
-        };
-        // The entry line the model walked, to the fill.
-        let entry_color = rgba(entry_style.color, 1.0);
-        push_stepped(
-            segs,
-            &trade.path,
-            Pen {
-                end_ms: trade.fill_ms,
-                thickness: entry_style.thickness,
-                pattern: trade.pattern,
-                color: entry_color,
-                epoch_ms,
-            },
-        );
-        // Direction follows the ACTION, as trade history's arrows do: a long enters with a buy.
-        markers.push(arrow(
-            trade.fill_ms,
-            trade.fill_price,
-            !trade.is_short,
-            entry_color,
-        ));
-        let Some((exit_ms, exit_price)) = trade.exit.filter(|(_, p)| price_ok(*p)) else {
-            continue;
-        };
-        let exit_color = rgba(exit_style.color, 1.0);
-        let exit_end_ms = exit_ms.max(trade.fill_ms);
-        // A path none of whose levels stood before the close — a stop inside `SellDelay`, before
-        // the sell was ever placed, or on the very ms it was — draws as a path without one would.
-        let path_drawn = trade
-            .exit_path
-            .iter()
-            .any(|&(t_ms, level)| t_ms < exit_end_ms && price_ok(level));
-        if !path_drawn {
-            // The exit line as a Moonbot line pair draws it: at the exit price, from the fill
-            // (where the exit order is placed) to the close.
-            segs.push(SegInstance {
-                t0_rel: to_rel(trade.fill_ms),
-                p0: exit_price,
-                t1_rel: to_rel(exit_end_ms),
-                p1: exit_price,
-                thickness: exit_style.thickness,
-                pattern: trade.pattern,
-                extend: SEG_EXTEND_NONE,
-                clamp: SEG_CLAMP_NONE,
-                color: exit_color,
-            });
-        } else {
-            // The sell order the model walked, from its placement to the close — a stop's exit
-            // lands off it, at the stop's own price.
-            push_stepped(
-                segs,
-                &trade.exit_path,
-                Pen {
-                    end_ms: exit_end_ms,
-                    thickness: exit_style.thickness,
-                    pattern: trade.pattern,
-                    color: exit_color,
-                    epoch_ms,
-                },
-            );
-        }
+        zones.push(ZoneInstance {
+            price0: a.min(b),
+            price1: a.max(b),
+            t0_rel: rel_ms(band.from_ms, epoch_ms),
+            t1_rel: rel_ms(band.to_ms, epoch_ms),
+            color: rgba(style.take_profit.color, MB_MOONSHOT_ZONE_ALPHA),
+        });
+    }
+}
+
+/// One modelled trade: its entry path and arrow, then, once it closed at a drawable price, its
+/// exit line, the connector between the two ends and the exit arrow.
+///
+/// Args:
+///     arrow: Builds an arrow marker from `(instant, price, points up, colour)`.
+fn push_trade(
+    trade: &OverlayTrade,
+    style: &OrdersStyle,
+    epoch_ms: f64,
+    arrow: &impl Fn(f64, f32, bool, [f32; 4]) -> MarkerInstance,
+    segs: &mut Vec<SegInstance>,
+    markers: &mut Vec<MarkerInstance>,
+) {
+    if !drawable_price(trade.fill_price) {
+        return;
+    }
+    let (entry_style, exit_style) = if trade.is_short {
+        (&style.buy_short, &style.sell_short)
+    } else {
+        (&style.buy, &style.sell)
+    };
+    // The entry line the model walked, to the fill.
+    let entry_color = rgba(entry_style.color, 1.0);
+    push_stepped(
+        segs,
+        &trade.path,
+        Pen {
+            end_ms: trade.fill_ms,
+            thickness: entry_style.thickness,
+            pattern: trade.pattern,
+            color: entry_color,
+            epoch_ms,
+        },
+    );
+    // Direction follows the ACTION, as trade history's arrows do: a long enters with a buy.
+    markers.push(arrow(
+        trade.fill_ms,
+        trade.fill_price,
+        !trade.is_short,
+        entry_color,
+    ));
+    let Some((exit_ms, exit_price)) = trade.exit.filter(|(_, p)| drawable_price(*p)) else {
+        return;
+    };
+    let exit_color = rgba(exit_style.color, 1.0);
+    let exit_end_ms = exit_ms.max(trade.fill_ms);
+    push_exit_line(
+        trade,
+        exit_style,
+        exit_end_ms,
+        exit_price,
+        exit_color,
+        epoch_ms,
+        segs,
+    );
+    segs.push(SegInstance {
+        t0_rel: rel_ms(trade.fill_ms, epoch_ms),
+        p0: trade.fill_price,
+        t1_rel: rel_ms(exit_ms.max(trade.fill_ms), epoch_ms),
+        p1: exit_price,
+        thickness: 1.0,
+        pattern: trade.pattern,
+        extend: SEG_EXTEND_NONE,
+        clamp: SEG_CLAMP_NONE,
+        color: rgba(exit_style.color, CONNECTOR_ALPHA),
+    });
+    markers.push(arrow(exit_ms, exit_price, trade.is_short, exit_color));
+}
+
+/// A closed trade's exit line: the sell path the model walked when one of its levels stood before
+/// the close, else a flat line at the exit price from the fill to the close.
+fn push_exit_line(
+    trade: &OverlayTrade,
+    exit_style: &LineStyle,
+    exit_end_ms: f64,
+    exit_price: f32,
+    exit_color: [f32; 4],
+    epoch_ms: f64,
+    segs: &mut Vec<SegInstance>,
+) {
+    // A path none of whose levels stood before the close — a stop inside `SellDelay`, before
+    // the sell was ever placed, or on the very ms it was — draws as a path without one would.
+    let path_drawn = trade
+        .exit_path
+        .iter()
+        .any(|&(t_ms, level)| t_ms < exit_end_ms && drawable_price(level));
+    if !path_drawn {
+        // The exit line as a Moonbot line pair draws it: at the exit price, from the fill
+        // (where the exit order is placed) to the close.
         segs.push(SegInstance {
-            t0_rel: to_rel(trade.fill_ms),
-            p0: trade.fill_price,
-            t1_rel: to_rel(exit_ms.max(trade.fill_ms)),
+            t0_rel: rel_ms(trade.fill_ms, epoch_ms),
+            p0: exit_price,
+            t1_rel: rel_ms(exit_end_ms, epoch_ms),
             p1: exit_price,
-            thickness: 1.0,
+            thickness: exit_style.thickness,
             pattern: trade.pattern,
             extend: SEG_EXTEND_NONE,
             clamp: SEG_CLAMP_NONE,
-            color: rgba(exit_style.color, CONNECTOR_ALPHA),
+            color: exit_color,
         });
-        markers.push(arrow(exit_ms, exit_price, trade.is_short, exit_color));
+    } else {
+        // The sell order the model walked, from its placement to the close — a stop's exit
+        // lands off it, at the stop's own price.
+        push_stepped(
+            segs,
+            &trade.exit_path,
+            Pen {
+                end_ms: exit_end_ms,
+                thickness: exit_style.thickness,
+                pattern: trade.pattern,
+                color: exit_color,
+                epoch_ms,
+            },
+        );
     }
 }
 
