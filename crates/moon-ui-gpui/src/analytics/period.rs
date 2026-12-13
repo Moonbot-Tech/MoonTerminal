@@ -357,8 +357,8 @@ pub(super) fn fmt_minute(secs: i64, zone: &TimeZone) -> String {
 ///     an empty range. An empty upper field never lands before the lower one, which would make
 ///     a bound picked past today select nothing.
 pub(super) fn custom_bounds(
-    from: Option<chrono::NaiveDateTime>,
-    to: Option<chrono::NaiveDateTime>,
+    from: Option<jiff::civil::DateTime>,
+    to: Option<jiff::civil::DateTime>,
     tomorrow: i64,
     zone: &TimeZone,
 ) -> (i64, i64) {

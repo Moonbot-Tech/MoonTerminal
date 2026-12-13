@@ -5074,7 +5074,6 @@ dependencies = [
  "block",
  "block2 0.6.2",
  "bytemuck",
- "chrono",
  "core-graphics 0.24.0",
  "env_logger",
  "foreign-types",

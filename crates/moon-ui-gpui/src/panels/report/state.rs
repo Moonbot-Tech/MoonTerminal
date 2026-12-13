@@ -1194,7 +1194,7 @@ impl ReportPanel {
     pub(super) fn write_bound(
         &mut self,
         bound: Bound,
-        value: Option<chrono::NaiveDateTime>,
+        value: Option<jiff::civil::DateTime>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1226,7 +1226,7 @@ impl ReportPanel {
     pub(super) fn apply_bound_change(
         &mut self,
         bound: Bound,
-        value: Option<chrono::NaiveDateTime>,
+        value: Option<jiff::civil::DateTime>,
         picker: Entity<MoonDateTimePickerState>,
         cx: &mut Context<Self>,
     ) {
