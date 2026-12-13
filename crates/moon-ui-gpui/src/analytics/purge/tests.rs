@@ -1,9 +1,12 @@
 //! Purge confirmation wording and safe empty-folder selection. Explicit imports: the parent
 //! re-exports `gpui::*`, whose own `test` would shadow the built-in attribute.
 
-use moon_core::feed::StrategyRow;
+use moon_core::feed::{StrategyDisable, StrategyRow};
 
-use super::{PurgeMode, deletable_folder_after, purge_core_visible, purge_summary_lines};
+use super::{
+    DisableWait, PurgeFail, PurgeMode, deletable_folder_after, purge_core_visible,
+    purge_summary_lines,
+};
 
 /// Extract one method from the `PurgeRun` implementation up to the next documented method.
 ///
@@ -55,7 +58,7 @@ fn workspace_switch_after_confirm_blocks_every_later_operation() {
     let guarded = [
         "fn open_step(",
         "async fn rec_ids(",
-        "fn send(",
+        "fn send<",
         "fn send_empty_folder(",
         "fn inspect_strategies<",
         "async fn await_rows_gone(",
@@ -97,6 +100,76 @@ fn strategy(id: u64, folder_path: &str) -> StrategyRow {
         checked: false,
         is_short: false,
         fields: Vec::new(),
+    }
+}
+
+/// An optimistic checkbox, an unrelated echo, or missing runtime data cannot release Delete.
+#[test]
+fn disable_waits_for_both_checkbox_and_execution() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut wait = DisableWait {
+        submission: Some(rx),
+        ack_before: 5,
+        needs_ack: true,
+    };
+    let mut row = strategy(10, "");
+    assert_eq!(wait.confirmed(Some(&row), 6), Ok(false));
+    tx.send(StrategyDisable::Submitted { unchecked: true })
+        .unwrap();
+    row.active = Some(true);
+    assert_eq!(wait.confirmed(Some(&row), 6), Ok(false));
+    row.active = None;
+    assert_eq!(wait.confirmed(Some(&row), 6), Ok(false));
+    row.active = Some(false);
+    assert_eq!(wait.confirmed(Some(&row), 5), Ok(false));
+    row.checked = true;
+    assert_eq!(wait.confirmed(Some(&row), 6), Ok(false));
+    row.checked = false;
+    assert_eq!(wait.confirmed(Some(&row), 6), Ok(true));
+}
+
+/// A strategy can keep running after an earlier uncheck. The core sends no new
+/// checkbox acknowledgement when the delta is empty.
+#[test]
+fn unchecked_running_strategy_needs_only_the_runtime_echo() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut wait = DisableWait {
+        submission: Some(rx),
+        ack_before: 5,
+        needs_ack: false,
+    };
+    tx.send(StrategyDisable::Submitted { unchecked: false })
+        .unwrap();
+    let mut row = strategy(10, "");
+    row.active = Some(true);
+    assert_eq!(wait.confirmed(Some(&row), 5), Ok(false));
+    row.active = Some(false);
+    assert_eq!(wait.confirmed(Some(&row), 5), Ok(true));
+}
+
+/// A refused or dropped submission wins even if a concurrent edit removed the target.
+#[test]
+fn disable_refusal_prevents_report_cleanup() {
+    for (reply, fail) in [
+        (
+            Some(StrategyDisable::Submitted { unchecked: true }),
+            PurgeFail::Confirm,
+        ),
+        (Some(StrategyDisable::LastActive), PurgeFail::LastActive),
+        (Some(StrategyDisable::Conflict), PurgeFail::Conflict),
+        (None, PurgeFail::Send),
+    ] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut wait = DisableWait {
+            submission: Some(rx),
+            ack_before: 5,
+            needs_ack: true,
+        };
+        if let Some(reply) = reply {
+            tx.send(reply).unwrap();
+        }
+        drop(tx);
+        assert_eq!(wait.confirmed(None, 6), Err(fail));
     }
 }
 
@@ -195,7 +268,12 @@ fn report_rows_only_uses_the_exact_confirmation_snapshot() {
         .and_then(|tail| tail.split("self.open_step(cx, PurgeStep::Disable)").next())
         .expect("rows-only branch must return before the whole purge");
     assert!(branch.contains("return self.purge_exact_rows(cx).await"));
-    for forbidden in ["apply_strategies", "delete_strategy", "send_empty_folder"] {
+    for forbidden in [
+        "apply_strategies",
+        "disable_running_strategy",
+        "delete_strategy",
+        "send_empty_folder",
+    ] {
         assert!(!branch.contains(forbidden));
     }
 }

@@ -460,6 +460,7 @@ pub(super) fn run(
     // Shadow full-list syncs already accepted by MoonProto's asynchronous runtime queue. Its
     // public snapshot can lag these commands, so conditional destructive actions check both.
     let mut strategy_placements = PlacementGuard::new();
+    let mut selection_guard = commands::SelectionGuard::default();
     let mut strat_db_initial = true;
     // Last HyperLiquid quota written to `channels.hl_limit`, so the channel reports the value the
     // snapshot HOLDS and not only the moments it changes. `None` means nothing written yet.
@@ -592,6 +593,7 @@ pub(super) fn run(
             &mut problems_relist,
             &mut local_strat_edits,
             &mut strategy_placements,
+            &mut selection_guard,
             client_settings_sequence,
             shared_config_sequence,
             &mut core_config_events,
@@ -878,6 +880,17 @@ pub(super) fn run(
                 LifecycleEvent::Connected { fresh }
                     if reconnect_is_operational(*fresh, init_completed)
             );
+            if matches!(
+                &ev,
+                LifecycleEvent::MarketChanged { .. }
+                    | LifecycleEvent::Connected { fresh: false }
+                    | LifecycleEvent::Reconnecting
+                    | LifecycleEvent::ServerRestart
+                    | LifecycleEvent::Disconnected
+            ) {
+                selection_guard.connection_changed();
+                boundary_pass = true;
+            }
             if station.is_some() {
                 let changed = match &ev {
                     LifecycleEvent::MarketChanged { .. } => station_proofs.retire(),
@@ -887,14 +900,6 @@ pub(super) fn run(
                     | LifecycleEvent::Disconnected => station_proofs.boundary(),
                     _ => automation_origin::Changed::default(),
                 };
-                boundary_pass |= matches!(
-                    &ev,
-                    LifecycleEvent::MarketChanged { .. }
-                        | LifecycleEvent::Connected { fresh: false }
-                        | LifecycleEvent::Reconnecting
-                        | LifecycleEvent::ServerRestart
-                        | LifecycleEvent::Disconnected
-                );
                 if boundary_pass {
                     market_probes.connection_lost();
                 }
@@ -1878,7 +1883,27 @@ pub(super) fn run(
                         strategy_id,
                         strategy_deleted: true,
                         ..
-                    } => strategy_placements.reserve_strategy_ids([*strategy_id]),
+                    } => {
+                        strategy_placements.reserve_strategy_ids([*strategy_id]);
+                        selection_guard.observe_checks(client.as_ref(), false);
+                    }
+                    // A checkbox changes locally before transmission. Its separate echo
+                    // must reach Analytics even when logs and detects are disabled.
+                    StratEvent::CheckedEcho { .. } | StratEvent::CheckedSynced { .. } => {
+                        if !boundary_pass
+                            && matches!(
+                                strat_ev,
+                                StratEvent::CheckedSynced {
+                                    is_delta: false,
+                                    ..
+                                }
+                            )
+                        {
+                            selection_guard.checks_synced();
+                        }
+                        selection_guard.observe_checks(client.as_ref(), false);
+                        let _ = tx.send(FeedMsg::StrategiesAck);
+                    }
                     StratEvent::EditSubmitted { .. } | StratEvent::EditTimedOut { .. } => {
                         strat_edit_publish_pending = true;
                     }
@@ -1894,7 +1919,12 @@ pub(super) fn run(
                     }
                     // The core's whole list replaced moonproto's: a coin missing from the
                     // whitelists from here on is really gone, not still arriving.
-                    StratEvent::SnapshotFull { .. } => whitelist_watch.note_full_snapshot(),
+                    StratEvent::SnapshotFull { .. } => {
+                        whitelist_watch.note_full_snapshot();
+                        if !boundary_pass {
+                            selection_guard.observe_checks(client.as_ref(), true);
+                        }
+                    }
                     _ => {}
                 },
                 // `Event::KernelHealth` is consumed below via `settings_event_snapshot`
@@ -2454,6 +2484,7 @@ pub(super) fn run(
             },
         );
         if let Some((running, ids)) = strategies_running {
+            selection_guard.observe_runtime(running, ids.as_deref());
             run_state_seen.trading = true;
             if tx.send(FeedMsg::StrategiesRunning(running, ids)).is_err() {
                 break;
@@ -2700,18 +2731,6 @@ pub(super) fn run(
                     // Not wanted for the detects feed, but still one its strategy may report.
                     Event::Detect(d) => {
                         tg_events.extend(tg_detect(detect_snap.as_deref(), d));
-                    }
-                    // The core committed a checkbox delta. Published as its own message because the
-                    // strategy SNAPSHOT cannot carry this fact: the protocol library applies a
-                    // local `set_checked` to its own snapshot before anything is sent, and the
-                    // echo it later receives updates only an acknowledgement field the snapshot
-                    // does not expose. Anything that must not proceed until the core agreed —
-                    // deleting a strategy after disabling it — waits on this.
-                    Event::Strat(
-                        moonproto::state::StratEvent::CheckedEcho { .. }
-                        | moonproto::state::StratEvent::CheckedSynced { .. },
-                    ) => {
-                        let _ = tx.send(FeedMsg::StrategiesAck);
                     }
                     // The archived order traces of one closed trade, asked for by a trade window.
                     // Ahead of the replica arm and outside its `feed.reports` gate: the answer is

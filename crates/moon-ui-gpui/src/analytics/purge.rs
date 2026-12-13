@@ -6,13 +6,12 @@
 //! The destructive commands do NOT keep their order on the wire. `TRepSetRowsDeleted` and
 //! `TStratCheckedSync` are `Sliced` priority while `TStratDelete` is `High`; the protocol builds
 //! sliced datagrams first but flushes the High bytes to the socket BEFORE transmitting the first
-//! sliced block, so the delete overtakes the other two deterministically. On top of that, every
-//! session command returns only "queued on the local channel" — a downstream protocol failure is
-//! logged in the feed thread and never reaches the caller.
+//! sliced block, so the delete overtakes the other two deterministically. Local queue acceptance
+//! cannot prove delivery. Even a successful feed submission can still fail downstream.
 //!
-//! So each step is SENT and then WAITED FOR against evidence the core committed it: the report
-//! rows leave the replica (the core echoes `RowsDeleted`), and the core acknowledges the checkbox
-//! delta or drops the strategy from its list. Each wait is bounded; a step that never confirms
+//! Each step waits for evidence from the core. It confirms the uncheck and inactivity,
+//! then drops the strategy from its list. Only then may its rows leave the replica.
+//! Each wait is bounded. A step that never confirms
 //! stops the sequence rather than letting the next command race ahead of it.
 //! Empty-folder cleanup has no separate acknowledgement. It is queued only after the strategy is
 //! confirmed absent and a fresh snapshot shows no remaining strategy in that folder or its
@@ -26,6 +25,7 @@
 //! plain `advance(&store) -> Progress` state machine, with the UI keeping only the timer and the
 //! rendering) is the deeper shape; it is not done here.
 
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
@@ -34,7 +34,7 @@ use gpui::{
     ParentElement, Styled, WeakEntity, Window, div, px,
 };
 use moon_core::db;
-use moon_core::feed::{ConnStatus, StrategyRow};
+use moon_core::feed::{ConnStatus, StrategyDisable, StrategyRow};
 use moon_ui::{
     MoonAlert, MoonButton, MoonButtonVariant, MoonPalette, MoonWindowExt as _, h_flex, v_flex,
 };
@@ -57,8 +57,7 @@ const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How many row reads one purge step may make before it gives up.
 ///
 /// The first two reads may produce send-and-confirm batches; the last is a verification read only.
-/// More than one batch is allowed because trades keep closing into a strategy that is still live,
-/// while the final bound prevents an endlessly busy strategy from looping forever.
+/// A second batch covers late reports without letting a busy core keep the dialog open forever.
 const PURGE_PASSES: usize = 3;
 
 /// Scope of one Analytics strategy-row deletion command.
@@ -66,7 +65,7 @@ const PURGE_PASSES: usize = 3;
 pub(in crate::analytics) enum PurgeMode {
     /// Hide only the exact report rows counted for confirmation.
     RowsOnly,
-    /// Uncheck a stopped strategy, confirm its deletion, hide its rows and clean its empty folder.
+    /// Disable one strategy, confirm its deletion, hide its rows and clean its empty folder.
     Whole,
 }
 
@@ -118,7 +117,9 @@ impl PurgeMode {
             (Self::RowsOnly, PurgeFail::Confirm) => "analytics.purge.rows.timeout",
             (_, PurgeFail::Send) => "analytics.purge.send_failed",
             (_, PurgeFail::Confirm) => "analytics.purge.timeout",
-            (_, PurgeFail::Activity) => "analytics.purge.need_stopped",
+            (_, PurgeFail::Activity) => "analytics.purge.state_unavailable",
+            (_, PurgeFail::Conflict) => "analytics.purge.selection_conflict",
+            (_, PurgeFail::LastActive) => "analytics.purge.last_active",
             (_, PurgeFail::CoreLost) => "analytics.purge.core_lost",
         }
     }
@@ -170,7 +171,7 @@ fn purge_core_visible(workspace: Option<&[u64]>, core_uid: u64) -> bool {
 /// steps directly instead of looking their positions up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PurgeStep {
-    /// Uncheck an inactive strategy before deleting it.
+    /// Wait for both an unchecked and an inactive strategy before deleting it.
     Disable,
     /// Wait for the core to confirm removal before modifying its report.
     Delete,
@@ -195,14 +196,47 @@ impl PurgeStep {
 /// How a step ended badly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PurgeFail {
-    /// The core must confirm this strategy is stopped before a complete purge.
+    /// The core has yet to provide the strategy list or execution state.
     Activity,
+    /// Applying the current selection could affect another strategy.
+    Conflict,
+    /// Stopping the last strategy requires a separate core-wide action.
+    LastActive,
     /// The command could not be queued on the local session channel.
     Send,
     /// The command was queued but the core never confirmed it.
     Confirm,
     /// The core dropped off before the step could be sent.
     CoreLost,
+}
+
+/// A feed submission and the core's two acknowledgements can arrive in any order.
+struct DisableWait {
+    submission: Option<Receiver<StrategyDisable>>,
+    ack_before: u64,
+    needs_ack: bool,
+}
+
+impl DisableWait {
+    /// A checkbox echo alone cannot prove execution stopped. An already unchecked
+    /// strategy needs only runtime evidence because Start sends no checkbox delta.
+    fn confirmed(&mut self, row: Option<&StrategyRow>, ack: u64) -> Result<bool, PurgeFail> {
+        if let Some(reply) = &self.submission {
+            match reply.try_recv() {
+                Ok(StrategyDisable::Submitted { unchecked }) => self.needs_ack = unchecked,
+                Ok(StrategyDisable::AwaitingSnapshot) => return Err(PurgeFail::Activity),
+                Ok(StrategyDisable::Conflict) => return Err(PurgeFail::Conflict),
+                Ok(StrategyDisable::LastActive) => return Err(PurgeFail::LastActive),
+                Err(TryRecvError::Disconnected) => return Err(PurgeFail::Send),
+                Err(TryRecvError::Empty) => return Ok(false),
+            }
+            self.submission = None;
+        }
+        // Catalogue and execution arrive independently. A disappearing row cannot
+        // establish inactivity, even when the feed already submitted the change.
+        let row = row.ok_or(PurgeFail::Confirm)?;
+        Ok(!row.blocks_deletion() && (!self.needs_ack || ack != self.ack_before))
+    }
 }
 
 /// Why a sequence stopped early.
@@ -516,23 +550,16 @@ impl PurgeRun {
     ///
     /// Returns:
     ///     Success when the command entered the local queue, or the reason the sequence must stop.
-    fn send(
+    fn send<T>(
         &self,
         cx: &mut AsyncApp,
         step: PurgeStep,
-        command: impl FnOnce(&moon_core::session::SessionManager) -> anyhow::Result<()>,
-    ) -> Result<(), PurgeStop> {
+        command: impl FnOnce(&moon_core::session::SessionManager) -> anyhow::Result<T>,
+    ) -> Result<T, PurgeStop> {
         self.guard_current(cx)?;
-        let queued = self
-            .with_view(cx, |view, cx| {
-                command(&view.backend.read(cx).session).is_ok()
-            })
-            .unwrap_or(false);
-        if queued {
-            Ok(())
-        } else {
-            Err(PurgeStop::Failed(step, PurgeFail::Send))
-        }
+        self.with_view(cx, |view, cx| command(&view.backend.read(cx).session))
+            .ok_or(PurgeStop::Abandoned)?
+            .map_err(|_| PurgeStop::Failed(step, PurgeFail::Send))
     }
 
     /// Queue the conditional empty-folder intent after the confirmed strategy sequence.
@@ -600,11 +627,8 @@ impl PurgeRun {
 
     /// Send soft-deletes until the strategy has no addressable rows left.
     ///
-    /// Each pass waits for the ids IT sent to leave the replica — not for the whole re-read to come
-    /// back empty. The strategy is still live during the first pass, so trades keep closing into
-    /// it, and a wait for global emptiness would time out on rows it never sent. The outer loop is
-    /// what picks those up, and it is bounded: if rows still remain after the last pass the step
-    /// fails, rather than deleting a strategy whose trades are still in the report.
+    /// Late report rows can arrive after strategy deletion. Each pass confirms just the ids
+    /// it sent so a later pass can pick up trades that arrived during the wait.
     async fn purge_rows(&mut self, cx: &mut AsyncApp, step: PurgeStep) -> Result<(), PurgeStop> {
         for pass in 0..PURGE_PASSES {
             let ids = self.rec_ids(cx, step).await?;
@@ -612,8 +636,7 @@ impl PurgeRun {
                 return Ok(());
             }
             if pass + 1 == PURGE_PASSES {
-                // The final pass is verification-only. Rows still remain after both allowed
-                // send-and-confirm batches, so stop with the strategy alive for a safe retry.
+                // The final pass only verifies the previous batches.
                 return Err(PurgeStop::Failed(step, PurgeFail::Confirm));
             }
             let sent: std::collections::HashSet<i64> = ids.iter().copied().collect();
@@ -709,7 +732,7 @@ impl PurgeRun {
         &self,
         cx: &mut AsyncApp,
         step: PurgeStep,
-        check: impl Fn(Option<&StrategyRow>, u64) -> bool,
+        mut check: impl FnMut(Option<&StrategyRow>, u64) -> Result<bool, PurgeFail>,
     ) -> Result<(), PurgeStop> {
         let deadline = Instant::now() + STEP_TIMEOUT;
         loop {
@@ -725,12 +748,11 @@ impl PurgeRun {
                     let strategy = core.strategies.iter().find(|s| s.id == self.sid);
                     Some(check(strategy, core.strategies_ack_rev))
                 })
-                // The view is gone; nothing is left to publish to.
-                .unwrap_or(Some(true));
-            match outcome {
-                None => return Err(PurgeStop::Failed(step, PurgeFail::CoreLost)),
-                Some(true) => return Ok(()),
-                Some(false) => {}
+                .ok_or(PurgeStop::Abandoned)?
+                .unwrap_or(Err(PurgeFail::CoreLost))
+                .map_err(|fail| PurgeStop::Failed(step, fail))?;
+            if outcome {
+                return Ok(());
             }
             if Instant::now() >= deadline {
                 return Err(PurgeStop::Failed(step, PurgeFail::Confirm));
@@ -755,32 +777,39 @@ impl PurgeRun {
             let row = core.strategies.iter().find(|s| s.id == self.sid)?;
             Some((core.strategies_ack_rev, row.checked, row.active))
         });
-        let (ack_before, was_checked) = match before.flatten() {
-            Some((ack, checked, Some(false))) => (ack, checked),
-            Some(_) => return Err(PurgeStop::Failed(PurgeStep::Disable, PurgeFail::Activity)),
+        let (ack_before, was_checked, running) = match before.flatten() {
+            Some((ack, checked, Some(false))) => (ack, checked, false),
+            Some((ack, checked, Some(true))) => (ack, checked, true),
+            Some((_, _, None)) => {
+                return Err(PurgeStop::Failed(PurgeStep::Disable, PurgeFail::Activity));
+            }
             None => return Err(PurgeStop::Failed(PurgeStep::Disable, PurgeFail::CoreLost)),
         };
-        // An already-disabled strategy needs no delta, and the protocol sends no packet for an
-        // empty one — so waiting for an acknowledgement that will never arrive would time out on
-        // the most ordinary case there is: deleting a strategy the user turned off long ago.
         let (core_uid, sid) = (self.core_uid, self.sid);
-        if was_checked {
+        let submission = if running {
+            Some(self.send(cx, PurgeStep::Disable, |session| {
+                session.disable_running_strategy(core_uid, sid)
+            })?)
+        } else if was_checked {
             self.send(cx, PurgeStep::Disable, |session| {
-                // `None`: a core-wide stop is NOT what deleting one strategy means.
+                // An inactive strategy needs only the checkbox delta.
                 session.apply_strategies(core_uid, vec![(sid, false)], None)
             })?;
-            // The acknowledgement is per CORE, not per strategy — the protocol event drops the ids
-            // it arrived with — so the flag is checked too, and a strategy that vanished entirely
-            // counts as no longer enabled. Residual gap: an unrelated checkbox acknowledgement
-            // arriving inside this window can satisfy the wait. It cannot be closed from here;
-            // it needs `StratEvent::CheckedEcho` to carry its ids upstream. The consequence is
-            // bounded — the delete step then waits for the strategy to actually disappear, so a
-            // core that refused the delete reports a failure rather than a false success.
-            self.await_strategy(cx, PurgeStep::Disable, |strategy, ack| {
-                strategy.is_none() || (ack != ack_before && strategy.is_some_and(|s| !s.checked))
-            })
-            .await?;
-        }
+            None
+        } else {
+            None
+        };
+        // The ack revision is core-wide. The conditional delete also checks this ID's
+        // acknowledged checkbox and runtime membership on the feed before sending.
+        let mut wait = DisableWait {
+            submission,
+            ack_before,
+            needs_ack: was_checked,
+        };
+        self.await_strategy(cx, PurgeStep::Disable, |strategy, ack| {
+            wait.confirmed(strategy, ack)
+        })
+        .await?;
 
         self.open_step(cx, PurgeStep::Delete)?;
         // Capture provenance immediately before deletion. Analytics labels and report rows do not
@@ -803,7 +832,7 @@ impl PurgeRun {
                 session.delete_strategy_if_unchanged(core_uid, sid, before_delete)
             })?;
         }
-        self.await_strategy(cx, PurgeStep::Delete, |strategy, _| strategy.is_none())
+        self.await_strategy(cx, PurgeStep::Delete, |strategy, _| Ok(strategy.is_none()))
             .await?;
 
         self.open_step(cx, PurgeStep::Rows)?;
@@ -1130,7 +1159,10 @@ fn purge_body(view: Entity<AnalyticsView>, cx: &mut gpui::App) -> AnyElement {
             if let PurgeState::Failed { step, fail } = state {
                 let key = op.mode.failure_key(*fail);
                 let message = match fail {
-                    PurgeFail::CoreLost | PurgeFail::Activity => t!(key).to_string(),
+                    PurgeFail::CoreLost
+                    | PurgeFail::Activity
+                    | PurgeFail::Conflict
+                    | PurgeFail::LastActive => t!(key).to_string(),
                     _ => t!(key, step = t!(step.label_key())).to_string(),
                 };
                 body = body.child(MoonAlert::error("an-purge-error", message));
@@ -1148,7 +1180,7 @@ fn purge_body(view: Entity<AnalyticsView>, cx: &mut gpui::App) -> AnyElement {
         .into_any_element()
 }
 
-/// The four confirmable steps with their state: confirmed, in flight, failed, or still ahead.
+/// The operation's steps with their state: confirmed, in flight, failed, or still ahead.
 ///
 /// Everything before the step in flight has been confirmed by the core, which is what makes it
 /// safe to tell the user those steps stand.
