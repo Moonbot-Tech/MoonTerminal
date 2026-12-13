@@ -1353,3 +1353,20 @@ fn archive_escaped_final_link_is_refused() {
         matches!(refused, ArchiveError::Transient(message) if message.contains("archive file leaves its directory"))
     );
 }
+
+/// `utc_midnight_ms` replaced chrono's `and_hms_opt(0, 0, 0).and_utc().timestamp_millis()` in the
+/// archive day bounds and the missing-day cutoff. The oracle is literal Unix milliseconds of UTC
+/// midnights, the values that expression gave, including one before the epoch: a lookup that
+/// applied any zone, or truncated toward zero instead of flooring, moves at least one of them.
+#[test]
+fn utc_midnight_is_the_days_first_unix_millisecond() {
+    for (day, expected) in [
+        (jiff::civil::date(1970, 1, 1), 0),
+        (jiff::civil::date(1969, 12, 31), -86_400_000),
+        (jiff::civil::date(2024, 1, 1), 1_704_067_200_000),
+        (jiff::civil::date(2024, 2, 29), 1_709_164_800_000),
+        (jiff::civil::date(2026, 10, 9), 1_791_504_000_000),
+    ] {
+        assert_eq!(utc_midnight_ms(day), expected, "{day}");
+    }
+}
