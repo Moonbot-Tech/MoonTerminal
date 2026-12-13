@@ -329,7 +329,9 @@ pub(super) fn build_strategies(
             let coins = strategy_coins(data);
             let mut folder_slots: HashMap<String, usize> = HashMap::new();
             for row in &data.strategies {
-                let path = moon_core::feed::strategy_path::split_path(&row.folder_path).join("/");
+                let path = moon_core::feed::strategy_path::join_path(
+                    &moon_core::feed::strategy_path::split_path(&row.folder_path),
+                );
                 let entry = wanted.get(&(*id, row.id));
                 let pending = entry.and_then(|entry| {
                     strategy_pending(

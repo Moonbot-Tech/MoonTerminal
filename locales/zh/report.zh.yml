@@ -129,6 +129,11 @@ report.selection.restore: "恢复（%{n}）"
 report.selection.copied: "已复制交易：%{n}"
 report.selection.delete_queued: "已加入删除队列：%{n}。内核响应后将取消选择。"
 report.selection.restore_queued: "已加入恢复队列：%{n}。内核响应后将取消选择。"
+# Toast caption of a deal delete/restore the core rejected (MoonBot 7.74 F6+).
+report.selection.rows_change: "删除或恢复交易"
+# The core rejected a delete/restore because its report database changed after the deals were
+# selected, or the selection carries no report database identity at all.
+report.selection.changed: "核心上的报告已更改。请刷新报告并重新选择交易。"
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.
 report.columns_menu: "列"
 # Menu for saving the report to a file (the ⇩ button left of Columns). The query period comes from

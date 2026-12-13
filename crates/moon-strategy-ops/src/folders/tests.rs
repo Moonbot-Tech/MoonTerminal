@@ -91,24 +91,24 @@ fn adding_a_folder_the_tree_already_holds_changes_nothing() {
     assert_eq!(with_added(&tree, "research"), tree);
 }
 
-/// The mirror of moonproto's validator on the case this terminal actually holds: MoonBot allows a
-/// `/` inside a folder name, the validator does not, and it refuses the WHOLE submission on one
-/// such path — including the strategy moves bundled with it. A core reporting one of those cannot
-/// have its folders edited at all, which is what `CoreFolders::editable` is for.
+/// A `/` inside a folder name is sendable once quoted (MoonBot 7.74 F6+); whitespace no longer
+/// decides anything, and an unquoted `/` stays a separator.
 #[test]
-fn a_moonbot_folder_name_containing_a_slash_is_not_sendable() {
+fn a_quoted_folder_name_with_a_slash_is_sendable() {
     assert!(sendable(["Research", "Research/Deep"].into_iter()));
-    assert!(!sendable(["EMA / ORGANIC"].into_iter()));
-    // The parent moonproto's own state derives from that name by splitting it.
-    assert!(!sendable(["EMA "].into_iter()));
-    assert!(!sendable([" leading"].into_iter()));
+    assert!(sendable(
+        [r#""EMA/USDT""#, r#""EMA/USDT"/UNIT_01"#].into_iter()
+    ));
+    assert!(sendable(["EMA / ORGANIC"].into_iter()));
+    assert!(sendable(["EMA "].into_iter()));
 }
 
-/// The validator's remaining rules, so a submission cannot be refused for a reason this mirror does
-/// not know about.
+/// The library validator's remaining rules: malformed quoting, control characters, empty segments
+/// and over-long paths refuse the submission.
 #[test]
 fn quotes_control_characters_and_overlong_paths_are_not_sendable() {
     assert!(!sendable(["say \"no\""].into_iter()));
+    assert!(sendable([r#""say ""no""""#].into_iter()));
     assert!(!sendable(["two\nlines"].into_iter()));
     assert!(!sendable(["a/"].into_iter()));
     // 255 BYTES, not characters: a Cyrillic name half that long already exceeds it.

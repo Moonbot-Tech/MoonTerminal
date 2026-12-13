@@ -777,6 +777,9 @@ pub enum CoreCmd {
     /// the local replica's `deleted` flag; nothing is applied locally until that echo. Soft, not
     /// physical: a `deleted=false` batch restores the rows.
     SetReportRowsDeleted {
+        /// Report database epoch the rows were selected under (MoonBot 7.74 F6+): the core
+        /// rejects the batch if its report database has changed since. Never zero.
+        epoch: i32,
         deleted: bool,
         ranges: Vec<moonproto::ReportRecIdRange>,
         singles: Vec<i64>,

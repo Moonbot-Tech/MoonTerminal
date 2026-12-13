@@ -14,9 +14,7 @@ use std::collections::HashSet;
 use moon_core::feed::{SchemaKind, StrategyRow};
 use moon_core::session::CoreId;
 use moon_strategy_ops::names::{STRATEGY_NAME_FIELD, set_field};
-use moon_strategy_ops::path::{
-    join_path, path_segments, path_starts_with, split_path, starts_with,
-};
+use moon_strategy_ops::path::{join_path, path_starts_with, split_path, starts_with};
 pub use moon_strategy_ops::plan::CopyItem as ClipItem;
 use moon_strategy_ops::plan::copy_item_is_hidden as clip_item_is_hidden;
 use moon_strategy_ops::plan::{
@@ -150,19 +148,6 @@ pub fn edit_date_now(now_ms: i64, core_offset_secs: Option<i32>) -> String {
     });
     let wall_secs = now_ms.saturating_add(offset_ms).div_euclid(1000);
     moon_core::util::display_time::format_minute(wall_secs, &jiff::tz::TimeZone::UTC)
-}
-
-/// Return distinct folder names the core will split, in first-seen order.
-/// Warn when `path_segments` retains a slash inside a destination folder name. MoonProto
-/// recognizes backslashes as literal characters in the name.
-pub fn split_folder_names<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let mut seen = HashSet::new();
-    paths
-        .into_iter()
-        .flat_map(path_segments)
-        .filter(|name| name.contains('/') && seen.insert(*name))
-        .map(str::to_string)
-        .collect()
 }
 
 /// Returns whether any strategy row is at or below a path prefix without allocating a row list.

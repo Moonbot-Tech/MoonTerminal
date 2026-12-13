@@ -140,7 +140,7 @@ fn delete_and_restore_revalidate_every_target_before_dispatch() {
         .find("workspace_action_allows_core(workspace_group.as_deref(), *core_uid)")
         .expect("group Report must use the live workspace authority");
     let dispatch = action
-        .find("set_report_rows_deleted_ids(core_uid, deleted, rec_ids)")
+        .find("set_report_rows_deleted_ids(core_uid, epoch, deleted, rec_ids)")
         .expect("delete/restore dispatch must remain present");
     assert!(authority < guard && guard < dispatch);
 }

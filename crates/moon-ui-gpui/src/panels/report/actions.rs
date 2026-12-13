@@ -1205,6 +1205,7 @@ impl ReportPanel {
         let workspace_group = (!self.standalone).then(|| self.group.clone());
         let mut queued = 0usize;
         let mut failed = false;
+        let mut epoch_missing = false;
         self.backend.update(cx, |backend, _| {
             if targets.iter().any(|(core_uid, _)| {
                 !backend.workspace_action_allows_core(workspace_group.as_deref(), *core_uid)
@@ -1214,16 +1215,20 @@ impl ReportPanel {
             }
             for (core_uid, rec_ids) in targets {
                 let count = rec_ids.len();
-                if backend
+                // The epoch the rows were read under travels with them (MoonBot 7.74 F6+); a
+                // replica without one cannot bind the change, and the session sends nothing.
+                let epoch = data.epochs.get(&core_uid).copied().unwrap_or(0);
+                // Folded into ranges by the session: a large filtered selection can have the
+                // same mostly-consecutive id shape as a strategy purge.
+                match backend
                     .session
-                    // Folded into ranges by the session: a large filtered selection can have the
-                    // same mostly-consecutive id shape as a strategy purge.
-                    .set_report_rows_deleted_ids(core_uid, deleted, rec_ids)
-                    .is_ok()
+                    .set_report_rows_deleted_ids(core_uid, epoch, deleted, rec_ids)
                 {
-                    queued += count;
-                } else {
-                    failed = true;
+                    Ok(()) => queued += count,
+                    Err(error) if error.is::<moon_core::session::ReportEpochMissing>() => {
+                        epoch_missing = true;
+                    }
+                    Err(_) => failed = true,
                 }
             }
         });
@@ -1238,6 +1243,12 @@ impl ReportPanel {
         if failed {
             window.push_notification(
                 MoonNotification::error(t!("report.delete_send_failed").to_string()),
+                cx,
+            );
+        }
+        if epoch_missing {
+            window.push_notification(
+                MoonNotification::error(t!("report.selection.changed").to_string()),
                 cx,
             );
         }

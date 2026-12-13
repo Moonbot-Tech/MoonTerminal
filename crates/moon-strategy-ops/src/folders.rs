@@ -10,6 +10,8 @@
 //! chosen here, on the feed thread, where both the core's confirmed tree and the one this terminal
 //! last sent are known. Nothing upstream assembles a complete tree, because nothing upstream can.
 
+use crate::path::{join_path, split_path};
+
 /// Remove one folder and everything under it from a tree.
 ///
 /// Removal IS omission — the wire form is the complete desired set — so this is the whole of it. A
@@ -35,43 +37,18 @@ pub fn without(paths: &[String], path: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether every path in a submission would pass moonproto's own folder validation.
-///
-/// MIRRORS `validate_strategy_folder_paths` (moonproto `client/active_runtime/handles.rs`), which
-/// rejects the WHOLE submission on one bad path. That matters because bundling a folder tree with
-/// strategies puts every STRATEGY path through the same check, and this terminal knowingly holds
-/// paths it would refuse: MoonBot allows a `/` inside a folder name — `"EMA / ORGANIC"` is one
-/// folder there — while the validator splits on every `/` and refuses a segment with surrounding
-/// whitespace. Asking first is what keeps a folder tree from turning a working rename into a
-/// refusal that moves nothing at all.
-///
-/// A hand-kept mirror, like the other cross-crate constants in this workspace: moonproto exposes no
-/// validator, and being wrong here costs a skipped folder tree rather than a wrong edit.
+/// Whether every path in a submission would pass moonproto's own folder validation
+/// (`moonproto::validate_strategy_folder_paths`), which rejects the WHOLE submission on one bad
+/// path. Bundling a folder tree with strategies puts every STRATEGY path through the same check,
+/// so asking first keeps one malformed path from turning a working edit into a refusal.
 ///
 /// Args:
-///     paths: Every folder path the submission would carry — the tree AND each strategy's own.
+///     paths: Every encoded folder path the submission would carry — the tree AND each strategy's.
 ///
 /// Returns:
 ///     Whether moonproto would accept the set.
 pub fn sendable<'a>(paths: impl Iterator<Item = &'a str>) -> bool {
-    let mut folders = std::collections::HashSet::new();
-    for path in paths {
-        if path.len() > usize::from(u8::MAX) || path.contains(['\r', '\n', '\0', '"']) {
-            return false;
-        }
-        let mut prefix = String::new();
-        for part in path.split('/').filter(|_| !path.is_empty()) {
-            if part.is_empty() || part.trim() != part {
-                return false;
-            }
-            if !prefix.is_empty() {
-                prefix.push('/');
-            }
-            prefix.push_str(part);
-            folders.insert(prefix.to_lowercase());
-        }
-    }
-    folders.len() < usize::from(u16::MAX)
+    moonproto::validate_strategy_folder_paths(paths).is_ok()
 }
 
 /// Return the MoonProto folder key, preserving literal backslashes in the path.
@@ -94,14 +71,6 @@ pub fn with_added(paths: &[String], path: &str) -> Vec<String> {
         out.push(path.to_string());
     }
     out
-}
-
-/// Split one path into the segments the CORE reads it as.
-///
-/// MoonProto splits on every `/`. The Strategies window preserves a slash beside whitespace
-/// inside a displayed folder name, which MoonProto's folder-tree validator would reject.
-fn segments(path: &str) -> Vec<&str> {
-    path.split('/').filter(|part| !part.is_empty()).collect()
 }
 
 /// Rewrite a tree for a subtree that was renamed or moved.
@@ -132,7 +101,7 @@ fn segments(path: &str) -> Vec<&str> {
 /// Returns:
 ///     The complete desired tree, in the order given, with no path listed twice.
 pub fn rebase(paths: &[String], old_key: &str, new_key: &str) -> Vec<String> {
-    let old_parts: Vec<String> = segments(old_key)
+    let old_parts: Vec<String> = split_path(old_key)
         .into_iter()
         .map(|part| part.to_lowercase())
         .collect();
@@ -146,7 +115,7 @@ pub fn rebase(paths: &[String], old_key: &str, new_key: &str) -> Vec<String> {
     // out — the tree runs to thousands of paths, and a scan would fold each one per comparison.
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for path in paths {
-        let parts = segments(path);
+        let parts = split_path(path);
         let under = parts.len() >= old_parts.len()
             && parts
                 .iter()
@@ -158,7 +127,7 @@ pub fn rebase(paths: &[String], old_key: &str, new_key: &str) -> Vec<String> {
                 let tail = &parts[old_parts.len()..];
                 match tail.is_empty() {
                     true => new_key.to_string(),
-                    false => format!("{new_key}/{}", tail.join("/")),
+                    false => format!("{new_key}/{}", join_path(tail)),
                 }
             }
         };

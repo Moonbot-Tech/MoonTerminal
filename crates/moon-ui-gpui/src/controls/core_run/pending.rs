@@ -104,6 +104,10 @@ pub(crate) struct Ask {
     /// two group-level controls could overlap. The press says who is waiting; the register only
     /// carries it.
     pub(crate) from: RunKey,
+    /// The core's Start/Stop receipt count (`CoreRunState::trading_acks`) at the press: a later
+    /// count means the core executed the command, which answers a trading ask even when the
+    /// engine's state did not change.
+    acks: u64,
     at: Instant,
 }
 
@@ -140,13 +144,22 @@ impl RunPending {
     ///     core: Core the command went to.
     ///     kind: What was asked.
     ///     from: Identity of the control that pressed it.
+    ///     state: The core's run state at the press.
     ///     now: Current instant.
-    pub(crate) fn arm(&mut self, core: CoreId, kind: RunAsk, from: RunKey, now: Instant) {
+    pub(crate) fn arm(
+        &mut self,
+        core: CoreId,
+        kind: RunAsk,
+        from: RunKey,
+        state: CoreRunState,
+        now: Instant,
+    ) {
         self.asks.insert(
             (core, kind.half()),
             Ask {
                 kind,
                 from,
+                acks: state.trading_acks,
                 at: now,
             },
         );
@@ -188,7 +201,8 @@ impl RunPending {
     ) -> Option<Ask> {
         let ask = *self.asks.get(&(core, half))?;
         let expired = now.duration_since(ask.at) >= PENDING_TIMEOUT;
-        (!expired && !ask.kind.satisfied_by(state)).then_some(ask)
+        let receipted = matches!(ask.kind, RunAsk::Trading(_)) && state.trading_acks != ask.acks;
+        (!expired && !receipted && !ask.kind.satisfied_by(state)).then_some(ask)
     }
 
     /// Drop entries that expired purely by time, and release the sweep claim.

@@ -129,6 +129,11 @@ report.selection.restore: "Geri yükle (%{n})"
 report.selection.copied: "Kopyalanan işlem: %{n}"
 report.selection.delete_queued: "Silme kuyruğunda: %{n}. Seçim, çekirdek yanıtından sonra kalkar."
 report.selection.restore_queued: "Geri yükleme kuyruğunda: %{n}. Seçim, çekirdek yanıtından sonra kalkar."
+# Toast caption of a deal delete/restore the core rejected (MoonBot 7.74 F6+).
+report.selection.rows_change: "İşlemleri silme veya geri yükleme"
+# The core rejected a delete/restore because its report database changed after the deals were
+# selected, or the selection carries no report database identity at all.
+report.selection.changed: "Çekirdekteki rapor değişti. Raporu yenileyin ve işlemleri yeniden seçin."
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.
 report.columns_menu: "Sütunlar"
 # Menu for saving the report to a file (the ⇩ button left of Columns). The query period comes from

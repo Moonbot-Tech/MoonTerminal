@@ -1917,6 +1917,25 @@ pub(super) fn run(
                             &mut pending_strat_edit_notes,
                         );
                     }
+                    // The core executed a Start/Stop (MoonBot 7.74 F6+ answers only the client
+                    // that sent it). Only the receipt for this connection's latest command settles
+                    // the latches, and only it releases the run control's waiting face.
+                    StratEvent::StartStopAck { request_uid } => {
+                        let published = client.snapshot().map(|state| {
+                            (
+                                state.strats().strategies_running(),
+                                state.strats().active_strategy_ids(),
+                            )
+                        });
+                        let (running, active) = published.unwrap_or((None, None));
+                        if selection_guard.observe_start_stop_ack(
+                            *request_uid,
+                            running,
+                            active.as_deref(),
+                        ) {
+                            let _ = tx.send(FeedMsg::StartStopAck);
+                        }
+                    }
                     // The core's whole list replaced moonproto's: a coin missing from the
                     // whitelists from here on is really gone, not still arriving.
                     StratEvent::SnapshotFull { .. } => {
@@ -2909,6 +2928,28 @@ pub(super) fn run(
                                 let _ = tx.send(FeedMsg::ReportSync(progress));
                             }
                         }
+                        // Addressed to this client only (MoonBot 7.74 F6+): its hide/restore batch
+                        // was selected under a report database the core no longer has. Nothing in
+                        // that batch changed; the user must refresh and select again.
+                        if let ReportEvent::RowsChangeRejected {
+                            request_uid,
+                            current_epoch,
+                        } = rev
+                        {
+                            log::warn!(
+                                "core {} отклонило скрытие/восстановление сделок uid={request_uid}: \
+                                 база отчёта сменилась (epoch={current_epoch:?})",
+                                crate::feed::core_label(server.id)
+                            );
+                            let _ = tx.send(FeedMsg::EngineActions(vec![
+                                crate::feed::EngineActionResult {
+                                    kind: crate::feed::EngineActionKind::ReportRowsRejected,
+                                    success: false,
+                                    error_code: 0,
+                                    error_msg: "report database changed".into(),
+                                },
+                            ]));
+                        }
                         if let Some(sink) = reports {
                             match rev {
                                 ReportEvent::Schema(s) => sink.send(DbMsg::Schema {
@@ -3050,7 +3091,8 @@ pub(super) fn run(
                                 ),
                                 // Matched by the arms above this one, before the replica gate.
                                 ReportEvent::TraceReady { .. }
-                                | ReportEvent::TraceFailed { .. } => {}
+                                | ReportEvent::TraceFailed { .. }
+                                | ReportEvent::RowsChangeRejected { .. } => {}
                             }
                         }
                     }

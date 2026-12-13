@@ -21,6 +21,7 @@ fn page() -> ReportTable {
         ],
         core_uids: vec![1, 2, 3, 4, 5],
         rec_ids: vec![11, 12, 13, 14, 15],
+        epochs: Default::default(),
     }
 }
 

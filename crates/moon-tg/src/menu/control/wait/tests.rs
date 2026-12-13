@@ -22,6 +22,7 @@ fn a_switch_is_answered_by_its_state_from_the_current_link() {
         online: true,
         trading: Some(false),
         trading_confirmed: true,
+        trading_acks: 0,
         auto_detect: Some(true),
         started: Some(true),
         started_confirmed: false,
@@ -37,6 +38,7 @@ fn a_switch_is_answered_by_its_state_from_the_current_link() {
     assert!(run_answered(confirmed, RunSwitch::AutoDetect, true));
     let carried = CoreRunState {
         trading_confirmed: false,
+        trading_acks: 0,
         ..state
     };
     assert!(!run_answered(carried, RunSwitch::Trading, false));

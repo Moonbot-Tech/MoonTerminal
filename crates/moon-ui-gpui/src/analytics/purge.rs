@@ -293,6 +293,8 @@ pub(super) struct PurgeOp {
     legacy_rows: i64,
     /// Exact addressable rows shown in the confirmation for a report-only operation.
     rec_ids: Vec<i64>,
+    /// Report database epoch `rec_ids` were read under; their hide carries it (MoonBot 7.74 F6+).
+    epoch: i32,
     state: PurgeState,
 }
 
@@ -391,6 +393,8 @@ struct PurgeRun {
     sid: u64,
     key: db::ReportStrategyKey,
     exact_rec_ids: Vec<i64>,
+    /// Report database epoch `exact_rec_ids` were read under at confirmation.
+    exact_epoch: i32,
     reader: Option<db::ReportReader>,
 }
 
@@ -524,7 +528,11 @@ impl PurgeRun {
     ///
     /// Returns:
     ///     The addressable record ids, or the reason the sequence must stop.
-    async fn rec_ids(&mut self, cx: &mut AsyncApp, step: PurgeStep) -> Result<Vec<i64>, PurgeStop> {
+    async fn rec_ids(
+        &mut self,
+        cx: &mut AsyncApp,
+        step: PurgeStep,
+    ) -> Result<(Vec<i64>, i32), PurgeStop> {
         self.guard_current(cx)?;
         let (reader, key) = (self.reader.take(), self.key);
         let executor = self.executor.clone();
@@ -533,7 +541,7 @@ impl PurgeRun {
             .await;
         self.reader = reader;
         result
-            .map(|rows| rows.rec_ids)
+            .map(|rows| (rows.rec_ids, rows.epoch))
             .map_err(|_| PurgeStop::Failed(step, PurgeFail::Confirm))
     }
 
@@ -631,7 +639,7 @@ impl PurgeRun {
     /// it sent so a later pass can pick up trades that arrived during the wait.
     async fn purge_rows(&mut self, cx: &mut AsyncApp, step: PurgeStep) -> Result<(), PurgeStop> {
         for pass in 0..PURGE_PASSES {
-            let ids = self.rec_ids(cx, step).await?;
+            let (ids, epoch) = self.rec_ids(cx, step).await?;
             if ids.is_empty() {
                 return Ok(());
             }
@@ -646,7 +654,7 @@ impl PurgeRun {
             // already cleared.
             let baseline = self.report_generation(cx);
             self.send(cx, step, |session| {
-                session.set_report_rows_deleted_ids(self.core_uid, true, ids)
+                session.set_report_rows_deleted_ids(self.core_uid, epoch, true, ids)
             })?;
             self.await_rows_gone(cx, step, &sent, baseline).await?;
         }
@@ -665,7 +673,7 @@ impl PurgeRun {
         let sent: std::collections::HashSet<i64> = ids.iter().copied().collect();
         let baseline = self.report_generation(cx);
         self.send(cx, PurgeStep::Rows, |session| {
-            session.set_report_rows_deleted_ids(self.core_uid, true, ids)
+            session.set_report_rows_deleted_ids(self.core_uid, self.exact_epoch, true, ids)
         })?;
         self.await_rows_gone(cx, PurgeStep::Rows, &sent, baseline)
             .await
@@ -708,7 +716,7 @@ impl PurgeRun {
                 continue;
             }
             seen_generation = generation;
-            let left = self.rec_ids(cx, step).await?;
+            let (left, _) = self.rec_ids(cx, step).await?;
             if !left.iter().any(|id| sent.contains(id)) {
                 return Ok(());
             }
@@ -904,6 +912,7 @@ impl AnalyticsView {
             period_trades,
             legacy_rows: 0,
             rec_ids: Vec::new(),
+            epoch: 0,
             state: PurgeState::Counting,
         });
         self.purge_dialog(window, cx);
@@ -924,6 +933,7 @@ impl AnalyticsView {
                         Ok(rows) => {
                             op.legacy_rows = rows.legacy_rows;
                             op.rec_ids = rows.rec_ids;
+                            op.epoch = rows.epoch;
                             PurgeState::Ready {
                                 total: op.rec_ids.len(),
                             }
@@ -1013,8 +1023,14 @@ impl AnalyticsView {
         else {
             return;
         };
-        let (seq, core_uid, sid, mode, exact_rec_ids) =
-            (op.seq, op.core_uid, op.sid, op.mode, op.rec_ids.clone());
+        let (seq, core_uid, sid, mode, exact_rec_ids, exact_epoch) = (
+            op.seq,
+            op.core_uid,
+            op.sid,
+            op.mode,
+            op.rec_ids.clone(),
+            op.epoch,
+        );
         let workspace = self
             .workspace_scope
             .as_ref()
@@ -1049,6 +1065,7 @@ impl AnalyticsView {
                     strategy_id: sid as i64,
                 },
                 exact_rec_ids,
+                exact_epoch,
                 reader: None,
             };
             let outcome = run.run(cx).await;

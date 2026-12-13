@@ -217,7 +217,13 @@ fn start_with_checks() {
 #[test]
 fn start_without_checks() {
     let core = core(vec![row(10, "alpha", "")]);
-    assert!(checked::strategies_action(&core, &[], Some(true)).is_empty());
+    let outcome = checked::strategies_action(&core, &[], Some(true));
+    assert!(outcome.failures.is_empty());
+    // The request UID is kept so the core's Start/Stop receipt can be matched to this command.
+    assert_eq!(
+        outcome.request_uid,
+        Some(crate::recording::START_REQUEST_UID)
+    );
     golden("automation_trading_start", core);
 }
 
@@ -253,7 +259,11 @@ fn guarded_deletes() {
 #[test]
 fn stop() {
     let core = core(vec![row(10, "alpha", "")]);
-    let _ = checked::strategies_action(&core, &[(10, true)], Some(false));
+    let outcome = checked::strategies_action(&core, &[(10, true)], Some(false));
+    assert_eq!(
+        outcome.request_uid,
+        Some(crate::recording::STOP_REQUEST_UID)
+    );
     golden("stop_with_checks", core);
 }
 

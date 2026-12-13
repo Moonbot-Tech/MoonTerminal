@@ -129,6 +129,11 @@ report.selection.restore: "Restaurar (%{n})"
 report.selection.copied: "Operações copiadas: %{n}"
 report.selection.delete_queued: "Na fila para excluir: %{n}. A seleção some depois da resposta do núcleo."
 report.selection.restore_queued: "Na fila para restaurar: %{n}. A seleção some depois da resposta do núcleo."
+# Toast caption of a deal delete/restore the core rejected (MoonBot 7.74 F6+).
+report.selection.rows_change: "Excluir ou restaurar operações"
+# The core rejected a delete/restore because its report database changed after the deals were
+# selected, or the selection carries no report database identity at all.
+report.selection.changed: "O relatório do núcleo mudou. Atualize o relatório e selecione as operações novamente."
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.
 report.columns_menu: "Colunas"
 # Menu for saving the report to a file (the ⇩ button left of Columns). The query period comes from

@@ -1074,9 +1074,13 @@ impl SessionManager {
     /// `newrecid` ranges and singles from the Report selection commands. An empty selection is a
     /// no-op. The core echoes `ReportEvent::RowsDeleted`, which flips the local replica's
     /// `deleted` flag; the Report panel refreshes from that echo, not optimistically.
+    ///
+    /// `epoch` is the report database epoch the rows were read under; zero (no checkpoint) cannot
+    /// authorize a change, so nothing is sent and [`ReportEpochMissing`] is returned.
     pub fn set_report_rows_deleted(
         &self,
         core: CoreId,
+        epoch: i32,
         deleted: bool,
         ranges: Vec<moonproto::ReportRecIdRange>,
         singles: Vec<i64>,
@@ -1084,9 +1088,13 @@ impl SessionManager {
         if ranges.is_empty() && singles.is_empty() {
             return Ok(());
         }
+        if epoch == 0 {
+            return Err(ReportEpochMissing.into());
+        }
         self.send_core_cmd(
             core,
             CoreCmd::SetReportRowsDeleted {
+                epoch,
                 deleted,
                 ranges,
                 singles,
@@ -1133,11 +1141,12 @@ impl SessionManager {
     pub fn set_report_rows_deleted_ids(
         &self,
         core: CoreId,
+        epoch: i32,
         deleted: bool,
         mut rec_ids: Vec<i64>,
     ) -> Result<()> {
         let (ranges, singles) = super::rec_ranges::compress_rec_ids(&mut rec_ids);
-        self.set_report_rows_deleted(core, deleted, ranges, singles)
+        self.set_report_rows_deleted(core, epoch, deleted, ranges, singles)
     }
 
     /// Move an order's stop or take-profit line by dragging it on the chart. The absolute `price`
@@ -2179,3 +2188,17 @@ impl SessionManager {
 
 #[cfg(test)]
 pub(in crate::session) mod tests;
+
+/// The selected report rows carry no report database epoch (the replica has no checkpoint yet),
+/// so a hide/restore cannot be bound to a database and is not sent. The user refreshes the report
+/// and selects the deals again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReportEpochMissing;
+
+impl std::fmt::Display for ReportEpochMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the selected report rows have no database epoch")
+    }
+}
+
+impl std::error::Error for ReportEpochMissing {}

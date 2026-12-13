@@ -468,3 +468,22 @@ fn market_session_reset_refuses_an_empty_market_and_an_offline_core() {
         "a refused reset must not reach the queue: {kinds:?}"
     );
 }
+
+/// A hide/restore whose rows carry no report database epoch cannot be bound to a database
+/// (MoonBot 7.74 F6+ rejects it), so it is refused before reaching the feed with an error the
+/// Report panel recognises; a selection with an epoch is queued.
+#[test]
+fn a_report_hide_without_an_epoch_is_refused_before_sending() {
+    let session = fixture(false, "");
+    let refused = session
+        .set_report_rows_deleted_ids(CORE, 0, true, vec![10, 11])
+        .expect_err("epoch 0 must not send");
+    assert!(refused.is::<ReportEpochMissing>());
+    session
+        .set_report_rows_deleted_ids(CORE, -7, true, vec![10, 11])
+        .expect("a negative epoch is a valid database identity");
+    // An empty selection stays a no-op whatever its epoch.
+    session
+        .set_report_rows_deleted_ids(CORE, 0, false, Vec::new())
+        .expect("nothing to send");
+}

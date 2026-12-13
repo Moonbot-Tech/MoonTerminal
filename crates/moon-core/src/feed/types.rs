@@ -320,6 +320,9 @@ pub enum FeedMsg {
     /// commands (`TRuntimeStateCommand` and `TStratRuntimeState`) and at different moments, so
     /// merging them would force one arrival to invent a value for the other half.
     StrategiesRunning(bool, Option<std::sync::Arc<[u64]>>),
+    /// The core executed this terminal's latest Start/Stop: its receipt (MoonBot 7.74 F6+) matched
+    /// the command's request UID. Says nothing about what is running; older cores never send it.
+    StartStopAck,
     /// A native strategy runtime packet was accepted on this connection: the station's proof that
     /// "active" and "stopped" describe the process now answering, not a retained earlier one.
     /// Read only by station automation; `None` withdraws the proof.

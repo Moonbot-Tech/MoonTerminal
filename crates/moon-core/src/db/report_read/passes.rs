@@ -769,10 +769,19 @@ fn query_projected_reports(
         rec_ids.push(rec_id);
         rows.push(row);
     }
+    // Read in the same snapshot as the rows, so the epoch names the database they came from.
+    let epochs = core_uids
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|uid| rep::load_checkpoint(conn, uid).map(|c| (uid, c.epoch)))
+        .collect();
     Ok(ReportTable {
         cols,
         rows,
         core_uids,
         rec_ids,
+        epochs,
     })
 }

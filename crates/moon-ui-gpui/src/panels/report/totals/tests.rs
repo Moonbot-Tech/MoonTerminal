@@ -31,6 +31,7 @@ fn data(groups: Vec<(Option<i64>, f64, i64)>, shown_rows: usize) -> ReportData {
         filter: Default::default(),
         rows: vec![Vec::new(); shown_rows],
         core_uids: Vec::new(),
+        epochs: Default::default(),
         row_keys: Vec::new(),
         open: Default::default(),
         totals: QuoteBreakdown::from_groups(groups),

@@ -167,6 +167,10 @@ pub(super) struct SelectionGuard {
     checks: std::collections::HashMap<u64, bool>,
     stopping: bool,
     disabling: Option<u64>,
+    /// Request UID of this connection's latest Start/Stop, until the core's receipt for it
+    /// (`StratEvent::StartStopAck`, MoonBot 7.74 F6+) arrives. Older cores send none, so the
+    /// latches above still clear from runtime reports alone there.
+    start_stop_uid: Option<u64>,
 }
 
 impl SelectionGuard {
@@ -220,6 +224,43 @@ impl SelectionGuard {
             self.disabling = None;
         }
     }
+
+    /// Remember the request UID of a Start/Stop that left, replacing any earlier one: the core
+    /// answers each, and only the latest is still awaited.
+    fn sent_start_stop(&mut self, request_uid: Option<u64>) {
+        if request_uid.is_some() {
+            self.start_stop_uid = request_uid;
+        }
+    }
+
+    /// The core's Start/Stop receipt. Only the receipt for this connection's latest command
+    /// counts; any other is ignored. A matching one means the core has executed it, so the
+    /// latches settle against the run state published at that moment rather than waiting for
+    /// a runtime report that an unchanged set never sends.
+    ///
+    /// Args:
+    ///     request_uid: UID the receipt carries.
+    ///     running: The engine run state published with the receipt, `None` when unknown.
+    ///     active: The active strategy IDs published with it.
+    ///
+    /// Returns:
+    ///     Whether the receipt matched the pending command.
+    pub(super) fn observe_start_stop_ack(
+        &mut self,
+        request_uid: u64,
+        running: Option<bool>,
+        active: Option<&[u64]>,
+    ) -> bool {
+        if self.start_stop_uid != Some(request_uid) {
+            return false;
+        }
+        self.start_stop_uid = None;
+        // A receipt cannot say what is running; with no published state the latches stay.
+        if let Some(running) = running {
+            self.observe_runtime(running, active);
+        }
+        true
+    }
 }
 
 /// Stage checkbox edits and report any individual wire refusals.
@@ -231,7 +272,9 @@ fn handle_strategies_action(
     start_stop: Option<bool>,
 ) {
     guard.queued(checks, start_stop);
-    for failure in ops::checked::strategies_action(wire, checks, start_stop) {
+    let outcome = ops::checked::strategies_action(wire, checks, start_stop);
+    guard.sent_start_stop(outcome.request_uid);
+    for failure in outcome.failures {
         let label = crate::feed::core_label(server_id);
         match failure {
             CheckedFailure::Set { id, checked, error } => {
@@ -302,7 +345,8 @@ fn disable_running_strategy(
         wire.set_checked(id, false)?;
         guard.checks.insert(id, false);
     }
-    wire.start()?;
+    let request_uid = wire.start()?;
+    guard.sent_start_stop(Some(request_uid));
     guard.disabling = Some(id);
     Ok(StrategyDisable::Submitted { unchecked: checked })
 }
@@ -929,6 +973,7 @@ pub(super) fn drain_commands(
                 *orders_mutated = true;
             }
             Ok(CoreCmd::SetReportRowsDeleted {
+                epoch,
                 deleted,
                 ranges,
                 singles,
@@ -938,11 +983,14 @@ pub(super) fn drain_commands(
                 // written locally here. Not an order mutation, so no snapshot is forced.
                 match client
                     .reports()
-                    .set_rows_deleted(deleted, &ranges, &singles)
+                    .set_rows_deleted(epoch, deleted, &ranges, &singles)
                 {
-                    Ok(n) => log::info!(
-                        "core {} set report rows deleted={deleted} -> {n} батч(ей)",
-                        crate::feed::core_label(server.id)
+                    // Each batch carries this epoch; a core whose report database changed since
+                    // answers `RowsChangeRejected`, surfaced to the user by the event loop.
+                    Ok(batches) => log::info!(
+                        "core {} set report rows deleted={deleted} epoch={epoch} -> {} батч(ей)",
+                        crate::feed::core_label(server.id),
+                        batches.len()
                     ),
                     Err(error) => {
                         log::warn!(

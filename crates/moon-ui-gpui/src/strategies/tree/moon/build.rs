@@ -461,18 +461,15 @@ pub(super) fn retained_empty_folder_paths(
     // spellings are one folder.
     let mut occupied: std::collections::HashSet<String> = std::collections::HashSet::new();
     for row in rows {
-        let mut key = String::new();
-        for segment in strategy_path::path_segments(&row.folder_path) {
-            if !key.is_empty() {
-                key.push('/');
-            }
-            key.push_str(segment);
+        for key in strategy_path::path_prefixes(&row.folder_path) {
             occupied.insert(key.to_lowercase());
         }
     }
 
     let mut empty: Vec<Vec<String>> = paths
-        .filter(|parts| !parts.is_empty() && !occupied.contains(&parts.join("/").to_lowercase()))
+        .filter(|parts| {
+            !parts.is_empty() && !occupied.contains(&strategy_path::join_path(parts).to_lowercase())
+        })
         .filter(|parts| {
             !filter.searching() || filter.folder_path_matches(&strategy_path::join_path(parts))
         })
@@ -483,10 +480,12 @@ pub(super) fn retained_empty_folder_paths(
     // reported path differing only in case land together — and are then deduped as the one folder
     // they are.
     empty.sort_by_cached_key(|parts| {
-        let joined = parts.join("/");
+        let joined = strategy_path::join_path(parts);
         (joined.to_lowercase(), joined)
     });
-    empty.dedup_by(|a, b| a.join("/").to_lowercase() == b.join("/").to_lowercase());
+    empty.dedup_by(|a, b| {
+        strategy_path::join_path(a).to_lowercase() == strategy_path::join_path(b).to_lowercase()
+    });
     empty
 }
 

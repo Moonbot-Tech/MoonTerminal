@@ -154,7 +154,7 @@ pub(super) fn convert_node(
     nav: &mut Vec<ops::NavNode>,
     expanded: &mut Vec<SharedString>,
 ) {
-    let parent = prefix.join("/");
+    let parent = strategy_path::join_path(prefix);
     for sibling in ordered_siblings(node, &parent, counts, row_ranks) {
         match sibling {
             OrderedSibling::Folder { path, name, child } => {

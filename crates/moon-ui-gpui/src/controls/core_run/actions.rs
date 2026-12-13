@@ -39,9 +39,14 @@ pub(crate) fn restart(backend: &Entity<Backend>, core: CoreId, app: &mut App) {
         match backend.session.restart_now(core) {
             Ok(()) => {
                 // Restart is only ever offered by a single-core control, which is that core's own.
-                backend
-                    .run_pending
-                    .arm(core, RunAsk::Restart, RunKey::Core(core), Instant::now());
+                let state = backend.session.core_run_state(core);
+                backend.run_pending.arm(
+                    core,
+                    RunAsk::Restart,
+                    RunKey::Core(core),
+                    state,
+                    Instant::now(),
+                );
                 log::info!("core {core}: restart requested from a run control");
                 expire_later(backend, cx);
             }
@@ -91,9 +96,10 @@ pub(crate) fn set_trading(
         // waiting on an answer to something nobody sent. Which control pressed this, so the
         // waiting face appears on that control and not on its neighbour commanding the same cores.
         for core in &outcome.sent {
+            let state = backend.session.core_run_state(*core);
             backend
                 .run_pending
-                .arm(*core, RunAsk::Trading(on), from, now);
+                .arm(*core, RunAsk::Trading(on), from, state, now);
         }
         log::info!(
             "trading {} requested for {}/{} core(s) that needed it, {} in scope",
@@ -147,9 +153,10 @@ pub(crate) fn set_auto_detect(
         }
         let now = Instant::now();
         for core in &outcome.sent {
+            let state = backend.session.core_run_state(*core);
             backend
                 .run_pending
-                .arm(*core, RunAsk::AutoDetect(on), from, now);
+                .arm(*core, RunAsk::AutoDetect(on), from, state, now);
         }
         log::info!(
             "auto detect {} requested for {}/{} core(s) that needed it, {} in scope",

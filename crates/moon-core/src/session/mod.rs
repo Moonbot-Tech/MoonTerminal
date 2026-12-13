@@ -35,6 +35,7 @@ pub use crate::feed::{
     ApiKeyExpiry, ConnFault, ConnFaultKind, CoreIdentityFacts, CoreInitStep, CoreStartupState,
     CoreStartupStatus, CoreSysStatus, INIT_STEPS_TOTAL, ReportSyncProgress,
 };
+pub use commands::ReportEpochMissing;
 pub(crate) use lifecycle::tape_listings;
 pub use moon_streamer::VIEW_REFRESH_MS as MOON_STREAMER_REFRESH_MS;
 pub use run_dispatch::{RunDispatch, RunSwitch, RunTarget};

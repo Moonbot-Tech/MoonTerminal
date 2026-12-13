@@ -340,7 +340,7 @@ impl StrategiesView {
         };
         self.focus_strategy(key);
         self.expanded_cores.insert(core);
-        self.expand_path(core, strategy_path::path_segments(&folder_path));
+        self.expand_path(core, &strategy_path::split_path(&folder_path));
         // Expansion makes the row eligible for layout; render still needs this key to center the
         // corresponding item because only render owns the tree's item index.
         self.pending_scroll = Some(key);
@@ -565,7 +565,7 @@ impl StrategiesView {
         // delayed echo steal the selection after this navigation completes.
         self.pending_select = None;
         self.expanded_cores.insert(core);
-        self.expand_path(core, strategy_path::path_segments(&row.folder_path));
+        self.expand_path(core, &strategy_path::split_path(&row.folder_path));
         self.focus_strategy(key);
         if let Some(vf) = version {
             self.reveal_version(key, vf, cx);
@@ -654,18 +654,12 @@ impl StrategiesView {
 
     /// Insert every cumulative path prefix into `expanded_folders`.
     /// Shared by Expand All and folder creation so a newly created folder is immediately visible.
-    pub(super) fn expand_path<'a>(
-        &mut self,
-        core: CoreId,
-        segments: impl Iterator<Item = &'a str>,
-    ) {
-        let mut acc = String::new();
-        for part in segments {
-            if !acc.is_empty() {
-                acc.push('/');
-            }
-            acc.push_str(part);
-            self.expanded_folders.insert((core, acc.clone()));
+    /// Keys are encoded paths (`strategy_path::join_path`), so a folder named `A/B` stays apart
+    /// from `A` holding `B`.
+    pub(super) fn expand_path(&mut self, core: CoreId, parts: &[String]) {
+        for depth in 1..=parts.len() {
+            self.expanded_folders
+                .insert((core, strategy_path::join_path(&parts[..depth])));
         }
     }
 
@@ -683,7 +677,7 @@ impl StrategiesView {
             self.expanded_cores.insert(*c);
             let Some(cd) = store.core(*c) else { continue };
             for r in &cd.strategies {
-                self.expand_path(*c, strategy_path::path_segments(&r.folder_path));
+                self.expand_path(*c, &strategy_path::split_path(&r.folder_path));
             }
         }
     }

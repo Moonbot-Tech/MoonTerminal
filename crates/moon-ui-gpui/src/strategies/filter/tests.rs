@@ -9,7 +9,7 @@ use moon_core::feed::StrategyRow;
 use super::StrategyFilter;
 
 /// Reverting folder matching would hide a matching ancestor's differently named strategies.
-/// Splitting on every slash would also invent folders inside a valid spaced-slash name.
+/// A quoted folder name keeps its slash (MoonBot 7.74 F6+), so its words match as one folder.
 #[test]
 fn folder_name_queries_keep_the_whole_subtree() {
     for (query, path, expected) in [
@@ -19,7 +19,7 @@ fn folder_name_queries_keep_the_whole_subtree() {
         ("wave !fast", "Root/Fast Wave", false),
         ("wave !slow", "Root/Fast Wave/Slow Child", true),
         ("alpha beta", "Alpha/Beta", false),
-        ("alpha beta", "Alpha / Beta/Child", true),
+        ("alpha beta", r#""Alpha / Beta"/Child"#, true),
     ] {
         let f = filter(query, None, None, false).prepare();
         let mut strategy = row("Unrelated", 0, false, false);

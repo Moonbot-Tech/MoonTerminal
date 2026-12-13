@@ -253,3 +253,35 @@ fn marks_only_queued_edits_as_local() {
     assert!(!local.is_local(20));
     assert!(!local.is_local(30));
 }
+
+/// Only the core's receipt for this connection's LATEST Start/Stop settles the stop latch (MoonBot
+/// 7.74 F6+); a receipt for another request UID changes nothing, and a matching receipt still
+/// keeps the latch while the published state says the engine runs.
+#[test]
+fn a_matching_start_stop_receipt_settles_the_latch_and_others_are_ignored() {
+    use moon_strategy_ops::recording::STOP_REQUEST_UID;
+    let wire = RecordingCore::new(running_pair());
+    let mut guard = ready_selection();
+    guard.checks_synced();
+    handle_strategies_action(&wire, &mut guard, CORE, &[], Some(false));
+    let disable =
+        |guard: &mut SelectionGuard| disable_running_strategy(&wire, guard, 10, &[10, 20]).unwrap();
+    assert_eq!(disable(&mut guard), StrategyDisable::Conflict);
+
+    assert!(!guard.observe_start_stop_ack(STOP_REQUEST_UID + 1, Some(false), Some(&[])));
+    assert_eq!(
+        disable(&mut guard),
+        StrategyDisable::Conflict,
+        "foreign receipt"
+    );
+
+    // Matched, but the published state still runs: the latch stays, the UID is spent.
+    assert!(guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(true), Some(&[10, 20])));
+    assert_eq!(disable(&mut guard), StrategyDisable::Conflict);
+    assert!(!guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(false), Some(&[])));
+
+    // A fresh Stop whose receipt arrives with the engine stopped releases the latch.
+    handle_strategies_action(&wire, &mut guard, CORE, &[], Some(false));
+    assert!(guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(false), Some(&[])));
+    assert!(!guard.stopping);
+}

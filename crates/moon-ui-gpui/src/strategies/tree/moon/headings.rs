@@ -202,11 +202,19 @@ pub(super) fn core_folder_row(
                         // hashed set the whole tree is cached on. Selecting it below is what a
                         // click on it is for.
                         if expandable && !shift && !cmd {
-                            toggle(&mut this.expanded_folders, (*c, path.join("/")));
+                            toggle(
+                                &mut this.expanded_folders,
+                                (*c, strategy_path::join_path(path)),
+                            );
                         }
                         // Match Moonbot by selecting the clicked folder for highlighting and Ctrl+C.
                         let order = this.nav_order.clone();
-                        this.apply_folder_click((*c, path.join("/")), &order, shift, cmd);
+                        this.apply_folder_click(
+                            (*c, strategy_path::join_path(path)),
+                            &order,
+                            shift,
+                            cmd,
+                        );
                     }
                     ToggleTarget::Deleted(c) => {
                         toggle(&mut this.expanded_deleted, *c);

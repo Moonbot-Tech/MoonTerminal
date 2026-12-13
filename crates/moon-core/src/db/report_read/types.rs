@@ -21,6 +21,11 @@ pub struct ReportTable {
     /// Report panel actions read it to build `set_report_rows_deleted`. Legacy rows, which have no
     /// `newrecid` and cannot be soft-deleted, carry `0` — never a real rec id.
     pub rec_ids: Vec<i64>,
+    /// Report database epoch of each core's local replica at the moment these rows were read,
+    /// keyed by `core_uid`. A hide/restore of rows selected here carries it (MoonBot 7.74 F6+),
+    /// so the core rejects the command if its report database has changed since. A core with no
+    /// stored checkpoint is absent: its rows cannot authorize a change.
+    pub epochs: HashMap<u64, i32>,
 }
 
 /// Bounded durable chart-history result with explicit truncation state.

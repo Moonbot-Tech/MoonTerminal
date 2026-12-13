@@ -374,8 +374,33 @@ function toggleDir(core, path) {
     prefWrite(FOLDED_DIRS_KEY, JSON.stringify(Object.keys(foldedDirs)));
 }
 
+// Encoded segments of a MoonProto folder path: "/" separates names only outside double quotes, so
+// a folder named EMA/USDT arrives quoted and stays one segment. Each segment keeps its encoding, so
+// joining a prefix with "/" gives that folder's own encoded path.
 function segmentsOf(path) {
-    return path ? path.split("/") : [];
+    var out = [];
+    var start = 0;
+    var quoted = false;
+    var i;
+    if (!path) return out;
+    for (i = 0; i < path.length; i++) {
+        var c = path.charAt(i);
+        if (c === "\"") quoted = !quoted;
+        else if (c === "/" && !quoted) {
+            out.push(path.slice(start, i));
+            start = i + 1;
+        }
+    }
+    out.push(path.slice(start));
+    return out;
+}
+
+// The folder name one encoded segment shows: outer quotes dropped, doubled quotes undoubled.
+function segmentName(seg) {
+    if (seg.length >= 2 && seg.charAt(0) === "\"" && seg.charAt(seg.length - 1) === "\"") {
+        return seg.slice(1, -1).split("\"\"").join("\"");
+    }
+    return seg;
 }
 
 // Every strategy in `path` and the folders below it, in list order.
@@ -407,7 +432,7 @@ function folderRow(core, path, depth, all) {
     head.setAttribute("aria-expanded", shut ? "false" : "true");
     head.title = path;
     head.appendChild(el("span", "strategy-caret", shut ? "\u25B8" : "\u25BE"));
-    head.appendChild(el("span", "strategy-folder-name", segs[segs.length - 1]));
+    head.appendChild(el("span", "strategy-folder-name", segmentName(segs[segs.length - 1])));
     var inside = folderStrategies(core, path);
     head.appendChild(el("span", "strategy-folder-count", String(inside.length)));
     row.appendChild(head);

@@ -9,6 +9,7 @@ fn ready(trading: Option<bool>, auto_detect: Option<bool>) -> CoreRunState {
         auto_detect,
         trading,
         trading_confirmed: true,
+        trading_acks: 0,
     }
 }
 
@@ -53,6 +54,7 @@ fn confirmed_same_state_is_already() {
 fn unconfirmed_same_state_is_sent() {
     let trading_stale = CoreRunState {
         trading_confirmed: false,
+        trading_acks: 0,
         ..ready(Some(true), None)
     };
     assert_eq!(

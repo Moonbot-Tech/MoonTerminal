@@ -283,7 +283,7 @@ impl PreparedFilter {
     pub fn folder_path_matches(&self, path: &str) -> bool {
         self.query.as_ref().is_some_and(|query| {
             query.has_positive()
-                && strategy_path::path_segments(path).any(|name| query.matches(name))
+                && strategy_path::path_segments(path).any(|name| query.matches(&name))
         })
     }
 

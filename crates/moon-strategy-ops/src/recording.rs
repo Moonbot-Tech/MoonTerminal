@@ -11,6 +11,12 @@ use crate::{
 
 pub mod golden;
 
+/// Request UID [`RecordingCore`] returns for every Start, so a test can address its receipt.
+pub const START_REQUEST_UID: u64 = 0x5A47;
+
+/// Request UID [`RecordingCore`] returns for every Stop.
+pub const STOP_REQUEST_UID: u64 = 0x5709;
+
 /// One wire invocation and its complete payload, in golden output order.
 #[derive(Debug)]
 pub enum WireCall {
@@ -261,15 +267,15 @@ impl StrategyWire for RecordingCore {
     }
 
     /// Start checked strategies.
-    fn start(&self) -> Result<(), MoonClientError> {
+    fn start(&self) -> Result<u64, MoonClientError> {
         self.calls.borrow_mut().push(WireCall::Start);
-        Ok(())
+        Ok(START_REQUEST_UID)
     }
 
     /// Stop checked strategies.
-    fn stop(&self) -> Result<(), MoonClientError> {
+    fn stop(&self) -> Result<u64, MoonClientError> {
         self.calls.borrow_mut().push(WireCall::Stop);
-        Ok(())
+        Ok(STOP_REQUEST_UID)
     }
 }
 
