@@ -124,6 +124,9 @@ pub struct TicksAxisLayout {
     pub wr_worse_pct: Option<f64>,
     /// Strategy fields the search holds at their base value — the unticked grid rows.
     pub locked: Vec<String>,
+    /// Last field chosen by name for the single-field search, independent of its checkbox.
+    #[serde(deserialize_with = "de_lenient")]
+    pub selected_field: Option<String>,
     /// The model's own settings.
     pub model: crate::db::tuner::ticks::ModelSettings,
     /// Whether the trade pane under the deal table is open.

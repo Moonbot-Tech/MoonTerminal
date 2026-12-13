@@ -187,7 +187,7 @@ impl AnalyticsView {
             all_tip.push_str(&format!("\n\n{estimate}"));
         }
         let model = PickBarModel {
-            one_enabled: loaded && !running && !too_few && self.ticks.sel_field.is_some(),
+            one_enabled: loaded && !running && !too_few && self.ticks.active_field().is_some(),
             all_enabled: loaded && !running && !too_few,
             one_tip,
             all_tip,

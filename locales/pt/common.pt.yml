@@ -65,7 +65,7 @@ common.mixed_values: "valores mistos"
 
 # Second part of every strategy-name search tooltip (Strategies tree, Analytics, Report): the one
 # shared query syntax with examples.
-common.strategy_query_syntax: "Vírgula = OU, espaço = E, !palavra = excluir. Não diferencia maiúsculas.\nEMA, Hook — nomes com EMA ou Hook\ndrops 1m — nomes com drops e 1m\nshort !test — nomes com short, sem test"
+common.strategy_query_syntax: "Vírgula = OU, espaço = E, !palavra = excluir. Não diferencia maiúsculas.\nEMA, Hook — nomes com EMA ou Hook\ndrops 1m — nomes com drops e 1m\nshort !test — nomes com short, sem test\n? corresponde a um caractere e * a zero ou mais.\n[????] busca quatro caracteres entre colchetes, [*] qualquer tamanho.\nUse \\? ou \\* para buscar os próprios símbolos."
 
 # The button that writes a staged change and keeps its surface open.
 common.apply: "Aplicar"

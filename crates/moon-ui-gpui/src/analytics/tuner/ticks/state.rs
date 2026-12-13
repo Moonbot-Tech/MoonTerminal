@@ -690,7 +690,7 @@ pub(in crate::analytics) struct TicksState {
     /// Persisted.
     pub(in crate::analytics::tuner) steps: String,
     /// The field "Search" on one field varies — the one whose name was clicked last.
-    pub(in crate::analytics::tuner) sel_field: Option<&'static str>,
+    pub(super) selected_field: Option<String>,
     /// The search settings, as typed; all but the minimum trades persist.
     pub(in crate::analytics::tuner) iters: String,
     pub(in crate::analytics::tuner) min_trades: String,
@@ -949,7 +949,7 @@ impl Default for TicksState {
             locked: HashSet::new(),
             ranges: BTreeMap::new(),
             steps: String::new(),
-            sel_field: None,
+            selected_field: None,
             iters: String::new(),
             min_trades: String::new(),
             train_pct: TICKS_DEFAULT_TRAIN,
@@ -1094,6 +1094,7 @@ impl TicksState {
             .map(|n| n.to_string())
             .unwrap_or_default();
         self.locked = saved.locked.iter().cloned().collect();
+        self.selected_field.clone_from(&saved.selected_field);
         self.trade.open = saved.trade_open;
         self.keep_corridor = !saved.allow_closer_corridor;
         self.screen_entry = !saved.exit_under_every_entry;
@@ -1103,6 +1104,28 @@ impl TicksState {
             .map(|n| n.to_string())
             .unwrap_or_default();
         self.ranges = saved.ranges.clone();
+    }
+
+    /// Keep a user's choice across scopes, but only offer a field present and usable now.
+    pub(super) fn active_field(&self) -> Option<&'static str> {
+        let key = self.selected_field.as_deref()?;
+        let data = self.data.data()?;
+        data.grid
+            .iter()
+            .flat_map(super::sections::GridSection::knobs)
+            .find(|knob| knob.key == key && super::grid::knob_ticks(knob, data.entry_modelled()))
+            .map(|knob| knob.key)
+    }
+
+    /// Only change the requested rows. Hidden fields keep their saved checkbox state.
+    pub(super) fn set_checked(&mut self, fields: &[&str], on: bool) {
+        for &key in fields {
+            if on {
+                self.locked.remove(key);
+            } else {
+                self.locked.insert(key.to_owned());
+            }
+        }
     }
 
     /// Which kinds these ticks and В1 owe their entry order's life, as `entry_tape.rs` bits.
@@ -1139,6 +1162,7 @@ impl TicksState {
             dd_worse_pct: super::risk::typed_pct(&self.dd_worse_pct),
             wr_worse_pct: super::risk::typed_pct(&self.wr_worse_pct),
             locked,
+            selected_field: self.selected_field.clone(),
             model: super::model_cfg::current(),
             trade_open: self.trade.open,
             allow_closer_corridor: !self.keep_corridor,

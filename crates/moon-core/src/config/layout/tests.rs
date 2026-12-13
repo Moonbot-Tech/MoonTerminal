@@ -2789,6 +2789,7 @@ fn the_ticks_axis_settings_round_trip_and_never_cost_the_layout() {
             dd_worse_pct: Some(12.5),
             wr_worse_pct: Some(35.0),
             locked: vec!["SellPrice".to_string()],
+            selected_field: Some("StopLoss".to_string()),
             trade_open: true,
             allow_closer_corridor: true,
             exit_under_every_entry: true,
@@ -2808,6 +2809,15 @@ fn the_ticks_axis_settings_round_trip_and_never_cost_the_layout() {
 
     let old: WindowLayout = toml::from_str("analytics_period = \"p-cur-month\"\n").unwrap();
     assert_eq!(old.analytics_ticks, None);
+
+    // A missing or malformed single-field choice must preserve the checkbox selection.
+    for extra in ["", "selected_field = 123"] {
+        let text = format!("[analytics_ticks]\nlocked = ['SellPrice']\n{extra}");
+        let layout: WindowLayout = toml::from_str(&text).unwrap();
+        let ticks = layout.analytics_ticks.unwrap();
+        assert_eq!(ticks.locked, ["SellPrice"]);
+        assert_eq!(ticks.selected_field, None);
+    }
 
     // A block written before the corridor switch existed keeps the guard on.
     let before: WindowLayout =

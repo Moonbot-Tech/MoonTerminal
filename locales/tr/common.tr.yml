@@ -65,7 +65,7 @@ common.mixed_values: "karışık değerler"
 
 # Second part of every strategy-name search tooltip (Strategies tree, Analytics, Report): the one
 # shared query syntax with examples.
-common.strategy_query_syntax: "Virgül = VEYA, boşluk = VE, !sözcük = hariç tut. Büyük/küçük harf duyarsız.\nEMA, Hook — adında EMA veya Hook geçenler\ndrops 1m — adında drops ve 1m geçenler\nshort !test — adında short geçen, test geçmeyenler"
+common.strategy_query_syntax: "Virgül = VEYA, boşluk = VE, !sözcük = hariç tut. Büyük/küçük harf duyarsız.\nEMA, Hook — adında EMA veya Hook geçenler\ndrops 1m — adında drops ve 1m geçenler\nshort !test — adında short geçen, test geçmeyenler\n? tek bir karakterle, * sıfır veya daha fazla karakterle eşleşir.\n[????] köşeli parantez içinde dört karakter, [*] herhangi bir uzunluk arar.\nİşaretlerin kendisini aramak için \\? veya \\* yazın."
 
 # The button that writes a staged change and keeps its surface open.
 common.apply: "Uygula"

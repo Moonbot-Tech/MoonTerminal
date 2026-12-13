@@ -869,6 +869,40 @@ fn the_axis_settings_restore_what_they_saved() {
     assert_eq!(state.saved().seed, None);
 }
 
+/// A fresh window restores row and group ticks independently of the single-field choice.
+#[test]
+fn parameter_selection_survives_restart_and_scope_changes() {
+    let mut state = TicksState::default();
+    state.set_checked(&["UseStopLoss", "StopLoss", "UseTrailing"], false);
+    state.set_checked(&["StopLoss"], true);
+    state.selected_field = Some("UseTrailing".into());
+    let saved = state.saved();
+    assert_eq!(saved.locked, ["UseStopLoss", "UseTrailing"]);
+
+    let mut back = TicksState::default();
+    back.restore(&saved);
+    assert_eq!(back.locked, state.locked);
+    assert_eq!(back.active_field(), None);
+    let scope = |key| {
+        let knob = moon_core::db::tuner::ticks::TICK_PARAMS
+            .iter()
+            .find(|knob| knob.key == key)
+            .unwrap();
+        TicksData {
+            grid: super::super::sections::layout(&[], &[knob], &Default::default()).into(),
+            ..Default::default()
+        }
+    };
+    back.data.apply(Ok(scope("StopLoss")));
+    assert_eq!(back.active_field(), None);
+    back.set_checked(&["StopLoss"], false);
+    back.data.apply(Ok(scope("UseTrailing")));
+    assert_eq!(back.active_field(), Some("UseTrailing"));
+    assert!(back.locked.contains("UseTrailing"));
+    back.set_checked(&["StopLoss", "UseTrailing", "UseStopLoss"], true);
+    assert!(back.saved().locked.is_empty());
+}
+
 /// A reload carries what the last load judged only for the same trade with the same stamps and
 /// prices; a row rewritten under its uid is judged again.
 #[test]

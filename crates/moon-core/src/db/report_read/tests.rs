@@ -3772,8 +3772,8 @@ const PARITY_TRADES: [(&str, i64, Option<i64>); 10] = [
 /// Strategy names of core 1 in the parity fixture, keyed by the coin label of the trade run by
 /// that strategy (strategy ids are 1..=6 in this order).
 const PARITY_NAMES: [(&str, &str); 6] = [
-    ("EMA", "EMA_Fast"),
-    ("HOOK", "Hook_M1"),
+    ("EMA", "EMA_Fast [AB12]"),
+    ("HOOK", "Hook_M1 [Я7]"),
     ("CYR", "Стратегия_1"),
     ("LIT", "100%_a\\b"),
     ("STR", "Straße_x"),
@@ -3790,7 +3790,16 @@ const PARITY_ALL: &[&str] = &[
 ///
 /// A positive query drops manual, sid-0, unknown-strategy and other-core rows; an exclusion-only
 /// query keeps them; a mask with no word selects everything.
-const PARITY_CASES: [(&str, &[&str]); 13] = [
+const PARITY_CASES: [(&str, &[&str]); 17] = [
+    ("[????]", &["EMA"]),
+    ("[*]", &["EMA", "HOOK"]),
+    ("h*k [??], [a???] !ema", &["HOOK"]),
+    (
+        "![*]",
+        &[
+            "CYR", "LIT", "STR", "TST", "MAN0", "MANNULL", "UNK", "OTHER",
+        ],
+    ),
     ("ema", &["EMA"]),
     ("ema, hook", &["EMA", "HOOK"]),
     ("СТРАТЕГИЯ", &["CYR"]),

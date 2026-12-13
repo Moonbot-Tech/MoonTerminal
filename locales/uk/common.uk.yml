@@ -65,7 +65,7 @@ common.mixed_values: "різні значення"
 
 # Second part of every strategy-name search tooltip (Strategies tree, Analytics, Report): the one
 # shared query syntax with examples.
-common.strategy_query_syntax: "Кома = АБО, пробіл = І, !слово = виключити. Регістр не важливий.\nEMA, Hook — назви з EMA або Hook\ndrops 1m — назви з drops і 1m\nshort !test — назви з short, без test"
+common.strategy_query_syntax: "Кома = АБО, пробіл = І, !слово = виключити. Регістр не важливий.\nEMA, Hook — назви з EMA або Hook\ndrops 1m — назви з drops і 1m\nshort !test — назви з short, без test\n? — один символ, * — будь-яка кількість символів, включно з нулем.\n[????] — чотири символи в дужках, [*] — довільна довжина.\nЩоб знайти самі знаки, введіть \\? або \\*."
 
 # The button that writes a staged change and keeps its surface open.
 common.apply: "Застосувати"

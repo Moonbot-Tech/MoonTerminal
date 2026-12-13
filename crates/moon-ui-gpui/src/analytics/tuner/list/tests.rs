@@ -96,7 +96,7 @@ fn unpublished_core_names_do_not_invalidate_a_settled_width() {
 fn key_over(base: usize) -> VisibleKey {
     VisibleKey {
         base,
-        search_lower: String::new(),
+        search: String::new(),
         kind: None,
         lists: StratListFilter::All,
         active_only: false,
@@ -167,7 +167,7 @@ fn conditions_empty_message_requires_rows_restorable_by_its_reset() {
         let mut state = key();
         state.conditions.push(numeric.clone());
         match cause {
-            "search" => state.search_lower = "absent".into(),
+            "search" => state.search = "absent".into(),
             "auto-pending" => state.auto.filter = AutoFilter::Found,
             _ => state.ready.filter = ReadyFilter::Can,
         }
@@ -238,7 +238,7 @@ fn the_memo_is_reused_only_while_nothing_changed() {
 
     // Every filter input, one at a time.
     let mut k = key();
-    k.search_lower = "btc".into();
+    k.search = "btc".into();
     assert!(!memo_is_fresh(cached.as_ref(), &k), "search");
     let mut k = key();
     k.kind = Some("MoonShot".into());
@@ -307,9 +307,26 @@ fn search_and_kind_select_by_index() {
         g("BTC short", "MoonHook", Some(2), 0, 3.0),
     ];
     let mut k = key();
-    k.search_lower = "btc".into();
+    k.search = "btc".into();
     assert_eq!(filter_sort_indices(&all, &k).0, vec![0, 2]);
     k.kind = Some("MoonHook".into());
+    assert_eq!(filter_sort_indices(&all, &k).0, vec![2]);
+}
+
+/// The tuner's local search follows the same mask syntax as the Analytics toolbar.
+#[test]
+fn strategy_name_masks_match_tags_in_the_tuner_list() {
+    let all = vec![
+        g("Long [АБ12]", "A", Some(2), 0, 1.0),
+        g("Long [X]", "B", Some(2), 0, 2.0),
+        g("Long", "A", Some(2), 0, 3.0),
+    ];
+    let mut k = key();
+    k.search = "[????]".into();
+    assert_eq!(filter_sort_indices(&all, &k).0, vec![0]);
+    k.search = "[*] ![x]".into();
+    assert_eq!(filter_sort_indices(&all, &k).0, vec![0]);
+    k.search = "![*]".into();
     assert_eq!(filter_sort_indices(&all, &k).0, vec![2]);
 }
 
@@ -396,9 +413,9 @@ fn enabled_availability_matches_the_filtered_candidates() {
     let mut k = key();
     k.active_only = true;
     assert_eq!(filter_sort_indices(&all, &k), (vec![0], true, 1));
-    k.search_lower = "unknown".into();
+    k.search = "unknown".into();
     assert_eq!(filter_sort_indices(&all, &k), (vec![1], false, 1));
-    k.search_lower.clear();
+    k.search.clear();
     k.kind = Some("Unknown".into());
     assert_eq!(filter_sort_indices(&all, &k), (vec![1], false, 1));
     k.kind = None;
@@ -455,7 +472,7 @@ fn the_counter_denominator_ignores_only_the_auto_filter() {
     let (all, view) = auto_rows();
     let mut k = key();
     k.auto = view;
-    k.search_lower = "n".into();
+    k.search = "n".into();
     let (idx, _, pool) = filter_sort_indices(&all, &k);
     assert_eq!((idx.len(), pool), (3, 3));
     for filter in [AutoFilter::Found, AutoFilter::Confirmed] {
@@ -636,7 +653,7 @@ fn the_readiness_pass_counts_the_rows_the_list_would_draw_first() {
 fn key_with(k: &VisibleKey) -> VisibleKey {
     VisibleKey {
         base: k.base,
-        search_lower: k.search_lower.clone(),
+        search: k.search.clone(),
         kind: k.kind.clone(),
         lists: k.lists,
         active_only: k.active_only,
@@ -670,7 +687,7 @@ fn bench_s_tuner_list_filter_2k() {
         })
         .collect();
     let mut key = key_over(all.len());
-    key.search_lower = "unit_".into();
+    key.search = "unit_".into();
     key.active_only = true;
     key.sort = Some((SORT_NAME.into(), false));
     crate::test_support::bench::measure(

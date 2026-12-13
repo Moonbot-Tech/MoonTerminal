@@ -137,7 +137,69 @@ fn words_past_the_cap_are_dropped() {
     assert!(!hit(&repeated, &words(63).join(" ")));
 }
 
-/// SQL `LIKE` wildcards and the escape character are plain text in this syntax.
+/// Bracketed tags may occur anywhere, but two shorter tags never form one long tag.
+#[test]
+fn wildcards_match_one_tag_at_a_time() {
+    for (mask, name, expected) in [
+        ("[????]", "Fast [AB12] long", true),
+        ("[????]", "[АБв💡]", true),
+        ("[????]", "[ABC]", false),
+        ("[????]", "[ABCDE]", false),
+        ("[????]", "[A][B]", false),
+        ("[????]", "AB12", false),
+        ("[A???]", "[x123] [a123]", true),
+        ("[??-??]", "[AB-12]", true),
+        ("[*]", "test []", true),
+        ("[*]", "[a b c]", true),
+        ("[*]", "test [abc", false),
+        ("[A*B]", "[a1][2b]", false),
+        ("[A*B]", "[a1][a2b]", true),
+        ("[?][*]", "[A][BC]", true),
+        ("[A*]*[Z?]", "[A1] middle [Z2]", true),
+        ("[*]", "[]", true),
+        ("[*]", "plain", false),
+        ("[?]", "[ß]", true),
+        ("[??]", "[ß]", false),
+        ("[SS?]", "[ßx]", true),
+    ] {
+        assert_eq!(hit(mask, name), expected, "{mask:?} in {name:?}");
+    }
+}
+
+/// Mixed masks keep the same OR, AND and exclusion rules as plain words.
+#[test]
+fn wildcards_compose_with_the_query_grammar() {
+    let mask = "dr**ps [????], H?ok !t*st";
+    assert!(hit(mask, "[1234] Drops"));
+    assert!(hit(mask, "drps [abcd]"));
+    assert!(!hit(mask, "Drops"));
+    assert!(hit(mask, "Hook"));
+    assert!(!hit(mask, "Hook TEST"));
+    assert!(hit("a*b*c", "a x b y c"));
+    assert!(!hit("a*b*c", "acb"));
+    assert!(hit("??*", "abc"));
+    assert!(!hit("??*", "a"));
+    assert!(hit("**X**", "x"));
+    assert!(StrategyQuery::parse("A*B").matches_folded("a b"));
+    assert!(!hit("![*]", "[test]"));
+    assert!(hit("![*]", "manual"));
+    assert!(hit("*", ""));
+}
+
+/// Find All by Name must never broaden a literal name into a mask.
+#[test]
+fn escaped_wildcards_are_literal() {
+    assert!(hit(r"[\*]", "[*]"));
+    assert!(!hit(r"[\*]", "[abc]"));
+    assert!(hit(r"a\?*", "a?b"));
+    assert!(!hit(r"a\?*", "abc"));
+    let phrase = StrategyQuery::phrase_for_name(r"Q? [*] a\*b");
+    assert_eq!(phrase, r"Q\? [\*] a\\\*b");
+    assert!(hit(&phrase, r"Q? [*] a\*b"));
+    assert!(!hit(&phrase, r"Q1 [x] a\*b"));
+}
+
+/// SQL `LIKE` wildcards and an ordinary backslash are plain text in this syntax.
 #[test]
 fn percent_underscore_and_backslash_are_literal() {
     assert!(hit("%", "100% sure"));

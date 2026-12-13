@@ -551,6 +551,11 @@ Profit Monitor and Settings core order keep their own layout/settings preference
 map does not duplicate those authorities. All compare-then-dirty writes go through the existing
 debounced layout worker and the final quit flush.
 
+The Entry/Exit tuner keeps its checkbox choices in `analytics_ticks.locked` (the unchecked
+field keys) and its single-field search target in `analytics_ticks.selected_field`. Both
+survive restarts. A group toggle affects only its available fields. The single-field action
+uses the saved key only when the current grid and entry method support it.
+
 `ReportPanel` is a lightweight GPUI entity: its SQLite connection/schema, core list, columns, and
 saved display preferences load on the background executor and publish only into a still-live panel.
 Independent revision counters prevent a late result from replacing a value the user changed and
@@ -562,11 +567,14 @@ header widths.
 
 The group-owned Auto Report retains a separate strategy-name mask beside the exact strategy
 selector. It is applied to every core in the effective Auto scope (the complete Overview or one
-selected core) and combines conjunctively with exact keys. The Report and Analytics strategy-name
-masks and the Strategies tree search share `moon_core::strategy_query` (comma = OR, space = AND
-within a term, `!word` excludes); SQL reads call it through the registered
-`mt_strategy_name_match` function (one bound value, no `LIKE`), and an exclusion-only query keeps
-rows without strategy metadata. The Report applies it through the shared `ReportFilter`, so rows,
+selected core) and combines conjunctively with exact keys. Report, Analytics, the tuner's local
+name filter, Orders and the Strategies tree share `moon_core::strategy_query` (comma = OR, space = AND within a term,
+`!word` excludes). Each word searches anywhere in the name. `?` consumes one Unicode character
+and `*` zero or more. Inside literal brackets they stay within a single tag, so `[????]` finds
+`[AB12]` but skips `[A][B]`. Use `\?`, `\*` and `\\` for the literal symbols.
+Analytics calls `mt_strategy_name_match` in SQL and Report resolves matching strategy ids
+once per read. An exclusion-only query keeps rows without strategy metadata.
+The Report applies it through the shared `ReportFilter`, so rows,
 totals, stale-result identity, and export cannot diverge. The Strategies tree prunes its selection
 to the rows the filter shows, with the search prune debounced until the text settles. Strategy catalog discovery clears all three
 strategy predicates and therefore never self-locks under any of them.
