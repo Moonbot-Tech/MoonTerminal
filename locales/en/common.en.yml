@@ -65,7 +65,7 @@ common.mixed_values: "mixed values"
 
 # Second part of every strategy-name search tooltip (Strategies tree, Analytics, Report): the one
 # shared query syntax with examples.
-common.strategy_query_syntax: "Comma = OR, space = AND, !word = exclude. Case-insensitive.\nEMA, Hook — names with EMA or Hook\ndrops 1m — names with drops and 1m\nshort !test — names with short, without test"
+common.strategy_query_syntax: "Comma = OR, space = AND, !word = exclude. Case-insensitive.\nEMA, Hook — names with EMA or Hook\ndrops 1m — names with drops and 1m\nshort !test — names with short, without test\n? matches one character, * matches zero or more.\n[????] matches four characters in brackets, [*] any length.\nUse \\? or \\* to find the symbols themselves."
 
 # The button that writes a staged change and keeps its surface open.
 common.apply: "Apply"

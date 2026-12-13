@@ -121,8 +121,8 @@ pub(in crate::analytics) struct VisibleKey {
     /// Address of the current group slice, paired with explicit invalidation whenever
     /// `strategy_data` is replaced so allocator address reuse cannot preserve a stale result.
     base: usize,
-    /// The search box, folded once here rather than per row on every render.
-    search_lower: String,
+    /// Keep the raw query in the cache key. Only a cache miss needs to parse it.
+    search: String,
     kind: Option<String>,
     lists: StratListFilter,
     active_only: bool,
@@ -187,16 +187,13 @@ pub(in crate::analytics) fn filter_sort_indices(
     all: &[GroupStat],
     key: &VisibleKey,
 ) -> (Vec<usize>, bool, usize) {
-    let q = key.search_lower.as_str();
+    let query = moon_core::strategy_query::StrategyQuery::parse(&key.search);
     // Type and name are always known from the report groups, so apply them before filters that
     // depend on the optional strategies replica.
     let base: Vec<usize> = all
         .iter()
         .enumerate()
-        .filter(|(_, g)| {
-            key.kind.as_ref().is_none_or(|t| &g.kind == t)
-                && (q.is_empty() || g.name.to_lowercase().contains(q))
-        })
+        .filter(|(_, g)| key.kind.as_ref().is_none_or(|t| &g.kind == t) && query.matches(&g.name))
         .map(|(i, _)| i)
         .collect();
     // The coin-list views need the strategies DB to say anything: without it every
@@ -438,7 +435,7 @@ impl AnalyticsView {
     pub(super) fn strat_visible_key(&self, all: &[GroupStat]) -> VisibleKey {
         VisibleKey {
             base: all.as_ptr() as usize,
-            search_lower: self.strat_search.trim().to_lowercase(),
+            search: self.strat_search.trim().to_owned(),
             kind: self.strat_type.clone(),
             lists: self.strat_lists,
             active_only: self.strat_active_only,
@@ -579,12 +576,19 @@ impl AnalyticsView {
             .items_center()
             .when(!design::is_facet(cx), |el| el.bg(moon(p.table_head)))
             .child(
-                div().flex_1().min_w(design::ui_px(cx, 120.0)).child(
-                    MoonInput::new("an-strat-search")
-                        .state(&search)
-                        .placeholder(t!("analytics.strat.search_ph").to_string())
-                        .size(design::INPUT_SIZE),
-                ),
+                div()
+                    .id("an-strat-search-tip")
+                    .flex_1()
+                    .min_w(design::ui_px(cx, 120.0))
+                    .tooltip(crate::panels::common::text_tooltip(
+                        crate::panels::common::strategy_query_tip(t!("analytics.strat.search_ph")),
+                    ))
+                    .child(
+                        MoonInput::new("an-strat-search")
+                            .state(&search)
+                            .placeholder(t!("analytics.strat.search_ph").to_string())
+                            .size(design::INPUT_SIZE),
+                    ),
             )
             .child(self.strat_type_menu(cx))
             .child(self.strat_lists_menu(cx))

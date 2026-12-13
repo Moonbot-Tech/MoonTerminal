@@ -34,6 +34,9 @@ fn strategy_names_and_exclusion_only_queries_keep_their_semantics() {
     for (query, name, path, expected) in [
         ("needle", "Needle Strategy", "Other", true),
         ("needle", "Other", "Other", false),
+        ("[????]", "Fast [AB12]", "Other", true),
+        ("[????]", "Fast [AB]", "Other", false),
+        ("![*]", "Fast [AB]", "Other", false),
         ("!test", "Test Strategy", "Production", false),
         ("!test", "Live Strategy", "Test", true),
         ("needle !test", "Test Strategy", "Needle/Child", true),

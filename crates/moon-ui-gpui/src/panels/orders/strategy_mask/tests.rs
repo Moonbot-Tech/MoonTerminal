@@ -43,6 +43,10 @@ fn the_mask_reads_the_shared_query_grammar() {
     // `%` and `_` are ordinary characters, not SQL wildcards.
     assert!(!keeps(&drops, "dr%ps"));
     assert!(keeps(&row(7, "a_b%c"), "_b%"));
+    let tagged = row(7, "Drops [AB12]");
+    assert!(keeps(&tagged, "[????]"));
+    assert!(!keeps(&tagged, "[???]"));
+    assert!(!keeps(&tagged, "![*]"));
 }
 
 /// A positive word hides an order whose Name cell shows a dash, and an exclusion-only mask keeps

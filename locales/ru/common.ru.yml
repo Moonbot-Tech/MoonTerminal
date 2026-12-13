@@ -65,7 +65,7 @@ common.mixed_values: "разные значения"
 
 # Second part of every strategy-name search tooltip (Strategies tree, Analytics, Report): the one
 # shared query syntax with examples.
-common.strategy_query_syntax: "Запятая = ИЛИ, пробел = И, !слово = исключить. Регистр не важен.\nEMA, Hook — названия с EMA или с Hook\ndrops 1m — названия с drops и 1m\nshort !test — названия с short, но без test"
+common.strategy_query_syntax: "Запятая = ИЛИ, пробел = И, !слово = исключить. Регистр не важен.\nEMA, Hook — названия с EMA или с Hook\ndrops 1m — названия с drops и 1m\nshort !test — названия с short, но без test\n? — один символ, * — любое число символов, включая ноль.\n[????] — четыре символа в скобках, [*] — любая длина.\nДля поиска самих знаков введите \\? или \\*."
 
 # The button that writes a staged change and keeps its surface open.
 common.apply: "Применить"

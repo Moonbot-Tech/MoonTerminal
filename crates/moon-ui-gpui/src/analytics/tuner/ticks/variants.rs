@@ -409,7 +409,7 @@ impl AnalyticsView {
             return (status.clone(), status);
         }
         let data = self.ticks.data.data();
-        let one = match self.ticks.sel_field {
+        let one = match self.ticks.active_field() {
             Some(key) => t!("analytics.ticks.suggest_one_tip", field = key).to_string(),
             None => t!("analytics.ticks.suggest_one_none").to_string(),
         };
@@ -530,7 +530,7 @@ impl AnalyticsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(key) = self.ticks.sel_field {
+        if let Some(key) = self.ticks.active_field() {
             self.ticks_run_search(Some(key), window, cx);
         }
     }

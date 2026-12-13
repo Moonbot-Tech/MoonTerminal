@@ -65,7 +65,7 @@ common.mixed_values: "giá trị khác nhau"
 
 # Second part of every strategy-name search tooltip (Strategies tree, Analytics, Report): the one
 # shared query syntax with examples.
-common.strategy_query_syntax: "Dấu phẩy = HOẶC, cách = VÀ, !từ = loại trừ. Không phân biệt hoa thường.\nEMA, Hook — tên có EMA hoặc Hook\ndrops 1m — tên có drops và 1m\nshort !test — tên có short, không có test"
+common.strategy_query_syntax: "Dấu phẩy = HOẶC, cách = VÀ, !từ = loại trừ. Không phân biệt hoa thường.\nEMA, Hook — tên có EMA hoặc Hook\ndrops 1m — tên có drops và 1m\nshort !test — tên có short, không có test\n? khớp với một ký tự, * khớp với không hoặc nhiều ký tự.\n[????] tìm bốn ký tự trong ngoặc vuông, [*] không giới hạn độ dài.\nNhập \\? hoặc \\* để tìm chính các ký hiệu này."
 
 # The button that writes a staged change and keeps its surface open.
 common.apply: "Áp dụng"

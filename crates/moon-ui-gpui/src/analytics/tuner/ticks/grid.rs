@@ -420,6 +420,7 @@ impl AnalyticsView {
         let scoped = data.as_ref().is_some_and(|d| !d.kinds.is_empty());
         let mut noted: Vec<ParamGroup> = Vec::new();
         let mut first = true;
+        let sel = self.ticks.active_field();
         for section in sections.iter().filter(|s| !scoped || !s.rows.is_empty()) {
             grid = grid.child(self.ticks_section_header(
                 section,
@@ -433,7 +434,6 @@ impl AnalyticsView {
             // A folded section keeps one row in sight: the field selected for "Search", so what
             // the button would search is never hidden.
             let open = self.ticks.open_sections.contains(&section.section);
-            let sel = self.ticks.sel_field;
             // The knobs filed among the other group's are marked, so a search of one group does
             // not read as leaving the whole section alone.
             let odd = section.minority_group();
@@ -446,7 +446,15 @@ impl AnalyticsView {
                 grid = grid.child(match row.role {
                     RowRole::Knob(knob) if knob_live(knob, entry_on) => {
                         let odd = odd.filter(|group| *group == knob.group);
-                        self.ticks_field_row(knob.key, odd, now, appearance, window, cx)
+                        self.ticks_field_row(
+                            knob.key,
+                            sel == Some(knob.key),
+                            odd,
+                            now,
+                            appearance,
+                            window,
+                            cx,
+                        )
                     }
                     role => {
                         self.ticks_fixed_row(&row.key, role, now, data.as_deref(), appearance, cx)
@@ -478,17 +486,11 @@ impl AnalyticsView {
         super::super::layout::parameters(fixed, body, p, window, cx)
     }
 
-    /// Tick or untick every field the grid shows — the header's tick. Unticked is held by the
+    /// Apply a row, section or header checkbox change. Unticked fields are held by the
     /// search at В1's value where В1 has one, else at the strategy's, but for a value a switch
     /// the variant turns on needs (`search::deps`).
-    fn ticks_set_all(&mut self, fields: &[&'static str], on: bool, cx: &mut Context<Self>) {
-        for key in fields {
-            if on {
-                self.ticks.locked.remove(*key);
-            } else {
-                self.ticks.locked.insert((*key).to_string());
-            }
-        }
+    fn ticks_set_checked(&mut self, fields: &[&'static str], on: bool, cx: &mut Context<Self>) {
+        self.ticks.set_checked(fields, on);
         self.persist_ticks_settings(cx);
         self.ticks_sync_entry_tape(cx);
         cx.notify();
@@ -553,7 +555,7 @@ impl AnalyticsView {
                             let keys = keys.clone();
                             move |on: &bool, _w, app| {
                                 let on = *on;
-                                view.update(app, |this, cx| this.ticks_set_all(&keys, on, cx));
+                                view.update(app, |this, cx| this.ticks_set_checked(&keys, on, cx));
                             }
                         }),
                 ),
@@ -572,7 +574,7 @@ impl AnalyticsView {
                     .when(!keys.is_empty(), |el| {
                         el.cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.ticks_set_all(&keys, !(all_on || some_on), cx);
+                                this.ticks_set_checked(&keys, !(all_on || some_on), cx);
                             }))
                     }),
             )
@@ -817,7 +819,7 @@ impl AnalyticsView {
                             let keys = keys.clone();
                             move |on: &bool, _w, app| {
                                 let on = *on;
-                                view.update(app, |this, cx| this.ticks_set_all(&keys, on, cx));
+                                view.update(app, |this, cx| this.ticks_set_checked(&keys, on, cx));
                             }
                         }),
                 ),
@@ -913,6 +915,7 @@ impl AnalyticsView {
     fn ticks_field_row(
         &mut self,
         key: &'static str,
+        selected: bool,
         odd: Option<ParamGroup>,
         now: Option<NowValue>,
         appearance: GridAppearance,
@@ -924,7 +927,6 @@ impl AnalyticsView {
             palette: p,
         } = appearance;
         let read = super::model_cfg::current().entry_method.reads(key);
-        let selected = self.ticks.sel_field == Some(key);
         let on = !self.ticks.locked.contains(key);
         let input = self.ticks_cell_input(key, window, cx);
         let is_number = moon_core::db::tuner::ticks::TICK_PARAMS
@@ -939,24 +941,15 @@ impl AnalyticsView {
                     .on_change({
                         let view = cx.entity();
                         move |on: &bool, _w, app| {
-                            let on = *on;
-                            view.update(app, |this, cx| {
-                                if on {
-                                    this.ticks.locked.remove(key);
-                                } else {
-                                    this.ticks.locked.insert(key.to_string());
-                                }
-                                this.persist_ticks_settings(cx);
-                                this.ticks_sync_entry_tape(cx);
-                                cx.notify();
-                            });
+                            view.update(app, |this, cx| this.ticks_set_checked(&[key], *on, cx));
                         }
                     }),
             ))
             .into_any_element(),
             name: (field_name_el(key, selected, read, odd, p).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    this.ticks.sel_field = Some(key);
+                    this.ticks.selected_field = Some(key.to_owned());
+                    this.persist_ticks_settings(cx);
                     cx.notify();
                 },
             )))
@@ -970,9 +963,7 @@ impl AnalyticsView {
                         }),
                         |el, value| {
                             el.on_click(cx.listener(move |this, _, _, cx| {
-                                this.ticks.locked.insert(key.to_string());
-                                this.persist_ticks_settings(cx);
-                                this.ticks_sync_entry_tape(cx);
+                                this.ticks_set_checked(&[key], false, cx);
                                 this.ticks_set_cell(key, value.clone(), cx);
                             }))
                         },
