@@ -83,7 +83,6 @@ pub enum MarketProbeReceipt {
     Failed(String),
     Unknown(String),
     StatsBusy,
-    StatsBlocked,
 }
 
 /// Transport and identity evidence held only for the lifetime of a bounded probe.

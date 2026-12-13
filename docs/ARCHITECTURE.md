@@ -1656,9 +1656,9 @@ API, besides the two ticket readers `mcp/chart.rs` (`automation_report_chart`) a
 `mcp/history.rs` (`automation_strategy_history`), and only `mcp/capture.rs` controls log delivery;
 source-contract tests keep that boundary. Market stats and chart text start in the bridge and use
 the existing Station feed command/event owner. The receipt helper holds a bounded scoped channel
-and opaque connection evidence. Stats retain one in-flight SDK request through silence or a
-same-client reconnect. A typed late completion drains its quarantine, and ordinary SDK client
-replacement discards it. Chart diagnostics lease the regular chart-text selector, then restore its
+and opaque connection evidence. Stats keep one in-flight SDK request per client and settle it
+only from the completion carrying its SDK request UID; a deadline or a connection loss answers
+unknown and frees the slot, so a late reply cannot settle a later request. Chart diagnostics lease the regular chart-text selector, then restore its
 latest coordinator intent. Catalogue, detect, depth and market history reads project retained data.
 Trading and strategy writes enter the existing per-core feed queue. A preview is validated
 again there. Applying a retained preview twice cannot dispatch twice; an expired/evicted ID is

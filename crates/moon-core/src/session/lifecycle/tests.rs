@@ -588,7 +588,10 @@ fn retained_market_updates_wake_without_charts_or_backend_heartbeat() {
             included_funding: true,
             included_corr: true,
         }),
-        Event::Markets(MarketsEvent::StatsUpdated { count: 1 }),
+        Event::Markets(MarketsEvent::StatsUpdated {
+            request_uid: 1,
+            count: 1,
+        }),
         Event::CandlesSnapshot(CandlesSnapshotEvent::Ready {
             #[cfg(feature = "moonproto-diagnostics")]
             request_uid: 1,
@@ -610,6 +613,7 @@ fn retained_market_updates_wake_without_charts_or_backend_heartbeat() {
     }
     let unchanged = [
         Event::Markets(MarketsEvent::StatsRefreshFailed {
+            request_uid: 1,
             message: "offline".into(),
         }),
         Event::CandlesSnapshot(CandlesSnapshotEvent::Failed {

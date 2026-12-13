@@ -1,53 +1,77 @@
 use super::*;
 use std::sync::mpsc;
 
+/// A timed-out request frees the slot at once, and its late completion cannot settle the retry.
 #[test]
-fn agent_market_stats_quarantine_survives_timeout_until_the_old_event() {
+fn agent_market_stats_timeout_frees_the_slot_and_a_late_reply_settles_only_its_own_request() {
     let now = Instant::now();
     let (a, a_result) = mpsc::sync_channel(1);
     let mut probes = MarketProbes {
         stats: StatsSlot::Waiting {
             reply: a,
             deadline: now,
+            request_uid: 7,
         },
         ..Default::default()
     };
     probes.observe_stats(&[], now, "");
-    assert!(
-        matches!(probes.stats, StatsSlot::Quarantined),
-        "new request is refused while the old SDK result is possible"
-    );
-    probes.connection_lost();
-    assert!(matches!(probes.stats, StatsSlot::Quarantined));
-    assert_eq!(
-        a_result.try_recv().unwrap(),
-        MarketProbeReceipt::StatsBlocked
-    );
-    probes.observe_stats(
-        &[Event::Markets(MarketsEvent::StatsUpdated { count: 1 })],
-        now,
-        "",
-    );
     assert!(matches!(probes.stats, StatsSlot::Idle));
     assert!(matches!(
-        a_result.try_recv(),
-        Err(mpsc::TryRecvError::Disconnected)
+        a_result.try_recv().unwrap(),
+        MarketProbeReceipt::Unknown(_)
     ));
 
     let (b, b_result) = mpsc::sync_channel(1);
     probes.stats = StatsSlot::Waiting {
         reply: b,
         deadline: now + Duration::from_secs(1),
+        request_uid: 8,
     };
-    probes.observe_stats(
-        &[Event::Markets(MarketsEvent::StatsUpdated { count: 0 })],
-        now,
-        "",
-    );
+    let late = Event::Markets(MarketsEvent::StatsUpdated {
+        request_uid: 7,
+        count: 1,
+    });
+    probes.observe_stats(&[late], now, "");
+    assert!(matches!(
+        probes.stats,
+        StatsSlot::Waiting { request_uid: 8, .. }
+    ));
+    assert!(matches!(
+        b_result.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+
+    let own = Event::Markets(MarketsEvent::StatsUpdated {
+        request_uid: 8,
+        count: 0,
+    });
+    probes.observe_stats(&[own], now, "");
     let MarketProbeReceipt::Ready(ready) = b_result.try_recv().unwrap() else {
         panic!("ready expected");
     };
     assert_eq!(ready["rows_applied"], 0);
+    assert!(matches!(probes.stats, StatsSlot::Idle));
+}
+
+/// A lost connection answers the pending request and leaves the next one free to start.
+#[test]
+fn agent_market_stats_connection_loss_answers_unknown_and_frees_the_slot() {
+    let now = Instant::now();
+    let (reply, result) = mpsc::sync_channel(1);
+    let mut probes = MarketProbes {
+        stats: StatsSlot::Waiting {
+            reply,
+            deadline: now + Duration::from_secs(1),
+            request_uid: 3,
+        },
+        ..Default::default()
+    };
+    probes.connection_lost();
+    assert!(matches!(probes.stats, StatsSlot::Idle));
+    assert!(matches!(
+        result.try_recv().unwrap(),
+        MarketProbeReceipt::Unknown(_)
+    ));
 }
 
 #[test]
@@ -58,10 +82,12 @@ fn agent_market_stats_failure_distinguishes_the_sdk_failure_from_silence() {
         stats: StatsSlot::Waiting {
             reply,
             deadline: now + Duration::from_secs(1),
+            request_uid: 5,
         },
         ..Default::default()
     };
     let failed = Event::Markets(MarketsEvent::StatsRefreshFailed {
+        request_uid: 5,
         message: "unsupported".into(),
     });
     probes.observe_stats(&[failed], now, "");
@@ -69,6 +95,31 @@ fn agent_market_stats_failure_distinguishes_the_sdk_failure_from_silence() {
         result.try_recv().unwrap(),
         MarketProbeReceipt::Failed("unsupported".into())
     );
+}
+
+/// The own completion drained in the same pass as the expiry still answers Ready.
+#[test]
+fn agent_market_stats_completion_drained_with_the_expiry_still_counts() {
+    let now = Instant::now();
+    let (reply, result) = mpsc::sync_channel(1);
+    let mut probes = MarketProbes {
+        stats: StatsSlot::Waiting {
+            reply,
+            deadline: now,
+            request_uid: 9,
+        },
+        ..Default::default()
+    };
+    let own = Event::Markets(MarketsEvent::StatsUpdated {
+        request_uid: 9,
+        count: 4,
+    });
+    probes.observe_stats(&[own], now, "");
+    let MarketProbeReceipt::Ready(ready) = result.try_recv().unwrap() else {
+        panic!("ready expected");
+    };
+    assert_eq!(ready["rows_applied"], 4);
+    assert!(matches!(probes.stats, StatsSlot::Idle));
 }
 
 fn rows(market: &str, filters: Vec<String>) -> Event {
