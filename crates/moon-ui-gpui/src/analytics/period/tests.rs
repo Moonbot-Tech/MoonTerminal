@@ -12,15 +12,12 @@ fn utc_secs(year: i16, month: i8, day: i8, hour: i8, minute: i8, second: i8) -> 
 }
 
 /// Build a UTC timestamp out of a day and a clock time, the way the pickers hold their value.
-fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> chrono::NaiveDateTime {
-    chrono::NaiveDate::from_ymd_opt(year, month, day)
-        .expect("valid test date")
-        .and_hms_opt(hour, minute, 0)
-        .expect("valid test time")
+fn at(year: i16, month: i8, day: i8, hour: i8, minute: i8) -> jiff::civil::DateTime {
+    jiff::civil::DateTime::new(year, month, day, hour, minute, 0, 0).expect("valid test value")
 }
 
 /// Midnight of a day in UTC unix seconds.
-fn midnight(year: i32, month: u32, day: u32) -> i64 {
+fn midnight(year: i16, month: i8, day: i8) -> i64 {
     secs_of_dt(
         at(year, month, day, 0, 0),
         &jiff::tz::TimeZone::UTC,
@@ -39,8 +36,8 @@ fn midnight(year: i32, month: u32, day: u32) -> i64 {
 /// Returns:
 ///     Production `[from, to)` bounds resolved in UTC.
 fn custom_bounds(
-    from: Option<chrono::NaiveDateTime>,
-    to: Option<chrono::NaiveDateTime>,
+    from: Option<jiff::civil::DateTime>,
+    to: Option<jiff::civil::DateTime>,
     tomorrow: i64,
 ) -> (i64, i64) {
     zoned_custom_bounds(from, to, tomorrow, &jiff::tz::TimeZone::UTC)
@@ -193,10 +190,10 @@ fn last_month_persisted_id_round_trips_to_its_preset() {
 /// "04.08 – 04.08" to the single midnight minute and report an almost empty day.
 #[test]
 fn the_same_day_on_both_fields_spans_that_whole_day() {
-    // A picker value: MoonUI's field speaks chrono.
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 8, 4).expect("valid test date");
-    let from = day.and_time(Bound::From.default_time());
-    let to = day.and_time(Bound::To.default_time());
+    // A picker value: MoonUI's field holds a civil day plus a clock time.
+    let day = jiff::civil::date(2026, 8, 4);
+    let from = day.to_datetime(Bound::From.default_time());
+    let to = day.to_datetime(Bound::To.default_time());
 
     let (lower, upper) = custom_bounds(Some(from), Some(to), midnight(2026, 8, 5));
 

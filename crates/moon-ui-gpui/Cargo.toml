@@ -76,10 +76,6 @@ log = "0.4"
 # IANA zones of every application-wide civil-time surface. The zone database (system zoneinfo
 # first, compiled-in copy as the fallback and on Windows) is configured once, in moon-core.
 jiff = { version = "0.2.35", default-features = false, features = ["std"] }
-# ONLY for the values of MoonUI's `MoonDateTimePicker`, whose API speaks `chrono::NaiveDateTime` /
-# `NaiveTime`: those values are passed through as they are, and `controls/date_range.rs` converts
-# them to jiff before any arithmetic. Drop it once MoonUI's picker moves off chrono.
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Read the operating system's IANA zone once for profiles that have never chosen a display zone.
 # The exact id is persisted immediately through the normal layout path; later startups do not
 # consult the OS again unless the saved clock fields are still absent.

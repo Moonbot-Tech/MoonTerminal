@@ -6,13 +6,12 @@
 //! bound (`closedate <= ?`) and Analytics an EXCLUSIVE one (`[from, to)`), so both are derived
 //! here rather than open-coded twice and left to drift apart.
 //!
-//! It is also the one edge between MoonUI's picker, whose API speaks `chrono::NaiveDateTime`, and
-//! the jiff calendar every other part of the terminal computes in: a picker value is converted
-//! here on its way in ([`secs_of_dt`]) and on its way out ([`dt_of_secs`]), so no chrono type
-//! reaches any time arithmetic.
+//! It is also the one edge between MoonUI's picker, which holds a wall-clock `jiff::civil`
+//! value, and the absolute Unix seconds every filter compares against: a picker value is resolved
+//! in the selected zone here on its way in ([`secs_of_dt`]) and on its way out ([`dt_of_secs`]).
 
-use chrono::{Datelike as _, NaiveDateTime, NaiveTime, Timelike as _};
 use gpui::{App, Context, Window};
+use jiff::civil;
 use jiff::tz::TimeZone;
 use moon_ui::MoonDateTimePickerState;
 
@@ -76,12 +75,11 @@ impl Bound {
     /// 00:00 on the lower edge and 23:59 on the upper one. That is what makes the SAME day picked
     /// on both fields mean the whole day: 00:00:00 through 23:59:59, exactly the range the old
     /// date-only fields produced.
-    pub fn default_time(self) -> NaiveTime {
-        let (hour, minute) = match self {
-            Bound::From => (0, 0),
-            Bound::To => (23, 59),
-        };
-        NaiveTime::from_hms_opt(hour, minute, 0).unwrap_or_default()
+    pub fn default_time(self) -> civil::Time {
+        match self {
+            Bound::From => civil::time(0, 0, 0, 0),
+            Bound::To => civil::time(23, 59, 0, 0),
+        }
     }
 }
 
@@ -113,43 +111,9 @@ pub fn bound_picker(
 ///     zone: User-selected display time zone.
 ///
 /// Returns:
-///     Local wall-clock value in the picker's type, or `None` when the timestamp is out of range.
-pub fn dt_of_secs(secs: i64, zone: &TimeZone) -> Option<NaiveDateTime> {
-    display_time::at(secs, zone).and_then(to_picker)
-}
-
-/// A jiff civil date-time as the picker's `chrono::NaiveDateTime`, to the second.
-///
-/// Every field the picker can show is copied; jiff's range (years -9999..=9999) lies inside
-/// chrono's, so only an impossible value returns `None`.
-fn to_picker(value: jiff::civil::DateTime) -> Option<NaiveDateTime> {
-    chrono::NaiveDate::from_ymd_opt(
-        i32::from(value.year()),
-        u32::try_from(value.month()).ok()?,
-        u32::try_from(value.day()).ok()?,
-    )?
-    .and_hms_opt(
-        u32::try_from(value.hour()).ok()?,
-        u32::try_from(value.minute()).ok()?,
-        u32::try_from(value.second()).ok()?,
-    )
-}
-
-/// The picker's `chrono::NaiveDateTime` as a jiff civil date-time, to the second.
-///
-/// Returns:
-///     The same wall-clock reading, or `None` for a year outside jiff's -9999..=9999.
-fn from_picker(value: NaiveDateTime) -> Option<jiff::civil::DateTime> {
-    jiff::civil::DateTime::new(
-        i16::try_from(value.year()).ok()?,
-        i8::try_from(value.month()).ok()?,
-        i8::try_from(value.day()).ok()?,
-        i8::try_from(value.hour()).ok()?,
-        i8::try_from(value.minute()).ok()?,
-        i8::try_from(value.second()).ok()?,
-        0,
-    )
-    .ok()
+///     Local wall-clock value, or `None` when the timestamp is out of jiff's range.
+pub fn dt_of_secs(secs: i64, zone: &TimeZone) -> Option<civil::DateTime> {
+    display_time::at(secs, zone)
 }
 
 /// Convert a bound field's civil value into absolute Unix seconds.
@@ -161,12 +125,12 @@ fn from_picker(value: NaiveDateTime) -> Option<jiff::civil::DateTime> {
 ///
 /// Returns:
 ///     Absolute Unix seconds after applying the shared ambiguity and gap policy.
-pub fn secs_of_dt(dt: NaiveDateTime, zone: &TimeZone, bound: Bound) -> Option<i64> {
+pub fn secs_of_dt(dt: civil::DateTime, zone: &TimeZone, bound: Bound) -> Option<i64> {
     let boundary = match bound {
         Bound::From => LocalBoundary::Lower,
         Bound::To => LocalBoundary::Upper,
     };
-    display_time::unix_from_local(from_picker(dt)?, zone, boundary)
+    display_time::unix_from_local(dt, zone, boundary)
 }
 
 /// The last second an upper bound covers, for an inclusive `<=` filter.
@@ -193,7 +157,7 @@ pub fn exclusive_end(secs: i64) -> i64 {
 ///
 /// Returns:
 ///     Civil picker value for the covered minute, or `None` outside jiff's range.
-pub fn field_of_inclusive(secs: i64, zone: &TimeZone) -> Option<NaiveDateTime> {
+pub fn field_of_inclusive(secs: i64, zone: &TimeZone) -> Option<civil::DateTime> {
     dt_of_secs(secs.div_euclid(MINUTE) * MINUTE, zone)
 }
 
@@ -207,7 +171,7 @@ pub fn field_of_inclusive(secs: i64, zone: &TimeZone) -> Option<NaiveDateTime> {
 ///
 /// Returns:
 ///     Civil picker value for the final included minute, or `None` outside jiff's range.
-pub fn field_of_exclusive(secs: i64, zone: &TimeZone) -> Option<NaiveDateTime> {
+pub fn field_of_exclusive(secs: i64, zone: &TimeZone) -> Option<civil::DateTime> {
     field_of_inclusive(secs - 1, zone)
 }
 

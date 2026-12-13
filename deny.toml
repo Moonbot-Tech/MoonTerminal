@@ -37,12 +37,16 @@ ignore = [
     # 2026-11-17 — `chrono` was declared unmaintained (chronotope/chrono#1768); no fixed version
     # exists and the notice names no vulnerability. Since #1384 none of our own time, date or zone
     # arithmetic uses it (that is jiff), and `chrono-tz` is gone from the tree, so its notice
-    # (RUSTSEC-2026-0555) no longer applies. chrono itself stays in the build through others:
-    # MoonUI (moon-gpui as a build dependency, moon-scheduler, and moon-ui-components, whose
-    # `MoonDateTimePicker` API speaks `chrono::NaiveDateTime` — the one reason moon-ui-gpui keeps a
-    # direct edge, at that picker's boundary only), rmcp, russh-util and schemars.
-    # Revisit when a vulnerability is filed against it, or when those crates move off it.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fixed version; still pulled by MoonUI (incl. its date picker API), rmcp, russh-util and schemars" },
+    # (RUSTSEC-2026-0555) no longer applies. MoonUI moved to jiff as well, so no crate of ours or
+    # of MoonUI depends on chrono. It stays in the lock only through third-party crates, none of
+    # which can drop it by a feature switch:
+    # - rmcp (moon-station's MCP server): a non-optional native dependency, used in its protocol
+    #   model types; its `server` feature, which the station needs, also turns on schemars'
+    #   optional `chrono04` support.
+    # - russh-util (moon-remote, through russh): declared for wasm32 only, so it is never compiled
+    #   for our targets, but the target-independent lock still lists it.
+    # Revisit when a vulnerability is filed against it, or when rmcp moves off it.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fixed version; still pulled by rmcp (non-optional; its server feature also enables schemars' chrono04) and, for wasm32 only, russh-util" },
 ]
 
 [bans]

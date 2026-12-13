@@ -80,7 +80,7 @@ impl AnalyticsView {
     pub(super) fn write_bound(
         &mut self,
         bound: Bound,
-        value: Option<chrono::NaiveDateTime>,
+        value: Option<jiff::civil::DateTime>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

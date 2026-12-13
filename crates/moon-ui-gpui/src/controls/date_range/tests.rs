@@ -8,11 +8,8 @@ use crate::controls::date_range::{
 };
 
 /// Build a UTC timestamp the way a field holds one.
-fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> chrono::NaiveDateTime {
-    chrono::NaiveDate::from_ymd_opt(year, month, day)
-        .expect("valid test date")
-        .and_hms_opt(hour, minute, 0)
-        .expect("valid test time")
+fn at(year: i16, month: i8, day: i8, hour: i8, minute: i8) -> jiff::civil::DateTime {
+    jiff::civil::DateTime::new(year, month, day, hour, minute, 0, 0).expect("valid test value")
 }
 
 /// Resolve one unambiguous UTC picker value for concise bound assertions.
@@ -23,7 +20,7 @@ fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> chrono::NaiveD
 ///
 /// Returns:
 ///     Resolved UTC Unix seconds.
-fn secs(value: chrono::NaiveDateTime, bound: Bound) -> i64 {
+fn secs(value: jiff::civil::DateTime, bound: Bound) -> i64 {
     secs_of_dt(value, &TimeZone::UTC, bound).expect("UTC picker value resolves")
 }
 
