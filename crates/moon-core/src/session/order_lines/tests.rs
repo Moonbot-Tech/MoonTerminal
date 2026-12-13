@@ -1424,6 +1424,34 @@ fn an_undated_close_never_precedes_the_creation() {
     assert!(order.closed_ms.unwrap() >= order.create_ms);
 }
 
+/// The core initialises both legs of a new worker with a placeholder dated one day before it
+/// started, and an exit leg that was never placed keeps it. An entry cancelled with no fill must
+/// end where its entry leg closed. `order_lines.rs:update_rows` reading the exit leg's close for
+/// every order ends the line a day before it began, a straight stick across the whole day.
+#[test]
+fn an_unfilled_cancel_ends_on_the_entry_close_not_on_the_unplaced_exit_leg() {
+    let now = now_unix_ms();
+    let placeholder = now - 86_400_000.0 - 5_000.0;
+    let mut row = order(77);
+    row.create_time_ms = now - 5_000.0;
+    row.entry_fill_time_ms = now - 1_000.0;
+    row.sell_create_time_ms = placeholder;
+    row.exit_close_time_ms = placeholder;
+    row.job_is_done = true;
+    let mut store = OrderLineStore::default();
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    assert_eq!(store.orders[&77].closed_ms, Some(now - 1_000.0));
+
+    // An entry that never reached the exchange keeps the placeholder on both legs: no wire time is
+    // left to end it, so it closes at receipt, after its creation.
+    row.entry_fill_time_ms = placeholder;
+    let mut store = OrderLineStore::default();
+    let before = now_unix_ms();
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    let closed = store.orders[&77].closed_ms.unwrap();
+    assert!(closed >= before && closed >= store.orders[&77].create_ms);
+}
+
 /// The clock-skew estimator gates its TIGHT sample class on this: a uid must read as unknown until
 /// the store has actually retained it from a batch.
 #[test]
