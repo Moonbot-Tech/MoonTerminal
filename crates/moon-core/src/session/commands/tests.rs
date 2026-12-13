@@ -480,10 +480,25 @@ fn a_report_hide_without_an_epoch_is_refused_before_sending() {
         .expect_err("epoch 0 must not send");
     assert!(refused.is::<ReportEpochMissing>());
     session
-        .set_report_rows_deleted_ids(CORE, -7, true, vec![10, 11])
+        .set_report_rows_deleted_ids(CORE, -7, false, vec![10, 11])
         .expect("a negative epoch is a valid database identity");
-    // An empty selection stays a no-op whatever its epoch.
-    session
-        .set_report_rows_deleted_ids(CORE, 0, false, Vec::new())
-        .expect("nothing to send");
+    let (_, queued, _) = session
+        ._attempts
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the retry loop's second attempt drains the queue");
+    let sent: Vec<_> = queued
+        .iter()
+        .filter_map(|q| match &q.cmd {
+            crate::feed::CoreCmd::SetReportRowsDeleted {
+                epoch,
+                deleted,
+                ranges,
+                singles,
+            } => Some((*epoch, *deleted, ranges.len(), singles.clone())),
+            _ => None,
+        })
+        .collect();
+    // Only the restore under epoch -7 left; the epoch-0 hide never reached the queue.
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!((sent[0].0, sent[0].1), (-7, false));
 }

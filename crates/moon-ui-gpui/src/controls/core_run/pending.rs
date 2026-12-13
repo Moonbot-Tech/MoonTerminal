@@ -201,7 +201,10 @@ impl RunPending {
     ) -> Option<Ask> {
         let ask = *self.asks.get(&(core, half))?;
         let expired = now.duration_since(ask.at) >= PENDING_TIMEOUT;
-        let receipted = matches!(ask.kind, RunAsk::Trading(_)) && state.trading_acks != ask.acks;
+        // Answered by a receipt only for the same direction: a Start's receipt never ends a Stop's
+        // wait. A receipt cannot say what runs, so the state-match exit below stays as well.
+        let receipted = matches!(ask.kind, RunAsk::Trading(on) if state.trading_ack_start == Some(on))
+            && state.trading_acks != ask.acks;
         (!expired && !receipted && !ask.kind.satisfied_by(state)).then_some(ask)
     }
 

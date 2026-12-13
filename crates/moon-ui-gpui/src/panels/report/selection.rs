@@ -25,6 +25,37 @@ pub(super) enum ReportRowKey {
     Legacy { core_uid: u64, db_id: i64 },
 }
 
+/// Row identities a refresh may keep selected: a replicated row whose core's report database epoch
+/// moved since the previous read is dropped, because the same `newRecID` may now name another deal
+/// and MoonProto forbids attaching a new epoch to previously selected ids.
+///
+/// Args:
+///     previous: Per-core epochs of the read the selection was made on, `None` before the first.
+///     next: The new read's row identities.
+///     epochs: The new read's per-core epochs.
+///
+/// Returns:
+///     `next` with the rows of every core whose epoch moved blanked out.
+pub(super) fn keys_under_same_epoch(
+    previous: Option<&HashMap<u64, i32>>,
+    next: &[Option<ReportRowKey>],
+    epochs: &HashMap<u64, i32>,
+) -> Vec<Option<ReportRowKey>> {
+    let Some(previous) = previous else {
+        return next.to_vec();
+    };
+    next.iter()
+        .map(|key| {
+            key.filter(|key| match key {
+                ReportRowKey::Replicated { core_uid, .. } => {
+                    previous.get(core_uid) == epochs.get(core_uid)
+                }
+                ReportRowKey::Legacy { .. } => true,
+            })
+        })
+        .collect()
+}
+
 /// Controlled Report multi-selection with one stable Shift-range anchor.
 ///
 /// The click algorithm itself is [`RowSelection`], lifted into `controls::row_selection` and

@@ -48,6 +48,16 @@ fn quotes_and_whitespace_round_trip_exactly() {
     assert_eq!(split_path("A/ B"), vec!["A", " B"]);
 }
 
+/// A path too long for the library still quotes a slashed name, so it can never be sent as a
+/// different, nested folder; the validator refuses it instead.
+#[test]
+fn an_overlong_join_still_quotes_a_slashed_name() {
+    let parts = vec!["X".repeat(246), "EMA/USDT".to_string()];
+    let joined = join_path(&parts);
+    assert!(joined.ends_with(r#"/"EMA/USDT""#), "{joined}");
+    assert!(moonproto::validate_strategy_folder_paths([joined.as_str()]).is_err());
+}
+
 /// Text the library refuses is still shown, split on every slash without empty segments.
 #[test]
 fn a_malformed_path_falls_back_to_plain_segments() {

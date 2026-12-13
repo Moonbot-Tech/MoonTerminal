@@ -638,7 +638,12 @@ impl ReportPanel {
                                 this.available_strategy_keys = available;
                                 this.last_strategy_scope = Some(strategy_scope);
                             }
-                            this.selection.retain_visible(&data.row_keys);
+                            let kept = selection::keys_under_same_epoch(
+                                this.data.data().map(|previous| &previous.epochs),
+                                &data.row_keys,
+                                &data.epochs,
+                            );
+                            this.selection.retain_visible(&kept);
                             if metadata_changed {
                                 this.queue_strategy_select_sync(true, cx);
                             }

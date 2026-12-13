@@ -1928,12 +1928,12 @@ pub(super) fn run(
                             )
                         });
                         let (running, active) = published.unwrap_or((None, None));
-                        if selection_guard.observe_start_stop_ack(
+                        if let Some(start) = selection_guard.observe_start_stop_ack(
                             *request_uid,
                             running,
                             active.as_deref(),
                         ) {
-                            let _ = tx.send(FeedMsg::StartStopAck);
+                            let _ = tx.send(FeedMsg::StartStopAck { start });
                         }
                     }
                     // The core's whole list replaced moonproto's: a coin missing from the
@@ -2832,6 +2832,27 @@ pub(super) fn run(
                     }
                     // Typed report-database replica: send schema, rows, catch-up state, and
                     // reconciliation results to the SQLite writer, the sole write-connection owner.
+                    // Addressed to this client only (MoonBot 7.74 F6+): its hide/restore batch was
+                    // selected under a report database the core no longer has, and nothing in it
+                    // changed. Surfaced whether or not this terminal replicates the report.
+                    Event::Report(ReportEvent::RowsChangeRejected {
+                        request_uid,
+                        current_epoch,
+                    }) => {
+                        log::warn!(
+                            "core {} отклонило скрытие/восстановление сделок uid={request_uid}: \
+                             база отчёта сменилась или не проверена (epoch={current_epoch:?})",
+                            crate::feed::core_label(server.id)
+                        );
+                        let _ = tx.send(FeedMsg::EngineActions(vec![
+                            crate::feed::EngineActionResult {
+                                kind: crate::feed::EngineActionKind::ReportRowsRejected,
+                                success: false,
+                                error_code: 0,
+                                error_msg: "report database changed".into(),
+                            },
+                        ]));
+                    }
                     Event::Report(rev) if server.feed.reports => {
                         // The trace store's three inputs, read off the same events the replica
                         // writer gets and independent of whether that writer is running: a closed
@@ -2927,28 +2948,6 @@ pub(super) fn run(
                             {
                                 let _ = tx.send(FeedMsg::ReportSync(progress));
                             }
-                        }
-                        // Addressed to this client only (MoonBot 7.74 F6+): its hide/restore batch
-                        // was selected under a report database the core no longer has. Nothing in
-                        // that batch changed; the user must refresh and select again.
-                        if let ReportEvent::RowsChangeRejected {
-                            request_uid,
-                            current_epoch,
-                        } = rev
-                        {
-                            log::warn!(
-                                "core {} отклонило скрытие/восстановление сделок uid={request_uid}: \
-                                 база отчёта сменилась (epoch={current_epoch:?})",
-                                crate::feed::core_label(server.id)
-                            );
-                            let _ = tx.send(FeedMsg::EngineActions(vec![
-                                crate::feed::EngineActionResult {
-                                    kind: crate::feed::EngineActionKind::ReportRowsRejected,
-                                    success: false,
-                                    error_code: 0,
-                                    error_msg: "report database changed".into(),
-                                },
-                            ]));
                         }
                         if let Some(sink) = reports {
                             match rev {

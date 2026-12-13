@@ -10,6 +10,7 @@ fn state(started: Option<bool>, trading: Option<bool>) -> CoreRunState {
         trading,
         trading_confirmed: trading.is_some(),
         trading_acks: 0,
+        trading_ack_start: None,
     }
 }
 
@@ -301,6 +302,7 @@ fn auto_detect_waits_on_its_own_key() {
         trading: None,
         trading_confirmed: false,
         trading_acks: 0,
+        trading_ack_start: None,
     };
     assert_eq!(
         pending
@@ -364,8 +366,20 @@ fn a_matching_receipt_answers_a_trading_ask() {
             .is_some(),
         "no receipt yet: still waiting"
     );
+    let stop_receipt = CoreRunState {
+        trading_acks: 4,
+        trading_ack_start: Some(false),
+        ..state(None, Some(false))
+    };
+    assert!(
+        pending
+            .active(7, RunHalf::Trading, stop_receipt, now)
+            .is_some(),
+        "a Stop's receipt never answers a Start"
+    );
     let receipted = CoreRunState {
         trading_acks: 4,
+        trading_ack_start: Some(true),
         ..state(None, Some(false))
     };
     assert_eq!(pending.active(7, RunHalf::Trading, receipted, now), None);

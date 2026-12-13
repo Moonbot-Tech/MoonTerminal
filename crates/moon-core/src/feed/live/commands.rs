@@ -170,7 +170,7 @@ pub(super) struct SelectionGuard {
     /// Request UID of this connection's latest Start/Stop, until the core's receipt for it
     /// (`StratEvent::StartStopAck`, MoonBot 7.74 F6+) arrives. Older cores send none, so the
     /// latches above still clear from runtime reports alone there.
-    start_stop_uid: Option<u64>,
+    start_stop_uid: Option<(u64, bool)>,
 }
 
 impl SelectionGuard {
@@ -225,11 +225,11 @@ impl SelectionGuard {
         }
     }
 
-    /// Remember the request UID of a Start/Stop that left, replacing any earlier one: the core
-    /// answers each, and only the latest is still awaited.
-    fn sent_start_stop(&mut self, request_uid: Option<u64>) {
-        if request_uid.is_some() {
-            self.start_stop_uid = request_uid;
+    /// Remember the request UID of a Start (`true`) or Stop that left, replacing any earlier one:
+    /// the core answers each, and only the latest is still awaited.
+    fn sent_start_stop(&mut self, request_uid: Option<u64>, start: bool) {
+        if let Some(uid) = request_uid {
+            self.start_stop_uid = Some((uid, start));
         }
     }
 
@@ -244,22 +244,23 @@ impl SelectionGuard {
     ///     active: The active strategy IDs published with it.
     ///
     /// Returns:
-    ///     Whether the receipt matched the pending command.
+    ///     The matched command's direction (`true` = Start), or `None` for any other receipt.
     pub(super) fn observe_start_stop_ack(
         &mut self,
         request_uid: u64,
         running: Option<bool>,
         active: Option<&[u64]>,
-    ) -> bool {
-        if self.start_stop_uid != Some(request_uid) {
-            return false;
+    ) -> Option<bool> {
+        let (uid, start) = self.start_stop_uid?;
+        if uid != request_uid {
+            return None;
         }
         self.start_stop_uid = None;
         // A receipt cannot say what is running; with no published state the latches stay.
         if let Some(running) = running {
             self.observe_runtime(running, active);
         }
-        true
+        Some(start)
     }
 }
 
@@ -273,7 +274,9 @@ fn handle_strategies_action(
 ) {
     guard.queued(checks, start_stop);
     let outcome = ops::checked::strategies_action(wire, checks, start_stop);
-    guard.sent_start_stop(outcome.request_uid);
+    if let Some(start) = start_stop {
+        guard.sent_start_stop(outcome.request_uid, start);
+    }
     for failure in outcome.failures {
         let label = crate::feed::core_label(server_id);
         match failure {
@@ -346,7 +349,7 @@ fn disable_running_strategy(
         guard.checks.insert(id, false);
     }
     let request_uid = wire.start()?;
-    guard.sent_start_stop(Some(request_uid));
+    guard.sent_start_stop(Some(request_uid), true);
     guard.disabling = Some(id);
     Ok(StrategyDisable::Submitted { unchecked: checked })
 }

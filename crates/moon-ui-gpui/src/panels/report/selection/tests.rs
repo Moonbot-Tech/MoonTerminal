@@ -1,6 +1,6 @@
 //! Regression tests for Report row selection, protocol gating, and clipboard projection.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::SharedString;
 use moon_core::db;
@@ -258,4 +258,26 @@ fn legacy_identity_uses_core_and_database_id() {
             db_id: 77,
         })
     );
+}
+
+/// A refresh onto a replaced report database (new epoch) drops that core's selected rows, so a hide
+/// can never carry the new epoch with ids picked under the old one; other cores keep theirs.
+#[test]
+fn a_refresh_onto_a_new_report_epoch_drops_that_cores_selection() {
+    let keys = vec![
+        Some(ReportRowKey::Replicated {
+            core_uid: 1,
+            rec_id: 42,
+        }),
+        Some(ReportRowKey::Replicated {
+            core_uid: 2,
+            rec_id: 42,
+        }),
+    ];
+    let before = HashMap::from([(1, 5), (2, 9)]);
+    let after = HashMap::from([(1, 6), (2, 9)]);
+    let kept = super::keys_under_same_epoch(Some(&before), &keys, &after);
+    assert_eq!(kept[0], None);
+    assert_eq!(kept[1], keys[1]);
+    assert_eq!(super::keys_under_same_epoch(None, &keys, &after), keys);
 }

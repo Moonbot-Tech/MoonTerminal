@@ -81,10 +81,12 @@ pub(super) fn ordered_siblings<'node, 'row>(
     let mut siblings: Vec<_> = node
         .children()
         .map(|(name, child)| {
+            // Encoded like every folder key, so a leaf named `B/C` is quoted, never a `B` holding `C`.
+            let leaf = strategy_path::join_path(std::slice::from_ref(&name.to_string()));
             let path = if parent.is_empty() {
-                name.to_string()
+                leaf
             } else {
-                format!("{parent}/{name}")
+                format!("{parent}/{leaf}")
             };
             (
                 counts.order_of(&path).unwrap_or(usize::MAX),

@@ -758,6 +758,18 @@ pub(super) fn apply_set_deleted(
     if change.is_empty() || !st.cols.contains(DELETED_COL) {
         return Ok(());
     }
+    // A tagged broadcast (MoonBot 7.74 F6+) belongs to one report database: applied to a replica
+    // of another, its ids would flip unrelated rows. Untagged (`0`) and pre-checkpoint replicas
+    // keep the old behaviour.
+    if change.epoch != 0
+        && load_checkpoint(conn, core_uid).is_some_and(|cp| cp.epoch != change.epoch)
+    {
+        log::warn!(
+            "отчёты(rep): ядро {core_uid}: эхо скрытия/восстановления epoch={} не для этой базы — пропущено",
+            change.epoch
+        );
+        return Ok(());
+    }
     // `deleted` is stored as 0/1, matching the `COALESCE(deleted, 0)` the read filters use.
     let flag = i64::from(change.deleted);
     let uid = core_uid as i64;

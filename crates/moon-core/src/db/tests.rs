@@ -1408,6 +1408,19 @@ fn set_deleted_flips_named_rows_and_scopes_to_core() {
         )
         .unwrap();
     assert_eq!(n, 6, "soft-delete/restore не удаляет строки");
+
+    // A tagged echo from another report database (MoonBot 7.74 F6+) must not touch this replica;
+    // one tagged with the replica's own epoch applies.
+    super::meta_set(&conn, "rep_epoch_2", "5").unwrap();
+    super::meta_set(&conn, "rep_next_2", "7").unwrap();
+    let mut foreign = ReportRowsDeleted::new(true, [], [1]);
+    foreign.epoch = 4;
+    super::rep::apply_set_deleted(&conn, &st, 2, &foreign).unwrap();
+    assert_eq!(deleted_of(2, 1), 0, "эхо чужой базы пропущено");
+    let mut own = ReportRowsDeleted::new(true, [], [1]);
+    own.epoch = 5;
+    super::rep::apply_set_deleted(&conn, &st, 2, &own).unwrap();
+    assert_eq!(deleted_of(2, 1), 1, "эхо своей базы применено");
 }
 
 /// A core whose replica schema never declared `deleted` gets a clean no-op — not a

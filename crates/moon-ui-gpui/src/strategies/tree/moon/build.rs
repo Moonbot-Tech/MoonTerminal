@@ -435,10 +435,8 @@ pub(super) fn empty_folder_paths(
             .folders
             .paths
             .iter()
-            // Paths MoonProto itself would refuse are skipped, and that is not a formality: for a
-            // strategy in MoonBot's `"EMA / ORGANIC"` — one folder there — moonproto's own state
-            // adds the split halves as parent folders, so the tree reports `"EMA "`. Drawn, that is
-            // a folder which exists on no core and which no edit could ever name.
+            // Paths MoonProto itself would refuse are skipped: drawn, such a folder could never be
+            // named by an edit.
             .filter(|path| moon_core::feed::folder_tree::sendable([path.as_str()].into_iter()))
             .map(|path| strategy_path::split_path(path))
             .collect(),

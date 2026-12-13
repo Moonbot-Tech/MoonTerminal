@@ -147,6 +147,9 @@ pub struct CoreRunState {
     /// How many Start/Stop receipts the core has sent this terminal (MoonBot 7.74 F6+); a waiting
     /// trading control is answered when this moves. Zero forever on an older core.
     pub trading_acks: u64,
+    /// Direction of the latest receipt (`true` = Start), so a Stop's wait is never answered by a
+    /// Start's receipt.
+    pub trading_ack_start: Option<bool>,
 }
 
 impl CoreRunState {
@@ -174,6 +177,7 @@ impl CoreRunState {
             trading: data.strategies_running,
             trading_confirmed: data.strategies_running_confirmed,
             trading_acks: data.start_stop_acks,
+            trading_ack_start: data.start_stop_ack_start,
         }
     }
 

@@ -5,9 +5,10 @@
 //!
 //! Most folder operations edit the `folder_path` prefix of a row set; cores and the window can also
 //! hold explicitly empty folders, which bulk cleanup deletes without touching any row. That prefix
-//! arrives as ONE flat, unescaped string, so where its segment boundaries fall is decided in exactly
-//! one place — [`path_segments`] in `moon_strategy_ops::path`. Nothing else in the window may
-//! split a `folder_path` by hand.
+//! arrives as ONE flat string in MoonProto's quoting (a name holding `/` or `"` is quoted), so where
+//! its segment boundaries fall is decided in exactly one place — `split_path` / `join_path` in
+//! `moon_strategy_ops::path`, over the library's own helpers. Nothing else in the window may split
+//! or join a `folder_path` by hand.
 
 use std::collections::HashSet;
 

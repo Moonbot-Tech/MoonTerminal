@@ -32,6 +32,7 @@ fn ready_core_reports_both_halves() {
             trading: Some(true),
             trading_confirmed: true,
             trading_acks: 0,
+            trading_ack_start: None,
         }
     );
 }
@@ -89,6 +90,7 @@ fn summary(states: &[(bool, Option<bool>, Option<bool>)]) -> RunSummary {
                 trading: *trading,
                 trading_confirmed: trading.is_some(),
                 trading_acks: 0,
+                trading_ack_start: None,
             }),
     )
 }
@@ -219,6 +221,7 @@ fn staleness_is_counted_per_value_not_per_half() {
         trading: Some(false),
         trading_confirmed: true,
         trading_acks: 0,
+        trading_ack_start: None,
     };
     let stale_start = CoreRunState {
         online: true,
@@ -228,6 +231,7 @@ fn staleness_is_counted_per_value_not_per_half() {
         trading: Some(true),
         trading_confirmed: false,
         trading_acks: 0,
+        trading_ack_start: None,
     };
 
     let folded = RunSummary::fold([confirmed_stop, stale_start]);
@@ -271,6 +275,7 @@ fn auto_scope(states: &[(bool, Option<bool>, Option<bool>, bool)]) -> RunSummary
                 trading: None,
                 trading_confirmed: false,
                 trading_acks: 0,
+                trading_ack_start: None,
             }),
     )
 }

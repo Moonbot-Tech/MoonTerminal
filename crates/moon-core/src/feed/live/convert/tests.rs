@@ -858,32 +858,22 @@ fn a_changed_field_is_a_different_signature() {
     assert_ne!(sig, super::strategies_publish_sig(edited.iter().copied()));
 }
 
-/// Text cleanup must not turn MoonProto's synthetic spaced-slash parent into an empty folder.
+/// Encoded folder paths are identities (MoonBot 7.74 F6+): a trailing space or a quoted slash is
+/// kept exactly, and only what the library refuses is dropped.
 #[test]
-fn folder_projection_rejects_synthetic_parents_before_trimming() {
+fn folder_projection_keeps_encoded_paths_exactly() {
     let raw = [
         "Group ",
-        "Group / Display Name",
-        "Parent/Group ",
-        "Parent/Group / Display Name",
-        "Parent",
-        "Parent/Empty",
-        "Empty",
+        "Group",
+        r#""EMA/USDT""#,
+        "Group/Empty",
+        "Group",
+        "A//B",
+        r#""broken"#,
     ];
     assert_eq!(
         super::display_folder_paths(raw.into_iter()),
-        ["Empty", "Parent", "Parent/Empty"],
-        "synthetic prefixes must not become real siblings of the occupied literal-slash folder"
-    );
-}
-
-/// A genuine empty folder with the same prefix remains visible alongside a literal-slash name.
-#[test]
-fn folder_projection_preserves_real_empty_and_nested_folders() {
-    let raw = ["Group ", "Group", "Group/Empty", "Group", "Other/Child"];
-    assert_eq!(
-        super::display_folder_paths(raw.into_iter()),
-        ["Group", "Group/Empty", "Other/Child"]
+        [r#""EMA/USDT""#, "Group", "Group ", "Group/Empty"]
     );
 }
 

@@ -26,13 +26,10 @@ pub struct CoreFolders {
     pub supported: bool,
     /// Whether this terminal may EDIT that tree.
     ///
-    /// Stricter than [`Self::supported`], and the difference is a real account rather than a
-    /// hypothetical one. A folder edit is submitted as the complete desired tree, and moonproto
-    /// validates every path in it — splitting on each `/` and refusing a segment with surrounding
-    /// whitespace. MoonBot, meanwhile, allows a `/` INSIDE a folder name, and for a strategy in one
-    /// of those moonproto's own state adds the split halves as parent folders. So a core holding a
-    /// folder called `"EMA / ORGANIC"` reports a tree containing `"EMA "`, which nothing can send
-    /// back: every folder edit on that core would be refused whole.
+    /// Stricter than [`Self::supported`]: a folder edit is submitted as the complete desired tree,
+    /// and moonproto validates every path in it (`validate_strategy_folder_paths`) and refuses the
+    /// whole submission on one malformed path. A core holding such a path could not have any
+    /// folder edit accepted.
     ///
     /// Rather than discover that per command, the terminal asks once. False here means the window
     /// keeps its local marks and promises the operator nothing, exactly as for a core too old to

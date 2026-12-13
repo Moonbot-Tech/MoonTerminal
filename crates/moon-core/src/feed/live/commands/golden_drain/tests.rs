@@ -268,7 +268,10 @@ fn a_matching_start_stop_receipt_settles_the_latch_and_others_are_ignored() {
         |guard: &mut SelectionGuard| disable_running_strategy(&wire, guard, 10, &[10, 20]).unwrap();
     assert_eq!(disable(&mut guard), StrategyDisable::Conflict);
 
-    assert!(!guard.observe_start_stop_ack(STOP_REQUEST_UID + 1, Some(false), Some(&[])));
+    assert_eq!(
+        guard.observe_start_stop_ack(STOP_REQUEST_UID + 1, Some(false), Some(&[])),
+        None
+    );
     assert_eq!(
         disable(&mut guard),
         StrategyDisable::Conflict,
@@ -276,12 +279,21 @@ fn a_matching_start_stop_receipt_settles_the_latch_and_others_are_ignored() {
     );
 
     // Matched, but the published state still runs: the latch stays, the UID is spent.
-    assert!(guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(true), Some(&[10, 20])));
+    assert_eq!(
+        guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(true), Some(&[10, 20])),
+        Some(false)
+    );
     assert_eq!(disable(&mut guard), StrategyDisable::Conflict);
-    assert!(!guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(false), Some(&[])));
+    assert_eq!(
+        guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(false), Some(&[])),
+        None
+    );
 
     // A fresh Stop whose receipt arrives with the engine stopped releases the latch.
     handle_strategies_action(&wire, &mut guard, CORE, &[], Some(false));
-    assert!(guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(false), Some(&[])));
+    assert_eq!(
+        guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(false), Some(&[])),
+        Some(false)
+    );
     assert!(!guard.stopping);
 }

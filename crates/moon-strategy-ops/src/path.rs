@@ -30,9 +30,22 @@ pub fn path_segments(path: &str) -> impl Iterator<Item = String> {
 /// quoted.
 ///
 /// Names the library refuses to encode (empty, a line break or NUL, or a path over 255 bytes) are
-/// joined unquoted with `/` instead, so a key stays stable; the core refuses such a path itself.
+/// still encoded the same way, without its checks, so a key stays stable and a slash inside a name
+/// never turns into a nested folder; the library's validator refuses such a path before it is sent.
 pub fn join_path(parts: &[String]) -> String {
-    moonproto::join_strategy_path(parts).unwrap_or_else(|_| parts.join("/"))
+    moonproto::join_strategy_path(parts).unwrap_or_else(|_| {
+        parts
+            .iter()
+            .map(|name| {
+                if name.contains(['/', '"']) {
+                    format!("\"{}\"", name.replace('"', "\"\""))
+                } else {
+                    name.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    })
 }
 
 /// Encoded path of every folder a path passes through, outermost first: `A/"B/C"` gives `A` and
