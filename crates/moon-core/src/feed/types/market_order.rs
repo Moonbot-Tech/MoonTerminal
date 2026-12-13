@@ -172,6 +172,12 @@ pub struct OrderRow {
     /// stop lines that exist only after it; `0` means the wire carries none.
     pub entry_fill_time_ms: f64,
     /// Exit leg close time from the core, in Unix milliseconds. Zero when absent.
+    ///
+    /// Not zero for a leg the core never placed: a new worker stamps all three times of both legs
+    /// with a placeholder one day before it started (`TOrder.Init`), and the wire carries that as a
+    /// real date. The same holds for the two leg times above and for an entry leg that has not
+    /// closed yet. A placeholder predates the order's own creation, which is how
+    /// `session::order_lines` tells it from a real time.
     pub exit_close_time_ms: f64,
     /// Current market price from `p_last`.
     pub price: f32,

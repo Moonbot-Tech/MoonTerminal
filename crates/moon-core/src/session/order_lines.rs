@@ -227,6 +227,35 @@ fn wire_timestamp(wire_ms: f64) -> Option<f64> {
     (wire_ms.is_finite() && wire_ms > 1.0).then_some(wire_ms)
 }
 
+/// The wire-dated moment a terminal order ended, or `None` when the wire dates it nowhere.
+///
+/// A leg the core never placed still travels with times. A new worker initialises both legs with
+/// a placeholder one day before it started (`TOrder.Init` sets `Now-1`), and since that date lies
+/// after 1970 the core sends it as a real time rather than as zero. The core publishes an order
+/// only once its entry leg carries a real creation time, so a placeholder predates that creation,
+/// which is what tells it apart: no leg time below `floor_ms` is taken.
+///
+/// The exit leg's close ends the order once that leg existed. An order whose exit leg was never
+/// placed — an entry cancelled with no fill — ends where its ENTRY leg closed, the way the core's
+/// own chart ends each leg on that leg's own close. Reading the exit leg for it drew the line from
+/// its creation back to the placeholder: a stick exactly one day long.
+///
+/// Args:
+///     r: The terminal row.
+///     floor_ms: The order's wire creation as [`wire_line_start`] derives it; `0.0` when the wire
+///         gives none, which accepts any dated leg.
+///
+/// Returns:
+///     The close in Unix milliseconds, or `None` to fall back to receipt time.
+fn wire_order_close(r: &OrderRow, floor_ms: f64) -> Option<f64> {
+    let dated = |ms: f64| wire_timestamp(ms).filter(|ms| *ms >= floor_ms);
+    if dated(r.sell_create_time_ms).is_some() {
+        dated(r.exit_close_time_ms)
+    } else {
+        dated(r.entry_fill_time_ms)
+    }
+}
+
 /// One order line represented as a staircase of price steps.
 #[derive(Clone, Default)]
 pub struct LineTrace {
@@ -408,8 +437,9 @@ pub struct RetainedOrder {
     /// Wire-dated moment a filled entry leg closed, in Unix milliseconds. `None` when the entry
     /// did not fill or the wire gives no usable date; the chart then draws the line as before.
     pub entry_fill_ms: Option<f64>,
-    /// Exit leg's wire close when available. Explicit closures without a stamp use receipt time,
-    /// and backstop closures use last-seen time.
+    /// Wire close of the leg that ended the order — the exit leg once it was placed, otherwise the
+    /// entry leg (see `wire_order_close`). Explicit closures without a stamp use receipt time, and
+    /// backstop closures use last-seen time.
     /// `None` means the order is active.
     pub closed_ms: Option<f64>,
     pub closed_reason: Option<OrderCloseReason>,
@@ -975,7 +1005,7 @@ impl OrderLineStore {
             // cancelled, and awaits deferred removal. Mark it closed immediately while it remains
             // in the snapshot instead of waiting for disappearance plus the grace period.
             if r.job_is_done {
-                let wire_close = wire_timestamp(r.exit_close_time_ms);
+                let wire_close = wire_order_close(r, floor_ms);
                 if order.closed_ms.is_none() {
                     range_changed = true;
                     draw_membership_changed = true;
