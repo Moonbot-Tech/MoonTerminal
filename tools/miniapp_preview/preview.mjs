@@ -2292,12 +2292,13 @@ const SCREENS = [
         const base = fixture("strategies");
         const one = (i, kind) => ({ ...base.cores[0].folders[0].strategies[0], id: String(900 + i), name: "Tree Strategy " + i, kind });
         const folders = [
-            { path: "", strategies: [one(1, "MoonShot")] },
-            { path: "A", strategies: [one(2, "Drops")] },
-            { path: "X", strategies: [one(3, "Delta")] },
-            { path: "A/B", strategies: [one(4, "Drops")] },
-            { path: "A", strategies: [one(5, "Drops")] },
-            { path: "Deep/Er/Est", strategies: [one(6, "Watcher")] },
+            // `names` and `keys` as the host sends them, decoded by MoonProto.
+            { path: "", names: [], keys: [], strategies: [one(1, "MoonShot")] },
+            { path: "A", names: ["A"], keys: ["A"], strategies: [one(2, "Drops")] },
+            { path: "X", names: ["X"], keys: ["X"], strategies: [one(3, "Delta")] },
+            { path: "A/B", names: ["A", "B"], keys: ["A", "A/B"], strategies: [one(4, "Drops")] },
+            { path: "A", names: ["A"], keys: ["A"], strategies: [one(5, "Drops")] },
+            { path: "Deep/Er/Est", names: ["Deep", "Er", "Est"], keys: ["Deep", "Deep/Er", "Deep/Er/Est"], strategies: [one(6, "Watcher")] },
         ];
         return { ...base, cores: [{ ...base.cores[0], folders }] };
     })() }, run: async (p) => {

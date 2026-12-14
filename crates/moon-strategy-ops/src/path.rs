@@ -1,25 +1,22 @@
 //! Splitting a strategy's flat `folder_path` into folder names, and joining them back.
 //!
-//! The encoding is MoonProto's (`moonproto::split_strategy_path` / `join_strategy_path`, MoonBot
-//! 7.74 F6+): `/` separates names only outside double quotes, a name holding `/` or `"` is quoted
-//! whole, and a `"` inside it is doubled. So `"EMA/USDT"` is ONE folder named `EMA/USDT`, while
-//! `EMA/USDT` is two. Decoding follows the library's `strategy_path` rule for the desktop
-//! Strategies window, Analytics and the Telegram Mini App; nothing infers folder boundaries from
-//! whitespace. `quoted_prefix` is a borrowing matcher for the hot tree filter, held equivalent to
-//! [`split_path`] by `borrowed_prefix_matches_the_tree_even_on_malformed_paths`.
+//! The encoding is MoonProto's and only MoonProto's (`moonproto::split_strategy_path` /
+//! `join_strategy_path`, MoonBot 7.74 F6+): `/` separates names only outside double quotes, a name
+//! holding `/` or `"` is quoted whole, and a `"` inside it is doubled. So `"EMA/USDT"` is ONE
+//! folder named `EMA/USDT`, while `EMA/USDT` is two. This module owns no separator rule of its own:
+//! the desktop Strategies window, Analytics and the Telegram Mini App all read folder names
+//! through it, and it asks the library.
 
 /// Decodes a folder path into folder names; the root (empty path) has none.
 ///
 /// A path the library rejects (malformed quoting, an empty segment such as `A//B` or a trailing
-/// `/`, a line break, or over 255 bytes) is still shown rather than dropped: it is split on every
-/// `/` with empty segments discarded, which is how such text read before quoting existed.
+/// `/`, a line break, or over 255 bytes) is ONE folder named by its whole raw text. The library
+/// gives no names for it either: its folder tree keeps the raw path as one folder key of its own
+/// (`StratsState::add_folder_path`, "without inventing more ancestors" past the leading segments
+/// it could decode), so splitting it on its slashes here would be the terminal guessing a layout
+/// the library refused to read.
 pub fn split_path(path: &str) -> Vec<String> {
-    moonproto::split_strategy_path(path).unwrap_or_else(|_| {
-        path.split('/')
-            .filter(|segment| !segment.is_empty())
-            .map(str::to_string)
-            .collect()
-    })
+    moonproto::split_strategy_path(path).unwrap_or_else(|_| vec![path.to_string()])
 }
 
 /// Iterates the folder names of a path, decoded through [`split_path`].
@@ -27,22 +24,23 @@ pub fn path_segments(path: &str) -> impl Iterator<Item = String> {
     split_path(path).into_iter()
 }
 
-/// Encodes folder names into a path, inverting [`split_path`]: a name holding `/` or `"` is
-/// quoted.
+/// Encodes folder names into a path, inverting [`split_path`].
 ///
-/// Names the library refuses to encode (empty, a line break or NUL, or a path over 255 bytes) are
-/// still encoded the same way, without its checks, so a key stays stable and a slash inside a name
-/// never turns into a nested folder; the library's validator refuses such a path before it is sent.
+/// When the library refuses the whole path — over 255 bytes, which a deep move can produce, or a
+/// name it cannot carry — each name is still encoded by the library on its own and the encoded
+/// names joined by the separator, so a slash inside a name never turns into a nested folder and
+/// the key stays stable; moonproto's validator then refuses such a path before it is sent. A name
+/// the library refuses even alone (empty, a line break or NUL, or a single name over the limit) is
+/// kept verbatim, so the one-folder name [`split_path`] made of such a rejected path joins back to
+/// that same raw path. A rejected path the library CAN encode as one name (`A//B`) joins to its
+/// quoted spelling (`"A//B"`), the key every caller compares through this same round trip.
 pub fn join_path(parts: &[String]) -> String {
     moonproto::join_strategy_path(parts).unwrap_or_else(|_| {
         parts
             .iter()
             .map(|name| {
-                if name.contains(['/', '"']) {
-                    format!("\"{}\"", name.replace('"', "\"\""))
-                } else {
-                    name.clone()
-                }
+                moonproto::join_strategy_path(std::slice::from_ref(name))
+                    .unwrap_or_else(|_| name.clone())
             })
             .collect::<Vec<_>>()
             .join("/")
@@ -66,54 +64,12 @@ pub fn starts_with(path: &[String], prefix: &[String]) -> bool {
 
 /// Returns whether a strategy's flat `folder_path` lies at or below a segment prefix.
 ///
-/// Compare borrowed segments on the row scan. Even after matching a quoted prefix, validate the
-/// tail: a malformed path falls back to plain splitting as a whole, just like [`split_path`].
+/// Decoded through [`split_path`], the same names the tree shows. A borrowing matcher that
+/// re-spelled the quoting rule used to sit here for the row scans; measured on 5000 rows it saved
+/// under a millisecond per scan in release and was slower in the dev profile, and the scans run per
+/// click, selection change or tree rebuild, not per frame.
 pub fn path_starts_with(folder_path: &str, prefix: &[String]) -> bool {
-    if prefix.is_empty() {
-        return true;
-    }
-    if folder_path.contains('"') {
-        if let Some(matches) = quoted_prefix(folder_path, prefix) {
-            return matches;
-        }
-    }
-    let mut parts = folder_path.split('/').filter(|part| !part.is_empty());
-    prefix
-        .iter()
-        .all(|name| parts.next() == Some(name.as_str()))
-}
-
-/// Match MoonProto's quoted spelling without materializing decoded names. None selects the
-/// legacy fallback for a path the decoder rejects, including an invalid segment after a match.
-fn quoted_prefix(path: &str, prefix: &[String]) -> Option<bool> {
-    if path.len() > usize::from(u8::MAX) || path.contains(['\r', '\n', '\0']) {
-        return None;
-    }
-    let mut quoted = false;
-    let mut expected = prefix.iter();
-    let mut matches = true;
-    for raw in path.split(|c| {
-        if c == '"' {
-            quoted = !quoted;
-        }
-        c == '/' && !quoted
-    }) {
-        let part = expected.next();
-        if raw.contains('"') {
-            let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
-            if inner.is_empty() || inner.split("\"\"").any(|s| s.contains('"')) {
-                return None;
-            }
-            if let Some(name) = part {
-                matches &= inner.split("\"\"").eq(name.split('"'));
-            }
-        } else if raw.is_empty() {
-            return None;
-        } else if let Some(name) = part {
-            matches &= raw == name;
-        }
-    }
-    Some(matches && expected.next().is_none())
+    prefix.is_empty() || starts_with(&split_path(folder_path), prefix)
 }
 
 #[cfg(test)]

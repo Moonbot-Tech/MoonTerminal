@@ -329,9 +329,8 @@ pub(super) fn build_strategies(
             let coins = strategy_coins(data);
             let mut folder_slots: HashMap<String, usize> = HashMap::new();
             for row in &data.strategies {
-                let path = moon_core::feed::strategy_path::join_path(
-                    &moon_core::feed::strategy_path::split_path(&row.folder_path),
-                );
+                let names = moon_core::feed::strategy_path::split_path(&row.folder_path);
+                let path = moon_core::feed::strategy_path::join_path(&names);
                 let entry = wanted.get(&(*id, row.id));
                 let pending = entry.and_then(|entry| {
                     strategy_pending(
@@ -356,8 +355,12 @@ pub(super) fn build_strategies(
                     folders[slot].strategies.push(strategy);
                 } else {
                     folder_slots.insert(path.clone(), folders.len());
+                    // Decoded once per folder, by MoonProto, so the page parses no path.
+                    let keys = moon_core::feed::strategy_path::path_prefixes(&path);
                     folders.push(StrategyFolderDto {
                         path,
+                        names,
+                        keys,
                         strategies: vec![strategy],
                     });
                 }

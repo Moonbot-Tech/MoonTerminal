@@ -696,10 +696,20 @@ pub struct CoinRefDto {
     pub market: String,
 }
 
-/// Strategies of one folder. `path` is `"/"`-joined; `""` is the root.
+/// Strategies of one folder, with the folder's names already decoded by MoonProto on the host.
+///
+/// The page never parses a path: MoonProto's quoting (`"EMA/USDT"` is one folder, `EMA/USDT` two)
+/// is decoded here, so the page holds no second copy of the rule.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct StrategyFolderDto {
+    /// The folder's encoded MoonProto path, `""` for the root: its identity, and the key the page
+    /// remembers a folded folder by.
     pub path: String,
+    /// Folder names from the outermost down, as the tree shows them; empty for the root.
+    pub names: Vec<String>,
+    /// Encoded path of every folder this one passes through, outermost first, one per name; the
+    /// last is `path`. The page nests and keys its tree nodes by these.
+    pub keys: Vec<String>,
     pub strategies: Vec<StrategyDto>,
 }
 

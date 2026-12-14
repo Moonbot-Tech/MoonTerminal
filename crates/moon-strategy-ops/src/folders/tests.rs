@@ -134,6 +134,36 @@ fn removing_a_folder_takes_its_subtree_and_nothing_else() {
     assert_eq!(without(&tree, "Missing"), tree);
 }
 
+/// A path MoonProto cannot decode is one folder of its own in the library's confirmed tree, not a
+/// child of the folder its text starts with: removing or renaming `Research` must leave it as it is.
+/// A raw-text prefix test (`research/`) would drop it from the desired tree, and the core would
+/// delete it by omission.
+#[test]
+fn an_undecodable_path_is_not_inside_the_folder_its_text_starts_with() {
+    let tree = vec![
+        "Research".to_string(),
+        r#"Research/"x"#.to_string(),
+        r#""Research/Deep"/Leaf"#.to_string(),
+    ];
+    assert_eq!(
+        without(&tree, "Research"),
+        vec![r#"Research/"x"#, r#""Research/Deep"/Leaf"#]
+    );
+    assert_eq!(
+        rebase(&tree, "Research", "Archive"),
+        vec!["Archive", r#"Research/"x"#, r#""Research/Deep"/Leaf"#]
+    );
+    // A quoted name moved under a new parent keeps its quoting.
+    assert_eq!(
+        rebase(&tree, r#""Research/Deep""#, "Box"),
+        vec!["Research", r#"Research/"x"#, "Box/Leaf"]
+    );
+    assert_eq!(
+        rebase(&["A/B".to_string()], "A", r#""X/Y""#),
+        vec![r#""X/Y"/B"#]
+    );
+}
+
 /// Treating a backslash as a separator would remove a distinct folder from the desired tree.
 #[test]
 fn removal_preserves_the_folder_with_a_literal_backslash() {

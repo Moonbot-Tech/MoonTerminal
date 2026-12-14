@@ -18,6 +18,10 @@ use crate::path::{join_path, split_path};
 /// folder still holding a strategy is kept by the core regardless of this list, which is the safety
 /// the caller relies on rather than a check made here.
 ///
+/// "Under" is decided on the folder names MoonProto decodes, never on the raw text: a path the
+/// library cannot decode is one folder of its own, so it is not inside the folder its text happens
+/// to start with.
+///
 /// Args:
 ///     paths: The tree to remove from.
 ///     path: Canonical path of the folder to remove.
@@ -25,16 +29,29 @@ use crate::path::{join_path, split_path};
 /// Returns:
 ///     The tree without that folder or any of its descendants.
 pub fn without(paths: &[String], path: &str) -> Vec<String> {
-    let folded = fold(path);
-    let under = format!("{folded}/");
+    let root = folded_parts(path);
     paths
         .iter()
-        .filter(|seen| {
-            let seen = fold(seen);
-            seen != folded && !seen.starts_with(&under)
-        })
+        .filter(|seen| root.is_empty() || !is_under(&split_path(seen), &root))
         .cloned()
         .collect()
+}
+
+/// Decoded folder names of a path, case-folded the way the core compares them.
+fn folded_parts(path: &str) -> Vec<String> {
+    split_path(path)
+        .into_iter()
+        .map(|part| part.to_lowercase())
+        .collect()
+}
+
+/// Whether decoded `parts` are `root` (already folded) or lie under it, ignoring case.
+fn is_under(parts: &[String], root: &[String]) -> bool {
+    parts.len() >= root.len()
+        && parts
+            .iter()
+            .zip(root)
+            .all(|(part, want)| part.to_lowercase() == *want)
 }
 
 /// Whether every path in a submission would pass moonproto's own folder validation
@@ -101,13 +118,11 @@ pub fn with_added(paths: &[String], path: &str) -> Vec<String> {
 /// Returns:
 ///     The complete desired tree, in the order given, with no path listed twice.
 pub fn rebase(paths: &[String], old_key: &str, new_key: &str) -> Vec<String> {
-    let old_parts: Vec<String> = split_path(old_key)
-        .into_iter()
-        .map(|part| part.to_lowercase())
-        .collect();
+    let old_parts = folded_parts(old_key);
     if old_parts.is_empty() || fold(old_key) == fold(new_key) {
         return paths.to_vec();
     }
+    let new_parts = split_path(new_key);
     let mut out: Vec<String> = Vec::with_capacity(paths.len());
     // A rename onto an existing name merges the two folders, and the tree must say so once: the core
     // reads a repeated path as one folder either way, but a list that repeats itself is one nobody
@@ -116,18 +131,13 @@ pub fn rebase(paths: &[String], old_key: &str, new_key: &str) -> Vec<String> {
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for path in paths {
         let parts = split_path(path);
-        let under = parts.len() >= old_parts.len()
-            && parts
-                .iter()
-                .zip(&old_parts)
-                .all(|(part, want)| part.to_lowercase() == *want);
-        let rebased = match under {
+        let rebased = match is_under(&parts, &old_parts) {
             false => path.clone(),
             true => {
                 let tail = &parts[old_parts.len()..];
                 match tail.is_empty() {
                     true => new_key.to_string(),
-                    false => format!("{new_key}/{}", join_path(tail)),
+                    false => join_path(&[new_parts.as_slice(), tail].concat()),
                 }
             }
         };
