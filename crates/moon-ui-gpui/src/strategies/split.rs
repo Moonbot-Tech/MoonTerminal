@@ -25,7 +25,7 @@ impl Render for SplitGhost {
 }
 
 /// Width of a panel splitter in logical pixels.
-const PANEL_SPLIT_W: f32 = 5.0;
+pub(super) const PANEL_SPLIT_W: f32 = 5.0;
 /// Width of the collapsed Versions strip.
 const VERSIONS_COLLAPSED_W: f32 = 22.0;
 

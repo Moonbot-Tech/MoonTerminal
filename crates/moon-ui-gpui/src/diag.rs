@@ -671,6 +671,12 @@ diag_counters!(
     STRAT_DIST_US => "strat_dist_us",
     STRAT_DIST_BUILD => "strat_dist_build",
     STRAT_MODEL_US => "strat_model_us",
+    // The "Triggers" tab. `strat_trigger_map_build` counts per-core trigger-key maps rebuilt: it
+    // moves only when a core's strategies or schema revision moves, so a steady count while the
+    // tab is merely repainted (hover, report commits) is the claim being checked.
+    // `strat_triggers_us` is the tab's element tree, as `strat_dist_us` is the distribution's.
+    STRAT_TRIGGER_MAP_BUILD => "strat_trigger_map_build",
+    STRAT_TRIGGERS_US => "strat_triggers_us",
     // The crowd statistics on an empty Main. Six counters, because the surface makes six
     // different claims — three about its own cost, two about the wire, one about the rule — and
     // each has to be readable on its own:

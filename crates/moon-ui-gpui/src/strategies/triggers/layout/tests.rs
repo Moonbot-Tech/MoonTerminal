@@ -1,0 +1,120 @@
+use super::{BlockInput, LAYER_GAP, LaneInput, Layout, Node, Rect, layout};
+
+/// The frame of strategy `id` in lane `lane`.
+fn plaque<K>(l: &Layout<K>, lane: usize, id: u64) -> Option<Rect> {
+    l.plaques
+        .iter()
+        .find(|(ln, i, _)| *ln == lane && *i == id)
+        .map(|(_, _, r)| *r)
+}
+
+fn node(id: u64) -> Node {
+    Node {
+        id,
+        w: 200.0,
+        h: 60.0,
+    }
+}
+
+fn chain() -> BlockInput {
+    BlockInput {
+        nodes: vec![node(3), node(1), node(2)],
+        links: vec![(1, 2), (2, 3)],
+    }
+}
+
+#[test]
+fn a_chain_lays_setters_left_of_their_listeners() {
+    let l = layout(
+        &[LaneInput {
+            key: 'a',
+            blocks: vec![chain()],
+        }],
+        2000.0,
+    );
+    let x = |id| plaque(&l, 0, id).expect("placed").x;
+    assert!(x(1) < x(2) && x(2) < x(3));
+    assert_eq!(x(2) - x(1), 200.0 + LAYER_GAP);
+    assert!(l.w >= 2000.0);
+}
+
+#[test]
+fn a_bundle_too_wide_for_the_pane_stacks_its_layers_and_never_overflows() {
+    let width = 450.0;
+    let l = layout(
+        &[LaneInput {
+            key: 'a',
+            blocks: vec![chain()],
+        }],
+        width,
+    );
+    let r = |id| plaque(&l, 0, id).expect("placed");
+    assert!(r(1).y < r(2).y && r(2).y < r(3).y);
+    assert!(l.plaques.iter().all(|(_, _, p)| p.x + p.w <= width));
+    assert_eq!(l.w, width);
+}
+
+#[test]
+fn a_cycle_is_laid_out_without_looping() {
+    let block = BlockInput {
+        nodes: vec![node(1), node(2)],
+        links: vec![(1, 2), (2, 1)],
+    };
+    let l = layout(
+        &[LaneInput {
+            key: 'a',
+            blocks: vec![block],
+        }],
+        2000.0,
+    );
+    assert_eq!(l.plaques.len(), 2);
+}
+
+#[test]
+fn loose_strategies_wrap_as_a_grid_and_lanes_stack() {
+    let loose = BlockInput {
+        nodes: (1..=5).map(node).collect(),
+        links: Vec::new(),
+    };
+    let l = layout(
+        &[
+            LaneInput {
+                key: 'a',
+                blocks: vec![loose],
+            },
+            LaneInput {
+                key: 'b',
+                blocks: vec![chain()],
+            },
+        ],
+        700.0,
+    );
+    assert_eq!(l.lanes.len(), 2);
+    let (_, first) = l.lanes[0];
+    let (_, second) = l.lanes[1];
+    assert_eq!(second.y, first.y + first.h);
+    let rows: std::collections::BTreeSet<i32> = l
+        .plaques
+        .iter()
+        .filter(|(lane, _, _)| *lane == 0)
+        .map(|(_, _, r)| r.y as i32)
+        .collect();
+    assert!(rows.len() > 1, "five 200-wide plaques wrap in 700");
+    assert!(l.plaques.iter().all(|(_, _, p)| p.x + p.w <= 700.0));
+}
+
+#[test]
+fn a_self_link_alone_is_not_a_bundle() {
+    let block = BlockInput {
+        nodes: vec![node(1)],
+        links: vec![(1, 1)],
+    };
+    let l = layout(
+        &[LaneInput {
+            key: 'a',
+            blocks: vec![block],
+        }],
+        500.0,
+    );
+    assert_eq!(l.plaques.len(), 1);
+}

@@ -110,7 +110,7 @@ impl StrategiesView {
             t!("strat.fields_count", n = field_total).to_string()
         };
         // The amber edge still marks a pane holding drafts; the buttons that act on them sit on
-        // the tab strip above both tabs (`field_edit_actions`).
+        // the tab strip above every tab (`field_edit_actions`).
         let dirty = field_edit_count(self);
         // Two-item switch between per-section and full mode, built per the pinned MoonUI source:
         // `on_click` takes a plain indexed `Fn`, not a `cx.listener`.

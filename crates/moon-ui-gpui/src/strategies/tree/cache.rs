@@ -172,6 +172,10 @@ pub(crate) fn data_sig(
     view.filter.active_only.hash(&mut h);
     view.filter.quick.hash(&mut h);
     view.stopped_collapsed.hash(&mut h);
+    // The Triggers tab draws key chips into the rows, from maps whose revision moves only when a
+    // core's strategies or schema revision does.
+    view.right_tab.hash(&mut h);
+    view.triggers.rev().hash(&mut h);
 
     unordered(view.expanded_cores.iter()).hash(&mut h);
     view.rail_expanded_core.hash(&mut h);

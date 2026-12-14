@@ -338,6 +338,7 @@ fn core_node(core: CoreId) -> NodeData {
         checked: false,
         engine: None,
         ram_saver: false,
+        keys: None,
     }
 }
 
@@ -371,6 +372,7 @@ fn strategy_node(core: CoreId) -> NodeData {
         is_short: false,
         cut: false,
         drag_ids: None,
+        keys: None,
     }
 }
 

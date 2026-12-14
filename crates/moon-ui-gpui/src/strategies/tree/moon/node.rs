@@ -28,6 +28,9 @@ pub(crate) enum NodeData {
         /// Whether the core runs in extreme RAM savings mode (a "Compact" core). Not named
         /// `compact`: in this tree that word already means the narrow-pane layout.
         ram_saver: bool,
+        /// Trigger-key counts, drawn instead of the on/total counters while the Triggers tab is
+        /// open; `None` on every other tab.
+        keys: Option<moon_core::feed::trigger_keys::CoreSummary>,
     },
     Folder {
         /// What the folder holds, which decides whether its caret and checkbox are drawn at all.
@@ -64,6 +67,8 @@ pub(crate) enum NodeData {
         /// Sharing one list across selected rows keeps large multi-selections linear, while the
         /// `None` case keeps ordinary unselected rows allocation-free.
         drag_ids: Option<Rc<[u64]>>,
+        /// Key chips and marks while the Triggers tab is open and the strategy touches a key.
+        keys: Option<Rc<crate::strategies::triggers::chips::StrategyChips>>,
     },
     /// Core's Deleted folder: strategies absent from the server and retained only in the local DB.
     /// The DB retains their folder paths for restoration, while the UI lists them flat here.

@@ -351,25 +351,35 @@ pub(super) fn common_fields(st: &StrategiesView, store: &CoreStore) -> Option<Ha
 /// Build dependency strings for the selected strategy, keyed by lowercase field name.
 /// Values come from stored fields, pending edits, or schema defaults without display normalization.
 pub(super) fn selected_values(st: &StrategiesView, store: &CoreStore) -> Values {
+    match selected_row(st, store) {
+        Some(row) => row_values(st, selected_key(st), row, selected_sections(st, store)),
+        None => Values::new(),
+    }
+}
+
+/// Dependency strings of one strategy: its stored fields, this window's drafts for `key`, then
+/// its kind's schema defaults — the values `Rules::field_active` judges a field by.
+pub(super) fn row_values(
+    st: &StrategiesView,
+    key: Option<Key>,
+    row: &StrategyRow,
+    sections: Option<&[SchemaSection]>,
+) -> Values {
     let mut v = Values::new();
-    if let Some(row) = selected_row(st, store) {
-        for (name, val) in &row.fields {
-            v.insert(name.to_lowercase(), val.clone());
-        }
-        if let Some((core, id)) = selected_key(st) {
-            for ((c, sid, name), value) in &st.field_edits {
-                if *c == core && *sid == id {
-                    v.insert(name.to_lowercase(), value.clone());
-                }
+    for (name, val) in &row.fields {
+        v.insert(name.to_lowercase(), val.clone());
+    }
+    if let Some((core, id)) = key {
+        for ((c, sid, name), value) in &st.field_edits {
+            if *c == core && *sid == id {
+                v.insert(name.to_lowercase(), value.clone());
             }
         }
-        if let Some(sections) = selected_sections(st, store) {
-            for sec in sections {
-                for f in &sec.fields {
-                    v.entry(f.name.to_lowercase())
-                        .or_insert_with(|| f.default.clone().unwrap_or_default());
-                }
-            }
+    }
+    for sec in sections.unwrap_or_default() {
+        for f in &sec.fields {
+            v.entry(f.name.to_lowercase())
+                .or_insert_with(|| f.default.clone().unwrap_or_default());
         }
     }
     v

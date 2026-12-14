@@ -28,9 +28,9 @@ pub(super) fn retire_strategy_for_folder(
     changed
 }
 
-/// Store a field reveal for `strategy` and close Distribution so the params pane can show it.
+/// Store a field reveal for `strategy` and open the Parameters tab so its pane can show it.
 ///
-/// A reveal with no field clears a previous one and leaves the distribution pane as it is.
+/// A reveal with no field clears a previous one and leaves the open tab as it is.
 ///
 /// Args:
 ///     field: Field the request named, or `None` when it named none.
@@ -39,7 +39,8 @@ fn store_field_reveal(view: &mut StrategiesView, field: Option<RevealField>, str
     view.pending_field_reveal =
         field.map(|field| super::full_params::PendingFieldReveal { field, strategy });
     if view.pending_field_reveal.is_some() {
-        view.dist.open = false;
+        view.triggers.close_popup();
+        view.right_tab = super::right_tab::RightTab::Params;
     }
 }
 
@@ -631,8 +632,8 @@ impl StrategiesView {
         if let Some(vf) = version {
             self.reveal_version(key, vf, cx);
         }
-        // The deleted-branch reveal does not persist the session. Closing the distribution
-        // pane here is visible now and is saved the next time something else persists.
+        // The deleted-branch reveal does not persist the session. Opening the Parameters tab
+        // here is visible now and is saved the next time something else persists.
         store_field_reveal(self, field, key);
         Some(key)
     }

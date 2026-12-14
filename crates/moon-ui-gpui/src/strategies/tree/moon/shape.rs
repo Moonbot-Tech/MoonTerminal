@@ -157,6 +157,7 @@ pub(super) fn convert_node(
     expanded: &mut Vec<SharedString>,
 ) {
     let parent = strategy_path::join_path(prefix);
+    let key_map = view.triggers.tree_map(view.right_tab, core);
     for sibling in ordered_siblings(node, &parent, counts, row_ranks) {
         match sibling {
             OrderedSibling::Folder { path, name, child } => {
@@ -254,6 +255,10 @@ pub(super) fn convert_node(
                         is_short: r.is_short,
                         cut,
                         drag_ids: in_sel.then(|| selected_ids.clone()),
+                        keys: key_map.as_ref().and_then(|map| {
+                            crate::strategies::triggers::chips::strategy_chips(map, r.id)
+                                .map(Rc::new)
+                        }),
                     },
                 );
                 out.push(MoonTreeItem::new(sid, r.name.clone()));
