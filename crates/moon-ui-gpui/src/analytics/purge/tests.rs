@@ -251,6 +251,24 @@ fn report_rows_only_has_scope_specific_failure_copy() {
     );
 }
 
+/// Empty and legacy-only purges have no hide to send. Requiring a checkpoint here would
+/// block both the confirmation and the final pass on a replica still catching up.
+#[test]
+fn an_empty_purge_needs_no_report_checkpoint() {
+    assert_eq!(super::purge_row_count(&[], 0), Ok(0));
+    assert_eq!(super::purge_row_count(&[], 7), Ok(0));
+}
+
+/// A late addressable row turns a no-op into a hide that must be bound to a checkpoint.
+#[test]
+fn a_nonempty_purge_requires_a_report_checkpoint() {
+    assert_eq!(
+        super::purge_row_count(&[10], 0),
+        Err(PurgeFail::ReportSyncing)
+    );
+    assert_eq!(super::purge_row_count(&[10], -7), Ok(1));
+}
+
 /// Treating a missing checkpoint as a failed transport or rejected hide gives the wrong remedy.
 #[test]
 fn a_missing_report_checkpoint_tells_both_purges_to_retry() {

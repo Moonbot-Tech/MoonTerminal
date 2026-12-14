@@ -229,6 +229,15 @@ impl PurgeFail {
     }
 }
 
+/// Count addressable IDs for confirmation and each hide pass. An empty or legacy-only
+/// result needs no checkpoint because it sends no hide.
+fn purge_row_count(ids: &[i64], epoch: i32) -> Result<usize, PurgeFail> {
+    if epoch == 0 && !ids.is_empty() {
+        return Err(PurgeFail::ReportSyncing);
+    }
+    Ok(ids.len())
+}
+
 /// What one look at a pending hide concludes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum HideVerdict {
@@ -317,7 +326,7 @@ pub(super) enum PurgeState {
     Counting,
     /// The whole-history count is known and the operation can be confirmed.
     Ready { total: usize },
-    /// The count failed or has no checkpoint, so the operation cannot be confirmed.
+    /// The count failed or found rows to hide without a checkpoint.
     CountFailed(String),
     /// The named step has started but has not yet been confirmed.
     Running(PurgeStep),
@@ -713,13 +722,12 @@ impl PurgeRun {
         let mut sent_epoch: Option<i32> = None;
         for pass in 0..PURGE_PASSES {
             let (ids, epoch) = self.rec_ids(cx, step).await?;
-            if epoch == 0 {
-                return Err(PurgeStop::Failed(step, PurgeFail::ReportSyncing));
-            }
+            let total =
+                purge_row_count(&ids, epoch).map_err(|fail| PurgeStop::Failed(step, fail))?;
             if sent_epoch.is_some_and(|sent| sent != epoch) {
                 return Err(PurgeStop::Failed(step, PurgeFail::ReportChanged));
             }
-            if ids.is_empty() {
+            if total == 0 {
                 return Ok(());
             }
             sent_epoch = Some(epoch);
@@ -1025,18 +1033,17 @@ impl AnalyticsView {
             move |this, rows, cx| {
                 this.publish_purge(seq, cx, |op| {
                     op.state = match rows {
-                        // Refuse before even the Disable step of a whole purge can run.
-                        Ok(rows) if rows.epoch == 0 => PurgeState::CountFailed(
-                            t!(op.mode.failure_key(PurgeFail::ReportSyncing)).to_string(),
-                        ),
-                        Ok(rows) => {
-                            op.legacy_rows = rows.legacy_rows;
-                            op.rec_ids = rows.rec_ids;
-                            op.epoch = rows.epoch;
-                            PurgeState::Ready {
-                                total: op.rec_ids.len(),
+                        Ok(rows) => match purge_row_count(&rows.rec_ids, rows.epoch) {
+                            Ok(total) => {
+                                op.legacy_rows = rows.legacy_rows;
+                                op.rec_ids = rows.rec_ids;
+                                op.epoch = rows.epoch;
+                                PurgeState::Ready { total }
                             }
-                        }
+                            Err(fail) => {
+                                PurgeState::CountFailed(t!(op.mode.failure_key(fail)).to_string())
+                            }
+                        },
                         // A read failure must never render as "0 trades": the user would confirm a
                         // deletion whose size nobody knows.
                         Err(fail) => PurgeState::CountFailed(fail.to_string()),
