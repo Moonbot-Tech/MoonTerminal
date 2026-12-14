@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 pub mod dense;
 mod figures;
 pub mod sample;
+pub mod triggers;
 pub mod unlisted;
 
 use crate::market::candles::{ChartCandle, resample};
@@ -95,6 +96,8 @@ pub struct ChartFixture {
     served: std::sync::Mutex<Option<Served>>,
     /// Generated retained trades, present only for the self-contained dense bench.
     dense: Option<std::sync::Mutex<dense::DenseHistory>>,
+    /// Whether the bench brings its own cores and strategies (`--fixture triggers`).
+    strategy_bench: bool,
 }
 
 impl ChartFixture {
@@ -127,6 +130,20 @@ impl ChartFixture {
     /// Generated history for a diagnostic run; ordinary fixtures and live sessions have none.
     pub fn dense_history(&self) -> Option<&std::sync::Mutex<dense::DenseHistory>> {
         self.dense.as_ref()
+    }
+
+    /// `MOON_CONFIG_PLAINTEXT_CORES` for a bench with cores of its own; `None` keeps the one
+    /// default core every other bench runs on.
+    pub fn plaintext_cores(&self) -> Option<String> {
+        self.strategy_bench.then(triggers::plaintext_cores)
+    }
+
+    /// The strategies the bench gives the synthetic core `uid`, if it gives it any.
+    pub(crate) fn strategy_core(
+        &self,
+        uid: u64,
+    ) -> Option<crate::feed::synth::strategy_core::StrategyCore> {
+        self.strategy_bench.then(|| triggers::core(uid)).flatten()
     }
 
     /// Seconds every timestamp was moved forward when the bench was prepared.
@@ -258,9 +275,16 @@ pub fn prepare(name: &str) -> anyhow::Result<&'static ChartFixture> {
     if name == "dense" {
         return dense::prepare();
     }
-    let source = locate(name).ok_or_else(|| {
+    // The trigger bench draws the default chart; what it adds are its cores (`triggers`).
+    let strategy_bench = name == triggers::NAME;
+    let source_name = if strategy_bench {
+        triggers::CHART_SOURCE
+    } else {
+        name
+    };
+    let source = locate(source_name).ok_or_else(|| {
         anyhow::anyhow!(
-            "фикстура {name:?} не найдена: положите её в {FIXTURES_DIR}/{name} рядом с exe, \
+            "фикстура {name:?} не найдена: положите её в {FIXTURES_DIR}/{source_name} рядом с exe, \
              в корне репозитория или укажите MOON_FIXTURE_DIR"
         )
     })?;
@@ -317,6 +341,7 @@ pub fn prepare(name: &str) -> anyhow::Result<&'static ChartFixture> {
         figures,
         served: std::sync::Mutex::new(None),
         dense: None,
+        strategy_bench,
     };
     ACTIVE
         .set(fixture)

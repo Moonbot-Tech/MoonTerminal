@@ -208,7 +208,7 @@ fn test_build() -> Option<crate::feed::CoreTestBuild> {
 /// status changes only when its host's packages do, and pressing the button there would hold that
 /// host's trading. Each synthetic core sits on its own address (see the endpoint above), so the
 /// host id follows the same `uid % 200`. Nothing answers a Start or Cancel: the command drain
-/// executes nothing.
+/// executes no Linux command.
 ///
 /// Args:
 ///     core_uid: The synthetic core's uid.
