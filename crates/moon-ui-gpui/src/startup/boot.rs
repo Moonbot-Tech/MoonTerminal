@@ -711,6 +711,9 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         let mut stall_writer = stall::Writer::default();
         // Sum of assets_rev across all cores in the previous sample, used for assets_apply delta.
         let mut last_assets_rev_sum: u64 = 0;
+        // Sum of every core's Report hide/restore refusal count (`CoreData::report_rows_rejected`)
+        // at the previous tick; a change wakes the Report panels.
+        let mut last_report_rows_rejected: u64 = 0;
         loop {
             // How late this wake-up lands is the measurement, not an implementation detail: the
             // timer is a BACKGROUND one, but this task runs on the foreground executor, so
@@ -764,7 +767,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                     moon_core::db::report_recovery::status(),
                 );
                 let revision = report_revision_gate.observe(edges, Instant::now());
-                let (show_reqs, open_debug_10) = coord_backend.update(cx, |b, cx| {
+                let (show_reqs, open_debug_10, rejected) = coord_backend.update(cx, |b, cx| {
                     if revision.wake_valuation
                         && let Some(valuation) = &b.valuation {
                             valuation.wake();
@@ -930,9 +933,21 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                         feature = "debug-tools"
                     )))]
                     let open_debug_10 = false;
-                    (reqs, open_debug_10)
+                    let rejected = b
+                        .session
+                        .store()
+                        .cores()
+                        .fold(0u64, |sum, (_, d)| sum.wrapping_add(d.report_rows_rejected));
+                    (reqs, open_debug_10, rejected)
                 });
+                let rejections_moved = rejected != last_report_rows_rejected;
+                last_report_rows_rejected = rejected;
                 if revision.notify {
+                    coord_report_revision.update(cx, |_, cx| cx.notify());
+                } else if rejections_moved {
+                    // A core refused a Report hide/restore. Woken here rather than in a shell: a
+                    // Report opened as its own tool window has none, and the toast drain runs only
+                    // in the active one. The panels judge the per-core counts themselves.
                     coord_report_revision.update(cx, |_, cx| cx.notify());
                 }
 

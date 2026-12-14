@@ -1029,11 +1029,10 @@ impl ReportPanel {
         // Never touched by the user means on: the pane is what makes a long comment readable.
         // Seeded for the docked host; `mark_table_detached` re-reads the detached one.
         let show_comment = true;
-        let mut seen_row_rejections = HashMap::new();
-        selection::cores_with_new_rejections(
-            &mut seen_row_rejections,
-            row_rejection_counts(backend.read(cx)),
-        );
+        // Refusals that predate the panel answered a selection it never made: they are the
+        // baseline, not news.
+        let seen_row_rejections: HashMap<u64, u64> =
+            row_rejection_counts(backend.read(cx)).into_iter().collect();
         let mut this = Self {
             backend,
             display_zone,

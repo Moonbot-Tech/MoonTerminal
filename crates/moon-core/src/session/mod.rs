@@ -156,9 +156,6 @@ pub struct SessionManager {
     blacklists_sent: std::sync::Mutex<HashMap<(CoreId, Option<u64>), commands::SentBlacklist>>,
     /// Replaced at every connection/identity boundary; queued playback must retain this token.
     trade_sound_epochs: HashMap<CoreId, std::sync::Arc<()>>,
-    /// A core refused a Report hide/restore since the UI last took this edge
-    /// ([`Self::take_report_rows_rejected`]); the per-core count lives in `CoreData`.
-    report_rows_rejected_unseen: bool,
     /// Trade edges awaiting one UI drain; bounded independently from retained order history.
     trade_sounds: Vec<(CoreId, ExchangeId, crate::feed::trade_sound::TradeSound)>,
     /// Last triggered catch-up enumeration per core; reconnects trigger a fresh pass.

@@ -32,14 +32,17 @@ impl ReportRowKey {
     }
 }
 
-/// Cores whose hide/restore refusal count moved since the panel last looked, recording the new
+/// Cores whose hide/restore refusal count grew since the panel last looked, recording the new
 /// counts as seen.
 ///
-/// A core missing from `seen` is recorded without being reported: its earlier refusals answered
-/// a selection this panel never made (the panel opened later, or the core was added since).
+/// A core missing from `seen` counts from zero, as fresh session data does: it was added (or
+/// added back) after the panel last looked, so every refusal it carries is new. `seen` is rebuilt
+/// from `current`, so a removed core's old count cannot hide the first refusals of the core added
+/// back under the same id. A count that FELL is a core whose session data was recreated between
+/// two looks: no refusal happened, so it is recorded and nothing is dropped.
 ///
 /// Args:
-///     seen: Per-core refusal count the panel last acted on, updated in place.
+///     seen: Per-core refusal count the panel last acted on, replaced by `current`.
 ///     current: Every core's `CoreData::report_rows_rejected` now.
 ///
 /// Returns:
@@ -48,14 +51,13 @@ pub(super) fn cores_with_new_rejections(
     seen: &mut HashMap<u64, u64>,
     current: impl IntoIterator<Item = (u64, u64)>,
 ) -> HashSet<u64> {
+    let last = std::mem::take(seen);
     let mut moved = HashSet::new();
     for (core_uid, count) in current {
-        if seen
-            .insert(core_uid, count)
-            .is_some_and(|last| last != count)
-        {
+        if count > last.get(&core_uid).copied().unwrap_or(0) {
             moved.insert(core_uid);
         }
+        seen.insert(core_uid, count);
     }
     moved
 }

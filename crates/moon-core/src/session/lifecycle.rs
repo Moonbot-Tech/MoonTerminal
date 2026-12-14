@@ -328,7 +328,6 @@ impl SessionManager {
             blacklists_sent: std::sync::Mutex::new(HashMap::new()),
             trade_sounds: Vec::new(),
             trade_sound_epochs: HashMap::new(),
-            report_rows_rejected_unseen: false,
             catchup_last: HashMap::new(),
             catchup_unknown: HashMap::new(),
             catchup_running: HashMap::new(),
@@ -912,11 +911,8 @@ impl SessionManager {
                             }
                         }
                         if let Some(core) = self.store.core_mut(sess.id) {
-                            let rejected_before = core.report_rows_rejected;
                             core.apply(other);
                             stats.ui_state = true;
-                            self.report_rows_rejected_unseen |=
-                                core.report_rows_rejected != rejected_before;
                         }
                         if let Some(strategies) = blacklist_echo {
                             self.observe_blacklist_echo(sess.id, strategies);
@@ -1410,15 +1406,6 @@ impl SessionManager {
             }
         }
         out
-    }
-
-    /// Whether any core refused a Report hide/restore since the last call, clearing the edge.
-    ///
-    /// Taken by whichever window's shell sees the backend change first, active or not: a Report
-    /// opened as its own tool window has no shell, so the active-window toast drain cannot be what
-    /// tells the Report panels to drop the refused core's rows (`CoreData::report_rows_rejected`).
-    pub fn take_report_rows_rejected(&mut self) -> bool {
-        std::mem::take(&mut self.report_rows_rejected_unseen)
     }
 
     /// Remember a core whose market changed, for [`Self::take_market_switches`].
