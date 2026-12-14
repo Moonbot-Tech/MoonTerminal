@@ -15,6 +15,13 @@ use super::{
 // One stablecoin list, in `symbol`, with the rest of the currency knowledge: this file used to
 // carry its own copy and the two were kept in sync by a comment.
 use crate::symbol::is_usd_stable as is_stable;
+use crate::venue::{Brand, MarketKind, Venue, venue};
+
+/// Binance Spot reports the quote wallet separately from its per-coin holdings.
+const BINANCE_SPOT: Venue = Venue {
+    brand: Brand::Binance,
+    kind: MarketKind::Spot,
+};
 
 /// Last known client epoch and catalog revision paired with its shared market names.
 pub(super) type MarketNamesCache = Option<((u64, u64), Arc<HashSet<String>>)>;
@@ -150,13 +157,18 @@ pub(super) fn to_exchange_kind(w: WalletKind) -> ExchangeKind {
 /// Empty markets are omitted, while dust filtering remains a UI concern. The global row also
 /// records whether its published free/total USD valuation is complete and finite.
 /// `names` shares the catalog across asset publications until its revision changes.
+/// Read the venue and base currency from the same snapshot as the balances.
 pub(super) fn build_assets(
     markets: &MarketsState,
     names: Arc<HashSet<String>>,
     balances: &BalancesState,
-    base_currency: &str,
-    futures_account: bool,
+    info: &moonproto::ServerInfo,
 ) -> AssetsSnapshot {
+    let base_currency = info.base_currency_name.as_deref().unwrap_or_default();
+    let futures_account = info.supports(moonproto::ExchangeTypeMask::FUTURES);
+    // The capability mask can include both Spot and Futures. Only the venue identifies
+    // the account whose balance this snapshot carries.
+    let account = info.exchange_code.and_then(|code| venue(code.stable_id()));
     let mut rows = Vec::new();
     let mut leverage = std::collections::HashMap::new();
     // COIN-M / quarterly: the wallet is denominated in the coin itself (BTC/ETH/…), not USDT,
@@ -398,18 +410,15 @@ pub(super) fn build_assets(
     // for a USDT bot at rate 1; BTC for a BTC bot at the BTCUSDT rate). Derive the rate from the
     // server's base currency.
     let rate = base_rate(markets, base_currency);
-    // Read total/free from global. Fall back to `btc_total` when `btc_full` is absent: for some
-    // spot accounts (for example, Binance spot USDC), the exchange does not publish `full`, and
-    // the entire balance is in `available` (`btc_total`); otherwise the core card would show 0.
-    // A CORRUPT `btc_full` is not an absent one. The fallback above exists for accounts that
-    // never publish the field — a clean `0.0` — and `NaN.abs() > 1e-9` is false, so without this
-    // guard a non-finite value would take the same path and silently swap equity for available
-    // funds: locked balance and unrealized PnL vanish, and the result renders at full strength.
+    // Binance Spot leaves Full at zero and reports free and locked funds separately.
+    // Other venues keep their existing fallback. A corrupt Full disqualifies global
+    // equity in source_priced even when the available amount is finite.
     let full_corrupt = !g.btc_balance_full.is_finite();
-    let global_full = if !full_corrupt && g.btc_balance_full.abs() > 1e-9 {
-        g.btc_balance_full
-    } else {
-        g.btc_balance_total
+    let global_full = match (account, g.btc_balance_full) {
+        (Some(BINANCE_SPOT), 0.0) => g.btc_balance_total + g.btc_balance_locked,
+        (Some(BINANCE_SPOT), full) => full,
+        (_, full) if !full_corrupt && full.abs() > 1e-9 => full,
+        _ => g.btc_balance_total,
     };
     let global_total_usdt = global_full * rate;
     let global_free_usdt = g.btc_balance_total * rate;
@@ -417,6 +426,7 @@ pub(super) fn build_assets(
     // rate is wrong), but the deduplicated coin wallets are already summed: use them as the
     // quarterly/COIN-M account equity.
     let coin_margined = coin_margined_equity(
+        account,
         inverse_wallet_held,
         global_total_usdt,
         coin_wallet_full_usdt,
@@ -582,9 +592,11 @@ fn contracts_to_coins(size: f64, contract_usd: Option<f64>, price: f64) -> f64 {
 /// at rate 1, so `global_total_usdt` is then a coin COUNT, not dollars. Comparing that count with
 /// one dollar (the only test this used to be) held only while the account owned less than one
 /// coin: at 1.016 BTC the panel published 1.02$. A coin balance held on an inverse market is the
-/// account type itself, whatever its size, so it decides first.
+/// account type itself, whatever its size. Binance Spot has a separate quote wallet, so
+/// its other holdings never replace that wallet, even when the quote balance is zero.
 ///
 /// Args:
+///     account: Venue identified by the core's platform code, when known.
 ///     inverse_wallet_held: Some coin balance sits on an inverse (contract-sized) market.
 ///     global_total_usdt: The global row's equity at the base-currency rate.
 ///     coin_wallet_full_usdt: The deduplicated coin wallets' full value in USD.
@@ -593,11 +605,13 @@ fn contracts_to_coins(size: f64, contract_usd: Option<f64>, price: f64) -> f64 {
 ///     `true` to publish the coin-wallet sum. The legacy near-zero test stays as the fallback for
 ///     a coin-margined market that reports no contract size, which the inverse test cannot see.
 fn coin_margined_equity(
+    account: Option<Venue>,
     inverse_wallet_held: bool,
     global_total_usdt: f64,
     coin_wallet_full_usdt: f64,
 ) -> bool {
-    inverse_wallet_held || (global_total_usdt.abs() < 1.0 && coin_wallet_full_usdt > 1.0)
+    account != Some(BINANCE_SPOT)
+        && (inverse_wallet_held || (global_total_usdt.abs() < 1.0 && coin_wallet_full_usdt > 1.0))
 }
 
 /// Whether the source that ACTUALLY produced the published equity vouches for its own pricing.
@@ -624,5 +638,5 @@ fn source_priced(
 }
 
 #[cfg(test)]
-/// Checks for the predicate that decides whether published USD equity may be trusted.
+/// Checks for asset valuation, snapshot caching and wallet freshness.
 mod tests;

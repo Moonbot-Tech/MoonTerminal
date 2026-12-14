@@ -175,6 +175,8 @@ fn publish_station_proofs(
 
 /// Run one core's live MoonProto event loop until shutdown or a terminal connection error.
 ///
+/// Each published balance uses the venue and currency from the same snapshot.
+///
 /// Publishes account snapshots and lifecycle state through `tx`, consumes commands from `cmd_rx`,
 /// exposes the active client through `client_slot`, and applies the retained `market_role` for this
 /// connection attempt. Returns an error when setup or the live loop cannot continue; dropping the
@@ -3522,18 +3524,6 @@ pub(super) fn run(
         if account && should_publish_assets(&events, last_assets.elapsed(), assets_every) {
             last_assets = Instant::now();
             if let Some(snap) = client.snapshot() {
-                // The account base currency (USDT/BTC/...) is required to convert `btc_balance_*`,
-                // historically denominated in the base currency, into USDT. The same server info
-                // identifies a futures core through the BaseCheck mask; the UI restricts futures
-                // assets to positions.
-                let info = client.server_info();
-                let base = info
-                    .as_ref()
-                    .and_then(|i| i.base_currency_name.clone())
-                    .unwrap_or_default();
-                let futures_account = info
-                    .as_ref()
-                    .is_some_and(|i| i.supports(moonproto::ExchangeTypeMask::FUTURES));
                 let names = cached_market_names(
                     &mut market_names_cache,
                     client_slot.catalog_revision(),
@@ -3544,13 +3534,8 @@ pub(super) fn run(
                             .collect()
                     },
                 );
-                let assets = build_assets(
-                    snap.markets(),
-                    names,
-                    snap.balances(),
-                    &base,
-                    futures_account,
-                );
+                let assets =
+                    build_assets(snap.markets(), names, snap.balances(), snap.server_info());
                 if tx.send(FeedMsg::Assets(assets)).is_err() {
                     break;
                 }
