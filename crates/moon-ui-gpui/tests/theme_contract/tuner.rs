@@ -1319,14 +1319,16 @@ fn strategy_purge_refreshes_after_an_empty_folder_queue_failure() {
 fn a_row_step_waits_only_for_the_ids_it_sent() {
     let purge = read_src("analytics/purge.rs");
     let wait = code_only(braced_body(&purge, "async fn await_rows_gone("));
+    let verdict = code_only(braced_body(&purge, "fn hide_verdict("));
     let pass = code_only(braced_body(&purge, "async fn purge_rows("));
 
     assert!(
-        wait.contains("sent.contains("),
+        wait.contains("match hide_verdict(outcome, sent_epoch, read, sent)")
+            && verdict.contains("!left.iter().any(|id| sent.contains(id))"),
         "the wait must test the re-read against the ids the pass actually sent"
     );
     assert!(
-        !wait.contains(".is_empty()"),
+        !wait.contains(".is_empty()") && !verdict.contains(".is_empty()"),
         "waiting for a globally empty re-read never completes on a strategy that is still \
          closing trades"
     );
