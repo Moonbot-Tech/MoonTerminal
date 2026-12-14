@@ -467,7 +467,8 @@ function appendFolder(box, core, node, depth, canControl, all) {
 }
 
 // The core's strategies as the terminal's tree: root strategies first, then each folder nested
-// by the host's decoded names (a folder holding only folders still gets its row).
+// under its parent by the host's `keys` and labelled by its `names` (a folder holding only folders
+// still gets its row).
 function strategyCoreBody(core, canControl) {
     var box = el("div", "strategy-core");
     if (canControl) box.appendChild(strategyCoreTools(core));
