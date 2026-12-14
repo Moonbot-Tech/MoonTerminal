@@ -391,6 +391,8 @@ fn spawn_writer() -> Option<TraceSink> {
                         }
                     }
                     TraceDbMsg::ForgetCore { core_uid, done } => {
+                        // Keep the storage acknowledgement behind both independent commits.
+                        let fills_deleted = super::exit_fills::forget_core(core_uid);
                         let ok = match forget_core(&conn, core_uid) {
                             Ok(answers) => {
                                 gen_writer.fetch_add(1, Ordering::Relaxed);
@@ -404,7 +406,7 @@ fn spawn_writer() -> Option<TraceSink> {
                                 false
                             }
                         };
-                        let _ = done.try_send(ok);
+                        let _ = done.try_send(ok && fills_deleted);
                     }
                 }
             }

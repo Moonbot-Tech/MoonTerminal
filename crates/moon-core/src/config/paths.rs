@@ -904,6 +904,11 @@ pub fn order_traces_db_path() -> PathBuf {
     db_dir().join(ORDER_TRACES_DB_FILE)
 }
 
+/// Observed exit executions survive report replica rebuilds and trace schema changes.
+pub fn exit_fills_db_path() -> PathBuf {
+    db_dir().join("exit_fills.sqlite")
+}
+
 /// File name of the order-trace archive, shared with its snapshot directories.
 pub(crate) const ORDER_TRACES_DB_FILE: &str = "order_traces.sqlite";
 
