@@ -601,8 +601,9 @@ pub fn cut_move_plan(
         // the no-op move, but the whole list travels with it and a paste that changes nothing
         // should cost the core nothing.
         //
-        // Compare the tree's folder keys. A raw wire path can include doubled slashes that the
-        // tree skips, so comparing raw strings would queue a move to the row's current folder.
+        // Compare the tree's folder keys. A raw wire path can be spelled differently from its key
+        // (needless quotes, or a path MoonProto rejects, keyed quoted), so comparing raw strings
+        // would queue a move to the row's current folder.
         let loose: Vec<&StrategyRow> = rows
             .iter()
             .filter(|r| {

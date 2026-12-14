@@ -130,6 +130,37 @@ fn a_core_the_exchange_filter_hides_contributes_nothing() {
     assert_eq!(got, vec![(1, vec![11, 12, 13])]);
 }
 
+/// The walk reuses one decode for a run of rows in the same folder. Reusing it for a row in a
+/// DIFFERENT folder — keeping the verdict without comparing the path, or not refreshing it after a
+/// row the filter skipped — would put `beta` or the one folder named `alpha/x` under `alpha`.
+#[test]
+fn a_folder_verdict_is_reused_only_for_the_same_folder() {
+    let rows = HashMap::from([(
+        4,
+        vec![
+            row(40, "alpha", true),
+            row(41, "alpha", false),
+            row(42, "alpha", true),
+            row(43, "beta", true),
+            row(44, "alpha/deep", true),
+            row(45, r#""alpha/x""#, true),
+            row(46, "alpha", true),
+        ],
+    )]);
+    let filter = StrategyFilter {
+        active_only: true,
+        ..StrategyFilter::default()
+    };
+    let got = board_scope(
+        &[(4, "alpha".to_string())],
+        Vec::new,
+        |core| rows.get(&core).map(Vec::as_slice),
+        &filter.prepare(),
+        |_| true,
+    );
+    assert_eq!(got, HashMap::from([(4, HashSet::from([40, 42, 44, 46]))]));
+}
+
 /// Folding backslashes into slashes would include strategies from the wrong folder in an edit.
 #[test]
 fn a_backslash_folder_selection_stays_separate_from_a_slash_path() {

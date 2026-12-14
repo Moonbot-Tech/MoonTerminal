@@ -64,10 +64,11 @@ pub fn starts_with(path: &[String], prefix: &[String]) -> bool {
 
 /// Returns whether a strategy's flat `folder_path` lies at or below a segment prefix.
 ///
-/// Decoded through [`split_path`], the same names the tree shows. A borrowing matcher that
-/// re-spelled the quoting rule used to sit here for the row scans; measured on 5000 rows it saved
-/// under a millisecond per scan in release and was slower in the dev profile, and the scans run per
-/// click, selection change or tree rebuild, not per frame.
+/// Decoded through [`split_path`], the same names the tree shows, so each call allocates the
+/// decoded path. Fine for a scan per click, selection change or tree rebuild; a walk that runs on
+/// every repaint decodes once per run of rows sharing a folder and compares with [`starts_with`]
+/// instead (the Distribution board's `board_scope`). A borrowing matcher that re-spelled the
+/// quoting rule used to sit here; it was a second copy of MoonProto's rule.
 pub fn path_starts_with(folder_path: &str, prefix: &[String]) -> bool {
     prefix.is_empty() || starts_with(&split_path(folder_path), prefix)
 }
