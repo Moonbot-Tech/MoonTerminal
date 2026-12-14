@@ -171,9 +171,9 @@ pub struct GlobalBalanceRow {
     /// A coin-margined (COIN-M) account is the exception: its global row counts coins, so this is
     /// instead the sum of its free coin wallets, each at its coin's last USD price.
     pub free_usdt: f64,
-    /// Total account balance in USDT as `btc_balance_full * rate`, including unrealized PnL. On a
-    /// coin-margined account it is the sum of the full coin wallets at their last USD prices,
-    /// with no separate unrealized-PnL term.
+    /// Full balance converted to USDT, including unrealized PnL when reported. With no full
+    /// balance, Binance Spot uses free plus locked funds and other venues use free funds.
+    /// Coin-margined accounts use the sum of full coin wallets at their last USD prices.
     pub total_usdt: f64,
     /// Server-provided core PnL from `total_pnl`, converted to USDT with the same base rate as
     /// `free_usdt` and `total_usdt`. The header PnL uses this value instead of a local sum.

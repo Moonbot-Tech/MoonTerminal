@@ -1,4 +1,66 @@
-use super::{coin_margined_equity, contracts_to_coins, source_priced};
+use moonproto::{ExchangeCode, ExchangeTypeMask, ServerInfo};
+
+use super::{
+    BalancesState, MarketsState, build_assets, coin_margined_equity, contracts_to_coins,
+    source_priced,
+};
+
+/// Exercise the published row without a market-price dependency.
+fn quote_balance(
+    exchange_code: Option<ExchangeCode>,
+    free: f64,
+    locked: f64,
+    full: f64,
+) -> super::GlobalBalanceRow {
+    let mut balances = BalancesState::new();
+    balances.global.btc_balance_total = free;
+    balances.global.btc_balance_locked = locked;
+    balances.global.btc_balance_full = full;
+    let info = ServerInfo {
+        exchange_code,
+        // A server can advertise both capabilities on a spot connection.
+        exchange_type_mask: Some(ExchangeTypeMask::SPOT | ExchangeTypeMask::FUTURES),
+        base_currency_name: Some("USDT".into()),
+        ..Default::default()
+    };
+    build_assets(&MarketsState::new(), Default::default(), &balances, &info).global
+}
+
+/// Placing a spot buy order moves funds out of the free balance without reducing the total.
+#[test]
+fn binance_spot_keeps_locked_funds_in_the_total() {
+    for (free, locked) in [(100.0, 0.0), (12.25, 87.75), (0.0, 100.0)] {
+        let row = quote_balance(Some(ExchangeCode::Binance), free, locked, 0.0);
+        assert!(row.usd_rate_known);
+        assert_eq!(row.free_usdt, free);
+        assert_eq!(row.total_usdt, 100.0);
+        assert_eq!(row.btc_full, 0.0);
+    }
+}
+
+/// The locked amount is only needed to reconstruct a missing Binance Spot total.
+#[test]
+fn reported_equity_and_other_venues_keep_their_balance_semantics() {
+    let row = quote_balance(Some(ExchangeCode::Binance), 20.0, 30.0, 55.0);
+    assert_eq!(row.total_usdt, 55.0);
+    for code in [
+        Some(ExchangeCode::FBinance),
+        Some(ExchangeCode::ByBit),
+        None,
+    ] {
+        let row = quote_balance(code, 20.0, 30.0, 0.0);
+        assert_eq!(row.total_usdt, 20.0);
+    }
+}
+
+/// Only fields used to compute equity must be finite.
+#[test]
+fn binance_spot_rejects_corrupt_balance_inputs() {
+    let spot = Some(ExchangeCode::Binance);
+    assert!(!quote_balance(spot, 10.0, f64::NAN, 0.0).usd_rate_known);
+    assert!(!quote_balance(spot, 10.0, 5.0, f64::NAN).usd_rate_known);
+    assert!(quote_balance(spot, 10.0, f64::NAN, 15.0).usd_rate_known);
+}
 
 /// Breakage: a COIN-M account holding one coin or more. Its global row is denominated in that
 /// coin while the account's base currency reads as USD at rate 1, so the "dollar" equity was the
@@ -7,19 +69,28 @@ use super::{coin_margined_equity, contracts_to_coins, source_priced};
 /// as the account held a whole coin.
 #[test]
 fn a_coin_m_account_holding_a_whole_coin_is_valued_by_its_wallets() {
-    assert!(coin_margined_equity(true, 1.016, 58_285.0));
-    assert!(coin_margined_equity(true, 0.42, 19_700.0));
+    let account = crate::venue::venue(ExchangeCode::QBinance.stable_id());
+    assert!(coin_margined_equity(account, true, 1.016, 58_285.0));
+    assert!(coin_margined_equity(account, true, 0.42, 19_700.0));
     // A held inverse wallet whose coins are all unpriced still is not a dollar figure.
-    assert!(coin_margined_equity(true, 1.016, 0.0));
+    assert!(coin_margined_equity(account, true, 1.016, 0.0));
 }
 
 /// Breakage: a USDT-margined account read from its wallets — its global row IS in dollars, and
 /// a coin balance on a linear market says nothing about the margin currency.
 #[test]
 fn a_linear_account_keeps_its_global_equity() {
-    assert!(!coin_margined_equity(false, 9_742.9, 46_854.0));
+    let account = crate::venue::venue(ExchangeCode::FBinance.stable_id());
+    assert!(!coin_margined_equity(account, false, 9_742.9, 46_854.0));
     // The legacy reading stays for a coin-margined account whose contract size is unknown.
-    assert!(coin_margined_equity(false, 0.0, 46_854.0));
+    assert!(coin_margined_equity(None, false, 0.0, 46_854.0));
+}
+
+/// Other spot holdings cannot replace the quote balance when it falls below one dollar.
+#[test]
+fn binance_spot_keeps_a_small_quote_wallet_separate_from_coin_holdings() {
+    let account = crate::venue::venue(ExchangeCode::Binance.stable_id());
+    assert!(!coin_margined_equity(account, false, 0.25, 100.0));
 }
 
 /// Rebuilding on price ticks wastes a catalog allocation; reusing a changed catalog hides markets.
