@@ -13,7 +13,7 @@ use moon_core::db::{self, ChartTradeRecord, ReportFilter};
 use std::collections::HashMap;
 
 use crate::Backend;
-use crate::chartdx::trade_history_sync::PreparedTradeHistory;
+use crate::chartdx::trade_history_sync::{PreparedTradeHistory, TradeExits};
 
 /// SQLite's largest positive limit, reserving the history reader's truncation probe row.
 /// A trade window must retain the whole period, including a clicked row older than 1,000 trades.
@@ -140,8 +140,9 @@ pub(crate) fn open_trade_record(
 ) {
     let key = (target.core, target.record);
     let generation = cx.default_global::<RecordOpenGeneration>().next(key);
+    let source = backend.read(cx).session.market_source();
     let backend = backend.downgrade();
-    resolve_trade_record(axis, target, cx, move |seed, cx| {
+    resolve_trade_record(axis, target, source, cx, move |seed, cx| {
         if cx
             .default_global::<RecordOpenGeneration>()
             .complete(key, generation)
@@ -164,6 +165,7 @@ pub(crate) fn open_trade_record(
 pub(crate) fn resolve_trade_record(
     axis: db::ReportAxis,
     target: RecordTarget,
+    source: moon_core::market::MarketDataSource,
     cx: &mut App,
     done: impl FnOnce(Option<super::TradeSeed>, &mut App) + 'static,
 ) {
@@ -179,7 +181,7 @@ pub(crate) fn resolve_trade_record(
     cx.spawn(async move |cx| {
         let executor = cx.update(|cx| cx.background_executor().clone());
         let seed = executor
-            .spawn(async move { load_trade(core, coin, record, filter, market, axis) })
+            .spawn(async move { load_trade(core, coin, record, filter, market, axis, source) })
             .await;
         cx.update(|cx| done(seed, cx));
     })
@@ -210,6 +212,7 @@ fn load_trade(
     filter: ReportFilter,
     market: String,
     axis: db::ReportAxis,
+    source: moon_core::market::MarketDataSource,
 ) -> Option<super::TradeSeed> {
     let conn = db::open_reader_with(db::CHART_TRADE_HISTORY_ATTACH).ok()?;
     let snapshot = db::read_snapshot(&conn).ok()?;
@@ -225,7 +228,12 @@ fn load_trade(
         stamp(&axis, core, record.buy_stamp()),
         stamp(&axis, core, record.close_stamp()),
     );
-    let (neighbours, prepared) = prepare_history(&history, &record, axis);
+    let exits = TradeExits::load(&history, &axis, &source, &market, &TradeExits::default())
+        .unwrap_or_else(|error| {
+            log::warn!("trade window exit history unavailable: {error}");
+            Default::default()
+        });
+    let (neighbours, prepared) = prepare_history(&history, &record, axis, exits);
     Some(super::TradeSeed {
         record,
         meta,
@@ -242,10 +250,11 @@ fn prepare_history(
     history: &[ChartTradeRecord],
     record: &ChartTradeRecord,
     axis: db::ReportAxis,
+    exits: std::sync::Arc<TradeExits>,
 ) -> (Vec<ChartTradeRecord>, PreparedTradeHistory) {
     (
         super::traces::select_neighbours(history, record),
-        PreparedTradeHistory::new(history, record.core_uid, axis),
+        PreparedTradeHistory::new(history, record.core_uid, axis, exits),
     )
 }
 

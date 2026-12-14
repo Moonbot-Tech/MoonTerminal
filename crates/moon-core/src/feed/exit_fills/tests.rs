@@ -71,23 +71,30 @@ fn remainder_drops_become_fills() {
     order.actual_price = 0.0;
     order.leg.remaining = 800.0;
     tracker.observe_order(order, false, 130, &mut out);
-    let [FillEvent::OrderOpened {
-        key,
-        coin,
-        is_short,
-        entry_price,
-        entry_qty,
-    }, FillEvent::Fill {
-        key: first,
-        fill: a,
-    }, FillEvent::Fill {
-        key: second,
-        fill: b,
-    }] = out.as_slice()
+    let [
+        FillEvent::OrderOpened {
+            key,
+            coin,
+            is_short,
+            entry_price,
+            entry_qty,
+        },
+        FillEvent::Fill {
+            key: first,
+            fill: a,
+        },
+        FillEvent::Fill {
+            key: second,
+            fill: b,
+        },
+    ] = out.as_slice()
     else {
         panic!("one opening and two executions expected: {out:?}");
     };
-    assert_eq!((key.core_uid, key.order_uid, key.opened_ms), (CORE_A, 42, 100));
+    assert_eq!(
+        (key.core_uid, key.order_uid, key.opened_ms),
+        (CORE_A, 42, 100)
+    );
     assert_eq!((first, second), (key, key));
     assert_eq!(coin, "XALPHA");
     assert!(*is_short);
@@ -114,8 +121,11 @@ fn leg_replacement_take_then_panic() {
     };
     order.actual_price = 0.98012;
     tracker.observe_order(order, true, 30, &mut out);
-    let [_, FillEvent::Fill { fill: take, .. }, FillEvent::Fill { fill: panic, .. }] =
-        out.as_slice()
+    let [
+        _,
+        FillEvent::Fill { fill: take, .. },
+        FillEvent::Fill { fill: panic, .. },
+    ] = out.as_slice()
     else {
         panic!("replacement lost or duplicated a piece: {out:?}");
     };
@@ -168,14 +178,21 @@ fn unique_match_links_report_uid() {
         (4, ReportValue::Float(0.97420 + 1e-10)),
     ]));
     tracker.observe_order(order(), true, 150, &mut out);
-    let close = row(&[(5, ReportValue::Float(1524.0)), (6, ReportValue::Integer(500))]);
+    let close = row(&[
+        (5, ReportValue::Float(1524.0)),
+        (6, ReportValue::Integer(500)),
+    ]);
     let link = tracker.on_report_row(&close, 150 + GRACE_MS - 1);
     assert!(matches!(
         link,
         Some(FillEvent::Link { key, report_uid: -72 })
             if key.core_uid == CORE_A && key.order_uid == 42 && key.opened_ms == 100
     ));
-    assert!(tracker.on_report_row(&report(), 150 + GRACE_MS - 1).is_none());
+    assert!(
+        tracker
+            .on_report_row(&report(), 150 + GRACE_MS - 1)
+            .is_none()
+    );
 }
 
 /// A live candidate and a removed one are ambiguous even when the core has reused the UID.

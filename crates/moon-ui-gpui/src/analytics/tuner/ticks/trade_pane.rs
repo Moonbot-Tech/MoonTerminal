@@ -100,6 +100,7 @@ impl AnalyticsView {
         crate::trade_window::open_record::resolve_trade_record(
             axis,
             target,
+            self.backend.read(cx).session.market_source(),
             cx,
             move |seed, app| {
                 let _ = weak.update(app, |this, cx| {

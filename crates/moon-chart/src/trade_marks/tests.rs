@@ -812,7 +812,10 @@ fn hover_on_one_fill_marks_only_its_cluster() {
     let all = cluster_sorted(&sorted, None, 1.0, 1.0, 1.0, 1.0);
     assert_eq!(all.len(), 4);
     let filtered = sorted.remap(|a| (a.mark == 1).then_some(0));
-    assert_eq!(cluster_sorted(&filtered, None, 1.0, 1.0, 1.0, 1.0), clusters);
+    assert_eq!(
+        cluster_sorted(&filtered, None, 1.0, 1.0, 1.0, 1.0),
+        clusters
+    );
 }
 
 /// A single recorded point must not displace the report exit or change its hover key.

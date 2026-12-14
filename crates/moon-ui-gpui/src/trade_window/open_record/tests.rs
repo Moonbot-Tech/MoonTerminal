@@ -196,7 +196,7 @@ fn chart(
             .data_handle()
             .prepare_frozen_trade_history(&history, prepared);
     }
-    assert!(engine.set_trade_history(history));
+    assert!(engine.set_trade_history(history, Default::default()));
     engine.set_scene_visible(true);
     engine.set_market_source(Some(MarketDataSource::new(MarketStore::shared(0.0))));
     engine.show_time_range(start, end, 0.0);
@@ -243,7 +243,8 @@ fn prepared_trade_window_matches_synchronous_history() {
                 .skip(history.len() / 2)
                 .find(|record| !record.emulator)
                 .unwrap();
-            let (neighbours, prepared) = prepare_history(&history, focus, axis.clone());
+            let (neighbours, prepared) =
+                prepare_history(&history, focus, axis.clone(), Default::default());
             let mut expected_neighbours = history
                 .iter()
                 .enumerate()
@@ -395,9 +396,14 @@ fn trade_window_open_50k() {
     measure(
         "bench_s_trade_window_open_50k_precompute rows=50000",
         12,
-        || PreparedTradeHistory::new(&history, 7, axis.clone()),
+        || PreparedTradeHistory::new(&history, 7, axis.clone(), Default::default()),
     );
-    let prepared = Rc::new(PreparedTradeHistory::new(&history, 7, axis.clone()));
+    let prepared = Rc::new(PreparedTradeHistory::new(
+        &history,
+        7,
+        axis.clone(),
+        Default::default(),
+    ));
     let buy = axis.stamp_to_utc_ms(focus.buy_stamp(), 7);
     let close = axis.stamp_to_utc_ms(focus.close_stamp(), 7);
     let (start, end) = super::super::frame::trade_frame(buy, close, 60_000).unwrap();

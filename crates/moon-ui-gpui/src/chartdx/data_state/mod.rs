@@ -144,6 +144,8 @@ pub(in crate::chartdx) struct ChartDataState {
     pub(in crate::chartdx) news_hovered: Option<usize>,
     /// Durable closed trades for this exact Main chart target.
     pub(in crate::chartdx) trade_history: std::rc::Rc<Vec<moon_core::db::ChartTradeRecord>>,
+    /// Exit evidence paired with the current report rows.
+    pub(in crate::chartdx) trade_exits: std::sync::Arc<trade_history_sync::TradeExits>,
     /// Optional frozen projection keyed to the exact raw rows and report axis.
     pub(in crate::chartdx) prepared_trade_rows: Option<trade_history_sync::PreparedTradeRows>,
     /// Cores the panel admitted for `trade_history`, or `None` when no set was handed over.

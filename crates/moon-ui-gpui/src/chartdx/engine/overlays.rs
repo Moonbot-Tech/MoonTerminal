@@ -253,8 +253,9 @@ impl ChartEngine {
     pub(crate) fn set_trade_history(
         &mut self,
         records: std::rc::Rc<Vec<moon_core::db::ChartTradeRecord>>,
+        exits: std::sync::Arc<super::trade_history_sync::TradeExits>,
     ) -> bool {
-        self.data.borrow_mut().set_trade_history(records)
+        self.data.borrow_mut().set_trade_history(records, exits)
     }
 
     /// Replace the admitted core set those markers may widen to.

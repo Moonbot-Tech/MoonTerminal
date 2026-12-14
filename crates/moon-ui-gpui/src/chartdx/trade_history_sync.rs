@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use moon_chart::layers::{LineInstance, MarkerInstance, SegInstance, ZoneInstance};
-use moon_chart::trade_marks::{self, FillSpan, HotAction, TradeCluster, TradeMark};
+use moon_chart::trade_marks::{self, ExitFill, FillSpan, HotAction, TradeCluster, TradeMark};
 use moon_chart::view::ChartView;
 use moon_core::db::ChartTradeRecord;
 use moon_core::session::CoreId;
@@ -90,6 +90,38 @@ fn pane_admits_record(pane: CoreId, record: CoreId, cores: Option<&TradeHistoryC
     matches!(cores, Some(c) if c.owner == pane && c.admitted.contains(&record))
 }
 
+/// The report ID can be absent, and a legacy record ID can be zero. Include the close
+/// and price so a correction cannot reuse the previous average's candle verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ExitKey(CoreId, Option<i64>, i64, i64, u64);
+
+/// Recorded stamps are already UTC. A missing recording can have a cached minute verdict.
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct RecordExits {
+    pub recorded: Vec<ExitFill>,
+    pub minute: Option<i64>,
+    pub faded: bool,
+}
+
+/// Exit evidence shared between the full history and a focused trade window.
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct TradeExits {
+    pub rows: std::collections::HashMap<ExitKey, RecordExits>,
+}
+
+impl TradeExits {
+    /// Preserve the source core when two admitted histories share a report identity.
+    pub(crate) fn key(row: &ChartTradeRecord) -> ExitKey {
+        ExitKey(
+            row.core_uid,
+            row.report_uid,
+            row.record_id,
+            row.close_date,
+            row.sell_price.to_bits(),
+        )
+    }
+}
+
 /// Lift a record's core-local entry/exit stamps onto the chart's true-UTC millisecond axis.
 ///
 /// The conversion (correct the seconds part once, re-attach any sub-second remainder) lives
@@ -110,16 +142,27 @@ fn pane_admits_record(pane: CoreId, record: CoreId, cores: Option<&TradeHistoryC
 /// Args:
 ///     record: The closed trade.
 ///     axis: The report axis its stamps are lifted through.
-///     show_entry: Whether the entry arrow draws.
-///     show_exit: Whether the exit arrow draws.
+///     exits: Observations and minute evidence from the same history publication.
+///     fills: Output arena shared by this pane's marks.
 fn trade_mark_with(
     record: &ChartTradeRecord,
     axis: &moon_core::db::ReportAxis,
-    show_entry: bool,
-    show_exit: bool,
+    exits: &TradeExits,
+    fills: &mut Vec<ExitFill>,
 ) -> TradeMark {
     let (buy, close) = (record.buy_stamp(), record.close_stamp());
     let (buy_ms, close_ms) = axis.stamp_pair_to_utc_ms(buy, close, record.core_uid);
+    let exit = exits.rows.get(&TradeExits::key(record));
+    let start = fills.len();
+    if let Some(exit) = exit {
+        trade_marks::complete_fills(
+            &exit.recorded,
+            record.sell_price,
+            record.quantity,
+            close_ms,
+            fills,
+        );
+    }
     TradeMark {
         buy_ms,
         close_ms,
@@ -127,10 +170,17 @@ fn trade_mark_with(
         sell_price: record.sell_price,
         qty: record.quantity,
         is_short: record.is_short,
-        show_entry,
-        show_exit,
-        fills: FillSpan::NONE,
-        faded: false,
+        show_entry: true,
+        show_exit: true,
+        fills: if fills.len() == start {
+            FillSpan::NONE
+        } else {
+            FillSpan {
+                start: start as u32,
+                len: (fills.len() - start) as u32,
+            }
+        },
+        faded: exit.is_some_and(|e| e.recorded.is_empty() && e.faded),
     }
 }
 
@@ -156,6 +206,9 @@ pub(crate) struct TradeHistoryCores {
 pub(crate) struct TradeGeometry {
     /// The clusters the uploaded arrows were built from, one per drawn marker.
     pub clusters: Vec<TradeCluster>,
+    /// Retain the precise spans and completed prices used for these arrows.
+    pub marks: Arc<[TradeMark]>,
+    pub fills: Arc<[ExitFill]>,
     /// For each entry of this pane's FILTERED mark list, its index in the panel's record list.
     ///
     /// A pane draws its own core's trades and, when it owns the history request and the panel was
@@ -198,6 +251,7 @@ pub(crate) struct TradeSource {
     /// What the marks were built from; see `append_trade_history_geometry`.
     key: u64,
     marks: Arc<[TradeMark]>,
+    fills: Arc<[ExitFill]>,
     /// Record-list index of each mark, as `TradeGeometry::sources`.
     sources: Arc<[usize]>,
     sorted: Arc<trade_marks::SortedActions>,
@@ -208,6 +262,7 @@ pub(crate) struct PreparedTradeHistory {
     axis: moon_core::db::ReportAxis,
     core: CoreId,
     source: TradeSource,
+    pub(crate) exits: Arc<TradeExits>,
 }
 
 impl PreparedTradeHistory {
@@ -216,22 +271,25 @@ impl PreparedTradeHistory {
         records: &[ChartTradeRecord],
         core: CoreId,
         axis: moon_core::db::ReportAxis,
+        exits: Arc<TradeExits>,
     ) -> Self {
         debug_assert!(records.iter().all(|record| record.core_uid == core));
+        let mut fills = Vec::new();
         let marks = records
             .iter()
-            .map(|record| trade_mark_with(record, &axis, true, true))
+            .map(|record| trade_mark_with(record, &axis, &exits, &mut fills))
             .collect::<Vec<_>>();
         let sources = (0..marks.len()).collect::<Arc<[_]>>();
         let sorted = Arc::new(trade_marks::sort_actions(&trade_marks::explode_actions(
-            &marks,
-            &[],
+            &marks, &fills,
         )));
         Self {
             axis,
             core,
+            exits,
             source: TradeSource {
                 key: 0,
+                fills: fills.into(),
                 marks: marks.into(),
                 sources,
                 sorted,
@@ -325,11 +383,15 @@ impl ChartDataState {
     ///
     /// Returns:
     ///     Whether the record set changed.
-    pub(super) fn set_trade_history(&mut self, records: Rc<Vec<ChartTradeRecord>>) -> bool {
-        if Rc::ptr_eq(&self.trade_history, &records) {
-            return false;
-        }
-        if self.trade_history == records {
+    pub(super) fn set_trade_history(
+        &mut self,
+        records: Rc<Vec<ChartTradeRecord>>,
+        exits: Arc<TradeExits>,
+    ) -> bool {
+        let same_exits = Arc::ptr_eq(&self.trade_exits, &exits) || self.trade_exits == exits;
+        if same_exits
+            && (Rc::ptr_eq(&self.trade_history, &records) || self.trade_history == records)
+        {
             if let Some((rows, _)) = &mut self.prepared_trade_rows
                 && rows.as_ptr() == Rc::as_ptr(&records)
             {
@@ -338,6 +400,7 @@ impl ChartDataState {
             return false;
         }
         self.trade_history = records;
+        self.trade_exits = exits;
         self.trade_history_revision = self.trade_history_revision.wrapping_add(1);
         self.dirty_all_trade_panes();
         true
@@ -418,8 +481,8 @@ impl ChartDataState {
 
     /// Rewrite the previously and newly hovered arrows in the uploaded marker buffers.
     ///
-    /// Only the arrow instance changes on hover — its size and alpha — so the two instances are
-    /// rebuilt through `trade_marker` exactly as the full build makes them.
+    /// A faded connector also changes alpha. The marker patch cannot update segments,
+    /// so entering or leaving a faded trade requires the full pass.
     ///
     /// Returns:
     ///     Whether both were patched; `false` leaves the caller to rebuild.
@@ -435,6 +498,13 @@ impl ChartDataState {
                 continue;
             };
             let geom = &pr.trade_geometry;
+            if geom
+                .marks
+                .get(action.mark)
+                .is_some_and(|mark| mark.faded && mark.whole())
+            {
+                return false;
+            }
             let Some(ctx) = geom.ctx.as_ref() else {
                 return false;
             };
@@ -613,7 +683,7 @@ impl ChartDataState {
         };
         let clusters = moon_chart::trade_marks::build_trade_geometry_sorted(
             &source.marks,
-            &[],
+            &source.fills,
             &source.sorted,
             window,
             &ctx,
@@ -623,6 +693,8 @@ impl ChartDataState {
         TradeGeometry {
             order_by_t: trade_marks::order_by_time(&clusters),
             clusters,
+            marks: source.marks.clone(),
+            fills: source.fills.clone(),
             sources: Arc::clone(&source.sources),
             marker_offset,
             ctx: Some(ctx),
@@ -647,6 +719,8 @@ impl ChartDataState {
                 (rows.as_ptr() == Rc::as_ptr(&self.trade_history)
                     && prepared.axis.same_offsets(&self.report_axis)
                     && prepared.core == core
+                    && (Arc::ptr_eq(&prepared.exits, &self.trade_exits)
+                        || prepared.exits == self.trade_exits)
                     && self.trade_history_cores.is_none()
                     && !self.draws_live_market())
                 .then_some(&prepared.source)
@@ -659,6 +733,7 @@ impl ChartDataState {
             return TradeSource {
                 key,
                 marks: prepared.marks.clone(),
+                fills: prepared.fills.clone(),
                 sources: prepared.sources.clone(),
                 sorted: prepared.sorted.clone(),
             };
@@ -676,6 +751,7 @@ impl ChartDataState {
         // order pass at all, and its arrows stay. A live pane that draws lines uses the report
         // store as soon as the row is available, so its replacement session orders add no marks.
         let mut sources = Vec::new();
+        let mut arena = Vec::new();
         // The replica stores seconds and, when the core supplied them, milliseconds; every other
         // instance in this layer is relative milliseconds.
         let marks = self
@@ -713,7 +789,7 @@ impl ChartDataState {
                 // Built in the same pass as the marks, so the two lists cannot fall out of step.
                 sources.push(index);
                 let mut mark = prepared.map_or_else(
-                    || trade_mark_with(record, &self.report_axis, true, true),
+                    || trade_mark_with(record, &self.report_axis, &self.trade_exits, &mut arena),
                     |source| source.marks[index],
                 );
                 mark.show_entry = show_entry;
@@ -721,6 +797,7 @@ impl ChartDataState {
                 Some(mark)
             })
             .collect::<Vec<_>>();
+        let fills = prepared.map_or_else(|| Arc::from(arena), |source| source.fills.clone());
         let sorted = if let Some(prepared) = prepared {
             let mut indices = vec![None; self.trade_history.len()];
             for (mark, &record) in sources.iter().enumerate() {
@@ -737,11 +814,12 @@ impl ChartDataState {
                 show.then_some(index)
             })
         } else {
-            trade_marks::sort_actions(&trade_marks::explode_actions(&marks, &[]))
+            trade_marks::sort_actions(&trade_marks::explode_actions(&marks, &fills))
         };
         TradeSource {
             key,
             marks: marks.into(),
+            fills,
             sources: sources.into(),
             sorted: Arc::new(sorted),
         }

@@ -2,6 +2,43 @@
 
 use std::time::Duration;
 
+/// Refreshing an unchanged close must not read the cache again. A new UTC minute must.
+#[test]
+fn minute_fade_cached_once() {
+    let candle = moon_core::market::ChartCandle {
+        low: 0.9,
+        high: 1.1,
+        ..Default::default()
+    };
+    let mut reads = 0;
+    let mut read = || {
+        reads += 1;
+        Some(vec![candle])
+    };
+    let faded = super::minute_fade(None, 60_000, 1.2, &mut read);
+    assert!(faded);
+    let previous = super::RecordExits {
+        minute: Some(60_000),
+        faded,
+        ..Default::default()
+    };
+    assert!(super::minute_fade(Some(&previous), 60_000, 1.2, &mut read));
+    assert!(!super::minute_fade(
+        Some(&previous),
+        120_000,
+        0.9,
+        &mut read
+    ));
+    assert_eq!(reads, 2);
+}
+
+/// Neither an unreadable range nor a gap in history can rule out the average.
+#[test]
+fn no_minute_rows_means_not_faded() {
+    assert!(!super::minute_fade(None, 60_000, 2.0, || None));
+    assert!(!super::minute_fade(None, 60_000, 2.0, || Some(Vec::new())));
+}
+
 use moon_core::db::FailKind;
 
 use super::{

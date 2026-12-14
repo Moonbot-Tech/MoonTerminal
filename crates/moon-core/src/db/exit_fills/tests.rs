@@ -47,7 +47,14 @@ fn rows_round_trip() {
     let conn = Connection::open_in_memory().unwrap();
     init(&conn).unwrap();
     file(&conn, KEY, Some(-9));
-    file(&conn, OrderKey { opened_ms: 300, ..KEY }, Some(300));
+    file(
+        &conn,
+        OrderKey {
+            opened_ms: 300,
+            ..KEY
+        },
+        Some(300),
+    );
     let mut ids: Vec<_> = (-9..=300).collect();
     ids.push(-9);
     let rows = read_many_on(&conn, KEY.core_uid, &ids).unwrap();
@@ -77,8 +84,11 @@ fn rows_round_trip() {
 fn unknown_version_refused() {
     let conn = Connection::open_in_memory().unwrap();
     init(&conn).unwrap();
-    conn.execute("UPDATE app_meta SET value='2' WHERE key='schema_version'", [])
-        .unwrap();
+    conn.execute(
+        "UPDATE app_meta SET value='2' WHERE key='schema_version'",
+        [],
+    )
+    .unwrap();
     assert!(matches!(
         init(&conn),
         Err(rusqlite::Error::SqliteFailure(e, _)) if e.extended_code == rusqlite::ffi::SQLITE_MISMATCH
@@ -94,7 +104,14 @@ fn forget_core_drops_fills() {
     let conn = Connection::open(&path).unwrap();
     init(&conn).unwrap();
     file(&conn, KEY, Some(99));
-    file(&conn, OrderKey { opened_ms: 500, ..KEY }, None);
+    file(
+        &conn,
+        OrderKey {
+            opened_ms: 500,
+            ..KEY
+        },
+        None,
+    );
     file(&conn, OrderKey { core_uid: 8, ..KEY }, Some(99));
     let (writer, handle) = start_writer(&path).unwrap();
     let (done, rx) = sync_channel(1);
@@ -121,7 +138,11 @@ fn read_many_unlinked_is_absent() {
     let conn = Connection::open_in_memory().unwrap();
     init(&conn).unwrap();
     file(&conn, KEY, None);
-    assert!(read_many_on(&conn, KEY.core_uid, &[0, 11]).unwrap().is_empty());
+    assert!(
+        read_many_on(&conn, KEY.core_uid, &[0, 11])
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// A read-only reopen after the last writer exits must still recover the complete trade.

@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-use super::{trade_kind_visible, trade_mark_with};
+use super::{RecordExits, TradeExits, trade_kind_visible, trade_mark_with};
+use moon_chart::trade_marks::{self, ExitFill, HotAction, NO_FILL};
 use moon_core::config::ChartGraphicsCfg;
 use moon_core::db::{ChartTradeRecord, OffsetSegment, ReportAxis};
 
@@ -78,7 +79,7 @@ fn trade_mark_places_a_clock_skewed_trade_on_its_true_utc_candles() {
         jiff::tz::TimeZone::UTC,
     );
 
-    let mark = trade_mark_with(&record, &axis, true, true);
+    let mark = trade_mark_with(&record, &axis, &TradeExits::default(), &mut Vec::new());
 
     assert_eq!(mark.buy_ms, 1_699_996_400_000);
     assert_eq!(mark.close_ms, 1_699_997_300_000);
@@ -113,7 +114,12 @@ fn trade_mark_uses_the_report_stamps_without_any_tape_input() {
         strategy_id: None,
     };
 
-    let mark = trade_mark_with(&record, &ReportAxis::identity_core_local(), true, true);
+    let mark = trade_mark_with(
+        &record,
+        &ReportAxis::identity_core_local(),
+        &TradeExits::default(),
+        &mut Vec::new(),
+    );
 
     assert_eq!(mark.buy_ms, 1_700_000_000_766);
     assert_eq!(mark.close_ms, 1_700_000_900_000);
@@ -122,12 +128,12 @@ fn trade_mark_uses_the_report_stamps_without_any_tape_input() {
 use super::built_span;
 // Used by the one Windows-only test below; gated with it so other targets build clean.
 #[cfg(windows)]
-use super::{TradeGeometry, TradeHoverChange, take_trade_geometry_builds};
+use super::take_trade_geometry_builds;
+use super::{TradeGeometry, TradeHoverChange};
 use crate::chartdx::ChartEngine;
-#[cfg(windows)]
 use crate::chartdx::PaneRender;
 #[cfg(windows)]
-use moon_chart::trade_marks::{FillSpan, HotAction, NO_FILL};
+use moon_chart::trade_marks::FillSpan;
 use moon_chart::view::ChartView;
 use moon_core::config::ChartTheme;
 
@@ -306,4 +312,164 @@ fn hover_change_patches_two_arrows_without_a_rebuild() {
         render.panes[0].last_trade_history_sig, 42,
         "a hover marked the pane dirty"
     );
+}
+
+/// A core one hour ahead, with the first execution observed on the terminal's UTC clock.
+fn exit_chart(faded: bool) -> ChartEngine {
+    let record = ChartTradeRecord {
+        record_id: 1,
+        core_uid: 7,
+        report_uid: Some(-8),
+        coin: "XALPHA".into(),
+        buy_date: 3700,
+        close_date: 3900,
+        buy_ms: None,
+        close_ms: None,
+        sell_set_date: 0,
+        sell_set_ms: None,
+        buy_set_ms: None,
+        corridor: None,
+        buy_price: 10.0,
+        sell_price: 12.0,
+        quantity: 4.0,
+        is_short: false,
+        emulator: false,
+        profit: None,
+        quote: None,
+        profit_pct: None,
+        strategy_id: None,
+    };
+    let observed = if faded {
+        Vec::new()
+    } else {
+        vec![ExitFill {
+            t_ms: 200_123,
+            qty: 2.0,
+            price: 11.0,
+        }]
+    };
+    let mut exits = TradeExits::default();
+    exits.rows.insert(
+        TradeExits::key(&record),
+        RecordExits {
+            recorded: observed,
+            minute: faded.then_some(300_000),
+            faded,
+        },
+    );
+    let mut engine = ChartEngine::new(0.0, ChartTheme::default());
+    engine.set_report_axis(ReportAxis::from_measured(
+        HashMap::from([(
+            7,
+            vec![OffsetSegment {
+                from_utc: 0,
+                offset_secs: 3600,
+            }],
+        )]),
+        jiff::tz::TimeZone::UTC,
+    ));
+    let rows = std::rc::Rc::new(vec![record]);
+    assert!(engine.set_trade_history(rows.clone(), Default::default()));
+    assert!(engine.set_trade_history(rows, exits.into()));
+    engine
+}
+
+/// Drive the real pane builder with fixed scales, independent of a native surface.
+fn draw_exits(
+    engine: &ChartEngine,
+    lines: Option<&[f64]>,
+) -> (
+    TradeGeometry,
+    Vec<moon_chart::layers::MarkerInstance>,
+    Vec<moon_chart::layers::SegInstance>,
+) {
+    let mut data = engine.data.borrow_mut();
+    data.w = 1000;
+    data.last_ppp = 1.0;
+    let mut view = ChartView::new(0.0);
+    view.show_time_range(0.0, 400_000.0, 1000.0, 0.0);
+    let (mut markers, mut segs) = (Vec::new(), Vec::new());
+    let geometry =
+        data.append_trade_history_geometry(0, 7, &view, &mut markers, &mut segs, lines, &mut None);
+    (geometry, markers, segs)
+}
+
+/// Shifting the observed stamp twice or omitting the derived remainder moves an exit arrow.
+#[test]
+fn two_fill_record_builds_two_exit_arrows() {
+    let (geom, markers, segs) = draw_exits(&exit_chart(false), None);
+    assert_eq!((markers.len(), segs.len()), (3, 2));
+    assert_eq!(geom.fills.len(), 2);
+    assert_eq!((markers[0].t_rel, markers[0].price), (200_123.0, 11.0));
+    assert_eq!((markers[1].t_rel, markers[1].price), (300_000.0, 13.0));
+    assert_eq!(markers[2].t_rel, 100_000.0);
+}
+
+/// A line replaces the whole sell leg, including all observed and reconstructed arrows.
+#[test]
+fn lines_style_drops_all_fills() {
+    let (geom, markers, segs) = draw_exits(&exit_chart(false), Some(&[]));
+    assert_eq!(markers.len(), 1);
+    assert!(geom.clusters[0].buy);
+    assert!(segs.is_empty());
+}
+
+/// The marker-only patch must select the second exit without touching the first.
+#[cfg(windows)]
+#[test]
+fn hover_patch_targets_one_fill() {
+    let engine = exit_chart(false);
+    let (geom, markers, segs) = draw_exits(&engine, None);
+    let mut pane = PaneRender::new();
+    pane.layers.set_userdata(&[], &[], &segs, &markers);
+    pane.trade_geometry = geom;
+    pane.ud_scratch.markers.extend_from_slice(&markers);
+    engine.state.borrow_mut().panes.push(pane);
+    let hot = HotAction {
+        mark: 0,
+        buy: false,
+        fill: 1,
+    };
+    assert_eq!(
+        engine.data.borrow_mut().set_trade_hover(Some((0, hot))),
+        TradeHoverChange::Patched
+    );
+    let state = engine.state.borrow();
+    let patched = &state.panes[0].ud_scratch.markers;
+    assert_eq!(patched[0].size, markers[0].size);
+    assert_eq!(
+        patched[1].size,
+        markers[1].size * trade_marks::TRADE_HOVER_SCALE
+    );
+    assert_eq!(patched[2].size, markers[2].size);
+}
+
+/// Both entering and leaving a faded trade must invalidate the connector buffer.
+#[test]
+fn faded_connector_full_on_hover() {
+    let engine = exit_chart(true);
+    let (geom, _, cold) = draw_exits(&engine, None);
+    assert_eq!(
+        cold[0].color[3],
+        trade_marks::CONNECTOR_ALPHA * trade_marks::FADED_ALPHA
+    );
+    let mut pane = PaneRender::new();
+    pane.trade_geometry = geom;
+    engine.state.borrow_mut().panes.push(pane);
+    let hot = HotAction {
+        mark: 0,
+        buy: false,
+        fill: NO_FILL,
+    };
+    assert_eq!(
+        engine.data.borrow_mut().set_trade_hover(Some((0, hot))),
+        TradeHoverChange::NeedsRebuild
+    );
+    let (_, _, segs) = draw_exits(&engine, None);
+    assert_eq!(segs[0].color[3], trade_marks::CONNECTOR_ALPHA);
+    assert_eq!(
+        engine.data.borrow_mut().set_trade_hover(None),
+        TradeHoverChange::NeedsRebuild
+    );
+    assert_eq!(draw_exits(&engine, None).2[0].color, cold[0].color);
 }

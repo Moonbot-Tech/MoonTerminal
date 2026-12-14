@@ -4,18 +4,22 @@
 //! widens to every core of that overview on the chart core's own exchange. The stored flag alone
 //! never widens: the gate is applied here, where the request is built.
 
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::*;
-use moon_core::db::{self, ChartTradeHistory, FailKind, ReadFail, ReportFilter};
+use moon_chart::trade_marks::{ExitFill, avg_outside_minute};
+use moon_core::db::{self, ChartTradeHistory, ChartTradeRecord, FailKind, ReadFail, ReportFilter};
+use moon_core::market::{ChartCandle, MarketDataSource};
 use moon_core::session::CoreId;
 use rust_i18n::t;
 
 use super::ChartPanel;
 use crate::Backend;
 use crate::backend::ChartHistoryScope;
-use crate::chartdx::trade_history_sync::TradeHistoryCores;
+use crate::chartdx::trade_history_sync::{RecordExits, TradeExits, TradeHistoryCores};
 use crate::load_state::{db_read_failed_hint, db_read_failed_retryable};
 use crate::workspace::RetainedCoreScope;
 use moon_core::session::core_order::{ExchangeSection, section_of};
@@ -163,6 +167,8 @@ fn busy_read_backoff(attempt: u32) -> Option<Duration> {
 /// Request token, exact target, and visible status owned by one chart panel.
 #[derive(Default)]
 pub(super) struct ReportTradesState {
+    /// Only the last accepted snapshot can seed another read of this target.
+    exits: Arc<TradeExits>,
     sequence: u64,
     target: Option<(CoreId, String)>,
     scope: ChartHistoryScope,
@@ -261,6 +267,81 @@ pub(super) fn admitted_history_cores(
     admitted
 }
 
+/// Compare at candle precision so an exact wick price cannot fade due to f32 conversion.
+fn minute_fade(
+    previous: Option<&RecordExits>,
+    minute: i64,
+    average: f64,
+    read: impl FnOnce() -> Option<Vec<ChartCandle>>,
+) -> bool {
+    if let Some(old) = previous.filter(|old| old.minute == Some(minute)) {
+        return old.faded;
+    }
+    let range = read().and_then(|rows| {
+        rows.first()
+            .map(|row| (f64::from(row.low), f64::from(row.high)))
+    });
+    avg_outside_minute(f64::from(average as f32), range)
+}
+
+impl TradeExits {
+    /// Resolve executions and missing-fill candle checks on the history worker. A terminal
+    /// timestamps observations in UTC. Only the report close needs the core clock correction.
+    pub(crate) fn load(
+        records: &[ChartTradeRecord],
+        axis: &db::ReportAxis,
+        source: &MarketDataSource,
+        market: &str,
+        previous: &Self,
+    ) -> db::ReadResult<Arc<Self>> {
+        let mut by_core: HashMap<CoreId, Vec<&ChartTradeRecord>> = HashMap::new();
+        for row in records {
+            by_core.entry(row.core_uid).or_default().push(row);
+        }
+        let mut exits = Self::default();
+        for (core, rows) in by_core {
+            let ids = rows
+                .iter()
+                .filter_map(|row| row.report_uid)
+                .collect::<Vec<_>>();
+            let observed = db::exit_fills::read_many(core, &ids)?;
+            let address = source.kline_address(core, market);
+            let mut minutes = HashMap::new();
+            for row in rows {
+                let key = Self::key(row);
+                let mut exit = RecordExits::default();
+                if let Some(fills) = row.report_uid.and_then(|uid| observed.get(&uid)) {
+                    exit.recorded = fills
+                        .iter()
+                        .map(|fill| ExitFill {
+                            t_ms: fill.t_ms,
+                            price: fill.price,
+                            qty: fill.qty,
+                        })
+                        .collect();
+                } else if let Some((cache, exchange)) = &address {
+                    let close = axis.stamp_to_utc_ms(row.close_stamp(), core);
+                    let minute = close.div_euclid(60_000) * 60_000;
+                    exit.minute = Some(minute);
+                    exit.faded =
+                        minute_fade(previous.rows.get(&key), minute, row.sell_price, || {
+                            minutes
+                                .entry(minute)
+                                .or_insert_with(|| {
+                                    cache.read_range(exchange, market, 1, minute, minute)
+                                })
+                                .clone()
+                        });
+                }
+                if exit.minute.is_some() || !exit.recorded.is_empty() {
+                    exits.rows.insert(key, exit);
+                }
+            }
+        }
+        Ok(Arc::new(exits))
+    }
+}
+
 /// Read one durable history snapshot without touching GPUI state.
 ///
 /// Args:
@@ -277,16 +358,24 @@ fn load_history(
     cores: Vec<CoreId>,
     exact_coins: Vec<String>,
     filter: Option<ReportFilter>,
-) -> db::ReadResult<ChartTradeHistory> {
+    axis: &db::ReportAxis,
+    source: &MarketDataSource,
+    market: &str,
+    previous: &TradeExits,
+) -> db::ReadResult<(ChartTradeHistory, Arc<TradeExits>)> {
     let conn = db::open_reader_with(db::CHART_TRADE_HISTORY_ATTACH)?;
     let snapshot = db::read_snapshot(&conn)?;
-    db::query_chart_trade_history_for_cores(
+    let history = db::query_chart_trade_history_for_cores(
         &snapshot,
         &cores,
         &exact_coins,
         filter.as_ref(),
         HISTORY_LIMIT,
-    )
+    )?;
+    drop(snapshot);
+    drop(conn);
+    let exits = TradeExits::load(&history.records, axis, source, market, previous)?;
+    Ok((history, exits))
 }
 
 /// Decide whether one asynchronous result still belongs to the panel's latest exact request.
@@ -404,10 +493,11 @@ impl ChartPanel {
     ///     Nothing; unchanged records leave the existing buffer intact.
     pub(crate) fn publish_trade_history(
         &mut self,
-        records: Rc<Vec<moon_core::db::ChartTradeRecord>>,
+        records: Rc<Vec<ChartTradeRecord>>,
+        exits: Arc<TradeExits>,
         cx: &mut Context<Self>,
     ) {
-        if self.chart.set_trade_history(records) {
+        if self.chart.set_trade_history(records, exits) {
             // A new set of trades is a new set of lines to resolve and, for what is already
             // resolved, to draw.
             self.request_trace_lines(true, cx);
@@ -485,6 +575,14 @@ impl ChartPanel {
 
         self.report_trades.sequence = self.report_trades.sequence.wrapping_add(1);
         let sequence = self.report_trades.sequence;
+        if self
+            .report_trades
+            .target
+            .as_ref()
+            .is_none_or(|(id, name)| *id != core || name != &market)
+        {
+            self.report_trades.exits = Arc::default();
+        }
         self.report_trades.target = Some((core, market.clone()));
         self.report_trades.scope = scope.clone();
         self.report_trades.cores = cores.clone();
@@ -510,7 +608,7 @@ impl ChartPanel {
             // trip entirely. The visible set is cleared whatever `replace_visible` says — the user
             // asked for no trades, and leaving the previous ones drawn would answer the opposite.
             self.report_trades.status = ReportTradesStatus::Empty;
-            self.publish_trade_history(Rc::new(Vec::new()), cx);
+            self.publish_trade_history(Rc::new(Vec::new()), Arc::default(), cx);
             cx.notify();
             return;
         }
@@ -519,7 +617,7 @@ impl ChartPanel {
             // every re-add repeats the label lookup and the republish.
             self.report_trades.status = ReportTradesStatus::NotReady;
             if replace_visible {
-                self.publish_trade_history(Rc::new(Vec::new()), cx);
+                self.publish_trade_history(Rc::new(Vec::new()), Arc::default(), cx);
             }
             cx.notify();
             return;
@@ -529,10 +627,16 @@ impl ChartPanel {
             self.report_trades.refresh_timer_token.wrapping_add(1);
         if replace_visible {
             self.report_trades.status = ReportTradesStatus::Loading;
-            self.publish_trade_history(Rc::new(Vec::new()), cx);
+            self.publish_trade_history(Rc::new(Vec::new()), Arc::default(), cx);
             cx.notify();
         }
 
+        let source = self.backend.read(cx).session.market_source();
+        let axis = self
+            .backend
+            .read(cx)
+            .report_axis_arc(&crate::chartdx::axes::display_zone());
+        let previous = self.report_trades.exits.clone();
         crate::diag::bump(&crate::diag::CHART_TRADE_HISTORY_READS);
         cx.spawn(async move |this, cx| {
             let executor = cx.update(|cx| cx.background_executor().clone());
@@ -542,8 +646,14 @@ impl ChartPanel {
                 let exact_coins = exact_coins.clone();
                 let filter = filter.clone();
                 let cores = cores.clone();
+                let axis = axis.clone();
+                let source = source.clone();
+                let symbol = market.clone();
+                let previous = previous.clone();
                 let outcome = executor
-                    .spawn(async move { load_history(cores, exact_coins, filter) })
+                    .spawn(async move {
+                        load_history(cores, exact_coins, filter, &axis, &source, &symbol, &previous)
+                    })
                     .await;
                 match outcome {
                     Ok(history) => {
@@ -579,11 +689,12 @@ impl ChartPanel {
                         return;
                     }
                     match result {
-                        Ok(history) if history.records.is_empty() => {
+                        Ok((history, _)) if history.records.is_empty() => {
+                            this.report_trades.exits = Arc::default();
                             this.report_trades.status = ReportTradesStatus::Empty;
-                            this.publish_trade_history(Rc::new(Vec::new()), cx);
+                            this.publish_trade_history(Rc::new(Vec::new()), Arc::default(), cx);
                         }
-                        Ok(history) => {
+                        Ok((history, exits)) => {
                             // NO VIEWPORT CHANGE HERE, and that is the decision rather
                             // than an omission. Clicking a coin in the Report opens that COIN's
                             // chart; the trades are drawn on it as markers, but the reader asked
@@ -595,7 +706,8 @@ impl ChartPanel {
                             // in its OWN window, which exists for exactly that. Keeping the two
                             // apart is the point: this one stays an ordinary live chart.
                             this.report_trades.status = ReportTradesStatus::Ready;
-                            this.publish_trade_history(Rc::new(history.records), cx);
+                            this.report_trades.exits = exits.clone();
+                            this.publish_trade_history(Rc::new(history.records), exits, cx);
                         }
                         Err(ReadFail::NotReady) => {
                             // Re-stamped at the FAILURE, not at the request: a read slower than the
@@ -603,7 +715,7 @@ impl ChartPanel {
                             this.report_trades.last_refresh_start = Some(Instant::now());
                             this.report_trades.status = ReportTradesStatus::NotReady;
                             if replace_visible {
-                                this.publish_trade_history(Rc::new(Vec::new()), cx);
+                                this.publish_trade_history(Rc::new(Vec::new()), Arc::default(), cx);
                             }
                         }
                         Err(error) => {
@@ -613,7 +725,7 @@ impl ChartPanel {
                                 error.kind().unwrap_or(FailKind::Other),
                             );
                             if replace_visible {
-                                this.publish_trade_history(Rc::new(Vec::new()), cx);
+                                this.publish_trade_history(Rc::new(Vec::new()), Arc::default(), cx);
                             }
                             this.schedule_failed_history_retry(cx);
                         }
@@ -893,6 +1005,7 @@ impl ChartPanel {
             return;
         }
         self.report_trades.target = None;
+        self.report_trades.exits = Arc::default();
         self.report_trades.scope = ChartHistoryScope::Default;
         self.report_trades.last_admitted_any = None;
         self.report_trades.cores.clear();
@@ -905,7 +1018,7 @@ impl ChartPanel {
         self.report_trades.status = ReportTradesStatus::Idle;
         // Bump the sequence so a read still in flight for that market cannot land afterwards.
         self.report_trades.sequence = self.report_trades.sequence.wrapping_add(1);
-        self.publish_trade_history(Rc::new(Vec::new()), cx);
+        self.publish_trade_history(Rc::new(Vec::new()), Arc::default(), cx);
         cx.notify();
     }
 

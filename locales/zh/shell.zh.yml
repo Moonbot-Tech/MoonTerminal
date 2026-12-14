@@ -326,6 +326,9 @@ chart.trade_history.hover.qty: "数量"
 chart.trade_history.hover.pnl: "盈亏"
 chart.trade_history.hover.pnl_unknown: "无数据"
 chart.trade_history.hover.more: "还有 %{n} 笔"
+chart.trade_history.hover.closes: "平仓次数：%{n}"
+chart.trade_history.hover.avg: "均价"
+chart.trade_history.hover.avg_no_fill: "退出价为平均价，该价格没有实际成交"
 # Live open-order figures beside the closed-trade badge. Keep each translation short because its
 # active-language characters consume the overlay width budget on a narrow chart. The P/L wording
 # deliberately matches `chart.trade_history.hover.pnl`; two names for the same quantity on one chart

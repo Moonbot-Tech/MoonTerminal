@@ -281,7 +281,7 @@ fn live_chart_draws_the_report_stamps_after_the_row_arrives() {
         assert_eq!(matched.entry_fill_ms, Some(epoch + 4_000.0));
         assert_eq!(matched.closed_ms, Some(epoch + 603_000.0));
 
-        data.set_trade_history(Rc::new(vec![report.clone()]));
+        data.set_trade_history(Rc::new(vec![report.clone()]), Default::default());
         let visible = data.visible_order_lines(
             &mut engine.state.borrow_mut().panes[0],
             1,
@@ -316,7 +316,7 @@ fn live_chart_draws_the_report_stamps_after_the_row_arrives() {
         );
         let mut incomplete = report.clone();
         incomplete.sell_price = 0.0;
-        data.set_trade_history(Rc::new(vec![incomplete]));
+        data.set_trade_history(Rc::new(vec![incomplete]), Default::default());
         {
             let mut state = engine.state.borrow_mut();
             let pane = &mut state.panes[0];
@@ -346,7 +346,7 @@ fn live_chart_draws_the_report_stamps_after_the_row_arrives() {
         assert_eq!(segments.len(), 1);
         assert_eq!((segments[0].p0, segments[0].t1_rel), (1.0, 123.0));
 
-        data.set_trade_history(Rc::new(vec![report]));
+        data.set_trade_history(Rc::new(vec![report]), Default::default());
         drop(data);
 
         let span = (epoch - 20_000.0, epoch + 640_000.0);
