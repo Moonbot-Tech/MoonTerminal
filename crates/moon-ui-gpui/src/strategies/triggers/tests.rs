@@ -30,6 +30,42 @@ fn row(id: u64, folder: &str, fields: &[(&str, &str)]) -> StrategyRow {
     }
 }
 
+/// Two masters blacklist each other on their exits, and each one's buy starts its own slave: one
+/// bundle, but only the two start links may set its columns.
+#[test]
+fn a_blacklist_ring_between_masters_does_not_set_the_columns() {
+    let rows = vec![
+        row(
+            1,
+            "",
+            &[
+                ("TriggerKeyBuy", "99"),
+                ("TriggerKeyProfit", "19"),
+                ("TriggerKeysBL", "100"),
+                ("TriggerSecondsBL", "10"),
+            ],
+        ),
+        row(
+            2,
+            "",
+            &[
+                ("TriggerKeyBuy", "98"),
+                ("TriggerKeyProfit", "100"),
+                ("TriggerKeysBL", "19"),
+                ("TriggerSecondsBL", "10"),
+            ],
+        ),
+        row(3, "", &[("TriggerByKey", "99")]),
+        row(4, "", &[("TriggerByKey", "98")]),
+    ];
+    let map = CoreKeys::build(&rows, None);
+    let members: HashSet<u64> = [1, 2, 3, 4].into_iter().collect();
+    assert_eq!(map.bundle_of(1).map(|b| b.ids.len()), Some(4));
+    let mut links = super::scheme::column_links(&map, &members);
+    links.sort_unstable();
+    assert_eq!(links, vec![(1, 3), (2, 4)]);
+}
+
 fn narrow(keys: &[u16], ids: &[u64]) -> Narrow {
     Narrow {
         keys: keys.iter().copied().collect::<BTreeSet<_>>(),

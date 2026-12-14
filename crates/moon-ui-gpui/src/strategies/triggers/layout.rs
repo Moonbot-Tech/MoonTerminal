@@ -2,12 +2,13 @@
 //! pane has, so it is cached with the scheme model and tested without a window.
 //!
 //! Each core is a lane. Inside it every bundle is a block: plaques in layers by the longest chain
-//! of links reaching them, setters left of their listeners. A block whose layers do not fit the
+//! of start links reaching them, setters left of their listeners, each setter's listeners beside
+//! it (a blacklist link does not move a plaque — the caller passes start links only). A block whose layers do not fit the
 //! width stacks its layers top to bottom instead — the pane never scrolls sideways. Strategies in
 //! no bundle share one last block, laid out as a grid. Blocks are packed into rows across the
 //! lane.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Horizontal gap between layers of a block, wide enough for a link to curve through.
 pub(super) const LAYER_GAP: f32 = 52.0;
@@ -51,7 +52,8 @@ struct Placed {
 #[derive(Clone, Debug, Default)]
 pub(super) struct BlockInput {
     pub(super) nodes: Vec<Node>,
-    /// Links as `(setter, listener)`; self-links are ignored.
+    /// Links that set the columns, as `(setter, listener)`; self-links are ignored. Without one the
+    /// block is laid out as a grid.
     pub(super) links: Vec<(u64, u64)>,
 }
 
@@ -179,14 +181,40 @@ fn layers(nodes: &[Node], links: &[(u64, u64)]) -> HashMap<u64, usize> {
     memo
 }
 
+/// Plaques grouped by layer, left to right. A layer nothing landed in is dropped: cutting a cycle
+/// can start the depths at one, and an empty first column is only a gap. Every column after the
+/// first is ordered by the topmost setter linking into each plaque, so the listeners of one setter
+/// sit beside it and each branch reads as its own band; plaques no earlier setter reaches keep
+/// their order, last.
+fn columns<'a>(nodes: &'a [Node], links: &[(u64, u64)]) -> Vec<Vec<&'a Node>> {
+    let layer = layers(nodes, links);
+    let mut by_layer: BTreeMap<usize, Vec<&Node>> = BTreeMap::new();
+    for n in nodes {
+        by_layer
+            .entry(layer.get(&n.id).copied().unwrap_or(0))
+            .or_default()
+            .push(n);
+    }
+    let mut row: HashMap<u64, usize> = HashMap::new();
+    let mut cols = Vec::with_capacity(by_layer.len());
+    for mut col in by_layer.into_values() {
+        col.sort_by_key(|n| {
+            links
+                .iter()
+                .filter(|(a, b)| *b == n.id && *a != n.id)
+                .filter_map(|(a, _)| row.get(a).copied())
+                .min()
+                .unwrap_or(usize::MAX)
+        });
+        row.extend(col.iter().enumerate().map(|(i, n)| (n.id, i)));
+        cols.push(col);
+    }
+    cols
+}
+
 /// A bundle: layers left to right when they fit `width`, otherwise top to bottom.
 fn place_bundle(nodes: &[Node], links: &[(u64, u64)], width: f32) -> Placed {
-    let layer = layers(nodes, links);
-    let count = layer.values().copied().max().map_or(0, |m| m + 1);
-    let mut cols: Vec<Vec<&Node>> = vec![Vec::new(); count.max(1)];
-    for n in nodes {
-        cols[layer.get(&n.id).copied().unwrap_or(0)].push(n);
-    }
+    let cols = columns(nodes, links);
     let col_w: Vec<f32> = cols
         .iter()
         .map(|c| c.iter().map(|n| n.w).fold(0.0, f32::max))
