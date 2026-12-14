@@ -71,6 +71,48 @@ fn a_cycle_is_laid_out_without_looping() {
 }
 
 #[test]
+fn a_cycle_leaves_no_empty_first_column() {
+    let block = BlockInput {
+        nodes: vec![node(1), node(2), node(3)],
+        links: vec![(1, 2), (2, 1), (2, 3)],
+    };
+    let l = layout(
+        &[LaneInput {
+            key: 'a',
+            blocks: vec![block],
+        }],
+        2000.0,
+    );
+    let left = l
+        .plaques
+        .iter()
+        .map(|(_, _, r)| r.x)
+        .fold(f32::MAX, f32::min);
+    let frame = l.blocks[0].2;
+    assert_eq!(left, frame.x + super::BLOCK_PAD);
+}
+
+#[test]
+fn each_setters_listeners_sit_beside_it() {
+    // Two branches given crossed: 1 feeds 4, 2 feeds 3, so 4 belongs on 1's row band.
+    let block = BlockInput {
+        nodes: vec![node(1), node(2), node(3), node(4)],
+        links: vec![(2, 3), (1, 4)],
+    };
+    let l = layout(
+        &[LaneInput {
+            key: 'a',
+            blocks: vec![block],
+        }],
+        2000.0,
+    );
+    let r = |id| plaque(&l, 0, id).expect("placed");
+    assert_eq!(r(3).x, r(4).x);
+    assert_eq!(r(4).y, r(1).y);
+    assert_eq!(r(3).y, r(2).y);
+}
+
+#[test]
 fn loose_strategies_wrap_as_a_grid_and_lanes_stack() {
     let loose = BlockInput {
         nodes: (1..=5).map(node).collect(),

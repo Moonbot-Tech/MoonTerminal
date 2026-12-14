@@ -315,7 +315,7 @@ pub(super) fn build(input: SchemeInputs<'_>) -> SchemeModel {
             placed.extend(members.iter().copied());
             blocks.push(BlockInput {
                 nodes: members.iter().map(|id| node(*id)).collect(),
-                links,
+                links: column_links(&map, &set),
             });
         }
         let loose: Vec<u64> = ids
@@ -415,6 +415,23 @@ pub(super) fn build(input: SchemeInputs<'_>) -> SchemeModel {
         plaques,
         lines,
     }
+}
+
+/// The links that set a bundle's columns: start links between its drawn `members`, as
+/// `(setter, listener)`. A blacklist or sell link is still drawn, but it does not move a plaque:
+/// two masters that blacklist each other are peers, and laid out by that link one would sit a
+/// column after the other as if it fed it.
+pub(super) fn column_links(map: &CoreKeys, members: &HashSet<u64>) -> Vec<(u64, u64)> {
+    map.edges
+        .iter()
+        .filter(|e| {
+            e.role == EdgeRole::Start
+                && e.from != e.to
+                && members.contains(&e.from)
+                && members.contains(&e.to)
+        })
+        .map(|e| (e.from, e.to))
+        .collect()
 }
 
 /// Signature of the scheme's inputs beyond the pane's own.
