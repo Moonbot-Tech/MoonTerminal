@@ -157,8 +157,8 @@ fn a_synthetic_core_announces_a_current_build_after_ready() {
 /// A forced cancellation sent to a synthetic core leaves the feed running: it keeps streaming after
 /// the command and ends cleanly when the terminal goes away.
 ///
-/// This proves survival only. The drain executes no command of any kind, so there is nothing about
-/// the command's effect to observe here.
+/// This proves survival only. The drain executes no order command, so there is nothing about the
+/// command's effect to observe here.
 ///
 /// Breakage: a synth that handled the new command by panicking, ending its loop or blocking would
 /// take the fixture's only core down at the first answered confirmation; the join in

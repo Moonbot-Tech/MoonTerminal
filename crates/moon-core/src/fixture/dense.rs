@@ -173,6 +173,7 @@ pub(super) fn prepare() -> anyhow::Result<&'static ChartFixture> {
         figures,
         served: Mutex::new(None),
         dense: Some(Mutex::new(history)),
+        strategy_bench: false,
     };
     ACTIVE
         .set(fixture)

@@ -493,7 +493,7 @@ impl StrategiesView {
         // only while that tab is open: nothing else in this window reads the reports.
         let report_revision = backend.read(cx).report_revision.clone();
         cx.observe(&report_revision, |this, _revision, cx| {
-            if this.dist.open {
+            if this.right_tab == super::right_tab::RightTab::Distribution {
                 cx.notify();
             }
         })
@@ -677,9 +677,10 @@ impl StrategiesView {
             field_flash: None,
             pending_section_scroll: None,
             params_section_scroll: gpui::ScrollHandle::new(),
+            right_tab: session.as_ref().map(|s| s.right_tab).unwrap_or_default(),
+            triggers: super::triggers::TriggersState::default(),
             dist: {
                 let mut dist = super::distribution::view::DistState::default();
-                dist.open = session.as_ref().is_some_and(|s| s.distribution_tab);
                 // The layout the developer runs: the first core takes the rest of the market.
                 dist.first_blacklists = true;
                 dist

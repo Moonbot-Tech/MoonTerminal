@@ -46,6 +46,7 @@ pub(super) fn render_row(
             checked,
             engine,
             ram_saver,
+            keys,
         } => {
             let core = *core;
             // The preference is read live like `step` above; whether the core is Compact comes
@@ -67,6 +68,7 @@ pub(super) fn render_row(
                 indent,
                 label.clone(),
                 RowCounts::subtree(*active, *total, Some(*open_orders), *engine),
+                *keys,
                 &rows.headings,
                 // A core with no strategy is dimmed: it is somewhere to create one, not a unit
                 // that trades.
@@ -114,6 +116,7 @@ pub(super) fn render_row(
                     true => RowCounts::subtree(*active, *total, None, *engine),
                     false => RowCounts::empty_folder(fill.empty_tip()),
                 },
+                None,
                 &rows.headings,
                 // Empty folder captions remain quieter than populated ones beside their icon.
                 match fill.has_contents() {
@@ -142,6 +145,7 @@ pub(super) fn render_row(
             highlighted,
             is_short,
             cut,
+            keys,
             ..
         } => strategy_row(
             view,
@@ -156,6 +160,7 @@ pub(super) fn render_row(
             *highlighted,
             *is_short,
             *cut,
+            keys.as_deref(),
             indent,
             step,
             app,
@@ -172,6 +177,7 @@ pub(super) fn render_row(
                 indent,
                 rust_i18n::t!("strat.deleted_folder").to_string(),
                 RowCounts::deleted(*count),
+                None,
                 &rows.headings,
                 p.text_muted,
                 400.0,

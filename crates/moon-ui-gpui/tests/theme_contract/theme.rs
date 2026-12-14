@@ -342,6 +342,12 @@ fn popover_contents_do_not_paint_a_second_surface() {
     // root's builder chain). The first two differ where a popup's content lives apart from its
     // trigger; the anchor is spelled out because the chart popups build their id with `format!`.
     const ROOTS: &[(&str, &str, &str)] = &[
+        // The Triggers tab's key popup over a matrix cell.
+        (
+            "strategies/triggers/popup.rs",
+            "strategies/triggers/popup.rs",
+            r#".id("trig-key-popup")"#,
+        ),
         (
             "chrome/terminal_chrome.rs",
             "shell/core_settings_popup.rs",

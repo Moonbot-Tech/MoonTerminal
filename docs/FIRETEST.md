@@ -39,6 +39,12 @@ What is in the set: a day of ACEUSDT candles, 544 closed trades (anonymised) and
 drawing tool. A run without `--fixture` works exactly as before — the stand is activated only
 by this flag.
 
+`--fixture triggers` opens the same chart set and adds three synthetic cores, `BB1`, `BinF1` and
+`Gate1`, each with its own list of strategies chained by trigger keys (the Strategies window's
+"Triggers  Master / Slave" section), generated in `crates/moon-core/src/fixture/triggers.rs`. A field
+edit sent from the Strategies window is applied by that core and comes back confirmed, the way a live
+core answers it. Only `BB1` (uid 1) owns the set's trades and figures.
+
 - `MOON_FIXTURE_DIR` — where to look for sets, if they are not next to the exe and not in the repository root.
 - `MOON_FIXTURE_FIGURES=0` — do not put figures on the stand. This is a switch for an A/B measurement: a run with
   figures and without them differs only by that, so the difference in counters is the cost of the figures themselves.

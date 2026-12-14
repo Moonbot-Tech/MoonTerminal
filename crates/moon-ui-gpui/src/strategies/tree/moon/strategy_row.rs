@@ -131,6 +131,9 @@ pub(super) fn deleted_strategy_row(
 ///
 /// Returns:
 ///     The rendered row; staging retained on hidden Classic cores never reaches this function.
+/// The narrowest a strategy name gets beside its trigger-key chips, in design units.
+const NAME_MIN_W: f32 = 72.0;
+
 pub(super) fn strategy_row(
     view: &Entity<StrategiesView>,
     core: CoreId,
@@ -144,6 +147,7 @@ pub(super) fn strategy_row(
     highlighted: bool,
     _is_short: bool,
     cut: bool,
+    keys: Option<&crate::strategies::triggers::chips::StrategyChips>,
     indent: Pixels,
     step: f32,
     app: &App,
@@ -186,19 +190,36 @@ pub(super) fn strategy_row(
         .border_color(moon_alpha(p.border, 0.0))
         .cursor_pointer()
         .child(
-            div().flex_1().min_w_0().truncate().child(
-                MoonText::new(name.to_string())
-                    .mono(true)
-                    .uppercase(false)
-                    // Cut rows read as "on their way out" until the paste lands or the clipboard
-                    // replaces them. A tone change rather than a badge: the row keeps its shape,
-                    // and the tree stays scannable while several rows are marked.
-                    .color(if cut { p.text_muted } else { p.text })
-                    .font_size(design::body_font_base(app, step))
-                    .line_height(ROW_LINE_BASE + step)
-                    .render(),
-            ),
+            div()
+                .flex_1()
+                .min_w_0()
+                .when(keys.is_some(), |name| {
+                    name.min_w(design::ui_px(app, NAME_MIN_W))
+                })
+                .truncate()
+                .child(
+                    MoonText::new(name.to_string())
+                        .mono(true)
+                        .uppercase(false)
+                        // Cut rows read as "on their way out" until the paste lands or the clipboard
+                        // replaces them. A tone change rather than a badge: the row keeps its shape,
+                        // and the tree stays scannable while several rows are marked.
+                        .color(if cut { p.text_muted } else { p.text })
+                        .font_size(design::body_font_base(app, step))
+                        .line_height(ROW_LINE_BASE + step)
+                        .render(),
+                ),
         )
+        .when_some(keys, |row, chips| {
+            row.child(crate::strategies::triggers::chips::render_chips(
+                view,
+                core,
+                &format!("strat-{core}-{id}"),
+                chips,
+                step,
+                app,
+            ))
+        })
         .child(
             // Keep the strategy kind informational regardless of trade direction.
             MoonBadge::new(kind_txt)
@@ -213,6 +234,11 @@ pub(super) fn strategy_row(
             let cmd = m.secondary();
             view_click.update(app, |this, cx| {
                 window.focus(&this.focus, cx);
+                if this.triggers_toggle_off(Some(key), None, shift || cmd) {
+                    this.persist_session(cx);
+                    cx.notify();
+                    return;
+                }
                 let order = this.flat_order.clone();
                 if this.apply_click(key, &order, shift, cmd) {
                     this.clamp_selected_section(cx);

@@ -1053,3 +1053,5 @@ shell.engine_action.moon_streamer_tx_on: "Moon Streamer: роздачу увім
 shell.engine_action.moon_streamer_tx_off: "Moon Streamer: роздачу вимкнено"
 shell.engine_action.moon_streamer_reconnect: "Moon Streamer: перепідключення"
 shell.engine_action.moon_streamer_subscribers: "Moon Streamer: список підписників"
+shell.engine_action.trigger_arm: "Звод ключів %{keys}"
+shell.engine_action.trigger_clear: "Зняття ключів %{keys}"

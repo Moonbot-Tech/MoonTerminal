@@ -20,6 +20,7 @@ pub(crate) mod logic;
 mod overview;
 mod param_entries;
 mod params;
+pub(crate) mod right_tab;
 mod rules;
 mod section_clip;
 pub(crate) mod sections;
@@ -30,6 +31,7 @@ mod split;
 mod state;
 // The Analytics tuner shares the tree's core-local edit-date formatting.
 pub(crate) mod tree;
+pub(crate) mod triggers;
 mod version_facts;
 mod versions;
 mod window;
@@ -314,7 +316,11 @@ pub struct StrategiesView {
     pending_section_scroll: Option<String>,
     /// Scroll position of the per-section parameter list. Full mode uses [`Self::params_scroll`].
     params_section_scroll: ScrollHandle,
-    /// The "WL distribution" tab: whether it is open, and its cached model.
+    /// Which of the right side's views is open.
+    right_tab: right_tab::RightTab,
+    /// The "Triggers" tab: the per-core trigger-key maps and the tab's own state.
+    triggers: triggers::TriggersState,
+    /// The "WL distribution" tab's cached model.
     dist: distribution::view::DistState,
     focus: FocusHandle,
 }
@@ -366,6 +372,15 @@ impl Render for StrategiesView {
         if !self.pending_order.is_empty() {
             let backend = self.backend.clone();
             self.reconcile_pending_order(backend.read(cx).session.store());
+        }
+        // The trigger-key maps, before the tree signature that folds in their revision. Kept only
+        // while their tab is open; each core's map is rebuilt only when its strategies or schema
+        // revision moved, so a repaint compares two numbers per core.
+        if self.right_tab == right_tab::RightTab::Triggers {
+            let backend = self.backend.clone();
+            let store = backend.read(cx).session.store();
+            self.triggers
+                .refresh(store, cores.iter().map(|(core, _)| *core));
         }
         let sig = {
             let backend = self.backend.read(cx);
@@ -488,7 +503,8 @@ impl Render for StrategiesView {
         // open; the deleted-strategy cache feeds the tree and is kept current either way.
         let t = crate::diag::timer();
         self.ensure_deleted(cx);
-        let versions = (!self.dist.open).then(|| self.versions_panel(cx));
+        let versions =
+            (self.right_tab == right_tab::RightTab::Params).then(|| self.versions_panel(cx));
         crate::diag::record_us(&crate::diag::STRAT_VERSIONS_US, t);
         let tree = {
             let store = self.backend.read(cx).session.store();
@@ -498,8 +514,8 @@ impl Render for StrategiesView {
             tree
         };
         let split_tree = self.panel_splitter(PanelSplit::Tree, cx);
-        // The right side is one of two tabs, and only the open one is built: the parameter panes
-        // cost their model and element trees on every hover repaint, and the distribution its own.
+        // The right side is one of three tabs, and only the open one is built: the parameter panes
+        // cost their model and element trees on every hover repaint, and the other tabs their own.
         let right = if let Some(versions) = versions {
             let section_changed = {
                 let store = self.backend.read(cx).session.store();
@@ -540,6 +556,12 @@ impl Render for StrategiesView {
                 .child(split_sections)
                 .child(params)
                 .into_any_element()
+        } else if self.right_tab == right_tab::RightTab::Triggers {
+            let t = crate::diag::timer();
+            let right_w = chrome_width - self.panels.tree_w - split::PANEL_SPLIT_W;
+            let pane = self.triggers_pane(&cores, right_w, window, cx);
+            crate::diag::record_us(&crate::diag::STRAT_TRIGGERS_US, t);
+            pane
         } else {
             let t = crate::diag::timer();
             let pane = self.distribution_pane(&cores, cx);

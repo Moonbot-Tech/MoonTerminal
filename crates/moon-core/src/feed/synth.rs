@@ -35,12 +35,18 @@
 //!
 //! `MOON_SYNTH_COMPACT` reports every synthetic core in extreme RAM savings mode, so the Compact
 //! badge can be shot without a real Compact core.
+//!
+//! Under `--fixture triggers` each bench core reports the strategies the bench gives it and applies
+//! a field edit sent from the Strategies window, confirming it as a live core would
+//! (`strategy_core`). Beside the addressed update request above, it is the one command a synthetic
+//! core answers.
 
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 mod account;
 mod recorded;
+pub(crate) mod strategy_core;
 
 use super::news::{NEWS_RING_CAP, NewsItem, NewsSnapshot};
 use super::{
@@ -259,7 +265,7 @@ fn run_from(
     // status. The synthetic core stands in for a current core, so it claims both the N1 and the N2
     // commands; leaving them at the default would keep every control gated on them permanently
     // disabled on the bench, the fixture and the capture build, where nobody could drive or shoot
-    // it. Claiming them sends nothing anywhere: the command drain below executes no command, so a
+    // it. Claiming them sends nothing anywhere: the command drain below executes no order command, so a
     // forced cancellation is dropped exactly like an ordinary one and the order stays put.
     let _ = tx.send(FeedMsg::CoreFeatures(crate::feed::CoreFeatures {
         exchange_buys_cancel: true,
@@ -267,7 +273,18 @@ fn run_from(
     }));
     let running = !env_flag("MOON_SYNTH_TRADING_OFF");
     let core_state = env_flag("MOON_SYNTH_CORE_STATE");
-    let strategy = if core_state {
+    // A bench that brings strategies of its own (`--fixture triggers`) reports them in place of a
+    // recorded list, and answers their edits below; every other run is unchanged.
+    let mut bench_strategies =
+        crate::fixture::active().and_then(|fixture| fixture.strategy_core(server.uid));
+    let strategy = if let Some(core) = &bench_strategies {
+        log::info!(
+            "synthetic feed: core {}, {} strategies from the bench",
+            server.uid,
+            core.rows().len()
+        );
+        core.send(running, tx)
+    } else if core_state {
         // Sends the run state itself, after the strategies, with the ids it confirms running.
         recorded::send_core_state(server.uid, running, tx)
     } else {
@@ -389,6 +406,9 @@ fn run_from(
             match cmd_rx.try_recv() {
                 Ok(queued) => {
                     commanded = true;
+                    if let Some(core) = bench_strategies.as_mut() {
+                        core.answer(&queued.cmd, now_ms() as u64, tx);
+                    }
                     if core_state {
                         account::answer_core_update(&queued.cmd, tx);
                     }
@@ -397,7 +417,7 @@ fn run_from(
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(()),
             }
         }
-        // No command is executed — an order cancel, forced or not, included: the synthetic orders
+        // No other command is executed — an order cancel, forced or not, included: the synthetic orders
         // are recorded snapshots, and the menu's toast says "sent", which stays true. A panel that
         // sent one shows "sent, waiting" until the core's next snapshot arrives; only the Telegram
         // page does, and it asks on opening.

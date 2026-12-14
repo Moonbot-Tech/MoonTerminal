@@ -41,8 +41,6 @@ use super::scope::board_scope;
 /// The tab's own state on the Strategies view.
 #[derive(Default)]
 pub(in crate::strategies) struct DistState {
-    /// Whether the right side shows this tab instead of the parameter panes.
-    pub(in crate::strategies) open: bool,
     /// The last model and the signature of the inputs it was built from.
     pub(super) cache: Option<(u64, Rc<Result<Board, Unavailable>>)>,
     /// Lists drawn in full.
@@ -131,50 +129,15 @@ pub(super) fn field<'a>(fields: &'a [(String, String)], name: &str) -> &'a str {
 }
 
 impl StrategiesView {
-    /// The two-item switch between the parameter panes and this tab.
-    pub(in crate::strategies) fn right_tab_switch(&self, cx: &Context<Self>) -> AnyElement {
-        let view = cx.entity();
-        let open = self.dist.open;
-        let switch = MoonSegmentedControl::new("strat-right-tab")
-            .items([
-                MoonSegmentItem::new("", t!("strat.tab_params").to_string())
-                    .fit_width(cx, 64.0, 140.0)
-                    .selected(!open),
-                MoonSegmentItem::new("", t!("strat.tab_distribution").to_string())
-                    .fit_width(cx, 64.0, 140.0)
-                    .tooltip(t!("strat.tab_distribution_tip").to_string())
-                    .selected(open),
-            ])
-            .on_click(move |ix, _, _window, app| {
-                view.update(app, |this, cx| {
-                    let open = ix == 1;
-                    if this.dist.open != open {
-                        this.dist.open = open;
-                        cx.notify();
-                    }
-                });
-            })
-            .render();
-        h_flex()
-            .w_full()
-            .flex_none()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .px(design::ui_px(cx, 8.0))
-            .py(design::ui_px(cx, 4.0))
-            .child(switch)
-            .child(div().flex_1())
-            .children(self.field_edit_actions(cx))
-            .into_any_element()
-    }
-
     /// Apply, Apply-and-refresh-buys and Revert for every draft of the window — ONE set above
-    /// both tabs, since a whitelist edited in the distribution is a strategy field draft like any
+    /// every tab, since a whitelist edited in the distribution is a strategy field draft like any
     /// other and leaves through the same path.
     ///
     /// Moved here verbatim from the parameters header.
-    fn field_edit_actions(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(in crate::strategies) fn field_edit_actions(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let dirty = crate::strategies::logic::field_edit_count(self);
         if dirty == 0 {
             return None;

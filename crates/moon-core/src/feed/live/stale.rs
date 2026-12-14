@@ -100,6 +100,8 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         // Irreversible one-shots: a late one wipes what accumulated since the press.
         | CoreCmd::ResetProfit(_)
         | CoreCmd::ResetMarketSession { .. }
+        // A key armed late lights the coin long after the press and can open orders then.
+        | CoreCmd::ManageTriggers { .. }
         | CoreCmd::ClearProblems
         // A ban's duration counts from delivery, so a late one outlasts what was asked for.
         | CoreCmd::SetTempBlacklist { .. }

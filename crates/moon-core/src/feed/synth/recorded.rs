@@ -280,7 +280,7 @@ pub(super) fn send_core_state(core_uid: u64, running: bool, tx: &FeedTx) -> (u64
 ///
 /// Returns:
 ///     Sorted, deduplicated ids of the checked rows.
-fn confirmed_running_ids(rows: &[StrategyRow]) -> std::sync::Arc<[u64]> {
+pub(super) fn confirmed_running_ids(rows: &[StrategyRow]) -> std::sync::Arc<[u64]> {
     let mut ids: Vec<u64> = rows
         .iter()
         .filter(|row| row.checked)

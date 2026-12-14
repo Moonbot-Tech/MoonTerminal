@@ -391,6 +391,10 @@ pub(super) fn build_core_root(
             engine,
             // Hashed in `cache::data_sig` beside the other store inputs of this row.
             ram_saver: cd.is_compact(),
+            keys: view
+                .triggers
+                .tree_map(view.right_tab, core)
+                .map(|map| map.summary()),
         },
     );
     Some(

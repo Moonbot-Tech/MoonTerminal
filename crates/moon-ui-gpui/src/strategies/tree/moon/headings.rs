@@ -39,6 +39,7 @@ pub(super) fn core_folder_row(
     indent: Pixels,
     label: String,
     counts: RowCounts,
+    keys: Option<moon_core::feed::trigger_keys::CoreSummary>,
     columns: &HeadingColumns,
     color: u32,
     weight: f32,
@@ -154,17 +155,25 @@ pub(super) fn core_folder_row(
         })
         .child(
             heading_caption(label.clone(), color, weight, step, app)
+                // On the Triggers tab the key summary stands beside the name; the name keeps its
+                // width and the summary gives way instead.
+                .when(keys.is_some(), |caption| caption.flex_none())
                 .id(caption_id)
                 .tooltip(crate::panels::common::text_tooltip_value(label)),
         )
         .children(badge)
         // The counter tooltip keeps the default passive hitbox so clicks still reach this row.
-        .child(
-            columns
+        .child(match keys {
+            // The Triggers tab: the core's key counts stand where its on/total counters do.
+            Some(sum) => {
+                crate::strategies::triggers::chips::core_summary(&counts_row_id, sum, step, app)
+            }
+            None => columns
                 .render(&counts, compact, step, app)
                 .id(counts_row_id)
-                .tooltip(crate::panels::common::text_tooltip(tip)),
-        )
+                .tooltip(crate::panels::common::text_tooltip(tip))
+                .into_any_element(),
+        })
         .children({
             match &target {
                 ToggleTarget::Core(core) => {
@@ -193,8 +202,12 @@ pub(super) fn core_folder_row(
                         if !shift && !cmd {
                             this.toggle_core_expanded(*c);
                         }
-                        let order = this.nav_order.clone();
-                        this.apply_folder_click((*c, String::new()), &order, shift, cmd);
+                        let root = (*c, String::new());
+                        if !this.triggers_toggle_off(None, Some(&root), shift || cmd) {
+                            let order = this.nav_order.clone();
+                            this.apply_folder_click(root, &order, shift, cmd);
+                            this.triggers_core_click(shift || cmd);
+                        }
                     }
                     ToggleTarget::Folder(c, path) => {
                         // Nothing to open, so nothing is toggled: the caret is not drawn for an
@@ -208,13 +221,11 @@ pub(super) fn core_folder_row(
                             );
                         }
                         // Match Moonbot by selecting the clicked folder for highlighting and Ctrl+C.
-                        let order = this.nav_order.clone();
-                        this.apply_folder_click(
-                            (*c, strategy_path::join_path(path)),
-                            &order,
-                            shift,
-                            cmd,
-                        );
+                        let folder = (*c, strategy_path::join_path(path));
+                        if !this.triggers_toggle_off(None, Some(&folder), shift || cmd) {
+                            let order = this.nav_order.clone();
+                            this.apply_folder_click(folder, &order, shift, cmd);
+                        }
                     }
                     ToggleTarget::Deleted(c) => {
                         toggle(&mut this.expanded_deleted, *c);

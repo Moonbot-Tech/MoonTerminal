@@ -230,7 +230,7 @@ fn buy_refresh_requires_supported_moonshot_fields_and_no_open_edit() {
 
 /// Dropping the flag at either UI boundary silently turns the explicit action into plain Save.
 ///
-/// The buttons live on the tab strip above both tabs (`distribution/view.rs`,
+/// The buttons live on the tab strip above every tab (`distribution/view.rs`,
 /// `field_edit_actions`), not in the parameters header any more.
 #[test]
 fn refresh_button_dispatches_one_flagged_edit_and_rechecks_eligibility() {

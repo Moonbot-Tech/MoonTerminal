@@ -11,7 +11,8 @@
 //!      diagnostics file, the logger, or the config are read, or the application would already
 //!      have opened the developer's real databases;
 //!   2. configures one synthetic core (no network, no key) carrying the fixture's market, so the
-//!      chart has a core to belong to and the market catalog knows the name;
+//!      chart has a core to belong to and the market catalog knows the name — or, for a bench
+//!      with cores of its own (`--fixture triggers`), that bench's cores, each synthetic;
 //!   3. asks the synthetic feed for a single window with a single chart, which its `AddToChart`
 //!      stream then opens on that market.
 //!
@@ -129,6 +130,12 @@ where
         // `set_var` requires. The variables are the documented plaintext/synthetic knobs, and
         // every reader of them runs later in this same startup.
         unsafe { std::env::set_var(key, value) };
+    }
+    if let Some(cores) = fixture.plaintext_cores() {
+        // SAFETY: startup is still single-threaded, as for the ordinary fixture environment above.
+        // The list replaces the one default core: a bench with cores of its own
+        // (`--fixture triggers`) runs every one of them as a synthetic core.
+        unsafe { std::env::set_var("MOON_CONFIG_PLAINTEXT_CORES", cores) };
     }
     if fixture.dense_history().is_some() {
         // SAFETY: startup is still single-threaded, as for the ordinary fixture environment above.

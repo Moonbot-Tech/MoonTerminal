@@ -1663,6 +1663,69 @@ impl SessionManager {
         )
     }
 
+    /// Arm or clear trigger keys on the core's coins — MoonBot's Manage Triggers Set / Clear.
+    ///
+    /// A trading action: arming a key that a strategy starts on can open orders at once, so the
+    /// caller confirms it with the operator first. Clearing zeroes the coins' stamps and cancels no
+    /// order already resting. The core answers nothing; `Ok` means queued.
+    ///
+    /// Refused, with nothing queued, for no keys or a key outside `1..=202`, for a named list
+    /// with no coin (an empty list is never "every coin" — that is [`TriggerCoins::All`], chosen
+    /// explicitly), and for a core that is not connected, for the reason
+    /// [`Self::cancel_all_orders`] gives.
+    ///
+    /// Args:
+    ///     core: Core whose coins carry the stamps.
+    ///     arm: `true` to set the keys now, `false` to clear them.
+    ///     keys: Key numbers; duplicates are sent once.
+    ///     coins: Every coin of the core, or markets as its catalog names them (trimmed, blanks
+    ///         dropped).
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued for the core.
+    pub fn manage_triggers(
+        &self,
+        core: CoreId,
+        arm: bool,
+        keys: &[u16],
+        coins: crate::feed::TriggerCoins,
+    ) -> Result<()> {
+        use crate::feed::trigger_keys::{KEY_MAX, KEY_MIN};
+        let mut keys = keys.to_vec();
+        keys.sort_unstable();
+        keys.dedup();
+        if keys.is_empty() || keys.iter().any(|k| !(KEY_MIN..=KEY_MAX).contains(k)) {
+            return Err(anyhow!(
+                "core {core}: trigger keys {keys:?} are not all in {KEY_MIN}..={KEY_MAX}"
+            ));
+        }
+        let coins = match coins {
+            crate::feed::TriggerCoins::All => crate::feed::TriggerCoins::All,
+            crate::feed::TriggerCoins::Named(names) => {
+                let names: Vec<String> = names
+                    .iter()
+                    .map(|n| n.trim())
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if names.is_empty() {
+                    return Err(anyhow!("core {core}: no coin named, trigger keys not sent"));
+                }
+                crate::feed::TriggerCoins::Named(names)
+            }
+        };
+        if !self.core_run_state(core).online {
+            return Err(anyhow!(
+                "core {core} is not connected: trigger keys not sent"
+            ));
+        }
+        self.send_core_cmd(
+            core,
+            CoreCmd::ManageTriggers { arm, keys, coins },
+            "manage triggers",
+        )
+    }
+
     /// Cancel every order for the core. This is a live exchange action.
     ///
     /// Refused for a core that is not connected, for the reason the run switches are gated
