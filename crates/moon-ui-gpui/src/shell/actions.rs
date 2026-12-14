@@ -108,6 +108,16 @@ impl Shell {
     /// every group window observing the same Backend would show the same toast. While no window is
     /// active, results accumulate up to the `CoreData` cap and appear after activation and notify.
     pub(super) fn drain_engine_action_toasts(&mut self, cx: &mut Context<Self>) {
+        // Before the active-window gate: a Report opened as its own tool window has no shell, so
+        // with focus there no shell is active. The Report panels read the per-core refusal count
+        // themselves, drop that core's selected rows and read the report again.
+        if self
+            .backend
+            .update(cx, |b, _| b.session.take_report_rows_rejected())
+        {
+            let revision = self.backend.read(cx).report_revision.clone();
+            revision.update(cx, |_, cx| cx.notify());
+        }
         if !self.window_active {
             return;
         }
@@ -180,10 +190,11 @@ impl Shell {
                                 ..
                             } => rust_i18n::t!("shell.engine_action.delete_strategy_stop_first")
                                 .to_string(),
-                            // The core's English reason is for the log; the reader needs the
-                            // remedy: refresh the report and select the deals again.
+                            // The core's English reason is for the log; the reader needs what
+                            // already happened: the Report panels dropped that core's selection
+                            // and read the report again.
                             moon_core::feed::EngineActionKind::ReportRowsRejected => {
-                                rust_i18n::t!("report.selection.changed").to_string()
+                                rust_i18n::t!("report.selection.rejected").to_string()
                             }
                             _ => engine_error_text(&r.error_msg, r.error_code),
                         };

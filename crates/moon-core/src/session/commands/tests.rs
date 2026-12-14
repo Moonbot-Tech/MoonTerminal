@@ -75,6 +75,7 @@ pub(in crate::session) fn fixture(on: bool, text: &str) -> Fixture {
         blacklists_sent: Default::default(),
         trade_sounds: Vec::new(),
         trade_sound_epochs: Default::default(),
+        report_rows_rejected_unseen: false,
         catchup_last: Default::default(),
         catchup_unknown: Default::default(),
         catchup_running: Default::default(),

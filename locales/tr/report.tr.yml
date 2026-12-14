@@ -131,8 +131,10 @@ report.selection.delete_queued: "Silme kuyruğunda: %{n}. Seçim, çekirdek yan�
 report.selection.restore_queued: "Geri yükleme kuyruğunda: %{n}. Seçim, çekirdek yanıtından sonra kalkar."
 # Toast caption of a deal delete/restore the core rejected (MoonBot 7.74 F6+).
 report.selection.rows_change: "İşlemleri silme veya geri yükleme"
-# The core rejected a delete/restore because its report database changed after the deals were selected.
+# A strategy purge stopped: the core's report database changed after the deals were read.
 report.selection.changed: "Çekirdekteki rapor değişti. Raporu yenileyin ve işlemleri yeniden seçin."
+# The core rejected a Report delete/restore (its report database changed); the terminal already deselected that core's deals and re-read the report.
+report.selection.rejected: "Çekirdekteki rapor değişti, bu yüzden hiçbir işlem gizlenmedi veya geri yüklenmedi. Bu çekirdeğin işlem seçimi kaldırıldı ve rapor yeniden okundu — işlemleri yeniden seçin."
 # Delete/restore refused before sending: the report replica has no checkpoint yet (epoch 0).
 report.selection.syncing: "Rapor hâlâ eşitleniyor. Kısa bir süre sonra tekrar deneyin."
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.

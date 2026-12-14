@@ -131,8 +131,10 @@ report.selection.delete_queued: "Поставлено на видалення: %
 report.selection.restore_queued: "Поставлено на відновлення: %{n}. Вибір зніметься після відповіді ядра."
 # Toast caption of a deal delete/restore the core rejected (MoonBot 7.74 F6+).
 report.selection.rows_change: "Видалення або відновлення угод"
-# The core rejected a delete/restore because its report database changed after the deals were selected.
+# A strategy purge stopped: the core's report database changed after the deals were read.
 report.selection.changed: "Звіт на ядрі змінився. Оновіть звіт і виберіть угоди заново."
+# The core rejected a Report delete/restore (its report database changed); the terminal already deselected that core's deals and re-read the report.
+report.selection.rejected: "Звіт на ядрі змінився, тому жодну угоду не приховано й не відновлено. Вибір угод цього ядра знято, звіт перечитано — виберіть їх заново."
 # Delete/restore refused before sending: the report replica has no checkpoint yet (epoch 0).
 report.selection.syncing: "Звіт ще синхронізується. Спробуйте ще раз трохи пізніше."
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.

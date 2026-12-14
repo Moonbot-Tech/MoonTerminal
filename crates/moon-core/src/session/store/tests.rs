@@ -2378,3 +2378,28 @@ fn a_refusal_behind_a_link_drop_is_still_reported() {
         Some("maintenance already running")
     );
 }
+
+/// A Report panel learns a core refused its hide/restore only through this counter: the toast
+/// drain names the core by display name and runs in the active window alone. Counting other
+/// failures, or dropping the count when the toast queue is drained, would deselect rows the core
+/// never refused or leave refused ones selected.
+#[test]
+fn a_rejected_report_hide_counts_once_per_refusal_and_outlives_the_toast_drain() {
+    use crate::feed::{EngineActionKind, EngineActionResult};
+
+    let mut cd = CoreData::new();
+    cd.apply(FeedMsg::EngineActions(vec![
+        EngineActionResult::not_sent(EngineActionKind::ReportRowsRejected, "changed".into()),
+        EngineActionResult::not_sent(EngineActionKind::CoreRestart, "offline".into()),
+    ]));
+    assert_eq!(cd.report_rows_rejected, 1);
+    // The toast is still queued for the drain, and draining it leaves the count alone.
+    assert_eq!(cd.take_engine_actions().len(), 2);
+    assert_eq!(cd.report_rows_rejected, 1);
+
+    cd.apply(FeedMsg::EngineActions(vec![EngineActionResult::not_sent(
+        EngineActionKind::ReportRowsRejected,
+        "changed".into(),
+    )]));
+    assert_eq!(cd.report_rows_rejected, 2);
+}

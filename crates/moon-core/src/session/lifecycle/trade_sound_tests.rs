@@ -19,6 +19,7 @@ pub(super) fn fixture() -> (SessionManager, FeedTx) {
         blacklists_sent: std::sync::Mutex::new(HashMap::new()),
         trade_sounds: Vec::new(),
         trade_sound_epochs: HashMap::new(),
+        report_rows_rejected_unseen: false,
         catchup_last: HashMap::new(),
         catchup_unknown: Default::default(),
         catchup_running: Default::default(),

@@ -561,6 +561,10 @@ pub struct CoreData {
     /// The latest decided hide/restore requests of this terminal, `(ticket, confirmed)`, oldest
     /// first and bounded: a waiting caller reads its own ticket here.
     pub report_rows_outcomes: VecDeque<(u64, bool)>,
+    /// Counts the core's refusals of a Report panel's hide/restore (`ReportRowsRejected`, MoonBot
+    /// 7.74 F6+). A Report panel that sees this move drops its selected rows of this core and reads
+    /// the report again: those rows were picked under a report database the core no longer has.
+    pub report_rows_rejected: u64,
     /// Direction of the latest of those receipts (`true` = Start), `None` before the first.
     pub start_stop_ack_start: Option<bool>,
     /// Whether the CURRENT connection has reported the runtime state.
@@ -855,6 +859,7 @@ impl CoreData {
             strategies_running_rev: 0,
             start_stop_acks: 0,
             report_rows_outcomes: VecDeque::new(),
+            report_rows_rejected: 0,
             start_stop_ack_start: None,
             runtime_state_confirmed: false,
             strategies_running_confirmed: false,
@@ -2095,6 +2100,14 @@ impl CoreData {
                 }
             }
             FeedMsg::EngineActions(results) => {
+                // Counted here, not at the toast drain: the drain names the core by its display
+                // name, while every Report panel must learn which core refused so it can drop
+                // that core's selection and read again.
+                let rejected = results
+                    .iter()
+                    .filter(|r| matches!(r.kind, crate::feed::EngineActionKind::ReportRowsRejected))
+                    .count() as u64;
+                self.report_rows_rejected = self.report_rows_rejected.wrapping_add(rejected);
                 // A periodic request's answers are not news to toast; what they brought is
                 // already in the state they refreshed.
                 self.engine_actions
