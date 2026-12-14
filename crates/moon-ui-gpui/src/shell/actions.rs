@@ -102,6 +102,33 @@ impl Shell {
         self.strat_slot_menu = None;
     }
 
+    /// Record the width the header's manual-strategy stretch was laid out at.
+    ///
+    /// Called from the header's prepaint every frame. Returns whether the width really moved — a
+    /// window resize, or a rigid neighbour such as the balance or the ticker changing its width —
+    /// so the caller asks for exactly one more render then and none otherwise. The half-pixel
+    /// tolerance absorbs layout rounding, which would otherwise repaint the header on every frame.
+    ///
+    /// It does not notify by itself: a notify raised inside the window's FIRST draw is dropped,
+    /// because the window only starts tracking this view once that draw has finished, and the
+    /// buttons would then stay hidden until something unrelated repainted. The caller defers the
+    /// notify to the next frame instead.
+    pub(crate) fn set_header_strat_room(&mut self, room: f32) -> bool {
+        if self
+            .header_strat_room
+            .is_some_and(|known| (known - room).abs() < 0.5)
+        {
+            return false;
+        }
+        self.header_strat_room = Some(room);
+        true
+    }
+
+    /// The manual-strategy stretch's width from the last laid-out header frame.
+    pub(crate) fn header_strat_room(&self) -> Option<f32> {
+        self.header_strat_room
+    }
+
     /// Drain Engine-action results such as leverage, hedge, cancel-all, and transfers into toasts.
     ///
     /// The queue is shared in `CoreStore`, so only the active window's Shell drains it; otherwise

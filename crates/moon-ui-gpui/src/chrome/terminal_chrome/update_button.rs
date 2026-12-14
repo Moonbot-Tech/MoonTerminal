@@ -1,10 +1,10 @@
-//! The header's self-update button and the width it claims from the manual-strategy row.
+//! The header's self-update button.
 //!
-//! The button sits after the header's drag spacer, before the ticker. The manual-strategy buttons
-//! to its left fit themselves against a flat reservation for the rest of the header
-//! (`controls::manual_strat`), and the button exists only while a version is offered — so unless
-//! its CURRENT label is added to that reservation, the names grow under it (#1191). The label and
-//! its reservation are derived here from one `UpdateState`, so the two cannot disagree.
+//! The button sits after the header's drag spacer, before the ticker, as a rigid section of its
+//! own. The manual-strategy buttons to its left fit themselves against the width the header
+//! actually laid their stretch out at (`terminal_chrome::strat_room_row`), so the button's CURRENT
+//! label is already outside that room and the names stop at its left edge (#1191) without any
+//! estimate of the button kept here.
 
 use gpui::*;
 use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette};
@@ -12,16 +12,6 @@ use rust_i18n::t;
 
 use crate::design;
 use crate::update::{UpdateController, UpdateState};
-
-/// Estimated non-text chrome of the update button at design-reference scale: horizontal padding
-/// and border of the default-tier `MoonButton`. Conservative like the strategy row's own
-/// `BTN_CHROME_W`; `tests.rs` pins it against the rendered button at every label and font delta.
-const UPDATE_BTN_CHROME_W: f32 = 28.0;
-/// Extra width the busy (`loading`) face spends on its spinner and the gap after it.
-const UPDATE_BTN_SPINNER_W: f32 = 20.0;
-/// Weight the button label is measured at: heavier than the rendered one, so the estimate errs
-/// toward reserving too much rather than letting a name slide under the button.
-const UPDATE_LABEL_WEIGHT: f32 = 600.0;
 
 /// The text on the button for `state`, or `None` while no update is offered.
 pub(crate) fn update_button_label(state: &UpdateState) -> Option<String> {
@@ -38,32 +28,6 @@ pub(crate) fn update_button_label(state: &UpdateState) -> Option<String> {
     } else {
         t!("update.available", version = version).to_string()
     })
-}
-
-/// Width the update cluster takes from the header for `state`, `0.0` while it is hidden.
-///
-/// Counts the button at its current label, the divider after it, and the two header gaps that
-/// cluster adds to the row (before the button, and between button and divider). The trailing gap
-/// before the ticker is already inside the strategy row's flat reservation.
-pub(crate) fn update_cluster_reserve_w(cx: &App, state: &UpdateState) -> f32 {
-    let Some(label) = update_button_label(state) else {
-        return 0.0;
-    };
-    let spinner = if state.busy() {
-        design::ui_value(cx, UPDATE_BTN_SPINNER_W)
-    } else {
-        0.0
-    };
-    update_button_estimate_w(cx, &label, spinner)
-        + design::ui_value(cx, design::CHROME_GAP) * 2.0
-        + 1.0
-}
-
-/// Estimated rendered width of the button alone at `label`.
-fn update_button_estimate_w(cx: &App, label: &str, spinner: f32) -> f32 {
-    design::ui_value(cx, UPDATE_BTN_CHROME_W)
-        + spinner
-        + design::ui_text_width(cx, label, design::BODY_TEXT, UPDATE_LABEL_WEIGHT, false)
 }
 
 /// The update cluster: the button (tooltip-wrapped) and the divider that separates it from the

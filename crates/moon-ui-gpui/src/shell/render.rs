@@ -390,6 +390,7 @@ impl Render for Shell {
                     quiet_settings_content,
                     self.strat_slot_menu,
                     self.strat_slots_open,
+                    self.header_strat_room(),
                     chrome_width,
                     p,
                     cx,

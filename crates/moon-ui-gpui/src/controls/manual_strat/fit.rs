@@ -1,12 +1,11 @@
 //! Priority-ordered width clip for the header's manual-strategy quick-select button row.
 //!
 //! The header has no shared row-fit budget the way the toolbar does
-//! (`controls::toolbar::row_fit`): this cluster is one section among several the header composes,
-//! and reworking every other section's own layout to expose a live remainder is out of scope here.
-//! So the caller resolves purely from `chrome_width` against this cluster's own measured content
-//! plus a conservative reservation for the rest of the header — the same pattern
-//! `design::ticker_visible` already uses for the header's other narrow-window collapse. Pure and
-//! arg-taking, mirroring `toolbar::row_fit`'s shape, so it is unit-testable without an `App`.
+//! (`controls::toolbar::row_fit`): this cluster is one section among several the header composes.
+//! Instead the header measures what its rigid sections leave for this cluster and the drag spacer
+//! (`chrome::terminal_chrome::strat_room_row`), and the caller resolves against that laid-out
+//! width minus this cluster's own non-button content. Pure and arg-taking, mirroring
+//! `toolbar::row_fit`'s shape, so it is unit-testable without an `App`.
 
 /// How a button slot's label renders at the current clip level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,15 +49,15 @@ pub(super) struct StratFit {
 /// 3. the picker pill label, capped further — the toggle and the pill are the last two standing.
 ///
 /// Args:
-///     available: `chrome_width` this cluster may spend.
+///     available: The header's measured room for this cluster and the drag spacer.
 ///     gap: Horizontal gap between two adjacent buttons.
 ///     slots: Pre-measured widths for each visible slot, in render order.
 ///     selected: Position of the slot whose strategy is currently active, if it is on screen. It
 ///         keeps its NAME at the number-only level (see `manual_strat`'s renderer), so it is
 ///         measured at `name_only` there — budgeting it as a digit would prove a row fits at a
 ///         width it then overflows, clipping the header's trailing readouts.
-///     base: Width already spent by everything else in the cluster and a conservative
-///         reservation for the rest of the header, with the picker pill at its normal label cap.
+///     base: Width already spent inside `available` by everything but the buttons, with the
+///         picker pill at its normal label cap.
 ///         The pill is budgeted even where it ends up hidden behind the buttons: whether it is
 ///         drawn depends on what the slots resolve to, which this ladder cannot see, and a budget
 ///         that under-reserves overflows the header instead of merely showing one button fewer.
