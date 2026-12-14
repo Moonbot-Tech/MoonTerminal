@@ -27,13 +27,14 @@ fn only_the_requests_own_receipt_confirms_it() {
     assert_eq!(admission.value["pending"], true);
     assert_eq!(admission.value["execution_confirmed"], false);
 
-    assert!(!awaited.acknowledged(8));
+    awaited.acknowledged(8);
     assert_eq!(next(&answers), None);
 
-    assert!(awaited.acknowledged(7));
+    awaited.acknowledged(7);
     assert_eq!(next(&answers), Some(("confirmed".into(), true)));
     // Cleared on the first match: a repeated receipt finds nothing to confirm.
-    assert!(!awaited.acknowledged(7));
+    awaited.acknowledged(7);
+    assert_eq!(next(&answers), None);
     drop(awaited);
     assert_eq!(next(&answers), None);
 }
@@ -48,9 +49,9 @@ fn a_newer_request_ends_the_earlier_wait_unconfirmed() {
     awaited.sent(9, second);
     assert_eq!(next(&first_answers), Some(("submitted".into(), false)));
 
-    assert!(!awaited.acknowledged(7));
+    awaited.acknowledged(7);
     assert_eq!(next(&second_answers), None);
-    assert!(awaited.acknowledged(9));
+    awaited.acknowledged(9);
     assert_eq!(next(&second_answers), Some(("confirmed".into(), true)));
 }
 

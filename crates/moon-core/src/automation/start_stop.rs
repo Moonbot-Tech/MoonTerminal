@@ -50,18 +50,11 @@ impl AwaitedStartStop {
     /// Args:
     ///     request_uid: The UID the receipt carries; a manual press or an automatic reapply
     ///         carries another one and leaves the wait as it is.
-    ///
-    /// Returns:
-    ///     Whether the receipt was this wait's.
-    pub(crate) fn acknowledged(&mut self, request_uid: u64) -> bool {
-        if self.0.as_ref().is_none_or(|(uid, _)| *uid != request_uid) {
-            return false;
-        }
-        if let Some((_, reply)) = self.0.take() {
+    pub(crate) fn acknowledged(&mut self, request_uid: u64) {
+        if let Some((_, reply)) = self.0.take_if(|(uid, _)| *uid == request_uid) {
             let _ = reply.try_send(Ok(json!({"status":"confirmed","execution_confirmed":true,
                 "confirmation":"The core acknowledged executing this Start/Stop request on the same connection. The receipt does not say which strategies run: read strategy_list."}).into()));
         }
-        true
     }
 }
 
