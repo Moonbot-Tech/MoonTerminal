@@ -849,6 +849,9 @@ impl ReportPanel {
             );
             if !refused.is_empty() {
                 this.selection.drop_cores(&refused);
+                // Not `request_requery`: that also records the current workspace scope as
+                // consumed, and a scope change still waiting for the workspace observer would then
+                // skip its clear-and-requery.
                 this.needs_query = true;
                 this.schedule_requery(cx);
                 cx.notify();
