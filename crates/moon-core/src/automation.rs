@@ -17,6 +17,7 @@ pub use read::markets;
 pub mod report_chart;
 pub mod reports;
 pub(crate) mod settings;
+pub(crate) mod start_stop;
 mod strategies;
 pub mod strategy_history;
 
@@ -1091,7 +1092,6 @@ pub(crate) fn execute(
 ) -> Result<Receipt> {
     use moonproto::{ClosePositionParams, NewOrderParams, OrderSide};
     match action {
-        Action::Trading { running } => submit_trading(client, *running)?,
         Action::Autodetect { enabled } => client.settings().set_auto_detect_active(*enabled)?,
         Action::OrderPlace {
             market,
@@ -1174,13 +1174,11 @@ pub(crate) fn execute(
 }
 
 /// Submit the strategy engine state selected by a validated automation Trading action.
-pub(crate) fn submit_trading(wire: &impl StrategyWire, running: bool) -> Result<()> {
-    if running {
-        wire.start()?;
-    } else {
-        wire.stop()?;
-    }
-    Ok(())
+///
+/// Returns the request UID the core's Start/Stop receipt carries (MoonBot 7.74 F6+); the feed
+/// awaits it in [`start_stop::AwaitedStartStop`].
+pub(crate) fn submit_trading(wire: &impl StrategyWire, running: bool) -> Result<u64> {
+    Ok(if running { wire.start()? } else { wire.stop()? })
 }
 
 pub(crate) use strategies::{apply as apply_strategy, require_deletable};
