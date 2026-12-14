@@ -784,7 +784,8 @@ pub struct StrategyTargetDto {
     pub id: u64,
     pub name: String,
     pub kind: String,
-    /// Folder, `"/"`-joined; `""` is the root.
+    /// Folder as the core spells it (MoonProto-encoded, or raw text the library rejects); `""` is
+    /// the root. Display only.
     pub path: String,
     pub checked: bool,
     pub active: Option<bool>,
