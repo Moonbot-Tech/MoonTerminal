@@ -253,13 +253,56 @@ pub(super) fn retain_baseline(
     }
 }
 
+/// The key one replay question is remembered under.
+///
+/// Args:
+///     request: The request being served.
+///     venue: Directory venue the rows are fetched for, `None` for an unlisted exchange.
+///     host: Host of the venue's candle route, `""` for an unlisted exchange.
+///
+/// Returns:
+///     The request's outcome key.
+fn outcome_key(
+    request: &TradeReplayRequest,
+    venue: Option<crate::venue::Venue>,
+    host: &'static str,
+) -> OutcomeKey {
+    OutcomeKey {
+        venue,
+        exchange: request.address.exchange_key.clone(),
+        host,
+        market: request.market.clone(),
+        from_ms: request.window.from_ms,
+        to_ms: request.window.to_ms,
+        margin_ms: request.window.margin_ms,
+        long_position_ms: request.window.long_position_ms,
+    }
+}
+
 /// Reuse settled answers unchanged and queue unfinished ticks for either venue path.
+///
+/// A model's request takes no remembered answer, the authoritative empty included: one candle
+/// page per row on a delisted market is the price of never inheriting a chart's budget-stopped
+/// walk — see `ReplayIntent::reuses_answers`.
+///
+/// Args:
+///     cache: The remembered outcomes.
+///     request: The request being served.
+///     venue: Directory venue of the request, `None` for an unlisted exchange.
+///     key: The request's outcome key.
+///
+/// Returns:
+///     The remembered answer to serve, or `None` to answer the request afresh.
 fn remembered_answer(
-    remembered: Option<Remembered>,
+    cache: &Mutex<VecDeque<(OutcomeKey, Remembered)>>,
+    request: &TradeReplayRequest,
     venue: Option<crate::venue::Venue>,
     key: &OutcomeKey,
-    intent: ReplayIntent,
 ) -> Option<Served> {
+    let remembered = match request.intent.reuses_answers() {
+        true => remember_lookup(cache, key, request.identity),
+        false => None,
+    };
     Some(match remembered? {
         Remembered::Ready {
             mut series,
@@ -272,7 +315,7 @@ fn remembered_answer(
             }
         }
         Remembered::Empty => held_tape_stage(
-            intent,
+            request.intent,
             key,
             TradeReplayOutcome::Empty(TradeReplayEmpty::NoDataInWindow),
         ),
@@ -389,21 +432,8 @@ pub(super) fn serve(
 ) -> Served {
     // Unlisted exchanges still read captured tiles and the core without a public route.
     let Some(venue) = request.address.venue else {
-        let key = OutcomeKey {
-            venue: None,
-            exchange: request.address.exchange_key.clone(),
-            host: "",
-            market: request.market.clone(),
-            from_ms: request.window.from_ms,
-            to_ms: request.window.to_ms,
-            margin_ms: request.window.margin_ms,
-            long_position_ms: request.window.long_position_ms,
-        };
-        let remembered = match request.intent.reuses_answers() {
-            true => remember_lookup(cache, &key, request.identity),
-            false => None,
-        };
-        if let Some(served) = remembered_answer(remembered, None, &key, request.intent) {
+        let key = outcome_key(request, None, "");
+        if let Some(served) = remembered_answer(cache, request, None, &key) {
             return served;
         }
         // No venue to ask, so whatever the cache holds is the answer, covering the window or not.
@@ -424,24 +454,8 @@ pub(super) fn serve(
             tick_stage: None,
         };
     };
-    let key = OutcomeKey {
-        venue: Some(venue),
-        exchange: request.address.exchange_key.clone(),
-        host: route.host(),
-        market: request.market.clone(),
-        from_ms: request.window.from_ms,
-        to_ms: request.window.to_ms,
-        margin_ms: request.window.margin_ms,
-        long_position_ms: request.window.long_position_ms,
-    };
-    // A model's request takes no remembered answer, the authoritative empty included: one
-    // candle page per row on a delisted market is the price of never inheriting a chart's
-    // budget-stopped walk — see `ReplayIntent::reuses_answers`.
-    let remembered = match request.intent.reuses_answers() {
-        true => remember_lookup(cache, &key, request.identity),
-        false => None,
-    };
-    if let Some(served) = remembered_answer(remembered, Some(venue), &key, request.intent) {
+    let key = outcome_key(request, Some(venue), route.host());
+    if let Some(served) = remembered_answer(cache, request, Some(venue), &key) {
         return served;
     }
 
