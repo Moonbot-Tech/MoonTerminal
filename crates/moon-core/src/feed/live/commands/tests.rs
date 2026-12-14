@@ -224,23 +224,33 @@ fn chart_text_repeats_wait_for_the_repair_deadline() {
 #[test]
 fn report_row_tickets_settle_only_on_their_own_batches() {
     let mut tickets = super::ReportRowTickets::default();
-    tickets.sent(1, [100, 101]);
-    tickets.sent(2, [200]);
+    tickets.sent(1, 5, [100, 101]);
+    tickets.sent(2, 5, [200]);
     assert_eq!(tickets.rejected(200), Some(2), "ticket Y rejected");
     assert_eq!(
-        tickets.confirmed(100),
+        tickets.confirmed(100, 5),
         None,
         "ticket X waits for its second batch"
     );
-    assert_eq!(tickets.confirmed(101), Some(1), "ticket X confirmed");
-    tickets.sent(3, [300, 301]);
+    assert_eq!(
+        tickets.confirmed(101, 0),
+        None,
+        "an untagged echo confirms nothing"
+    );
+    assert_eq!(
+        tickets.confirmed(101, 6),
+        None,
+        "a foreign-database echo confirms nothing"
+    );
+    assert_eq!(tickets.confirmed(101, 5), Some(1), "ticket X confirmed");
+    tickets.sent(3, 5, [300, 301]);
     assert_eq!(tickets.rejected(300), Some(3));
     assert_eq!(tickets.rejected(301), None, "settled once");
-    assert_eq!(tickets.confirmed(999), None, "a foreign echo");
-    tickets.sent(4, [400]);
+    assert_eq!(tickets.confirmed(999, 5), None, "a foreign echo");
+    tickets.sent(4, 5, [400]);
     tickets.connection_changed();
     assert_eq!(
-        tickets.confirmed(400),
+        tickets.confirmed(400, 5),
         None,
         "a lost connection answers nothing"
     );

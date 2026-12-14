@@ -2865,7 +2865,9 @@ pub(super) fn run(
                     Event::Report(rev) if server.feed.reports => {
                         // The echo of this terminal's own batch confirms its request.
                         if let ReportEvent::RowsDeleted(change) = rev {
-                            if let Some(ticket) = report_tickets.confirmed(change.request_uid) {
+                            if let Some(ticket) =
+                                report_tickets.confirmed(change.request_uid, change.epoch)
+                            {
                                 let _ = tx.send(FeedMsg::ReportRowsOutcome {
                                     ticket,
                                     confirmed: true,

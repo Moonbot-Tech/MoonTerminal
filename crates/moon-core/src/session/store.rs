@@ -1572,7 +1572,6 @@ impl CoreData {
                     self.report_rows_outcomes.pop_front();
                 }
                 self.report_rows_outcomes.push_back((ticket, confirmed));
-                self.sys_rev = self.sys_rev.wrapping_add(1);
             }
             FeedMsg::StartStopAck { start } => {
                 self.start_stop_acks = self.start_stop_acks.wrapping_add(1);

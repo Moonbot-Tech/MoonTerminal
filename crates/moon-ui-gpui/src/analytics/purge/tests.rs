@@ -348,8 +348,12 @@ fn a_rejected_or_reset_hide_never_reads_as_done() {
         hide_verdict(None, 5, Some((&[10], 5)), &sent),
         HideVerdict::Wait
     );
-    // Ticket X confirmed: done, as today.
-    assert_eq!(hide_verdict(Some(true), 5, None, &sent), HideVerdict::Done);
+    // Ticket X confirmed: done once its echo is committed locally, as today.
+    assert_eq!(hide_verdict(Some(true), 5, None, &sent), HideVerdict::Wait);
+    assert_eq!(
+        hide_verdict(Some(true), 5, Some((&[], 5)), &sent),
+        HideVerdict::Done
+    );
     // An older core (no outcome): the ids leaving the same-epoch replica confirm it.
     assert_eq!(
         hide_verdict(None, 5, Some((&[12], 5)), &sent),

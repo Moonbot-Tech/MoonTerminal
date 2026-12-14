@@ -164,22 +164,38 @@ fn log_sync(server_id: u64, action: &str, outcome: ops::SyncOutcome) {
 /// rejection. Per connection: a lost connection answers nothing, so the map is reset with it.
 #[derive(Default)]
 pub(super) struct ReportRowTickets {
-    batches: std::collections::HashMap<u64, u64>,
+    /// Batch request UID -> (ticket, epoch the batch was sent under).
+    batches: std::collections::HashMap<u64, (u64, i32)>,
     pending: std::collections::HashMap<u64, usize>,
 }
 
+/// Outstanding batches kept per connection; past it the oldest answers are given up on (their
+/// callers time out), so a core that never answers cannot grow the map without bound.
+const REPORT_ROW_BATCHES_MAX: usize = 4096;
+
 impl ReportRowTickets {
     /// Record the batches one request left as.
-    pub(super) fn sent(&mut self, ticket: u64, uids: impl IntoIterator<Item = u64>) {
+    pub(super) fn sent(&mut self, ticket: u64, epoch: i32, uids: impl IntoIterator<Item = u64>) {
+        if self.batches.len() >= REPORT_ROW_BATCHES_MAX {
+            *self = Self::default();
+        }
         for uid in uids {
-            self.batches.insert(uid, ticket);
+            self.batches.insert(uid, (ticket, epoch));
             *self.pending.entry(ticket).or_default() += 1;
         }
     }
 
-    /// One batch echoed back. Returns the ticket once all its batches have.
-    pub(super) fn confirmed(&mut self, uid: u64) -> Option<u64> {
-        let ticket = self.batches.remove(&uid)?;
+    /// One batch echoed back. Only an echo under the batch's own epoch confirms it (an untagged or
+    /// foreign-database echo cannot). Returns the ticket once all its batches have.
+    pub(super) fn confirmed(&mut self, uid: u64, epoch: i32) -> Option<u64> {
+        if self
+            .batches
+            .get(&uid)
+            .is_none_or(|&(_, sent)| sent != epoch)
+        {
+            return None;
+        }
+        let (ticket, _) = self.batches.remove(&uid)?;
         let left = self.pending.get_mut(&ticket)?;
         *left -= 1;
         (*left == 0).then(|| {
@@ -190,9 +206,9 @@ impl ReportRowTickets {
 
     /// One batch was rejected. Returns its ticket, now settled, the first time only.
     pub(super) fn rejected(&mut self, uid: u64) -> Option<u64> {
-        let ticket = self.batches.remove(&uid)?;
+        let (ticket, _) = self.batches.remove(&uid)?;
         self.pending.remove(&ticket)?;
-        self.batches.retain(|_, t| *t != ticket);
+        self.batches.retain(|_, (t, _)| *t != ticket);
         Some(ticket)
     }
 
@@ -1038,7 +1054,7 @@ pub(super) fn drain_commands(
                     // Each batch carries this epoch; a core whose report database changed since
                     // answers `RowsChangeRejected`, surfaced to the user by the event loop.
                     Ok(batches) => {
-                        report_tickets.sent(ticket, batches.iter().map(|b| b.request_uid));
+                        report_tickets.sent(ticket, epoch, batches.iter().map(|b| b.request_uid));
                         log::info!(
                             "core {} set report rows deleted={deleted} epoch={epoch} -> {} батч(ей)",
                             crate::feed::core_label(server.id),

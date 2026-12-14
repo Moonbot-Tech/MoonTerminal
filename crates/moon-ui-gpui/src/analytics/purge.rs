@@ -228,10 +228,11 @@ pub(super) enum HideVerdict {
 
 /// Decide a pending hide from the core's answer to its ticket and, failing that, the replica.
 ///
-/// The ticket's outcome (MoonBot 7.74 F6+) decides first: a rejection is never read as success,
-/// whatever the replica shows. Without one (an older core, or the echo still in flight) the sent ids
-/// leaving the replica count as done only while the replica still has the epoch they were read
-/// under: a replica rebuilt from another report database loses them without any confirmation.
+/// A rejection of the ticket (MoonBot 7.74 F6+) is never read as success, whatever the replica
+/// shows, and neither is a replica rebuilt under another report epoch, which loses the ids without
+/// any confirmation. Done is the sent ids leaving a replica still on their epoch: the local commit
+/// of the core's echo, so a following pass never re-reads them. A core older than F6 answers no
+/// ticket, and that commit is its only confirmation; on F6 it is the commit of the confirmed echo.
 ///
 /// Args:
 ///     outcome: `SessionManager::report_rows_outcome` for this request's ticket.
@@ -244,10 +245,8 @@ pub(super) fn hide_verdict(
     read: Option<(&[i64], i32)>,
     sent: &std::collections::HashSet<i64>,
 ) -> HideVerdict {
-    match outcome {
-        Some(true) => return HideVerdict::Done,
-        Some(false) => return HideVerdict::Rejected,
-        None => {}
+    if outcome == Some(false) {
+        return HideVerdict::Rejected;
     }
     match read {
         Some((_, epoch)) if epoch != sent_epoch => HideVerdict::Rejected,
@@ -768,15 +767,13 @@ impl PurgeRun {
         loop {
             self.executor.timer(POLL).await;
             self.guard_current(cx)?;
-            if Instant::now() >= deadline {
-                return Err(PurgeStop::Failed(step, PurgeFail::Confirm));
-            }
+            let expired = Instant::now() >= deadline;
             // Re-reading costs a scan of this core's history, so only look when something was
             // committed since the last look. The counter is global to the reports writer, so this
             // thins the reads rather than making them exact.
             let outcome = self.report_rows_outcome(cx, ticket);
             let generation = self.report_generation(cx);
-            let read = if outcome.is_none() && generation != seen_generation {
+            let read = if outcome != Some(false) && generation != seen_generation {
                 seen_generation = generation;
                 Some(self.rec_ids(cx, step).await?)
             } else {
@@ -787,6 +784,10 @@ impl PurgeRun {
                 HideVerdict::Done => return Ok(()),
                 HideVerdict::Rejected => {
                     return Err(PurgeStop::Failed(step, PurgeFail::ReportChanged));
+                }
+                // Checked after this look, so an answer that arrived in the last poll still counts.
+                HideVerdict::Wait if expired => {
+                    return Err(PurgeStop::Failed(step, PurgeFail::Confirm));
                 }
                 HideVerdict::Wait => {}
             }
