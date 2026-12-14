@@ -21,6 +21,7 @@ pub mod strategy_deps;
 pub mod synth;
 pub(crate) mod trade;
 pub mod trade_sound;
+pub mod trigger_keys;
 pub mod types;
 
 pub use conn_verdict::{Diagnosis, FailureClass, diagnose};
@@ -521,6 +522,15 @@ impl OrderStopsForm {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// Which coins a [`CoreCmd::ManageTriggers`] acts on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TriggerCoins {
+    /// Every coin of the core — only ever by an explicit choice, never by an empty list.
+    All,
+    /// These markets, as the core's catalog names them.
+    Named(Vec<String>),
 }
 
 /// Commands from the coordinator to a core backend that define the core's market role.
@@ -1032,6 +1042,18 @@ pub enum CoreCmd {
     /// `SessionManager::reset_market_session` refuses one and the feed drops one too.
     ResetMarketSession {
         market: String,
+    },
+    /// Arm (`arm: true`) or clear trigger keys on the core's coins — MoonBot's Manage Triggers
+    /// Set / Clear, UI command 10. Arming writes the coin's stamp for each key now; a strategy that
+    /// starts on one of them may open orders at once. Clearing zeroes the stamp and cancels no
+    /// order already resting. The core sends no reply and no list of lit keys back.
+    ///
+    /// `keys` are in `1..=202` and never empty; `coins` never names an empty list:
+    /// `SessionManager::manage_triggers` refuses both, and the feed drops both too.
+    ManageTriggers {
+        arm: bool,
+        keys: Vec<u16>,
+        coins: TriggerCoins,
     },
     /// Cancel every order for the core from the confirmed core-settings action. This performs a
     /// live exchange action through moonproto `account().cancel_all_orders()`.

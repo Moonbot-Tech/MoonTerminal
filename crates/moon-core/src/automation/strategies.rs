@@ -878,9 +878,10 @@ fn edit_fields(
                 editor.set_number(name, input.as_f64().context("expected number")?)?;
                 let key = editor.number(name)?;
                 // Preserve an explicitly retained legacy value when editing other fields.
+                let max = f64::from(crate::feed::trigger_keys::KEY_MAX);
                 ensure!(
-                    (0.0..=202.0).contains(&key) || saved == Some(key),
-                    "TriggerKey must be between 0 and 202 inclusive (0 turns it off)"
+                    (0.0..=max).contains(&key) || saved == Some(key),
+                    "TriggerKey must be between 0 and {max} inclusive (0 turns it off)"
                 );
             }
             _ => editor.set_number(name, input.as_f64().context("expected number")?)?,

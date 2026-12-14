@@ -99,6 +99,19 @@ fn exchange_entry_cancel_is_a_live_action() {
     assert!(is_live_action(&CoreCmd::CancelAllExchangeBuys));
 }
 
+/// Arming a trigger key pressed during an outage must not fire whenever the core comes back.
+///
+/// Mutation: classify `ManageTriggers` as desired state. The key would light the coins after the
+/// reconnect, and a strategy starting on it would open orders nobody asked for at that moment.
+#[test]
+fn trigger_arm_is_a_live_action() {
+    assert!(is_live_action(&CoreCmd::ManageTriggers {
+        arm: true,
+        keys: vec![70],
+        coins: crate::feed::TriggerCoins::All,
+    }));
+}
+
 /// A coin's session reset pressed during an outage must not fire whenever the core comes back.
 ///
 /// Mutation: classify `ResetMarketSession` as desired state. The reset would then land after the

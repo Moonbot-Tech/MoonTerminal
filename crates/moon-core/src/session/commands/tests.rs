@@ -434,6 +434,93 @@ fn market_session_reset_queues_one_command_for_that_market() {
     );
 }
 
+/// An arm queues one command with the keys deduplicated and the coin names trimmed.
+///
+/// Mutations it catches: drop the dedup (a key armed twice), send names untrimmed (the core
+/// matches markets by exact name), turn a named list into every coin, or flip arm and clear.
+#[test]
+fn trigger_arm_queues_one_command_with_clean_keys_and_coins() {
+    let mut session = fixture(false, "");
+    set_exchange_cancel_state(&mut session, true, false);
+    session
+        .manage_triggers(
+            CORE,
+            true,
+            &[71, 70, 71],
+            crate::feed::TriggerCoins::Named(vec![" BTCUSDT ".into(), "".into(), "ETHUSDT".into()]),
+        )
+        .unwrap();
+    let (_, queued, _) = session
+        ._attempts
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the retry loop's second attempt drains the queue");
+    let sent: Vec<_> = queued
+        .iter()
+        .filter_map(|q| match &q.cmd {
+            crate::feed::CoreCmd::ManageTriggers { arm, keys, coins } => {
+                Some((*arm, keys.clone(), coins.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        vec![(
+            true,
+            vec![70, 71],
+            crate::feed::TriggerCoins::Named(vec!["BTCUSDT".into(), "ETHUSDT".into()])
+        )]
+    );
+}
+
+/// No keys, a key out of range, a named list with no coin, or an offline core: nothing queued.
+///
+/// Mutation: drop any refusal in `manage_triggers`. An empty list read as every coin arms every
+/// slave of the core with one misclick; key 0 or 203 is not a key; an offline core would take the
+/// arm whenever it reconnects and open orders then.
+#[test]
+fn trigger_arm_refuses_bad_keys_no_coin_and_an_offline_core() {
+    let mut session = fixture(false, "");
+    set_exchange_cancel_state(&mut session, true, false);
+    let all = || crate::feed::TriggerCoins::All;
+    assert!(session.manage_triggers(CORE, true, &[], all()).is_err());
+    assert!(session.manage_triggers(CORE, true, &[0], all()).is_err());
+    assert!(session.manage_triggers(CORE, true, &[203], all()).is_err());
+    assert!(
+        session
+            .manage_triggers(
+                CORE,
+                false,
+                &[5],
+                crate::feed::TriggerCoins::Named(vec!["  ".into()])
+            )
+            .is_err()
+    );
+    set_exchange_cancel_state(&mut session, false, false);
+    assert!(session.manage_triggers(CORE, true, &[5], all()).is_err());
+    set_exchange_cancel_state(&mut session, true, false);
+    session
+        .cancel_market_buys(CORE, "SENTINELUSDT".to_string())
+        .unwrap();
+    let (_, queued, _) = session
+        ._attempts
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the retry loop's second attempt drains the queue");
+    let kinds: Vec<_> = queued.iter().map(|q| &q.cmd).collect();
+    assert!(
+        kinds
+            .iter()
+            .any(|cmd| matches!(cmd, crate::feed::CoreCmd::CancelMarketBuys { .. })),
+        "the sentinel must have been drained: {kinds:?}"
+    );
+    assert!(
+        !kinds
+            .iter()
+            .any(|cmd| matches!(cmd, crate::feed::CoreCmd::ManageTriggers { .. })),
+        "a refused arm must not reach the queue: {kinds:?}"
+    );
+}
+
 /// An empty market or an offline core gets nothing queued.
 ///
 /// Mutation: drop either refusal in `reset_market_session`. MoonProto sends an empty name as

@@ -93,6 +93,15 @@ pub enum EngineActionKind {
     /// report database changed after the deals were selected, and none of them changed. Only
     /// failures use it; the user refreshes the report and selects the deals again.
     ReportRowsRejected,
+    /// This terminal's arm (`arm: true`) or clear of trigger keys (moonproto `settings()
+    /// .set_triggers_*` / `clear_triggers_*`, UI command 10) could not leave: the client could not
+    /// resolve the coins to the core's market indexes (catalog not synchronized yet, a coin the
+    /// core does not list) or the runtime refused it. Only failures use it: the core answers
+    /// nothing to an accepted one.
+    TriggerKeys {
+        arm: bool,
+        keys: Vec<u16>,
+    },
 }
 
 impl EngineActionKind {

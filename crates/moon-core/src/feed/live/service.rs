@@ -78,6 +78,18 @@ pub(super) fn dropped(cmd: &CoreCmd, reason: &str) -> Option<FeedMsg> {
             ),
         ]));
     }
+    // A trigger arm / clear closed its popup on "sent": a drop has to say that nothing left.
+    if let CoreCmd::ManageTriggers { arm, keys, .. } = cmd {
+        return Some(FeedMsg::EngineActions(vec![
+            crate::feed::EngineActionResult::not_sent(
+                crate::feed::EngineActionKind::TriggerKeys {
+                    arm: *arm,
+                    keys: keys.clone(),
+                },
+                format!("dropped: {reason}"),
+            ),
+        ]));
+    }
     let action = match cmd {
         CoreCmd::Watchdog(cmd) => cmd.tracked_action(),
         CoreCmd::Telegram(cmd) => cmd.tracked_action(),

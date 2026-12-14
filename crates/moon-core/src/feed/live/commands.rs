@@ -1545,6 +1545,57 @@ pub(super) fn drain_commands(
                     );
                 }
             }
+            Ok(CoreCmd::ManageTriggers { arm, keys, coins }) => {
+                let label = crate::feed::core_label(server.id);
+                let what = if arm { "set" } else { "clear" };
+                let in_range = |k: &u16| {
+                    (crate::feed::trigger_keys::KEY_MIN..=crate::feed::trigger_keys::KEY_MAX)
+                        .contains(k)
+                };
+                if keys.is_empty() || !keys.iter().all(in_range) {
+                    log::warn!("core {label} {what}_triggers dropped: keys {keys:?} invalid");
+                } else if matches!(&coins, crate::feed::TriggerCoins::Named(names) if names.is_empty())
+                {
+                    // An empty list is never "every coin": that takes TriggerCoins::All.
+                    log::warn!("core {label} {what}_triggers dropped: no coin named");
+                } else {
+                    let settings = client.settings();
+                    let result = match (&coins, arm) {
+                        (crate::feed::TriggerCoins::All, true) => {
+                            settings.set_triggers_for_all(&keys)
+                        }
+                        (crate::feed::TriggerCoins::All, false) => {
+                            settings.clear_triggers_for_all(&keys)
+                        }
+                        (crate::feed::TriggerCoins::Named(names), true) => {
+                            settings.set_triggers_for_markets(names, &keys)
+                        }
+                        (crate::feed::TriggerCoins::Named(names), false) => {
+                            settings.clear_triggers_for_markets(names, &keys)
+                        }
+                    };
+                    match result {
+                        // Queued to the client's runtime; the core sends no answer either way.
+                        Ok(()) => {
+                            log::info!("core {label} {what}_triggers({keys:?}, {coins:?}) queued")
+                        }
+                        Err(error) => {
+                            log::warn!(
+                                "core {label} {what}_triggers({keys:?}, {coins:?}) failed: {error}"
+                            );
+                            // The popup has closed on "sent" already: without this a coin the
+                            // core does not list, or a catalog not yet synchronized, would look
+                            // armed while nothing left.
+                            let _ = tx.send(FeedMsg::EngineActions(vec![
+                                crate::feed::EngineActionResult::not_sent(
+                                    crate::feed::EngineActionKind::TriggerKeys { arm, keys },
+                                    error.to_string(),
+                                ),
+                            ]));
+                        }
+                    }
+                }
+            }
             Ok(CoreCmd::CancelAllOrders) => {
                 // This performs a REAL exchange action. Ignore the ticket; the result arrives in
                 // an order snapshot.

@@ -1053,3 +1053,5 @@ shell.engine_action.moon_streamer_tx_on: "Moon Streamer: đã bật phân phối
 shell.engine_action.moon_streamer_tx_off: "Moon Streamer: đã tắt phân phối"
 shell.engine_action.moon_streamer_reconnect: "Moon Streamer: kết nối lại"
 shell.engine_action.moon_streamer_subscribers: "Moon Streamer: danh sách người đăng ký"
+shell.engine_action.trigger_arm: "Bật khóa %{keys}"
+shell.engine_action.trigger_clear: "Xóa khóa %{keys}"

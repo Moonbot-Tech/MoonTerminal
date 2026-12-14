@@ -795,6 +795,17 @@ fn engine_action_label(
     use rust_i18n::t;
     match kind {
         K::CancelAllOrders => t!("shell.engine_action.cancel_all").to_string(),
+        K::TriggerKeys { arm, keys } => {
+            let keys = keys
+                .iter()
+                .map(u16::to_string)
+                .collect::<Vec<_>>()
+                .join(" ");
+            match arm {
+                true => t!("shell.engine_action.trigger_arm", keys = keys).to_string(),
+                false => t!("shell.engine_action.trigger_clear", keys = keys).to_string(),
+            }
+        }
         K::SetLeverage { market, leverage } => t!(
             "shell.engine_action.set_leverage",
             market = market,
