@@ -849,11 +849,6 @@ impl ReportPanel {
             );
             if !refused.is_empty() {
                 this.selection.drop_cores(&refused);
-                // Not `request_requery`: that also records the current workspace scope as
-                // consumed, and a scope change still waiting for the workspace observer would then
-                // skip its clear-and-requery.
-                this.needs_query = true;
-                this.schedule_requery(cx);
                 cx.notify();
             }
             let notice = db::report_recovery::status();
@@ -908,7 +903,9 @@ impl ReportPanel {
             let current = report_generation
                 .wrapping_add(valuation_generation)
                 .wrapping_add(strategies_generation);
-            if current != this.last_gen {
+            // A refusal re-reads through the same gate as a commit: a visible panel reads at its
+            // render's query boundary, a hidden one waits for its host to come back.
+            if current != this.last_gen || !refused.is_empty() {
                 this.last_gen = current;
                 this.requery_on_generation(cx);
             }

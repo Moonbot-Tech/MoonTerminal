@@ -767,7 +767,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                     moon_core::db::report_recovery::status(),
                 );
                 let revision = report_revision_gate.observe(edges, Instant::now());
-                let (show_reqs, open_debug_10, rejected) = coord_backend.update(cx, |b, cx| {
+                let (show_reqs, open_debug_10) = coord_backend.update(cx, |b, cx| {
                     if revision.wake_valuation
                         && let Some(valuation) = &b.valuation {
                             valuation.wake();
@@ -933,13 +933,14 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                         feature = "debug-tools"
                     )))]
                     let open_debug_10 = false;
-                    let rejected = b
-                        .session
-                        .store()
-                        .cores()
-                        .fold(0u64, |sum, (_, d)| sum.wrapping_add(d.report_rows_rejected));
-                    (reqs, open_debug_10, rejected)
+                    (reqs, open_debug_10)
                 });
+                let rejected = coord_backend
+                    .read(cx)
+                    .session
+                    .store()
+                    .cores()
+                    .fold(0u64, |sum, (_, d)| sum.wrapping_add(d.report_rows_rejected));
                 let rejections_moved = rejected != last_report_rows_rejected;
                 last_report_rows_rejected = rejected;
                 if revision.notify {
