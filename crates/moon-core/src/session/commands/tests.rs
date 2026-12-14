@@ -479,9 +479,18 @@ fn a_report_hide_without_an_epoch_is_refused_before_sending() {
         .set_report_rows_deleted_ids(CORE, 0, true, vec![10, 11])
         .expect_err("epoch 0 must not send");
     assert!(refused.is::<ReportEpochMissing>());
+    assert!(
+        session
+            .hide_report_rows_for_purge(CORE, 0, vec![10])
+            .expect_err("purge also requires a checkpoint")
+            .is::<ReportEpochMissing>()
+    );
     session
         .set_report_rows_deleted_ids(CORE, -7, false, vec![10, 11])
         .expect("a negative epoch is a valid database identity");
+    let purge = session
+        .hide_report_rows_for_purge(CORE, -7, vec![12])
+        .unwrap();
     let (_, queued, _) = session
         ._attempts
         .recv_timeout(Duration::from_secs(10))
@@ -492,14 +501,15 @@ fn a_report_hide_without_an_epoch_is_refused_before_sending() {
             crate::feed::CoreCmd::SetReportRowsDeleted {
                 epoch,
                 deleted,
-                ranges,
-                singles,
+                awaited,
+                ticket,
                 ..
-            } => Some((*epoch, *deleted, ranges.len(), singles.clone())),
+            } => Some((*epoch, *deleted, *awaited, *ticket)),
             _ => None,
         })
         .collect();
-    // Only the restore under epoch -7 left; the epoch-0 hide never reached the queue.
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!((sent[0].0, sent[0].1), (-7, false));
+    // Neither epoch-zero request left, and only the purge has a waiter.
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!((sent[0].0, sent[0].1, sent[0].2), (-7, false, false));
+    assert_eq!(sent[1], (-7, true, true, purge));
 }

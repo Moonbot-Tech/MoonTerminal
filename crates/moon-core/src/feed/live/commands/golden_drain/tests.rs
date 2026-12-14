@@ -36,6 +36,35 @@ fn ready_selection() -> SelectionGuard {
     }
 }
 
+/// An automatic reapply must neither answer a user's Start nor lose its pending receipt.
+#[test]
+fn automatic_disable_preserves_the_manual_start_receipt() {
+    let wire = RecordingCore::new(running_pair());
+    let mut guard = ready_selection();
+    let manual = moon_strategy_ops::recording::START_REQUEST_UID + 1;
+    guard.sent_start_stop(Some(manual), true);
+    assert_eq!(
+        disable_running_strategy(&wire, &mut guard, 10, &[10, 20]).unwrap(),
+        StrategyDisable::Submitted { unchecked: true }
+    );
+    assert_eq!(
+        guard.observe_start_stop_ack(
+            moon_strategy_ops::recording::START_REQUEST_UID,
+            Some(true),
+            Some(&[20])
+        ),
+        None
+    );
+    assert!(
+        guard.disabling.is_none(),
+        "the auto receipt settled its own latch"
+    );
+    assert_eq!(
+        guard.observe_start_stop_ack(manual, Some(true), Some(&[20])),
+        Some(true)
+    );
+}
+
 /// The wire deliberately keeps publishing the old snapshot after enqueue. A purge
 /// must not undo an in-flight Stop or apply someone else's staged checkbox.
 #[test]

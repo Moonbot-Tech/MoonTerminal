@@ -58,6 +58,42 @@ fn an_overlong_join_still_quotes_a_slashed_name() {
     assert!(moonproto::validate_strategy_folder_paths([joined.as_str()]).is_err());
 }
 
+/// Eagerly accepting a matching quoted segment would miss a malformed tail that changes the
+/// meaning of the whole path. Compare each depth against the same decoded keys the tree shows.
+#[test]
+fn borrowed_prefix_matches_the_tree_even_on_malformed_paths() {
+    let overlong = format!(r#""A/B"/{}"#, "X".repeat(250));
+    for path in [
+        "",
+        "A/B/C",
+        "/A//B/",
+        r#""A/B"/"C""D"/"E""#,
+        r#""A/B"/C//D"#,
+        r#""A/B"/C"D"#,
+        r#""A/B"/"C"D""#,
+        r#""A/B"/"""#,
+        "\"A/B\"/\0",
+        "\"A/B\"/\n",
+        &overlong,
+    ] {
+        let decoded = split_path(path);
+        for depth in 0..=decoded.len() {
+            assert!(path_starts_with(path, &decoded[..depth]), "{path:?}");
+        }
+        let mut too_deep = decoded.clone();
+        too_deep.push("extra".into());
+        assert!(!path_starts_with(path, &too_deep), "{path:?}");
+        for name in ["A", "A/B", "a/b", "\"A"] {
+            let prefix = [name.to_string()];
+            assert_eq!(
+                path_starts_with(path, &prefix),
+                starts_with(&decoded, &prefix),
+                "{path:?} under {name:?}"
+            );
+        }
+    }
+}
+
 /// Text the library refuses is still shown, split on every slash without empty segments.
 #[test]
 fn a_malformed_path_falls_back_to_plain_segments() {

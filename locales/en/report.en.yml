@@ -134,6 +134,7 @@ report.selection.rows_change: "Delete or restore deals"
 # The core rejected a delete/restore because its report database changed after the deals were
 # selected, or the selection carries no report database identity at all.
 report.selection.changed: "The report on the core has changed. Refresh the report and select the deals again."
+report.selection.syncing: "The report is still syncing. Try again shortly."
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.
 report.columns_menu: "Columns"
 # Menu for saving the report to a file (the ⇩ button left of Columns). The query period comes from

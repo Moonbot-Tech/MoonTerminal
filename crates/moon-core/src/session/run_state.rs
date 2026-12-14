@@ -153,6 +153,12 @@ pub struct CoreRunState {
 }
 
 impl CoreRunState {
+    /// Did the core execute a manual Start/Stop in this direction since the press? The
+    /// receipt confirms execution even when there is no change to the reported run state.
+    pub fn trading_receipted(self, on: bool, baseline: u64) -> bool {
+        self.trading_acks != baseline && self.trading_ack_start == Some(on)
+    }
+
     /// Project one core's retained data into the run state a control may act on.
     ///
     /// Args:

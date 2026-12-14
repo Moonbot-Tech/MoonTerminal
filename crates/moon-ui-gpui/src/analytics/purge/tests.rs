@@ -251,6 +251,23 @@ fn report_rows_only_has_scope_specific_failure_copy() {
     );
 }
 
+/// Treating a missing checkpoint as a failed transport or rejected hide gives the wrong remedy.
+#[test]
+fn a_missing_report_checkpoint_tells_both_purges_to_retry() {
+    let fail = PurgeFail::from_send(&moon_core::session::ReportEpochMissing.into());
+    for mode in [PurgeMode::RowsOnly, PurgeMode::Whole] {
+        assert_eq!(mode.failure_key(fail), "report.selection.syncing");
+        assert_eq!(
+            mode.failure_key(PurgeFail::ReportChanged),
+            "report.selection.changed"
+        );
+    }
+    assert_eq!(
+        PurgeFail::from_send(&anyhow::anyhow!("offline")),
+        PurgeFail::Send
+    );
+}
+
 /// The report-only path sends the confirmation snapshot once and returns before any strategy or
 /// folder command; reusing the full multi-pass sweep would chase trades closed after confirmation.
 #[test]
@@ -260,7 +277,7 @@ fn report_rows_only_uses_the_exact_confirmation_snapshot() {
     let run = purge_run_method(src, "async fn run(");
 
     assert!(exact.contains("std::mem::take(&mut self.exact_rec_ids)"));
-    assert!(exact.contains("set_report_rows_deleted_ids"));
+    assert!(exact.contains("hide_report_rows_for_purge(self.core_uid, epoch, ids)"));
     assert!(!exact.contains("PURGE_PASSES"));
     let branch = run
         .split("if self.mode == PurgeMode::RowsOnly")

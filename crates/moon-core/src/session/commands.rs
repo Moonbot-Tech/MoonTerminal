@@ -1070,25 +1070,22 @@ impl SessionManager {
         )
     }
 
-    /// Soft-delete (`deleted=true`) or restore (`false`) report rows on `core`, addressed by
-    /// `newrecid` ranges and singles from the Report selection commands. An empty selection is a
-    /// no-op. The core echoes `ReportEvent::RowsDeleted`, which flips the local replica's
-    /// `deleted` flag; the Report panel refreshes from that echo, not optimistically.
+    /// Compress the exact set of record IDs and queue one epoch-bound request. The core's echo
+    /// updates the replica. Only a caller waiting for the result owns the rejection message.
     ///
     /// `epoch` is the report database epoch the rows were read under; zero (no checkpoint) cannot
     /// authorize a change, so nothing is sent and [`ReportEpochMissing`] is returned.
     ///
-    /// Returns the request's ticket: [`Self::report_rows_outcome`] answers for it once the core
-    /// confirmed or rejected every batch (MoonBot 7.74 F6+). An empty selection sends nothing and
-    /// returns ticket `0`, which never gets an outcome.
-    pub fn set_report_rows_deleted(
+    /// Returns the request's ticket, or zero for an empty selection (nothing sent).
+    fn set_report_rows_deleted(
         &self,
         core: CoreId,
         epoch: i32,
         deleted: bool,
-        ranges: Vec<moonproto::ReportRecIdRange>,
-        singles: Vec<i64>,
+        mut rec_ids: Vec<i64>,
+        awaited: bool,
     ) -> Result<u64> {
+        let (ranges, singles) = super::rec_ranges::compress_rec_ids(&mut rec_ids);
         if ranges.is_empty() && singles.is_empty() {
             return Ok(0);
         }
@@ -1102,6 +1099,7 @@ impl SessionManager {
             CoreCmd::SetReportRowsDeleted {
                 epoch,
                 ticket,
+                awaited,
                 deleted,
                 ranges,
                 singles,
@@ -1117,7 +1115,7 @@ impl SessionManager {
     ///
     /// Args:
     ///     core: Core the request went to.
-    ///     ticket: Value [`Self::set_report_rows_deleted`] returned.
+    ///     ticket: Value [`Self::hide_report_rows_for_purge`] returned.
     pub fn report_rows_outcome(&self, core: CoreId, ticket: u64) -> Option<bool> {
         self.store()
             .core(core)?
@@ -1167,10 +1165,21 @@ impl SessionManager {
         core: CoreId,
         epoch: i32,
         deleted: bool,
-        mut rec_ids: Vec<i64>,
+        rec_ids: Vec<i64>,
+    ) -> Result<()> {
+        self.set_report_rows_deleted(core, epoch, deleted, rec_ids, false)
+            .map(|_| ())
+    }
+
+    /// Hide the purge's exact IDs under their read epoch. The dialog waits on the returned
+    /// ticket via [`Self::report_rows_outcome`] and is the only surface reporting rejection.
+    pub fn hide_report_rows_for_purge(
+        &self,
+        core: CoreId,
+        epoch: i32,
+        rec_ids: Vec<i64>,
     ) -> Result<u64> {
-        let (ranges, singles) = super::rec_ranges::compress_rec_ids(&mut rec_ids);
-        self.set_report_rows_deleted(core, epoch, deleted, ranges, singles)
+        self.set_report_rows_deleted(core, epoch, true, rec_ids, true)
     }
 
     /// Move an order's stop or take-profit line by dragging it on the chart. The absolute `price`
@@ -2214,8 +2223,7 @@ impl SessionManager {
 pub(in crate::session) mod tests;
 
 /// The selected report rows carry no report database epoch (the replica has no checkpoint yet),
-/// so a hide/restore cannot be bound to a database and is not sent. The user refreshes the report
-/// and selects the deals again.
+/// so a hide/restore is refused until the replica finishes syncing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReportEpochMissing;
 

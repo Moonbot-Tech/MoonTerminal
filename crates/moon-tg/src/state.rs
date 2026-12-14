@@ -143,8 +143,8 @@ pub struct TelegramState {
     /// Kept across a service restart for the same reason.
     pub(crate) mini_trade_intents: crate::mini_app::trade::IntentLedger,
     /// Run switches the chat's Control section sent and the core has not reported yet, by
-    /// `(core, switch)`: the asked state and when. Cleared on service restart.
-    pub(crate) run_wanted: HashMap<(CoreId, moon_core::session::RunSwitch), (bool, Instant)>,
+    /// `(core, switch)`: asked state, press time and receipt baseline. Cleared on service restart.
+    pub(crate) run_wanted: HashMap<(CoreId, moon_core::session::RunSwitch), (bool, Instant, u64)>,
     /// Control messages to redraw once the core answers their press, by `(chat, message)`.
     /// Cleared on service restart.
     pub(crate) control_redraws: crate::menu::ControlRedraws,

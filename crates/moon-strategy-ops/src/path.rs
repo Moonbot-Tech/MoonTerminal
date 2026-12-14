@@ -64,8 +64,55 @@ pub fn starts_with(path: &[String], prefix: &[String]) -> bool {
 }
 
 /// Returns whether a strategy's flat `folder_path` lies at or below a segment prefix.
+///
+/// Compare borrowed segments on the row scan. Even after matching a quoted prefix, validate the
+/// tail: a malformed path falls back to plain splitting as a whole, just like [`split_path`].
 pub fn path_starts_with(folder_path: &str, prefix: &[String]) -> bool {
-    prefix.is_empty() || starts_with(&split_path(folder_path), prefix)
+    if prefix.is_empty() {
+        return true;
+    }
+    if folder_path.contains('"') {
+        if let Some(matches) = quoted_prefix(folder_path, prefix) {
+            return matches;
+        }
+    }
+    let mut parts = folder_path.split('/').filter(|part| !part.is_empty());
+    prefix
+        .iter()
+        .all(|name| parts.next() == Some(name.as_str()))
+}
+
+/// Match MoonProto's quoted spelling without materializing decoded names. None selects the
+/// legacy fallback for a path the decoder rejects, including an invalid segment after a match.
+fn quoted_prefix(path: &str, prefix: &[String]) -> Option<bool> {
+    if path.len() > usize::from(u8::MAX) || path.contains(['\r', '\n', '\0']) {
+        return None;
+    }
+    let mut quoted = false;
+    let mut expected = prefix.iter();
+    let mut matches = true;
+    for raw in path.split(|c| {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        c == '/' && !quoted
+    }) {
+        let part = expected.next();
+        if raw.contains('"') {
+            let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+            if inner.is_empty() || inner.split("\"\"").any(|s| s.contains('"')) {
+                return None;
+            }
+            if let Some(name) = part {
+                matches &= inner.split("\"\"").eq(name.split('"'));
+            }
+        } else if raw.is_empty() {
+            return None;
+        } else if let Some(name) = part {
+            matches &= raw == name;
+        }
+    }
+    Some(matches && expected.next().is_none())
 }
 
 #[cfg(test)]

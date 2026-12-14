@@ -14,6 +14,27 @@ fn keyboard() -> ReplyMarkup {
     })
 }
 
+/// A previous Start or a new Stop must not confirm Start, and no Start/Stop can answer
+/// AutoDetect. A fresh matching receipt ends the wait without a runtime change.
+#[test]
+fn trading_wait_accepts_only_a_new_matching_receipt() {
+    for on in [true, false] {
+        let mut state = CoreRunState {
+            online: true,
+            trading_acks: 4,
+            trading_ack_start: Some(on),
+            ..Default::default()
+        };
+        assert!(!run_answered(state, RunSwitch::Trading, on, 4));
+        state.trading_acks += 1;
+        state.trading_ack_start = Some(!on);
+        assert!(!run_answered(state, RunSwitch::Trading, on, 4));
+        state.trading_ack_start = Some(on);
+        assert!(run_answered(state, RunSwitch::Trading, on, 4));
+        assert!(!run_answered(state, RunSwitch::AutoDetect, on, 4));
+    }
+}
+
 /// A switch is answered by the asked state reported by the current link: the same value carried
 /// over a reconnect, or the other way round, keeps it waiting.
 #[test]
@@ -28,22 +49,22 @@ fn a_switch_is_answered_by_its_state_from_the_current_link() {
         started: Some(true),
         started_confirmed: false,
     };
-    assert!(run_answered(state, RunSwitch::Trading, false));
-    assert!(!run_answered(state, RunSwitch::Trading, true));
+    assert!(run_answered(state, RunSwitch::Trading, false, 0));
+    assert!(!run_answered(state, RunSwitch::Trading, true, 0));
     // AutoDetect is confirmed by the runtime report, which this link has not sent yet.
-    assert!(!run_answered(state, RunSwitch::AutoDetect, true));
+    assert!(!run_answered(state, RunSwitch::AutoDetect, true, 0));
     let confirmed = CoreRunState {
         started_confirmed: true,
         ..state
     };
-    assert!(run_answered(confirmed, RunSwitch::AutoDetect, true));
+    assert!(run_answered(confirmed, RunSwitch::AutoDetect, true, 0));
     let carried = CoreRunState {
         trading_confirmed: false,
         trading_acks: 0,
         trading_ack_start: None,
         ..state
     };
-    assert!(!run_answered(carried, RunSwitch::Trading, false));
+    assert!(!run_answered(carried, RunSwitch::Trading, false, 0));
 }
 
 /// A press answered with a new message, or one that asked the core nothing, leaves no redraw.

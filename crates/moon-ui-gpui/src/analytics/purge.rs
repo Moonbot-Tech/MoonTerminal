@@ -123,6 +123,7 @@ impl PurgeMode {
             (_, PurgeFail::CoreLost) => "analytics.purge.core_lost",
             // The Report's own words: refresh and select the deals again.
             (_, PurgeFail::ReportChanged) => "report.selection.changed",
+            (_, PurgeFail::ReportSyncing) => "report.selection.syncing",
         }
     }
 }
@@ -213,6 +214,19 @@ pub(super) enum PurgeFail {
     /// The core rejected the hide because its report database changed after the rows were read
     /// (MoonBot 7.74 F6+), or the local replica was replaced while waiting: nothing is confirmed.
     ReportChanged,
+    /// The replica has not yet saved a checkpoint to bind a hide to.
+    ReportSyncing,
+}
+
+impl PurgeFail {
+    /// Preserve the retryable missing-checkpoint reason if a pass loses its epoch after counting.
+    fn from_send(error: &anyhow::Error) -> Self {
+        if error.is::<moon_core::session::ReportEpochMissing>() {
+            Self::ReportSyncing
+        } else {
+            Self::Send
+        }
+    }
 }
 
 /// What one look at a pending hide concludes.
@@ -303,7 +317,7 @@ pub(super) enum PurgeState {
     Counting,
     /// The whole-history count is known and the operation can be confirmed.
     Ready { total: usize },
-    /// The count could not be read, so the size of the deletion is unknown.
+    /// The count failed or has no checkpoint, so the operation cannot be confirmed.
     CountFailed(String),
     /// The named step has started but has not yet been confirmed.
     Running(PurgeStep),
@@ -623,7 +637,7 @@ impl PurgeRun {
         self.guard_current(cx)?;
         self.with_view(cx, |view, cx| command(&view.backend.read(cx).session))
             .ok_or(PurgeStop::Abandoned)?
-            .map_err(|_| PurgeStop::Failed(step, PurgeFail::Send))
+            .map_err(|error| PurgeStop::Failed(step, PurgeFail::from_send(&error)))
     }
 
     /// Queue the conditional empty-folder intent after the confirmed strategy sequence.
@@ -699,6 +713,9 @@ impl PurgeRun {
         let mut sent_epoch: Option<i32> = None;
         for pass in 0..PURGE_PASSES {
             let (ids, epoch) = self.rec_ids(cx, step).await?;
+            if epoch == 0 {
+                return Err(PurgeStop::Failed(step, PurgeFail::ReportSyncing));
+            }
             if sent_epoch.is_some_and(|sent| sent != epoch) {
                 return Err(PurgeStop::Failed(step, PurgeFail::ReportChanged));
             }
@@ -717,7 +734,7 @@ impl PurgeRun {
             // already cleared.
             let baseline = self.report_generation(cx);
             let ticket = self.send(cx, step, |session| {
-                session.set_report_rows_deleted_ids(self.core_uid, epoch, true, ids)
+                session.hide_report_rows_for_purge(self.core_uid, epoch, ids)
             })?;
             self.await_rows_gone(cx, step, &sent, (ticket, epoch), baseline)
                 .await?;
@@ -738,7 +755,7 @@ impl PurgeRun {
         let baseline = self.report_generation(cx);
         let epoch = self.exact_epoch;
         let ticket = self.send(cx, PurgeStep::Rows, |session| {
-            session.set_report_rows_deleted_ids(self.core_uid, epoch, true, ids)
+            session.hide_report_rows_for_purge(self.core_uid, epoch, ids)
         })?;
         self.await_rows_gone(cx, PurgeStep::Rows, &sent, (ticket, epoch), baseline)
             .await
@@ -1008,6 +1025,10 @@ impl AnalyticsView {
             move |this, rows, cx| {
                 this.publish_purge(seq, cx, |op| {
                     op.state = match rows {
+                        // Refuse before even the Disable step of a whole purge can run.
+                        Ok(rows) if rows.epoch == 0 => PurgeState::CountFailed(
+                            t!(op.mode.failure_key(PurgeFail::ReportSyncing)).to_string(),
+                        ),
                         Ok(rows) => {
                             op.legacy_rows = rows.legacy_rows;
                             op.rec_ids = rows.rec_ids;
@@ -1255,6 +1276,8 @@ fn purge_body(view: Entity<AnalyticsView>, cx: &mut gpui::App) -> AnyElement {
                 let key = op.mode.failure_key(*fail);
                 let message = match fail {
                     PurgeFail::CoreLost
+                    | PurgeFail::ReportChanged
+                    | PurgeFail::ReportSyncing
                     | PurgeFail::Activity
                     | PurgeFail::Conflict
                     | PurgeFail::LastActive => t!(key).to_string(),

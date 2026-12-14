@@ -1,6 +1,7 @@
 //! Placement of newly created strategies plus snapshot guards for destructive strategy commands.
 
 use super::ChartTextWanted;
+use crate::feed::{EngineActionKind, FeedMsg};
 
 /// The feed handler consumes one missing-ID refusal and queues no edit.
 #[test]
@@ -218,15 +219,67 @@ fn chart_text_repeats_wait_for_the_repair_deadline() {
     assert_eq!(wanted.repair_wait(heartbeat), None);
 }
 
+/// Five rejected batches must yield a single Report toast or one purge outcome. A foreign
+/// rejection must reach neither surface, even when it arrives between local batches.
+#[test]
+fn report_row_rejections_have_one_owner_per_request() {
+    let mut tickets = super::ReportRowTickets::default();
+    tickets.sent(1, 5, false, 10..15);
+    tickets.sent(2, 5, true, 20..25);
+    let mut messages = [12, 21, 99, 11, 10, 13, 14, 20, 22, 23, 24, 21]
+        .into_iter()
+        .filter_map(|uid| tickets.rejected(uid));
+    let Some(FeedMsg::EngineActions(actions)) = messages.next() else {
+        panic!("Report must show a rejection toast");
+    };
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].kind, EngineActionKind::ReportRowsRejected);
+    assert!(!actions[0].success);
+    assert!(matches!(
+        messages.next(),
+        Some(FeedMsg::ReportRowsOutcome {
+            ticket: 2,
+            confirmed: false
+        })
+    ));
+    assert!(messages.next().is_none());
+}
+
+/// One more request at capacity must not strand every more recent waiter.
+#[test]
+fn report_row_tickets_evict_only_the_oldest_request() {
+    let mut tickets = super::ReportRowTickets::default();
+    let limit = super::REPORT_ROW_BATCHES_MAX as u64;
+    tickets.sent(1, 5, true, [1, 2]);
+    tickets.sent(2, 5, true, 3..=limit);
+    tickets.sent(3, 5, true, [limit + 1]);
+    assert_eq!(tickets.confirmed(limit + 1, 5), Some(3));
+    assert!(matches!(
+        tickets.rejected(3),
+        Some(FeedMsg::ReportRowsOutcome {
+            ticket: 2,
+            confirmed: false
+        })
+    ));
+    assert!(tickets.rejected(1).is_none());
+    assert!(tickets.rejected(2).is_none());
+}
+
 /// A hide/restore ticket settles only on its own batches: a rejection of another ticket's batch
 /// leaves it untouched, it is confirmed once every batch echoed back, and its first rejected batch
 /// settles it as rejected exactly once.
 #[test]
 fn report_row_tickets_settle_only_on_their_own_batches() {
     let mut tickets = super::ReportRowTickets::default();
-    tickets.sent(1, 5, [100, 101]);
-    tickets.sent(2, 5, [200]);
-    assert_eq!(tickets.rejected(200), Some(2), "ticket Y rejected");
+    tickets.sent(1, 5, true, [100, 101]);
+    tickets.sent(2, 5, true, [200]);
+    assert!(matches!(
+        tickets.rejected(200),
+        Some(FeedMsg::ReportRowsOutcome {
+            ticket: 2,
+            confirmed: false
+        })
+    ));
     assert_eq!(
         tickets.confirmed(100, 5),
         None,
@@ -243,11 +296,17 @@ fn report_row_tickets_settle_only_on_their_own_batches() {
         "a foreign-database echo confirms nothing"
     );
     assert_eq!(tickets.confirmed(101, 5), Some(1), "ticket X confirmed");
-    tickets.sent(3, 5, [300, 301]);
-    assert_eq!(tickets.rejected(300), Some(3));
-    assert_eq!(tickets.rejected(301), None, "settled once");
+    tickets.sent(3, 5, true, [300, 301]);
+    assert!(matches!(
+        tickets.rejected(300),
+        Some(FeedMsg::ReportRowsOutcome {
+            ticket: 3,
+            confirmed: false
+        })
+    ));
+    assert!(tickets.rejected(301).is_none(), "settled once");
     assert_eq!(tickets.confirmed(999, 5), None, "a foreign echo");
-    tickets.sent(4, 5, [400]);
+    tickets.sent(4, 5, true, [400]);
     tickets.connection_changed();
     assert_eq!(
         tickets.confirmed(400, 5),

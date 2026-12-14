@@ -7,6 +7,24 @@ use super::{
 use crate::workspace::{RetainedCoreScope, resolve_group_scope};
 use moon_core::config::WorkspaceMode;
 
+/// A selection crossing a syncing core must not be sent in part or ask for a new selection.
+#[test]
+fn report_hide_and_restore_require_every_selected_checkpoint() {
+    let targets = [(1, vec![10]), (2, vec![20])].into();
+    let mut epochs = std::collections::HashMap::from([(1, -7)]);
+    for missing in [None, Some(0)] {
+        if let Some(epoch) = missing {
+            epochs.insert(2, epoch);
+        }
+        assert_eq!(
+            super::selection_sync_error(&targets, &epochs),
+            Some("report.selection.syncing")
+        );
+    }
+    epochs.insert(2, 8);
+    assert_eq!(super::selection_sync_error(&targets, &epochs), None);
+}
+
 /// A stable replicated row key for selection tests.
 fn row_key(rec_id: i64) -> ReportRowKey {
     ReportRowKey::Replicated {

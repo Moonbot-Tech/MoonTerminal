@@ -166,7 +166,8 @@ fn log_sync(server_id: u64, action: &str, outcome: ops::SyncOutcome) {
 pub(super) struct ReportRowTickets {
     /// Batch request UID -> (ticket, epoch the batch was sent under).
     batches: std::collections::HashMap<u64, (u64, i32)>,
-    pending: std::collections::HashMap<u64, usize>,
+    /// Monotonic ticket -> (remaining batches, caller waits for the outcome).
+    pending: std::collections::BTreeMap<u64, (usize, bool)>,
 }
 
 /// Outstanding batches kept per connection; past it the oldest answers are given up on (their
@@ -174,19 +175,38 @@ pub(super) struct ReportRowTickets {
 const REPORT_ROW_BATCHES_MAX: usize = 4096;
 
 impl ReportRowTickets {
-    /// Record the batches one request left as.
-    pub(super) fn sent(&mut self, ticket: u64, epoch: i32, uids: impl IntoIterator<Item = u64>) {
-        if self.batches.len() >= REPORT_ROW_BATCHES_MAX {
-            *self = Self::default();
-        }
+    /// Record a complete request. Evict whole oldest requests so a partial echo can never
+    /// confirm one. Keep even an oversized newest request intact until the next submission.
+    fn sent(
+        &mut self,
+        ticket: u64,
+        epoch: i32,
+        awaited: bool,
+        uids: impl IntoIterator<Item = u64>,
+    ) {
+        let mut count = 0;
         for uid in uids {
             self.batches.insert(uid, (ticket, epoch));
-            *self.pending.entry(ticket).or_default() += 1;
+            count += 1;
+        }
+        if count == 0 {
+            return;
+        }
+        self.pending.insert(ticket, (count, awaited));
+        if self.batches.len() > REPORT_ROW_BATCHES_MAX {
+            let mut size = self.batches.len();
+            while size > REPORT_ROW_BATCHES_MAX && self.pending.len() > 1 {
+                if let Some((_, (left, _))) = self.pending.pop_first() {
+                    size -= left;
+                }
+            }
+            self.batches
+                .retain(|_, (t, _)| self.pending.contains_key(t));
         }
     }
 
     /// One batch echoed back. Only an echo under the batch's own epoch confirms it (an untagged or
-    /// foreign-database echo cannot). Returns the ticket once all its batches have.
+    /// foreign-database echo cannot). Notify a waiter once all its batches have echoed.
     pub(super) fn confirmed(&mut self, uid: u64, epoch: i32) -> Option<u64> {
         if self
             .batches
@@ -196,20 +216,34 @@ impl ReportRowTickets {
             return None;
         }
         let (ticket, _) = self.batches.remove(&uid)?;
-        let left = self.pending.get_mut(&ticket)?;
+        let (left, awaited) = self.pending.get_mut(&ticket)?;
         *left -= 1;
-        (*left == 0).then(|| {
-            self.pending.remove(&ticket);
-            ticket
-        })
+        if *left != 0 {
+            return None;
+        }
+        let outcome = (*awaited).then_some(ticket);
+        self.pending.remove(&ticket);
+        outcome
     }
 
-    /// One batch was rejected. Returns its ticket, now settled, the first time only.
-    pub(super) fn rejected(&mut self, uid: u64) -> Option<u64> {
+    /// Settle the entire request once, routing its rejection exclusively to its owner.
+    pub(super) fn rejected(&mut self, uid: u64) -> Option<FeedMsg> {
         let (ticket, _) = self.batches.remove(&uid)?;
-        self.pending.remove(&ticket)?;
+        let (_, awaited) = self.pending.remove(&ticket)?;
         self.batches.retain(|_, (t, _)| *t != ticket);
-        Some(ticket)
+        Some(if awaited {
+            FeedMsg::ReportRowsOutcome {
+                ticket,
+                confirmed: false,
+            }
+        } else {
+            FeedMsg::EngineActions(vec![crate::feed::EngineActionResult {
+                kind: crate::feed::EngineActionKind::ReportRowsRejected,
+                success: false,
+                error_code: 0,
+                error_msg: "report database changed".into(),
+            }])
+        })
     }
 
     /// Forget every outstanding batch; their answers can no longer arrive.
@@ -227,8 +261,9 @@ pub(super) struct SelectionGuard {
     needs_check_sync: bool,
     checks: std::collections::HashMap<u64, bool>,
     stopping: bool,
-    disabling: Option<u64>,
-    /// Request UID of this connection's latest Start/Stop, until the core's receipt for it
+    /// Strategy being disabled and the UID of that reapply, independent of the run control.
+    disabling: Option<(u64, u64)>,
+    /// Request UID of this connection's latest manual Start/Stop, until the core's receipt for it
     /// (`StratEvent::StartStopAck`, MoonBot 7.74 F6+) arrives. Older cores send none, so the
     /// latches above still clear from runtime reports alone there.
     start_stop_uid: Option<(u64, bool)>,
@@ -270,7 +305,7 @@ impl SelectionGuard {
         if !running
             || self
                 .disabling
-                .is_some_and(|id| active.is_some_and(|ids| !ids.contains(&id)))
+                .is_some_and(|(id, _)| active.is_some_and(|ids| !ids.contains(&id)))
         {
             self.disabling = None;
         }
@@ -294,8 +329,8 @@ impl SelectionGuard {
         }
     }
 
-    /// The core's Start/Stop receipt. Only the receipt for this connection's latest command
-    /// counts; any other is ignored. A matching one means the core has executed it, so the
+    /// Only a manual receipt releases a run control. An automatic reapply can update the
+    /// disable latch without consuming a manual command's UID. In both cases the
     /// latches settle against the run state published at that moment rather than waiting for
     /// a runtime report that an unchanged set never sends.
     ///
@@ -305,23 +340,25 @@ impl SelectionGuard {
     ///     active: The active strategy IDs published with it.
     ///
     /// Returns:
-    ///     The matched command's direction (`true` = Start), or `None` for any other receipt.
+    ///     The manual command's direction (`true` = Start), or `None` for any other receipt.
     pub(super) fn observe_start_stop_ack(
         &mut self,
         request_uid: u64,
         running: Option<bool>,
         active: Option<&[u64]>,
     ) -> Option<bool> {
-        let (uid, start) = self.start_stop_uid?;
-        if uid != request_uid {
+        let manual = self.start_stop_uid.filter(|(uid, _)| *uid == request_uid);
+        if manual.is_none() && self.disabling.is_none_or(|(_, uid)| uid != request_uid) {
             return None;
         }
-        self.start_stop_uid = None;
         // A receipt cannot say what is running; with no published state the latches stay.
         if let Some(running) = running {
             self.observe_runtime(running, active);
         }
-        Some(start)
+        manual.map(|(_, start)| {
+            self.start_stop_uid = None;
+            start
+        })
     }
 }
 
@@ -410,8 +447,7 @@ fn disable_running_strategy(
         guard.checks.insert(id, false);
     }
     let request_uid = wire.start()?;
-    guard.sent_start_stop(Some(request_uid), true);
-    guard.disabling = Some(id);
+    guard.disabling = Some((id, request_uid));
     Ok(StrategyDisable::Submitted { unchecked: checked })
 }
 
@@ -1040,6 +1076,7 @@ pub(super) fn drain_commands(
             Ok(CoreCmd::SetReportRowsDeleted {
                 epoch,
                 ticket,
+                awaited,
                 deleted,
                 ranges,
                 singles,
@@ -1054,7 +1091,12 @@ pub(super) fn drain_commands(
                     // Each batch carries this epoch; a core whose report database changed since
                     // answers `RowsChangeRejected`, surfaced to the user by the event loop.
                     Ok(batches) => {
-                        report_tickets.sent(ticket, epoch, batches.iter().map(|b| b.request_uid));
+                        report_tickets.sent(
+                            ticket,
+                            epoch,
+                            awaited,
+                            batches.iter().map(|b| b.request_uid),
+                        );
                         log::info!(
                             "core {} set report rows deleted={deleted} epoch={epoch} -> {} батч(ей)",
                             crate::feed::core_label(server.id),

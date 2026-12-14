@@ -10,10 +10,8 @@
 //! core-settings popup arms it through the same action but does not render it yet; that is the next
 //! consumer, not a promise this module keeps today.
 //!
-//! An ask is answered by the STATE the intent asked for, confirmed by the live connection — not by
-//! a revision counter. A counter also moves when the connection drops, when the other half reports,
-//! and when a value is merely re-confirmed, and every one of those would hand the button back while
-//! the core has still said nothing about what was asked. The timeout below is the only other exit.
+//! A confirmed state or a matching Start/Stop receipt answers the ask. A revision alone also
+//! moves on reconnect and on unrelated reports, so it cannot release a waiting button.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -203,8 +201,8 @@ impl RunPending {
         let expired = now.duration_since(ask.at) >= PENDING_TIMEOUT;
         // Answered by a receipt only for the same direction: a Start's receipt never ends a Stop's
         // wait. A receipt cannot say what runs, so the state-match exit below stays as well.
-        let receipted = matches!(ask.kind, RunAsk::Trading(on) if state.trading_ack_start == Some(on))
-            && state.trading_acks != ask.acks;
+        let receipted =
+            matches!(ask.kind, RunAsk::Trading(on) if state.trading_receipted(on, ask.acks));
         (!expired && !receipted && !ask.kind.satisfied_by(state)).then_some(ask)
     }
 

@@ -134,6 +134,7 @@ report.selection.rows_change: "Видалення або відновлення 
 # The core rejected a delete/restore because its report database changed after the deals were
 # selected, or the selection carries no report database identity at all.
 report.selection.changed: "Звіт на ядрі змінився. Оновіть звіт і виберіть угоди заново."
+report.selection.syncing: "Звіт ще синхронізується. Спробуйте ще раз трохи пізніше."
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.
 report.columns_menu: "Колонки"
 # Menu for saving the report to a file (the ⇩ button left of Columns). The query period comes from

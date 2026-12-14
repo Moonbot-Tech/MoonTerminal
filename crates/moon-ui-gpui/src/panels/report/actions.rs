@@ -14,6 +14,17 @@ use crate::controls::coin_menu::{
 };
 use crate::trade_window::open_record::RecordTarget;
 
+/// Refuse the entire selection before queueing any core if one replica is still catching up.
+fn selection_sync_error(
+    targets: &std::collections::HashMap<u64, Vec<i64>>,
+    epochs: &std::collections::HashMap<u64, i32>,
+) -> Option<&'static str> {
+    targets
+        .keys()
+        .any(|id| epochs.get(id).copied().unwrap_or_default() == 0)
+        .then_some("report.selection.syncing")
+}
+
 /// Route a right-click either to the clicked row or to the current multi-selection.
 #[derive(Debug, Eq, PartialEq)]
 enum RowMenuKind {
@@ -1202,10 +1213,13 @@ impl ReportPanel {
         if targets.is_empty() {
             return;
         }
+        if let Some(key) = selection_sync_error(&targets, &data.epochs) {
+            window.push_notification(MoonNotification::error(t!(key).to_string()), cx);
+            return;
+        }
         let workspace_group = (!self.standalone).then(|| self.group.clone());
         let mut queued = 0usize;
         let mut failed = false;
-        let mut epoch_missing = false;
         self.backend.update(cx, |backend, _| {
             if targets.iter().any(|(core_uid, _)| {
                 !backend.workspace_action_allows_core(workspace_group.as_deref(), *core_uid)
@@ -1224,10 +1238,7 @@ impl ReportPanel {
                     .session
                     .set_report_rows_deleted_ids(core_uid, epoch, deleted, rec_ids)
                 {
-                    Ok(_ticket) => queued += count,
-                    Err(error) if error.is::<moon_core::session::ReportEpochMissing>() => {
-                        epoch_missing = true;
-                    }
+                    Ok(()) => queued += count,
                     Err(_) => failed = true,
                 }
             }
@@ -1243,12 +1254,6 @@ impl ReportPanel {
         if failed {
             window.push_notification(
                 MoonNotification::error(t!("report.delete_send_failed").to_string()),
-                cx,
-            );
-        }
-        if epoch_missing {
-            window.push_notification(
-                MoonNotification::error(t!("report.selection.changed").to_string()),
                 cx,
             );
         }

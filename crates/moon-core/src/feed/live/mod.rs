@@ -1921,8 +1921,8 @@ pub(super) fn run(
                         );
                     }
                     // The core executed a Start/Stop (MoonBot 7.74 F6+ answers only the client
-                    // that sent it). Only the receipt for this connection's latest command settles
-                    // the latches, and only it releases the run control's waiting face.
+                    // that sent it). A reapply can settle the disable latch, but only the latest
+                    // manual receipt releases the run control's waiting face.
                     StratEvent::StartStopAck { request_uid } => {
                         let published = client.snapshot().map(|state| {
                             (
@@ -2842,25 +2842,14 @@ pub(super) fn run(
                         request_uid,
                         current_epoch,
                     }) => {
-                        if let Some(ticket) = report_tickets.rejected(*request_uid) {
-                            let _ = tx.send(FeedMsg::ReportRowsOutcome {
-                                ticket,
-                                confirmed: false,
-                            });
+                        if let Some(message) = report_tickets.rejected(*request_uid) {
+                            let _ = tx.send(message);
                         }
                         log::warn!(
                             "core {} отклонило скрытие/восстановление сделок uid={request_uid}: \
                              база отчёта сменилась или не проверена (epoch={current_epoch:?})",
                             crate::feed::core_label(server.id)
                         );
-                        let _ = tx.send(FeedMsg::EngineActions(vec![
-                            crate::feed::EngineActionResult {
-                                kind: crate::feed::EngineActionKind::ReportRowsRejected,
-                                success: false,
-                                error_code: 0,
-                                error_msg: "report database changed".into(),
-                            },
-                        ]));
                     }
                     Event::Report(rev) if server.feed.reports => {
                         // The echo of this terminal's own batch confirms its request.
