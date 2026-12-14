@@ -1,6 +1,5 @@
 //! Wallet actions, folder projections and strategy publication signatures.
 
-use super::news_trace::wire_text;
 use super::*;
 
 /// Maps moonproto `ExchangeKind` to a domain wallet (the inverse of `assets::to_exchange_kind`).
@@ -78,14 +77,6 @@ pub(in crate::feed::live) fn engine_action_result(
     }
 }
 
-/// Longest folder path kept from the core's tree, in characters.
-///
-/// A DISPLAY guard and nothing more: this projection is never the source of an outgoing tree — the
-/// feed builds those from the core's own untouched paths — so clamping here cannot ask the core to
-/// rename anything. Whether a path could be sent back at all is a separate question, answered once
-/// per core by `CoreFolders::editable`.
-const FOLDER_PATH_MAX_CHARS: usize = 255;
-
 /// How many folders one core's tree is kept to.
 ///
 /// moonproto's own ceiling is 65 534 dictionary entries; this sits far below it because the list is
@@ -126,17 +117,18 @@ pub(in crate::feed::live) fn folders_from_proto(
     }
 }
 
-/// Reject invalid raw folder identities before text cleanup can disguise synthetic parents.
+/// The core's folder tree as the library validates it, spelled exactly as the core sent it.
 ///
-/// MoonProto expands `Group / Display Name` into a parent `Group ` as well as the full path. Trimming
-/// that parent first would make it pass the UI's validation as a real empty folder `Group`.
+/// Encoded paths are folder identities (MoonBot 7.74 F6+: `Group ` and `Group` are two folders, and
+/// a quoted name keeps its `/`), so nothing here trims or rewrites them; a path the library would
+/// refuse is left out.
 /// Keep the editability decision on the complete raw tree in `folders_from_proto`; this list
 /// only supplies displayable folders, sorted and bounded independently of protocol map order.
 pub(super) fn display_folder_paths<'a>(raw: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut paths: Vec<String> = raw
         .filter(|path| crate::feed::folder_tree::sendable(std::iter::once(*path)))
-        .map(|path| wire_text(path, FOLDER_PATH_MAX_CHARS))
         .filter(|path| !path.is_empty())
+        .map(str::to_string)
         .collect();
     // Sorted because the source order is explicitly meaningless — moonproto iterates a map and says
     // so — and an unstable order would republish an unchanged tree on every rehash, waking the

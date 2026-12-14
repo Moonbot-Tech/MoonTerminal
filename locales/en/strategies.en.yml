@@ -886,7 +886,6 @@ strat.label.volBidsDeep: "Deep bids volume"
 strat.label.volBidsToAsks: "Bids to asks volume"
 strat.sections_all_tip: "Total fields changed in this version: %{n}. Some may be absent from the current core's schema, so the section counters need not add up to it."
 
-strat.note_split_folders: 'Folder names contain a slash: %{names}. The core will split them at the slashes into nested folders. Strategies were sent unchanged.'
 
 strat.list_append: "Append keys"
 strat.list_remove: "Remove keys"

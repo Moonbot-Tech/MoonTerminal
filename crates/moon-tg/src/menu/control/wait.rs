@@ -7,15 +7,14 @@
 //! silence is the answer — with what the core says now. Without it the chat kept the picture from
 //! before the press until the next one, and a confirmed switch looked like one that did nothing.
 //!
-//! An ask is answered by the STATE it asked for, reported by the current connection — the rule the
-//! desktop's run control keeps (`controls/core_run/pending.rs`), not a revision counter that also
-//! moves on a reconnect or on the other switch's report.
+//! A switch waits for confirmed state from the current connection or a matching Start/Stop
+//! receipt, just like the desktop control. A reconnect or another switch's report cannot answer.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::t;
-use moon_core::session::{CoreId, CoreRunState, RunSwitch};
+use moon_core::session::{CoreId, CoreRunState, RunSwitch, RunTarget};
 use moon_core::telegram::menu_action::ControlAction;
 use moon_core::telegram::runtime::{drop_redraws, push_redraw};
 
@@ -41,6 +40,7 @@ pub(super) enum Ask {
         core: CoreId,
         switch: RunSwitch,
         on: bool,
+        acks: u64,
     },
     /// One strategy checked or unchecked.
     Strategy { core: CoreId, id: u64, on: bool },
@@ -64,43 +64,50 @@ pub(crate) struct Redraw {
 /// What became of a press's asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
-    /// The core reported every state asked for.
+    /// Every ask was answered by a state report or receipt.
     Answered,
     /// The core stayed silent past the wait.
     Silent,
 }
 
-/// Record a run switch just sent to `core`: until the core reports `on`, or [`RUN_WAIT`] passes,
-/// its card shows the switch waiting.
-pub(super) fn arm_run(host: &mut dyn TgHost, core: CoreId, switch: RunSwitch, on: bool) {
+/// Arm the switch and its message redraw with the same baseline. The session owner cannot
+/// drain feed replies between the synchronous dispatch and this read.
+pub(super) fn arm_run(host: &mut dyn TgHost, core: CoreId, switch: RunSwitch, on: bool) -> Ask {
+    let acks = host.session().core_run_state(core).trading_acks;
     host.state_mut()
         .run_wanted
-        .insert((core, switch), (on, Instant::now()));
+        .insert((core, switch), (on, Instant::now(), acks));
+    Ask::Run {
+        core,
+        switch,
+        on,
+        acks,
+    }
 }
 
 /// The state a run switch of `core` was asked for and has not reported yet, within [`RUN_WAIT`].
 pub(super) fn run_waiting(host: &dyn TgHost, core: CoreId, switch: RunSwitch) -> Option<bool> {
-    let &(on, at) = host.state().run_wanted.get(&(core, switch))?;
+    let &(on, at, acks) = host.state().run_wanted.get(&(core, switch))?;
     let state = host.session().core_run_state(core);
-    (at.elapsed() < RUN_WAIT && !run_answered(state, switch, on)).then_some(on)
+    (at.elapsed() < RUN_WAIT && !run_answered(state, switch, on, acks)).then_some(on)
 }
 
-/// Whether `state` reports `switch` at `on`, said by the current connection: a value carried over
-/// a reconnect describes the link before the press.
-fn run_answered(state: CoreRunState, switch: RunSwitch, on: bool) -> bool {
-    match switch {
-        RunSwitch::Trading => state.trading == Some(on) && state.trading_confirmed,
-        // AutoDetect rides the runtime-state command, so the runtime flag confirms it.
-        RunSwitch::AutoDetect => state.auto_detect == Some(on) && state.started_confirmed,
-    }
+/// Older cores answer only through runtime state. An F6 receipt also ends a Trading wait
+/// when its direction matches and it arrived after this press.
+fn run_answered(state: CoreRunState, switch: RunSwitch, on: bool, acks: u64) -> bool {
+    switch.target(&state, on) == RunTarget::Already
+        || (switch == RunSwitch::Trading && state.trading_receipted(on, acks))
 }
 
 /// Whether the core has answered `ask`.
 fn answered(host: &dyn TgHost, ask: Ask) -> bool {
     match ask {
-        Ask::Run { core, switch, on } => {
-            run_answered(host.session().core_run_state(core), switch, on)
-        }
+        Ask::Run {
+            core,
+            switch,
+            on,
+            acks,
+        } => run_answered(host.session().core_run_state(core), switch, on, acks),
         Ask::Strategy { core, id, on } => {
             let checked = host.session().store().core(core).and_then(|data| {
                 data.strategies
@@ -213,9 +220,9 @@ pub(crate) fn tick(host: &mut dyn TgHost) {
         .run_wanted
         .iter()
         .filter(|(key, wanted)| {
-            let ((core, switch), (on, at)) = (**key, **wanted);
+            let ((core, switch), (on, at, acks)) = (**key, **wanted);
             at.elapsed() >= RUN_WAIT
-                || run_answered(host.session().core_run_state(core), switch, on)
+                || run_answered(host.session().core_run_state(core), switch, on, acks)
         })
         .map(|(&key, _)| key)
         .collect();

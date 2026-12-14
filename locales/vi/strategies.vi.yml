@@ -886,7 +886,6 @@ strat.label.volBidsDeep: "Khối lượng bids sâu"
 strat.label.volBidsToAsks: "Khối lượng bids so với asks"
 strat.sections_all_tip: "Tổng trường đổi trong phiên bản này: %{n}. Một số có thể không có trong schema của core hiện tại, nên các số theo mục không nhất thiết cộng đủ."
 
-strat.note_split_folders: "Tên thư mục có dấu gạch chéo: %{names}. Core sẽ tách chúng tại các dấu đó thành thư mục lồng nhau. Chiến lược được gửi không đổi."
 
 strat.list_append: "Thêm khóa"
 strat.list_remove: "Gỡ khóa"

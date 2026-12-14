@@ -129,6 +129,12 @@ report.selection.restore: "Відновити (%{n})"
 report.selection.copied: "Угоди скопійовано: %{n}"
 report.selection.delete_queued: "Поставлено на видалення: %{n}. Вибір зніметься після відповіді ядра."
 report.selection.restore_queued: "Поставлено на відновлення: %{n}. Вибір зніметься після відповіді ядра."
+# Toast caption of a deal delete/restore the core rejected (MoonBot 7.74 F6+).
+report.selection.rows_change: "Видалення або відновлення угод"
+# The core rejected a delete/restore because its report database changed after the deals were selected.
+report.selection.changed: "Звіт на ядрі змінився. Оновіть звіт і виберіть угоди заново."
+# Delete/restore refused before sending: the report replica has no checkpoint yet (epoch 0).
+report.selection.syncing: "Звіт ще синхронізується. Спробуйте ще раз трохи пізніше."
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.
 report.columns_menu: "Колонки"
 # Menu for saving the report to a file (the ⇩ button left of Columns). The query period comes from

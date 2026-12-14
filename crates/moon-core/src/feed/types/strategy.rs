@@ -89,6 +89,10 @@ pub enum EngineActionKind {
         /// all, or the core no longer lists the strategy, and `error_msg` carries why.
         stop_first: bool,
     },
+    /// The core rejected this terminal's hide/restore of report deals (MoonBot 7.74 F6+): the
+    /// report database changed after the deals were selected, and none of them changed. Only
+    /// failures use it; the user refreshes the report and selects the deals again.
+    ReportRowsRejected,
 }
 
 impl EngineActionKind {

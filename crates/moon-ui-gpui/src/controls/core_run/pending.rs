@@ -10,10 +10,8 @@
 //! core-settings popup arms it through the same action but does not render it yet; that is the next
 //! consumer, not a promise this module keeps today.
 //!
-//! An ask is answered by the STATE the intent asked for, confirmed by the live connection — not by
-//! a revision counter. A counter also moves when the connection drops, when the other half reports,
-//! and when a value is merely re-confirmed, and every one of those would hand the button back while
-//! the core has still said nothing about what was asked. The timeout below is the only other exit.
+//! A confirmed state or a matching Start/Stop receipt answers the ask. A revision alone also
+//! moves on reconnect and on unrelated reports, so it cannot release a waiting button.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -104,6 +102,10 @@ pub(crate) struct Ask {
     /// two group-level controls could overlap. The press says who is waiting; the register only
     /// carries it.
     pub(crate) from: RunKey,
+    /// The core's Start/Stop receipt count (`CoreRunState::trading_acks`) at the press: a later
+    /// count means the core executed the command, which answers a trading ask even when the
+    /// engine's state did not change.
+    acks: u64,
     at: Instant,
 }
 
@@ -140,13 +142,22 @@ impl RunPending {
     ///     core: Core the command went to.
     ///     kind: What was asked.
     ///     from: Identity of the control that pressed it.
+    ///     state: The core's run state at the press.
     ///     now: Current instant.
-    pub(crate) fn arm(&mut self, core: CoreId, kind: RunAsk, from: RunKey, now: Instant) {
+    pub(crate) fn arm(
+        &mut self,
+        core: CoreId,
+        kind: RunAsk,
+        from: RunKey,
+        state: CoreRunState,
+        now: Instant,
+    ) {
         self.asks.insert(
             (core, kind.half()),
             Ask {
                 kind,
                 from,
+                acks: state.trading_acks,
                 at: now,
             },
         );
@@ -188,7 +199,11 @@ impl RunPending {
     ) -> Option<Ask> {
         let ask = *self.asks.get(&(core, half))?;
         let expired = now.duration_since(ask.at) >= PENDING_TIMEOUT;
-        (!expired && !ask.kind.satisfied_by(state)).then_some(ask)
+        // Answered by a receipt only for the same direction: a Start's receipt never ends a Stop's
+        // wait. A receipt cannot say what runs, so the state-match exit below stays as well.
+        let receipted =
+            matches!(ask.kind, RunAsk::Trading(on) if state.trading_receipted(on, ask.acks));
+        (!expired && !receipted && !ask.kind.satisfied_by(state)).then_some(ask)
     }
 
     /// Drop entries that expired purely by time, and release the sweep claim.

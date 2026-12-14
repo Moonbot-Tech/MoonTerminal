@@ -83,6 +83,9 @@ pub struct StrategyPurgeRows {
     /// Rows matching the same strategy in a legacy source, which carries no rec id and therefore
     /// cannot be addressed by the protocol. Counted so the confirmation can say so; never deleted.
     pub legacy_rows: i64,
+    /// Report database epoch of the core's replica these ids were read from, `0` when the replica
+    /// has no checkpoint yet. A hide of these ids carries it (MoonBot 7.74 F6+).
+    pub epoch: i32,
 }
 
 /// Collect every soft-deletable row of one strategy, across the strategy's whole report history.
@@ -125,6 +128,7 @@ pub fn strategy_purge_rows(
     let mut out = StrategyPurgeRows {
         rec_ids: Vec::new(),
         legacy_rows: 0,
+        epoch: rep::load_checkpoint(conn, key.core_uid).map_or(0, |c| c.epoch),
     };
     for src in read_sources_res(conn)? {
         // `build_where` already turns a source without the identity columns into a no-match

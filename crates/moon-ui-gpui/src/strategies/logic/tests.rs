@@ -24,12 +24,8 @@ use moon_core::feed::strategy_path::path_segments;
 /// The oracles' shared half. It stays a hand-written scan over [`path_segments`] rather than a call
 /// to the production predicate, or the tests below would compare an expression with itself.
 fn naive_under(row: &StrategyRow, prefix: &[String]) -> bool {
-    let parts: Vec<&str> = path_segments(&row.folder_path).collect();
-    parts.len() >= prefix.len()
-        && prefix
-            .iter()
-            .zip(parts.iter())
-            .all(|(a, b)| a.as_str() == *b)
+    let parts: Vec<String> = path_segments(&row.folder_path).collect();
+    parts.len() >= prefix.len() && prefix.iter().zip(parts.iter()).all(|(a, b)| a == b)
 }
 
 /// Counts strategies at or below `prefix` by rescanning the whole list as a test-only oracle.
@@ -79,12 +75,12 @@ fn corpus() -> Vec<StrategyRow> {
         row(4, "a/b", 0, false, true),
         row(5, "a/b/c", 0, false, false),
         row(6, "a/b/c", 1, false, true),
-        row(7, "EMA / ORGANIC", 0, false, true),
-        row(8, "EMA / ORGANIC/deep", 0, true, true),
+        row(7, r#""EMA / ORGANIC""#, 0, false, true),
+        row(8, r#""EMA / ORGANIC"/deep"#, 0, true, true),
         row(9, "/a", 0, false, false),
         row(10, "a//b", 0, false, true),
         row(11, "a\\b", 1, true, true),
-        row(12, "a/ b", 0, false, true),
+        row(12, r#""a/ b""#, 0, false, true),
         row(13, " /a", 0, false, true),
         row(14, "z", 0, false, false),
     ]
@@ -159,7 +155,7 @@ fn the_accumulator_agrees_with_the_naive_scan_for_every_prefix() {
             let got = if prefix.is_empty() {
                 counts.root()
             } else {
-                counts.for_path(&prefix.join("/"))
+                counts.for_path(&moon_core::feed::strategy_path::join_path(&prefix))
             };
             assert_eq!(
                 got, want,
@@ -179,7 +175,7 @@ fn counting_ignores_the_search_text() {
     let noisy = accumulate(&rows, &filter("no-such-name", None, None, false));
     assert_eq!(plain.root(), noisy.root());
     for prefix in prefixes() {
-        let key = prefix.join("/");
+        let key = moon_core::feed::strategy_path::join_path(&prefix);
         assert_eq!(plain.for_path(&key), noisy.for_path(&key), "prefix {key}");
     }
 }
@@ -240,9 +236,9 @@ fn the_joined_key_round_trips_through_the_window_splitter() {
     // join; both must re-split to the segments they were built from, or a folder's caption would
     // read another folder's numbers.
     for r in corpus() {
-        let segs: Vec<&str> = path_segments(&r.folder_path).collect();
-        let joined = segs.join("/");
-        let resplit: Vec<&str> = path_segments(&joined).collect();
+        let segs: Vec<String> = path_segments(&r.folder_path).collect();
+        let joined = moon_core::feed::strategy_path::join_path(&segs);
+        let resplit: Vec<String> = path_segments(&joined).collect();
         assert_eq!(segs, resplit, "path {:?}", r.folder_path);
     }
 }
@@ -1104,7 +1100,7 @@ fn folder_checks_agree_with_the_naive_scan() {
             let actual = if prefix.is_empty() {
                 checks.root()
             } else {
-                checks.for_path(&prefix.join("/"))
+                checks.for_path(&moon_core::feed::strategy_path::join_path(&prefix))
             };
             assert_eq!(actual, expected, "prefix {prefix:?}");
         }
@@ -1200,4 +1196,26 @@ fn edit_date_uses_snapshot_header_only_when_text_is_empty() {
         .fields
         .push((field.name.clone(), "2023-11-15 01:13".into()));
     assert_eq!(super::field_value(&strategy, &field), "2023-11-15 01:13");
+}
+
+/// A folder named `EMA/USDT` (quoted on the wire, MoonBot 7.74 F6+) is ONE folder in the tree and
+/// its counts, never the same as `EMA` holding `USDT`.
+#[test]
+fn a_quoted_slash_folder_is_one_folder_apart_from_the_nested_pair() {
+    let rows = vec![
+        row(1, r#""EMA/USDT""#, 0, false, true),
+        row(2, "EMA/USDT", 0, false, true),
+        row(3, "EMA/USDT", 0, false, true),
+    ];
+    let counts = accumulate(&rows, &filter("", None, None, false));
+    assert_eq!(counts.for_path(r#""EMA/USDT""#).1, 1);
+    assert_eq!(counts.for_path("EMA/USDT").1, 2);
+    assert_eq!(counts.for_path("EMA").1, 2);
+    let tree = super::build_node(rows.iter());
+    let names: Vec<&str> = tree
+        .children
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(names, vec!["EMA/USDT", "EMA"]);
 }

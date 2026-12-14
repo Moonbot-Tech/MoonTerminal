@@ -114,7 +114,9 @@ pub(super) fn build_params(
             id: row.id,
             name: row.name.clone(),
             kind: row.kind.clone(),
-            path: moon_core::feed::strategy_path::split_path(&row.folder_path).join("/"),
+            path: moon_core::feed::strategy_path::join_path(
+                &moon_core::feed::strategy_path::split_path(&row.folder_path),
+            ),
             checked: row.checked,
             active: row.active,
             revision: row.last_edit_ms,

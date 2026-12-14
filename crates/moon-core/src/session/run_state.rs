@@ -144,9 +144,21 @@ pub struct CoreRunState {
     /// Whether [`Self::trading`] was reported by the current connection; see
     /// [`Self::started_confirmed`].
     pub trading_confirmed: bool,
+    /// How many Start/Stop receipts the core has sent this terminal (MoonBot 7.74 F6+); a waiting
+    /// trading control is answered when this moves. Zero forever on an older core.
+    pub trading_acks: u64,
+    /// Direction of the latest receipt (`true` = Start), so a Stop's wait is never answered by a
+    /// Start's receipt.
+    pub trading_ack_start: Option<bool>,
 }
 
 impl CoreRunState {
+    /// Did the core execute a manual Start/Stop in this direction since the press? The
+    /// receipt confirms execution even when there is no change to the reported run state.
+    pub fn trading_receipted(self, on: bool, baseline: u64) -> bool {
+        self.trading_acks != baseline && self.trading_ack_start == Some(on)
+    }
+
     /// Project one core's retained data into the run state a control may act on.
     ///
     /// Args:
@@ -170,6 +182,8 @@ impl CoreRunState {
             auto_detect: data.runtime_state.map(|state| state.auto_detect_active),
             trading: data.strategies_running,
             trading_confirmed: data.strategies_running_confirmed,
+            trading_acks: data.start_stop_acks,
+            trading_ack_start: data.start_stop_ack_start,
         }
     }
 

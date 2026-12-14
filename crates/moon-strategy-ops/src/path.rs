@@ -1,60 +1,62 @@
-//! Splitting a strategy's flat `folder_path` into folder segments, and joining them back.
+//! Splitting a strategy's flat `folder_path` into folder names, and joining them back.
 //!
-//! Strategy paths and the separate folder tree both use flat, unescaped strings. The tree can
-//! include empty folders. [`path_segments`] defines segment boundaries for the desktop Strategies
-//! window and the Telegram Mini App.
+//! The encoding is MoonProto's (`moonproto::split_strategy_path` / `join_strategy_path`, MoonBot
+//! 7.74 F6+): `/` separates names only outside double quotes, a name holding `/` or `"` is quoted
+//! whole, and a `"` inside it is doubled. So `"EMA/USDT"` is ONE folder named `EMA/USDT`, while
+//! `EMA/USDT` is two. Decoding follows the library's `strategy_path` rule for the desktop
+//! Strategies window, Analytics and the Telegram Mini App; nothing infers folder boundaries from
+//! whitespace. `quoted_prefix` is a borrowing matcher for the hot tree filter, held equivalent to
+//! [`split_path`] by `borrowed_prefix_matches_the_tree_even_on_malformed_paths`.
 
-/// Iterates nonempty path segments without allocating. This is the one source of path splitting
-/// for trees, counts, expansion, operations, and the Mini App's folder groups.
+/// Decodes a folder path into folder names; the root (empty path) has none.
 ///
-/// A slash separates two folders only when NEITHER neighbouring character is whitespace. MoonProto
-/// delivers a strategy's placement as ONE flat `StrategySnapshot::path` joined with `/` and with no
-/// escaping, while MoonBot allows a `/` INSIDE a folder name — `"EMA / ORGANIC WAVE STRUCTURE
-/// STRATEGIES LLM"` is a single folder there. Splitting on every slash therefore invents folders
-/// that exist nowhere, and the invented ones are recognisable: they carry a leading or trailing
-/// space. This rule is what keeps the window's tree agreeing with MoonBot's.
-///
-/// The edges follow the same rule, the missing neighbour counting as non-whitespace: `"/a"` splits
-/// and its empty leading segment is filtered, while `"/ a"` stays one segment named `"/ a"`.
-///
-/// A backslash belongs to the folder name. Preserving it keeps `A\B` distinct from `A/B`
-/// when the tree builds a folder key or an edit target.
-///
-/// [`join_path`] inverts this for canonical paths: nonempty segments joined with `/`.
-/// Doubled, leading, or trailing separators are discarded.
-pub fn path_segments(path: &str) -> impl Iterator<Item = &str> {
-    let mut start = 0usize;
-    path.match_indices('/')
-        .filter(|&(i, _)| {
-            !path[..i]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_whitespace)
-                && !path[i + 1..]
-                    .chars()
-                    .next()
-                    .is_some_and(char::is_whitespace)
-        })
-        .map(|(i, _)| i)
-        // The tail after the last separator, which has no separator to announce it.
-        .chain(std::iter::once(path.len()))
-        .map(move |i| {
-            let seg = &path[start..i];
-            start = i + 1;
-            seg
-        })
-        .filter(|s| !s.is_empty())
-}
-
-/// Splits a folder path into owned segments through [`path_segments`].
+/// A path the library rejects (malformed quoting, an empty segment such as `A//B` or a trailing
+/// `/`, a line break, or over 255 bytes) is still shown rather than dropped: it is split on every
+/// `/` with empty segments discarded, which is how such text read before quoting existed.
 pub fn split_path(path: &str) -> Vec<String> {
-    path_segments(path).map(str::to_string).collect()
+    moonproto::split_strategy_path(path).unwrap_or_else(|_| {
+        path.split('/')
+            .filter(|segment| !segment.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
 }
 
-/// Joins path segments with `/`; for nonempty segments, this inverts [`path_segments`] on
-/// canonical paths.
+/// Iterates the folder names of a path, decoded through [`split_path`].
+pub fn path_segments(path: &str) -> impl Iterator<Item = String> {
+    split_path(path).into_iter()
+}
+
+/// Encodes folder names into a path, inverting [`split_path`]: a name holding `/` or `"` is
+/// quoted.
+///
+/// Names the library refuses to encode (empty, a line break or NUL, or a path over 255 bytes) are
+/// still encoded the same way, without its checks, so a key stays stable and a slash inside a name
+/// never turns into a nested folder; the library's validator refuses such a path before it is sent.
 pub fn join_path(parts: &[String]) -> String {
-    parts.join("/")
+    moonproto::join_strategy_path(parts).unwrap_or_else(|_| {
+        parts
+            .iter()
+            .map(|name| {
+                if name.contains(['/', '"']) {
+                    format!("\"{}\"", name.replace('"', "\"\""))
+                } else {
+                    name.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    })
+}
+
+/// Encoded path of every folder a path passes through, outermost first: `A/"B/C"` gives `A` and
+/// `A/"B/C"`. These are the folder keys; joining decoded names with a bare `/` instead would make
+/// a folder named `B/C` collide with `B` holding `C`.
+pub fn path_prefixes(path: &str) -> Vec<String> {
+    let parts = split_path(path);
+    (1..=parts.len())
+        .map(|depth| join_path(&parts[..depth]))
+        .collect()
 }
 
 /// Returns whether `path` starts with `prefix` segment by segment, preserving data case.
@@ -64,14 +66,54 @@ pub fn starts_with(path: &[String], prefix: &[String]) -> bool {
 
 /// Returns whether a strategy's flat `folder_path` lies at or below a segment prefix.
 ///
-/// The allocation-free form of [`starts_with`], for callers holding the raw wire path: it walks
-/// [`path_segments`] instead of materializing a `Vec<String>` per row, which is what a prefix
-/// tested against every row of a core costs otherwise.
+/// Compare borrowed segments on the row scan. Even after matching a quoted prefix, validate the
+/// tail: a malformed path falls back to plain splitting as a whole, just like [`split_path`].
 pub fn path_starts_with(folder_path: &str, prefix: &[String]) -> bool {
-    let mut segments = path_segments(folder_path);
+    if prefix.is_empty() {
+        return true;
+    }
+    if folder_path.contains('"') {
+        if let Some(matches) = quoted_prefix(folder_path, prefix) {
+            return matches;
+        }
+    }
+    let mut parts = folder_path.split('/').filter(|part| !part.is_empty());
     prefix
         .iter()
-        .all(|want| segments.next() == Some(want.as_str()))
+        .all(|name| parts.next() == Some(name.as_str()))
+}
+
+/// Match MoonProto's quoted spelling without materializing decoded names. None selects the
+/// legacy fallback for a path the decoder rejects, including an invalid segment after a match.
+fn quoted_prefix(path: &str, prefix: &[String]) -> Option<bool> {
+    if path.len() > usize::from(u8::MAX) || path.contains(['\r', '\n', '\0']) {
+        return None;
+    }
+    let mut quoted = false;
+    let mut expected = prefix.iter();
+    let mut matches = true;
+    for raw in path.split(|c| {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        c == '/' && !quoted
+    }) {
+        let part = expected.next();
+        if raw.contains('"') {
+            let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+            if inner.is_empty() || inner.split("\"\"").any(|s| s.contains('"')) {
+                return None;
+            }
+            if let Some(name) = part {
+                matches &= inner.split("\"\"").eq(name.split('"'));
+            }
+        } else if raw.is_empty() {
+            return None;
+        } else if let Some(name) = part {
+            matches &= raw == name;
+        }
+    }
+    Some(matches && expected.next().is_none())
 }
 
 #[cfg(test)]

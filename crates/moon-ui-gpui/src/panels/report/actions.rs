@@ -14,6 +14,17 @@ use crate::controls::coin_menu::{
 };
 use crate::trade_window::open_record::RecordTarget;
 
+/// Refuse the entire selection before queueing any core if one replica is still catching up.
+fn selection_sync_error(
+    targets: &std::collections::HashMap<u64, Vec<i64>>,
+    epochs: &std::collections::HashMap<u64, i32>,
+) -> Option<&'static str> {
+    targets
+        .keys()
+        .any(|id| epochs.get(id).copied().unwrap_or_default() == 0)
+        .then_some("report.selection.syncing")
+}
+
 /// Route a right-click either to the clicked row or to the current multi-selection.
 #[derive(Debug, Eq, PartialEq)]
 enum RowMenuKind {
@@ -1202,6 +1213,10 @@ impl ReportPanel {
         if targets.is_empty() {
             return;
         }
+        if let Some(key) = selection_sync_error(&targets, &data.epochs) {
+            window.push_notification(MoonNotification::error(t!(key).to_string()), cx);
+            return;
+        }
         let workspace_group = (!self.standalone).then(|| self.group.clone());
         let mut queued = 0usize;
         let mut failed = false;
@@ -1214,16 +1229,17 @@ impl ReportPanel {
             }
             for (core_uid, rec_ids) in targets {
                 let count = rec_ids.len();
-                if backend
+                // The epoch the rows were read under travels with them (MoonBot 7.74 F6+); a
+                // replica without one cannot bind the change, and the session sends nothing.
+                let epoch = data.epochs.get(&core_uid).copied().unwrap_or(0);
+                // Folded into ranges by the session: a large filtered selection can have the
+                // same mostly-consecutive id shape as a strategy purge.
+                match backend
                     .session
-                    // Folded into ranges by the session: a large filtered selection can have the
-                    // same mostly-consecutive id shape as a strategy purge.
-                    .set_report_rows_deleted_ids(core_uid, deleted, rec_ids)
-                    .is_ok()
+                    .set_report_rows_deleted_ids(core_uid, epoch, deleted, rec_ids)
                 {
-                    queued += count;
-                } else {
-                    failed = true;
+                    Ok(()) => queued += count,
+                    Err(_) => failed = true,
                 }
             }
         });

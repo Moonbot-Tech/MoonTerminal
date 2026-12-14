@@ -886,7 +886,6 @@ strat.label.volBidsDeep: "Derin bid hacmi"
 strat.label.volBidsToAsks: "Bid/ask hacmi"
 strat.sections_all_tip: "Bu sürümde değişen toplam alan: %{n}. Bir kısmı şu anki çekirdeğin şemasında olmayabilir, bu yüzden bölüm sayaçlarının toplamı bu sayıya eşit olmak zorunda değil."
 
-strat.note_split_folders: "Klasör adlarında eğik çizgi var: %{names}. Çekirdek bunları eğik çizgilerden iç içe klasörlere ayırır. Stratejiler değişmeden gönderildi."
 
 strat.list_append: "Anahtar ekle"
 strat.list_remove: "Anahtar çıkar"

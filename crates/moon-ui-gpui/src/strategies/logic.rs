@@ -16,7 +16,7 @@ use super::filter::PreparedFilter;
 use super::rules::{Rules, Values};
 use super::{Key, StrategiesView};
 use crate::Backend;
-use moon_strategy_ops::path::{path_segments, path_starts_with};
+use moon_strategy_ops::path::{path_prefixes, path_segments, path_starts_with};
 
 /// Return whether one core belongs to the singleton's effective Strategies scope.
 ///
@@ -933,7 +933,7 @@ pub(super) fn build_node<'a>(it: impl Iterator<Item = &'a StrategyRow>) -> Folde
     for r in it {
         let mut node = &mut root;
         for part in path_segments(&r.folder_path) {
-            node = node.child_mut(part);
+            node = node.child_mut(&part);
         }
         node.strategies.push(r);
     }
@@ -1026,12 +1026,7 @@ impl FolderCounts {
         if self.totals_only {
             return;
         }
-        let mut key = String::new();
-        for seg in path_segments(&row.folder_path) {
-            if !key.is_empty() {
-                key.push('/');
-            }
-            key.push_str(seg);
+        for key in path_prefixes(&row.folder_path) {
             // Look up before inserting so a repeat visit to a known folder does not clone the key.
             if let Some(e) = self.by_path.get_mut(&key) {
                 e.active += hit;
@@ -1110,13 +1105,8 @@ impl FolderChecks {
             *unchecked += usize::from(!checked);
         };
         increment(&mut self.root);
-        let mut key = String::new();
-        for segment in path_segments(&row.folder_path) {
-            if !key.is_empty() {
-                key.push('/');
-            }
-            key.push_str(segment);
-            increment(self.by_path.entry(key.clone()).or_default());
+        for key in path_prefixes(&row.folder_path) {
+            increment(self.by_path.entry(key).or_default());
         }
     }
 
@@ -1218,12 +1208,9 @@ pub(super) fn subtree_folder_paths(
         if !path_starts_with(&row.folder_path, path) || !filter.matches(row) {
             continue;
         }
-        let segments: Vec<&str> = path_segments(&row.folder_path).collect();
         // Every ancestor below the clicked path, so an intermediate folder is carried even when no
         // strategy sits directly in it.
-        for depth in path.len() + 1..=segments.len() {
-            out.insert(segments[..depth].join("/"));
-        }
+        out.extend(path_prefixes(&row.folder_path).into_iter().skip(path.len()));
     }
     out.into_iter().collect()
 }

@@ -886,7 +886,6 @@ strat.label.volBidsDeep: "Volumen de bids en profundidad"
 strat.label.volBidsToAsks: "Volumen bids/asks"
 strat.sections_all_tip: "Total de campos modificados en esta versión: %{n}. Algunos pueden faltar en el esquema del núcleo actual, por lo que los contadores de sección no tienen por qué sumar ese número."
 
-strat.note_split_folders: 'Los nombres de carpetas contienen barras: %{names}. El núcleo los dividirá por las barras en carpetas anidadas. Las estrategias se enviaron sin cambios.'
 
 strat.list_append: "Añadir claves"
 strat.list_remove: "Quitar claves"

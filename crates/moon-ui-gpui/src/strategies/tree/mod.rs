@@ -77,14 +77,9 @@ fn visible_tree_expanded(
         expanded_cores.contains(core)
             && store.core(*core).is_none_or(|cd| {
                 cd.strategies.iter().all(|r| {
-                    let mut acc = String::new();
-                    moon_core::feed::strategy_path::path_segments(&r.folder_path).all(|part| {
-                        if !acc.is_empty() {
-                            acc.push('/');
-                        }
-                        acc.push_str(part);
-                        expanded_folders.contains(&(*core, acc.clone()))
-                    })
+                    moon_core::feed::strategy_path::path_prefixes(&r.folder_path)
+                        .into_iter()
+                        .all(|key| expanded_folders.contains(&(*core, key)))
                 })
             })
     })

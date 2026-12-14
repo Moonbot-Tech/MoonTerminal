@@ -376,12 +376,7 @@ fn screen(
                 ControlTarget::Core(core) => {
                     let said = match control::run_one(host, chat, core, run_switch, on) {
                         Ok(true) => {
-                            wait::arm_run(host, core, run_switch, on);
-                            asks.push(wait::Ask::Run {
-                                core,
-                                switch: run_switch,
-                                on,
-                            });
+                            asks.push(wait::arm_run(host, core, run_switch, on));
                             t!("telegram.control.waiting").to_string()
                         }
                         Ok(false) => t!("telegram.control.already").to_string(),
@@ -397,12 +392,7 @@ fn screen(
                     let said = match control::run_many(host, chat, &cores, run_switch, on) {
                         Ok((targets, outcome)) => {
                             for &core in &outcome.sent {
-                                wait::arm_run(host, core, run_switch, on);
-                                asks.push(wait::Ask::Run {
-                                    core,
-                                    switch: run_switch,
-                                    on,
-                                });
+                                asks.push(wait::arm_run(host, core, run_switch, on));
                             }
                             t!(
                                 "telegram.control.scope",

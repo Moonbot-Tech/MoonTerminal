@@ -435,10 +435,8 @@ pub(super) fn empty_folder_paths(
             .folders
             .paths
             .iter()
-            // Paths MoonProto itself would refuse are skipped, and that is not a formality: for a
-            // strategy in MoonBot's `"EMA / ORGANIC"` — one folder there — moonproto's own state
-            // adds the split halves as parent folders, so the tree reports `"EMA "`. Drawn, that is
-            // a folder which exists on no core and which no edit could ever name.
+            // Paths MoonProto itself would refuse are skipped: drawn, such a folder could never be
+            // named by an edit.
             .filter(|path| moon_core::feed::folder_tree::sendable([path.as_str()].into_iter()))
             .map(|path| strategy_path::split_path(path))
             .collect(),
@@ -461,18 +459,15 @@ pub(super) fn retained_empty_folder_paths(
     // spellings are one folder.
     let mut occupied: std::collections::HashSet<String> = std::collections::HashSet::new();
     for row in rows {
-        let mut key = String::new();
-        for segment in strategy_path::path_segments(&row.folder_path) {
-            if !key.is_empty() {
-                key.push('/');
-            }
-            key.push_str(segment);
+        for key in strategy_path::path_prefixes(&row.folder_path) {
             occupied.insert(key.to_lowercase());
         }
     }
 
     let mut empty: Vec<Vec<String>> = paths
-        .filter(|parts| !parts.is_empty() && !occupied.contains(&parts.join("/").to_lowercase()))
+        .filter(|parts| {
+            !parts.is_empty() && !occupied.contains(&strategy_path::join_path(parts).to_lowercase())
+        })
         .filter(|parts| {
             !filter.searching() || filter.folder_path_matches(&strategy_path::join_path(parts))
         })
@@ -483,10 +478,12 @@ pub(super) fn retained_empty_folder_paths(
     // reported path differing only in case land together — and are then deduped as the one folder
     // they are.
     empty.sort_by_cached_key(|parts| {
-        let joined = parts.join("/");
+        let joined = strategy_path::join_path(parts);
         (joined.to_lowercase(), joined)
     });
-    empty.dedup_by(|a, b| a.join("/").to_lowercase() == b.join("/").to_lowercase());
+    empty.dedup_by(|a, b| {
+        strategy_path::join_path(a).to_lowercase() == strategy_path::join_path(b).to_lowercase()
+    });
     empty
 }
 

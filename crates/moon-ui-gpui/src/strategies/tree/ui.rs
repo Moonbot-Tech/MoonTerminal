@@ -217,8 +217,6 @@ pub(super) enum MenuTarget {
 /// whole family exists to remove.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TreeNote {
-    /// New strategy paths contain folder names the core will split into nested folders.
-    SplitFolders { names: Vec<String> },
     /// A delete was refused because the core still runs some of the targets.
     DeleteBlocked { enabled: usize, total: usize },
     /// A core row cannot be deleted from the tree at all.
@@ -295,9 +293,6 @@ impl TreeNote {
     /// The notification to push, with its wording resolved from the active dictionary.
     pub(crate) fn notification(&self) -> MoonNotification {
         match self {
-            Self::SplitFolders { names } => MoonNotification::warning(
-                t!("strat.note_split_folders", names = names.join("; ")).to_string(),
-            ),
             Self::DeleteBlocked { enabled, total } => MoonNotification::warning(
                 t!(
                     "strat.note_delete_blocked",
@@ -795,7 +790,7 @@ impl StrategiesView {
         // visible.
         self.expanded_cores.insert(core);
         let ancestors = parts.len().saturating_sub(1);
-        self.expand_path(core, parts.iter().take(ancestors).map(String::as_str));
+        self.expand_path(core, &parts[..ancestors]);
     }
 
     pub(super) fn remove_ui_folder(&mut self, core: CoreId, path: &[String]) {
@@ -863,7 +858,7 @@ impl StrategiesView {
             .map(|(_, p)| strategy_path::split_path(p))
             .collect();
         paths.sort_by_cached_key(|parts| {
-            let joined = parts.join("/");
+            let joined = strategy_path::join_path(parts);
             (joined.to_lowercase(), joined)
         });
         paths
@@ -955,17 +950,15 @@ impl StrategiesView {
         }
         let moving = self.cut.is_some();
         let targets = self.paste_targets(cx);
-        let mut split_folders = Vec::new();
         let mut strategies = 0usize;
         let mut reached = 0usize;
         for (core, path) in targets {
-            let landed = self.paste_into(core, path, &mut split_folders, cx);
+            let landed = self.paste_into(core, path, cx);
             if landed > 0 {
                 strategies += landed;
                 reached += 1;
             }
         }
-        self.note_split_folders(split_folders, cx);
         let note = match (strategies, moving) {
             (0, _) => tree::ui::TreeNote::nothing_pasted(cx),
             // A cross-core cut reports through its own follow-up, so it is not double-announced.

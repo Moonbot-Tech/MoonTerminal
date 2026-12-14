@@ -43,11 +43,12 @@ pub trait StrategyWire {
     /// Send staged checkbox changes.
     fn send_checked_delta(&self) -> Result<(), MoonClientError>;
 
-    /// Start checked strategies.
-    fn start(&self) -> Result<(), MoonClientError>;
+    /// Start checked strategies; returns the request UID the core's Start/Stop receipt carries
+    /// (MoonBot 7.74 F6+; an older core executes without a receipt).
+    fn start(&self) -> Result<u64, MoonClientError>;
 
-    /// Stop checked strategies.
-    fn stop(&self) -> Result<(), MoonClientError>;
+    /// Stop checked strategies; returns the request UID, as [`Self::start`].
+    fn stop(&self) -> Result<u64, MoonClientError>;
 }
 
 impl StrategyWire for MoonClient {
@@ -106,12 +107,12 @@ impl StrategyWire for MoonClient {
     }
 
     /// Start checked strategies.
-    fn start(&self) -> Result<(), MoonClientError> {
+    fn start(&self) -> Result<u64, MoonClientError> {
         self.strategies().start()
     }
 
     /// Stop checked strategies.
-    fn stop(&self) -> Result<(), MoonClientError> {
+    fn stop(&self) -> Result<u64, MoonClientError> {
         self.strategies().stop()
     }
 }

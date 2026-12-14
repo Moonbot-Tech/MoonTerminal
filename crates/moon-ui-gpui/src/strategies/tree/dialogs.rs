@@ -870,7 +870,7 @@ impl StrategiesView {
         }
         // The destination is opened so the rows are visible where they landed.
         self.expanded_cores.insert(core);
-        self.expand_path(core, target.iter().map(String::as_str));
+        self.expand_path(core, target);
         let folder = match target.last() {
             Some(leaf) => leaf.clone(),
             None => t!("strat.root").to_string(),
@@ -1555,12 +1555,10 @@ impl StrategiesView {
             };
             ops::new_strategy(&kind, &name, &target)
         };
-        let split_folders = ops::split_folder_names([spec.folder_path.as_str()]);
         self.backend
             .read(cx)
             .session
             .create_strategies(core, vec![spec])?;
-        self.note_split_folders(split_folders, cx);
         // Expand the core so the created row is visible when it echoes back.
         self.expanded_cores.insert(core);
         // Select it after the core echoes it back.

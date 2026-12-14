@@ -251,6 +251,41 @@ fn report_rows_only_has_scope_specific_failure_copy() {
     );
 }
 
+/// Empty and legacy-only purges have no hide to send. Requiring a checkpoint here would
+/// block both the confirmation and the final pass on a replica still catching up.
+#[test]
+fn an_empty_purge_needs_no_report_checkpoint() {
+    assert_eq!(super::purge_row_count(&[], 0), Ok(0));
+    assert_eq!(super::purge_row_count(&[], 7), Ok(0));
+}
+
+/// A late addressable row turns a no-op into a hide that must be bound to a checkpoint.
+#[test]
+fn a_nonempty_purge_requires_a_report_checkpoint() {
+    assert_eq!(
+        super::purge_row_count(&[10], 0),
+        Err(PurgeFail::ReportSyncing)
+    );
+    assert_eq!(super::purge_row_count(&[10], -7), Ok(1));
+}
+
+/// Treating a missing checkpoint as a failed transport or rejected hide gives the wrong remedy.
+#[test]
+fn a_missing_report_checkpoint_tells_both_purges_to_retry() {
+    let fail = PurgeFail::from_send(&moon_core::session::ReportEpochMissing.into());
+    for mode in [PurgeMode::RowsOnly, PurgeMode::Whole] {
+        assert_eq!(mode.failure_key(fail), "report.selection.syncing");
+        assert_eq!(
+            mode.failure_key(PurgeFail::ReportChanged),
+            "report.selection.changed"
+        );
+    }
+    assert_eq!(
+        PurgeFail::from_send(&anyhow::anyhow!("offline")),
+        PurgeFail::Send
+    );
+}
+
 /// The report-only path sends the confirmation snapshot once and returns before any strategy or
 /// folder command; reusing the full multi-pass sweep would chase trades closed after confirmation.
 #[test]
@@ -260,7 +295,7 @@ fn report_rows_only_uses_the_exact_confirmation_snapshot() {
     let run = purge_run_method(src, "async fn run(");
 
     assert!(exact.contains("std::mem::take(&mut self.exact_rec_ids)"));
-    assert!(exact.contains("set_report_rows_deleted_ids"));
+    assert!(exact.contains("hide_report_rows_for_purge(self.core_uid, epoch, ids)"));
     assert!(!exact.contains("PURGE_PASSES"));
     let branch = run
         .split("if self.mode == PurgeMode::RowsOnly")
@@ -328,4 +363,44 @@ fn whole_purge_waits_for_strategy_removal_before_hiding_reports() {
         .unwrap();
     let rows = run.find("self.purge_rows(cx, PurgeStep::Rows)").unwrap();
     assert!(activity < delete && delete < confirmed && confirmed < rows);
+}
+
+/// A purge hide ends Done only on the core's confirmation of ITS ticket, or on its ids leaving a
+/// replica still on the epoch they were read under; a rejection or a replica rebuilt from another
+/// report database never reads as success (MoonBot 7.74 F6+).
+#[test]
+fn a_rejected_or_reset_hide_never_reads_as_done() {
+    use super::{HideVerdict, hide_verdict};
+    let sent: std::collections::HashSet<i64> = [10, 11].into_iter().collect();
+    // Ticket X rejected: failed, even though the ids are gone from the replica.
+    assert_eq!(
+        hide_verdict(Some(false), 5, Some((&[], 5)), &sent),
+        HideVerdict::Rejected
+    );
+    // A rejection for another ticket leaves this one undecided: nothing read yet, keep waiting.
+    assert_eq!(hide_verdict(None, 5, None, &sent), HideVerdict::Wait);
+    assert_eq!(
+        hide_verdict(None, 5, Some((&[10], 5)), &sent),
+        HideVerdict::Wait
+    );
+    // Ticket X confirmed: done once its echo is committed locally, as today.
+    assert_eq!(hide_verdict(Some(true), 5, None, &sent), HideVerdict::Wait);
+    assert_eq!(
+        hide_verdict(Some(true), 5, Some((&[], 5)), &sent),
+        HideVerdict::Done
+    );
+    // An older core (no outcome): the ids leaving the same-epoch replica confirm it.
+    assert_eq!(
+        hide_verdict(None, 5, Some((&[12], 5)), &sent),
+        HideVerdict::Done
+    );
+    // The replica was rebuilt from another report database: the ids vanished unconfirmed.
+    assert_eq!(
+        hide_verdict(None, 5, Some((&[], 6)), &sent),
+        HideVerdict::Rejected
+    );
+    assert_eq!(
+        PurgeMode::RowsOnly.failure_key(PurgeFail::ReportChanged),
+        "report.selection.changed"
+    );
 }

@@ -886,7 +886,6 @@ strat.label.volBidsDeep: "深层 bids 挂单量"
 strat.label.volBidsToAsks: "bids 与 asks 挂单量之比"
 strat.sections_all_tip: "此版本中更改的字段总数：%{n}。其中一些可能不在当前内核的参数结构中，因此各分区的计数之和不一定等于该数字。"
 
-strat.note_split_folders: '文件夹名称中包含斜杠：%{names}。内核会按斜杠将其拆分为嵌套文件夹。策略已原样发送。'
 
 strat.list_append: "追加键"
 strat.list_remove: "移除键"

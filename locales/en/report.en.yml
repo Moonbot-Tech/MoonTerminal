@@ -129,6 +129,12 @@ report.selection.restore: "Restore (%{n})"
 report.selection.copied: "Copied trades: %{n}"
 report.selection.delete_queued: "Queued for deletion: %{n}. Selection clears after the core response."
 report.selection.restore_queued: "Queued for restore: %{n}. Selection clears after the core response."
+# Toast caption of a deal delete/restore the core rejected (MoonBot 7.74 F6+).
+report.selection.rows_change: "Delete or restore deals"
+# The core rejected a delete/restore because its report database changed after the deals were selected.
+report.selection.changed: "The report on the core has changed. Refresh the report and select the deals again."
+# Delete/restore refused before sending: the report replica has no checkpoint yet (epoch 0).
+report.selection.syncing: "The report is still syncing. Try again shortly."
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.
 report.columns_menu: "Columns"
 # Menu for saving the report to a file (the ⇩ button left of Columns). The query period comes from

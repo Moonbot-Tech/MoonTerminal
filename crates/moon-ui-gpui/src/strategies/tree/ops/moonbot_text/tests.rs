@@ -86,7 +86,8 @@ fn standalone_export_keeps_kind_name_and_literal_fields() {
     }
 }
 
-/// A slash surrounded by spaces belongs to the folder name; both strategies land beneath it.
+/// A slash inside the exported folder name stays in that one folder: the destination path quotes it
+/// (MoonBot 7.74 F6+), and both strategies land beneath it.
 #[test]
 fn folder_export_pastes_both_strategies_under_the_named_folder() {
     let text =
@@ -100,7 +101,7 @@ fn folder_export_pastes_both_strategies_under_the_named_folder() {
     for item in &plan {
         assert_eq!(
             item.folder_path,
-            "Destination/SPIKE / SHARP SPIKE REBOUNDS LLM"
+            r#"Destination/"SPIKE / SHARP SPIKE REBOUNDS LLM""#
         );
         assert_eq!(item.insert_after, None);
     }

@@ -320,6 +320,19 @@ pub enum FeedMsg {
     /// commands (`TRuntimeStateCommand` and `TStratRuntimeState`) and at different moments, so
     /// merging them would force one arrival to invent a value for the other half.
     StrategiesRunning(bool, Option<std::sync::Arc<[u64]>>),
+    /// The core decided a hide/restore request of this terminal (MoonBot 7.74 F6+): every batch of
+    /// `ticket` echoed back under its request UID and epoch (`confirmed`), or one was rejected
+    /// because the report database changed. Older cores answer neither.
+    ReportRowsOutcome {
+        ticket: u64,
+        confirmed: bool,
+    },
+    /// The core executed this terminal's latest Start/Stop: its receipt (MoonBot 7.74 F6+) matched
+    /// the command's request UID. Says nothing about what is running; older cores never send it.
+    StartStopAck {
+        /// Whether the receipted command was a Start (`false`: a Stop).
+        start: bool,
+    },
     /// A native strategy runtime packet was accepted on this connection: the station's proof that
     /// "active" and "stopped" describe the process now answering, not a retained earlier one.
     /// Read only by station automation; `None` withdraws the proof.

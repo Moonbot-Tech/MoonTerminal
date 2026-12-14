@@ -555,6 +555,14 @@ pub struct CoreData {
     pub runtime_state_rev: u64,
     /// Advances when `strategies_running` changes, including its first arrival.
     pub strategies_running_rev: u64,
+    /// Counts the core's receipts for this terminal's Start/Stop commands (`FeedMsg::StartStopAck`).
+    /// A run control waiting on a Start/Stop is answered once this moves past its value at the press.
+    pub start_stop_acks: u64,
+    /// The latest decided hide/restore requests of this terminal, `(ticket, confirmed)`, oldest
+    /// first and bounded: a waiting caller reads its own ticket here.
+    pub report_rows_outcomes: VecDeque<(u64, bool)>,
+    /// Direction of the latest of those receipts (`true` = Start), `None` before the first.
+    pub start_stop_ack_start: Option<bool>,
     /// Whether the CURRENT connection has reported the runtime state.
     ///
     /// Retained values are not dropped on a reconnect — MoonProto repeats neither init nor its
@@ -845,6 +853,9 @@ impl CoreData {
             profit_state_rev: 0,
             runtime_state_rev: 0,
             strategies_running_rev: 0,
+            start_stop_acks: 0,
+            report_rows_outcomes: VecDeque::new(),
+            start_stop_ack_start: None,
             runtime_state_confirmed: false,
             strategies_running_confirmed: false,
             strategy_runtime_origin: None,
@@ -1554,6 +1565,18 @@ impl CoreData {
                 self.strategies = strategies;
                 self.refresh_strategy_activity();
                 self.strategies_rev = self.strategies_rev.wrapping_add(1);
+            }
+            FeedMsg::ReportRowsOutcome { ticket, confirmed } => {
+                // A purge waits on a handful of tickets at most; 64 keeps every live one.
+                if self.report_rows_outcomes.len() >= 64 {
+                    self.report_rows_outcomes.pop_front();
+                }
+                self.report_rows_outcomes.push_back((ticket, confirmed));
+            }
+            FeedMsg::StartStopAck { start } => {
+                self.start_stop_acks = self.start_stop_acks.wrapping_add(1);
+                self.start_stop_ack_start = Some(start);
+                self.strategies_running_rev = self.strategies_running_rev.wrapping_add(1);
             }
             FeedMsg::StrategiesAck => {
                 self.strategies_ack_rev = self.strategies_ack_rev.wrapping_add(1);

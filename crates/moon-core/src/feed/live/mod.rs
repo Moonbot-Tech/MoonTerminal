@@ -461,6 +461,7 @@ pub(super) fn run(
     // public snapshot can lag these commands, so conditional destructive actions check both.
     let mut strategy_placements = PlacementGuard::new();
     let mut selection_guard = commands::SelectionGuard::default();
+    let mut report_tickets = commands::ReportRowTickets::default();
     let mut strat_db_initial = true;
     // Last HyperLiquid quota written to `channels.hl_limit`, so the channel reports the value the
     // snapshot HOLDS and not only the moments it changes. `None` means nothing written yet.
@@ -600,6 +601,7 @@ pub(super) fn run(
             chart_text,
             &mut market_probes,
             &mut trace_asks,
+            &mut report_tickets,
             ready_since,
             crate::automation::StrategyProofs {
                 runtime: station_proofs.runtime(),
@@ -889,6 +891,7 @@ pub(super) fn run(
                     | LifecycleEvent::Disconnected
             ) {
                 selection_guard.connection_changed();
+                report_tickets.connection_changed();
                 boundary_pass = true;
             }
             if station.is_some() {
@@ -1917,6 +1920,25 @@ pub(super) fn run(
                             &mut pending_strat_edit_notes,
                         );
                     }
+                    // The core executed a Start/Stop (MoonBot 7.74 F6+ answers only the client
+                    // that sent it). A reapply can settle the disable latch, but only the latest
+                    // manual receipt releases the run control's waiting face.
+                    StratEvent::StartStopAck { request_uid } => {
+                        let published = client.snapshot().map(|state| {
+                            (
+                                state.strats().strategies_running(),
+                                state.strats().active_strategy_ids(),
+                            )
+                        });
+                        let (running, active) = published.unwrap_or((None, None));
+                        if let Some(start) = selection_guard.observe_start_stop_ack(
+                            *request_uid,
+                            running,
+                            active.as_deref(),
+                        ) {
+                            let _ = tx.send(FeedMsg::StartStopAck { start });
+                        }
+                    }
                     // The core's whole list replaced moonproto's: a coin missing from the
                     // whitelists from here on is really gone, not still arriving.
                     StratEvent::SnapshotFull { .. } => {
@@ -2813,7 +2835,34 @@ pub(super) fn run(
                     }
                     // Typed report-database replica: send schema, rows, catch-up state, and
                     // reconciliation results to the SQLite writer, the sole write-connection owner.
+                    // Addressed to this client only (MoonBot 7.74 F6+): its hide/restore batch was
+                    // selected under a report database the core no longer has, and nothing in it
+                    // changed. Surfaced whether or not this terminal replicates the report.
+                    Event::Report(ReportEvent::RowsChangeRejected {
+                        request_uid,
+                        current_epoch,
+                    }) => {
+                        if let Some(message) = report_tickets.rejected(*request_uid) {
+                            let _ = tx.send(message);
+                        }
+                        log::warn!(
+                            "core {} отклонило скрытие/восстановление сделок uid={request_uid}: \
+                             база отчёта сменилась или не проверена (epoch={current_epoch:?})",
+                            crate::feed::core_label(server.id)
+                        );
+                    }
                     Event::Report(rev) if server.feed.reports => {
+                        // The echo of this terminal's own batch confirms its request.
+                        if let ReportEvent::RowsDeleted(change) = rev {
+                            if let Some(ticket) =
+                                report_tickets.confirmed(change.request_uid, change.epoch)
+                            {
+                                let _ = tx.send(FeedMsg::ReportRowsOutcome {
+                                    ticket,
+                                    confirmed: true,
+                                });
+                            }
+                        }
                         // The trace store's three inputs, read off the same events the replica
                         // writer gets and independent of whether that writer is running: a closed
                         // row's traces are worth keeping even when the replica file is not.
@@ -3050,7 +3099,8 @@ pub(super) fn run(
                                 ),
                                 // Matched by the arms above this one, before the replica gate.
                                 ReportEvent::TraceReady { .. }
-                                | ReportEvent::TraceFailed { .. } => {}
+                                | ReportEvent::TraceFailed { .. }
+                                | ReportEvent::RowsChangeRejected { .. } => {}
                             }
                         }
                     }

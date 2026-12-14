@@ -36,6 +36,35 @@ fn ready_selection() -> SelectionGuard {
     }
 }
 
+/// An automatic reapply must neither answer a user's Start nor lose its pending receipt.
+#[test]
+fn automatic_disable_preserves_the_manual_start_receipt() {
+    let wire = RecordingCore::new(running_pair());
+    let mut guard = ready_selection();
+    let manual = moon_strategy_ops::recording::START_REQUEST_UID + 1;
+    guard.sent_start_stop(Some(manual), true);
+    assert_eq!(
+        disable_running_strategy(&wire, &mut guard, 10, &[10, 20]).unwrap(),
+        StrategyDisable::Submitted { unchecked: true }
+    );
+    assert_eq!(
+        guard.observe_start_stop_ack(
+            moon_strategy_ops::recording::START_REQUEST_UID,
+            Some(true),
+            Some(&[20])
+        ),
+        None
+    );
+    assert!(
+        guard.disabling.is_none(),
+        "the auto receipt settled its own latch"
+    );
+    assert_eq!(
+        guard.observe_start_stop_ack(manual, Some(true), Some(&[20])),
+        Some(true)
+    );
+}
+
 /// The wire deliberately keeps publishing the old snapshot after enqueue. A purge
 /// must not undo an in-flight Stop or apply someone else's staged checkbox.
 #[test]
@@ -252,4 +281,48 @@ fn marks_only_queued_edits_as_local() {
     assert!(local.is_local(10));
     assert!(!local.is_local(20));
     assert!(!local.is_local(30));
+}
+
+/// Only the core's receipt for this connection's LATEST Start/Stop settles the stop latch (MoonBot
+/// 7.74 F6+); a receipt for another request UID changes nothing, and a matching receipt still
+/// keeps the latch while the published state says the engine runs.
+#[test]
+fn a_matching_start_stop_receipt_settles_the_latch_and_others_are_ignored() {
+    use moon_strategy_ops::recording::STOP_REQUEST_UID;
+    let wire = RecordingCore::new(running_pair());
+    let mut guard = ready_selection();
+    guard.checks_synced();
+    handle_strategies_action(&wire, &mut guard, CORE, &[], Some(false));
+    let disable =
+        |guard: &mut SelectionGuard| disable_running_strategy(&wire, guard, 10, &[10, 20]).unwrap();
+    assert_eq!(disable(&mut guard), StrategyDisable::Conflict);
+
+    assert_eq!(
+        guard.observe_start_stop_ack(STOP_REQUEST_UID + 1, Some(false), Some(&[])),
+        None
+    );
+    assert_eq!(
+        disable(&mut guard),
+        StrategyDisable::Conflict,
+        "foreign receipt"
+    );
+
+    // Matched, but the published state still runs: the latch stays, the UID is spent.
+    assert_eq!(
+        guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(true), Some(&[10, 20])),
+        Some(false)
+    );
+    assert_eq!(disable(&mut guard), StrategyDisable::Conflict);
+    assert_eq!(
+        guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(false), Some(&[])),
+        None
+    );
+
+    // A fresh Stop whose receipt arrives with the engine stopped releases the latch.
+    handle_strategies_action(&wire, &mut guard, CORE, &[], Some(false));
+    assert_eq!(
+        guard.observe_start_stop_ack(STOP_REQUEST_UID, Some(false), Some(&[])),
+        Some(false)
+    );
+    assert!(!guard.stopping);
 }

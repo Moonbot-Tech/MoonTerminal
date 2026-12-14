@@ -184,6 +184,9 @@ pub(super) struct ReportData {
     pub(super) filter: Arc<ReportFilter>,
     pub(super) rows: Vec<Vec<Value>>,
     pub(super) core_uids: Vec<u64>,
+    /// Report database epoch per core at the moment these rows were read; a hide/restore of rows
+    /// selected here carries it so the core can refuse it once its database changed.
+    pub(super) epochs: std::collections::HashMap<u64, i32>,
     /// Stable semantic identity parallel to `rows`; malformed legacy rows without `id` are `None`
     /// and remain unselectable rather than receiving an index-based identity that can drift.
     pub(super) row_keys: Vec<Option<selection::ReportRowKey>>,
@@ -365,6 +368,7 @@ fn run_report_query(
             filter: Arc::new(filter.clone()),
             rows: table.rows,
             core_uids: table.core_uids,
+            epochs: table.epochs,
             row_keys,
             totals: totals.quotes,
             open: totals.open,
@@ -634,7 +638,12 @@ impl ReportPanel {
                                 this.available_strategy_keys = available;
                                 this.last_strategy_scope = Some(strategy_scope);
                             }
-                            this.selection.retain_visible(&data.row_keys);
+                            let kept = selection::keys_under_same_epoch(
+                                this.data.data().map(|previous| &previous.epochs),
+                                &data.row_keys,
+                                &data.epochs,
+                            );
+                            this.selection.retain_visible(&kept);
                             if metadata_changed {
                                 this.queue_strategy_select_sync(true, cx);
                             }

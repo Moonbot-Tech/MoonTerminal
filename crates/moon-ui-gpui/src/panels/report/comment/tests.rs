@@ -39,6 +39,7 @@ fn fixture() -> (Vec<String>, ReportData) {
             filter: Default::default(),
             rows,
             core_uids,
+            epochs: Default::default(),
             row_keys,
             open: db::OpenPositions::default(),
             totals: db::QuoteBreakdown {

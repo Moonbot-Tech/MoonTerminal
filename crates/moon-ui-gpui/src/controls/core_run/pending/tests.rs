@@ -9,6 +9,8 @@ fn state(started: Option<bool>, trading: Option<bool>) -> CoreRunState {
         auto_detect: None,
         trading,
         trading_confirmed: trading.is_some(),
+        trading_acks: 0,
+        trading_ack_start: None,
     }
 }
 
@@ -17,7 +19,13 @@ fn state(started: Option<bool>, trading: Option<bool>) -> CoreRunState {
 fn an_intent_waits_for_the_state_it_asked_for() {
     let now = Instant::now();
     let mut pending = RunPending::default();
-    pending.arm(7, RunAsk::Trading(true), RunKey::Core(7), now);
+    pending.arm(
+        7,
+        RunAsk::Trading(true),
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
 
     assert_eq!(
         pending
@@ -38,7 +46,13 @@ fn an_intent_waits_for_the_state_it_asked_for() {
 fn an_unconfirmed_value_does_not_answer() {
     let now = Instant::now();
     let mut pending = RunPending::default();
-    pending.arm(7, RunAsk::Trading(true), RunKey::Core(7), now);
+    pending.arm(
+        7,
+        RunAsk::Trading(true),
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
 
     let mut stale = state(None, Some(true));
     stale.trading_confirmed = false;
@@ -56,8 +70,20 @@ fn an_unconfirmed_value_does_not_answer() {
 fn the_halves_are_independent() {
     let now = Instant::now();
     let mut pending = RunPending::default();
-    pending.arm(7, RunAsk::Restart, RunKey::Core(7), now);
-    pending.arm(7, RunAsk::Trading(false), RunKey::Core(7), now);
+    pending.arm(
+        7,
+        RunAsk::Restart,
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
+    pending.arm(
+        7,
+        RunAsk::Trading(false),
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
 
     // The strategy engine answered; the runtime has not.
     let answered_trading = state(Some(false), Some(false));
@@ -78,7 +104,13 @@ fn the_halves_are_independent() {
 fn unanswered_intent_expires() {
     let now = Instant::now();
     let mut pending = RunPending::default();
-    pending.arm(7, RunAsk::Restart, RunKey::Core(7), now);
+    pending.arm(
+        7,
+        RunAsk::Restart,
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
     let waiting = state(Some(false), None);
 
     let almost = now + PENDING_TIMEOUT - Duration::from_millis(1);
@@ -109,8 +141,20 @@ fn unknown_core_is_not_pending() {
 fn rearming_replaces_the_ask() {
     let now = Instant::now();
     let mut pending = RunPending::default();
-    pending.arm(7, RunAsk::Trading(true), RunKey::Core(7), now);
-    pending.arm(7, RunAsk::Trading(false), RunKey::Core(7), now);
+    pending.arm(
+        7,
+        RunAsk::Trading(true),
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
+    pending.arm(
+        7,
+        RunAsk::Trading(false),
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
     assert_eq!(
         pending
             .active(7, RunHalf::Trading, state(None, Some(true)), now)
@@ -127,7 +171,13 @@ fn revision_tracks_register_changes() {
     let mut pending = RunPending::default();
     let start = pending.rev();
 
-    pending.arm(7, RunAsk::Restart, RunKey::Core(7), now);
+    pending.arm(
+        7,
+        RunAsk::Restart,
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
     let armed = pending.rev();
     assert_ne!(armed, start);
 
@@ -145,7 +195,13 @@ fn revision_tracks_register_changes() {
 fn a_sweep_that_leaves_entries_releases_its_claim() {
     let now = Instant::now();
     let mut pending = RunPending::default();
-    pending.arm(1, RunAsk::Restart, RunKey::Core(7), now);
+    pending.arm(
+        1,
+        RunAsk::Restart,
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
     assert!(pending.claim_sweep(), "the first press schedules the sweep");
     assert!(
         !pending.claim_sweep(),
@@ -157,6 +213,7 @@ fn a_sweep_that_leaves_entries_releases_its_claim() {
         2,
         RunAsk::Trading(true),
         RunKey::Section(0),
+        CoreRunState::default(),
         now + PENDING_TIMEOUT - Duration::from_secs(2),
     );
 
@@ -181,7 +238,13 @@ fn a_sweep_that_leaves_entries_releases_its_claim() {
 fn an_ask_remembers_which_control_sent_it() {
     let now = Instant::now();
     let mut pending = RunPending::default();
-    pending.arm(7, RunAsk::Trading(true), RunKey::Core(7), now);
+    pending.arm(
+        7,
+        RunAsk::Trading(true),
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
     assert_eq!(
         pending
             .active(7, RunHalf::Trading, state(None, Some(false)), now)
@@ -189,7 +252,13 @@ fn an_ask_remembers_which_control_sent_it() {
         Some(RunKey::Core(7))
     );
 
-    pending.arm(7, RunAsk::Trading(true), RunKey::Section(2), now);
+    pending.arm(
+        7,
+        RunAsk::Trading(true),
+        RunKey::Section(2),
+        CoreRunState::default(),
+        now,
+    );
     let from = pending
         .active(7, RunHalf::Trading, state(None, Some(false)), now)
         .map(|ask| ask.from);
@@ -210,8 +279,20 @@ fn an_ask_remembers_which_control_sent_it() {
 fn auto_detect_waits_on_its_own_key() {
     let now = Instant::now();
     let mut pending = RunPending::default();
-    pending.arm(7, RunAsk::Restart, RunKey::Core(7), now);
-    pending.arm(7, RunAsk::AutoDetect(true), RunKey::Core(7), now);
+    pending.arm(
+        7,
+        RunAsk::Restart,
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
+    pending.arm(
+        7,
+        RunAsk::AutoDetect(true),
+        RunKey::Core(7),
+        CoreRunState::default(),
+        now,
+    );
 
     let stopped_and_passive = CoreRunState {
         online: true,
@@ -220,6 +301,8 @@ fn auto_detect_waits_on_its_own_key() {
         auto_detect: Some(false),
         trading: None,
         trading_confirmed: false,
+        trading_acks: 0,
+        trading_ack_start: None,
     };
     assert_eq!(
         pending
@@ -255,4 +338,49 @@ fn auto_detect_waits_on_its_own_key() {
         Some(RunAsk::AutoDetect(true)),
         "AutoDetect travels in the runtime-state command, so that is the confirmation it needs"
     );
+}
+
+/// A Start/Stop receipt (MoonBot 7.74 F6+) answers the trading ask even when the engine state did
+/// not move; with no receipt (an older core) the ask still waits for the state, as before.
+#[test]
+fn a_matching_receipt_answers_a_trading_ask() {
+    let now = Instant::now();
+    let mut pending = RunPending::default();
+    pending.arm(
+        7,
+        RunAsk::Trading(true),
+        RunKey::Core(7),
+        CoreRunState {
+            trading_acks: 3,
+            ..state(None, Some(false))
+        },
+        now,
+    );
+    let unchanged = CoreRunState {
+        trading_acks: 3,
+        ..state(None, Some(false))
+    };
+    assert!(
+        pending
+            .active(7, RunHalf::Trading, unchanged, now)
+            .is_some(),
+        "no receipt yet: still waiting"
+    );
+    let stop_receipt = CoreRunState {
+        trading_acks: 4,
+        trading_ack_start: Some(false),
+        ..state(None, Some(false))
+    };
+    assert!(
+        pending
+            .active(7, RunHalf::Trading, stop_receipt, now)
+            .is_some(),
+        "a Stop's receipt never answers a Start"
+    );
+    let receipted = CoreRunState {
+        trading_acks: 4,
+        trading_ack_start: Some(true),
+        ..state(None, Some(false))
+    };
+    assert_eq!(pending.active(7, RunHalf::Trading, receipted, now), None);
 }

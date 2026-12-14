@@ -45,28 +45,6 @@ fn kind() -> SchemaKind {
     }
 }
 
-/// `strategies/tree/ops.rs::split_folder_names` keeps every distinct folder name that MoonBot
-/// will split, in the order the planned destinations first expose it.
-///
-/// Plausible edit this catches: dropping the `seen` set while collecting warning names. The
-/// create warning would repeat one folder for every pasted strategy and obscure the actionable
-/// folder name. Warning on a literal backslash would also flag a valid destination.
-#[test]
-fn split_folder_names_warns_once_per_embedded_slash() {
-    let paths = [
-        "Dest/Research / Deep",
-        "Other/Research / Deep",
-        "A/B",
-        r"Dest/Research \ Deep",
-        "Dest/Market / Review",
-    ];
-
-    assert_eq!(
-        split_folder_names(paths),
-        vec!["Research / Deep", "Market / Review"]
-    );
-}
-
 #[test]
 fn rows_under_includes_nested() {
     let rows = vec![

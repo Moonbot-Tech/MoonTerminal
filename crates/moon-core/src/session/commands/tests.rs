@@ -468,3 +468,48 @@ fn market_session_reset_refuses_an_empty_market_and_an_offline_core() {
         "a refused reset must not reach the queue: {kinds:?}"
     );
 }
+
+/// A hide/restore whose rows carry no report database epoch cannot be bound to a database
+/// (MoonBot 7.74 F6+ rejects it), so it is refused before reaching the feed with an error the
+/// Report panel recognises; a selection with an epoch is queued.
+#[test]
+fn a_report_hide_without_an_epoch_is_refused_before_sending() {
+    let session = fixture(false, "");
+    let refused = session
+        .set_report_rows_deleted_ids(CORE, 0, true, vec![10, 11])
+        .expect_err("epoch 0 must not send");
+    assert!(refused.is::<ReportEpochMissing>());
+    assert!(
+        session
+            .hide_report_rows_for_purge(CORE, 0, vec![10])
+            .expect_err("purge also requires a checkpoint")
+            .is::<ReportEpochMissing>()
+    );
+    session
+        .set_report_rows_deleted_ids(CORE, -7, false, vec![10, 11])
+        .expect("a negative epoch is a valid database identity");
+    let purge = session
+        .hide_report_rows_for_purge(CORE, -7, vec![12])
+        .unwrap();
+    let (_, queued, _) = session
+        ._attempts
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the retry loop's second attempt drains the queue");
+    let sent: Vec<_> = queued
+        .iter()
+        .filter_map(|q| match &q.cmd {
+            crate::feed::CoreCmd::SetReportRowsDeleted {
+                epoch,
+                deleted,
+                awaited,
+                ticket,
+                ..
+            } => Some((*epoch, *deleted, *awaited, *ticket)),
+            _ => None,
+        })
+        .collect();
+    // Neither epoch-zero request left, and only the purge has a waiter.
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!((sent[0].0, sent[0].1, sent[0].2), (-7, false, false));
+    assert_eq!(sent[1], (-7, true, true, purge));
+}
