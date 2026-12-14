@@ -157,6 +157,51 @@ fn log_sync(server_id: u64, action: &str, outcome: ops::SyncOutcome) {
     }
 }
 
+/// Hide/restore batches this connection sent, by request UID, mapped to the caller's ticket.
+///
+/// A request is split into batches by the library, each with its own UID; the core echoes or
+/// rejects each one. A ticket is confirmed once every batch echoed back, and rejected on the first
+/// rejection. Per connection: a lost connection answers nothing, so the map is reset with it.
+#[derive(Default)]
+pub(super) struct ReportRowTickets {
+    batches: std::collections::HashMap<u64, u64>,
+    pending: std::collections::HashMap<u64, usize>,
+}
+
+impl ReportRowTickets {
+    /// Record the batches one request left as.
+    pub(super) fn sent(&mut self, ticket: u64, uids: impl IntoIterator<Item = u64>) {
+        for uid in uids {
+            self.batches.insert(uid, ticket);
+            *self.pending.entry(ticket).or_default() += 1;
+        }
+    }
+
+    /// One batch echoed back. Returns the ticket once all its batches have.
+    pub(super) fn confirmed(&mut self, uid: u64) -> Option<u64> {
+        let ticket = self.batches.remove(&uid)?;
+        let left = self.pending.get_mut(&ticket)?;
+        *left -= 1;
+        (*left == 0).then(|| {
+            self.pending.remove(&ticket);
+            ticket
+        })
+    }
+
+    /// One batch was rejected. Returns its ticket, now settled, the first time only.
+    pub(super) fn rejected(&mut self, uid: u64) -> Option<u64> {
+        let ticket = self.batches.remove(&uid)?;
+        self.pending.remove(&ticket)?;
+        self.batches.retain(|_, t| *t != ticket);
+        Some(ticket)
+    }
+
+    /// Forget every outstanding batch; their answers can no longer arrive.
+    pub(super) fn connection_changed(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// A published SDK view can lag commands on the runtime queue. Keep their outstanding
 /// effects per connection so an automatic Start cannot overtake another window's Stop
 /// or apply checkbox changes that have yet to appear in the snapshot.
@@ -544,6 +589,7 @@ pub(super) fn drain_commands(
     chart_text: &mut ChartTextWanted,
     market_probes: &mut super::market_probes::MarketProbes,
     trace_asks: &mut Vec<i64>,
+    report_tickets: &mut ReportRowTickets,
     ready_since: Option<std::time::Instant>,
     strategy_proof: crate::automation::StrategyProofs<'_>,
 ) -> CommandDrain {
@@ -977,6 +1023,7 @@ pub(super) fn drain_commands(
             }
             Ok(CoreCmd::SetReportRowsDeleted {
                 epoch,
+                ticket,
                 deleted,
                 ranges,
                 singles,
@@ -990,11 +1037,14 @@ pub(super) fn drain_commands(
                 {
                     // Each batch carries this epoch; a core whose report database changed since
                     // answers `RowsChangeRejected`, surfaced to the user by the event loop.
-                    Ok(batches) => log::info!(
-                        "core {} set report rows deleted={deleted} epoch={epoch} -> {} батч(ей)",
-                        crate::feed::core_label(server.id),
-                        batches.len()
-                    ),
+                    Ok(batches) => {
+                        report_tickets.sent(ticket, batches.iter().map(|b| b.request_uid));
+                        log::info!(
+                            "core {} set report rows deleted={deleted} epoch={epoch} -> {} батч(ей)",
+                            crate::feed::core_label(server.id),
+                            batches.len()
+                        );
+                    }
                     Err(error) => {
                         log::warn!(
                             "core {} set_rows_deleted failed: {error}",

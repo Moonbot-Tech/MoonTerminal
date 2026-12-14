@@ -780,6 +780,9 @@ pub enum CoreCmd {
         /// Report database epoch the rows were selected under (MoonBot 7.74 F6+): the core
         /// rejects the batch if its report database has changed since. Never zero.
         epoch: i32,
+        /// Caller's ticket for this request: the core's confirmation or rejection of its batches
+        /// is published per ticket (`FeedMsg::ReportRowsOutcome`).
+        ticket: u64,
         deleted: bool,
         ranges: Vec<moonproto::ReportRecIdRange>,
         singles: Vec<i64>,

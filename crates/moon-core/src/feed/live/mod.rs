@@ -461,6 +461,7 @@ pub(super) fn run(
     // public snapshot can lag these commands, so conditional destructive actions check both.
     let mut strategy_placements = PlacementGuard::new();
     let mut selection_guard = commands::SelectionGuard::default();
+    let mut report_tickets = commands::ReportRowTickets::default();
     let mut strat_db_initial = true;
     // Last HyperLiquid quota written to `channels.hl_limit`, so the channel reports the value the
     // snapshot HOLDS and not only the moments it changes. `None` means nothing written yet.
@@ -600,6 +601,7 @@ pub(super) fn run(
             chart_text,
             &mut market_probes,
             &mut trace_asks,
+            &mut report_tickets,
             ready_since,
             crate::automation::StrategyProofs {
                 runtime: station_proofs.runtime(),
@@ -889,6 +891,7 @@ pub(super) fn run(
                     | LifecycleEvent::Disconnected
             ) {
                 selection_guard.connection_changed();
+                report_tickets.connection_changed();
                 boundary_pass = true;
             }
             if station.is_some() {
@@ -2839,6 +2842,12 @@ pub(super) fn run(
                         request_uid,
                         current_epoch,
                     }) => {
+                        if let Some(ticket) = report_tickets.rejected(*request_uid) {
+                            let _ = tx.send(FeedMsg::ReportRowsOutcome {
+                                ticket,
+                                confirmed: false,
+                            });
+                        }
                         log::warn!(
                             "core {} отклонило скрытие/восстановление сделок uid={request_uid}: \
                              база отчёта сменилась или не проверена (epoch={current_epoch:?})",
@@ -2854,6 +2863,15 @@ pub(super) fn run(
                         ]));
                     }
                     Event::Report(rev) if server.feed.reports => {
+                        // The echo of this terminal's own batch confirms its request.
+                        if let ReportEvent::RowsDeleted(change) = rev {
+                            if let Some(ticket) = report_tickets.confirmed(change.request_uid) {
+                                let _ = tx.send(FeedMsg::ReportRowsOutcome {
+                                    ticket,
+                                    confirmed: true,
+                                });
+                            }
+                        }
                         // The trace store's three inputs, read off the same events the replica
                         // writer gets and independent of whether that writer is running: a closed
                         // row's traces are worth keeping even when the replica file is not.

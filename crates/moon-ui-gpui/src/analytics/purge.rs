@@ -121,6 +121,8 @@ impl PurgeMode {
             (_, PurgeFail::Conflict) => "analytics.purge.selection_conflict",
             (_, PurgeFail::LastActive) => "analytics.purge.last_active",
             (_, PurgeFail::CoreLost) => "analytics.purge.core_lost",
+            // The Report's own words: refresh and select the deals again.
+            (_, PurgeFail::ReportChanged) => "report.selection.changed",
         }
     }
 }
@@ -208,6 +210,50 @@ pub(super) enum PurgeFail {
     Confirm,
     /// The core dropped off before the step could be sent.
     CoreLost,
+    /// The core rejected the hide because its report database changed after the rows were read
+    /// (MoonBot 7.74 F6+), or the local replica was replaced while waiting: nothing is confirmed.
+    ReportChanged,
+}
+
+/// What one look at a pending hide concludes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HideVerdict {
+    /// Nothing decisive yet.
+    Wait,
+    /// The core confirmed the request.
+    Done,
+    /// The core rejected it, or the replica now belongs to another report database.
+    Rejected,
+}
+
+/// Decide a pending hide from the core's answer to its ticket and, failing that, the replica.
+///
+/// The ticket's outcome (MoonBot 7.74 F6+) decides first: a rejection is never read as success,
+/// whatever the replica shows. Without one (an older core, or the echo still in flight) the sent ids
+/// leaving the replica count as done only while the replica still has the epoch they were read
+/// under: a replica rebuilt from another report database loses them without any confirmation.
+///
+/// Args:
+///     outcome: `SessionManager::report_rows_outcome` for this request's ticket.
+///     sent_epoch: Report epoch the ids were read and sent under.
+///     read: The replica's addressable ids and epoch, when it was re-read on this look.
+///     sent: The ids the request carried.
+pub(super) fn hide_verdict(
+    outcome: Option<bool>,
+    sent_epoch: i32,
+    read: Option<(&[i64], i32)>,
+    sent: &std::collections::HashSet<i64>,
+) -> HideVerdict {
+    match outcome {
+        Some(true) => return HideVerdict::Done,
+        Some(false) => return HideVerdict::Rejected,
+        None => {}
+    }
+    match read {
+        Some((_, epoch)) if epoch != sent_epoch => HideVerdict::Rejected,
+        Some((left, _)) if !left.iter().any(|id| sent.contains(id)) => HideVerdict::Done,
+        _ => HideVerdict::Wait,
+    }
 }
 
 /// A feed submission and the core's two acknowledgements can arrive in any order.
@@ -492,6 +538,17 @@ impl PurgeRun {
             .unwrap_or(0)
     }
 
+    /// The core's answer to one hide request of this purge, `None` while undecided.
+    fn report_rows_outcome(&self, cx: &mut AsyncApp, ticket: u64) -> Option<bool> {
+        self.with_view(cx, |view, cx| {
+            view.backend
+                .read(cx)
+                .session
+                .report_rows_outcome(self.core_uid, ticket)
+        })
+        .flatten()
+    }
+
     /// Publish the step the sequence is entering after revalidating scope and connectivity.
     ///
     /// Args:
@@ -653,10 +710,11 @@ impl PurgeRun {
             // see no further commit, never re-read, and report a timeout for rows the core had
             // already cleared.
             let baseline = self.report_generation(cx);
-            self.send(cx, step, |session| {
+            let ticket = self.send(cx, step, |session| {
                 session.set_report_rows_deleted_ids(self.core_uid, epoch, true, ids)
             })?;
-            self.await_rows_gone(cx, step, &sent, baseline).await?;
+            self.await_rows_gone(cx, step, &sent, (ticket, epoch), baseline)
+                .await?;
         }
         Ok(())
     }
@@ -672,22 +730,25 @@ impl PurgeRun {
         }
         let sent: std::collections::HashSet<i64> = ids.iter().copied().collect();
         let baseline = self.report_generation(cx);
-        self.send(cx, PurgeStep::Rows, |session| {
-            session.set_report_rows_deleted_ids(self.core_uid, self.exact_epoch, true, ids)
+        let epoch = self.exact_epoch;
+        let ticket = self.send(cx, PurgeStep::Rows, |session| {
+            session.set_report_rows_deleted_ids(self.core_uid, epoch, true, ids)
         })?;
-        self.await_rows_gone(cx, PurgeStep::Rows, &sent, baseline)
+        self.await_rows_gone(cx, PurgeStep::Rows, &sent, (ticket, epoch), baseline)
             .await
     }
 
     /// Wait until none of `sent` is addressable any more.
     ///
-    /// The core commits the batch and echoes it back, and that echo is what clears the rows
-    /// locally — so those ids leaving the replica IS the confirmation.
+    /// The core's confirmation or rejection of this request's ticket decides first; without one,
+    /// the ids leaving a replica still on the same report epoch is the confirmation
+    /// ([`hide_verdict`]).
     ///
     /// Args:
     ///     cx: Async application context used for workspace and report reads.
     ///     step: Purge step whose confirmation is awaited.
     ///     sent: Exact record ids queued by the completed atomic send.
+    ///     request: The send's ticket and the report epoch its ids were read under.
     ///     baseline: Report generation observed before that send.
     ///
     /// Returns:
@@ -697,8 +758,10 @@ impl PurgeRun {
         cx: &mut AsyncApp,
         step: PurgeStep,
         sent: &std::collections::HashSet<i64>,
+        request: (u64, i32),
         baseline: u64,
     ) -> Result<(), PurgeStop> {
+        let (ticket, sent_epoch) = request;
         // Wall-clock, because a slow scan advances no counter of its own.
         let deadline = Instant::now() + STEP_TIMEOUT;
         let mut seen_generation = baseline;
@@ -711,14 +774,21 @@ impl PurgeRun {
             // Re-reading costs a scan of this core's history, so only look when something was
             // committed since the last look. The counter is global to the reports writer, so this
             // thins the reads rather than making them exact.
+            let outcome = self.report_rows_outcome(cx, ticket);
             let generation = self.report_generation(cx);
-            if generation == seen_generation {
-                continue;
-            }
-            seen_generation = generation;
-            let (left, _) = self.rec_ids(cx, step).await?;
-            if !left.iter().any(|id| sent.contains(id)) {
-                return Ok(());
+            let read = if outcome.is_none() && generation != seen_generation {
+                seen_generation = generation;
+                Some(self.rec_ids(cx, step).await?)
+            } else {
+                None
+            };
+            let read = read.as_ref().map(|(left, epoch)| (left.as_slice(), *epoch));
+            match hide_verdict(outcome, sent_epoch, read, sent) {
+                HideVerdict::Done => return Ok(()),
+                HideVerdict::Rejected => {
+                    return Err(PurgeStop::Failed(step, PurgeFail::ReportChanged));
+                }
+                HideVerdict::Wait => {}
             }
         }
     }

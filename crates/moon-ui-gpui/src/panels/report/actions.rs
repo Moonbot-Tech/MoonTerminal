@@ -1224,7 +1224,7 @@ impl ReportPanel {
                     .session
                     .set_report_rows_deleted_ids(core_uid, epoch, deleted, rec_ids)
                 {
-                    Ok(()) => queued += count,
+                    Ok(_ticket) => queued += count,
                     Err(error) if error.is::<moon_core::session::ReportEpochMissing>() => {
                         epoch_missing = true;
                     }

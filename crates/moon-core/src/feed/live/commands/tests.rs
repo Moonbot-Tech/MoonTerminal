@@ -217,3 +217,31 @@ fn chart_text_repeats_wait_for_the_repair_deadline() {
     assert!(wanted.wants("CCC-BBB".into(), false, heartbeat));
     assert_eq!(wanted.repair_wait(heartbeat), None);
 }
+
+/// A hide/restore ticket settles only on its own batches: a rejection of another ticket's batch
+/// leaves it untouched, it is confirmed once every batch echoed back, and its first rejected batch
+/// settles it as rejected exactly once.
+#[test]
+fn report_row_tickets_settle_only_on_their_own_batches() {
+    let mut tickets = super::ReportRowTickets::default();
+    tickets.sent(1, [100, 101]);
+    tickets.sent(2, [200]);
+    assert_eq!(tickets.rejected(200), Some(2), "ticket Y rejected");
+    assert_eq!(
+        tickets.confirmed(100),
+        None,
+        "ticket X waits for its second batch"
+    );
+    assert_eq!(tickets.confirmed(101), Some(1), "ticket X confirmed");
+    tickets.sent(3, [300, 301]);
+    assert_eq!(tickets.rejected(300), Some(3));
+    assert_eq!(tickets.rejected(301), None, "settled once");
+    assert_eq!(tickets.confirmed(999), None, "a foreign echo");
+    tickets.sent(4, [400]);
+    tickets.connection_changed();
+    assert_eq!(
+        tickets.confirmed(400),
+        None,
+        "a lost connection answers nothing"
+    );
+}

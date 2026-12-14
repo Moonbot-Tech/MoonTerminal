@@ -558,6 +558,9 @@ pub struct CoreData {
     /// Counts the core's receipts for this terminal's Start/Stop commands (`FeedMsg::StartStopAck`).
     /// A run control waiting on a Start/Stop is answered once this moves past its value at the press.
     pub start_stop_acks: u64,
+    /// The latest decided hide/restore requests of this terminal, `(ticket, confirmed)`, oldest
+    /// first and bounded: a waiting caller reads its own ticket here.
+    pub report_rows_outcomes: VecDeque<(u64, bool)>,
     /// Direction of the latest of those receipts (`true` = Start), `None` before the first.
     pub start_stop_ack_start: Option<bool>,
     /// Whether the CURRENT connection has reported the runtime state.
@@ -851,6 +854,7 @@ impl CoreData {
             runtime_state_rev: 0,
             strategies_running_rev: 0,
             start_stop_acks: 0,
+            report_rows_outcomes: VecDeque::new(),
             start_stop_ack_start: None,
             runtime_state_confirmed: false,
             strategies_running_confirmed: false,
@@ -1561,6 +1565,14 @@ impl CoreData {
                 self.strategies = strategies;
                 self.refresh_strategy_activity();
                 self.strategies_rev = self.strategies_rev.wrapping_add(1);
+            }
+            FeedMsg::ReportRowsOutcome { ticket, confirmed } => {
+                // A purge waits on a handful of tickets at most; 64 keeps every live one.
+                if self.report_rows_outcomes.len() >= 64 {
+                    self.report_rows_outcomes.pop_front();
+                }
+                self.report_rows_outcomes.push_back((ticket, confirmed));
+                self.sys_rev = self.sys_rev.wrapping_add(1);
             }
             FeedMsg::StartStopAck { start } => {
                 self.start_stop_acks = self.start_stop_acks.wrapping_add(1);

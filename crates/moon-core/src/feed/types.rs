@@ -322,6 +322,13 @@ pub enum FeedMsg {
     StrategiesRunning(bool, Option<std::sync::Arc<[u64]>>),
     /// The core executed this terminal's latest Start/Stop: its receipt (MoonBot 7.74 F6+) matched
     /// the command's request UID. Says nothing about what is running; older cores never send it.
+    /// The core decided a hide/restore request of this terminal (MoonBot 7.74 F6+): every batch of
+    /// `ticket` echoed back under its request UID (`confirmed`), or one was rejected because the
+    /// report database changed. Older cores answer neither.
+    ReportRowsOutcome {
+        ticket: u64,
+        confirmed: bool,
+    },
     StartStopAck {
         /// Whether the receipted command was a Start (`false`: a Stop).
         start: bool,

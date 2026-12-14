@@ -1077,6 +1077,10 @@ impl SessionManager {
     ///
     /// `epoch` is the report database epoch the rows were read under; zero (no checkpoint) cannot
     /// authorize a change, so nothing is sent and [`ReportEpochMissing`] is returned.
+    ///
+    /// Returns the request's ticket: [`Self::report_rows_outcome`] answers for it once the core
+    /// confirmed or rejected every batch (MoonBot 7.74 F6+). An empty selection sends nothing and
+    /// returns ticket `0`, which never gets an outcome.
     pub fn set_report_rows_deleted(
         &self,
         core: CoreId,
@@ -1084,23 +1088,43 @@ impl SessionManager {
         deleted: bool,
         ranges: Vec<moonproto::ReportRecIdRange>,
         singles: Vec<i64>,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         if ranges.is_empty() && singles.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         if epoch == 0 {
             return Err(ReportEpochMissing.into());
         }
+        static NEXT_TICKET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let ticket = NEXT_TICKET.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.send_core_cmd(
             core,
             CoreCmd::SetReportRowsDeleted {
                 epoch,
+                ticket,
                 deleted,
                 ranges,
                 singles,
             },
             "set report rows deleted",
-        )
+        )?;
+        Ok(ticket)
+    }
+
+    /// The core's answer to one hide/restore request: `Some(true)` once every batch echoed back,
+    /// `Some(false)` once one was rejected because the report database changed, `None` while
+    /// undecided — or forever on a core older than MoonBot 7.74 F6, which answers neither.
+    ///
+    /// Args:
+    ///     core: Core the request went to.
+    ///     ticket: Value [`Self::set_report_rows_deleted`] returned.
+    pub fn report_rows_outcome(&self, core: CoreId, ticket: u64) -> Option<bool> {
+        self.store()
+            .core(core)?
+            .report_rows_outcomes
+            .iter()
+            .find(|(t, _)| *t == ticket)
+            .map(|(_, confirmed)| *confirmed)
     }
 
     /// Ask `core` for the archived order traces of one closed report row.
@@ -1144,7 +1168,7 @@ impl SessionManager {
         epoch: i32,
         deleted: bool,
         mut rec_ids: Vec<i64>,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         let (ranges, singles) = super::rec_ranges::compress_rec_ids(&mut rec_ids);
         self.set_report_rows_deleted(core, epoch, deleted, ranges, singles)
     }

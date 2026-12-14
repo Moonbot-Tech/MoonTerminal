@@ -329,3 +329,39 @@ fn whole_purge_waits_for_strategy_removal_before_hiding_reports() {
     let rows = run.find("self.purge_rows(cx, PurgeStep::Rows)").unwrap();
     assert!(activity < delete && delete < confirmed && confirmed < rows);
 }
+
+/// A purge hide ends Done only on the core's confirmation of ITS ticket, or on its ids leaving a
+/// replica still on the epoch they were read under; a rejection or a replica rebuilt from another
+/// report database never reads as success (MoonBot 7.74 F6+).
+#[test]
+fn a_rejected_or_reset_hide_never_reads_as_done() {
+    use super::{HideVerdict, hide_verdict};
+    let sent: std::collections::HashSet<i64> = [10, 11].into_iter().collect();
+    // Ticket X rejected: failed, even though the ids are gone from the replica.
+    assert_eq!(
+        hide_verdict(Some(false), 5, Some((&[], 5)), &sent),
+        HideVerdict::Rejected
+    );
+    // A rejection for another ticket leaves this one undecided: nothing read yet, keep waiting.
+    assert_eq!(hide_verdict(None, 5, None, &sent), HideVerdict::Wait);
+    assert_eq!(
+        hide_verdict(None, 5, Some((&[10], 5)), &sent),
+        HideVerdict::Wait
+    );
+    // Ticket X confirmed: done, as today.
+    assert_eq!(hide_verdict(Some(true), 5, None, &sent), HideVerdict::Done);
+    // An older core (no outcome): the ids leaving the same-epoch replica confirm it.
+    assert_eq!(
+        hide_verdict(None, 5, Some((&[12], 5)), &sent),
+        HideVerdict::Done
+    );
+    // The replica was rebuilt from another report database: the ids vanished unconfirmed.
+    assert_eq!(
+        hide_verdict(None, 5, Some((&[], 6)), &sent),
+        HideVerdict::Rejected
+    );
+    assert_eq!(
+        PurgeMode::RowsOnly.failure_key(PurgeFail::ReportChanged),
+        "report.selection.changed"
+    );
+}

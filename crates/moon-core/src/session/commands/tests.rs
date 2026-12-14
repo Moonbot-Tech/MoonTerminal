@@ -494,6 +494,7 @@ fn a_report_hide_without_an_epoch_is_refused_before_sending() {
                 deleted,
                 ranges,
                 singles,
+                ..
             } => Some((*epoch, *deleted, ranges.len(), singles.clone())),
             _ => None,
         })
