@@ -694,11 +694,18 @@ impl PurgeRun {
     /// Late report rows can arrive after strategy deletion. Each pass confirms just the ids
     /// it sent so a later pass can pick up trades that arrived during the wait.
     async fn purge_rows(&mut self, cx: &mut AsyncApp, step: PurgeStep) -> Result<(), PurgeStop> {
+        // Epoch the previous pass's ids were sent under: an empty read from a replica rebuilt under
+        // another report database is not a finished purge, its trades come back on resync.
+        let mut sent_epoch: Option<i32> = None;
         for pass in 0..PURGE_PASSES {
             let (ids, epoch) = self.rec_ids(cx, step).await?;
+            if sent_epoch.is_some_and(|sent| sent != epoch) {
+                return Err(PurgeStop::Failed(step, PurgeFail::ReportChanged));
+            }
             if ids.is_empty() {
                 return Ok(());
             }
+            sent_epoch = Some(epoch);
             if pass + 1 == PURGE_PASSES {
                 // The final pass only verifies the previous batches.
                 return Err(PurgeStop::Failed(step, PurgeFail::Confirm));
