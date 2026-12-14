@@ -278,14 +278,37 @@ impl Render for ReportPanel {
         // token into the textual report filter, backed by SQL `coin LIKE`, and requests a refresh.
         // Partial manual input still works; the popup is only a suggestion layer.
         let coin_popup = self.coin_popup_open.then(|| {
-            let results = {
+            // Suggest the coins of the cores whose trades this Report reads, not the whole
+            // group's (#1687): with one Auto core selected, another core's markets are coins the
+            // filter can never match here. An unscoped Report (empty list) keeps the group search.
+            // A sole core is named once above the rows, as the chart's own field does on Main.
+            let (results, server_context) = {
                 let b = self.backend.read(cx);
-                crate::controls::coin_search::search(
-                    b,
-                    &self.group,
-                    None,
-                    &self.coin.read(cx).value(),
-                )
+                let query = self.coin.read(cx).value();
+                let mut cores = self.query_core_uids(b);
+                if cores.is_empty() {
+                    let hits = crate::controls::coin_search::search(b, &self.group, None, &query);
+                    (hits, None)
+                } else {
+                    moon_core::session::core_order::CoreOrder::new(&b.config)
+                        .sort_by(&mut cores, |id| *id);
+                    let server = match cores.as_slice() {
+                        [core] => crate::controls::coin_search::single_server_context(
+                            b,
+                            &self.group,
+                            Some(&moon_core::config::ChartBucket::Core(*core)),
+                        )
+                        .map(|name| crate::display_text::flatten_lines(&name)),
+                        _ => None,
+                    };
+                    let hits = crate::controls::coin_search::search_in_cores(
+                        b,
+                        cores,
+                        &query,
+                        crate::controls::coin_search::COIN_SEARCH_LIMIT,
+                    );
+                    (hits, server)
+                }
             };
             let view = cx.entity();
             let view_expand = cx.entity();
@@ -302,7 +325,7 @@ impl Render for ReportPanel {
                 // to no core: a row resolves to the first core carrying the instrument, which is
                 // the row this list showed first before grouping.
                 None,
-                None,
+                server_context,
                 // No tabs: this field filters a report column and opens nothing.
                 None,
                 p,

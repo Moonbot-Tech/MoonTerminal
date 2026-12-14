@@ -1530,6 +1530,40 @@ fn restore_persisted_filters_changed_is_exactly_the_full_tuple_compare() {
     );
 }
 
+/// #1687: the coin field suggests the markets of the cores this Report reads, so one selected
+/// Auto core lists only its own coins, named once above the rows.
+///
+/// Mutations: searching the window group again (`coin_search::search(b, &self.group, ...)` for
+/// every scope), dropping the `query_core_uids` lookup, or passing `None` instead of the sole
+/// core's server context to the popup.
+#[test]
+fn report_coin_suggestions_follow_the_report_cores() {
+    let render = code_only(include_str!("render.rs"));
+    let body = braced_body(&render, "fn render(");
+    let popup_at = body
+        .find("let coin_popup = self.coin_popup_open.then(")
+        .expect("the Report keeps its coin popup");
+    let popup = &body[popup_at..];
+    let popup = &popup[..popup
+        .find("let coin_dismiss")
+        .expect("the dismiss layer follows the coin popup")];
+    let cores_at = popup
+        .find("self.query_core_uids(b)")
+        .expect("suggestions must read the cores the Report query reads");
+    assert!(
+        popup[cores_at..].contains("coin_search::search_in_cores("),
+        "a scoped Report must search only its own cores"
+    );
+    assert!(
+        popup.contains("coin_search::single_server_context("),
+        "a sole core must be named above the rows"
+    );
+    assert!(
+        popup.contains("server_context,"),
+        "the popup must receive the resolved server context"
+    );
+}
+
 /// Reverting `ReportPanel::query_core_uids` or `ReportPanel::scope_marker` to `workspace_scope`
 /// would let Report rows and their footer describe different scopes and misleadingly pair zero-of-zero with rows.
 #[test]
