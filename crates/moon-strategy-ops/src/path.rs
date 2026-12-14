@@ -3,9 +3,10 @@
 //! The encoding is MoonProto's (`moonproto::split_strategy_path` / `join_strategy_path`, MoonBot
 //! 7.74 F6+): `/` separates names only outside double quotes, a name holding `/` or `"` is quoted
 //! whole, and a `"` inside it is doubled. So `"EMA/USDT"` is ONE folder named `EMA/USDT`, while
-//! `EMA/USDT` is two. These helpers are the terminal's one splitter, shared by the desktop
+//! `EMA/USDT` is two. Decoding follows the library's `strategy_path` rule for the desktop
 //! Strategies window, Analytics and the Telegram Mini App; nothing infers folder boundaries from
-//! whitespace.
+//! whitespace. `quoted_prefix` is a borrowing matcher for the hot tree filter, held equivalent to
+//! [`split_path`] by `borrowed_prefix_matches_the_tree_even_on_malformed_paths`.
 
 /// Decodes a folder path into folder names; the root (empty path) has none.
 ///
