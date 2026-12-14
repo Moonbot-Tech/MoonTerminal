@@ -152,6 +152,14 @@ pub(crate) struct Shell {
     /// can move on its own in the Auto workspace, and a caption typed for one core must not land in
     /// another's slots when the field finally blurs.
     strat_slots_open: bool,
+    /// Width the header's last laid-out frame gave the manual-strategy cluster and the drag spacer
+    /// beside it, in logical pixels; `None` until the header has been laid out once.
+    ///
+    /// The quick-select buttons fit themselves against THIS rather than against an estimate of the
+    /// rest of the header: every other header section is rigid, so the layout engine already knows
+    /// exactly what is left, and a hand-kept reservation went stale the first time a section was
+    /// added without it (`terminal_chrome::strat_room_row`).
+    header_strat_room: Option<f32>,
     /// Sliders and fields for the TP/SL/leverage popups.
     ///
     /// They persist across renders. TP/SL seed and edit the group-local exit generation; leverage

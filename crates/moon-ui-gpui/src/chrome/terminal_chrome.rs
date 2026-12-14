@@ -56,6 +56,8 @@ fn gear_trigger() -> MoonButton {
 ///     core_settings_content: Lazily built content for the open core-settings popover.
 ///     quiet_settings_open: Whether the quiet-mode ("sleep") settings popover is open.
 ///     quiet_settings_content: Lazily built content for the open quiet-mode popover.
+///     strat_room: Width the previous frame laid the manual-strategy stretch out at
+///         ([`strat_room_row`]), `None` before the first layout.
 ///     chrome_width: Current window width used for responsive ticker visibility.
 ///     p: Active palette.
 ///     cx: Application context used to read state and build elements.
@@ -78,6 +80,7 @@ pub fn header(
     quiet_settings_content: Option<AnyElement>,
     strat_slot_menu: Option<(moon_core::session::CoreId, usize)>,
     strat_slots_open: bool,
+    strat_room: Option<f32>,
     chrome_width: f32,
     p: MoonPalette,
     cx: &App,
@@ -141,9 +144,6 @@ pub fn header(
     // — "this core's manual strategies" — and every caller decides for itself whether it has a
     // core to speak for. It cannot answer `None` on its own: it resolves through
     // `Backend::active_trade_core`, whose Overview fallback returns the group's FIRST core.
-    // The update button stands right of the strategy row, so the row stops at its CURRENT
-    // label's left edge instead of growing under it (#1191); zero while no version is offered.
-    let update_reserve_w = update_button::update_cluster_reserve_w(cx, &updater.read(cx).state());
     let manual = (!overview)
         .then(|| {
             crate::controls::manual_strategy_controls(
@@ -152,13 +152,13 @@ pub fn header(
                 &shell,
                 strat_slot_menu,
                 strat_slots_open,
-                chrome_width,
-                update_reserve_w,
+                strat_room,
                 p,
                 cx,
             )
         })
         .flatten();
+    let room_shell = shell.clone();
     h_flex()
         .w_full()
         // Keep the drawn chrome on the same tier-derived height as the window drag overlay at all
@@ -315,15 +315,16 @@ pub fn header(
         })
         // Shrinkable: the strategy summary inside truncates, so a long one yields space to the
         // right-hand readouts instead of pushing them off the window.
-        .children(manual.map(|ms| {
-            h_flex()
-                .min_w_0()
-                .gap(design::ui_px(cx, design::CHROME_GAP))
-                .items_center()
-                .child(design::chrome_divider(cx, p))
-                .child(ms)
-        }))
-        .child(
+        .child(strat_room_row(
+            manual.map(|ms| {
+                h_flex()
+                    .min_w_0()
+                    .gap(design::ui_px(cx, design::CHROME_GAP))
+                    .items_center()
+                    .child(design::chrome_divider(cx, p))
+                    .child(ms)
+                    .into_any_element()
+            }),
             // A dual role, both required: this is BOTH the `flex_1` spacer that pins the cluster
             // after it (ticker, clock, window buttons) to the right edge, AND the region that
             // drags the window by the empty part of the header. Swapping it for a plain
@@ -334,10 +335,18 @@ pub fn header(
                 .flex_1()
                 .min_w_0()
                 .flex(),
-        )
+            move |room, window, cx| {
+                if room_shell.update(cx, |shell, _| shell.set_header_strat_room(room)) {
+                    let shell = room_shell.clone();
+                    window.on_next_frame(move |_, cx| shell.update(cx, |_, cx| cx.notify()));
+                }
+            },
+            cx,
+        ))
         // The updater is a separate pre-ticker cluster: its coupled divider appears only with the
-        // button, preserving the right-edge ticker offset and leaving no empty separator. Its width
-        // is already inside the manual-strategy row's reservation above (`update_reserve_w`).
+        // button, preserving the right-edge ticker offset and leaving no empty separator. Being a
+        // rigid section outside `strat_room_row`, its CURRENT label is already out of the room the
+        // strategy buttons measure (#1191).
         .children(update_button::update_cluster(&updater, p, cx))
         // Ambient readouts are right-aligned: rate ticker, then the clock, then the window controls.
         .child(
@@ -396,6 +405,50 @@ pub fn header(
                     )
                 }),
         )
+}
+
+/// The header's one stretchable stretch: the manual-strategy cluster, then the drag spacer.
+///
+/// Every other section of the header row is rigid (`flex_none`), so this `flex_1` box is laid out
+/// at exactly what they leave — a width that does not depend on its own content: a zero flex basis
+/// and a zero minimum width on the box, and a shrinkable holder around the cluster, so an
+/// overflowing row overflows its holder instead of pushing the spacer out and being measured as
+/// room. After layout it reports that width through `on_room`, and the strategy buttons fit
+/// themselves against it on the next frame (`controls::manual_strat`).
+///
+/// It replaces a flat reservation for "the rest of the header" that the buttons used to subtract
+/// from the window width. That number could only be kept right by hand, and once a section was added
+/// beside it (the market badge, #1561) the buttons were budgeted room the header had already spent
+/// and drew over the ticker, the sleep switch and the clock.
+///
+/// Args:
+///     manual: The manual-strategy cluster with its leading divider, absent when there is none.
+///     spacer: The drag spacer that pins the right-hand cluster to the window edge.
+///     on_room: Receives the laid-out width, in logical pixels, after every prepaint, with the
+///         window so it can schedule the next frame.
+///     cx: Application context for the shared header gap.
+///
+/// Returns:
+///     The stretch, holding the cluster and the spacer at the header's own gap.
+fn strat_room_row(
+    manual: Option<AnyElement>,
+    spacer: impl IntoElement,
+    on_room: impl Fn(f32, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .items_center()
+        .gap(design::ui_px(cx, design::CHROME_GAP))
+        .on_children_prepainted(move |children, window, cx| {
+            if let (Some(first), Some(last)) = (children.first(), children.last()) {
+                on_room((last.right() - first.left()).as_f32(), window, cx);
+            }
+        })
+        .children(manual.map(|cluster| h_flex().min_w_0().child(cluster)))
+        .child(spacer)
 }
 
 /// Header badge for the visible core's emulator vs real trading mode.

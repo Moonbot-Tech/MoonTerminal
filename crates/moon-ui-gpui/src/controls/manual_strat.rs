@@ -89,26 +89,6 @@ const BTN_TEXT_WEIGHT: f32 = 500.0;
 const PILL_CHROME_W: f32 = 40.0;
 /// Reduced picker-pill label cap used once the button row has already dropped to zero buttons.
 const REDUCED_PILL_MAX_W: f32 = 120.0;
-/// Conservative reservation for the rest of the header (brand, the workspace-mode dropdown, core
-/// selector and its gear, balance, the strategy-parameter summary, the trailing spacer's minimum,
-/// and the ticker/quiet/clock/window-control cluster once visible) — sections this cluster does
-/// not own and cannot measure without touching them, the same reasoning `design::ticker_visible`
-/// uses for its own flat threshold rather than a live remainder. Needs an on-screen check. At
-/// design-reference scale like every other estimate below.
-///
-/// The workspace section grew when its compact toggle became a mode-naming dropdown
-/// (`chrome/terminal_chrome.rs::workspace_mode_selector`, fixed trigger); this reservation moved
-/// with it, because a budget that under-reserves lets THIS cluster claim room the header has
-/// already spent.
-///
-/// The quiet cluster grew with MoonUI's reviewed toggle scale: every tier moved up a step (`Sm`
-/// 28x16 -> 36x20, `Md` 36x20 -> 44x24) and the `Xs` tier went away, so Compact's toggle now snaps
-/// up to `Sm`. Compact is the worst of the three densities at +20 reference px of track and gap,
-/// and its label steps with the tier besides, from the old `Xs` 12px to `Sm`'s 14px — about 7px
-/// more on the widest locale ("Reposo"). One flat number covers all three densities, so it carries
-/// Compact's figure. The cluster itself needs no change: it renders at the live
-/// `chrome::quiet::header_quiet_width`, which reads the new metrics on its own.
-const HEADER_OTHER_SECTIONS_W: f32 = 806.0;
 
 /// Width of the "MS" toggle (track, gap and label) at the control tier.
 ///
@@ -135,10 +115,11 @@ type StratButtonSlot = (usize, String, Option<u64>, String, String);
 /// caller owns the separator that precedes the cluster and must drop it on `None`, otherwise the
 /// header keeps a rule with nothing behind it.
 ///
-/// `chrome_width` feeds the priority-ordered narrow-window clip (`fit::resolve_strat_fit`) that
-/// governs the ten quick-select buttons and the parameter summary this cluster adds.
-/// `update_reserve_w` is the width of the header's update cluster at its current label (`0.0`
-/// while no update is offered): the buttons stop at its left edge rather than run under it.
+/// `room` feeds the priority-ordered narrow-window clip (`fit::resolve_strat_fit`) that governs
+/// the ten quick-select buttons: the width the header's previous frame actually laid this cluster
+/// and the drag spacer out at (`chrome::terminal_chrome::strat_room_row`), so everything else in
+/// the row — the update button included (#1191) — is already outside it. `None` before the first
+/// layout draws no buttons for that one frame rather than guessing a width they might overflow.
 ///
 /// The buttons are drawn only while manual-strategy mode is ENABLED: with MS off they select
 /// nothing a new order would use, and their width is what makes the rest of the row shift every
@@ -155,8 +136,7 @@ pub fn manual_strategy_controls(
     shell: &Entity<Shell>,
     slot_menu: Option<(CoreId, usize)>,
     slots_open: bool,
-    chrome_width: f32,
-    update_reserve_w: f32,
+    room: Option<f32>,
     p: MoonPalette,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -218,7 +198,10 @@ pub fn manual_strategy_controls(
 
     // Resolve the narrow-window clip once, from real measured widths, before building either the
     // button row or the pill text below — the two share one decision.
-    let fit = buttons.as_deref().map(|slots| {
+    // No room yet (the header's first frame) resolves no fit at all: the picker alone at its normal
+    // cap, the cluster's plain no-buttons state, rather than the ladder's narrow-window floor —
+    // which would claim a reduced cap no measurement asked for. The next frame fits for real.
+    let fit = buttons.as_deref().zip(room).map(|(slots, room)| {
         let btn_chrome_w = design::ui_value(cx, BTN_CHROME_W);
         // The dashed hook frame is real width every slot spends, hooked or not — the row draws it
         // on all ten so its geometry cannot depend on which strategies carry a hook. Budgeting the
@@ -226,7 +209,7 @@ pub fn manual_strategy_controls(
         let frame_w = (design::ui_value(cx, HOOK_FRAME_PAD) + HOOK_FRAME_BORDER) * 2.0;
         let ms_toggle_w = ms_toggle_width(cx);
         let pill_chrome_w = design::ui_value(cx, PILL_CHROME_W);
-        let header_other_sections_w = design::ui_value(cx, HEADER_OTHER_SECTIONS_W);
+        let gap = design::ui_value(cx, design::CHROME_GAP);
         let widths: Vec<SlotWidths> = slots
             .iter()
             .map(|(_, _, _, name_label, numeric_label)| {
@@ -262,20 +245,21 @@ pub fn manual_strategy_controls(
         // run under the readouts to its right instead of making the buttons yield first.
         let summary_w = summary
             .as_deref()
-            .map(|text| {
-                design::ui_value(cx, design::CHROME_GAP)
-                    + design::mono_caption_text_width(cx, text, 400.0)
-            })
+            .map(|text| gap + design::mono_caption_text_width(cx, text, 400.0))
             .unwrap_or(0.0);
-        // The gear is permanent chrome in this cluster, so it belongs in the base like the toggle
-        // and the pill: budgeting the row without it proves a fit at a width the row then overflows.
-        let base = header_other_sections_w
-            + update_reserve_w
+        // Everything in the measured room that is not a button: the header's divider before this
+        // cluster and the gap after it, the toggle, the gear, the pill and the three gaps between
+        // those and the button row, the summary, and the gap before the drag spacer. The gear is
+        // permanent chrome here, so it belongs in the base like the toggle and the pill: budgeting
+        // the row without it proves a fit at a width the row then overflows.
+        let base = 1.0
+            + gap
             + ms_toggle_w
-            + design::ui_value(cx, design::CHROME_GAP) * 3.0
+            + gap * 3.0
             + design::ui_value(cx, SLOT_GEAR_W)
             + pill_w_full
-            + summary_w;
+            + summary_w
+            + gap;
         // Which rendered slot is the active one, so the ladder measures it the way it draws it.
         let selected_slot = on
             .then(|| {
@@ -285,7 +269,7 @@ pub fn manual_strategy_controls(
             })
             .flatten();
         resolve_strat_fit(
-            chrome_width,
+            room,
             design::ui_value(cx, BTN_GAP),
             &widths,
             selected_slot,

@@ -53,11 +53,11 @@ fn manual_strategy_options_preserve_snapshot_order() {
     );
 }
 
-/// #1191: a full row of names that fits the window by itself must yield once the update cluster's
-/// width joins the base, and stop short of it — fewer or number-only buttons, never the same row.
-/// Without an offered update (reservation 0) the ladder answers exactly as before.
+/// A full row of names that fits the measured room must yield once that room narrows — a wider
+/// update label (#1191), a longer balance, a new header section — and stay inside the narrower
+/// room: fewer or number-only buttons, never the same row drawn over its neighbours.
 #[test]
-fn update_reservation_stops_a_full_row_short_of_the_button() {
+fn narrower_room_stops_a_full_row_short_of_it() {
     use super::fit::{LabelMode, SlotWidths, resolve_strat_fit};
 
     let slots = [SlotWidths {
@@ -77,17 +77,14 @@ fn update_reservation_stops_a_full_row_short_of_the_button() {
     let before = resolve_strat_fit(width, gap, &slots, None, base);
     assert_eq!(before.label_mode, LabelMode::NameOnly);
     assert_eq!(before.visible_count, 10);
-    assert_eq!(
-        resolve_strat_fit(width, gap, &slots, None, base + 0.0),
-        before
-    );
 
-    for reserve in [185.0, 240.0] {
-        let after = resolve_strat_fit(width, gap, &slots, None, base + reserve);
-        assert_ne!(after, before, "reserve {reserve} must shrink the row");
+    for lost in [185.0, 240.0] {
+        let room = width - lost;
+        let after = resolve_strat_fit(room, gap, &slots, None, base);
+        assert_ne!(after, before, "losing {lost} must shrink the row");
         assert!(
-            base + row(after) + reserve <= width,
-            "reserve {reserve}: names run under the update button"
+            base + row(after) <= room,
+            "losing {lost}: names run past the room into the next section"
         );
     }
 }

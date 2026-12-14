@@ -160,17 +160,24 @@ fn update_button_and_divider_share_the_pre_ticker_header_cluster() {
     );
 }
 
-/// The manual-strategy row must budget the update cluster at its CURRENT label (#1191): without
-/// it the names grow under `Обновить до v…` at every window width.
+/// The manual-strategy row must fit against the room the header MEASURED for it, with the update
+/// cluster outside that room (#1191). Fitting against the window width instead needs an estimate
+/// of every other header section, and that estimate went stale the first time a section was added
+/// without it: the buttons then drew over the ticker, the sleep switch and the clock.
 #[test]
-fn manual_strategy_fit_reserves_the_update_cluster() {
+fn manual_strategy_fit_uses_the_measured_header_room() {
     let chrome = code_only(&read_src("chrome/terminal_chrome.rs"));
     let manual = code_only(&read_src("controls/manual_strat.rs"));
+    let room = chrome.find(".child(strat_room_row(").unwrap();
+    let button = chrome
+        .find("update_button::update_cluster(&updater, p, cx)")
+        .unwrap();
     assert!(
-        chrome.contains("update_button::update_cluster_reserve_w(cx, &updater.read(cx).state())")
-            && chrome.contains("update_reserve_w,")
-            && manual.contains("+ update_reserve_w"),
-        "the strategy fit ladder must include the update button's current width"
+        room < button
+            && chrome.contains("strat_room,")
+            && manual.contains(".zip(room)")
+            && !manual.contains("chrome_width"),
+        "the strategy fit ladder must read the header's measured room, not the window width"
     );
 }
 
