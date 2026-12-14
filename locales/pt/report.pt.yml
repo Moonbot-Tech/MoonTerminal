@@ -131,8 +131,10 @@ report.selection.delete_queued: "Na fila para excluir: %{n}. A seleção some de
 report.selection.restore_queued: "Na fila para restaurar: %{n}. A seleção some depois da resposta do núcleo."
 # Toast caption of a deal delete/restore the core rejected (MoonBot 7.74 F6+).
 report.selection.rows_change: "Excluir ou restaurar operações"
-# The core rejected a delete/restore because its report database changed after the deals were selected.
+# A strategy purge stopped: the core's report database changed after the deals were read.
 report.selection.changed: "O relatório do núcleo mudou. Atualize o relatório e selecione as operações novamente."
+# The core rejected a Report delete/restore (its report database changed); the terminal already deselected that core's deals and re-read the report.
+report.selection.rejected: "O relatório do núcleo mudou, então nenhuma operação foi ocultada nem restaurada. A seleção das operações deste núcleo foi removida e o relatório foi relido — selecione-as novamente."
 # Delete/restore refused before sending: the report replica has no checkpoint yet (epoch 0).
 report.selection.syncing: "O relatório ainda está sendo sincronizado. Tente novamente em instantes."
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.

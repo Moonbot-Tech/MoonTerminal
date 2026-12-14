@@ -45,6 +45,7 @@ use super::refresh::RefreshUrgency;
 use crate::design;
 use crate::design::{moon, moon_alpha};
 use crate::strategies::tree::ops::has_row_under;
+use moon_core::feed::folder_tree::sendable;
 use moon_core::feed::strategy_path::{join_path, split_path};
 
 /// How often a wait re-checks its evidence.
@@ -399,8 +400,11 @@ pub(super) fn purge_summary_lines(
 /// Choose the containing folder that became empty after one live strategy disappeared.
 ///
 /// The candidate must come from the live row captured immediately before deletion. Both the
-/// occupancy check and the command target use the shared path parser, so non-canonical separators
-/// cannot make the UI inspect one folder and ask the core to delete another.
+/// occupancy check and the command target use the shared path parser, so a non-canonical spelling
+/// cannot make the UI inspect one folder and ask the core to delete another. A path MoonProto
+/// rejects names no folder the library can address, so it gets no cleanup command at all: guessing
+/// its separators, or re-quoting the whole text as one name, would target a folder the core does
+/// not hold — `"/"` would become a folder literally named `/`.
 ///
 /// Args:
 ///     deleted_folder: Raw live folder path captured immediately before the delete command.
@@ -412,7 +416,11 @@ fn deletable_folder_after(
     deleted_folder: Option<&str>,
     remaining: &[StrategyRow],
 ) -> Option<String> {
-    let path = split_path(deleted_folder?);
+    let raw = deleted_folder?;
+    if !sendable(std::iter::once(raw)) {
+        return None;
+    }
+    let path = split_path(raw);
     if path.is_empty() || has_row_under(remaining, &path) {
         return None;
     }

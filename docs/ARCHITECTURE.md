@@ -1670,7 +1670,13 @@ unknown and frees the slot, so a late reply cannot settle a later request. Chart
 latest coordinator intent. Catalogue, detect, depth and market history reads project retained data.
 Trading and strategy writes enter the existing per-core feed queue. A preview is validated
 again there. Applying a retained preview twice cannot dispatch twice; an expired/evicted ID is
-rejected. All 64-bit core/strategy/order identities cross MCP as decimal strings.
+rejected. A `trading` Start/Stop keeps the request UID the SDK returned and stays pending until
+the core's `StartStopAck` with that UID arrives on the same connection (MoonBot 7.74 F6+), which
+confirms execution but not the running set (`automation/start_stop.rs`). As the SDK asks, only
+the latest automation request per connection is awaited: a newer one ends the earlier wait
+unconfirmed and a connection change ends it unknown. A core that sends no receipt leaves the
+operation submitted and unconfirmed at its 120 s deadline. All 64-bit core/strategy/order
+identities cross MCP as decimal strings.
 
 Strategies use native schema values and the existing pending-edit overlay/full-list owner.
 ActiveLib's immutable EditResolved payload replaces the former ID-keyed desired cache: notes

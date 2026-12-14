@@ -712,7 +712,9 @@ fn strategies_folder_map_matches_frozen_linear_grouping() {
     let data = store.core(1).unwrap();
     let mut expected = Vec::new();
     for row in &data.strategies {
-        let path = moon_core::feed::strategy_path::split_path(&row.folder_path).join("/");
+        // Every folder here is one plain name, so its path, its only name and its only key are
+        // that name.
+        let path = row.folder_path.clone();
         let strategy = moon_core::telegram::web::dto::StrategyDto {
             id: row.id,
             name: row.name.clone(),
@@ -728,6 +730,8 @@ fn strategies_folder_map_matches_frozen_linear_grouping() {
         ) {
             Some(folder) => folder.strategies.push(strategy),
             None => expected.push(moon_core::telegram::web::dto::StrategyFolderDto {
+                names: vec![path.clone()],
+                keys: vec![path.clone()],
                 path,
                 strategies: vec![strategy],
             }),
@@ -737,6 +741,61 @@ fn strategies_folder_map_matches_frozen_linear_grouping() {
     let actual =
         super::reads::build_strategies(&store, &listed, &HashMap::new(), true, Instant::now());
     assert_eq!(actual.cores[0].folders, expected);
+}
+
+/// The page draws folder names and nests them by the keys the host sends, and no longer parses a
+/// path itself. Names split on every slash would turn the quoted `EMA/USDT` into two folders; keys
+/// joined from decoded names with a bare slash would collide `"EMA/USDT"` with `EMA` holding
+/// `USDT`; and a plain `A/B` from a pre-F6 core must stay two nested folders, keyed as before so a
+/// folder the user folded stays folded.
+#[test]
+fn strategies_send_moonproto_decoded_folder_names_and_keys() {
+    let mut store = moon_core::session::CoreStore::default();
+    store.ensure(1);
+    store.core_mut(1).unwrap().strategies = [r#""EMA/USDT"/"UNIT ""X""""#, "A/B", "", "a//b"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, folder_path)| moon_core::feed::StrategyRow {
+            id: index as u64 + 1,
+            name: format!("UNIT_{index:02}"),
+            kind: String::new(),
+            kind_ordinal: 0,
+            folder_path: folder_path.into(),
+            last_edit_ms: 0,
+            active: None,
+            checked: false,
+            is_short: false,
+            fields: Vec::new(),
+        })
+        .collect();
+    let listed = vec![(1, "CORE_A".into(), "EX-XX".into())];
+    let actual =
+        super::reads::build_strategies(&store, &listed, &HashMap::new(), true, Instant::now());
+    let folders: Vec<(&str, Vec<&str>, Vec<&str>)> = actual.cores[0]
+        .folders
+        .iter()
+        .map(|folder| {
+            (
+                folder.path.as_str(),
+                folder.names.iter().map(String::as_str).collect(),
+                folder.keys.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        folders,
+        vec![
+            (
+                r#""EMA/USDT"/"UNIT ""X""""#,
+                vec!["EMA/USDT", r#"UNIT "X""#],
+                vec![r#""EMA/USDT""#, r#""EMA/USDT"/"UNIT ""X""""#],
+            ),
+            ("A/B", vec!["A", "B"], vec!["A", "A/B"]),
+            ("", vec![], vec![]),
+            // Text MoonProto rejects is one folder under its raw text, never guessed into two.
+            (r#""a//b""#, vec!["a//b"], vec![r#""a//b""#]),
+        ]
+    );
 }
 
 /// Omitting a rate, panic flag or order revision from the cache key would serve stale order rows.

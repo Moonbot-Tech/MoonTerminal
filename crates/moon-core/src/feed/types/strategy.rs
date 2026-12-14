@@ -91,7 +91,9 @@ pub enum EngineActionKind {
     },
     /// The core rejected this terminal's hide/restore of report deals (MoonBot 7.74 F6+): the
     /// report database changed after the deals were selected, and none of them changed. Only
-    /// failures use it; the user refreshes the report and selects the deals again.
+    /// failures use it. Each one also moves `CoreData::report_rows_rejected`, on which every
+    /// Report panel drops that core's selected rows and reads the report again; the toast only
+    /// tells the user it happened.
     ReportRowsRejected,
     /// This terminal's arm (`arm: true`) or clear of trigger keys (moonproto `settings()
     /// .set_triggers_*` / `clear_triggers_*`, UI command 10) could not leave: the client could not

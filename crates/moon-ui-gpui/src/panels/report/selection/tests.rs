@@ -7,7 +7,10 @@ use moon_core::db;
 use moon_ui::MoonDataTableState;
 use rusqlite::types::Value;
 
-use super::{ReportRowKey, ReportSelection, ordered_visible_indices, row_keys, selected_tsv};
+use super::{
+    ReportRowKey, ReportSelection, cores_with_new_rejections, ordered_visible_indices, row_keys,
+    selected_tsv,
+};
 use crate::panels::report::query::ReportData;
 
 /// Build a compact current-order fixture with three replicated rows and one read-only legacy row.
@@ -280,4 +283,63 @@ fn a_refresh_onto_a_new_report_epoch_drops_that_cores_selection() {
     assert_eq!(kept[0], None);
     assert_eq!(kept[1], keys[1]);
     assert_eq!(super::keys_under_same_epoch(None, &keys, &after), keys);
+}
+
+/// A refusal deselects only the refusing core's rows: dropping every core would cost the user an
+/// unrelated selection, and keeping the core's legacy rows would leave half of what they picked
+/// on that core selected after the report was told to change under it.
+#[test]
+fn a_refused_core_loses_its_rows_and_the_other_core_keeps_its_own() {
+    let refused = [
+        Some(ReportRowKey::Replicated {
+            core_uid: 7,
+            rec_id: 1,
+        }),
+        Some(ReportRowKey::Legacy {
+            core_uid: 7,
+            db_id: 2,
+        }),
+    ];
+    let other = Some(ReportRowKey::Replicated {
+        core_uid: 9,
+        rec_id: 1,
+    });
+    let order = [refused[0], refused[1], other];
+    let mut selection = ReportSelection::default();
+    selection.select_all(&order);
+
+    selection.drop_cores(&HashSet::from([7]));
+
+    assert!(!selection.contains(refused[0]));
+    assert!(!selection.contains(refused[1]));
+    assert!(selection.contains(other));
+    assert_eq!(selection.len(), 1);
+}
+
+/// Only a count that GREW names a core: an unchanged count must not deselect anything on every
+/// report commit that runs the same comparison, and a count that fell is a recreated core, not a
+/// refusal. A core the panel has not seen counts from zero, like the fresh session data it is —
+/// including a core removed and added back between two looks, whose old count must not hide the
+/// first refusals of the new one.
+#[test]
+fn only_a_grown_refusal_count_names_its_core() {
+    // The panel's construction seeds the map with the counts it finds.
+    let mut seen = HashMap::from([(7, 3), (9, 0)]);
+    assert!(cores_with_new_rejections(&mut seen, [(7, 3), (9, 0)]).is_empty());
+
+    // Core 11 was created after the panel: its one refusal is new.
+    let moved = cores_with_new_rejections(&mut seen, [(7, 4), (9, 0), (11, 1)]);
+    assert_eq!(moved, HashSet::from([7, 11]));
+    assert!(cores_with_new_rejections(&mut seen, [(7, 4), (9, 0), (11, 1)]).is_empty());
+
+    // A recreated core restarts at zero: a reset, not a refusal; it climbs from the new baseline.
+    assert!(cores_with_new_rejections(&mut seen, [(7, 0), (9, 0), (11, 1)]).is_empty());
+    let moved = cores_with_new_rejections(&mut seen, [(7, 1), (9, 0), (11, 1)]);
+    assert_eq!(moved, HashSet::from([7]));
+
+    // Core 11 leaves, comes back with a fresh count, and refuses once before the panel looks:
+    // its old count of 1 is forgotten, so the refusal is not mistaken for no change.
+    assert!(cores_with_new_rejections(&mut seen, [(7, 1), (9, 0)]).is_empty());
+    let moved = cores_with_new_rejections(&mut seen, [(7, 1), (9, 0), (11, 1)]);
+    assert_eq!(moved, HashSet::from([11]));
 }

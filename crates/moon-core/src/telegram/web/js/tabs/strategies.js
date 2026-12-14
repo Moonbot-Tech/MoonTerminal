@@ -346,7 +346,8 @@ function strategyCoreTools(core) {
     return line;
 }
 
-// Folders the user folded, by core and "/"-joined path, kept for the next open.
+// Folders the user folded, by core and the folder's encoded path (the host's key), kept for the
+// next open.
 const FOLDED_DIRS_KEY = "mt_strategies_folded_dirs";
 
 let foldedDirs = readFoldedDirs();
@@ -374,53 +375,30 @@ function toggleDir(core, path) {
     prefWrite(FOLDED_DIRS_KEY, JSON.stringify(Object.keys(foldedDirs)));
 }
 
-// Encoded segments of a MoonProto folder path: "/" separates names only outside double quotes, so
-// a folder named EMA/USDT arrives quoted and stays one segment. Each segment keeps its encoding, so
-// joining a prefix with "/" gives that folder's own encoded path.
-function segmentsOf(path) {
-    var out = [];
-    var start = 0;
-    var quoted = false;
-    var i;
-    if (!path) return out;
-    for (i = 0; i < path.length; i++) {
-        var c = path.charAt(i);
-        if (c === "\"") quoted = !quoted;
-        else if (c === "/" && !quoted) {
-            out.push(path.slice(start, i));
-            start = i + 1;
-        }
-    }
-    out.push(path.slice(start));
-    return out;
+// The host decodes every folder path with MoonProto and sends, beside the encoded `path`, the
+// folder's `names` and the encoded `keys` of each folder it passes through (the last is `path`).
+// The page never parses a path: a folder named EMA/USDT arrives as one name.
+function keysOf(folder) {
+    return Array.isArray(folder.keys) ? folder.keys : [];
 }
 
-// The folder name one encoded segment shows: outer quotes dropped, doubled quotes undoubled.
-function segmentName(seg) {
-    if (seg.length >= 2 && seg.charAt(0) === "\"" && seg.charAt(seg.length - 1) === "\"") {
-        return seg.slice(1, -1).split("\"\"").join("\"");
-    }
-    return seg;
-}
-
-// Every strategy in `path` and the folders below it, in list order.
+// Every strategy in the folder keyed `path` and the folders below it, in list order.
 function folderStrategies(core, path) {
     var out = [];
     var folders = Array.isArray(core.folders) ? core.folders : [];
     var i;
     for (i = 0; i < folders.length; i++) {
-        var p = folders[i].path || "";
-        if (p === path || p.indexOf(path + "/") === 0) {
+        if (keysOf(folders[i]).indexOf(path) >= 0) {
             out = out.concat(Array.isArray(folders[i].strategies) ? folders[i].strategies : []);
         }
     }
     return out;
 }
 
-// A folder's row: caret, its last segment and how many strategies it holds; a tap folds it.
+// A folder's row: caret, its name and how many strategies it holds; a tap folds it.
 // While the core is selecting, a tick at the right selects everything in it.
-function folderRow(core, path, depth, all) {
-    var segs = segmentsOf(path);
+function folderRow(core, node, depth, all) {
+    var path = node.path;
     var shut = !!foldedDirs[dirKey(core, path)];
     var row = el("div", "strategy-folder");
     row.style.setProperty("--depth", String(depth - 1));
@@ -432,7 +410,7 @@ function folderRow(core, path, depth, all) {
     head.setAttribute("aria-expanded", shut ? "false" : "true");
     head.title = path;
     head.appendChild(el("span", "strategy-caret", shut ? "\u25B8" : "\u25BE"));
-    head.appendChild(el("span", "strategy-folder-name", segmentName(segs[segs.length - 1])));
+    head.appendChild(el("span", "strategy-folder-name", node.name));
     var inside = folderStrategies(core, path);
     head.appendChild(el("span", "strategy-folder-count", String(inside.length)));
     row.appendChild(head);
@@ -450,22 +428,23 @@ function folderRow(core, path, depth, all) {
 }
 
 // The core's folders as a tree: a node per folder, its children in the order the core's list
-// first reaches them, and its own strategies. Built from the paths rather than drawn in list
-// order, so a folder the list returns to later still sits under its parent.
+// first reaches them, and its own strategies. Nested by each folder's `keys` from the host rather
+// than drawn in list order, so a folder the list returns to later still sits under its parent.
 function folderTree(core) {
-    var root = { path: "", children: [], byName: {}, strategies: [] };
+    var root = { path: "", name: "", children: [], byName: {}, strategies: [] };
     var folders = Array.isArray(core.folders) ? core.folders : [];
     var i;
     var j;
     for (i = 0; i < folders.length; i++) {
         var list = Array.isArray(folders[i].strategies) ? folders[i].strategies : [];
         if (!list.length) continue;
-        var segs = segmentsOf(folders[i].path || "");
+        var keys = keysOf(folders[i]);
+        var names = Array.isArray(folders[i].names) ? folders[i].names : [];
         var node = root;
-        for (j = 0; j < segs.length; j++) {
-            var slot = "k:" + segs[j];
+        for (j = 0; j < keys.length; j++) {
+            var slot = "k:" + keys[j];
             if (!Object.prototype.hasOwnProperty.call(node.byName, slot)) {
-                var child = { path: segs.slice(0, j + 1).join("/"), children: [], byName: {}, strategies: [] };
+                var child = { path: keys[j], name: String(names[j] || ""), children: [], byName: {}, strategies: [] };
                 node.byName[slot] = child;
                 node.children.push(child);
             }
@@ -482,13 +461,14 @@ function appendFolder(box, core, node, depth, canControl, all) {
     for (i = 0; i < node.strategies.length; i++) box.appendChild(strategyRow(core, node.strategies[i], canControl, depth));
     for (i = 0; i < node.children.length; i++) {
         var child = node.children[i];
-        box.appendChild(folderRow(core, child.path, depth + 1, all));
+        box.appendChild(folderRow(core, child, depth + 1, all));
         if (!foldedDirs[dirKey(core, child.path)]) appendFolder(box, core, child, depth + 1, canControl, all);
     }
 }
 
 // The core's strategies as the terminal's tree: root strategies first, then each folder nested
-// by its path's segments (a folder holding only folders still gets its row).
+// under its parent by the host's `keys` and labelled by its `names` (a folder holding only folders
+// still gets its row).
 function strategyCoreBody(core, canControl) {
     var box = el("div", "strategy-core");
     if (canControl) box.appendChild(strategyCoreTools(core));

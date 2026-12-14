@@ -8,6 +8,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "18446744073709551615",
@@ -40,6 +42,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372036867775847",
@@ -70,6 +80,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037864778838",
@@ -102,6 +114,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041864790838",
@@ -132,6 +152,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037874778868",
@@ -164,6 +186,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041874790868",
@@ -194,6 +224,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037884778898",
@@ -226,6 +258,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041884790898",
@@ -256,6 +296,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037894778928",
@@ -288,6 +330,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041894790928",
@@ -318,6 +368,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037904778958",
@@ -350,6 +402,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041904790958",
@@ -380,6 +440,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037914778988",
@@ -412,6 +474,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041914790988",
@@ -442,6 +512,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037924779018",
@@ -474,6 +546,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041924791018",
@@ -504,6 +584,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037934779048",
@@ -536,6 +618,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041934791048",
@@ -566,6 +656,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037944779078",
@@ -598,6 +690,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041944791078",
@@ -628,6 +728,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037954779108",
@@ -660,6 +762,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041954791108",
@@ -690,6 +800,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037964779138",
@@ -722,6 +834,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041964791138",
@@ -752,6 +872,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037974779168",
@@ -784,6 +906,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041974791168",
@@ -814,6 +944,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037984779198",
@@ -846,6 +978,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041984791198",
@@ -876,6 +1016,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372037994779228",
@@ -908,6 +1050,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372041994791228",
@@ -938,6 +1088,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038004779258",
@@ -970,6 +1122,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042004791258",
@@ -1000,6 +1160,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038014779288",
@@ -1032,6 +1194,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042014791288",
@@ -1062,6 +1232,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038024779318",
@@ -1094,6 +1266,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042024791318",
@@ -1124,6 +1304,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038034779348",
@@ -1156,6 +1338,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042034791348",
@@ -1186,6 +1376,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038044779378",
@@ -1218,6 +1410,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042044791378",
@@ -1248,6 +1448,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038054779408",
@@ -1280,6 +1482,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042054791408",
@@ -1310,6 +1520,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038064779438",
@@ -1342,6 +1554,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042064791438",
@@ -1372,6 +1592,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038074779468",
@@ -1404,6 +1626,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042074791468",
@@ -1434,6 +1664,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038084779498",
@@ -1466,6 +1698,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042084791498",
@@ -1496,6 +1736,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038094779528",
@@ -1528,6 +1770,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042094791528",
@@ -1558,6 +1808,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038104779558",
@@ -1590,6 +1842,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042104791558",
@@ -1620,6 +1880,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038114779588",
@@ -1652,6 +1914,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042114791588",
@@ -1682,6 +1952,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038124779618",
@@ -1714,6 +1986,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042124791618",
@@ -1744,6 +2024,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038134779648",
@@ -1776,6 +2058,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042134791648",
@@ -1806,6 +2096,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038144779678",
@@ -1838,6 +2130,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042144791678",
@@ -1868,6 +2168,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038154779708",
@@ -1900,6 +2202,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042154791708",
@@ -1930,6 +2240,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038164779738",
@@ -1962,6 +2274,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042164791738",
@@ -1992,6 +2312,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038174779768",
@@ -2024,6 +2346,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042174791768",
@@ -2054,6 +2384,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038184779798",
@@ -2086,6 +2418,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042184791798",
@@ -2116,6 +2456,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038194779828",
@@ -2148,6 +2490,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042194791828",
@@ -2178,6 +2528,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038204779858",
@@ -2210,6 +2562,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042204791858",
@@ -2240,6 +2600,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038214779888",
@@ -2272,6 +2634,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042214791888",
@@ -2302,6 +2672,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038224779918",
@@ -2334,6 +2706,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042224791918",
@@ -2364,6 +2744,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038234779948",
@@ -2396,6 +2778,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042234791948",
@@ -2426,6 +2816,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038244779978",
@@ -2458,6 +2850,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042244791978",
@@ -2488,6 +2888,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038254780008",
@@ -2520,6 +2922,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042254792008",
@@ -2550,6 +2960,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038264780038",
@@ -2582,6 +2994,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042264792038",
@@ -2612,6 +3032,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038274780068",
@@ -2644,6 +3066,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042274792068",
@@ -2674,6 +3104,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038284780098",
@@ -2706,6 +3138,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042284792098",
@@ -2736,6 +3176,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038294780128",
@@ -2768,6 +3210,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042294792128",
@@ -2798,6 +3248,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038304780158",
@@ -2830,6 +3282,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042304792158",
@@ -2860,6 +3320,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038314780188",
@@ -2892,6 +3354,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042314792188",
@@ -2922,6 +3392,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038324780218",
@@ -2954,6 +3426,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042324792218",
@@ -2984,6 +3464,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038334780248",
@@ -3016,6 +3498,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042334792248",
@@ -3046,6 +3536,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038344780278",
@@ -3078,6 +3570,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042344792278",
@@ -3108,6 +3608,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038354780308",
@@ -3140,6 +3642,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042354792308",
@@ -3170,6 +3680,8 @@
       "folders": [
         {
           "path": "",
+          "names": [],
+          "keys": [],
           "strategies": [
             {
               "id": "9223372038364780338",
@@ -3202,6 +3714,14 @@
         },
         {
           "path": "Demo/Folder",
+          "names": [
+            "Demo",
+            "Folder"
+          ],
+          "keys": [
+            "Demo",
+            "Demo/Folder"
+          ],
           "strategies": [
             {
               "id": "9223372042364792338",

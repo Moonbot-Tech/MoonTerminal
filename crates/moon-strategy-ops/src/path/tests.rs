@@ -58,44 +58,31 @@ fn an_overlong_join_still_quotes_a_slashed_name() {
     assert!(moonproto::validate_strategy_folder_paths([joined.as_str()]).is_err());
 }
 
-/// Eagerly accepting a matching quoted segment would miss a malformed tail that changes the
-/// meaning of the whole path. Compare each depth against the same decoded keys the tree shows.
+/// A path the library rejects is ONE folder named by its raw text, the way MoonProto's folder tree
+/// keys it: splitting it on its slashes would guess names the library refused to decode, and a row
+/// under such a folder would match a prefix (`a`) taken from that guess.
 #[test]
-fn borrowed_prefix_matches_the_tree_even_on_malformed_paths() {
-    let overlong = format!(r#""A/B"/{}"#, "X".repeat(250));
-    for path in [
-        "",
-        "A/B/C",
-        "/A//B/",
-        r#""A/B"/"C""D"/"E""#,
-        r#""A/B"/C//D"#,
-        r#""A/B"/C"D"#,
-        r#""A/B"/"C"D""#,
-        r#""A/B"/"""#,
-        "\"A/B\"/\0",
-        "\"A/B\"/\n",
-        &overlong,
-    ] {
-        let decoded = split_path(path);
-        for depth in 0..=decoded.len() {
-            assert!(path_starts_with(path, &decoded[..depth]), "{path:?}");
-        }
-        let mut too_deep = decoded.clone();
-        too_deep.push("extra".into());
-        assert!(!path_starts_with(path, &too_deep), "{path:?}");
-        for name in ["A", "A/B", "a/b", "\"A"] {
-            let prefix = [name.to_string()];
-            assert_eq!(
-                path_starts_with(path, &prefix),
-                starts_with(&decoded, &prefix),
-                "{path:?} under {name:?}"
-            );
-        }
+fn a_rejected_path_is_one_folder_under_its_raw_text() {
+    for raw in ["/a//b/", "a//b", r#""A/B"/C"D"#, r#"say "no"/sub"#] {
+        assert!(moonproto::split_strategy_path(raw).is_err(), "{raw:?}");
+        assert_eq!(split_path(raw), vec![raw], "{raw:?}");
+        assert!(path_starts_with(raw, &[raw.to_string()]), "{raw:?}");
+        let first = raw.trim_start_matches('/').split('/').next().unwrap();
+        assert!(!path_starts_with(raw, &[first.to_string()]), "{raw:?}");
+        // Its key is the library's spelling of that one name, and the key decodes to the same
+        // folder, so every caller comparing keys through the round trip agrees on it.
+        let key = join_path(&split_path(raw));
+        assert_eq!(path_prefixes(raw), vec![key.clone()], "{raw:?}");
+        assert_eq!(split_path(&key), vec![raw], "{raw:?}");
     }
 }
 
-/// Text the library refuses is still shown, split on every slash without empty segments.
+/// A rejected path the library cannot even encode as one name (here: over 255 bytes) joins back to
+/// exactly its raw text, so its key is stable rather than a different folder on every round trip.
 #[test]
-fn a_malformed_path_falls_back_to_plain_segments() {
-    assert_eq!(split_path("/a//b/"), vec!["a", "b"]);
+fn an_unencodable_rejected_path_keeps_its_raw_key() {
+    let raw = format!(r#""A/B"/{}"#, "X".repeat(250));
+    assert_eq!(split_path(&raw), vec![raw.clone()]);
+    assert_eq!(join_path(&split_path(&raw)), raw);
+    assert_eq!(path_prefixes(&raw), vec![raw]);
 }

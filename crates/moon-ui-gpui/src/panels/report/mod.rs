@@ -45,7 +45,7 @@ use strategy_filter::{
 };
 use widths::{NaturalWidthsCache, complete_widths};
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1000,6 +1000,9 @@ pub struct ReportPanel {
     closed_only: bool,
     /// Controlled multi-selection keyed by stable report row identity.
     selection: ReportSelection,
+    /// Per-core hide/restore refusal count (`CoreData::report_rows_rejected`) this panel last
+    /// acted on. Seeded at construction, so refusals that predate the panel deselect nothing.
+    seen_row_rejections: HashMap<u64, u64>,
     /// Pairs a row double-click with the row its FIRST press clicked, which the comment pane
     /// appearing or resizing between the presses can move away from the pointer (#1598).
     double_click: double_click::RowDoubleClick,

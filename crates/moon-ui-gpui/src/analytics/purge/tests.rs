@@ -323,15 +323,22 @@ fn folder_cleanup_requires_a_captured_non_root_folder() {
 }
 
 /// `analytics/purge.rs:deletable_folder_after`: returning the raw path would ask the core to delete
-/// `/a//b/` and leave the actual canonical `a/b` folder behind.
+/// a needlessly quoted `"a"/b` and leave the actual canonical `a/b` folder behind. A path MoonProto
+/// rejects (`/a//b/`) used to be guessed into `a/b`; folder paths are now decoded only by the
+/// library, so such a path gets no cleanup command rather than one aimed at a guessed folder.
 #[test]
 fn an_empty_folder_uses_the_canonical_protocol_path() {
     let remaining = vec![strategy(2, "elsewhere")];
 
     assert_eq!(
-        deletable_folder_after(Some("/a//b/"), &remaining),
+        deletable_folder_after(Some(r#""a"/b"#), &remaining),
         Some("a/b".to_string())
     );
+    assert_eq!(
+        deletable_folder_after(Some(r#""a/b"/c"#), &remaining),
+        Some(r#""a/b"/c"#.to_string())
+    );
+    assert_eq!(deletable_folder_after(Some("/a//b/"), &remaining), None);
 }
 
 /// `analytics/purge.rs:deletable_folder_after`: replacing the segment-aware subtree check with raw

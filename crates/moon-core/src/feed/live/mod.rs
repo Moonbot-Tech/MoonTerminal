@@ -1924,8 +1924,12 @@ pub(super) fn run(
                     }
                     // The core executed a Start/Stop (MoonBot 7.74 F6+ answers only the client
                     // that sent it). A reapply can settle the disable latch, but only the latest
-                    // manual receipt releases the run control's waiting face.
+                    // manual receipt releases the run control's waiting face. An automation
+                    // request's own receipt confirms its Station operation.
                     StratEvent::StartStopAck { request_uid } => {
+                        selection_guard
+                            .automation_start_stop
+                            .acknowledged(*request_uid);
                         let published = client.snapshot().map(|state| {
                             (
                                 state.strats().strategies_running(),

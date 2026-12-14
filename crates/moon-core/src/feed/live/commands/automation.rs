@@ -10,9 +10,13 @@ use moon_strategy_ops::{
 };
 
 use super::{LocalStratEdits, MoonClient, PlacementGuard, log_sync};
+use crate::automation::start_stop::AwaitedStartStop;
 use crate::automation::{Action, Receipt, Submission};
 
 /// Validate current authorization and preview before dispatch; queue success is never execution proof.
+///
+/// A Trading Start/Stop leaves its request UID in `start_stop`, where the core's receipt on this
+/// connection confirms it later.
 pub(super) fn execute(
     client: &MoonClient,
     server: &crate::config::ServerConfig,
@@ -20,6 +24,7 @@ pub(super) fn execute(
     strategy_proof: crate::automation::StrategyProofs<'_>,
     placements: &mut PlacementGuard,
     local_edits: &mut LocalStratEdits,
+    start_stop: &mut AwaitedStartStop,
 ) -> Result<Receipt> {
     request.admitted(client)?;
     let check_saved_base = || {
@@ -120,6 +125,10 @@ pub(super) fn execute(
                 "state changed since preview"
             );
             request.admitted(client)?;
+            if let Action::Trading { running } = request.action {
+                let request_uid = crate::automation::submit_trading(client, running)?;
+                return Ok(start_stop.sent(request_uid, request.reply.clone()));
+            }
             crate::automation::execute(client, &request.action, &request.expected)
         }
     }

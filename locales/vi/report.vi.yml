@@ -131,8 +131,10 @@ report.selection.delete_queued: "Đã xếp hàng xóa: %{n}. Lựa chọn hết
 report.selection.restore_queued: "Đã xếp hàng khôi phục: %{n}. Lựa chọn hết sau khi core trả lời."
 # Toast caption of a deal delete/restore the core rejected (MoonBot 7.74 F6+).
 report.selection.rows_change: "Xóa hoặc khôi phục giao dịch"
-# The core rejected a delete/restore because its report database changed after the deals were selected.
+# A strategy purge stopped: the core's report database changed after the deals were read.
 report.selection.changed: "Báo cáo trên lõi đã thay đổi. Hãy làm mới báo cáo và chọn lại các giao dịch."
+# The core rejected a Report delete/restore (its report database changed); the terminal already deselected that core's deals and re-read the report.
+report.selection.rejected: "Báo cáo trên lõi đã thay đổi nên không giao dịch nào bị ẩn hay khôi phục. Đã bỏ chọn các giao dịch của lõi này và đọc lại báo cáo — hãy chọn lại."
 # Delete/restore refused before sending: the report replica has no checkpoint yet (epoch 0).
 report.selection.syncing: "Báo cáo vẫn đang đồng bộ. Hãy thử lại sau ít phút."
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.

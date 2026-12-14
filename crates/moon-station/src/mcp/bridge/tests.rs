@@ -16,6 +16,100 @@ fn observed_start_state_preserves_unknown_and_independent_agreement() {
     );
 }
 
+/// Accepts every check and records nothing: the deadline test needs an operation, not a caller.
+struct NoAudit;
+
+impl ActionAccess for NoAudit {
+    /// A fixed MCP grant; no identity check depends on it here.
+    fn identity(&self) -> ActionIdentity {
+        ActionIdentity::Mcp("fixture".into())
+    }
+
+    /// Every scope is allowed.
+    fn check(&self, _scope: Scope, _core: u64) -> Result<()> {
+        Ok(())
+    }
+
+    /// Admission is not under test.
+    fn audit(&self, _entry: AuditEntry) -> Result<()> {
+        Ok(())
+    }
+
+    /// Outcomes are not under test.
+    fn audit_outcome(&self, _operation: &str, _outcome: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// A Start/Stop the core never answered ends submitted and unconfirmed at its deadline, and
+/// its confirmation is taken from the feed until then; any other pending wait is left alone.
+#[test]
+fn unanswered_start_stop_stays_unconfirmed_at_its_deadline() {
+    let now = Instant::now();
+    let (send, receipt) = mpsc::sync_channel(2);
+    let mut operation = Operation {
+        who: Arc::new(NoAudit),
+        core: 79,
+        epoch: 5,
+        incarnation: 11,
+        origin: None,
+        action: Action::OrderCancel { uid: 234 },
+        expected: json!({}),
+        expires: now + Duration::from_secs(30),
+        retain_until: now + Duration::from_secs(60),
+        submitted: true,
+        receipt: Some(receipt),
+        admission: None,
+        result: json!({"status":"queued_in_station"}),
+        sent: Vec::new(),
+        outcomes: BTreeMap::new(),
+        trace: None,
+    };
+    send.send(Ok(Receipt::from(
+        json!({"status":"submitted","pending":true,"execution_confirmed":false}),
+    )))
+    .unwrap();
+    operation.result = operation.take_receipt().unwrap();
+    assert!(
+        operation.receipt.is_some(),
+        "a pending answer keeps the channel"
+    );
+
+    // An order cancel never waits for a Start/Stop receipt.
+    assert!(
+        operation
+            .start_stop_unanswered(now + Duration::from_secs(60))
+            .is_none()
+    );
+
+    operation.action = Action::Trading { running: true };
+    assert!(operation.start_stop_unanswered(now).is_none());
+    let late = operation
+        .start_stop_unanswered(now + Duration::from_secs(30))
+        .unwrap();
+    assert_eq!(late["status"], "submitted");
+    assert_eq!(late["execution_confirmed"], false);
+    assert!(operation.receipt.is_none());
+    assert!(!operation.awaiting_evidence());
+
+    // The feed's confirmation before the deadline is read instead.
+    let (send, receipt) = mpsc::sync_channel(2);
+    operation.receipt = Some(receipt);
+    operation.result = json!({"status":"submitted","pending":true,"execution_confirmed":false});
+    send.send(Ok(Receipt::from(
+        json!({"status":"confirmed","execution_confirmed":true}),
+    )))
+    .unwrap();
+    let confirmed = operation.take_receipt().unwrap();
+    assert_eq!(confirmed["execution_confirmed"], true);
+    assert!(operation.receipt.is_none());
+    assert!(
+        operation
+            .start_stop_unanswered(now + Duration::from_secs(60))
+            .is_none()
+    );
+}
+
 /// Regression target: the overview repeating every core's full status, 9.5 KB for 28 cores read
 /// first in every conversation.
 #[test]

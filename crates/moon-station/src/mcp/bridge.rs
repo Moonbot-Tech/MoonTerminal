@@ -427,6 +427,21 @@ impl Operation {
         ))
     }
 
+    /// A Start/Stop still awaiting the core's receipt at its deadline stays submitted and
+    /// unconfirmed, as before receipts existed: a core older than MoonBot 7.74 F6 never sends
+    /// one, and nothing repeats the request. A receipt arriving later is not read.
+    fn start_stop_unanswered(&mut self, now: Instant) -> Option<Value> {
+        let waiting = matches!(self.action, Action::Trading { .. })
+            && self.receipt.is_some()
+            && self.result["pending"] == true;
+        if !waiting || now < self.expires {
+            return None;
+        }
+        self.receipt = None;
+        Some(json!({"status":"submitted","execution_confirmed":false,
+            "reason":"No receipt from the core for this Start/Stop before the deadline; a core older than MoonBot 7.74 F6 sends none. Execution is unconfirmed: read strategy_list, never retry automatically."}))
+    }
+
     /// This operation's final strategy result; see [`strategy_result`].
     fn resolved(&self, reason: Option<&str>) -> Value {
         let mut result = strategy_result(&self.sent, &self.outcomes, reason);
@@ -708,11 +723,14 @@ impl Owner {
                 .core(core)
                 .filter(|data| operation.same_incarnation(Some(data)));
             let evidence = if let Some(data) = current {
-                operation.take_receipt().or_else(|| {
-                    operation.strategy_resolution(data, |sent, expected| {
-                        session.automation_strategy_resolution(core, sent, expected)
+                operation
+                    .take_receipt()
+                    .or_else(|| {
+                        operation.strategy_resolution(data, |sent, expected| {
+                            session.automation_strategy_resolution(core, sent, expected)
+                        })
                     })
-                })
+                    .or_else(|| operation.start_stop_unanswered(Instant::now()))
             } else {
                 operation.retire_pending()
             };
@@ -1554,6 +1572,11 @@ pub(super) fn retained_operation_receipt(id: &str, entry: &AuditEntry) -> Value 
         ("confirmed", "settings_patch") => {
             result["confirmation_scope"] =
                 json!("matching fields observed in a later full core settings snapshot");
+        }
+        ("confirmed", "trading") => {
+            result["confirmation_scope"] = json!(
+                "the core's receipt for this Start/Stop request on the same connection; not which strategies ran"
+            );
         }
         ("submitted", _) => {
             result["submission_scope"] = json!(

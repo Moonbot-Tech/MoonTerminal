@@ -267,6 +267,9 @@ pub(super) struct SelectionGuard {
     /// (`StratEvent::StartStopAck`, MoonBot 7.74 F6+) arrives. Older cores send none, so the
     /// latches above still clear from runtime reports alone there.
     start_stop_uid: Option<(u64, bool)>,
+    /// The automation Start/Stop of this connection awaiting its receipt; the reset on a
+    /// connection change drops it, which answers the operation unknown.
+    pub(super) automation_start_stop: crate::automation::start_stop::AwaitedStartStop,
 }
 
 impl SelectionGuard {
@@ -698,6 +701,7 @@ pub(super) fn drain_commands(
                         strategy_proof,
                         strategy_placements,
                         local_strat_edits,
+                        &mut selection_guard.automation_start_stop,
                     )
                     .map_err(|e| e.to_string());
                     *orders_mutated |= result.is_ok();

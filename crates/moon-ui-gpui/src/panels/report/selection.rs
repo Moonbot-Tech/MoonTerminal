@@ -3,9 +3,7 @@
 //! The click and range arithmetic used to live here; it is `controls::row_selection` now, shared
 //! with Core Status. `ReportSelection` is that helper keyed by [`ReportRowKey`].
 
-use std::collections::HashMap;
-#[cfg(test)]
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use jiff::tz::TimeZone;
 use moon_core::db::ReportAxis;
@@ -23,6 +21,45 @@ pub(super) enum ReportRowKey {
     Replicated { core_uid: u64, rec_id: i64 },
     /// Read-only legacy row addressed locally by the old per-core `db_id` alias `id`.
     Legacy { core_uid: u64, db_id: i64 },
+}
+
+impl ReportRowKey {
+    /// The core the row belongs to, whichever way the row is addressed.
+    pub(super) fn core_uid(self) -> u64 {
+        match self {
+            Self::Replicated { core_uid, .. } | Self::Legacy { core_uid, .. } => core_uid,
+        }
+    }
+}
+
+/// Cores whose hide/restore refusal count grew since the panel last looked, recording the new
+/// counts as seen.
+///
+/// A core missing from `seen` counts from zero, as fresh session data does: it was added (or
+/// added back) after the panel last looked, so every refusal it carries is new. `seen` is rebuilt
+/// from `current`, so a removed core's old count cannot hide the first refusals of the core added
+/// back under the same id. A count that FELL is a core whose session data was recreated between
+/// two looks: no refusal happened, so it is recorded and nothing is dropped.
+///
+/// Args:
+///     seen: Per-core refusal count the panel last acted on, replaced by `current`.
+///     current: Every core's `CoreData::report_rows_rejected` now.
+///
+/// Returns:
+///     The cores whose selected rows must be dropped and re-read.
+pub(super) fn cores_with_new_rejections(
+    seen: &mut HashMap<u64, u64>,
+    current: impl IntoIterator<Item = (u64, u64)>,
+) -> HashSet<u64> {
+    let last = std::mem::take(seen);
+    let mut moved = HashSet::new();
+    for (core_uid, count) in current {
+        if count > last.get(&core_uid).copied().unwrap_or(0) {
+            moved.insert(core_uid);
+        }
+        seen.insert(core_uid, count);
+    }
+    moved
 }
 
 /// Row identities a refresh may keep selected: a replicated row whose core's report database epoch
@@ -72,6 +109,19 @@ impl ReportSelection {
         self.iter()
             .filter(|key| matches!(key, ReportRowKey::Replicated { .. }))
             .count()
+    }
+
+    /// Deselect every row of the given cores, keeping the rest of the selection as it is.
+    ///
+    /// Args:
+    ///     cores: Cores that refused a hide/restore of this selection.
+    pub(super) fn drop_cores(&mut self, cores: &HashSet<u64>) {
+        let kept: Vec<Option<ReportRowKey>> = self
+            .iter()
+            .filter(|key| !cores.contains(&key.core_uid()))
+            .map(|key| Some(*key))
+            .collect();
+        self.retain_visible(&kept);
     }
 
     /// Group selected replicated `newRecID` values by exact core.

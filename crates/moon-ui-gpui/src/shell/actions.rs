@@ -180,10 +180,11 @@ impl Shell {
                                 ..
                             } => rust_i18n::t!("shell.engine_action.delete_strategy_stop_first")
                                 .to_string(),
-                            // The core's English reason is for the log; the reader needs the
-                            // remedy: refresh the report and select the deals again.
+                            // The core's English reason is for the log; the reader needs what
+                            // already happened: the Report panels dropped that core's selection
+                            // and read the report again.
                             moon_core::feed::EngineActionKind::ReportRowsRejected => {
-                                rust_i18n::t!("report.selection.changed").to_string()
+                                rust_i18n::t!("report.selection.rejected").to_string()
                             }
                             _ => engine_error_text(&r.error_msg, r.error_code),
                         };

@@ -3,6 +3,22 @@
 use super::*;
 use moon_core::strategy_query::StrategyQuery;
 
+/// Every core's hide/restore refusal count, as the Report panel compares it.
+///
+/// Args:
+///     backend: Backend whose session store holds the per-core counts.
+///
+/// Returns:
+///     `(core uid, CoreData::report_rows_rejected)` for each core in the store.
+fn row_rejection_counts(backend: &Backend) -> Vec<(u64, u64)> {
+    backend
+        .session
+        .store()
+        .cores()
+        .map(|(core, data)| (core, data.report_rows_rejected))
+        .collect()
+}
+
 /// Insert or refresh a scoped strategy before the periodic metadata snapshot contains it.
 ///
 /// Args:
@@ -824,6 +840,17 @@ impl ReportPanel {
         // The dedicated report-revision channel avoids repainting every shell on each commit.
         let report_revision = backend.read(cx).report_revision.clone();
         cx.observe(&report_revision, |this, _revision, cx| {
+            // A core refused a hide/restore of rows picked under a report database it no longer
+            // has: those rows may now name other deals, so they leave the selection here and the
+            // report is read again — the user is not asked to do either by hand.
+            let refused = selection::cores_with_new_rejections(
+                &mut this.seen_row_rejections,
+                row_rejection_counts(this.backend.read(cx)),
+            );
+            if !refused.is_empty() {
+                this.selection.drop_cores(&refused);
+                cx.notify();
+            }
             let notice = db::report_recovery::status();
             // By identity, like the edge that published this revision: the notice offering a
             // fresh replica repeats the incomplete-check one word for word, and only its new
@@ -876,7 +903,9 @@ impl ReportPanel {
             let current = report_generation
                 .wrapping_add(valuation_generation)
                 .wrapping_add(strategies_generation);
-            if current != this.last_gen {
+            // A refusal re-reads through the same gate as a commit: a visible panel reads at its
+            // render's query boundary, a hidden one waits for its host to come back.
+            if current != this.last_gen || !refused.is_empty() {
                 this.last_gen = current;
                 this.requery_on_generation(cx);
             }
@@ -997,6 +1026,10 @@ impl ReportPanel {
         // Never touched by the user means on: the pane is what makes a long comment readable.
         // Seeded for the docked host; `mark_table_detached` re-reads the detached one.
         let show_comment = true;
+        // Refusals that predate the panel answered a selection it never made: they are the
+        // baseline, not news.
+        let seen_row_rejections: HashMap<u64, u64> =
+            row_rejection_counts(backend.read(cx)).into_iter().collect();
         let mut this = Self {
             backend,
             display_zone,
@@ -1077,6 +1110,7 @@ impl ReportPanel {
             dates_rendered: false,
             closed_only: scope.is_some(),
             selection: ReportSelection::default(),
+            seen_row_rejections,
             double_click: double_click::RowDoubleClick::default(),
             needs_query: true,
             query_inflight: false,
