@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use moon_chart::layers::{LineInstance, MarkerInstance, SegInstance, ZoneInstance};
-use moon_chart::trade_marks::{self, TradeCluster, TradeMark};
+use moon_chart::trade_marks::{self, FillSpan, HotAction, TradeCluster, TradeMark};
 use moon_chart::view::ChartView;
 use moon_core::db::ChartTradeRecord;
 use moon_core::session::CoreId;
@@ -129,6 +129,8 @@ fn trade_mark_with(
         is_short: record.is_short,
         show_entry,
         show_exit,
+        fills: FillSpan::NONE,
+        faded: false,
     }
 }
 
@@ -223,6 +225,7 @@ impl PreparedTradeHistory {
         let sources = (0..marks.len()).collect::<Arc<[_]>>();
         let sorted = Arc::new(trade_marks::sort_actions(&trade_marks::explode_actions(
             &marks,
+            &[],
         )));
         Self {
             axis,
@@ -388,13 +391,13 @@ impl ChartDataState {
     /// `TradeGeometryCtx::hovered`.
     ///
     /// Args:
-    ///     hovered: Pane index, a mark index within that pane, and whether the hovered end BUYS.
+    ///     hovered: Pane index and the action under the cursor in that pane.
     ///
     /// Returns:
     ///     Whether the hovered arrow changed.
     pub(super) fn set_trade_hover(
         &mut self,
-        hovered: Option<(usize, usize, bool)>,
+        hovered: Option<(usize, HotAction)>,
     ) -> TradeHoverChange {
         if self.trade_hovered == hovered {
             return TradeHoverChange::Unchanged;
@@ -422,12 +425,12 @@ impl ChartDataState {
     ///     Whether both were patched; `false` leaves the caller to rebuild.
     fn patch_trade_hover(
         &self,
-        previous: Option<(usize, usize, bool)>,
-        hovered: Option<(usize, usize, bool)>,
+        previous: Option<(usize, HotAction)>,
+        hovered: Option<(usize, HotAction)>,
     ) -> bool {
         let mut render = self.render.borrow_mut();
         let mut touched = false;
-        for (pane, mark, buy) in [previous, hovered].into_iter().flatten() {
+        for (pane, action) in [previous, hovered].into_iter().flatten() {
             let Some(pr) = render.panes.get_mut(pane) else {
                 continue;
             };
@@ -439,11 +442,11 @@ impl ChartDataState {
             let Some(ix) = geom
                 .clusters
                 .iter()
-                .position(|c| trade_marks::cluster_is_hot(c, Some((mark, buy))))
+                .position(|c| trade_marks::cluster_is_hot(c, Some(action)))
             else {
                 continue;
             };
-            let hot = hovered == Some((pane, mark, buy));
+            let hot = hovered == Some((pane, action));
             let marker = trade_marks::trade_marker(&geom.clusters[ix], ctx, hot);
             let at = geom.marker_offset + ix as u32;
             if !pr.layers.patch_markers(&[(at, marker)]) {
@@ -606,10 +609,11 @@ impl ChartDataState {
             connector_thickness: self.chart_graphics.connector_thickness_px,
             hovered: self
                 .trade_hovered
-                .and_then(|(hot, mark, buy)| (hot == pane).then_some((mark, buy))),
+                .and_then(|(hot, action)| (hot == pane).then_some(action)),
         };
         let clusters = moon_chart::trade_marks::build_trade_geometry_sorted(
             &source.marks,
+            &[],
             &source.sorted,
             window,
             &ctx,
@@ -733,7 +737,7 @@ impl ChartDataState {
                 show.then_some(index)
             })
         } else {
-            trade_marks::sort_actions(&trade_marks::explode_actions(&marks))
+            trade_marks::sort_actions(&trade_marks::explode_actions(&marks, &[]))
         };
         TradeSource {
             key,

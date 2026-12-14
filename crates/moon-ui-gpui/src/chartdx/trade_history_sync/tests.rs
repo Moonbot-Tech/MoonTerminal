@@ -126,6 +126,8 @@ use super::{TradeGeometry, TradeHoverChange, take_trade_geometry_builds};
 use crate::chartdx::ChartEngine;
 #[cfg(windows)]
 use crate::chartdx::PaneRender;
+#[cfg(windows)]
+use moon_chart::trade_marks::{FillSpan, HotAction, NO_FILL};
 use moon_chart::view::ChartView;
 use moon_core::config::ChartTheme;
 
@@ -142,12 +144,15 @@ fn hover_marks() -> Vec<moon_chart::trade_marks::TradeMark> {
             is_short: i % 2 == 1,
             show_entry: true,
             show_exit: true,
+            fills: FillSpan::NONE,
+            faded: false,
         })
         .collect()
 }
 
+/// Reproduce the retained geometry used by the hover patch.
 #[cfg(windows)]
-fn hover_ctx(hovered: Option<(usize, bool)>) -> moon_chart::trade_marks::TradeGeometryCtx {
+fn hover_ctx(hovered: Option<HotAction>) -> moon_chart::trade_marks::TradeGeometryCtx {
     moon_chart::trade_marks::TradeGeometryCtx {
         epoch_ms: 900_000.0,
         long_rgb: [10, 200, 30],
@@ -254,7 +259,7 @@ fn hover_change_patches_two_arrows_without_a_rebuild() {
     let ctx = hover_ctx(None);
     let (mut markers, mut segs) = (Vec::new(), Vec::new());
     let clusters =
-        moon_chart::trade_marks::build_trade_geometry(&marks, &ctx, &mut markers, &mut segs);
+        moon_chart::trade_marks::build_trade_geometry(&marks, &[], &ctx, &mut markers, &mut segs);
     assert_eq!(clusters.len(), 12);
     {
         let mut state = engine.state.borrow_mut();
@@ -273,17 +278,22 @@ fn hover_change_patches_two_arrows_without_a_rebuild() {
     take_trade_geometry_builds();
     crate::chartdx::userdata::take_marker_patches();
     let mut data = engine.data.borrow_mut();
+    let action = |mark, buy| HotAction {
+        mark,
+        buy,
+        fill: NO_FILL,
+    };
     assert_eq!(
-        data.set_trade_hover(Some((0, 2, true))),
+        data.set_trade_hover(Some((0, action(2, true)))),
         TradeHoverChange::Patched
     );
     assert_eq!(crate::chartdx::userdata::take_marker_patches(), 1);
     assert_eq!(
-        data.set_trade_hover(Some((0, 2, true))),
+        data.set_trade_hover(Some((0, action(2, true)))),
         TradeHoverChange::Unchanged
     );
     assert_eq!(
-        data.set_trade_hover(Some((0, 3, false))),
+        data.set_trade_hover(Some((0, action(3, false)))),
         TradeHoverChange::Patched
     );
     let patches = crate::chartdx::userdata::take_marker_patches();

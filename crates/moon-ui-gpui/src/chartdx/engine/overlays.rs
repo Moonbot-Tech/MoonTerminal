@@ -391,14 +391,13 @@ impl ChartEngine {
     /// Set the trade arrow under the cursor, which draws grown and fully opaque.
     ///
     /// Args:
-    ///     hovered: Pane index, mark index within that pane, and whether that end BUYS; `None` for
-    ///         no hover.
+    ///     hovered: Pane and pane-local action, or `None` to clear the hover.
     ///
     /// Returns:
     ///     Whether anything changed, so the caller can skip the userdata resync.
     pub(crate) fn set_trade_hover(
         &mut self,
-        hovered: Option<(usize, usize, bool)>,
+        hovered: Option<(usize, moon_chart::trade_marks::HotAction)>,
     ) -> super::trade_history_sync::TradeHoverChange {
         self.data.borrow_mut().set_trade_hover(hovered)
     }

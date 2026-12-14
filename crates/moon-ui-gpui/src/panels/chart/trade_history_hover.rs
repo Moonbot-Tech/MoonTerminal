@@ -30,6 +30,7 @@ use gpui::*;
 use moon_ui::{MoonPalette, MoonSurface, MoonSurfaceVariant, h_flex, v_flex};
 use rust_i18n::t;
 
+use moon_chart::trade_marks::HotAction;
 use moon_core::db::ChartTradeRecord;
 use moon_core::figures::Proj;
 use moon_core::util::fmt;
@@ -82,13 +83,8 @@ struct TradeHover {
     /// history request, the admitted set, so the mark index below is still per pane and
     /// meaningless without it.
     pane: usize,
-    /// The hovered ACTION as `(mark index in this pane's filtered numbering, buy)`.
-    ///
-    /// Not a cluster index: publishing the hover forces a geometry rebuild, and that rebuild
-    /// re-clusters at the live view scale, which renumbers clusters. A stale cluster index would
-    /// then grow whatever arrow now sits at that position instead of the one under the cursor. The
-    /// direction is part of the identity because a trade's entry and exit share one mark index.
-    anchor: (usize, bool),
+    /// The pane-local seed action survives re-clustering and distinguishes partial exits.
+    anchor: HotAction,
     /// Indices into the panel's published record list, sorted and deduplicated so two overlapping
     /// clusters sharing a trade list it once.
     trades: Vec<usize>,
@@ -247,11 +243,13 @@ impl ChartPanel {
                 .collect::<Vec<_>>();
             trades.sort_unstable();
             trades.dedup();
-            // The nearest cluster's first member, paired with its direction, anchors the highlight.
-            // Any member would do; the first is the one the sweep seeded the cluster with, so it is
-            // stable for as long as the cluster exists at all.
+            // Keep the seed action of the nearest arrow across geometry rebuilds.
             let cluster = geom.clusters.get(hit.nearest)?;
-            let anchor = (cluster.members.first().copied()?, cluster.buy);
+            let anchor = HotAction {
+                mark: *cluster.members.first()?,
+                buy: cluster.buy,
+                fill: *cluster.fills.first()?,
+            };
             Some((anchor, trades))
         })??;
         (!trades.is_empty()).then_some(TradeHover {
@@ -279,7 +277,7 @@ impl ChartPanel {
             .trade_hover
             .hover
             .as_ref()
-            .map(|hover| (hover.pane, hover.anchor.0, hover.anchor.1));
+            .map(|hover| (hover.pane, hover.anchor));
         // A patched hover rewrote the two arrows in place; only a rebuild needs the order sync.
         if self.chart.set_trade_hover(hovered)
             == crate::chartdx::trade_history_sync::TradeHoverChange::NeedsRebuild

@@ -90,10 +90,12 @@ fn trade_marks_hit_test_unchanged() {
             is_short: index % 2 == 0,
             show_entry,
             show_exit,
+            fills: FillSpan::NONE,
+            faded: false,
         },
     )
     .collect();
-    let sorted = sort_actions(&explode_actions(&marks));
+    let sorted = sort_actions(&explode_actions(&marks, &[]));
     let ctx = TradeGeometryCtx {
         epoch_ms: 100_000.0,
         long_rgb: [20, 200, 80],
@@ -103,23 +105,40 @@ fn trade_marks_hit_test_unchanged() {
         px_per_price: 5.0,
         arrow_scale: 1.5,
         connector_thickness: 2.0,
-        hovered: Some((2, true)),
+        hovered: Some(HotAction {
+            mark: 2,
+            buy: true,
+            fill: NO_FILL,
+        }),
     };
     let x_of = |t: f64| ((t - ctx.epoch_ms) * f64::from(ctx.px_per_ms)) as f32;
     let y_of = |p: f64| (1000.0 - p * f64::from(ctx.px_per_price)) as f32;
     for window in [Some((100_000.0, 300_000.0)), None, Some((0.0, 0.0))] {
         let mut markers = Vec::new();
         let mut segs = Vec::new();
-        let clusters =
-            build_trade_geometry_sorted(&marks, &sorted, window, &ctx, &mut markers, &mut segs);
+        let clusters = build_trade_geometry_sorted(
+            &marks,
+            &[],
+            &sorted,
+            window,
+            &ctx,
+            &mut markers,
+            &mut segs,
+        );
         let old_segs = old_trade_connectors(&marks, window, &ctx);
         assert_eq!(
             segs.iter().map(connector_fields).collect::<Vec<_>>(),
             old_segs.iter().map(connector_fields).collect::<Vec<_>>()
         );
         // The old build clustered the complete action list, independently of connector culling.
-        let old_clusters =
-            cluster_sorted(&sorted, window, ctx.px_per_ms, ctx.px_per_price, ctx.scale);
+        let old_clusters = cluster_sorted(
+            &sorted,
+            window,
+            ctx.px_per_ms,
+            ctx.px_per_price,
+            ctx.scale,
+            ctx.arrow_scale,
+        );
         assert_eq!(clusters, old_clusters);
         let order = order_by_time(&clusters);
         let old_arrows: Vec<_> = old_clusters
@@ -187,9 +206,11 @@ fn bench_closed_geometry_50k_marks() {
             is_short: index % 2 == 0,
             show_entry: true,
             show_exit: true,
+            fills: FillSpan::NONE,
+            faded: false,
         })
         .collect();
-    let sorted = sort_actions(&explode_actions(&marks));
+    let sorted = sort_actions(&explode_actions(&marks, &[]));
     let window = Some((
         1_000_000.0 + 49_000.0 * 60_000.0,
         1_000_000.0 + 49_100.0 * 60_000.0,
@@ -214,6 +235,7 @@ fn bench_closed_geometry_50k_marks() {
         let started = std::time::Instant::now();
         let clusters = build_trade_geometry_sorted(
             std::hint::black_box(&marks),
+            &[],
             &sorted,
             window,
             &ctx,
@@ -250,6 +272,8 @@ fn fold_cluster_aggregate_stays_inside_member_range_with_mixed_sign_qty() {
         buy: true,
         is_short: false,
         mark: 0,
+        fill: NO_FILL,
+        faded: false,
     };
     let lower = TradeAction {
         t_ms: 500,
@@ -258,8 +282,10 @@ fn fold_cluster_aggregate_stays_inside_member_range_with_mixed_sign_qty() {
         buy: true,
         is_short: false,
         mark: 1,
+        fill: NO_FILL,
+        faded: false,
     };
-    let group = [&higher, &lower];
+    let group = [higher, lower];
     let cluster = fold_cluster(&group, (true, false));
 
     let (t_lo, t_hi) = (lower.t_ms as f64, higher.t_ms as f64);
@@ -289,6 +315,8 @@ fn trade_hit_area_grows_with_the_drawn_arrow_scale() {
         is_short: false,
         show_entry: true,
         show_exit: true,
+        fills: FillSpan::NONE,
+        faded: false,
     };
     let base_ctx = TradeGeometryCtx {
         epoch_ms: 0.0,
@@ -303,7 +331,7 @@ fn trade_hit_area_grows_with_the_drawn_arrow_scale() {
     };
     let mut base_markers = Vec::new();
     let mut base_segs = Vec::new();
-    build_trade_geometry(&[mark], &base_ctx, &mut base_markers, &mut base_segs);
+    build_trade_geometry(&[mark], &[], &base_ctx, &mut base_markers, &mut base_segs);
 
     let enlarged_ctx = TradeGeometryCtx {
         arrow_scale: 2.0,
@@ -313,6 +341,7 @@ fn trade_hit_area_grows_with_the_drawn_arrow_scale() {
     let mut enlarged_segs = Vec::new();
     build_trade_geometry(
         &[mark],
+        &[],
         &enlarged_ctx,
         &mut enlarged_markers,
         &mut enlarged_segs,
@@ -430,6 +459,8 @@ fn culling_fixture(rng: &mut Rng, ppm: f64) -> Vec<TradeMark> {
             is_short: rng.below(2) == 0,
             show_entry: true,
             show_exit: rng.below(8) != 0,
+            fills: FillSpan::NONE,
+            faded: false,
         });
     }
     // 3 px apart at one price: every member is within reach of its neighbour, so where a group
@@ -445,6 +476,8 @@ fn culling_fixture(rng: &mut Rng, ppm: f64) -> Vec<TradeMark> {
             is_short: false,
             show_entry: true,
             show_exit: false,
+            fills: FillSpan::NONE,
+            faded: false,
         });
     }
     marks
@@ -482,9 +515,9 @@ fn culled_clusters_equal_the_full_sweep_across_the_window_edges() {
     let ppp = 4.0_f32;
     let mut rng = Rng(0x5EED_1234);
     let marks = culling_fixture(&mut rng, f64::from(ppm));
-    let sorted = sort_actions(&explode_actions(&marks));
+    let sorted = sort_actions(&explode_actions(&marks, &[]));
     take_cluster_visited();
-    let full = cluster_sorted(&sorted, None, ppm, ppp, 1.0);
+    let full = cluster_sorted(&sorted, None, ppm, ppp, 1.0, 1.0);
     let before = take_cluster_visited();
     let width = 150_000.0;
     let cell = 30_000.0;
@@ -492,9 +525,9 @@ fn culled_clusters_equal_the_full_sweep_across_the_window_edges() {
     for q in 0..300 {
         let lo = 900_000.0 + rng.below(5_200_000) as f64 + if q % 2 == 0 { 0.5 } else { 0.0 };
         let hi = lo + width;
-        let a = cluster_sorted(&sorted, Some((lo, hi)), ppm, ppp, 1.0);
+        let a = cluster_sorted(&sorted, Some((lo, hi)), ppm, ppp, 1.0, 1.0);
         let after = take_cluster_visited();
-        let b = cluster_sorted(&sorted, Some((lo + cell, hi + cell)), ppm, ppp, 1.0);
+        let b = cluster_sorted(&sorted, Some((lo + cell, hi + cell)), ppm, ppp, 1.0, 1.0);
         take_cluster_visited();
         for c in &full {
             let times: Vec<i64> = member_times(c, &marks).collect();
@@ -549,6 +582,8 @@ fn windowed_hit_equals_the_full_scan() {
             is_short: i % 2 == 0,
             show_entry: true,
             show_exit: true,
+            fills: FillSpan::NONE,
+            faded: false,
         });
     }
     // Ten entries on one spot: a cluster drawn at the growth cap.
@@ -563,10 +598,12 @@ fn windowed_hit_equals_the_full_scan() {
                 is_short: false,
                 show_entry: true,
                 show_exit: false,
+                fills: FillSpan::NONE,
+                faded: false,
             });
         }
     }
-    let clusters = cluster_actions(&explode_actions(&marks), ppm, ppp, scale);
+    let clusters = cluster_actions(&explode_actions(&marks, &[]), ppm, ppp, scale, arrow_scale);
     let order = order_by_time(&clusters);
     let x_of = |t: f64| ((t - 1_000_000.0) * f64::from(ppm)) as f32;
     let y_of = |p: f64| (500.0 - (p - 100.0) * f64::from(ppp)) as f32;
@@ -617,4 +654,247 @@ fn windowed_hit_equals_the_full_scan() {
         hits > 0 && multi > 0 && big_edge > 0,
         "{hits} {multi} {big_edge}"
     );
+}
+
+/// A short with a report point distinct from the observed exits.
+fn split_mark(len: u32) -> TradeMark {
+    TradeMark {
+        buy_ms: 0,
+        close_ms: 200,
+        buy_price: 100.0,
+        sell_price: 98.0,
+        qty: 4.0,
+        is_short: true,
+        show_entry: true,
+        show_exit: true,
+        fills: FillSpan { start: 0, len },
+        faded: false,
+    }
+}
+
+/// Unit scales give each millisecond and price step a pixel.
+fn fill_ctx() -> TradeGeometryCtx {
+    TradeGeometryCtx {
+        epoch_ms: 0.0,
+        long_rgb: [1, 2, 3],
+        short_rgb: [4, 5, 6],
+        scale: 1.0,
+        px_per_ms: 1.0,
+        px_per_price: 1.0,
+        arrow_scale: 1.0,
+        connector_thickness: CONNECTOR_THICKNESS,
+        hovered: None,
+    }
+}
+
+/// Build through the public path so tests inspect both uploaded buffers and the hit snapshot.
+fn draw(
+    mark: TradeMark,
+    fills: &[ExitFill],
+    ctx: &TradeGeometryCtx,
+) -> (Vec<TradeCluster>, Vec<MarkerInstance>, Vec<SegInstance>) {
+    let (mut markers, mut segs) = (Vec::new(), Vec::new());
+    let clusters = build_trade_geometry(&[mark], fills, ctx, &mut markers, &mut segs);
+    (clusters, markers, segs)
+}
+
+/// A report-average exit or arena-relative hover index loses an individual close.
+#[test]
+fn two_fill_trade_emits_two_exits_and_two_connectors() {
+    let mut mark = split_mark(2);
+    mark.fills.start = 1;
+    let first = ExitFill {
+        t_ms: 100,
+        price: 95.0,
+        qty: 1.0,
+    };
+    let last = ExitFill {
+        t_ms: 200,
+        price: 99.0,
+        qty: 3.0,
+    };
+    let fills = [first, first, last];
+    let actions = explode_actions(&[mark], &fills);
+    assert_eq!(actions.len(), 3);
+    assert!(!actions[0].buy);
+    assert_eq!(actions[0].fill, NO_FILL);
+    let (clusters, markers, segs) = draw(mark, &fills, &fill_ctx());
+    assert_eq!((clusters.len(), markers.len(), segs.len()), (3, 3, 2));
+    for (i, fill) in [first, last].into_iter().enumerate() {
+        let action = actions[i + 1];
+        assert!(action.buy && action.is_short);
+        assert_eq!((action.qty, action.fill), (fill.qty, i as u32));
+        let endpoint = (fill.t_ms as f32, fill.price as f32);
+        let arrow = markers[i + 1];
+        assert_eq!((arrow.t_rel, arrow.price), endpoint);
+        assert_eq!((segs[i].t0_rel, segs[i].p0), (0.0, 100.0));
+        assert_eq!((segs[i].t1_rel, segs[i].p1), endpoint);
+    }
+    let near = ExitFill { t_ms: 1, ..first };
+    let (_, _, segs) = draw(mark, &[first, near, last], &fill_ctx());
+    assert_eq!(segs.len(), 1);
+    assert_eq!(segs[0].t1_rel, 200.0);
+}
+
+/// A fixed merge count or the inter-trade radius would group the minute-spaced fills wrongly.
+#[test]
+fn twenty_five_fills_merge_at_overview_and_separate_zoomed() {
+    // At 4 px per minute in the overview, allow two minutes for the first visible connector.
+    let fills: Vec<_> = (2..=26)
+        .map(|minute| ExitFill {
+            t_ms: minute * 60_000,
+            price: 98.0,
+            qty: 1.0,
+        })
+        .collect();
+    let mark = TradeMark {
+        close_ms: 26 * 60_000,
+        qty: 25.0,
+        ..split_mark(25)
+    };
+    assert_eq!(explode_actions(&[mark], &fills).len(), 26);
+    for minutes in [240, 30] {
+        let ctx = TradeGeometryCtx {
+            px_per_ms: 960.0 / (minutes as f32 * 60_000.0),
+            arrow_scale: 1.3,
+            ..fill_ctx()
+        };
+        let (clusters, _, segs) = draw(mark, &fills, &ctx);
+        assert_eq!(segs.len(), 2);
+        assert_eq!((segs[0].t1_rel, segs[1].t1_rel), (120_000.0, 1_560_000.0));
+        let exits = &clusters[1..];
+        let width = 2.0 * ARROW_HALF_W * ctx.arrow_scale * GROWTH_CAP;
+        let per_group = 1 + (width / (960.0 / minutes as f32)).floor() as usize;
+        assert_eq!(exits.len(), fills.len().div_ceil(per_group));
+        if minutes == 30 {
+            assert_eq!(exits.len(), 25);
+        } else {
+            assert!(exits.len() < 10);
+        }
+        let indices: Vec<_> = exits.iter().flat_map(|c| c.fills.iter().copied()).collect();
+        assert_eq!(indices, (0..25).collect::<Vec<_>>());
+    }
+}
+
+/// A mark-only highlight would grow both the merged pair and the separate exit.
+#[test]
+fn hover_on_one_fill_marks_only_its_cluster() {
+    let fill = |price| ExitFill {
+        t_ms: 100,
+        price,
+        qty: 1.0,
+    };
+    let fills = [fill(80.0), fill(100.0), fill(102.0)];
+    let ctx = TradeGeometryCtx {
+        hovered: Some(HotAction {
+            mark: 0,
+            buy: true,
+            fill: 1,
+        }),
+        ..fill_ctx()
+    };
+    let (clusters, markers, _) = draw(split_mark(3), &fills, &ctx);
+    assert_eq!(clusters[1].fills, [0, 1]);
+    assert_eq!(clusters[2].fills, [2]);
+    assert_eq!(markers[0].size, ARROW_HALF_H);
+    assert_eq!(markers[1].size, ARROW_HALF_H * TRADE_HOVER_SCALE);
+    assert_eq!(markers[1].color[3], 1.0);
+    assert_eq!(markers[2].size, ARROW_HALF_H);
+    assert_eq!(markers[2].color[3], MARKER_ALPHA);
+
+    // A neighbouring trade inside the arrow box still uses the narrower inter-trade radius.
+    let other = TradeMark {
+        close_ms: 112,
+        sell_price: 102.0,
+        ..split_mark(0)
+    };
+    let sorted = sort_actions(&explode_actions(&[other, split_mark(3)], &fills));
+    let all = cluster_sorted(&sorted, None, 1.0, 1.0, 1.0, 1.0);
+    assert_eq!(all.len(), 4);
+    let filtered = sorted.remap(|a| (a.mark == 1).then_some(0));
+    assert_eq!(cluster_sorted(&filtered, None, 1.0, 1.0, 1.0, 1.0), clusters);
+}
+
+/// A single recorded point must not displace the report exit or change its hover key.
+#[test]
+fn single_fill_draws_as_today() {
+    let fills = [ExitFill {
+        t_ms: 190,
+        price: 97.0,
+        qty: 4.0,
+    }];
+    let (a, arrows, lines) = draw(split_mark(1), &fills, &fill_ctx());
+    let (b, original, connectors) = draw(split_mark(0), &[], &fill_ctx());
+    assert_eq!(a, b);
+    assert_eq!(a[1].fills, [NO_FILL]);
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&arrows),
+        bytemuck::cast_slice::<_, u8>(&original)
+    );
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&lines),
+        bytemuck::cast_slice::<_, u8>(&connectors)
+    );
+}
+
+/// Checking show_exit only on the report path would double-draw Moonbot lines.
+#[test]
+fn lines_style_hides_all_fill_arrows() {
+    let fills = [ExitFill {
+        t_ms: 100,
+        price: 98.0,
+        qty: 2.0,
+    }; 2];
+    let mut mark = split_mark(2);
+    mark.show_exit = false;
+    let (clusters, arrows, segs) = draw(mark, &fills, &fill_ctx());
+    assert_eq!(clusters.len(), 1);
+    assert_eq!(arrows[0].shape, MARKER_SHAPE_ARROW_DOWN);
+    assert!(segs.is_empty());
+}
+
+/// Fading must preserve the trade colour, normal hover and confirmed neighbours.
+#[test]
+fn faded_mark_alpha_and_hot_full() {
+    let mut mark = split_mark(0);
+    mark.faded = true;
+    let mut ctx = fill_ctx();
+    let (_, arrows, segs) = draw(mark, &[], &ctx);
+    assert_eq!(arrows[0].color, rgba(ctx.short_rgb, MARKER_ALPHA * 0.4));
+    assert_eq!(arrows[1].color[3], MARKER_ALPHA * 0.4);
+    assert_eq!(segs[0].color[3], CONNECTOR_ALPHA * 0.4);
+    ctx.hovered = Some(HotAction {
+        mark: 0,
+        buy: true,
+        fill: NO_FILL,
+    });
+    let (_, arrows, segs) = draw(mark, &[], &ctx);
+    assert_eq!(arrows[1].color[3], 1.0);
+    assert_eq!(arrows[0].color[3], MARKER_ALPHA * 0.4);
+    assert_eq!(segs[0].color[3], CONNECTOR_ALPHA);
+    let actions = explode_actions(&[mark, split_mark(0)], &[]);
+    let mixed = cluster_actions(&actions, 1.0, 1.0, 1.0, 1.0);
+    assert_eq!(mixed.len(), 2);
+    assert!(mixed.iter().all(|c| !c.faded));
+}
+
+/// Both window edges need the scaled full box, even across gaps wider than CLUSTER_PX.
+#[test]
+fn windowed_sweep_matches_full_with_fills() {
+    let fills: Vec<_> = (0..6)
+        .map(|i| ExitFill {
+            t_ms: 100 + i * 24,
+            price: 98.0,
+            qty: 1.0,
+        })
+        .collect();
+    let sorted = sort_actions(&explode_actions(&[split_mark(6)], &fills));
+    let sweep = |window| cluster_sorted(&sorted, window, 1.0, 1.0, 1.25, 1.5);
+    let full = sweep(None);
+    assert_eq!(full.len(), 4);
+    for (i, fill) in fills.iter().enumerate() {
+        let time = fill.t_ms as f64;
+        let visible = sweep(Some((time, time)));
+        assert!(visible.contains(&full[1 + i / 2]));
+    }
 }
