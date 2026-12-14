@@ -114,9 +114,11 @@ pub(super) fn build_params(
             id: row.id,
             name: row.name.clone(),
             kind: row.kind.clone(),
-            path: moon_core::feed::strategy_path::join_path(
-                &moon_core::feed::strategy_path::split_path(&row.folder_path),
-            ),
+            // Shown under the editor's title and never sent back, so it is the core's own
+            // spelling. Re-encoding it through the decoder would print a path MoonProto rejects
+            // (`A//B`) quoted, as a folder name the core never wrote; the tree labels that same
+            // one folder with this raw text.
+            path: row.folder_path.clone(),
             checked: row.checked,
             active: row.active,
             revision: row.last_edit_ms,

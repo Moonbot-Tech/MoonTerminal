@@ -23,7 +23,9 @@ fn row(id: u64, kind: u8, last_edit_ms: i64, fields: &[(&str, &str)]) -> Strateg
         name: format!("UNIT_{id:02}"),
         kind: format!("KIND_{kind}"),
         kind_ordinal: kind,
-        // A doubled separator is no folder of its own: the path reads `A/B`.
+        // A path MoonProto rejects (a doubled separator): one folder named by its raw text, as the
+        // Strategies tree shows it. The editor used to read it as `A/B`, the separator fallback
+        // that guessed nested folders; that fallback is gone.
         folder_path: "A//B".into(),
         checked: true,
         last_edit_ms,
@@ -91,7 +93,8 @@ fn single_strategy_lays_out_its_kind_sections() {
     let store = store();
     let dto = build_params(store.core(1).unwrap(), 1, "CORE_A", &[10], true).unwrap();
     assert!(dto.schema && dto.can_edit);
-    assert_eq!(dto.targets[0].path, "A/B");
+    // The core's own spelling, neither guessed into `A/B` nor re-quoted as `"A//B"`.
+    assert_eq!(dto.targets[0].path, "A//B");
     assert_eq!(dto.targets[0].revision, 100);
     let titles: Vec<_> = dto.sections.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(titles, ["MAIN", "EXTRA"]);
