@@ -192,6 +192,12 @@ fn strategy_names_stop_at_the_update_button(cx: &mut gpui::TestAppContext) {
 /// row shrank it, the buttons would ratchet down to none.
 #[gpui::test]
 fn measured_room_ignores_what_the_row_holds(cx: &mut gpui::TestAppContext) {
+    // Held for the whole test, for two reasons. The update label is localized, so a test beside
+    // this one switching the locale between the two layouts would change the button's width and
+    // the room with it. And it warms the dictionary first: run alone (nextest), the label would
+    // otherwise be the process's first `t!()`, built in one stack frame deep inside a render,
+    // which overflows the test thread's stack.
+    let _locale = crate::test_locale::force("en");
     cx.update(|cx| {
         moon_ui::MoonTheme::install_config(
             crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
