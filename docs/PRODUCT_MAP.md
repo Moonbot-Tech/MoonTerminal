@@ -3,7 +3,7 @@
 For whoever answers user questions about the terminal — people and AI agents.
 The document's job: quickly understand WHAT the user is asking about, and know what the terminal
 HAS and what it does NOT. Truth about behaviour is always the code; the doc is navigation to it.
-Current as of v0.42.3 (11.09.2026). Grown with releases: a new
+Grown with releases: a new
 feature — a row in the map, a new user word — a row in the dictionary.
 
 ## How to find a feature by name
@@ -20,7 +20,9 @@ feature — a row in the map, a new user word — a row in the dictionary.
    station_mcp (the Station's AI access: HTTPS setup, per-core AI permissions, consent and the
    change log), auto_figures (the chart's auto figures: the row popup and the row editor;
    `auto_figures_chart` — their captions, hover card and line menu on the chart), dialogs, crowd,
-   assets, trade_window, station, telegram and telegram_*.
+   assets, trade_window, station, telegram and telegram_*; also common, general, errors, tables,
+   dock, workspace, city, import, update, core_update, storage, security, sounds, trade_sounds,
+   lines, horizontal_ray, tick_volume, coin_bl_places and moon_streamer.
 2. The dictionary below — users' words that are not in the labels.
 3. `docs/ARCHITECTURE.md` — chapters on the mechanics (Rendering, Data Path, manual
    trading, Core order, Classic/Auto, venue directory, editing strategies,
