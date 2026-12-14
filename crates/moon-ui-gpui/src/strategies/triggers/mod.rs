@@ -852,7 +852,7 @@ impl StrategiesView {
             self.clear_filters_for_reveal(window, cx);
         }
         self.expanded_cores.insert(key.0);
-        self.expand_path(key.0, strategy_path::path_segments(&row.folder_path));
+        self.expand_path(key.0, &strategy_path::split_path(&row.folder_path));
         self.focus_strategy(key);
         self.pending_scroll = Some(key);
         self.triggers.close_popup();

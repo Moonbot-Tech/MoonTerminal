@@ -127,6 +127,10 @@ fn folder_membership_follows_whole_segments() {
     assert!(in_folder("Bundle/A", "Bundle/A"));
     assert!(!in_folder("BundleX/A", "Bundle"));
     assert!(!in_folder("", "Bundle"));
+    // A quoted segment is one folder: `"B/C"` is a folder named `B/C`, not `B` holding `C`.
+    assert!(in_folder(r#"A/"B/C""#, r#"A/"B/C""#));
+    assert!(!in_folder(r#"A/"B/C""#, "A/B"));
+    assert!(!in_folder("A/B/C", r#"A/"B/C""#));
 }
 
 #[test]
