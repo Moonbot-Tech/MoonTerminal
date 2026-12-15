@@ -53,14 +53,14 @@ permissions:
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
   # No `schedule:` on purpose. build.yml's weekly cron exists for its audit job alone; here it
   # would only start a run in which every job is skipped.
+  # No `tags:` either: a release tag points at a commit main's push already probed, and
+  # release.yml builds and starts the same Linux binary itself.
 
 # Cancel superseded runs for the same ref (e.g. new pushes to an open PR).
-# Each tag ("v*") has a unique ref, so a tagged commit's probe is never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
