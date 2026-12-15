@@ -231,6 +231,10 @@ pub struct OrderRow {
     pub liq: Option<f64>,
     /// Local or server-provided PanicSell flag.
     pub panic_sell: bool,
+    /// Whether the order carries MoonBot's click immunity: the core's bulk moves by a click, its
+    /// Join sells and its spread of sells into a zone leave it alone, while a percent shift, a drag
+    /// of its own line and its strategy still move it. Kept by the core with the order.
+    pub immune_for_clicks: bool,
     /// Moon-shot corridor active marker.
     pub is_moon_shot: bool,
     /// Corridor price band from server, 0/NaN means absent.

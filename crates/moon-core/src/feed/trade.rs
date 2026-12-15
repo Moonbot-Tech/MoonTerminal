@@ -17,7 +17,11 @@ use moonproto::{
 };
 
 use crate::config::{MoveGestureCommand, MoveKind, MoveSide};
-use crate::feed::{OrderLinePriceKind, OrderStopKind};
+use crate::feed::{ImmunityTarget, OrderLinePriceKind, OrderStopKind};
+
+mod stop_move;
+
+pub(in crate::feed) use stop_move::StopMoves;
 
 /// Logs a trading call outcome consistently: `Ok` → `info` with `ctx`; `Err` → the same
 /// context plus a `warn` with the error. Context text matches the former per-function logs
@@ -817,6 +821,7 @@ pub(super) fn set_order_stop(
     uid: u64,
     kind: OrderStopKind,
     on: bool,
+    stop_moves: &mut StopMoves,
 ) {
     let Some(snap) = client.snapshot() else {
         log::warn!(
@@ -856,7 +861,7 @@ pub(super) fn set_order_stop(
     );
     let result = match kind {
         OrderStopKind::StopLoss | OrderStopKind::Trailing => {
-            let stops = o.stops;
+            let stops = stop_moves.latest(uid, o.stops);
             // The `enabled by default` flag comes from the strategy field, or, without a strategy
             // (manual order), from a nonzero core-settings default. Settings `drop` percentages
             // are NEGATIVE (price_drop_level=-1.1 → SL 1.1%): nonzero means enabled, and level
@@ -968,10 +973,12 @@ pub(super) fn set_order_stop(
             // stays enabled by strategy/settings default. First materialize the effective per-order
             // stop (enable at the current level is behaviorally a no-op because it is already armed),
             // then send the ordinary OFF; both packets differ from the model and reach the core.
+            // Asked of the model itself, not of `stops`: a stop-loss move on its way is in the latter
+            // only, and the OFF would go out bit-for-bit equal to the former.
             let target_wire_on = if kind == OrderStopKind::StopLoss {
-                stops.stop_loss_enabled()
+                o.stops.stop_loss_enabled()
             } else {
-                stops.trailing_enabled()
+                o.stops.trailing_enabled()
             };
             if !on && !target_wire_on {
                 let enable = if kind == OrderStopKind::StopLoss {
@@ -989,7 +996,7 @@ pub(super) fn set_order_stop(
                     report(
                         server_id,
                         format!("set order {uid} {kind:?} primer(on)"),
-                        client.orders().update_stops(uid, primer),
+                        stop_moves.write_set(client, uid, o.stops, primer),
                     );
                 } else {
                     log::warn!(
@@ -1002,7 +1009,7 @@ pub(super) fn set_order_stop(
                 remember_stop_group(server_id, uid, kind, &stops);
             }
             note_stop_override(server_id, uid, kind, on);
-            client.orders().update_stops(uid, next)
+            stop_moves.write_set(client, uid, o.stops, next)
         }
         OrderStopKind::VStop => {
             let params = if on {
@@ -1303,8 +1310,75 @@ pub(super) fn remember_stop_group(
     }
 }
 
-/// Moves an order's stop/take line (dragged on the chart) to absolute `price`. SL/TS become FIXED
-/// price stops through `with_stop_loss_fixed`/`with_trailing_fixed`, preserving the current spread;
+/// Sets or clears the click-immunity mark of one order, or of every placed order of a market.
+///
+/// The runtime drops a finished order and one that already holds the value, checked against its
+/// live state, so nothing is filtered by value here: this snapshot can trail a press made a moment
+/// ago, and a filter reading it would lose the "clear" that follows a "set" at once.
+pub(super) fn set_click_immunity(
+    client: &MoonClient,
+    server_id: u64,
+    target: ImmunityTarget,
+    on: bool,
+) {
+    let (what, uids) = match target {
+        ImmunityTarget::Order(uid) => (format!("order {uid}"), vec![uid]),
+        ImmunityTarget::Market(market) => {
+            let Some(snap) = client.snapshot() else {
+                log::warn!(
+                    "core {} click immunity {market} -> {on}: no snapshot yet",
+                    crate::feed::core_label(server_id)
+                );
+                return;
+            };
+            let uids = placed_orders(
+                snap.orders()
+                    .iter()
+                    .map(|o| (o.uid, o.market_name.as_str(), o.status, o.job_is_done)),
+                &market,
+            );
+            (market, uids)
+        }
+    };
+    report(
+        server_id,
+        format!("click immunity {what} ({} orders) -> {on}", uids.len()),
+        client.orders().set_immune_for_orders(uids, on),
+    );
+}
+
+/// The orders of `market` that stand on the exchange: entry or exit placed, either side.
+///
+/// The phases a bulk move by a click walks ([`MovableLegs`]). A trigger still waiting has no such
+/// phase, a filled entry whose exit is not placed yet has none either, and a finished order keeps
+/// its last one until it is removed, so `done` is asked separately.
+///
+/// Args:
+///     orders: `(uid, market, status, job_is_done)` of every order the core holds.
+///     market: Core market name.
+fn placed_orders<'a>(
+    orders: impl Iterator<Item = (u64, &'a str, OrderWorkerStatus, bool)>,
+    market: &str,
+) -> Vec<u64> {
+    orders
+        .filter(|(_, name, status, done)| {
+            *name == market
+                && !done
+                && matches!(
+                    *status,
+                    OrderWorkerStatus::BuySet | OrderWorkerStatus::SellSet
+                )
+        })
+        .map(|(uid, ..)| uid)
+        .collect()
+}
+
+/// Moves an order's stop/take line (dragged on the chart) to absolute `price`.
+///
+/// The stop-loss of an open position goes out alone and waits in `stop_moves` for the core's
+/// receipt ([`stop_move::confirmed_path`] decides). What follows describes the other path.
+///
+/// SL/TS become FIXED price stops through `with_stop_loss_fixed`/`with_trailing_fixed`, preserving the current spread;
 /// take-profit uses `with_take_profit_price`. Other order stops remain unchanged because each
 /// StopSettings builder touches only its own field group. The runtime gates the send through
 /// send-if-changed against the live model.
@@ -1314,6 +1388,7 @@ pub(super) fn move_order_stop_price(
     uid: u64,
     kind: OrderLinePriceKind,
     price: f64,
+    stop_moves: &mut StopMoves,
 ) {
     if !(price.is_finite() && price > 0.0) {
         return;
@@ -1332,7 +1407,22 @@ pub(super) fn move_order_stop_price(
         );
         return;
     };
-    let stops = o.stops;
+    let info = snap.server_info();
+    if stop_move::confirmed_path(
+        kind,
+        crate::feed::stop_loss_confirm_supported(
+            info.server_version,
+            info.version_suffix.as_deref(),
+        ),
+        o.status,
+        o.job_is_done,
+        o.pending_cancel,
+    ) {
+        let market = crate::feed::live::order_market_display(&snap, &o.market_name);
+        stop_moves.send(client, server_id, uid, market, price);
+        return;
+    }
+    let stops = stop_moves.latest(uid, o.stops);
     let next = match kind {
         OrderLinePriceKind::StopLoss => stops.with_stop_loss_fixed(price, stops.stop_loss_spread()),
         OrderLinePriceKind::Trailing => stops.with_trailing_fixed(price, stops.trailing_spread()),
@@ -1341,7 +1431,7 @@ pub(super) fn move_order_stop_price(
     report(
         server_id,
         format!("move order stop price {uid} {kind:?} -> {price}"),
-        client.orders().update_stops(uid, next),
+        stop_moves.write_set(client, uid, o.stops, next),
     );
 }
 

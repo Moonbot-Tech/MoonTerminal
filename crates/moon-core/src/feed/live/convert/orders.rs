@@ -422,11 +422,10 @@ fn build_order_row(
         })
     });
     let market_display = if indexed {
-        catalog
-            .as_ref()
-            .and_then(|(classic, ..)| classic.clone())
-            .filter(|s| !s.is_empty() && !s.starts_with('@'))
-            .unwrap_or_else(|| o.market_name.clone())
+        classic_or_raw(
+            catalog.as_ref().and_then(|(classic, ..)| classic.clone()),
+            &o.market_name,
+        )
     } else {
         o.market_name.clone()
     };
@@ -800,12 +799,36 @@ fn build_order_row(
         pending_cond,
         liq,
         panic_sell: o.panic_sell,
+        immune_for_clicks: o.immune_for_clicks,
         is_moon_shot: o.is_moon_shot,
         corridor_price_down: o.corridor_price_down,
         corridor_price_up: o.corridor_price_up,
         buy_trace: o.buy_trace_line.as_ref().and_then(order_trace),
         sell_trace: o.sell_trace_line.as_ref().and_then(order_trace),
     }
+}
+
+/// The classic spelling of an indexed market, or its raw name when the catalog holds no usable one.
+fn classic_or_raw(classic: Option<String>, raw: &str) -> String {
+    classic
+        .filter(|s| !s.is_empty() && !s.starts_with('@'))
+        .unwrap_or_else(|| raw.to_string())
+}
+
+/// The name an order's market is shown under, by the rule [`OrderRow::market_display`] follows, for
+/// a message about an order that is not being converted into a row.
+pub(in crate::feed) fn order_market_display(
+    snap: &moonproto::MoonStateSnapshot,
+    market: &str,
+) -> String {
+    if !market.starts_with('@') {
+        return market.to_string();
+    }
+    let handle = snap.markets().get(market);
+    classic_or_raw(
+        handle.map(|h| h.with(|m| m.market_name_mb_classic.clone())),
+        market,
+    )
 }
 
 /// The naming family of the core this snapshot belongs to.

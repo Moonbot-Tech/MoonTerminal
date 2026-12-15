@@ -89,6 +89,7 @@ pub(super) fn update_order_stops_form(
     server_id: u64,
     uid: u64,
     form: OrderStopsForm,
+    stop_moves: &mut trade::StopMoves,
 ) {
     if form.is_empty() {
         return;
@@ -113,7 +114,7 @@ pub(super) fn update_order_stops_form(
     );
 
     if form.sl.is_some() || form.ts.is_some() || form.tp.is_some() {
-        let stops = o.stops;
+        let stops = stop_moves.latest(uid, o.stops);
         // Strategy/default context matches trade::set_order_stop.
         let strat_id = super::strategies::effective_strat_id(&snap, o.strat_id);
         let has_strat = snap.strats().snapshot(strat_id).is_some();
@@ -196,22 +197,29 @@ pub(super) fn update_order_stops_form(
         // empty, so `disable` matches the local model and send-if-changed suppresses the packet.
         // Materialize the effective per-order stop first, then send the ordinary OFF.
         let primer_groups: [(OrderStopKind, Option<StopGroupEdit>, bool); 2] = [
-            (OrderStopKind::StopLoss, form.sl, stops.stop_loss_enabled()),
-            (OrderStopKind::Trailing, form.ts, stops.trailing_enabled()),
+            // Asked of the model itself: a stop-loss move on its way is in `stops` only.
+            (
+                OrderStopKind::StopLoss,
+                form.sl,
+                o.stops.stop_loss_enabled(),
+            ),
+            (OrderStopKind::Trailing, form.ts, o.stops.trailing_enabled()),
         ];
         for (kind, edit, wire_on) in primer_groups {
             let turning_off = edit.is_some_and(|e| !e.on);
             if !(turning_off && !wire_on) {
                 continue;
             }
+            // Enabled in `stops` while the model has it off: the price of that move, as sent.
+            let moving = kind == OrderStopKind::StopLoss && stops.stop_loss_enabled();
             let enable = target_group(
                 server_id,
                 uid,
                 kind,
                 Some(StopGroupEdit {
                     on: true,
-                    fixed: false,
-                    price: 0.0,
+                    fixed: moving,
+                    price: if moving { stops.stop_loss_level() } else { 0.0 },
                 }),
                 wire_on,
                 if kind == OrderStopKind::StopLoss {
@@ -255,7 +263,7 @@ pub(super) fn update_order_stops_form(
                 trade::report(
                     server_id,
                     format!("order form {uid} {kind:?} primer(on)"),
-                    client.orders().update_stops(uid, primer),
+                    stop_moves.write_set(client, uid, o.stops, primer),
                 );
             } else {
                 log::warn!(
@@ -283,7 +291,7 @@ pub(super) fn update_order_stops_form(
         trade::report(
             server_id,
             format!("order form {uid} stops"),
-            client.orders().update_stops(uid, next),
+            stop_moves.write_set(client, uid, o.stops, next),
         );
     }
 
@@ -291,7 +299,14 @@ pub(super) fn update_order_stops_form(
         // Disable and enable-without-level go through set_order_stop (the send-if-changed primer
         // plus level memory). An explicit form level goes directly through update_vstop.
         if !v.on {
-            trade::set_order_stop(client, server_id, uid, OrderStopKind::VStop, false);
+            trade::set_order_stop(
+                client,
+                server_id,
+                uid,
+                OrderStopKind::VStop,
+                false,
+                stop_moves,
+            );
         } else if v.level > 0.0 && v.level.is_finite() {
             let params = if v.fixed {
                 VStopParams::fixed(v.level, v.vol)
@@ -308,7 +323,14 @@ pub(super) fn update_order_stops_form(
                 client.orders().update_vstop(uid, params),
             );
         } else {
-            trade::set_order_stop(client, server_id, uid, OrderStopKind::VStop, true);
+            trade::set_order_stop(
+                client,
+                server_id,
+                uid,
+                OrderStopKind::VStop,
+                true,
+                stop_moves,
+            );
         }
     }
 }

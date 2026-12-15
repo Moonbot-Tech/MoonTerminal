@@ -39,6 +39,7 @@ pub(super) use moon_streamer::{moon_streamer_from_proto, moon_streamer_source_to
 pub(super) use news_trace::{
     license_state_from_proto, news_snapshot_from_proto, problems_from_proto, telegram_from_proto,
 };
+pub(in crate::feed) use orders::order_market_display;
 pub(super) use orders::{
     build_captured_rows, build_snapshot_rows, overlay_captured_rows, round_trip_fee_pct,
 };
