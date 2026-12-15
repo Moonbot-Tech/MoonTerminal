@@ -1,6 +1,6 @@
 //! Locate and operate an installed MoonBot core through its MoonProto UDP port.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 
 use zeroize::Zeroizing;
 
@@ -247,37 +247,6 @@ pub fn moonproto_key(
     )?;
     let stdout = Zeroizing::new(out.stdout_text());
     key_reply(out.ok(), &stdout, &out.stderr_text())
-}
-
-/// Have the core replace its MoonProto connection key with a new one of its own making, at the
-/// address and port it already has, and return the new key.
-///
-/// The address is read from the key the core exports now, because the setup command saves whatever
-/// address it is given; `connect_host` — where this terminal reaches the core — stands in for an
-/// export that names none. An error leaves open which key is active: ask [`moonproto_key`].
-pub fn rotate_moonproto_key(
-    conn: &Conn,
-    privilege: &Privilege,
-    dir: &str,
-    connect_host: &str,
-) -> anyhow::Result<Zeroizing<String>> {
-    let active = moonproto_key(conn, privilege, dir)?;
-    let (host, port) = exported_endpoint(&active, connect_host)?;
-    crate::core_new::rotate_moonproto(conn, privilege, dir, host, port)
-}
-
-/// The address and port a core's own exported key names, with `connect_host` for a missing one.
-fn exported_endpoint(key: &str, connect_host: &str) -> anyhow::Result<(IpAddr, u16)> {
-    use moon_core::config::{CoreHost, target_from_key};
-    let target = target_from_key(key, None)
-        .ok_or_else(|| anyhow::anyhow!("the core's connection key is not readable"))?;
-    let host = match target.host {
-        CoreHost::Ip(ip) if !target.localhost_fallback => ip,
-        _ => connect_host
-            .parse()
-            .map_err(|_| anyhow::anyhow!("the core's address is not known"))?,
-    };
-    Ok((host, target.port))
 }
 
 /// The connection key in a `--moonProtoKey` reply. MoonBot 7.73 prints the bare packet, unlike

@@ -15,7 +15,7 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
         ));
     }
     push_change(&mut page, view);
-    if view.confirm == Some(Confirm::RotateKey) {
+    if view.confirm == Some(Confirm::ChangeKey) {
         page.body.push(Block::Confirm {
             danger: true,
             title: t!("key_change.confirm").to_string(),
@@ -26,20 +26,20 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
             ],
         });
     } else {
-        let open = view.key_notice.as_ref().is_some_and(|notice| !notice.over);
         page.body.push(Block::Buttons(vec![
-            Button::new("key_change.button", Action::RotateKey).enabled(!open),
+            Button::new("key_change.button", Action::ChangeKey).enabled(view.key_blocked.is_none()),
         ]));
+        // A change under way already says so above.
+        let open = view.key_notice.as_ref().is_some_and(|notice| !notice.over);
+        if let Some(reason) = view.key_blocked.as_ref().filter(|_| !open) {
+            page.body.push(Block::Text(reason.clone()));
+        }
     }
     page
 }
 
-/// How the key change stands, with what the user can do about it, or why one did not start.
+/// How the key change stands, with what the user can do about it.
 pub(super) fn push_change(page: &mut Page, view: &ViewState) {
-    if let Some(refusal) = &view.key_refusal {
-        page.body
-            .push(Block::State(Tone::Warn, refusal.clone(), String::new()));
-    }
     let Some(notice) = &view.key_notice else {
         return;
     };
@@ -53,9 +53,6 @@ pub(super) fn push_change(page: &mut Page, view: &ViewState) {
     let mut buttons = Vec::new();
     if notice.to_station {
         buttons.push(Button::new("key_change.to_station", Action::KeyToStation).primary());
-    }
-    if notice.ask_again {
-        buttons.push(Button::new("key_change.ask_again", Action::KeyAskAgain).primary());
     }
     if notice.over {
         buttons.push(Button::new("key_change.dismiss", Action::KeyDismiss));

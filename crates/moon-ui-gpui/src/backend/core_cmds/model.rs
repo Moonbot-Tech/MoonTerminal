@@ -149,11 +149,6 @@ pub(crate) enum CmdArgs {
         host: String,
         port: u16,
     },
-    /// Have the core make a new connection key; `connect_host` is where this terminal reaches it.
-    /// Without it (`CmdArgs::None`), `Cmd::RotateKey` only reads the key the core has now.
-    RotateKey {
-        connect_host: String,
-    },
     /// Pull one server day of the core's log and store it under this source label. Without it,
     /// `Cmd::LogDay` lists the days the core has.
     LogDay {
@@ -183,10 +178,6 @@ impl std::fmt::Debug for CmdArgs {
                 .debug_struct("Address")
                 .field("host", host)
                 .field("port", port)
-                .finish(),
-            Self::RotateKey { connect_host } => f
-                .debug_struct("RotateKey")
-                .field("connect_host", connect_host)
                 .finish(),
             Self::LogDay { date, label } => f
                 .debug_struct("LogDay")

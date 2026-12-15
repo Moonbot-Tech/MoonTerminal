@@ -76,8 +76,6 @@ pub(crate) enum CoreAction {
     PasteKey,
     /// Replace this core's connection key on the core itself.
     ChangeKey(u64),
-    /// Ask the core's server again which key the core has.
-    KeyAskAgain(u64),
     /// Send the new key to the station.
     KeyToStation(u64),
     /// Put a finished key change's notice away.
@@ -556,6 +554,8 @@ pub(crate) struct CoreCard {
     pub(crate) active: bool,
     /// The key cannot be read: the Key row's caption says so in place of its hint.
     pub(crate) key_bad: bool,
+    /// Why this core's connection key cannot be changed now.
+    pub(crate) key_blocked: Option<String>,
     /// How this core's connection-key change stands, if there is one.
     pub(crate) key_notice: Option<KeyNotice>,
     /// The address field's state: `Some(text)` explains a problem (danger when `addr_invalid`).
@@ -839,7 +839,10 @@ pub(crate) fn core_card(
         .child(key_fields)
         // Only a saved core has a key another terminal may hold; an empty row is just filled in.
         .when(card.uid != 0, |el| {
-            let open = card.key_notice.as_ref().is_some_and(|notice| !notice.over);
+            let tip = card
+                .key_blocked
+                .clone()
+                .unwrap_or_else(|| t!("key_change.button_tip").to_string());
             el.child(
                 h_flex().child(
                     div()
@@ -850,8 +853,8 @@ pub(crate) fn core_card(
                                 .variant(MoonButtonVariant::Neutral)
                                 .size(MoonButtonSize::density(cx))
                                 .label(t!("key_change.button").to_string())
-                                .tooltip(t!("key_change.button_tip").to_string())
-                                .disabled(open)
+                                .tooltip(tip)
+                                .disabled(card.key_blocked.is_some())
                                 .on_click(on(act, CoreAction::ChangeKey(card.uid)))
                                 .render(),
                         ),
@@ -1316,7 +1319,7 @@ fn key_change_banner(uid: u64, notice: &KeyNotice, act: &CoreAct, cx: &App) -> A
         .when(!notice.why.is_empty(), |el| {
             el.child(div().w_full().child(notice.why.clone()))
         })
-        .when(notice.to_station || notice.ask_again || notice.over, |el| {
+        .when(notice.to_station || notice.over, |el| {
             el.child(
                 h_flex()
                     .w_full()
@@ -1327,14 +1330,6 @@ fn key_change_banner(uid: u64, notice: &KeyNotice, act: &CoreAct, cx: &App) -> A
                             "core-card-key-station",
                             t!("key_change.to_station").to_string(),
                             CoreAction::KeyToStation(uid),
-                            true,
-                        ))
-                    })
-                    .when(notice.ask_again, |row| {
-                        row.child(button(
-                            "core-card-key-ask",
-                            t!("key_change.ask_again").to_string(),
-                            CoreAction::KeyAskAgain(uid),
                             true,
                         ))
                     })

@@ -30,8 +30,6 @@ struct EventEffects {
     changed: bool,
     /// A current-worker address result that still needs endpoint persistence.
     address: Option<(String, u16)>,
-    /// A current worker's word on the core's active connection key, for its key change.
-    active_key: Option<(Option<zeroize::Zeroizing<String>>, Option<CmdError>)>,
 }
 
 /// Resolve a saved core's current connection host and MoonProto port without DNS.
@@ -405,10 +403,6 @@ impl Backend {
             }
             effects.changed |= changed;
         }
-        if let Some((active, error)) = effects.active_key.take() {
-            self.key_change_answered(uid, active, error);
-            effects.changed = true;
-        }
         effects.changed
     }
 
@@ -480,10 +474,6 @@ impl CoreCmdsState {
                     ..EventEffects::default()
                 }
             }
-            worker::Event::ActiveKey { active, error } => EventEffects {
-                active_key: Some((active, error)),
-                ..EventEffects::default()
-            },
             worker::Event::ExchangeSwitched => {
                 let changed = self
                     .facts
@@ -748,7 +738,7 @@ impl CoreFacts {
             worker::Event::ExchangeSwitched => {
                 self.exchange_switched = Some(self.exchange_attempt);
             }
-            worker::Event::AddressChanged { .. } | worker::Event::ActiveKey { .. } => return false,
+            worker::Event::AddressChanged { .. } => return false,
         }
         true
     }

@@ -13,7 +13,7 @@ fn server(id: u64, uid: u64, name: &str) -> ServerConfig {
         active: true,
         feed: FeedFlags::default(),
         key: Secret::default(),
-        key_change: None,
+        replacement_key: None,
         endpoint_override: String::new(),
         endpoint_to_station: false,
         group: "default".to_string(),

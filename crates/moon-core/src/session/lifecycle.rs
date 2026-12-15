@@ -365,7 +365,7 @@ impl SessionManager {
             .collect();
         for (index, s) in active.iter().enumerate() {
             feed::arm_startup_delay(index, active.len());
-            let s = key_dial::dialed(s, &mgr.dial_confirmed).into_owned();
+            let s = key_dial::dialed(s, &mgr.dial_confirmed);
             mgr.spawn_core(&s, conn_sig(&s), config.chart_memory_percent, reports);
         }
         if mgr.sessions.is_empty() {
@@ -493,7 +493,7 @@ impl SessionManager {
             .servers
             .iter()
             .filter(|s| s.active && config.group(&s.group).active)
-            .map(|s| key_dial::dialed(s, &self.dial_confirmed).into_owned())
+            .map(|s| key_dial::dialed(s, &self.dial_confirmed))
             .collect();
         let desired_ids: HashSet<CoreId> = desired.iter().map(|s| s.id).collect();
 
@@ -1647,7 +1647,7 @@ impl SessionManager {
             .servers
             .iter()
             .find(|s| s.id == id)
-            .map(|s| key_dial::dialed(s, &self.dial_confirmed).into_owned())
+            .map(|s| key_dial::dialed(s, &self.dial_confirmed))
         else {
             return false;
         };

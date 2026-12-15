@@ -49,7 +49,7 @@ pub(super) fn synthetic_servers() -> Vec<moon_core::config::ServerConfig> {
             active: true,
             feed: Default::default(),
             key: moon_core::config::Secret::new(""),
-            key_change: None,
+            replacement_key: None,
             endpoint_override: String::new(),
             endpoint_to_station: false,
             group: "Synthetic".into(),

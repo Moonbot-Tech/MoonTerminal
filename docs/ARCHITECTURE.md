@@ -1043,24 +1043,21 @@ still reaches the screen in time.
 
 ## Replacing a core's connection key
 
-A core never confirms a key change on the connection that asked for it, and an answer over SSH can be
-lost, so the outcome is decided by connecting. `config::KeyChange` (`moon-core/src/config/key_change.rs`)
-is what a row keeps meanwhile, in `servers.enc` only: `ServerConfig::key` stays the last CONFIRMED key,
-beside it sits either the replacement or the mark that the core was told on its server to make one.
-A terminal that does not know these fields still reads the core and its confirmed key.
+The terminal makes the new key itself (`config::replacement_for`): the same address, port and
+transport mode as the present package, so only the key differs. The core never confirms a change, so
+the outcome is decided by connecting. Meanwhile `ServerConfig::key` stays the last CONFIRMED key and
+`ServerConfig::replacement_key` sits beside it, both in `servers.enc` only. A terminal that does not
+know the second field still reads the core and its confirmed key.
 
 - **Storing comes first.** The pair is on disk before anything is sent. `ServerEntry::of` is the one
   constructor behind every write of `servers.enc`, and a Settings draft never owns an open change:
   Save takes it from the saved config (`backend::key_change::keep_open_changes`).
 - **The session picks the key to dial** (`session/key_dial.rs`): the replacement while one is stored,
   unless `dial_confirmed_key` says otherwise. So a restarted terminal tries the likelier key first.
-- **`backend::key_change` drives it**: ask (`CoreCmd::ChangeConnectionKey` on a connected core, or
-  `Cmd::RotateKey` on its server), then dial the two keys in turn until one reaches Ready. That key
-  becomes the row's only one. While neither answers, both stay and the turns go on. A connection
-  with the old key settles nothing until the request, or a server command whose answer was lost,
-  can no longer reach the core.
-- **A lost answer from the server** is settled by reading the key the core exports now
-  (`moonproto_key`), never by asking for another new one.
+- **`backend::key_change` drives it** on a connected core: ask (`CoreCmd::ChangeConnectionKey`), and
+  keep the connection that carried the request. Still up after the request had its time, it means the
+  core kept its key. Once it drops, the two keys are dialed in turn until one reaches Ready, and that
+  one becomes the row's only key. While neither answers, both stay and the turns go on.
 - MoonBot keeps a connection key per exchange, so a change concerns the exchange selected at the time.
 
 ## Settings and strategy backups (`backups/`)

@@ -673,35 +673,6 @@ fn unmarked_core_allows_key_export_but_refuses_reconfiguration() {
     assert!(!refused.status.success());
 }
 
-/// The line a key change sends must reach the core of a marked instance as it is, and never a
-/// hand-installed one: that core's owner did not hand its setup to MoonTerminal.
-#[test]
-fn a_key_change_reaches_only_a_marked_core() {
-    let Some(sandbox) = Sandbox::new() else {
-        return;
-    };
-    let dir = sandbox.instance("moonbot-a");
-    sandbox.executable(&dir.join("mb"), "#!/bin/sh\necho \"$*\"\n");
-    let path = sandbox.posix(&dir);
-    let line = [
-        "mb",
-        &path,
-        "--setup-moonproto",
-        "--host",
-        "198.51.100.7",
-        "--port",
-        "4402",
-        "--rotate-key",
-    ];
-
-    assert!(!sandbox.run(&line).status.success());
-    sandbox.answer_at(&dir.join(".moonterminal-move"), "4402\n");
-    let output = sandbox.run(&line);
-
-    assert_ok(&output);
-    assert_eq!(stdout(&output).trim(), line[2..].join(" "));
-}
-
 /// An instance whose wrapper leaves a trace when it runs, which here means running as root.
 fn instance_with_wrapper(sandbox: &Sandbox, name: &str) -> String {
     let dir = sandbox.instance(name);

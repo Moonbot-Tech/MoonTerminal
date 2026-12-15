@@ -64,7 +64,7 @@ fn state(cmd: Cmd) -> ViewState {
         elapsed: "0:42".into(),
         exchange_key: Default::default(),
         key_notice: None,
-        key_refusal: None,
+        key_blocked: None,
     }
 }
 
@@ -586,8 +586,8 @@ fn a_key_change_is_confirmed_and_never_doubled() {
             .map(|button| (button.action, button.enabled))
             .collect()
     };
-    assert_eq!(buttons(&state), [(Action::RotateKey, true)]);
-    state.confirm = Some(Confirm::RotateKey);
+    assert_eq!(buttons(&state), [(Action::ChangeKey, true)]);
+    state.confirm = Some(Confirm::ChangeKey);
     assert_eq!(
         buttons(&state),
         [(Action::Confirm, true), (Action::CancelConfirm, true)]
@@ -598,20 +598,21 @@ fn a_key_change_is_confirmed_and_never_doubled() {
         title: "Connecting with the new key".into(),
         why: String::new(),
         to_station: false,
-        ask_again: false,
         over: false,
     };
     state.key_notice = Some(notice.clone());
-    assert_eq!(buttons(&state), [(Action::RotateKey, false)]);
+    state.key_blocked = Some("The previous change is not finished".into());
+    assert_eq!(buttons(&state), [(Action::ChangeKey, false)]);
     notice.over = true;
     notice.to_station = true;
     state.key_notice = Some(notice);
+    state.key_blocked = None;
     assert_eq!(
         buttons(&state),
         [
             (Action::KeyToStation, true),
             (Action::KeyDismiss, true),
-            (Action::RotateKey, true)
+            (Action::ChangeKey, true)
         ]
     );
 }

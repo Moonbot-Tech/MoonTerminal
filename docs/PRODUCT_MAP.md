@@ -221,8 +221,8 @@ and typed on the move's server step), and — only for a core MoonTerminal insta
 change exchange, API keys (the page names the public key in use), show or change the connection
 key, MoonProto address, update; without a server
 login the menu offers to add one; when the server's status reports a failed exchange login, the
-core's card shows a banner with Retry. Any other core's connection key is changed from its card,
-by pasting a new one made in Moonbot; the old key is kept until the core accepts the new one.
+core's card shows a banner with Retry. The connection key of any connected core is changed
+from its card: the terminal makes the new key and keeps the old one until the core accepts it.
 
 **Other**: Screener (deltas in Moonbot ranges, the coin menu on a row's market, a multi-core
 selector with exchange rows and saved core groups — with more than one core selected, one row

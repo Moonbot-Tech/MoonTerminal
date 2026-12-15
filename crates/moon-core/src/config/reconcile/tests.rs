@@ -501,7 +501,6 @@ fn the_station_tick_round_trips_and_an_older_file_reads_it_off() {
 /// existed reads as none, and an entry at rest writes nothing new.
 #[test]
 fn an_undecided_key_change_round_trips_through_servers_enc() {
-    use crate::config::KeyChange;
     use crate::config::schema::ServerEntry;
     let load = |entry: ServerEntry| {
         merge(
@@ -526,22 +525,21 @@ fn an_undecided_key_change_round_trips_through_servers_enc() {
     };
 
     let older = load(toml::from_str("uid = 7\nname = \"alpha\"\nkey = \"old\"").unwrap());
-    assert!(older.key_change.is_none());
+    assert!(older.replacement_key.is_none());
     let (text, _) = reopened(&older);
     assert!(
-        !text.contains("replacement_key") && !text.contains("key_change_asked"),
+        !text.contains("replacement_key"),
         "a core at rest writes nothing new: {text}"
     );
 
     let mut changing = older.clone();
-    changing.key_change = Some(KeyChange::Replacement(crate::config::Secret::new("new")));
+    changing.replacement_key = Some(crate::config::Secret::new("new"));
     let (_, back) = reopened(&changing);
     assert_eq!(back.key.expose(), "old", "the confirmed key stays the key");
-    assert!(matches!(&back.key_change, Some(KeyChange::Replacement(key)) if key.expose() == "new"));
-
-    changing.key_change = Some(KeyChange::Asked);
-    let (_, back) = reopened(&changing);
-    assert!(matches!(back.key_change, Some(KeyChange::Asked)));
+    assert_eq!(
+        back.replacement_key.as_ref().map(|key| key.expose()),
+        Some("new")
+    );
 }
 
 /// The endpoint override must survive a load/save round trip through `servers.enc`, or Save would

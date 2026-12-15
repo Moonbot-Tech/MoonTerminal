@@ -40,7 +40,6 @@ pub(super) fn available(form: MenuForm, active: Option<bool>, cmd: Cmd) -> bool 
             Cmd::SwitchExchange
                 | Cmd::ApiKeys
                 | Cmd::ConnectionKey
-                | Cmd::RotateKey
                 | Cmd::MoonProtoAddress
                 | Cmd::UpdateCore
         )

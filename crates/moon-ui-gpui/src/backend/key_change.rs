@@ -1,38 +1,31 @@
 //! Replacing a core's connection key, with no failure leaving the user without a working one.
 //!
-//! Two ways in. A core this terminal has a server login for makes the new key itself
-//! ([`Backend::key_change_on_server`]); for any other core the user pastes a key made in MoonBot
-//! ([`Backend::key_change_paste`]). From there the two are one: the replacement is stored beside
-//! the confirmed key in `servers.enc` ([`KeyChange`]) BEFORE anything depends on it, and only a
-//! connection that reaches Ready decides which of them the core takes. While neither answers, both
-//! stay stored and are dialed in turn, so a core that comes back later settles the change by
-//! itself. A terminal closed half-way picks the change up from the file
-//! ([`Backend::key_changes_resume`]).
+//! The terminal makes the new key itself and stores it beside the confirmed one in `servers.enc`
+//! (`ServerConfig::replacement_key`) BEFORE asking the core to take it, and only a connection that
+//! reaches Ready decides which of the two the core takes. While neither answers, both stay stored
+//! and are dialed in turn, so a core that comes back later settles the change by itself. A terminal
+//! closed half-way picks the change up from the file ([`Backend::key_changes_resume`]).
 //!
-//! A core asked over MoonProto gives no positive answer, which is why nothing here waits for one.
+//! The core gives no positive answer, which is why nothing here waits for one.
 
 mod text;
-pub(crate) use text::{KeyNotice, KeyTone, start_error};
+pub(crate) use text::{KeyNotice, KeyTone};
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use moon_core::config::{
-    KeyChange, KeyRefusal, Secret, ServerConfig, check_replacement, parse_endpoint_override,
-    same_connection_key, target_from_key,
-};
+use gpui::{App, Window};
+use moon_core::config::{NoReplacement, Secret, ServerConfig, replacement_for};
 use moon_core::feed::ConnStatus;
 use moon_core::session::CoreId;
-use moon_remote::core_cmds::Cmd;
-use moon_remote::script::STEP_TIMEOUT;
-use zeroize::Zeroizing;
+use moon_ui::{MoonNotification, MoonWindowExt as _};
 
-use super::core_cmds::{CmdArgs, CmdError, CmdPhase, CmdRequest, core_host_port};
 use crate::Backend;
 
 /// How long the connection that carries the request may outlive it before the core counts as having
-/// ignored it. A core that takes a key drops every client at once, and MoonProto reports a silent
-/// link within seconds, so a connection still up after this is a core that kept its key.
+/// ignored it. The feed drops a request it could not send within 15 s and MoonProto repeats one for
+/// a few round trips, so by then it has arrived or never will. A core that takes a key drops every
+/// client at once, so a connection still up is a core that kept its key.
 const SEND_WAIT: Duration = Duration::from_secs(30);
 /// How long one key is dialed before the other gets its turn: room for two connection attempts and
 /// the pause between them. A core that has begun answering is never cut off by it.
@@ -40,9 +33,6 @@ const TRY_WAIT: Duration = Duration::from_secs(40);
 /// The same once each key had its turn: the core is away, and each swap starts the feed's retry
 /// ladder over.
 const AWAY_WAIT: Duration = Duration::from_secs(120);
-/// How long a server command whose answer was lost may still reach the core. Until then the core
-/// having the old key does not mean that it will keep it.
-const SERVER_WAIT: Duration = STEP_TIMEOUT.saturating_add(Duration::from_secs(30));
 
 /// Which of the row's two keys is meant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,11 +54,6 @@ impl Which {
 /// Where a key change stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum KeyPhase {
-    /// The server is being told to make a new key, or — `read_only` — asked which key it has.
-    Asking { read_only: bool },
-    /// The core was told to make a key, its answer was lost at `since`, and which key it has now is
-    /// not known. The confirmed key is dialed meanwhile.
-    Unread { since: Instant },
     /// The request is on its way over the connection the confirmed key made.
     Sent { since: Instant },
     /// One of the two keys is dialed; `turns` counts the keys that already failed to connect.
@@ -81,8 +66,6 @@ pub(crate) enum KeyPhase {
     Changed,
     /// The core still takes the key it had; the replacement is dropped.
     Kept,
-    /// Nothing was changed: the server command never reached the core.
-    NotAsked,
     /// The core takes `key`, but the settings could not be saved. The file still holds what it
     /// held, and the save is tried again.
     Unsaved {
@@ -95,7 +78,7 @@ pub(crate) enum KeyPhase {
 impl KeyPhase {
     /// Whether the change is still open, so another one may not start.
     pub(crate) fn open(&self) -> bool {
-        !matches!(self, Self::Changed | Self::Kept | Self::NotAsked)
+        !matches!(self, Self::Changed | Self::Kept)
     }
 }
 
@@ -119,9 +102,8 @@ enum Step {
 
 /// Decide the next step of a change from its phase and the session alone.
 ///
-/// `Ready` is proof only of the key the session dials in that phase, and for the confirmed key only
-/// once nothing can replace it any more: the request has had its time (`Sent`), or the server
-/// command whose answer was lost has (`Unread`).
+/// `Ready` is proof only of the key the session dials in that phase, and in `Sent` only once the
+/// request has had its time.
 fn step(phase: &KeyPhase, seen: Seen, now: Instant) -> Option<Step> {
     let waited = |since: &Instant, long: Duration| now.duration_since(*since) >= long;
     match phase {
@@ -139,26 +121,16 @@ fn step(phase: &KeyPhase, seen: Seen, now: Instant) -> Option<Step> {
                 waited(since, long).then(|| Step::Dial(key.other()))
             }
         }
-        KeyPhase::Unread { since } => {
-            (seen.ready && waited(since, SERVER_WAIT)).then_some(Step::Settle(Which::Confirmed))
-        }
         KeyPhase::Unsaved { key, since, .. } => {
             waited(since, TRY_WAIT).then_some(Step::Settle(*key))
         }
-        KeyPhase::Asking { .. } | KeyPhase::Changed | KeyPhase::Kept | KeyPhase::NotAsked => None,
+        KeyPhase::Changed | KeyPhase::Kept => None,
     }
 }
 
 /// One core's key change.
 pub(crate) struct KeyJob {
     phase: KeyPhase,
-    /// When the server fell silent about a key it was told to make: when its answer was lost, or
-    /// when the change was picked up after a restart. Until then, when the change began.
-    since: Instant,
-    /// The core made the key on its server, rather than the user having pasted one.
-    on_server: bool,
-    /// What the server answered when it did not simply hand over a new key.
-    reason: Option<CmdError>,
     /// The last thing the station said about being sent the new key.
     station: Option<String>,
     /// That was a refusal, so the key may be sent again.
@@ -184,15 +156,12 @@ impl KeyChanges {
     }
 
     /// Begin a change of `uid` at `phase`, replacing a finished one.
-    fn begin(&mut self, uid: u64, phase: KeyPhase, on_server: bool) {
+    fn begin(&mut self, uid: u64, phase: KeyPhase) {
         log::info!("key change {uid}: {}", text::log_name(&phase));
         self.jobs.insert(
             uid,
             KeyJob {
                 phase,
-                since: Instant::now(),
-                on_server,
-                reason: None,
                 station: None,
                 station_failed: false,
             },
@@ -209,100 +178,46 @@ impl KeyChanges {
 /// Why a key change did not start. Nothing was stored or sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum KeyStart {
-    Refused(KeyRefusal),
     /// This core's previous change is still undecided.
     Busy,
-    /// The core or its group is switched off here, so no connection could confirm a key.
-    Inactive,
-    /// This terminal has no login to the core's server.
-    NoLogin,
+    /// The core is not connected, so it cannot be told the new key.
+    Offline,
+    /// No key could be made to replace this one.
+    NoKey(NoReplacement),
     /// The row could not be saved, so the keys would not have been kept.
     Save(String),
 }
 
 impl Backend {
-    /// Replace the key of core `uid` with the pasted `text`.
-    ///
-    /// A connected core is asked to take the key. A core that is not connected is asked nothing:
-    /// making a key in the core's own MoonBot cuts its clients off, so that is how the ordinary
-    /// paste arrives, and dialing the new key is all there is to do.
-    pub(crate) fn key_change_paste(&mut self, uid: u64, text: &str) -> Result<(), KeyStart> {
-        let core = self.key_change_startable(uid)?;
-        let replacement =
-            check_replacement(&self.config.servers, uid, text).map_err(KeyStart::Refused)?;
-        let current = self
-            .config
-            .servers
-            .iter()
-            .find(|s| s.uid == uid)
-            .map(|s| s.key.clone())
-            .ok_or(KeyStart::Refused(KeyRefusal::NoCurrentKey))?;
+    /// Make a new connection key for core `uid` and ask the core to take it. The outcome then reads
+    /// from [`Backend::key_change_notice`].
+    pub(crate) fn key_change_start(&mut self, uid: u64) -> Result<(), KeyStart> {
+        let (core, current) = {
+            let row = self.key_change_row(uid)?;
+            (row.id, row.key.clone())
+        };
+        let replacement = replacement_for(current.expose()).map_err(KeyStart::NoKey)?;
         // Held on the old connection until the request has had its time there.
         self.session.dial_confirmed_key(core, true);
-        self.key_change_store(uid, |row| {
-            row.key_change = Some(KeyChange::Replacement(replacement.clone()));
-        })
-        .map_err(|e| KeyStart::Save(format!("{e:#}")))?;
-        let sent = self
+        self.key_change_store(uid, |row| row.replacement_key = Some(replacement.clone()))
+            .map_err(|e| KeyStart::Save(format!("{e:#}")))?;
+        let since = Instant::now();
+        self.key_changes.begin(uid, KeyPhase::Sent { since });
+        // A request that does not leave is settled like one the core ignored: by the connection.
+        if let Err(e) = self
             .session
             .change_connection_key(core, current, replacement)
-            .is_ok();
-        let since = Instant::now();
-        self.key_changes.begin(uid, KeyPhase::Sent { since }, false);
-        if !sent {
-            self.key_change_dial(uid, core, Which::Replacement, 0);
-        }
-        Ok(())
-    }
-
-    /// Have core `uid` make a new key on its server, over this terminal's login to it.
-    pub(crate) fn key_change_on_server(&mut self, uid: u64) -> Result<(), KeyStart> {
-        let core = self.key_change_startable(uid)?;
-        let host = self
-            .config
-            .servers
-            .iter()
-            .find(|s| s.uid == uid)
-            .and_then(core_host_port)
-            .map(|(host, _)| host)
-            .ok_or(KeyStart::Refused(KeyRefusal::NoCurrentKey))?;
-        if self.core_cmds_login_for(&host).is_none() {
-            return Err(KeyStart::NoLogin);
-        }
-        self.session.dial_confirmed_key(core, true);
-        // Stored before the server is asked: a terminal that dies before the answer must know on
-        // its next start that its key may be dead and where the new one is.
-        self.key_change_store(uid, |row| row.key_change = Some(KeyChange::Asked))
-            .map_err(|e| KeyStart::Save(format!("{e:#}")))?;
-        self.key_changes
-            .begin(uid, KeyPhase::Asking { read_only: false }, true);
-        self.key_change_ask(uid, CmdArgs::RotateKey { connect_host: host });
-        Ok(())
-    }
-
-    /// Ask the server of core `uid` again which key the core has, after it would not say.
-    pub(crate) fn key_change_ask_again(&mut self, uid: u64) {
-        if self
-            .key_changes
-            .jobs
-            .get(&uid)
-            .is_some_and(|job| matches!(job.phase, KeyPhase::Unread { .. }))
         {
-            self.key_changes
-                .enter(uid, KeyPhase::Asking { read_only: true });
-            self.key_change_ask(uid, CmdArgs::None);
+            log::warn!("key change {uid}: the request was not queued: {e:#}");
         }
+        Ok(())
     }
 
-    /// Queue the key command for core `uid`.
-    fn key_change_ask(&mut self, uid: u64, args: CmdArgs) {
-        self.core_cmds_send(
-            uid,
-            CmdRequest::Run {
-                cmd: Cmd::RotateKey,
-                args,
-            },
-        );
+    /// Why core `uid` cannot change its key now, or `None` when it can.
+    pub(crate) fn key_change_blocked(&self, uid: u64) -> Option<String> {
+        self.key_change_row(uid)
+            .err()
+            .map(|error| text::start_error(&error))
     }
 
     /// Send the confirmed key of core `uid` to this terminal's station, on the user's click.
@@ -354,21 +269,16 @@ impl Backend {
             .config
             .servers
             .iter()
-            .filter_map(|s| Some((s.uid, s.key_change.as_ref()?.replacement().is_some())))
+            .filter(|s| s.replacement_key.is_some())
+            .map(|s| s.uid)
             .collect();
-        for (uid, stored) in open {
-            if stored {
-                let phase = KeyPhase::Trying {
-                    key: Which::Replacement,
-                    since: Instant::now(),
-                    turns: 0,
-                };
-                self.key_changes.begin(uid, phase, false);
-            } else {
-                self.key_changes
-                    .begin(uid, KeyPhase::Asking { read_only: true }, true);
-                self.key_change_ask(uid, CmdArgs::None);
-            }
+        for uid in open {
+            let phase = KeyPhase::Trying {
+                key: Which::Replacement,
+                since: Instant::now(),
+                turns: 0,
+            };
+            self.key_changes.begin(uid, phase);
         }
     }
 
@@ -389,17 +299,16 @@ impl Backend {
         for (uid, phase) in open {
             let row = self.config.servers.iter().find(|s| s.uid == uid);
             // The user typed another key into the row, or deleted it: the change is void.
-            let Some(core) = row.filter(|s| s.key_change.is_some()).map(|s| s.id) else {
+            let Some(core) = row.filter(|s| s.replacement_key.is_some()).map(|s| s.id) else {
                 self.key_changes.jobs.remove(&uid);
                 self.key_changes.touch();
                 continue;
             };
-            if let KeyPhase::Asking { read_only } = phase
-                && self.key_change_unanswered(uid, read_only)
-            {
+            // Both keys wait, untried, until the core is switched on again.
+            let Some(seen) = self.key_change_seen(core) else {
                 continue;
-            }
-            match step(&phase, self.key_change_seen(core), now) {
+            };
+            match step(&phase, seen, now) {
                 Some(Step::Dial(key)) => {
                     let turns = match phase {
                         KeyPhase::Trying { turns, .. } => turns + 1,
@@ -421,105 +330,6 @@ impl Backend {
         self.key_changes.revision != before
     }
 
-    /// Settle a server question that ended with no word on the key; returns whether it had. Runs
-    /// after the command queue was drained, so a command just asked for already has its phase.
-    fn key_change_unanswered(&mut self, uid: u64, read_only: bool) -> bool {
-        let phase = self
-            .core_cmds_facts(uid)
-            .and_then(|facts| facts.phases.get(&Cmd::RotateKey));
-        let Some((never_asked, reason)) = ended_unanswered(phase, read_only) else {
-            return false;
-        };
-        if let Some(job) = self.key_changes.jobs.get_mut(&uid) {
-            job.reason = reason;
-        }
-        if never_asked {
-            match self.key_change_store(uid, |row| row.key_change = None) {
-                Ok(()) => self.key_changes.enter(uid, KeyPhase::NotAsked),
-                Err(e) => self.key_change_unsaved(uid, Which::Confirmed, &e),
-            }
-        } else {
-            self.key_change_unread(uid);
-        }
-        true
-    }
-
-    /// Apply the server's word on the key core `uid` has now.
-    pub(super) fn key_change_answered(
-        &mut self,
-        uid: u64,
-        active: Option<Zeroizing<String>>,
-        error: Option<CmdError>,
-    ) {
-        let Some(job) = self.key_changes.jobs.get_mut(&uid) else {
-            return;
-        };
-        let final_word = answer_is_final(&job.phase, error.as_ref(), job.since.elapsed());
-        job.reason = error;
-        let Some(row) = self
-            .config
-            .servers
-            .iter()
-            .find(|s| s.uid == uid)
-            .filter(|s| matches!(s.key_change, Some(KeyChange::Asked)))
-        else {
-            return;
-        };
-        let core = row.id;
-        let (key, address) = match answer(row, active.as_ref().map(|key| key.as_str())) {
-            Answer::Unread => return self.key_change_unread(uid),
-            Answer::Same if final_word => {
-                return self.key_change_settle(uid, core, Which::Confirmed);
-            }
-            Answer::Same => return self.key_change_unread(uid),
-            Answer::New { key, address } => (key, address),
-        };
-        // A key shown on the window's page is the one just replaced.
-        self.core_cmds.forget_key(uid);
-        let stored = self.key_change_store(uid, |row| {
-            row.key_change = Some(KeyChange::Replacement(key.clone()));
-            if let Some(address) = &address {
-                row.endpoint_override = address.clone();
-            }
-        });
-        match stored {
-            Ok(()) => self.key_change_dial(uid, core, Which::Replacement, 0),
-            // The key is still on the server, and the row still says to look there.
-            Err(e) => {
-                log::warn!("key change {uid}: the new key was not stored: {e:#}");
-                if let Some(job) = self.key_changes.jobs.get_mut(&uid) {
-                    job.reason = Some(CmdError::Refused(format!("{e:#}")));
-                }
-                self.key_change_unread(uid);
-            }
-        }
-    }
-
-    /// Wait on the confirmed key alone, after the server left open which key the core has. The
-    /// first time over a fresh connection: the one from before the question may be dead already.
-    fn key_change_unread(&mut self, uid: u64) {
-        let Some(job) = self.key_changes.jobs.get_mut(&uid) else {
-            return;
-        };
-        let first = job.phase == KeyPhase::Asking { read_only: false };
-        if first {
-            // Counted from here, not from the click: the command may have started only just now.
-            job.since = Instant::now();
-        }
-        let since = job.since;
-        self.key_changes.enter(uid, KeyPhase::Unread { since });
-        let core = self
-            .config
-            .servers
-            .iter()
-            .find(|s| s.uid == uid)
-            .map(|s| s.id);
-        if let Some(core) = core.filter(|_| first) {
-            let reports = self.reports.as_ref().map(|h| &h.tx);
-            self.session.reconnect(core, &self.config, reports);
-        }
-    }
-
     /// Note that the outcome `key` could not be saved, to be tried again.
     fn key_change_unsaved(&mut self, uid: u64, key: Which, error: &anyhow::Error) {
         log::warn!("key change {uid}: the outcome was not saved: {error:#}");
@@ -533,33 +343,32 @@ impl Backend {
         );
     }
 
-    /// Whether a change of `uid` may start now, and the core it is about.
-    fn key_change_startable(&self, uid: u64) -> Result<CoreId, KeyStart> {
+    /// The row of core `uid`, when a change of its key may start now.
+    fn key_change_row(&self, uid: u64) -> Result<&ServerConfig, KeyStart> {
         let row = self
             .config
             .servers
             .iter()
             .find(|s| s.uid == uid)
-            .ok_or(KeyStart::Refused(KeyRefusal::NoCurrentKey))?;
-        if row.key_change.is_some() {
+            .ok_or(KeyStart::Offline)?;
+        if row.replacement_key.is_some() {
             return Err(KeyStart::Busy);
         }
-        if !(row.active && self.config.group(&row.group).active) {
-            return Err(KeyStart::Inactive);
+        if !self.key_change_seen(row.id).is_some_and(|seen| seen.ready) {
+            return Err(KeyStart::Offline);
         }
-        Ok(row.id)
+        Ok(row)
     }
 
-    /// Read what the session shows about the key it dials for `core`.
-    fn key_change_seen(&self, core: CoreId) -> Seen {
-        let data = self.session.store().core(core);
-        Seen {
-            ready: data.is_some_and(|d| d.status == ConnStatus::Ready),
+    /// Read what the session shows about the key it dials for `core`, or `None` when the core is
+    /// switched off here and has no session.
+    fn key_change_seen(&self, core: CoreId) -> Option<Seen> {
+        let data = self.session.store().core(core)?;
+        Some(Seen {
+            ready: data.status == ConnStatus::Ready,
             // The init steps run only on an authorised connection.
-            accepted: data.is_some_and(|d| {
-                d.startup.current_step.is_some() || d.startup.progress_pair().0 > 0
-            }),
-        }
+            accepted: data.startup.current_step.is_some() || data.startup.progress_pair().0 > 0,
+        })
     }
 
     /// Dial `key` over a fresh connection.
@@ -588,7 +397,9 @@ impl Backend {
         self.session.dial_confirmed_key(core, false);
         let phase = match key {
             Which::Replacement => {
-                // An open Settings window holds the replaced key in its field.
+                // An open Settings window holds the replaced key in its field, and the command
+                // window may be showing it.
+                self.core_cmds.forget_key(uid);
                 self.servers_changed_outside = self.servers_changed_outside.wrapping_add(1);
                 KeyPhase::Changed
             }
@@ -604,18 +415,31 @@ impl Backend {
     fn key_change_store(
         &mut self,
         uid: u64,
-        edit: impl Fn(&mut ServerConfig),
+        edit: impl FnOnce(&mut ServerConfig),
     ) -> anyhow::Result<()> {
         let mut candidate = self.config.clone();
-        let before = edit_row(&mut candidate.servers, uid, None, &edit)
+        let row = candidate
+            .servers
+            .iter_mut()
+            .find(|s| s.uid == uid)
             .ok_or_else(|| anyhow::anyhow!("the core is no longer in the settings"))?;
+        let before = row.key.clone();
+        edit(row);
+        let now = row.key.clone();
         self.finish_pending_persistence();
         candidate.save()?;
         self.config = candidate;
         if let Some(preview) = self.preview.as_mut() {
-            edit_row(&mut preview.servers, uid, Some(&before), &edit);
+            follow_key(&mut preview.servers, uid, &before, &now);
         }
         Ok(())
+    }
+}
+
+/// Start the key change the user confirmed in `window`, or say there why it did not start.
+pub(crate) fn start_or_say(b: &mut Backend, uid: u64, window: &mut Window, cx: &mut App) {
+    if let Err(error) = b.key_change_start(uid) {
+        window.push_notification(MoonNotification::warning(text::start_error(&error)), cx);
     }
 }
 
@@ -625,98 +449,31 @@ impl Backend {
 /// changed has nothing left to decide.
 pub(crate) fn keep_open_changes(draft: &mut [ServerConfig], saved: &[ServerConfig]) {
     for row in draft {
-        row.key_change = saved
+        row.replacement_key = saved
             .iter()
             .find(|s| s.uid == row.uid && s.key.expose() == row.key.expose())
-            .and_then(|s| s.key_change.clone());
+            .and_then(|s| s.replacement_key.clone());
     }
 }
 
-/// Edit the row of core `uid` — only while its key is still `expected`, when one is given — and
-/// return the key it had.
-fn edit_row(
-    servers: &mut [ServerConfig],
-    uid: u64,
-    expected: Option<&Secret>,
-    edit: &impl Fn(&mut ServerConfig),
-) -> Option<Secret> {
-    let row = servers.iter_mut().find(|s| s.uid == uid)?;
-    if expected.is_some_and(|key| key.expose() != row.key.expose()) {
-        return None;
-    }
-    let before = row.key.clone();
-    edit(row);
-    Some(before)
-}
-
-/// Whether a server command that has said nothing about the key is over, read from its phase:
-/// `None` while it runs, otherwise whether the core is known not to have been asked, and why.
-///
-/// A command that failed without a word on the key never reached the core — no session, no such
-/// core — so a key that was to be MADE is not, while one only asked about (`read_only`) stays
-/// unknown. A command that vanished with its worker proves nothing either way.
-fn ended_unanswered(phase: Option<&CmdPhase>, read_only: bool) -> Option<(bool, Option<CmdError>)> {
-    match phase {
-        Some(CmdPhase::Running { .. }) => None,
-        Some(CmdPhase::Failed(error)) => Some((!read_only, Some(error.clone()))),
-        _ => Some((false, None)),
-    }
-}
-
-/// Whether the server naming the OLD key means that the core keeps it. After the command to make a
-/// new one it does when that command was answered, if only with a refusal. When only asked again,
-/// it does once a command that went silent `silent` ago can no longer be running.
-fn answer_is_final(phase: &KeyPhase, error: Option<&CmdError>, silent: Duration) -> bool {
-    match phase {
-        KeyPhase::Asking { read_only: false } => !matches!(error, Some(CmdError::Ssh(_))),
-        _ => silent >= SERVER_WAIT,
-    }
-}
-
-/// What the server's word on the active key means for a row.
-enum Answer {
-    /// The server would not say.
-    Unread,
-    /// The core still has the row's key.
-    Same,
-    /// The core has another key, to be reached at `address` when the key itself leads elsewhere.
-    New {
-        key: Secret,
-        address: Option<String>,
-    },
-}
-
-/// Read the server's word on the key the core of `row` has now.
-fn answer(row: &ServerConfig, active: Option<&str>) -> Answer {
-    match active {
-        None => Answer::Unread,
-        Some(active) if same_connection_key(active, row.key.expose()) => Answer::Same,
-        Some(active) => Answer::New {
-            key: Secret::new(active.trim()),
-            address: pinned_address(row, active),
-        },
+/// Give the draft row of core `uid` the key its saved row now has, unless the user typed another
+/// one there than the saved row had `before`.
+fn follow_key(draft: &mut [ServerConfig], uid: u64, before: &Secret, now: &Secret) {
+    for row in draft {
+        if row.uid == uid && row.key.expose() == before.expose() {
+            row.key = now.clone();
+        }
     }
 }
 
 /// Leave the row with `key` alone.
 fn settle_row(row: &mut ServerConfig, key: Which) {
-    let change = row.key_change.take();
+    let replacement = row.replacement_key.take();
     if key == Which::Replacement
-        && let Some(KeyChange::Replacement(replacement)) = change
+        && let Some(replacement) = replacement
     {
         row.key = replacement;
     }
-}
-
-/// The address to type into the row so that `new` leads where its present key does, or `None` when
-/// it already does. The core writes its own idea of its address into the key it makes, and that
-/// may be one this terminal does not reach it at.
-fn pinned_address(row: &ServerConfig, new: &str) -> Option<String> {
-    let typed = parse_endpoint_override(&row.endpoint_override)
-        .ok()
-        .flatten();
-    let dialed = target_from_key(row.key.expose(), typed.as_ref())?;
-    (target_from_key(new, typed.as_ref()).as_ref() != Some(&dialed)).then(|| dialed.text())
 }
 
 #[cfg(test)]

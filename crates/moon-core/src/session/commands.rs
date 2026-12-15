@@ -1418,28 +1418,21 @@ impl SessionManager {
         )
     }
 
-    /// Ask a connected core to replace its connection key `current` with `replacement`.
+    /// Ask a core to replace its connection key `current` with `replacement`. For a connected core:
+    /// the feed drops the request when it cannot leave at once.
     ///
     /// No answer ever arrives: the core's listener restarts on the new key, or — an older core, or
     /// one that itself connects to another core — nothing happens. The caller stores both keys
-    /// first and decides by connecting (`config::KeyChange`).
+    /// first and decides by connecting (`ServerConfig::replacement_key`).
     ///
     /// Returns:
-    ///     `Ok` once the command is queued; `Err` for a core that is not connected or a command
-    ///     channel that did not accept it.
+    ///     `Ok` once the command is queued; `Err` for a command channel that did not accept it.
     pub fn change_connection_key(
         &self,
         core: CoreId,
         current: crate::config::Secret,
         replacement: crate::config::Secret,
     ) -> Result<()> {
-        let data = self
-            .store
-            .core(core)
-            .ok_or_else(|| anyhow!("no such core"))?;
-        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
-            return Err(anyhow!("core is not connected"));
-        }
         self.send_core_cmd(
             core,
             CoreCmd::ChangeConnectionKey {

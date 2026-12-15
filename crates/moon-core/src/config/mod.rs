@@ -17,7 +17,7 @@
 //! - `backup` creates daily snapshots in `backups/settings/` and protects schema migrations;
 //! - `uid_counter` requires every counter construction path to name the optional store floor;
 //! - `endpoint_override` parses the hand-typed address that overrides a core's key (#616);
-//! - `key_change` checks a replacement key and names what a row keeps until it is confirmed;
+//! - `key_change` makes the key that replaces a core's connection key;
 //! - `key_endpoint` resolves a core's connection target for draft display and live connections.
 //! - `station_cores` selects enabled credentials and names keyless omissions before installation.
 
@@ -111,7 +111,7 @@ pub use hotkeys::{
     RulerDrag, SELL_PRESET_KEYS, SHIFT_PERCENT, SPLIT_ORDER_PARTS, SPLIT_PARTS_MAX,
     SPLIT_PARTS_MIN, WheelModifier,
 };
-pub use key_change::{KeyChange, KeyRefusal, check_replacement, same_connection_key};
+pub use key_change::{NoReplacement, replacement_for};
 pub(crate) use key_endpoint::target_from_network;
 pub use key_endpoint::{CoreTarget, ResolvedTarget, target_from_key};
 pub use lang::Language;
@@ -853,7 +853,7 @@ impl AppConfig {
                 active: true,
                 feed: FeedFlags::default(),
                 key: Secret::new(key.clone()),
-                key_change: None,
+                replacement_key: None,
                 endpoint_override: String::new(),
                 endpoint_to_station: false,
                 group: group.clone(),
@@ -1129,7 +1129,7 @@ impl AppConfig {
                 // connects to or shows, so it must not reconnect or rebuild anything here.
                 endpoint_to_station: false,
                 // A key being replaced is decided by its own connections, never by a Save.
-                key_change: None,
+                replacement_key: None,
                 ..s.clone()
             })
             .collect();

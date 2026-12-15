@@ -1,22 +1,7 @@
 //! The change is replayed against a model of the core — one active key, up or down — through the
 //! same decisions the backend takes, so each scenario ends where the user would find it.
 
-use std::net::Ipv4Addr;
-
-use moon_core::config::TransportVersion;
-use moon_core::core_move::key_packet::ConnectionPacket;
-
 use super::*;
-
-const CORE_IP: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 7);
-
-/// A fresh key naming `ip`, as MoonBot exports it.
-fn key(ip: Ipv4Addr) -> String {
-    ConnectionPacket::generate(ip, 3000, TransportVersion::V0)
-        .unwrap()
-        .export()
-        .unwrap()
-}
 
 /// Core 7's row with the confirmed `key`.
 fn row(key: &str) -> ServerConfig {
@@ -44,7 +29,7 @@ impl World {
     /// A change of `old` to `new` whose request is on its way to a core that has `active`.
     fn sent(old: &str, new: &str, active: &str) -> Self {
         let mut row = row(old);
-        row.key_change = Some(KeyChange::Replacement(Secret::new(new)));
+        row.replacement_key = Some(Secret::new(new));
         let now = Instant::now();
         Self {
             row,
@@ -70,8 +55,8 @@ impl World {
 
     /// Whether the key dialed now is the one the core takes.
     fn ready(&self) -> bool {
-        let dialed = match (self.dialed, &self.row.key_change) {
-            (Which::Replacement, Some(KeyChange::Replacement(key))) => key.expose(),
+        let dialed = match (self.dialed, &self.row.replacement_key) {
+            (Which::Replacement, Some(key)) => key.expose(),
             _ => self.row.key.expose(),
         };
         self.up && dialed == self.active
@@ -117,7 +102,7 @@ fn an_accepted_key_replaces_the_old_one() {
     let mut world = World::sent("old", "new", "new");
     assert!(world.run(20));
     assert_eq!(world.row.key.expose(), "new");
-    assert!(world.row.key_change.is_none());
+    assert!(world.row.replacement_key.is_none());
     assert_eq!(world.swaps, 0);
 }
 
@@ -128,7 +113,7 @@ fn an_ignored_request_keeps_the_old_key_and_its_connection() {
     let mut world = World::sent("old", "new", "old");
     assert!(world.run(60));
     assert_eq!(world.row.key.expose(), "old");
-    assert!(world.row.key_change.is_none());
+    assert!(world.row.replacement_key.is_none());
     assert!(
         matches!(world.phase, KeyPhase::Sent { .. }),
         "never redialed"
@@ -145,36 +130,13 @@ fn an_early_connection_with_the_old_key_proves_nothing() {
         ready: true,
         accepted: true,
     };
-    let second = Duration::from_secs(1);
-    let confirmed = Some(Step::Settle(Which::Confirmed));
-    for (phase, wait) in [
-        (KeyPhase::Sent { since }, SEND_WAIT),
-        (KeyPhase::Unread { since }, SERVER_WAIT),
-    ] {
-        assert_eq!(step(&phase, up, since + wait - second), None);
-        assert_eq!(step(&phase, up, since + wait), confirmed);
-    }
-    for read_only in [true, false] {
-        let asking = KeyPhase::Asking { read_only };
-        assert_eq!(step(&asking, up, since + SERVER_WAIT * 2), None);
-    }
-}
-
-/// The server naming the old key closes a change only when the command to replace it is over: one
-/// whose connection broke, or whose window is gone, may still be running there.
-#[test]
-fn the_old_key_is_final_only_after_the_command_is_over() {
-    let told = KeyPhase::Asking { read_only: false };
-    let read = KeyPhase::Asking { read_only: true };
-    let refused = CmdError::Refused("the core is a client".into());
-    let broken = CmdError::Ssh("connection lost".into());
-    let soon = Duration::from_secs(5);
-    assert!(answer_is_final(&told, Some(&refused), soon));
-    assert!(answer_is_final(&told, None, soon));
-    // However long the change has waited in the queue, the command itself may have just begun.
-    assert!(!answer_is_final(&told, Some(&broken), SERVER_WAIT * 2));
-    assert!(!answer_is_final(&read, None, soon));
-    assert!(answer_is_final(&read, None, SERVER_WAIT));
+    let sent = KeyPhase::Sent { since };
+    let almost = since + SEND_WAIT - Duration::from_secs(1);
+    assert_eq!(step(&sent, up, almost), None);
+    assert_eq!(
+        step(&sent, up, since + SEND_WAIT),
+        Some(Step::Settle(Which::Confirmed))
+    );
 }
 
 /// An outcome that could not be saved is saved later, not left until the next start.
@@ -209,18 +171,13 @@ fn a_silent_core_keeps_both_keys_until_it_returns() {
         assert!(world.swaps > 2, "the keys must take turns");
         assert_eq!(world.row.key.expose(), "old");
         assert_eq!(
-            world
-                .row
-                .key_change
-                .as_ref()
-                .and_then(KeyChange::replacement)
-                .map(Secret::expose),
+            world.row.replacement_key.as_ref().map(Secret::expose),
             Some("new")
         );
         world.up = true;
         assert!(world.run(300));
         assert_eq!(world.row.key.expose(), left);
-        assert!(world.row.key_change.is_none());
+        assert!(world.row.replacement_key.is_none());
     }
 }
 
@@ -232,7 +189,7 @@ fn a_restart_in_the_middle_settles_from_the_stored_pair() {
         let mut world = World::sent("old", "new", active).restarted();
         assert!(world.run(120));
         assert_eq!(world.row.key.expose(), active);
-        assert!(world.row.key_change.is_none());
+        assert!(world.row.replacement_key.is_none());
     }
 }
 
@@ -254,72 +211,37 @@ fn a_core_still_coming_up_is_not_cut_off() {
     assert_eq!(step(&phase, coming_up, late), Some(Step::Stay));
 }
 
-/// The server's answer was lost, or the terminal died before it: asked again, the core's own word
-/// decides. The new key must not lead away from where this terminal reaches the core.
-#[test]
-fn the_active_key_settles_a_lost_answer() {
-    let current = ConnectionPacket::generate(CORE_IP, 3000, TransportVersion::V0).unwrap();
-    let row = row(&current.export().unwrap());
-    assert!(matches!(answer(&row, None), Answer::Unread));
-    // Exported again, the same key is another text.
-    let again = current.export().unwrap();
-    assert!(matches!(answer(&row, Some(&again)), Answer::Same));
-    let new = key(CORE_IP);
-    assert!(matches!(
-        answer(&row, Some(&format!("{new}\n"))),
-        Answer::New { key, address: None } if key.expose() == new
-    ));
-    let inside = key(Ipv4Addr::new(10, 0, 0, 5));
-    assert!(matches!(
-        answer(&row, Some(&inside)),
-        Answer::New { address: Some(address), .. } if address == "198.51.100.7:3000"
-    ));
-}
-
-/// Only a command known not to have reached the core may close a change as "nothing happened".
-/// One whose worker vanished may have changed the key.
-#[test]
-fn a_vanished_command_is_not_taken_for_a_refusal() {
-    let failed = CmdPhase::Failed(CmdError::Ssh("no route".into()));
-    assert!(matches!(
-        ended_unanswered(Some(&failed), false),
-        Some((true, Some(_)))
-    ));
-    assert!(matches!(
-        ended_unanswered(Some(&failed), true),
-        Some((false, Some(_)))
-    ));
-    for gone in [Some(&CmdPhase::Idle), None] {
-        assert!(matches!(ended_unanswered(gone, false), Some((false, None))));
-    }
-    let running = CmdPhase::Running {
-        since: Instant::now(),
-        seen: None,
-    };
-    assert!(ended_unanswered(Some(&running), false).is_none());
-}
-
 /// Saving a Settings draft opened before the change must not write the replacement away: it may be
 /// the only key the core still takes. A key the user typed there is their decision, and ends it.
 #[test]
 fn saving_an_older_draft_keeps_the_open_change() {
     let mut saved = row("old");
-    saved.key_change = Some(KeyChange::Replacement(Secret::new("new")));
+    saved.replacement_key = Some(Secret::new("new"));
     let mut draft = [row("old")];
     keep_open_changes(&mut draft, std::slice::from_ref(&saved));
     assert_eq!(
-        draft[0]
-            .key_change
-            .as_ref()
-            .and_then(KeyChange::replacement)
-            .map(Secret::expose),
+        draft[0].replacement_key.as_ref().map(Secret::expose),
         Some("new")
     );
     let mut typed = saved.clone();
     typed.key = Secret::new("typed");
     let mut draft = [typed];
     keep_open_changes(&mut draft, &[saved]);
-    assert!(draft[0].key_change.is_none());
+    assert!(draft[0].replacement_key.is_none());
+}
+
+/// The same draft must not bring the replaced key back once the change is settled: its row follows,
+/// however it came to hold the old key, while a key the user typed there stays.
+#[test]
+fn an_open_draft_follows_the_settled_key() {
+    let mut typed = row("typed");
+    typed.uid = 8;
+    let mut draft = [row("old"), typed];
+    let (old, new) = (Secret::new("old"), Secret::new("new"));
+    follow_key(&mut draft, 7, &old, &new);
+    follow_key(&mut draft, 8, &old, &new);
+    assert_eq!(draft[0].key.expose(), "new");
+    assert_eq!(draft[1].key.expose(), "typed");
 }
 
 /// No wording of any state may quote a key, and the station is offered only once it has lost the
@@ -329,9 +251,6 @@ fn the_notice_offers_the_station_after_success_only() {
     let _locale = crate::test_locale::force("en");
     let job = |phase| KeyJob {
         phase,
-        since: Instant::now(),
-        on_server: true,
-        reason: None,
         station: None,
         station_failed: false,
     };
@@ -339,8 +258,6 @@ fn the_notice_offers_the_station_after_success_only() {
     assert!(offered(KeyPhase::Changed, true));
     assert!(!offered(KeyPhase::Changed, false));
     assert!(!offered(KeyPhase::Kept, true));
-    let since = Instant::now();
-    assert!(!offered(KeyPhase::Unread { since }, true));
     let mut sent = job(KeyPhase::Changed);
     sent.station = Some("The station took it.".into());
     let notice = text::notice(&sent, true);

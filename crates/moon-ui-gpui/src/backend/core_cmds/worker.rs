@@ -27,13 +27,6 @@ pub(crate) enum Event {
     Info(ServiceInfo),
     Log(LogTail),
     Key(Zeroizing<String>),
-    /// The connection key the core has now, after it was told to make a new one or was only asked:
-    /// `None` when the server would not say. `error` is what went wrong on the way, which the key
-    /// itself outranks. It drives a key change, never the revealed key.
-    ActiveKey {
-        active: Option<Zeroizing<String>>,
-        error: Option<CmdError>,
-    },
     Exchanges(Vec<Exchange>),
     ExchangeSwitched,
     AddressChanged {
@@ -109,8 +102,6 @@ pub(crate) trait Runner {
     ) -> anyhow::Result<(Zeroizing<String>, Option<String>)>;
     /// Read the existing MoonProto connection key.
     fn moonproto_key(&self, dir: &str) -> anyhow::Result<Zeroizing<String>>;
-    /// Have the core make a new connection key and return it.
-    fn rotate_key(&self, dir: &str, connect_host: &str) -> anyhow::Result<Zeroizing<String>>;
     /// List the core's daily trading logs, with the cached directory as a stopped-core fallback.
     fn log_days(&self, port: u16, dir_hint: Option<&str>) -> anyhow::Result<Vec<LogDay>>;
     /// Pull one whole day of the core's trading log, or `None` when it has no file for that day.
@@ -230,10 +221,6 @@ impl Runner for SshRunner {
 
     fn moonproto_key(&self, dir: &str) -> anyhow::Result<Zeroizing<String>> {
         core_cmds::moonproto_key(&self.conn, &self.privilege, dir)
-    }
-
-    fn rotate_key(&self, dir: &str, connect_host: &str) -> anyhow::Result<Zeroizing<String>> {
-        core_cmds::rotate_moonproto_key(&self.conn, &self.privilege, dir, connect_host)
     }
 
     fn egress(&self, port: u16, address: Option<Ipv4Addr>) -> anyhow::Result<()> {
@@ -549,34 +536,6 @@ fn run_request(
             }
             Err(error) => fail(cmd, ssh_failure(error), emit),
         },
-        Cmd::RotateKey => {
-            let made = match args {
-                CmdArgs::RotateKey { connect_host } => {
-                    Some(runner.rotate_key(&located.dir, &connect_host))
-                }
-                _ => None,
-            };
-            let (active, error) = match made {
-                Some(Ok(key)) => (Ok(key), None),
-                // Whatever went wrong, the core may have saved the new key before its answer was
-                // lost: the key it exports now is the only evidence.
-                Some(Err(error)) => (runner.moonproto_key(&located.dir), Some(error)),
-                None => (runner.moonproto_key(&located.dir), None),
-            };
-            let (active, error) = match active {
-                Ok(key) => (Some(key), error),
-                Err(unread) => (None, Some(error.unwrap_or(unread))),
-            };
-            let error = error.map(ssh_failure);
-            emit(Event::ActiveKey {
-                active,
-                error: error.clone(),
-            });
-            match error {
-                None => done(cmd, emit),
-                Some(error) => fail(cmd, error, emit),
-            }
-        }
         Cmd::MoonProtoAddress => match args {
             CmdArgs::Address { host, port } => match host.parse::<Ipv4Addr>() {
                 Ok(host) => match runner.set_moonproto_address(&located.dir, host, port) {

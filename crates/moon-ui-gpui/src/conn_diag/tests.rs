@@ -156,7 +156,7 @@ fn server(id: CoreId, mode: Option<TransportVersion>) -> ServerConfig {
         active: true,
         feed: FeedFlags::default(),
         key: Secret::new(""),
-        key_change: None,
+        replacement_key: None,
         endpoint_override: String::new(),
         endpoint_to_station: false,
         group: "fleet".to_string(),

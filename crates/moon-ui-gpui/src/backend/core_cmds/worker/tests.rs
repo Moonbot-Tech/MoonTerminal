@@ -44,8 +44,6 @@ struct FakeRunner {
     wait_status: CoreStatus,
     calls: RefCell<Vec<String>>,
     retarget_error: Option<String>,
-    /// What the answer to a key change dies of, when it does.
-    rotate_error: Option<String>,
     info_available: bool,
     info_active: bool,
     status_error: bool,
@@ -65,7 +63,6 @@ impl FakeRunner {
             wait_status: status(CoreState::Ready),
             calls: RefCell::new(Vec::new()),
             retarget_error: None,
-            rotate_error: None,
             info_available: true,
             info_active: true,
             status_error: false,
@@ -211,14 +208,6 @@ impl Runner for FakeRunner {
     fn moonproto_key(&self, dir: &str) -> anyhow::Result<Zeroizing<String>> {
         self.record(format!("moonproto_key:{dir}"));
         Ok(Zeroizing::new("TEST_CONNECTION_KEY".into()))
-    }
-
-    fn rotate_key(&self, dir: &str, connect_host: &str) -> anyhow::Result<Zeroizing<String>> {
-        self.record(format!("rotate_key:{dir}:{connect_host}"));
-        match &self.rotate_error {
-            Some(error) => Err(anyhow::anyhow!("{error}")),
-            None => Ok(Zeroizing::new("TEST_ROTATED_KEY".into())),
-        }
     }
 
     fn log_days(&self, port: u16, dir_hint: Option<&str>) -> anyhow::Result<Vec<LogDay>> {
@@ -705,81 +694,6 @@ fn switch_exchange_without_selection_lists_exchanges() {
             .iter()
             .any(|call| call.starts_with("select_exchange:"))
     );
-}
-
-/// Run the key command against `fake` and return what it said about the key, with its phase.
-fn key_answer(fake: &FakeRunner, args: CmdArgs) -> (Option<String>, Option<CmdError>, bool) {
-    let events = run(
-        fake,
-        cached_snapshot(fake),
-        CmdRequest::Run {
-            cmd: Cmd::RotateKey,
-            args,
-        },
-    );
-    let failed = matches!(phase(&events, Cmd::RotateKey), CmdPhase::Failed(_));
-    let (active, error) = events
-        .into_iter()
-        .find_map(|event| match event {
-            Event::ActiveKey { active, error } => Some((active, error)),
-            _ => None,
-        })
-        .expect("the key command must say what it knows about the key");
-    (active.map(|key| key.to_string()), error, failed)
-}
-
-/// An answer lost after the core saved its new key would leave the terminal on a dead one, so a
-/// failed change is followed by reading the key the core has; only asking changes nothing.
-#[test]
-fn a_failed_key_change_still_reports_the_active_key() {
-    let rotate = || CmdArgs::RotateKey {
-        connect_host: "203.0.113.7".into(),
-    };
-    let fake = FakeRunner::new();
-    let (active, error, failed) = key_answer(&fake, rotate());
-    assert_eq!(active.as_deref(), Some("TEST_ROTATED_KEY"));
-    assert!(error.is_none() && !failed);
-
-    let mut lost = FakeRunner::new();
-    lost.rotate_error = Some("connection lost".into());
-    let (active, error, failed) = key_answer(&lost, rotate());
-    assert_eq!(active.as_deref(), Some("TEST_CONNECTION_KEY"));
-    assert!(matches!(error, Some(CmdError::Ssh(_))) && failed);
-
-    let (active, error, _) = key_answer(&fake, CmdArgs::None);
-    assert_eq!(active.as_deref(), Some("TEST_CONNECTION_KEY"));
-    assert!(error.is_none());
-    let changes = fake.calls.borrow();
-    assert_eq!(
-        changes
-            .iter()
-            .filter(|c| c.starts_with("rotate_key:"))
-            .count(),
-        1,
-        "reading the key must not change it: {changes:?}"
-    );
-}
-
-/// A refused command must not leave a window believing the core was asked.
-#[test]
-fn a_key_change_never_reaches_a_hand_installed_core() {
-    let fake = FakeRunner::with_locate(LocateResult::Found(located(false)));
-    let events = run(
-        &fake,
-        cached_snapshot(&fake),
-        CmdRequest::Run {
-            cmd: Cmd::RotateKey,
-            args: CmdArgs::RotateKey {
-                connect_host: "203.0.113.7".into(),
-            },
-        },
-    );
-    assert!(matches!(
-        phase(&events, Cmd::RotateKey),
-        CmdPhase::Failed(CmdError::NotOurs)
-    ));
-    assert!(!events.iter().any(|e| matches!(e, Event::ActiveKey { .. })));
-    assert!(fake.calls.borrow().iter().all(|c| !c.contains("key")));
 }
 
 /// A retarget refusal follows a successful core move, so saving the new endpoint cannot be skipped.

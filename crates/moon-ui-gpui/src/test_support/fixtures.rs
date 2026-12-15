@@ -208,7 +208,7 @@ fn app_config_with_groups(cores: usize, group: impl Fn(usize) -> String) -> AppC
                 active: true,
                 feed: Default::default(),
                 key: Secret::new(""),
-                key_change: None,
+                replacement_key: None,
                 endpoint_override: String::new(),
                 endpoint_to_station: false,
                 group: group(index),

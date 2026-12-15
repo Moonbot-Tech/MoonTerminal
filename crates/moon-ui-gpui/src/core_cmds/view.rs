@@ -31,8 +31,6 @@ pub(super) struct CoreCmdsView {
     pub(super) port_input: Entity<MoonInputState>,
     pub(super) revealed: bool,
     pub(super) confirm: Option<Confirm>,
-    /// Why the last key change asked for here did not start; gone with the page or the next try.
-    pub(super) key_refusal: Option<String>,
     pub(super) picker: Entity<MoonSelectState<Cmd>>,
     pub(super) log_picker: Entity<MoonSelectState<LogLines>>,
     pub(super) elapsed: Option<std::time::Duration>,
@@ -154,7 +152,6 @@ impl CoreCmdsView {
             port_input,
             revealed: false,
             confirm: None,
-            key_refusal: None,
             picker,
             log_picker,
             elapsed: None,
@@ -220,7 +217,6 @@ impl CoreCmdsView {
             self.elapsed = None;
         }
         self.cmd = cmd;
-        self.key_refusal = None;
         if matches!(cmd, Cmd::Start | Cmd::Stop | Cmd::Restart) {
             self.service_attempt = None;
         }
@@ -456,8 +452,10 @@ impl CoreCmdsView {
                     return;
                 };
                 let (cmd, args) = match confirm {
-                    Confirm::RotateKey => {
-                        self.change_key(cx);
+                    Confirm::ChangeKey => {
+                        self.with_backend(cx, |b, uid, cx| {
+                            crate::backend::key_change::start_or_say(b, uid, window, cx)
+                        });
                         return;
                     }
                     Confirm::Service(cmd) => (cmd, CmdArgs::None),
@@ -504,11 +502,7 @@ impl CoreCmdsView {
                     cx.write_to_clipboard(ClipboardItem::new_string(key.to_string()));
                 }
             }
-            Action::RotateKey => {
-                self.key_refusal = None;
-                self.confirm = Some(Confirm::RotateKey);
-            }
-            Action::KeyAskAgain => self.with_backend(cx, |b, uid, _| b.key_change_ask_again(uid)),
+            Action::ChangeKey => self.confirm = Some(Confirm::ChangeKey),
             Action::KeyDismiss => self.with_backend(cx, |b, uid, _| b.key_change_dismiss(uid)),
             Action::KeyToStation => {
                 self.with_backend(cx, |b, uid, cx| b.key_change_to_station(uid, cx))
@@ -521,19 +515,6 @@ impl CoreCmdsView {
                 }
             }
         }
-        cx.notify();
-    }
-
-    /// Start the confirmed key change; its progress then reads from the backend.
-    fn change_key(&mut self, cx: &mut Context<Self>) {
-        let mut refusal = None;
-        self.with_backend(cx, |b, uid, _| {
-            refusal = b
-                .key_change_on_server(uid)
-                .err()
-                .map(|error| crate::backend::key_change::start_error(&error));
-        });
-        self.key_refusal = refusal;
         cx.notify();
     }
 
@@ -664,7 +645,10 @@ impl CoreCmdsView {
                 .backend
                 .as_ref()
                 .and_then(|b| b.read(cx).key_change_notice(self.uid)),
-            key_refusal: self.key_refusal.clone(),
+            key_blocked: self
+                .backend
+                .as_ref()
+                .and_then(|b| b.read(cx).key_change_blocked(self.uid)),
         }
     }
 

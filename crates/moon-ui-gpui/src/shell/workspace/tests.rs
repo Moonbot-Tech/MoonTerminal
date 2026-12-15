@@ -578,7 +578,7 @@ fn rail_fleet() -> moon_core::config::AppConfig {
                 active: index % 4 != 0,
                 feed: FeedFlags::default(),
                 key: Secret::new("synthetic"),
-                key_change: None,
+                replacement_key: None,
                 endpoint_override: String::new(),
                 endpoint_to_station: false,
                 group: format!("G{}", index % 3),

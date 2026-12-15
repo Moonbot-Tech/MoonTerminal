@@ -114,7 +114,7 @@ fn three_cores() -> AppConfig {
             active: true,
             feed: crate::config::FeedFlags::default(),
             key: crate::config::Secret::new(String::new()),
-            key_change: None,
+            replacement_key: None,
             endpoint_override: String::new(),
             endpoint_to_station: false,
             group: if id <= 2 { "desk-a" } else { "desk-b" }.into(),
