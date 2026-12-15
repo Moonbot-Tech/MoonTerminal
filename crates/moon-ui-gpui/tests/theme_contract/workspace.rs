@@ -900,7 +900,14 @@ fn delayed_workspace_actions_revalidate_inside_the_dispatch_path() {
         menu_guard.contains("backend.workspace_action_allows_core(group,*core)"),
         "every order action built here must revalidate all captured cores atomically"
     );
-    for action in ["order_edit", "join_sells", "split_order", "cancel_order"] {
+    for action in [
+        "order_edit",
+        "join_sells",
+        "split_order",
+        "cancel_order",
+        "immune_order",
+        "immune_market",
+    ] {
         assert!(
             menu_builder.contains(&format!("own::{action}("))
                 && compact(braced_body(&order_actions, &format!("fn {action}("))).contains(

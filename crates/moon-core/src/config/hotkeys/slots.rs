@@ -63,6 +63,10 @@ pub enum KeySlot {
     FigDelete,
     FigAlert,
     FigUndo,
+    /// Mark every placed order of the aimed market immune to clicks.
+    ImmuneAll,
+    /// Clear that mark from every placed order of the aimed market.
+    ImmuneClear,
 }
 
 impl KeySlot {
@@ -72,7 +76,7 @@ impl KeySlot {
     /// unenumerated. What checks it is a test that serializes the config with every slot written a
     /// marker and looks for a stored keystroke that kept its own value: the STRUCT is the reference,
     /// never this list, because a test that walks this list to verify this list proves nothing.
-    pub const NAMED: [Self; 32] = [
+    pub const NAMED: [Self; 34] = [
         Self::CancelBuy,
         Self::PanicSell,
         Self::PanicSellOne,
@@ -104,6 +108,8 @@ impl KeySlot {
         Self::FigDelete,
         Self::FigAlert,
         Self::FigUndo,
+        Self::ImmuneAll,
+        Self::ImmuneClear,
         // Last, like its step in the UI's key dispatch: `HotkeysConfig::action_for_gesture` walks
         // this order, so a click bound here AND to another slot fires the other one, never the
         // widest action there is.
@@ -168,6 +174,8 @@ impl KeySlot {
             Self::FigDelete => "fig_delete",
             Self::FigAlert => "fig_alert",
             Self::FigUndo => "fig_undo",
+            Self::ImmuneAll => "immune_all",
+            Self::ImmuneClear => "immune_clear",
         }
     }
 

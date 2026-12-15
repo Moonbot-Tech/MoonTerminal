@@ -925,6 +925,22 @@ impl SessionManager {
         self.send_core_cmd(core, CoreCmd::JoinSells { market, short }, "join sells")
     }
 
+    /// Set or clear the click-immunity mark of one order, or of every placed order of a market.
+    ///
+    /// Which moves skip a marked order is the core's rule; nothing here blocks one.
+    pub fn set_click_immunity(
+        &self,
+        core: CoreId,
+        target: crate::feed::ImmunityTarget,
+        on: bool,
+    ) -> Result<()> {
+        self.send_core_cmd(
+            core,
+            CoreCmd::SetClickImmunity { target, on },
+            "click immunity",
+        )
+    }
+
     /// Split the specific sell order selected from a line or row into `parts`.
     /// Values below two are ignored before the command reaches the feed.
     pub fn split_order(&self, core: CoreId, uid: u64, parts: i32) -> Result<()> {
@@ -1185,6 +1201,9 @@ impl SessionManager {
     /// Move an order's stop or take-profit line by dragging it on the chart. The absolute `price`
     /// sets SL or TS to a fixed-price stop, or sets take profit to an absolute price; the other
     /// stops are preserved. A non-positive `price` is ignored.
+    ///
+    /// A stop-loss the core refuses or does not confirm comes back as an
+    /// `EngineActionKind::MoveStopLoss` failure; see `feed::trade::stop_move`.
     pub fn move_order_stop_price(
         &self,
         core: CoreId,

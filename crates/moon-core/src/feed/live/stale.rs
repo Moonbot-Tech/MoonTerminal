@@ -75,6 +75,8 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::SetLeverage { .. }
         | CoreCmd::PanicSellMarket { .. }
         | CoreCmd::TurnOrderPanicSell { .. }
+        // Marked late, it changes which orders a bulk move pressed meanwhile takes.
+        | CoreCmd::SetClickImmunity { .. }
         | CoreCmd::MarketSellPosition { .. }
         | CoreCmd::LimitClosePosition { .. }
         | CoreCmd::MarketSellToken { .. }

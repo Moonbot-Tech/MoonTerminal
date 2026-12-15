@@ -1370,3 +1370,19 @@ fn a_file_with_the_retired_market_entry_keys_still_loads() {
     assert_eq!(old.new_long, "alt-1");
     assert_eq!(old.panic_sell, "alt-6");
 }
+
+/// The two click-immunity commands (#1114) ship unbound: a file written before them loads with both
+/// slots empty, no generation fills them, and a key given to one survives a save and a load.
+#[test]
+fn click_immunity_keys_load_unbound_and_persist() {
+    let mut config: HotkeysConfig = toml::from_str("schema = 7").unwrap();
+    assert!(!config.fill_unbound_slots());
+    for slot in [KeySlot::ImmuneAll, KeySlot::ImmuneClear] {
+        assert!(config.key(slot).is_empty(), "{slot:?}");
+        assert!(HotkeysConfig::default().key(slot).is_empty(), "{slot:?}");
+    }
+    config.set_key(KeySlot::ImmuneAll, "ctrl-shift-i".into());
+    let restored: HotkeysConfig = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+    assert_eq!(restored.key(KeySlot::ImmuneAll), "ctrl-shift-i");
+    assert!(restored.key(KeySlot::ImmuneClear).is_empty());
+}

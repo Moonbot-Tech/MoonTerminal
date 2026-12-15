@@ -703,6 +703,7 @@ pub(super) fn drain_commands(
     market_probes: &mut super::market_probes::MarketProbes,
     trace_asks: &mut Vec<i64>,
     report_tickets: &mut ReportRowTickets,
+    stop_moves: &mut trade::StopMoves,
     ready_since: Option<std::time::Instant>,
     strategy_proof: crate::automation::StrategyProofs<'_>,
 ) -> CommandDrain {
@@ -1131,15 +1132,15 @@ pub(super) fn drain_commands(
                 *orders_mutated = true;
             }
             Ok(CoreCmd::SetOrderStop { uid, kind, on }) => {
-                trade::set_order_stop(client, server.id, uid, kind, on);
+                trade::set_order_stop(client, server.id, uid, kind, on, stop_moves);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::MoveOrderStopPrice { uid, kind, price }) => {
-                trade::move_order_stop_price(client, server.id, uid, kind, price);
+                trade::move_order_stop_price(client, server.id, uid, kind, price, stop_moves);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::UpdateOrderStopsForm { uid, form }) => {
-                order_edit::update_order_stops_form(client, server.id, uid, form);
+                order_edit::update_order_stops_form(client, server.id, uid, form, stop_moves);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::SetReportRowsDeleted {
@@ -1202,6 +1203,10 @@ pub(super) fn drain_commands(
             }
             Ok(CoreCmd::TurnOrderPanicSell { uid, on }) => {
                 trade::turn_order_panic_sell(client, server.id, uid, on);
+                *orders_mutated = true;
+            }
+            Ok(CoreCmd::SetClickImmunity { target, on }) => {
+                trade::set_click_immunity(client, server.id, target, on);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::MarketSellPosition { market }) => {

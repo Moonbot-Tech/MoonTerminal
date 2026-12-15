@@ -45,6 +45,8 @@ impl HotkeysConfig {
             KeySlot::FigDelete => &self.fig_delete,
             KeySlot::FigAlert => &self.fig_alert,
             KeySlot::FigUndo => &self.fig_undo,
+            KeySlot::ImmuneAll => &self.immune_all,
+            KeySlot::ImmuneClear => &self.immune_clear,
         }
     }
 
@@ -98,6 +100,8 @@ impl HotkeysConfig {
             KeySlot::FigDelete => &mut self.fig_delete,
             KeySlot::FigAlert => &mut self.fig_alert,
             KeySlot::FigUndo => &mut self.fig_undo,
+            KeySlot::ImmuneAll => &mut self.immune_all,
+            KeySlot::ImmuneClear => &mut self.immune_clear,
         })
     }
 

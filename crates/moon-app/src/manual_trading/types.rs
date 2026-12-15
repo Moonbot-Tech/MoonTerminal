@@ -233,12 +233,12 @@ pub(crate) enum StopIntent {
     /// Write this stop the moment the order appears: a manual-strategy order's override, which
     /// must be fixed BEFORE the fill or the strategy fixes its own at the fill.
     Now(moon_core::feed::OrderStopsForm),
-    /// Write a position's existing stop onto the limit close the core places for it when the
+    /// Write a position's existing stop price onto the limit close the core places for it when the
     /// Assets `Order` button replaces the position's sell orders — the core builds that close with
     /// its stop OFF. Binds only to an order that already HOLDS the position, which the core's close
     /// does from its first publication (it starts in the sell phase), while a bot's or a click's
     /// fresh entry does not: a carried stop must never become an unrelated entry's stop.
-    Carry(moon_core::feed::OrderStopsForm),
+    Carry(f64),
     /// Pin a bare order's stop once its entry has filled, at `entry ± pct` — see
     /// [`pin_at_fill_step`].
     AtFill {
@@ -270,9 +270,9 @@ pub(crate) enum PinStep {
 ///
 /// The pin waits for `SellSet`: the entry is complete, `row.buy_price` is its average fill
 /// (`feed::live::convert::orders`), and the core has already placed the sell together with the take
-/// profit it sets then — the stop write carries the order's whole stop block, so writing it before
-/// that would hand the core a take profit it is about to replace. A partly filled entry (`BuySet`)
-/// keeps the shared stop until it completes.
+/// profit it sets then — on a core before 7.73 N11 the stop write carries the order's whole stop
+/// block, so writing it before that would hand the core a take profit it is about to replace. A
+/// partly filled entry (`BuySet`) keeps the shared stop until it completes.
 ///
 /// Args:
 ///     row: The order's current row.

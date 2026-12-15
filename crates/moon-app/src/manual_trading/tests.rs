@@ -829,6 +829,7 @@ fn resting_buy(uid: u64, market: &str) -> OrderRow {
         pending_cond: None,
         liq: None,
         panic_sell: false,
+        immune_for_clicks: false,
         is_moon_shot: false,
         corridor_price_down: 0.0,
         corridor_price_up: 0.0,

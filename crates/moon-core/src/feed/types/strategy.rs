@@ -96,6 +96,20 @@ pub enum EngineActionKind {
     /// Report panel drops that core's selected rows and reads the report again; the toast only
     /// tells the user it happened.
     ReportRowsRejected,
+    /// This terminal's move of one position's stop-loss (moonproto `orders().set_stop_loss()`,
+    /// MoonBot 7.73 N11) was refused, or the core never confirmed it. Only failures use it: a
+    /// confirmed move shows as the stop line standing at its new price. Each one also moves
+    /// `CoreData::stop_moves_failed`, on which a chart stops previewing the line where it was
+    /// dropped; the toast says why.
+    MoveStopLoss {
+        /// The order's market as the Orders table prints it.
+        market: String,
+        /// The absolute stop price that was asked for.
+        price: f64,
+        /// The core did not confirm in time, so whether the stop moved is not known. `false` is a
+        /// refusal: the stop did not move.
+        unknown: bool,
+    },
     /// This terminal's arm (`arm: true`) or clear of trigger keys (moonproto `settings()
     /// .set_triggers_*` / `clear_triggers_*`, UI command 10) could not leave: the client could not
     /// resolve the coins to the core's market indexes (catalog not synchronized yet, a coin the

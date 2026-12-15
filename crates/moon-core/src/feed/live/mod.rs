@@ -116,6 +116,7 @@ use account_reconciliation::{
 pub(in crate::feed) use client_settings::ClientSettingsSequence;
 pub(in crate::feed) use commands::ChartTextWanted;
 use commands::{CommandDrain, LocalStratEdits, PlacementGuard, drain_commands};
+pub(in crate::feed) use convert::order_market_display;
 use convert::{
     build_captured_rows, build_snapshot_rows, client_settings_from_proto, core_features_from_proto,
     core_test_build_from_proto, core_update_progress_from_proto, license_state_from_proto,
@@ -468,6 +469,9 @@ pub(super) fn run(
     // `saved_snapshot_pull`.
     let mut strategies_refresh: Option<moonproto::EngineActionTicket> = None;
     let mut report_tickets = commands::ReportRowTickets::default();
+    // Stop-loss moves waiting for the core's receipt. A local of this attempt like `pending_alive`:
+    // the tickets belong to the client that issued them.
+    let mut stop_moves = crate::feed::trade::StopMoves::new(tx.clone());
     let mut strat_db_initial = true;
     // Last HyperLiquid quota written to `channels.hl_limit`, so the channel reports the value the
     // snapshot HOLDS and not only the moments it changes. `None` means nothing written yet.
@@ -581,6 +585,10 @@ pub(super) fn run(
                 report_writer_pending = report_sync::writer_pending(&client, sink, server);
             }
         }
+        let stop_failures = stop_moves.poll(&client, server.id);
+        if !stop_failures.is_empty() && tx.send(FeedMsg::EngineActions(stop_failures)).is_err() {
+            return Ok(());
+        }
         // `SetMarket` contains complete desired state; the other coordinator commands are deltas
         // or actions. A closed channel means the coordinator has exited, so disconnect.
         let mut orders_mutated = false;
@@ -609,6 +617,7 @@ pub(super) fn run(
             &mut market_probes,
             &mut trace_asks,
             &mut report_tickets,
+            &mut stop_moves,
             ready_since,
             crate::automation::StrategyProofs {
                 runtime: station_proofs.runtime(),
@@ -3705,6 +3714,7 @@ pub(super) fn run(
             market_probes.wait(wait_now, ready_since.is_some()),
             Some(ping_clock.wait(wait_now)),
             publish_build_now.then_some(Duration::ZERO),
+            stop_moves.wait(),
             restart_identity.wait(wait_now),
         ]
         .into_iter()

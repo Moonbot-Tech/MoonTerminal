@@ -45,6 +45,8 @@ const RESTART_SERIES_FIRST: u32 = 10;
 const EXTREME_MEMORY_SERIES_FIRST: u32 = 7;
 /// First 7.73 test build that serves a strategy's saved edit history: N11.
 const STRATEGY_HISTORY_SERIES_FIRST: u32 = 11;
+/// First 7.73 test build that moves one position's stop-loss alone and confirms it: N11.
+const STOP_LOSS_SERIES_FIRST: u32 = 11;
 /// First 7.73 test build that serves a closed trade's saved chart by `ReportUID`: N12.
 const REPORT_CHART_SERIES_FIRST: u32 = 12;
 /// First 7.73 test build that refuses a Hyperliquid deployer switch while it still holds orders
@@ -143,6 +145,23 @@ pub fn report_chart_supported(version: Option<u32>, suffix: Option<&str>) -> boo
 ///     `true` for 7.73 N11 and later, and for any version after 7.73.
 pub fn strategy_history_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
     series_build_at_least(version, suffix, STRATEGY_HISTORY_SERIES_FIRST)
+}
+
+/// Whether this core build moves one position's stop-loss alone and confirms it (moonproto
+/// `orders().set_stop_loss()`, MoonBot 7.73 N11).
+///
+/// The same build rule as [`core_restart_supported`]. An older core drops the request, so the stop
+/// would stay where it was while the trader reads an unknown outcome; such a core keeps the whole
+/// stop-settings write, which it does act on.
+///
+/// Args:
+///     version: `ServerInfo::server_version`, `773` for 7.73.
+///     suffix: `ServerInfo::version_suffix`, `Some("N11")` for a test build.
+///
+/// Returns:
+///     `true` for 7.73 N11 and later, and for any version after 7.73.
+pub fn stop_loss_confirm_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
+    series_build_at_least(version, suffix, STOP_LOSS_SERIES_FIRST)
 }
 
 /// Whether this core build may be offered a Hyperliquid deployer switch (moonproto
