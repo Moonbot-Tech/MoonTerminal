@@ -77,6 +77,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # The dev/test profiles' full debuginfo only feeds a debugger nobody attaches in CI, yet it
+  # inflates every codegen unit, the link and the cached target dir. Line tables keep file:line
+  # in panics and backtraces. Release builds carry no debuginfo and are unaffected.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 # Every job restores the cargo cache but only `main` writes it (`save-if` below).
 # A cache saved from a branch is readable only by that branch, so on any run whose
