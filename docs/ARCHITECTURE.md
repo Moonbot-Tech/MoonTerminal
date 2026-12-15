@@ -1071,6 +1071,10 @@ know the second field still reads the core and its confirmed key.
   keep the connection that carried the request. Still up after the request had its time, it means the
   core kept its key. Once it drops, the two keys are dialed in turn until one reaches Ready, and that
   one becomes the row's only key. While neither answers, both stay and the turns go on.
+- **A core switched off here waits with both keys.** Its turn starts over when it is dialed again; only
+  an outcome already proven is still saved meanwhile.
+- **A change does not start under a move or an update of the core** (`key_change_engaged`): a move
+  carries the key it started with, and an update reads the dropped link as the core leaving.
 - MoonBot keeps a connection key per exchange, so a change concerns the exchange selected at the time.
 
 ## Settings and strategy backups (`backups/`)

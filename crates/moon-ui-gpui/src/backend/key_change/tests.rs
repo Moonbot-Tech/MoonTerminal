@@ -18,6 +18,8 @@ struct World {
     active: String,
     /// Whether the core answers at all.
     up: bool,
+    /// Whether the core is switched on in this terminal.
+    on: bool,
     dialed: Which,
     phase: KeyPhase,
     now: Instant,
@@ -35,6 +37,7 @@ impl World {
             row,
             active: active.to_owned(),
             up: true,
+            on: true,
             dialed: Which::Confirmed,
             phase: KeyPhase::Sent { since: now },
             now,
@@ -66,10 +69,10 @@ impl World {
     fn run(&mut self, secs: u64) -> bool {
         for _ in 0..secs {
             self.now += Duration::from_secs(1);
-            let seen = Seen {
+            let seen = self.on.then(|| Seen {
                 ready: self.ready(),
                 accepted: false,
-            };
+            });
             match step(&self.phase, seen, self.now) {
                 Some(Step::Dial(key)) => {
                     let turns = match self.phase {
@@ -89,7 +92,8 @@ impl World {
                     self.dialed = Which::Confirmed;
                     return true;
                 }
-                Some(Step::Stay) | None => {}
+                Some(Step::Stay) => self.phase.wait_again(self.now),
+                None => {}
             }
         }
         false
@@ -132,11 +136,53 @@ fn an_early_connection_with_the_old_key_proves_nothing() {
     };
     let sent = KeyPhase::Sent { since };
     let almost = since + SEND_WAIT - Duration::from_secs(1);
-    assert_eq!(step(&sent, up, almost), None);
+    assert_eq!(step(&sent, Some(up), almost), None);
     assert_eq!(
-        step(&sent, up, since + SEND_WAIT),
+        step(&sent, Some(up), since + SEND_WAIT),
         Some(Step::Settle(Which::Confirmed))
     );
+}
+
+/// A core switched off for an hour in the middle of a change is dialed afresh when it is on again.
+/// Were the hour counted against the key it starts with, the first look would cut that dial off.
+#[test]
+fn a_switched_off_core_gets_its_whole_wait_back() {
+    let mut world = World::sent("old", "new", "new").restarted();
+    world.up = false;
+    world.on = false;
+    assert!(!world.run(3600));
+    assert_eq!(world.swaps, 0, "nothing is dialed while the core is off");
+    world.on = true;
+    assert!(!world.run(TRY_WAIT.as_secs() - 1));
+    assert_eq!(world.swaps, 0, "the key has its whole wait");
+    world.up = true;
+    assert!(world.run(1));
+    assert_eq!(world.row.key.expose(), "new");
+}
+
+/// A change must not start under a move, which carries the present key to the new server, nor
+/// beside an update, which takes the dropped link for its own. Both give the button back after.
+#[test]
+fn a_move_or_an_update_holds_the_key() {
+    use moon_core::session::core_update::CoreUpdateOutcome;
+    for phase in [MovePhase::Running, MovePhase::Refused, MovePhase::Waiting] {
+        assert_eq!(engaged(Some(&phase), None), Some(KeyStart::Moving));
+    }
+    let queued = CoreUpdatePhase::Queued {
+        lane: std::net::Ipv4Addr::LOCALHOST.into(),
+        held: false,
+        not_ready_since: None,
+    };
+    assert_eq!(engaged(None, Some(&queued)), Some(KeyStart::Updating));
+    let moved = MovePhase::Done {
+        address: "198.51.100.7:3000".into(),
+    };
+    let updated = CoreUpdatePhase::Done(CoreUpdateOutcome::Succeeded {
+        from: Some(1),
+        to: 2,
+        to_suffix: None,
+    });
+    assert_eq!(engaged(Some(&moved), Some(&updated)), None);
 }
 
 /// An outcome that could not be saved is saved later, not left until the next start.
@@ -153,9 +199,14 @@ fn an_unsaved_outcome_is_tried_again() {
         accepted: false,
     };
     assert!(phase.open());
-    assert_eq!(step(&phase, down, since), None);
+    assert_eq!(step(&phase, Some(down), since), None);
     assert_eq!(
-        step(&phase, down, since + TRY_WAIT),
+        step(&phase, Some(down), since + TRY_WAIT),
+        Some(Step::Settle(Which::Replacement))
+    );
+    // Also while the core is switched off: the proof is there, and a save needs no connection.
+    assert_eq!(
+        step(&phase, None, since + TRY_WAIT),
         Some(Step::Settle(Which::Replacement))
     );
 }
@@ -208,7 +259,7 @@ fn a_core_still_coming_up_is_not_cut_off() {
         accepted: true,
     };
     let late = since + TRY_WAIT * 5;
-    assert_eq!(step(&phase, coming_up, late), Some(Step::Stay));
+    assert_eq!(step(&phase, Some(coming_up), late), Some(Step::Stay));
 }
 
 /// Saving a Settings draft opened before the change must not write the replacement away: it may be
@@ -254,18 +305,18 @@ fn the_notice_offers_the_station_after_success_only() {
         station: None,
         station_failed: false,
     };
-    let offered = |phase, station| text::notice(&job(phase), station).to_station;
+    let offered = |phase, station| text::notice(&job(phase), false, station).to_station;
     assert!(offered(KeyPhase::Changed, true));
     assert!(!offered(KeyPhase::Changed, false));
     assert!(!offered(KeyPhase::Kept, true));
     let mut sent = job(KeyPhase::Changed);
     sent.station = Some("The station took it.".into());
-    let notice = text::notice(&sent, true);
+    let notice = text::notice(&sent, false, true);
     assert!(!notice.to_station, "one click sends it once");
     assert!(notice.why.contains("The station took it."));
     sent.station_failed = true;
     assert!(
-        text::notice(&sent, true).to_station,
+        text::notice(&sent, false, true).to_station,
         "a refusal may be retried"
     );
 }

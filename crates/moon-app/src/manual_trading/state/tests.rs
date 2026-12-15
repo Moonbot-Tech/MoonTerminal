@@ -42,6 +42,7 @@ fn server(own_trade_config: bool) -> ServerConfig {
         active: true,
         feed: Default::default(),
         key: Secret::new(""),
+        replacement_key: None,
         endpoint_override: String::new(),
         endpoint_to_station: false,
         group: GROUP.into(),

@@ -309,6 +309,7 @@ fn only_a_market_the_catalog_lists_is_admitted() {
         active: true,
         feed: Default::default(),
         key: moon_core::config::Secret::new(""),
+        replacement_key: None,
         endpoint_override: String::new(),
         endpoint_to_station: false,
         group: "Synthetic".into(),

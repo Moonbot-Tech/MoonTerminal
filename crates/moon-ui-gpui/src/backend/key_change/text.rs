@@ -25,9 +25,15 @@ pub(crate) struct KeyNotice {
     pub(crate) over: bool,
 }
 
-/// Describe `job`; `station` is whether this terminal has a station set up.
-pub(super) fn notice(job: &KeyJob, station: bool) -> KeyNotice {
+/// Describe `job`; `off` is whether its core is switched off here, `station` whether this terminal
+/// has a station set up.
+pub(super) fn notice(job: &KeyJob, off: bool, station: bool) -> KeyNotice {
     let (tone, title, why) = match &job.phase {
+        KeyPhase::Sent { .. } | KeyPhase::Trying { .. } if off => (
+            KeyTone::Warn,
+            t!("key_change.paused"),
+            t!("key_change.paused_why").to_string(),
+        ),
         KeyPhase::Sent { .. } => (
             KeyTone::Busy,
             t!("key_change.sent"),
@@ -82,6 +88,8 @@ pub(super) fn notice(job: &KeyJob, station: bool) -> KeyNotice {
 pub(super) fn start_error(error: &KeyStart) -> String {
     match error {
         KeyStart::Busy => t!("key_change.refused.busy"),
+        KeyStart::Moving => t!("key_change.refused.moving"),
+        KeyStart::Updating => t!("key_change.refused.updating"),
         KeyStart::Offline => t!("key_change.refused.offline"),
         KeyStart::NoKey(NoReplacement::Unreadable) => t!("key_change.refused.unreadable"),
         KeyStart::NoKey(NoReplacement::Ipv6) => t!("key_change.refused.ipv6"),

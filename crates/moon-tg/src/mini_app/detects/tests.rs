@@ -237,6 +237,7 @@ fn detects_route_live_over_a_synthetic_core() {
         active: true,
         feed: Default::default(),
         key: moon_core::config::Secret::new(""),
+        replacement_key: None,
         endpoint_override: String::new(),
         endpoint_to_station: false,
         group: "Synthetic".into(),

@@ -1074,6 +1074,10 @@ fn settings_sig(b: &Backend) -> u64 {
         // Key input and Paste callbacks explicitly refresh draft endpoint cells.
         // Keep secret contents out of this broader settings signature.
         s.key.is_empty().hash(&mut h);
+        // A move or an update turns the card's key button off.
+        b.key_change_engaged(s)
+            .map(|held| std::mem::discriminant(&held))
+            .hash(&mut h);
         s.group.hash(&mut h);
         s.market.hash(&mut h);
         s.color.hash(&mut h);

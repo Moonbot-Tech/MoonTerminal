@@ -18,8 +18,10 @@ use gpui::{App, Window};
 use moon_core::config::{NoReplacement, Secret, ServerConfig, replacement_for};
 use moon_core::feed::ConnStatus;
 use moon_core::session::CoreId;
+use moon_core::session::core_update::CoreUpdatePhase;
 use moon_ui::{MoonNotification, MoonWindowExt as _};
 
+use super::core_move::MovePhase;
 use crate::Backend;
 
 /// How long the connection that carries the request may outlive it before the core counts as having
@@ -80,6 +82,13 @@ impl KeyPhase {
     pub(crate) fn open(&self) -> bool {
         !matches!(self, Self::Changed | Self::Kept)
     }
+
+    /// Start the dialed key's wait over.
+    fn wait_again(&mut self, now: Instant) {
+        if let Self::Trying { since, .. } = self {
+            *since = now;
+        }
+    }
 }
 
 /// What the core's session shows about the key it dials now.
@@ -95,7 +104,8 @@ struct Seen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Dial(Which),
-    /// The core still takes this key: stay on it, and start its wait over.
+    /// Stay on this key and start its wait over: the core is coming up on it, or is switched off
+    /// and will be dialed with it once it is on again.
     Stay,
     Settle(Which),
 }
@@ -103,9 +113,16 @@ enum Step {
 /// Decide the next step of a change from its phase and the session alone.
 ///
 /// `Ready` is proof only of the key the session dials in that phase, and in `Sent` only once the
-/// request has had its time.
-fn step(phase: &KeyPhase, seen: Seen, now: Instant) -> Option<Step> {
+/// request has had its time. `seen` is `None` while the core is switched off here: both keys then
+/// wait untried, and only a proven outcome is still saved, which takes no connection.
+fn step(phase: &KeyPhase, seen: Option<Seen>, now: Instant) -> Option<Step> {
     let waited = |since: &Instant, long: Duration| now.duration_since(*since) >= long;
+    if let KeyPhase::Unsaved { key, since, .. } = phase {
+        return waited(since, TRY_WAIT).then_some(Step::Settle(*key));
+    }
+    let Some(seen) = seen else {
+        return Some(Step::Stay);
+    };
     match phase {
         KeyPhase::Sent { .. } if !seen.ready => Some(Step::Dial(Which::Replacement)),
         KeyPhase::Sent { since } => {
@@ -121,10 +138,7 @@ fn step(phase: &KeyPhase, seen: Seen, now: Instant) -> Option<Step> {
                 waited(since, long).then(|| Step::Dial(key.other()))
             }
         }
-        KeyPhase::Unsaved { key, since, .. } => {
-            waited(since, TRY_WAIT).then_some(Step::Settle(*key))
-        }
-        KeyPhase::Changed | KeyPhase::Kept => None,
+        KeyPhase::Unsaved { .. } | KeyPhase::Changed | KeyPhase::Kept => None,
     }
 }
 
@@ -180,6 +194,10 @@ impl KeyChanges {
 pub(crate) enum KeyStart {
     /// This core's previous change is still undecided.
     Busy,
+    /// The core is being moved to another server: the move carries the present key with it.
+    Moving,
+    /// An update of the core is queued or under way: it reads a dropped connection as its own.
+    Updating,
     /// The core is not connected, so it cannot be told the new key.
     Offline,
     /// No key could be made to replace this one.
@@ -246,7 +264,9 @@ impl Backend {
     /// What to show about the key change of core `uid`, if it has one.
     pub(crate) fn key_change_notice(&self, uid: u64) -> Option<KeyNotice> {
         let job = self.key_changes.jobs.get(&uid)?;
-        Some(text::notice(job, super::station::known_cached()))
+        let row = self.config.servers.iter().find(|s| s.uid == uid)?;
+        let off = self.key_change_seen(row.id).is_none();
+        Some(text::notice(job, off, super::station::known_cached()))
     }
 
     /// Forget a finished change of core `uid`, once its outcome was read and dismissed.
@@ -304,11 +324,7 @@ impl Backend {
                 self.key_changes.touch();
                 continue;
             };
-            // Both keys wait, untried, until the core is switched on again.
-            let Some(seen) = self.key_change_seen(core) else {
-                continue;
-            };
-            match step(&phase, seen, now) {
+            match step(&phase, self.key_change_seen(core), now) {
                 Some(Step::Dial(key)) => {
                     let turns = match phase {
                         KeyPhase::Trying { turns, .. } => turns + 1,
@@ -317,10 +333,8 @@ impl Backend {
                     self.key_change_dial(uid, core, key, turns);
                 }
                 Some(Step::Stay) => {
-                    if let Some(job) = self.key_changes.jobs.get_mut(&uid)
-                        && let KeyPhase::Trying { since, .. } = &mut job.phase
-                    {
-                        *since = now;
+                    if let Some(job) = self.key_changes.jobs.get_mut(&uid) {
+                        job.phase.wait_again(now);
                     }
                 }
                 Some(Step::Settle(key)) => self.key_change_settle(uid, core, key),
@@ -354,10 +368,19 @@ impl Backend {
         if row.replacement_key.is_some() {
             return Err(KeyStart::Busy);
         }
+        if let Some(engaged) = self.key_change_engaged(row) {
+            return Err(engaged);
+        }
         if !self.key_change_seen(row.id).is_some_and(|seen| seen.ready) {
             return Err(KeyStart::Offline);
         }
         Ok(row)
+    }
+
+    /// What else the core of `row` is busy with that a key change would break, if anything.
+    pub(crate) fn key_change_engaged(&self, row: &ServerConfig) -> Option<KeyStart> {
+        let moving = self.core_moves.get(row.uid).map(|job| &job.phase);
+        engaged(moving, self.session.core_update_phase(row.id))
     }
 
     /// Read what the session shows about the key it dials for `core`, or `None` when the core is
@@ -433,6 +456,19 @@ impl Backend {
             follow_key(&mut preview.servers, uid, &before, &now);
         }
         Ok(())
+    }
+}
+
+/// Whether a move or an update holds the core. A move carries the key it started with, and an
+/// update takes the dropped link for the core leaving to update; a queued one may be sent at any
+/// moment of the change.
+fn engaged(moving: Option<&MovePhase>, update: Option<&CoreUpdatePhase>) -> Option<KeyStart> {
+    if moving.is_some_and(MovePhase::busy) {
+        Some(KeyStart::Moving)
+    } else if update.is_some_and(|phase| !matches!(phase, CoreUpdatePhase::Done(_))) {
+        Some(KeyStart::Updating)
+    } else {
+        None
     }
 }
 
