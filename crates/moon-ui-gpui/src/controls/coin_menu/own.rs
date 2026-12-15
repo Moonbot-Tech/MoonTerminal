@@ -5,6 +5,8 @@ use moon_ui::{MoonMenuItem, MoonTone, MoonWindowExt as _};
 use rust_i18n::t;
 
 use moon_core::config::SPLIT_ORDER_PARTS;
+use moon_core::feed::ImmunityTarget;
+use moon_core::session::CoreId;
 
 use super::{CoinMenuCtx, ReportRowMenu, with_hint, workspace_action_allows_cores};
 use crate::Backend;
@@ -165,4 +167,84 @@ pub(super) fn cancel_order(ctx: &CoinMenuCtx, backend: &Entity<Backend>, uid: u6
             }
         });
     })
+}
+
+/// The clicked order's click-immunity mark, or `None` where its own row does not apply.
+///
+/// A waiting trigger has none: no bulk move takes it, so the mark would change nothing there. The
+/// store no longer holding the order, or holding it finished, leaves nothing to mark.
+pub(super) fn immune_state(b: &Backend, core: CoreId, uid: Option<u64>) -> Option<bool> {
+    let uid = uid?;
+    let data = b.session.store().core(core)?;
+    let order = data.orders.iter().find(|order| order.uid == uid)?;
+    (!order.pending && !order.job_is_done).then_some(order.immune_for_clicks)
+}
+
+/// The clicked order's immunity as a checkmark: a click turns over the value the menu showed.
+pub(super) fn immune_order(
+    ctx: &CoinMenuCtx,
+    backend: &Entity<Backend>,
+    uid: u64,
+    on: bool,
+) -> MoonMenuItem {
+    let core = ctx.core;
+    let backend_i = backend.clone();
+    let workspace_group = ctx.workspace_group.clone();
+    MoonMenuItem::with_key(
+        "coin-order-immune",
+        t!("chart.order_menu.immune").to_string(),
+    )
+    .checked(on)
+    .on_click(move |_, window, app| {
+        window.close_context_menu(app);
+        backend_i.update(app, |b, _| {
+            if workspace_action_allows_cores(b, workspace_group.as_deref(), &[core]) {
+                let _ = b
+                    .session
+                    .set_click_immunity(core, ImmunityTarget::Order(uid), !on);
+            }
+        });
+    })
+}
+
+/// Set or clear the immunity of every placed order of the clicked coin on its core.
+pub(super) fn immune_market(
+    ctx: &CoinMenuCtx,
+    backend: &Entity<Backend>,
+    on: bool,
+) -> MoonMenuItem {
+    let core = ctx.core;
+    let market = ctx.market.clone();
+    let backend_i = backend.clone();
+    let workspace_group = ctx.workspace_group.clone();
+    let (key, label) = if on {
+        (
+            "coin-order-immune-all",
+            t!("chart.order_menu.immune_all").to_string(),
+        )
+    } else {
+        (
+            "coin-order-immune-clear",
+            t!("chart.order_menu.immune_clear").to_string(),
+        )
+    };
+    MoonMenuItem::with_key(key, label).on_click(move |_, window, app| {
+        window.close_context_menu(app);
+        backend_i.update(app, |b, _| {
+            if workspace_action_allows_cores(b, workspace_group.as_deref(), &[core]) {
+                let _ =
+                    b.session
+                        .set_click_immunity(core, ImmunityTarget::Market(market.clone()), on);
+            }
+        });
+    })
+}
+
+/// What the mark protects an order from and what still moves it, as two muted lines: the word
+/// alone tells nothing to a trader who never met it in MoonBot.
+pub(super) fn immune_notes() -> [MoonMenuItem; 2] {
+    [
+        MoonMenuItem::label(t!("chart.order_menu.immune_note_skips").to_string()),
+        MoonMenuItem::label(t!("chart.order_menu.immune_note_moves").to_string()),
+    ]
 }

@@ -394,6 +394,32 @@ fn a_failed_strategy_commit_keeps_the_same_generation_due() {
     assert!(strategy_db_export_due(true, 7, 42, delivered));
 }
 
+/// Only the answer to the request this terminal waits on ends the wait.
+///
+/// MoonProto finishes a superseded request as a FAILURE, and a station's own one-time pull
+/// finishes under the same kind. Mutation: compare the kind alone, and either one is reported to
+/// the trader as the fate of the request still under way.
+#[test]
+fn only_its_own_answer_settles_a_strategy_refresh() {
+    let automatic = 11;
+    let mut waiting = None;
+    assert!(!super::strategy_publish::settles_refresh(
+        &mut waiting,
+        |ticket: &i32| *ticket == automatic
+    ));
+    waiting = Some(12);
+    assert!(!super::strategy_publish::settles_refresh(
+        &mut waiting,
+        |ticket| *ticket == automatic
+    ));
+    assert_eq!(waiting, Some(12));
+    assert!(super::strategy_publish::settles_refresh(
+        &mut waiting,
+        |ticket| *ticket == 12
+    ));
+    assert_eq!(waiting, None);
+}
+
 /// `startup_poll_settled` must keep polling while `is_ready` is already true but MoonProto's own
 /// status write has not yet caught up — the `Connected{fresh:false}` / status-write reordering
 /// described on its docstring. Dropping the snapshot half (`is_ready` alone) reddens this: a stale

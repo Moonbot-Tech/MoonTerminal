@@ -58,6 +58,7 @@ pub(super) fn route(action: crate::hotkeys::HotkeyAction) -> Option<TradeHotkey>
         | A::PanicSell
         | A::PanicSellOne
         | A::JoinSells
+        | A::ClickImmunity { .. }
         | A::ShiftOrder { .. }
         | A::SellsToRect
         | A::SplitOrder { .. }

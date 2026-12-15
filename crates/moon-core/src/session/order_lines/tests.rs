@@ -820,6 +820,7 @@ fn order(uid: u64) -> OrderRow {
         pending_cond: None,
         liq: None,
         panic_sell: false,
+        immune_for_clicks: false,
         is_moon_shot: false,
         corridor_price_down: 0.0,
         corridor_price_up: 0.0,
@@ -2292,4 +2293,30 @@ fn take_profit_line_waits_for_the_fill_even_with_trailing_on() {
     row.ts_on = true;
     store.update(std::slice::from_ref(&row), 0);
     assert_eq!(store.current_line_price(8, LineKind::TakeProfit), None);
+}
+
+/// The mark changes the number on the chart and nothing else about the order, so its flip alone has
+/// to move the store's revision: the labels are rebuilt on that revision only.
+///
+/// Breaks on: reading the flag once at the order's first row, or leaving it out of the change test.
+/// The menu's checkmark would turn over while the chart kept the old number.
+#[test]
+fn click_immunity_marks_the_chart_number_and_moves_the_revision() {
+    let mut store = OrderLineStore::default();
+    let mut row = order(7);
+    store.update(std::slice::from_ref(&row), 0);
+    assert_eq!(store.orders[&7].chart_tag(), "[1]");
+
+    let before = store.rev;
+    row.immune_for_clicks = true;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    assert_ne!(store.rev, before);
+    assert_eq!(store.orders[&7].chart_tag(), "[X1]");
+
+    row.immune_for_clicks = false;
+    assert!(store.update(std::slice::from_ref(&row), 0));
+    assert_eq!(store.orders[&7].chart_tag(), "[1]");
+
+    store.orders.get_mut(&7).unwrap().chart_num = 0;
+    assert_eq!(store.orders[&7].chart_tag(), "");
 }

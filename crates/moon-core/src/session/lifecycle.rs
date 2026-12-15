@@ -1408,6 +1408,22 @@ impl SessionManager {
         out
     }
 
+    /// Drain only the answers to a strategy list refresh, for the Strategies window.
+    ///
+    /// The refresh is pressed there, and the shell's drain waits until a group window is active
+    /// again. Whichever window is active takes a result first, so each still shows once.
+    pub fn take_strategies_refresh_results(&mut self) -> Vec<(String, EngineActionResult)> {
+        let mut out = Vec::new();
+        for sess in &self.sessions {
+            if let Some(core) = self.store.core_mut(sess.id) {
+                for r in core.take_strategies_refresh_results() {
+                    out.push((sess.name.clone(), r));
+                }
+            }
+        }
+        out
+    }
+
     /// Remember a core whose market changed, for [`Self::take_market_switches`].
     ///
     /// Only `MarketChanged` counts: a restart keeps the core's markets, so its charts stay valid.

@@ -429,6 +429,8 @@ pub struct RetainedOrder {
     pub chart_num: u32,
     pub pending: bool,
     pub panic_sell: bool,
+    /// Click immunity, mirrored from the wire row for [`Self::chart_tag`].
+    pub immune_for_clicks: bool,
     pub is_moon_shot: bool,
     pub corridor_price_down: f32,
     pub corridor_price_up: f32,
@@ -492,6 +494,16 @@ impl RetainedOrder {
             || !self.lines[LineKind::Sell as usize].steps.is_empty()
     }
 
+    /// The number every line label of this order carries: `[12]`, or `[X12]` while the order is
+    /// immune to clicks, as MoonBot prints it. Empty for an order without a slot.
+    pub fn chart_tag(&self) -> String {
+        match (self.chart_num, self.immune_for_clicks) {
+            (0, _) => String::new(),
+            (num, true) => format!("[X{num}]"),
+            (num, false) => format!("[{num}]"),
+        }
+    }
+
     /// Earliest time anything belonging to this order is drawn at.
     ///
     /// Usually the creation, but a line may legitimately begin before it: an order the core dates
@@ -552,6 +564,7 @@ impl RetainedOrder {
             chart_num: 0,
             pending: r.pending,
             panic_sell: r.panic_sell,
+            immune_for_clicks: r.immune_for_clicks,
             is_moon_shot: r.is_moon_shot,
             corridor_price_down: r.corridor_price_down,
             corridor_price_up: r.corridor_price_up,
@@ -832,11 +845,13 @@ impl OrderLineStore {
             }
             panic_membership_changed |= order.panic_sell != r.panic_sell;
             if order.panic_sell != r.panic_sell
+                || order.immune_for_clicks != r.immune_for_clicks
                 || order.is_moon_shot != r.is_moon_shot
                 || order.corridor_price_down != r.corridor_price_down
                 || order.corridor_price_up != r.corridor_price_up
             {
                 order.panic_sell = r.panic_sell;
+                order.immune_for_clicks = r.immune_for_clicks;
                 order.is_moon_shot = r.is_moon_shot;
                 order.corridor_price_down = r.corridor_price_down;
                 order.corridor_price_up = r.corridor_price_up;

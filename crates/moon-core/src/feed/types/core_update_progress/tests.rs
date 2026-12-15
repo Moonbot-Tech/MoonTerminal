@@ -76,3 +76,26 @@ fn only_7_73_n13_and_later_versions_are_offered_a_deployer_switch() {
     assert!(!dex_switch_supported(Some(772), Some("N13")));
     assert!(!dex_switch_supported(None, Some("N13")));
 }
+
+/// The strategy-list request starts at 7.72 L7, and an older Linux build crashes on it: L6, the
+/// 7.72 release, an unknown letter and an unread number must all stay out.
+#[test]
+fn only_7_72_l7_and_later_builds_hand_over_their_strategy_list() {
+    let supports = strategies_snapshot_supported;
+    assert!(supports(Some(772), Some("L7")));
+    assert!(supports(Some(772), Some("L10")));
+    assert!(supports(Some(773), Some("")));
+    assert!(supports(Some(774), None));
+
+    for (version, suffix) in [
+        (Some(771), Some("L10")),
+        (Some(772), Some("L6")),
+        (Some(772), Some("")),
+        (Some(772), None),
+        (Some(772), Some("L?")),
+        (Some(772), Some("N9")),
+        (None, Some("L7")),
+    ] {
+        assert!(!supports(version, suffix), "{version:?} {suffix:?}");
+    }
+}

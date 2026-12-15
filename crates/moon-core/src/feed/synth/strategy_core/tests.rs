@@ -167,7 +167,27 @@ fn an_edit_to_the_held_value_is_confirmed() {
     );
 }
 
-/// Commands other than a field edit are left unanswered.
+/// The whole list comes back on request, with the result that ends the window's wait.
+///
+/// Mutation: drop the result, and the bench's refresh stays "running" for the whole session.
+#[test]
+fn a_list_request_is_answered_with_the_list() {
+    let mut core = core();
+    let (data, rx) = std::sync::mpsc::channel();
+    let tx = FeedTx::new(data, None);
+    core.answer(&CoreCmd::RefreshStrategies, 1, &tx);
+    let Ok(FeedMsg::EngineActions(results)) = rx.try_recv() else {
+        panic!("the result must come");
+    };
+    assert!(results[0].success);
+    assert_eq!(results[0].kind, EngineActionKind::RequestStrategiesSnapshot);
+    let Ok(FeedMsg::Strategies(rows)) = rx.try_recv() else {
+        panic!("and the list with it");
+    };
+    assert_eq!(rows.len(), 1);
+}
+
+/// Commands other than a field edit and a list request are left unanswered.
 #[test]
 fn other_commands_send_nothing() {
     let mut core = core();

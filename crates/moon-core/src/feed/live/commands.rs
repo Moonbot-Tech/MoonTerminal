@@ -81,6 +81,61 @@ impl DeleteNotSent {
     }
 }
 
+/// Ask the core for its complete strategy list, if the process answering NOW is known to take the
+/// request.
+///
+/// The build is read from the client rather than from the UI's copy: the command can outlive the
+/// core it was pressed for, and some older Linux builds crash on an Engine request they do not
+/// know. `identity_is_current` is false while MoonProto re-reads the identity of a restarted core,
+/// when the retained build still describes the departed process.
+///
+/// Args:
+///     client: The core's client.
+///     server_id: Core id, for the log.
+///     tx: Feed channel; a request that did not leave is reported there as a failed action.
+///
+/// Returns:
+///     The ticket of the request that left.
+fn refresh_strategies(
+    client: &MoonClient,
+    server_id: u64,
+    tx: &FeedTx,
+) -> Option<moonproto::EngineActionTicket> {
+    let supported = client.snapshot().is_some_and(|snap| {
+        let info = snap.server_info();
+        snap.identity_is_current()
+            && crate::feed::strategies_snapshot_supported(
+                info.server_version,
+                info.version_suffix.as_deref(),
+            )
+    });
+    let sent = if supported {
+        client
+            .strategies()
+            .request_snapshot()
+            .map_err(|error| error.to_string())
+    } else {
+        Err("the core has not confirmed a build that takes the request (MoonBot 7.72 L7)".into())
+    };
+    let label = crate::feed::core_label(server_id);
+    match sent {
+        Ok(ticket) => {
+            log::info!("core {label} strategy list requested");
+            Some(ticket)
+        }
+        Err(error) => {
+            log::warn!("core {label} strategy list request failed: {error}");
+            let _ = tx.send(FeedMsg::EngineActions(vec![
+                crate::feed::EngineActionResult::not_sent(
+                    crate::feed::EngineActionKind::RequestStrategiesSnapshot,
+                    error,
+                ),
+            ]));
+            None
+        }
+    }
+}
+
 /// Maximum commands processed before a coalesced market role is applied and control is yielded.
 const MAX_COMMANDS_PER_DRAIN: usize = 256;
 
@@ -624,6 +679,8 @@ fn log_folder_edit(server_id: u64, action: &str, subject: &str, outcome: FolderO
 /// one per press. `core_config_events` collects any shared-config edit lifecycle events a queue-drain
 /// send produced; the caller sends them as `FeedMsg::CoreConfigEdit` and stamps their clock, the
 /// same as the events an event-batch-driven `LiveSharedConfig::drive` produces.
+/// `strategies_refresh` holds the ticket of a strategy-list request a drained command sent, so the
+/// caller can tell its answer from any other.
 /// `strategy_proof` carries scoped runtime, saved-list and schema coverage for Station automation.
 pub(super) fn drain_commands(
     cmd_rx: &Receiver<crate::feed::QueuedCmd>,
@@ -638,6 +695,7 @@ pub(super) fn drain_commands(
     local_strat_edits: &mut LocalStratEdits,
     strategy_placements: &mut PlacementGuard,
     selection_guard: &mut SelectionGuard,
+    strategies_refresh: &mut Option<moonproto::EngineActionTicket>,
     client_settings_sequence: &mut ClientSettingsSequence,
     shared_config_sequence: &mut LiveSharedConfig,
     core_config_events: &mut Vec<CoreConfigEditEvent>,
@@ -645,6 +703,7 @@ pub(super) fn drain_commands(
     market_probes: &mut super::market_probes::MarketProbes,
     trace_asks: &mut Vec<i64>,
     report_tickets: &mut ReportRowTickets,
+    stop_moves: &mut trade::StopMoves,
     ready_since: Option<std::time::Instant>,
     strategy_proof: crate::automation::StrategyProofs<'_>,
 ) -> CommandDrain {
@@ -717,6 +776,13 @@ pub(super) fn drain_commands(
                     checks.len(),
                     start_stop
                 );
+            }
+            Ok(CoreCmd::RefreshStrategies) => {
+                // A newer request supersedes an older one in MoonProto, so its ticket replaces
+                // the older ticket here. One that did not leave leaves the older wait alone.
+                if let Some(ticket) = refresh_strategies(client, server.id, tx) {
+                    *strategies_refresh = Some(ticket);
+                }
             }
             Ok(CoreCmd::DisableRunningStrategy {
                 id,
@@ -1066,15 +1132,15 @@ pub(super) fn drain_commands(
                 *orders_mutated = true;
             }
             Ok(CoreCmd::SetOrderStop { uid, kind, on }) => {
-                trade::set_order_stop(client, server.id, uid, kind, on);
+                trade::set_order_stop(client, server.id, uid, kind, on, stop_moves);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::MoveOrderStopPrice { uid, kind, price }) => {
-                trade::move_order_stop_price(client, server.id, uid, kind, price);
+                trade::move_order_stop_price(client, server.id, uid, kind, price, stop_moves);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::UpdateOrderStopsForm { uid, form }) => {
-                order_edit::update_order_stops_form(client, server.id, uid, form);
+                order_edit::update_order_stops_form(client, server.id, uid, form, stop_moves);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::SetReportRowsDeleted {
@@ -1137,6 +1203,10 @@ pub(super) fn drain_commands(
             }
             Ok(CoreCmd::TurnOrderPanicSell { uid, on }) => {
                 trade::turn_order_panic_sell(client, server.id, uid, on);
+                *orders_mutated = true;
+            }
+            Ok(CoreCmd::SetClickImmunity { target, on }) => {
+                trade::set_click_immunity(client, server.id, target, on);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::MarketSellPosition { market }) => {

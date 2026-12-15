@@ -276,6 +276,8 @@ fn build_rows() -> Vec<Row> {
         key(G::Trading, KeySlot::CancelAllBuys),
         key(G::Trading, KeySlot::CancelAllBuysAllCores),
         key(G::Trading, KeySlot::JoinSells),
+        key(G::Trading, KeySlot::ImmuneAll),
+        key(G::Trading, KeySlot::ImmuneClear),
         key(G::Trading, KeySlot::NewLong),
         key(G::Trading, KeySlot::NewShort),
         key(G::Trading, KeySlot::SplitOrder),

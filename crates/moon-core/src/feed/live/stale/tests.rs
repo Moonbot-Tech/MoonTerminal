@@ -72,6 +72,8 @@ fn classification_separates_actions_from_state() {
         text: "BTC".into(),
     }));
     assert!(!is_live_action(&CoreCmd::RefreshProblems));
+    // Delivered after an outage it would drop edits sent since the press.
+    assert!(is_live_action(&CoreCmd::RefreshStrategies));
     // A Compact switch restarts the core: delivered after an outage it would restart a core
     // nobody chose to restart then.
     assert!(is_live_action(&CoreCmd::SetExtremeMemoryMode(true)));

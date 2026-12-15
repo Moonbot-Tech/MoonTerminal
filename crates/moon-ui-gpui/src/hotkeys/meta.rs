@@ -206,6 +206,9 @@ pub fn key_slot_meta(slot: KeySlot) -> SlotMeta {
         | S::ShiftBuyDown
         | S::ShiftSellUp
         | S::ShiftSellDown => meta(Shared, AIMED),
+        // The same aim as Join Sells. Moonbot has no such key, only a checkbox on one order's menu,
+        // so nothing imports or pulls these two.
+        S::ImmuneAll | S::ImmuneClear => meta(Local, AIMED),
         // Both split slots resolve to the SAME `HotkeyAction::SplitOrder` (`hotkeys.rs`), which
         // `pre_dispatch` offers to the hovered ORDER before any market-level split.
         S::SplitOrder | S::SplitOrderX => meta(Shared, AIMED),

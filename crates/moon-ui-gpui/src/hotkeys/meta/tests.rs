@@ -18,6 +18,8 @@ fn the_aimed_trading_keys_claim_the_pointer_as_well_as_the_window() {
         KeySlot::PanicSellOne,
         KeySlot::CancelBuy,
         KeySlot::JoinSells,
+        KeySlot::ImmuneAll,
+        KeySlot::ImmuneClear,
         KeySlot::ShiftBuyUp,
         // Both split slots resolve to the same action, so they must not disagree.
         KeySlot::SplitOrder,

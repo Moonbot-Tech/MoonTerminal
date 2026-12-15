@@ -216,6 +216,7 @@ fn order_rows_equal(left: &OrderRow, right: &OrderRow) -> bool {
         && left.pending_cond == right.pending_cond
         && left.liq == right.liq
         && left.panic_sell == right.panic_sell
+        && left.immune_for_clicks == right.immune_for_clicks
         && left.is_moon_shot == right.is_moon_shot
         && left.corridor_price_down == right.corridor_price_down
         && left.corridor_price_up == right.corridor_price_up

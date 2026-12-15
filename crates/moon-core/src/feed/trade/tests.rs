@@ -437,3 +437,25 @@ fn a_both_sides_row_takes_the_side_that_holds_its_leg() {
         "with the leg on both sides the position's reading picks one — never both"
     );
 }
+
+/// Immunity for "all orders of the coin" takes exactly what stands on the exchange on that market:
+/// entries and exits of either side, and nothing that is waiting, filled without an exit yet,
+/// finished, or on another coin.
+///
+/// Breaks on: dropping the market test (the mark would spread over the whole core), taking the
+/// waiting trigger in, or trusting the phase of an order the core already finished.
+#[test]
+fn coin_wide_immunity_takes_the_placed_orders_of_that_market() {
+    use OrderWorkerStatus as Status;
+    let orders = [
+        (1, "BTCUSDT", Status::BuySet, false),
+        (2, "BTCUSDT", Status::SellSet, false),
+        (3, "BTCUSDT", Status::None, false),
+        (4, "BTCUSDT", Status::BuyDone, false),
+        (5, "BTCUSDT", Status::SellSet, true),
+        (6, "BTCUSDT", Status::SellDone, true),
+        (7, "ETHUSDT", Status::BuySet, false),
+    ];
+    assert_eq!(placed_orders(orders.into_iter(), "BTCUSDT"), [1, 2]);
+    assert!(placed_orders(orders.into_iter(), "SOLUSDT").is_empty());
+}
