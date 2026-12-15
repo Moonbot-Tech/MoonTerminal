@@ -145,6 +145,39 @@ pub fn checked(out: Output) -> anyhow::Result<Output> {
     }
 }
 
+/// A server-side step that said no in its own words: it ran, the connection is fine, and the
+/// reason is the script's last word on stderr. Typed so a caller tells it from a lost connection,
+/// which reopening the session could cure.
+#[derive(Debug)]
+pub struct StepRefused(pub String);
+
+impl std::fmt::Display for StepRefused {
+    /// The script's reason as it wrote it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StepRefused {}
+
+/// Turn a step's non-zero exit into [`StepRefused`]; `what` names the step for a script that gave
+/// no reason. An output without an exit status is the connection going away mid-step, which is not
+/// the server's answer and stays an ordinary error.
+pub fn refused(out: &Output, what: &str) -> anyhow::Result<()> {
+    if out.ok() {
+        return Ok(());
+    }
+    anyhow::ensure!(out.status.is_some(), "{what} ended without an exit status");
+    let stderr = out.stderr_text();
+    let reason = stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map_or_else(|| format!("{what} failed"), str::to_owned);
+    Err(StepRefused(reason).into())
+}
+
 /// `key=value` lines of a step's output.
 pub fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines()

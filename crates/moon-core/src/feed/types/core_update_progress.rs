@@ -45,11 +45,16 @@ const RESTART_SERIES_FIRST: u32 = 10;
 const EXTREME_MEMORY_SERIES_FIRST: u32 = 7;
 /// First 7.73 test build that serves a strategy's saved edit history: N11.
 const STRATEGY_HISTORY_SERIES_FIRST: u32 = 11;
+/// First 7.73 test build that moves one position's stop-loss alone and confirms it: N11.
+const STOP_LOSS_SERIES_FIRST: u32 = 11;
 /// First 7.73 test build that serves a closed trade's saved chart by `ReportUID`: N12.
 const REPORT_CHART_SERIES_FIRST: u32 = 12;
 /// First 7.73 test build that refuses a Hyperliquid deployer switch while it still holds orders
 /// or a position on the current deployer: N13 (MoonBot core commit c96a094, after N12).
 const DEX_SWITCH_SERIES_FIRST: u32 = 13;
+/// First build that hands over its whole strategy list on request: test build L7 of 7.72. Another
+/// version and another letter than the N series above.
+const STRATEGIES_SNAPSHOT_FIRST: (u32, char, u32) = (772, 'L', 7);
 
 /// Whether this core build acts on an addressed update.
 ///
@@ -142,6 +147,23 @@ pub fn strategy_history_supported(version: Option<u32>, suffix: Option<&str>) ->
     series_build_at_least(version, suffix, STRATEGY_HISTORY_SERIES_FIRST)
 }
 
+/// Whether this core build moves one position's stop-loss alone and confirms it (moonproto
+/// `orders().set_stop_loss()`, MoonBot 7.73 N11).
+///
+/// The same build rule as [`core_restart_supported`]. An older core drops the request, so the stop
+/// would stay where it was while the trader reads an unknown outcome; such a core keeps the whole
+/// stop-settings write, which it does act on.
+///
+/// Args:
+///     version: `ServerInfo::server_version`, `773` for 7.73.
+///     suffix: `ServerInfo::version_suffix`, `Some("N11")` for a test build.
+///
+/// Returns:
+///     `true` for 7.73 N11 and later, and for any version after 7.73.
+pub fn stop_loss_confirm_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
+    series_build_at_least(version, suffix, STOP_LOSS_SERIES_FIRST)
+}
+
 /// Whether this core build may be offered a Hyperliquid deployer switch (moonproto
 /// `settings().switch_dex()`, MoonBot 7.73 N13).
 ///
@@ -160,18 +182,50 @@ pub fn dex_switch_supported(version: Option<u32>, suffix: Option<&str>) -> bool 
     series_build_at_least(version, suffix, DEX_SWITCH_SERIES_FIRST)
 }
 
+/// Whether this core build answers a request for its complete strategy list (moonproto
+/// `strategies().request_snapshot()`, MoonBot 7.72 L7).
+///
+/// This gate is a safety, not a convenience: some older Linux builds CRASH on an Engine request
+/// they do not know, so the request is never sent to find out. A build this rule does not
+/// recognise counts as unsupported.
+///
+/// Args:
+///     version: `ServerInfo::server_version`, `772` for 7.72.
+///     suffix: `ServerInfo::version_suffix`, `Some("L7")` for a test build.
+///
+/// Returns:
+///     `true` for 7.72 L7 and later, and for any version after 7.72.
+pub fn strategies_snapshot_supported(version: Option<u32>, suffix: Option<&str>) -> bool {
+    build_at_least(version, suffix, STRATEGIES_SNAPSHOT_FIRST)
+}
+
 /// Whether the reported build is 7.73 test build `first` or newer, or any version after 7.73.
 ///
 /// The 7.73 release (`Some("")`), a missing letter and another letter all predate the N series
 /// and answer `false`: the only builds of 7.73 that carry the addressed requests are its N tests.
 fn series_build_at_least(version: Option<u32>, suffix: Option<&str>, first: u32) -> bool {
+    build_at_least(version, suffix, (SERIES_VERSION, SERIES_LETTER, first))
+}
+
+/// Whether the reported build is the named test build of its version or newer, or any later
+/// version.
+///
+/// Args:
+///     version: `ServerInfo::server_version`.
+///     suffix: `ServerInfo::version_suffix`.
+///     first: The first build that qualifies: version, series letter and number in the series.
+fn build_at_least(
+    version: Option<u32>,
+    suffix: Option<&str>,
+    (first_version, letter, first): (u32, char, u32),
+) -> bool {
     let Some(version) = version else {
         return false;
     };
-    if version > SERIES_VERSION {
+    if version > first_version {
         return true;
     }
-    if version < SERIES_VERSION {
+    if version < first_version {
         return false;
     }
     let Some(suffix) = suffix.map(str::trim) else {
@@ -180,7 +234,7 @@ fn series_build_at_least(version: Option<u32>, suffix: Option<&str>, first: u32)
     let mut chars = suffix.chars();
     let letter_matches = chars
         .next()
-        .is_some_and(|c| c.eq_ignore_ascii_case(&SERIES_LETTER));
+        .is_some_and(|c| c.eq_ignore_ascii_case(&letter));
     letter_matches
         && chars
             .as_str()

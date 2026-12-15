@@ -41,6 +41,8 @@ pub(super) mod order_retirement;
 mod restart;
 /// Retained row models and per-core capacity limits.
 mod rows;
+/// A request for the core's whole strategy list, until it is answered.
+mod strategies_refresh;
 
 pub use core_store::*;
 pub use dex_switch::DexSwitchWait;
@@ -51,6 +53,7 @@ use rows::{
     MAX_DETECTS, MAX_ENGINE_ACTIONS, MAX_LOG, MAX_REPORT_TRACES, MAX_SERVER_LOG_RAW, MAX_TG_EVENTS,
     MAX_TG_OPENED,
 };
+pub use strategies_refresh::StrategiesRefreshBlock;
 
 static NEXT_INCARNATION: AtomicU64 = AtomicU64::new(1);
 
@@ -318,8 +321,14 @@ pub struct CoreData {
     /// (`FeedMsg::LogDeliveryIgnored`): an older core. Connections says so beside the flag rather
     /// than letting it read as though the stream had stopped.
     pub log_delivery_ignored: bool,
+    /// Whether this terminal's request for the core's whole strategy list is still unanswered.
+    /// Set by `SessionManager::refresh_strategies`; its result or a lost link clears it.
+    pub strategies_refreshing: bool,
+    /// Advances on each strategy list adopted from the core at this terminal's request.
+    pub strategies_refreshed_rev: u64,
     /// Unshown Engine action results for toasts. The active window's shell drains them through
-    /// [`CoreData::take_engine_actions`].
+    /// [`CoreData::take_engine_actions`]; the answers to a strategy list refresh go to the
+    /// Strategies window instead when that one is active.
     engine_actions: VecDeque<EngineActionResult>,
     /// The process restart this terminal asked for and has not seen through yet. Core Status
     /// shows the row as restarting while it is set. A refusal or the core's return clears it,
@@ -585,6 +594,10 @@ pub struct CoreData {
     /// 7.74 F6+). A Report panel that sees this move drops its selected rows of this core and reads
     /// the report again: those rows were picked under a report database the core no longer has.
     pub report_rows_rejected: u64,
+    /// Counts stop-loss moves of this terminal the core refused or never confirmed
+    /// (`MoveStopLoss`). A chart still previewing a dropped stop line takes its preview down once
+    /// this moves past the value at the drop, so the line returns to the core's own stop.
+    pub stop_moves_failed: u64,
     /// Direction of the latest of those receipts (`true` = Start), `None` before the first.
     pub start_stop_ack_start: Option<bool>,
     /// Whether the CURRENT connection has reported the runtime state.
@@ -738,6 +751,22 @@ impl CoreData {
         self.sys.is_compact()
     }
 
+    /// Whether this core runs on Linux, by its own word: only a Linux core reports the update
+    /// status of its host. One too old to report it reads as unknown, which is not Linux here.
+    pub fn is_linux(&self) -> bool {
+        self.linux_update.is_some()
+    }
+
+    /// Whether this core can be asked to look for a test build right now: connected, on a build
+    /// that reports the discovery at all (MoonBot 7.73 N8+), and not checking already.
+    pub fn can_check_test_build(&self) -> bool {
+        matches!(self.status, ConnStatus::Ready)
+            && self
+                .core_test_build
+                .as_ref()
+                .is_some_and(|build| build.status != crate::feed::CoreTestBuildStatus::Checking)
+    }
+
     /// Keep one Telegram event for the bot, numbered after the last; the oldest goes past
     /// [`MAX_TG_EVENTS`].
     ///
@@ -858,6 +887,8 @@ impl CoreData {
             update_rejects: 0,
             last_update_refusal: None,
             log_delivery_ignored: false,
+            strategies_refreshing: false,
+            strategies_refreshed_rev: 0,
             engine_actions: VecDeque::new(),
             restart: None,
             deployers: Vec::new(),
@@ -900,6 +931,7 @@ impl CoreData {
             start_stop_acks: 0,
             report_rows_outcomes: VecDeque::new(),
             report_rows_rejected: 0,
+            stop_moves_failed: 0,
             start_stop_ack_start: None,
             runtime_state_confirmed: false,
             strategies_running_confirmed: false,
@@ -1494,6 +1526,10 @@ impl CoreData {
                     self.strategy_runtime_origin = None;
                     self.strategy_snapshot_origin = None;
                     self.strategy_schema_origin = None;
+                    // A client replaced after this point takes its unanswered request with it, so
+                    // no answer is promised any more. One that survives the gap may still bring the
+                    // list; the window then keeps its drafts, which is the safe side.
+                    self.strategies_refreshing = false;
                     self.server_version = None;
                     self.server_version_suffix = None;
                     self.api_key = None;
@@ -2149,6 +2185,12 @@ impl CoreData {
                     .filter(|r| matches!(r.kind, crate::feed::EngineActionKind::ReportRowsRejected))
                     .count() as u64;
                 self.report_rows_rejected = self.report_rows_rejected.wrapping_add(rejected);
+                let stops = results
+                    .iter()
+                    .filter(|r| matches!(r.kind, EngineActionKind::MoveStopLoss { .. }))
+                    .count() as u64;
+                self.stop_moves_failed = self.stop_moves_failed.wrapping_add(stops);
+                self.settle_strategies_refresh(&results);
                 // A periodic request's answers are not news to toast; what they brought is
                 // already in the state they refreshed.
                 self.engine_actions

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use moon_remote::core_cmds::{Cmd, Located, LogDay, LogLines, LogTail, ServiceInfo};
+use moon_remote::core_cmds::{Cmd, Located, LogDay, LogLines, LogTail, PortAdmission, ServiceInfo};
 use moon_remote::core_new::{CoreState, CoreStatus, Exchange};
 use moon_remote::hosts::Hosts;
 use moon_remote::setup::FirstAccess;
@@ -19,6 +19,16 @@ pub(crate) enum MenuForm {
     NoLogin,
     /// A login exists but no `Located` value has been cached yet.
     Checking,
+}
+
+/// How letting one stream port of a core through its server's firewall stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StreamPortState {
+    /// Not asked for in this session, or asked about another port.
+    Idle,
+    Running,
+    Done(PortAdmission),
+    Failed(CmdError),
 }
 
 /// A core command failure suitable for the command window.
@@ -62,6 +72,10 @@ pub(crate) struct CoreFacts {
     pub(crate) exchange_switched: Option<u64>,
     /// The core's daily trading logs on its server, for the Log tab's day pull.
     pub(crate) day_log: DayLog,
+    /// The stream port last asked to be let through the server's firewall, and what it came to.
+    /// Kept with its number: the core reports another port after an exchange switch, and this
+    /// answer says nothing about that one.
+    pub(crate) stream_port: Option<(u16, PortAdmission)>,
 }
 
 /// What the terminal knows about a core's daily trading logs on its server.
@@ -149,6 +163,8 @@ pub(crate) enum CmdArgs {
     /// Bind the core's outgoing connections to this server address, or unbind them with `None`.
     /// Without it (`CmdArgs::None`), `Cmd::Egress` only reads the binding and the choices.
     Egress(Option<std::net::Ipv4Addr>),
+    /// The UDP port of the core's stream server, for `Cmd::OpenStreamPort`.
+    StreamPort(u16),
 }
 
 impl std::fmt::Debug for CmdArgs {
@@ -178,6 +194,7 @@ impl std::fmt::Debug for CmdArgs {
                 .field("label", label)
                 .finish(),
             Self::Egress(address) => f.debug_tuple("Egress").field(address).finish(),
+            Self::StreamPort(port) => f.debug_tuple("StreamPort").field(port).finish(),
         }
     }
 }

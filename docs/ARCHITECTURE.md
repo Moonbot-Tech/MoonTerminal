@@ -693,6 +693,19 @@ without the second, a just-created strategy would simply vanish from the list.
 Append order is deterministic by `(submitted_at, strategy_id)`, because
 `strategy_edits()` is a `HashMap` iteration.
 
+**«Refresh from core»** (the core row's menu in the Strategies window, `strategies/refresh.rs`) asks
+for the core's complete list through `strategies().request_snapshot()` and replaces the local one
+without a reconnect: the list, order, folders, checkboxes and every field. MoonProto drops its open
+edits with it, so the window first counts what would be lost (its own drafts and staged checkboxes,
+and `CoreData::strategy_edits`) and asks only when something would; its drafts go once the list has
+arrived. Only MoonBot 7.72 L7 and later may be asked (`feed::strategies_snapshot_supported`, checked
+in the menu and again by the feed before sending): some older Linux builds crash on an Engine request
+they do not know. The feed reports only the answer carrying its own ticket, and after a success
+publishes the list and hands it to the version history even when its signature did not move; the
+writer compares contents, so an unchanged list adds no version. What this terminal still owed the
+core gives way too: the order and folder tree of the last sync
+(`PlacementGuard::core_list_adopted`) and the order the window draws ahead of its confirmation.
+
 A caveat for later: `StratsState.local_snapshots` at the top is private and has no accessor, so
 `overlay_pending_edits` rebuilds this composition itself. The duplication is deliberate and temporary.
 ## Report replication: the checkpoint and the live-row map

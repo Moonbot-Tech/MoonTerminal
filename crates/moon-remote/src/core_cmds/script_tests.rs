@@ -206,7 +206,13 @@ case "$*" in
     fi
     ;;
 "list chain"*) cat "$MB_TEST_ROOT/nft_chain" ;;
+"list ruleset") cat "$MB_TEST_ROOT/nft_ruleset" ;;
 esac
+"#;
+
+/// `iptables -S INPUT` answers the rules a fixture describes.
+const IPTABLES_STUB: &str = r#"#!/bin/sh
+cat "$MB_TEST_ROOT/iptables_input"
 "#;
 
 /// `ip` answers the default route and the interface's addresses from the fixture.
@@ -294,6 +300,7 @@ impl Sandbox {
             ("sudo", SUDO_STUB),
             ("setpriv", SETPRIV_STUB),
             ("nft", NFT_STUB),
+            ("iptables", IPTABLES_STUB),
             ("ip", IP_STUB),
         ] {
             sandbox.executable(&sandbox.bin.join(name), body);
@@ -326,6 +333,8 @@ impl Sandbox {
             "nft_calls",
             "nft_set",
             "nft_chain",
+            "nft_ruleset",
+            "iptables_input",
             "fragment_path",
             "dropin_paths",
         ] {
@@ -1465,4 +1474,5 @@ fn retarget_skips_ipv6_when_ufw_disables_it() {
 }
 
 mod egress;
+mod open_udp;
 mod swap;

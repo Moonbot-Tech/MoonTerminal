@@ -31,15 +31,21 @@
 //!
 //! `MOON_SYNTH_TEST_BUILD=<state>` (with `MOON_SYNTH_CORE_STATE`) reports a latest-test-build
 //! discovery (MoonBot 7.73 N8) — `ready` (7.73 N9), `checking`, `failed` (keeping 7.73 N9) or
-//! `none` — so the named-update prompts' test-build button can be shot without a real N8 core.
+//! `none` — so the named-update prompts' test-build button can be shot without a real N8 core. A
+//! check asked for from there is answered with `checking` and nothing after it.
+//!
+//! `MOON_SYNTH_STREAMER=<common|custom>` (with `MOON_SYNTH_CORE_STATE`) reports a Moon Streamer
+//! state with that source, reception off and distribution on, so the block of the core settings
+//! can be shot without a licensed core; `MOON_SYNTH_LINUX_UPDATE` beside it makes the core a Linux
+//! one.
 //!
 //! `MOON_SYNTH_COMPACT` reports every synthetic core in extreme RAM savings mode, so the Compact
 //! badge can be shot without a real Compact core.
 //!
 //! Under `--fixture triggers` each bench core reports the strategies the bench gives it and applies
 //! a field edit sent from the Strategies window, confirming it as a live core would
-//! (`strategy_core`). Beside the addressed update request above, it is the one command a synthetic
-//! core answers.
+//! (`strategy_core`), and hands over its strategy list on request. Those two, the addressed update
+//! request and the test-build check above are the only commands a synthetic core answers.
 
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -411,6 +417,7 @@ fn run_from(
                     }
                     if core_state {
                         account::answer_core_update(&queued.cmd, tx);
+                        account::answer_test_build_check(&queued.cmd, tx);
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,

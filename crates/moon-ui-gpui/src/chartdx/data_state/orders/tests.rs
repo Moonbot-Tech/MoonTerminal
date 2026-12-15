@@ -110,6 +110,7 @@ fn row(uid: u64, closed: bool) -> OrderRow {
         pending_cond: None,
         liq: None,
         panic_sell: false,
+        immune_for_clicks: false,
         is_moon_shot: false,
         corridor_price_down: 0.0,
         corridor_price_up: 0.0,
@@ -184,6 +185,7 @@ fn only_a_holders_entry_line_states_its_age() {
     resting.filled = false;
     resting.fill_pct = 0.0;
     resting.entry_fill_time_ms = 0.0;
+    resting.immune_for_clicks = true;
     let rows = vec![held, resting];
     let mut store = OrderLineStore::default();
     store.update(&rows, 0);
@@ -218,6 +220,13 @@ fn only_a_holders_entry_line_states_its_age() {
         .find(|l| l.uid == 3 && l.priority == crate::chartdx::PRIO_BUY)
         .expect("a resting entry keeps its caption");
     assert!(resting_entry.age.is_none());
+    // The mark of an order immune to clicks reaches the caption (#1114), and only that order's.
+    assert!(
+        resting_entry.text.contains(" [X"),
+        "{:?}",
+        resting_entry.text
+    );
+    assert!(!tag.contains('X'), "{tag:?}");
     assert!(
         !resting_entry.text.contains('с'),
         "{:?}",

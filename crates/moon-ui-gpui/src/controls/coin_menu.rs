@@ -177,6 +177,7 @@ fn build_items(ctx: CoinMenuCtx, backend: &Entity<Backend>, cx: &App) -> Vec<Moo
         screener_copy: !ctx.screener_copy.is_empty(),
         blacklist: !ctx.coin.is_empty(),
         force_cancel: force_cancel::gate(b, ctx.core, ctx.order_uid),
+        immune: own::immune_state(b, ctx.core, ctx.order_uid),
         // Only a chart's menu can show the row, so only a chart pays for reading the switch.
         server_auto: ctx.origin != CoinMenuOrigin::ChartLine
             || ctx.market.is_empty()
@@ -199,6 +200,12 @@ fn build_items(ctx: CoinMenuCtx, backend: &Entity<Backend>, cx: &App) -> Vec<Moo
             Slot::Cancel(uid) => own::cancel_order(&ctx, backend, uid),
             Slot::ForceCancel(uid) => force_cancel::item(&ctx, backend, b, uid),
             Slot::ForceCancelNeedsCore => force_cancel::needs_core_item(),
+            Slot::Immune(uid, on) => own::immune_order(&ctx, backend, uid, on),
+            Slot::ImmuneMarket(on) => own::immune_market(&ctx, backend, on),
+            Slot::ImmuneNotes => {
+                items.extend(own::immune_notes());
+                continue;
+            }
             Slot::ScreenerCopy => {
                 items.extend(ctx.screener_copy.iter().cloned());
                 continue;

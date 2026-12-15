@@ -116,6 +116,7 @@ use account_reconciliation::{
 pub(in crate::feed) use client_settings::ClientSettingsSequence;
 pub(in crate::feed) use commands::ChartTextWanted;
 use commands::{CommandDrain, LocalStratEdits, PlacementGuard, drain_commands};
+pub(in crate::feed) use convert::order_market_display;
 use convert::{
     build_captured_rows, build_snapshot_rows, client_settings_from_proto, core_features_from_proto,
     core_test_build_from_proto, core_update_progress_from_proto, license_state_from_proto,
@@ -463,7 +464,14 @@ pub(super) fn run(
     // public snapshot can lag these commands, so conditional destructive actions check both.
     let mut strategy_placements = PlacementGuard::new();
     let mut selection_guard = commands::SelectionGuard::default();
+    // The terminal's own unanswered request for the core's whole strategy list
+    // (`CoreCmd::RefreshStrategies`). The station's one-time pull keeps its own ticket in
+    // `saved_snapshot_pull`.
+    let mut strategies_refresh: Option<moonproto::EngineActionTicket> = None;
     let mut report_tickets = commands::ReportRowTickets::default();
+    // Stop-loss moves waiting for the core's receipt. A local of this attempt like `pending_alive`:
+    // the tickets belong to the client that issued them.
+    let mut stop_moves = crate::feed::trade::StopMoves::new(tx.clone());
     let mut strat_db_initial = true;
     // Last HyperLiquid quota written to `channels.hl_limit`, so the channel reports the value the
     // snapshot HOLDS and not only the moments it changes. `None` means nothing written yet.
@@ -577,6 +585,10 @@ pub(super) fn run(
                 report_writer_pending = report_sync::writer_pending(&client, sink, server);
             }
         }
+        let stop_failures = stop_moves.poll(&client, server.id);
+        if !stop_failures.is_empty() && tx.send(FeedMsg::EngineActions(stop_failures)).is_err() {
+            return Ok(());
+        }
         // `SetMarket` contains complete desired state; the other coordinator commands are deltas
         // or actions. A closed channel means the coordinator has exited, so disconnect.
         let mut orders_mutated = false;
@@ -597,6 +609,7 @@ pub(super) fn run(
             &mut local_strat_edits,
             &mut strategy_placements,
             &mut selection_guard,
+            &mut strategies_refresh,
             client_settings_sequence,
             shared_config_sequence,
             &mut core_config_events,
@@ -604,6 +617,7 @@ pub(super) fn run(
             &mut market_probes,
             &mut trace_asks,
             &mut report_tickets,
+            &mut stop_moves,
             ready_since,
             crate::automation::StrategyProofs {
                 runtime: station_proofs.runtime(),
@@ -1351,8 +1365,8 @@ pub(super) fn run(
                         .server_version
                         .filter(|_| origin.matches(&client, &snap))
                     {
-                        let ticket = if automation_origin::supports_saved_snapshot_request(
-                            version,
+                        let ticket = if crate::feed::strategies_snapshot_supported(
+                            Some(version),
                             info.version_suffix.as_deref(),
                         ) && snap.strats().strategy_edits().next().is_none()
                         {
@@ -1753,6 +1767,29 @@ pub(super) fn run(
                         }
                     }
                     let result = convert::engine_action_result(e);
+                    if result.kind == crate::feed::EngineActionKind::RequestStrategiesSnapshot {
+                        if !strategy_publish::settles_refresh(&mut strategies_refresh, |ticket| {
+                            ticket.matches(e)
+                        }) {
+                            continue;
+                        }
+                        if result.success {
+                            // The core's list replaced MoonProto's. The signature below covers a
+                            // row's id, revision, edit time and checkbox, so a list that differs
+                            // only in the fields of an unchanged revision would reach neither the
+                            // window nor the version history. Publish it whatever the signature
+                            // says, and forget a delivery still in flight: its late
+                            // acknowledgement would mark this set as stored. The writer compares
+                            // contents, so an unchanged list adds no version.
+                            strategy_placements.core_list_adopted();
+                            last_strat_sig = u64::MAX;
+                            last_strats = Instant::now()
+                                .checked_sub(Duration::from_secs(1))
+                                .unwrap_or(last_strats);
+                            last_strat_db_generation = None;
+                            pending_strat_db_delivery = None;
+                        }
+                    }
                     if matches!(
                         result.kind,
                         crate::feed::EngineActionKind::ExpandCompactMarkets { .. }
@@ -3678,6 +3715,7 @@ pub(super) fn run(
             market_probes.wait(wait_now, ready_since.is_some()),
             Some(ping_clock.wait(wait_now)),
             publish_build_now.then_some(Duration::ZERO),
+            stop_moves.wait(),
             restart_identity.wait(wait_now),
         ]
         .into_iter()

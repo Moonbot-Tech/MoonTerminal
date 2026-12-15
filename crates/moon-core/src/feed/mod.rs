@@ -524,6 +524,16 @@ impl OrderStopsForm {
     }
 }
 
+/// Which orders a [`CoreCmd::SetClickImmunity`] marks or clears.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImmunityTarget {
+    /// One order by `uid`.
+    Order(u64),
+    /// Every placed order of this market: both sides, entries and exits (`BuySet` / `SellSet`) —
+    /// the orders a bulk move by a click addresses. A waiting trigger is not one of them.
+    Market(String),
+}
+
 /// Which coins a [`CoreCmd::ManageTriggers`] acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TriggerCoins {
@@ -568,6 +578,11 @@ pub enum CoreCmd {
         checks: Vec<(u64, bool)>,
         start_stop: Option<bool>,
     },
+    /// Ask the core for its complete strategy list and adopt it in place of this client's through
+    /// moonproto `strategies().request_snapshot()` (MoonBot 7.72 L7+, see
+    /// [`strategies_snapshot_supported`]). It changes nothing on the core. The answer arrives as
+    /// an Engine action result.
+    RefreshStrategies,
     /// Apply the checked set without one active strategy only if every other strategy
     /// would keep its execution state. The reply reports submission, never execution.
     DisableRunningStrategy {
@@ -765,9 +780,12 @@ pub enum CoreCmd {
         kind: OrderStopKind,
         on: bool,
     },
-    /// Move an order's stop or take-profit line by dragging it on the chart. The feed reads the
-    /// retained order snapshot, sets SL/TS to a fixed price or sets take profit to an absolute
-    /// price, preserves the other stops, and sends `orders().update_stops`.
+    /// Move an order's stop or take-profit line by dragging it on the chart. A stop-loss of an open
+    /// position goes out alone and is confirmed (`orders().set_stop_loss`, MoonBot 7.73 N11+); see
+    /// `feed::trade::stop_move`. Everything else — trailing, take profit, an entry not filled yet,
+    /// an older core — is written from the retained order snapshot: SL/TS become a fixed price or
+    /// take profit an absolute one, the other stops are preserved, and the whole set goes out
+    /// through `orders().update_stops`.
     MoveOrderStopPrice {
         uid: u64,
         kind: OrderLinePriceKind,
@@ -868,6 +886,13 @@ pub enum CoreCmd {
     /// restore the previous price. See `AllowedDrop`. This is a live action.
     TurnOrderPanicSell {
         uid: u64,
+        on: bool,
+    },
+    /// Set or clear the click-immunity mark through moonproto `orders().set_immune_for_orders`.
+    /// The runtime skips finished orders and those already holding the value. This is a live
+    /// action: it decides which orders the next bulk move by a click takes.
+    SetClickImmunity {
+        target: ImmunityTarget,
         on: bool,
     },
     /// Close a market position at market from the Market Sell button on an Assets position row.
@@ -981,6 +1006,11 @@ pub enum CoreCmd {
         target: UpdateTarget,
         addressed: bool,
     },
+    /// Ask the core to look for the latest test build now, instead of at its next hourly check,
+    /// through moonproto `settings().check_test_update()` (MoonBot 7.73 N8+). A metadata check: it
+    /// downloads and installs nothing. The answer is the discovery state itself —
+    /// [`FeedMsg::CoreTestBuild`], first `Checking`, then what the check found.
+    CheckTestBuild,
     /// Restart only the core's PROCESS through moonproto `settings().request_core_restart()`
     /// (MoonBot 7.73 N10+, see [`core_restart_supported`]): the installed version and the saved
     /// configuration stay, the core leaves through its normal shutdown path — entries are cancelled

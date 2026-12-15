@@ -1011,11 +1011,7 @@ fn build_order_labels(
         let short = o.is_short;
         // Put the chart order number on each line's primary label to associate an order's buy,
         // sell, and stop lines, for example "$X [10]", "-5% [10]", and stop "-3% [10]".
-        let tag = if o.chart_num > 0 {
-            format!("[{}]", o.chart_num)
-        } else {
-            String::new()
-        };
+        let tag = o.chart_tag();
         let with_tag = |text: String| {
             if tag.is_empty() {
                 text

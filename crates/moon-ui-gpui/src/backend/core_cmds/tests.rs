@@ -1,12 +1,13 @@
 use std::time::{Duration, Instant};
 
-use moon_remote::core_cmds::{Cmd, Located, ServiceInfo};
+use moon_remote::core_cmds::{Cmd, Located, PortAdmission, ServiceInfo};
 use moon_remote::core_new::{CoreState, CoreStatus};
 use zeroize::Zeroizing;
 
 use super::{
     CmdArgs, CmdError, CmdPhase, CoreCmdsState, CoreWorker, LogPull, LogPullOutcome, MenuForm,
-    core_facts, menu_form, ssh_display_host, ssh_target_port, worker, worker_endpoint_matches,
+    StreamPortState, core_facts, menu_form, ssh_display_host, ssh_target_port, worker,
+    worker_endpoint_matches,
 };
 
 /// Build a located core with only its installation ownership varied.
@@ -586,4 +587,25 @@ fn retarget_recovery_survives_backend_info_refresh() {
         }));
         assert!(!facts.retarget_recovery);
     }
+}
+
+/// Breakage: an answer kept without its port number would read "open" for the port the core
+/// reports after an exchange switch, which nobody opened.
+#[test]
+fn a_stream_port_answer_speaks_only_for_the_port_it_was_asked_about() {
+    let mut facts = core_facts("root@203.0.113.7:22".into(), 3302);
+    assert_eq!(facts.stream_port_state(2503), StreamPortState::Idle);
+    facts.apply(worker::Event::StreamPort {
+        port: 2503,
+        admission: PortAdmission::Opened,
+    });
+    facts.apply(worker::Event::Phase(Cmd::OpenStreamPort, CmdPhase::Done));
+    assert_eq!(
+        facts.stream_port_state(2503),
+        StreamPortState::Done(PortAdmission::Opened)
+    );
+    assert_eq!(facts.stream_port_state(2501), StreamPortState::Idle);
+    // Another server behind the core's row: what was opened on the old one says nothing.
+    facts.invalidate_endpoint();
+    assert_eq!(facts.stream_port_state(2503), StreamPortState::Idle);
 }

@@ -109,6 +109,8 @@ core_update.test_build.checking: "内核正在检查已发布的测试版…"
 core_update.test_build.failed: "无法检查测试版：%{error}"
 core_update.test_build.failed_bare: "无法检查测试版"
 core_update.test_build.none_new: "没有新的测试版"
+core_update.test_build.check_now: "立即检查"
+core_update.test_build.check_tip: "内核每小时自动检查一次。此按钮让它立即检查；不会下载或安装任何内容。"
 core_update.menu.unavailable: "不可用 — 内核未就绪或已在更新"
 # --- A release asked for by its number (7.74) in the build field ---
 core_update.phase.failed.version_not_found: "内核在 MoonBot 服务器上找不到版本 %{name}"

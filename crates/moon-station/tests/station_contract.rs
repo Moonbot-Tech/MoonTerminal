@@ -340,7 +340,7 @@ const TG_READ_CALLS: [&str; 6] = [
 /// - `set_leverage` — one futures market's leverage, within the venue's bounds.
 ///
 /// The stop pin those orders wait for is sent by `moon_app::manual_trading::StopDesk`
-/// (`update_order_stops`) — the host's desk (`TgHost::stop_desk`): the terminal's own where it
+/// (`move_order_stop_price`) — the host's desk (`TgHost::stop_desk`): the terminal's own where it
 /// hosts the bot, the bot's on the station — which the scanner below cannot see into; the views
 /// and the desk calls are confined to `control.rs` by
 /// [`the_bot_builds_trading_views_only_in_the_owner_commands`].

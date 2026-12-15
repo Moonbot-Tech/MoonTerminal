@@ -58,6 +58,9 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         // Checkbox edits alone are configuration; Start/Stop is the engine itself.
         CoreCmd::StrategiesAction { start_stop, .. } => start_stop.is_some(),
         CoreCmd::DisableRunningStrategy { .. }
+        // Throws away unconfirmed edits, which the trader agreed to for the ones open at the
+        // press; after an outage it would take later ones, and reach a core of another build.
+        | CoreCmd::RefreshStrategies
         | CoreCmd::TransferAsset { .. }
         | CoreCmd::ConvertDust
         | CoreCmd::PlaceOrder { .. }
@@ -72,6 +75,8 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::SetLeverage { .. }
         | CoreCmd::PanicSellMarket { .. }
         | CoreCmd::TurnOrderPanicSell { .. }
+        // Marked late, it changes which orders a bulk move pressed meanwhile takes.
+        | CoreCmd::SetClickImmunity { .. }
         | CoreCmd::MarketSellPosition { .. }
         | CoreCmd::LimitClosePosition { .. }
         | CoreCmd::MarketSellToken { .. }
@@ -117,7 +122,9 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         CoreCmd::Watchdog(cmd) => cmd.tracked_action().is_some(),
         // A switch moves where the core takes its trades from; a refresh changes nothing.
         CoreCmd::MoonStreamer(cmd) => cmd.is_live_action(),
-        CoreCmd::SetMarket { .. }
+        // A late check still only reads what is published.
+        CoreCmd::CheckTestBuild
+        | CoreCmd::SetMarket { .. }
         | CoreCmd::EditStrategyFields { .. }
         | CoreCmd::DeleteStrategy { .. }
         | CoreCmd::DeleteStrategyIfUnchanged { .. }

@@ -1,6 +1,6 @@
 use moon_core::feed::{CoreTestBuild, CoreTestBuildStatus, CoreTestBuildVersion};
 
-use super::{OfferedBuild, TestBuildNote, fold_offer};
+use super::{OfferedBuild, ScopeCore, TestBuildNote, TestBuildOffer};
 
 fn build(status: CoreTestBuildStatus, suffix: Option<&str>, error: &str) -> CoreTestBuild {
     CoreTestBuild {
@@ -20,6 +20,23 @@ fn offered(suffix: &str) -> OfferedBuild {
         display: format!("7.73 {suffix}"),
         install_name: format!("MoonBot-{suffix}"),
     }
+}
+
+/// Fold cores given as (discovery, version, letter), connected and numbered from 1 in order.
+fn fold_offer<'a>(
+    cores: impl IntoIterator<Item = (Option<&'a CoreTestBuild>, Option<u32>, Option<&'a str>)>,
+) -> TestBuildOffer {
+    super::fold_offer(
+        (1..)
+            .zip(cores)
+            .map(|(id, (build, version, suffix))| ScopeCore {
+                id,
+                can_check: build.is_some_and(|build| build.status != CoreTestBuildStatus::Checking),
+                build,
+                version,
+                suffix,
+            }),
+    )
 }
 
 #[test]
@@ -135,4 +152,38 @@ fn checking_is_reported_only_while_nothing_is_offered() {
         (Some(&n8), Some(772), Some("")),
     ]);
     assert_eq!(mixed.note, None);
+}
+
+/// Breakage: offering the check only beside a build or a note leaves a capable core that has
+/// nothing to show yet with no way to be asked; asking a core that reports no discovery sends a
+/// request its build does not know.
+#[test]
+fn the_check_asks_every_core_that_reports_and_no_other() {
+    let unknown = build(CoreTestBuildStatus::Unknown, None, "");
+    let failed = build(CoreTestBuildStatus::Failed, None, "HTTP 503");
+    let offer = fold_offer([
+        (Some(&unknown), Some(773), Some("N8")),
+        (None, Some(772), Some("")),
+        (Some(&failed), Some(773), Some("N9")),
+    ]);
+    assert_eq!(offer.check, vec![1, 3]);
+    assert!(!offer.checking);
+
+    let old = fold_offer([(None, Some(772), Some(""))]);
+    assert!(old.check.is_empty() && !old.checking);
+}
+
+/// Breakage: a second press while the only core is checking would queue the same check again;
+/// dropping the button instead would move the field's row under the pointer.
+#[test]
+fn a_running_check_leaves_nobody_to_ask_but_keeps_the_button() {
+    let checking = build(CoreTestBuildStatus::Checking, Some("N8"), "");
+    let ready = build(CoreTestBuildStatus::Ready, Some("N8"), "");
+    let alone = fold_offer([(Some(&checking), Some(772), Some(""))]);
+    assert!(alone.check.is_empty() && alone.checking);
+    let mixed = fold_offer([
+        (Some(&checking), Some(772), Some("")),
+        (Some(&ready), Some(772), Some("")),
+    ]);
+    assert_eq!(mixed.check, vec![2]);
 }

@@ -105,10 +105,12 @@ core_update.menu.named_hint_all: "%{all} aquí no añade núcleos: solo se actua
 # The latest test build a 7.73 N8+ core reports, offered beside the build-name field.
 core_update.test_build.latest: "Última build de prueba:"
 core_update.test_build.fill_tip: "Escribir %{name} en el campo"
-core_update.test_build.checking: "El núcleo está comprobando qué build de prueba está publicada…"
+core_update.test_build.checking: "El núcleo busca una build de prueba…"
 core_update.test_build.failed: "No se pudo comprobar la build de prueba: %{error}"
 core_update.test_build.failed_bare: "No se pudo comprobar la build de prueba"
 core_update.test_build.none_new: "No hay una build de prueba nueva"
+core_update.test_build.check_now: "Comprobar ahora"
+core_update.test_build.check_tip: "El núcleo comprueba por sí solo una vez por hora. Esto le pide que compruebe ahora; no se descarga ni se instala nada."
 core_update.menu.unavailable: "No disponible — núcleo no listo o ya actualizándose"
 # --- A release asked for by its number (7.74) in the build field ---
 core_update.phase.failed.version_not_found: "El núcleo no encontró la build %{name} en el servidor de MoonBot"

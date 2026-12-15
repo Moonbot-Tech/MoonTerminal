@@ -43,6 +43,7 @@ pub(in crate::core_cmds) fn facts() -> CoreFacts {
         exchange_attempt: 0,
         exchange_switched: None,
         day_log: Default::default(),
+        stream_port: None,
     }
 }
 

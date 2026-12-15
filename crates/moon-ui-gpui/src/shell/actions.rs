@@ -156,6 +156,12 @@ impl Shell {
             let _ = handle.update(app, move |_, window, app| {
                 use moon_ui::MoonWindowExt as _;
                 for (core, r, brand) in toasts {
+                    // Worded in one place with the Strategies window, which shows the same
+                    // result when it is the active one.
+                    if r.kind == moon_core::feed::EngineActionKind::RequestStrategiesSnapshot {
+                        window.push_notification(crate::strategies::refresh_note(&core, &r), app);
+                        continue;
+                    }
                     let action = engine_action_label(&r.kind, brand);
                     // A switched core restarts, and a restart that wins the race with the
                     // answer ends the wait as a timeout or a closed receiver: the switch may
@@ -182,7 +188,17 @@ impl Shell {
                             && (r.error_msg.contains("timed out")
                                 || r.error_msg.contains("closed before response"))
                     });
-                    let note = if let Some(key) = no_answer_key {
+                    let note = if matches!(
+                        r.kind,
+                        moon_core::feed::EngineActionKind::MoveStopLoss { unknown: true, .. }
+                    ) {
+                        // A position's protection is in doubt, so the card stays until it is read.
+                        moon_ui::MoonNotification::warning(
+                            rust_i18n::t!("shell.engine_action.move_stop_loss_unknown").to_string(),
+                        )
+                        .title(format!("{core}: {action}"))
+                        .autohide(false)
+                    } else if let Some(key) = no_answer_key {
                         moon_ui::MoonNotification::warning(rust_i18n::t!(key).to_string())
                             .title(format!("{core}: {action}"))
                     } else if r.success {
@@ -212,6 +228,12 @@ impl Shell {
                             // and read the report again.
                             moon_core::feed::EngineActionKind::ReportRowsRejected => {
                                 rust_i18n::t!("report.selection.rejected").to_string()
+                            }
+                            // The reason is English and for the log; the reader needs to know that
+                            // the stop stands where it stood.
+                            moon_core::feed::EngineActionKind::MoveStopLoss { .. } => {
+                                rust_i18n::t!("shell.engine_action.move_stop_loss_refused")
+                                    .to_string()
                             }
                             _ => engine_error_text(&r.error_msg, r.error_code),
                         };
@@ -769,7 +791,7 @@ fn strategy_edit_toast_notification(
 ///
 /// Returns:
 ///     The text to append after the action label.
-fn engine_error_text(msg: &str, code: i32) -> String {
+pub(crate) fn engine_error_text(msg: &str, code: i32) -> String {
     let msg = msg.trim();
     if msg.chars().any(char::is_alphanumeric) {
         msg.to_string()
@@ -901,6 +923,13 @@ fn engine_action_label(
             t!("shell.engine_action.delete_strategy", name = name).to_string()
         }
         K::ReportRowsRejected => t!("report.selection.rows_change").to_string(),
+        K::MoveStopLoss { market, price, .. } => t!(
+            "shell.engine_action.move_stop_loss",
+            market = market,
+            // As the chart's price axis prints it: the line was dropped on that axis.
+            price = moon_chart::axes::format_price(*price, None)
+        )
+        .to_string(),
     }
 }
 

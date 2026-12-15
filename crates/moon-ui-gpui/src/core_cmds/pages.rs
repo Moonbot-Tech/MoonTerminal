@@ -236,7 +236,9 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
         return page;
     }
     match view.cmd {
-        Cmd::Status => status::build(facts, view),
+        // The stream port is opened from the Moon Streamer block and has no page here; were this
+        // window ever pointed at it, the status page is the one that names the core and its server.
+        Cmd::Status | Cmd::OpenStreamPort => status::build(facts, view),
         Cmd::RetryLogin => retry::build(facts, view),
         // The day pull lives on the Log tab and has no page here; were this window ever pointed at
         // it, the log page is the one that tells the user where they are.
@@ -289,7 +291,7 @@ fn exchange_name(facts: &CoreFacts) -> String {
 /// The dictionary heading for a command, also used when an error replaces its page.
 pub(super) fn title(cmd: Cmd) -> &'static str {
     match cmd {
-        Cmd::Status => "core_cmds.status.title",
+        Cmd::Status | Cmd::OpenStreamPort => "core_cmds.status.title",
         Cmd::RetryLogin => "core_cmds.retry.title",
         Cmd::Log | Cmd::LogDay => "core_cmds.log.title",
         Cmd::Restart => "core_cmds.service.restart_title",

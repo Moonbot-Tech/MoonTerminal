@@ -98,6 +98,13 @@ pub struct HotkeysConfig {
     pub cancel_all_buys_all_cores: String,
     #[serde(default = "default_join_sells")]
     pub join_sells: String,
+    /// Marks every placed order of the aimed market immune to clicks. Terminal-only and unbound by
+    /// default: MoonBot sets the mark on one order at a time, from its menu.
+    #[serde(default)]
+    pub immune_all: String,
+    /// Clears that mark from every placed order of the aimed market. Unbound by default too.
+    #[serde(default)]
+    pub immune_clear: String,
     #[serde(default = "default_switch_charts")]
     pub switch_charts: String,
     /// New Long: a limit at the pointer's price while the pointer is in a chart's order-book
@@ -347,6 +354,8 @@ impl Default for HotkeysConfig {
             cancel_all_buys: default_cancel_all_buys(),
             cancel_all_buys_all_cores: String::new(),
             join_sells: default_join_sells(),
+            immune_all: String::new(),
+            immune_clear: String::new(),
             switch_charts: default_switch_charts(),
             new_long: default_new_long(),
             new_short: default_new_short(),

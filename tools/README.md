@@ -69,7 +69,8 @@ settings still load.
 | `MOON_SYNTH_ENTRY_CORRECTION_EVERY_SEC` | off | send a manual-entry price correction (MoonBot 7.73 N2) for the first market this often, cycling both limits / upper only / lower only / none / an uncharted market |
 | `MOON_SYNTH_LINUX_UPDATE` | off | with `MOON_SYNTH_CORE_STATE`: report a VPS Ubuntu status in this phase (`idle`, `preparing`, `installing`, `failed`, `done`…) for the Core Status Linux row; nothing answers its buttons |
 | `MOON_SYNTH_CORE_UPDATE` | off | with `MOON_SYNTH_CORE_STATE`: report 7.73 N6 and answer the addressed core update with this stage (`downloading`, `preparing`, `closing`, `ready`, `failed`, `refused`); the core never actually leaves |
-| `MOON_SYNTH_TEST_BUILD` | off | with `MOON_SYNTH_CORE_STATE`: report the latest test build the core found (`ready` = 7.73 N9, `checking`, `failed` keeping 7.73 N9, `none`) for the named-update prompts' test-build button |
+| `MOON_SYNTH_TEST_BUILD` | off | with `MOON_SYNTH_CORE_STATE`: report the latest test build the core found (`ready` = 7.73 N9, `checking`, `failed` keeping 7.73 N9, `none`) for the named-update prompts' test-build button; "Check now" is answered with `checking` and nothing after it |
+| `MOON_SYNTH_STREAMER` | off | with `MOON_SYNTH_CORE_STATE`: report a Moon Streamer state with this source (`common`, `custom`), reception off and distribution on, for the block of the core settings; with `MOON_SYNTH_LINUX_UPDATE` the core counts as a Linux one |
 | `MOON_SYNTH_COMPACT` | off | report every synthetic core in extreme RAM savings mode, so the Compact badge shows in the core lists |
 | `MOON_STRESS_WINDOWS` | 10 | AddToChart tabs emitted at startup (`add_to_chart` 1..=N) |
 | `MOON_STRESS_CHARTS` | 5 | panels on each of those tabs |

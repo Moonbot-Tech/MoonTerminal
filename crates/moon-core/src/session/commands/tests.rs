@@ -601,3 +601,37 @@ fn a_report_hide_without_an_epoch_is_refused_before_sending() {
     assert_eq!((sent[0].0, sent[0].1, sent[0].2), (-7, false, false));
     assert_eq!(sent[1], (-7, true, true, purge));
 }
+
+/// Breakage: gating by the version number, or not at all, sends the check to a core that never
+/// said it knows it; asking a core that is checking queues the same check twice.
+#[test]
+fn a_test_build_check_goes_only_to_a_connected_core_that_reports_and_is_idle() {
+    use crate::feed::{ConnStatus, CoreTestBuild, CoreTestBuildStatus as Status};
+    let mut session = fixture(false, "");
+    let report = |status| {
+        Some(CoreTestBuild {
+            status,
+            latest: None,
+            error: String::new(),
+        })
+    };
+    for (status, build, sent) in [
+        (ConnStatus::Ready, None, false),
+        (ConnStatus::Ready, report(Status::Unknown), true),
+        (ConnStatus::Ready, report(Status::Ready), true),
+        (ConnStatus::Ready, report(Status::Failed), true),
+        (ConnStatus::Ready, report(Status::Checking), false),
+        (ConnStatus::Connecting, report(Status::Ready), false),
+    ] {
+        let data = session.store.core_mut(CORE).unwrap();
+        data.status = status;
+        // A new build that would pass any version gate.
+        data.server_version = Some(775);
+        data.core_test_build = build.clone();
+        assert_eq!(
+            session.check_core_test_build(CORE).is_ok(),
+            sent,
+            "{build:?}"
+        );
+    }
+}

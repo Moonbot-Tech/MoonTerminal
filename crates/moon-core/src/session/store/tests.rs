@@ -628,6 +628,7 @@ fn order_row(uid: u64, create_time_ms: f64) -> OrderRow {
         pending_cond: None,
         liq: None,
         panic_sell: false,
+        immune_for_clicks: false,
         is_moon_shot: false,
         corridor_price_down: 0.0,
         corridor_price_up: 0.0,
@@ -2452,4 +2453,29 @@ fn a_rejected_report_hide_counts_once_per_refusal_and_outlives_the_toast_drain()
         "changed".into(),
     )]));
     assert_eq!(cd.report_rows_rejected, 2);
+}
+
+/// A chart takes down the preview of a dropped stop line only through this counter, so every failed
+/// stop move has to advance it, and nothing else may: another failure arriving while a drag is being
+/// confirmed would snap the line back to a price the core is about to leave.
+#[test]
+fn only_a_failed_stop_move_advances_its_counter() {
+    use crate::feed::{EngineActionKind, EngineActionResult};
+
+    let failed = |unknown| {
+        let kind = EngineActionKind::MoveStopLoss {
+            market: "GTCUSDT".into(),
+            price: 0.1234,
+            unknown,
+        };
+        EngineActionResult::not_sent(kind, "reason".into())
+    };
+    let mut cd = CoreData::new();
+    cd.apply(FeedMsg::EngineActions(vec![EngineActionResult::not_sent(
+        EngineActionKind::CoreRestart,
+        "offline".into(),
+    )]));
+    assert_eq!(cd.stop_moves_failed, 0);
+    cd.apply(FeedMsg::EngineActions(vec![failed(false), failed(true)]));
+    assert_eq!(cd.stop_moves_failed, 2);
 }

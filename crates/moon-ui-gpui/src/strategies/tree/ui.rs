@@ -147,6 +147,13 @@ pub(crate) enum TreeOp {
         targets: Vec<(CoreId, Vec<u64>)>,
         label: String,
     },
+    /// Confirm replacing the cores' strategies with their own lists, which drops unsaved work.
+    ConfirmRefresh {
+        cores: Vec<CoreId>,
+        label: String,
+        loss: crate::strategies::refresh::RefreshLoss,
+        workspace_generation: Option<u64>,
+    },
     /// Confirm folder deletion using its core, path, and display label.
     ConfirmDeleteFolder {
         core: CoreId,
@@ -215,7 +222,7 @@ pub(super) enum MenuTarget {
 /// without matching prose, and so the wording lives in one place next to the dictionary key. Every
 /// action in this window ends in exactly one of these — answering with silence is the defect this
 /// whole family exists to remove.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum TreeNote {
     /// A delete was refused because the core still runs some of the targets.
     DeleteBlocked { enabled: usize, total: usize },
@@ -287,6 +294,11 @@ pub(crate) enum TreeNote {
     /// The Report keeps trades of strategies long gone; without this the window would open on
     /// nothing and say nothing about why.
     GotoMissing { strategy_id: u64 },
+    /// A core answered a request for its strategy list, or did not.
+    Refreshed {
+        core: String,
+        result: moon_core::feed::EngineActionResult,
+    },
 }
 
 impl TreeNote {
@@ -301,6 +313,9 @@ impl TreeNote {
                 )
                 .to_string(),
             ),
+            Self::Refreshed { core, result } => {
+                crate::strategies::refresh::refresh_note(core, result)
+            }
             Self::CoreNotDeletable => {
                 MoonNotification::warning(t!("strat.note_core_delete").to_string())
             }
