@@ -40,6 +40,7 @@ mod init;
 mod metrics;
 mod quiet;
 pub(crate) mod quiet_popup;
+pub(crate) use actions::engine_error_text;
 mod render;
 mod status_bar;
 mod ticker;

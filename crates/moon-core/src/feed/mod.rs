@@ -568,6 +568,11 @@ pub enum CoreCmd {
         checks: Vec<(u64, bool)>,
         start_stop: Option<bool>,
     },
+    /// Ask the core for its complete strategy list and adopt it in place of this client's through
+    /// moonproto `strategies().request_snapshot()` (MoonBot 7.72 L7+, see
+    /// [`strategies_snapshot_supported`]). It changes nothing on the core. The answer arrives as
+    /// an Engine action result.
+    RefreshStrategies,
     /// Apply the checked set without one active strategy only if every other strategy
     /// would keep its execution state. The reply reports submission, never execution.
     DisableRunningStrategy {

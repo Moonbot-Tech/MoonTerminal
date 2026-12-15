@@ -329,6 +329,18 @@ impl PlacementGuard {
         self.queued_order = None;
     }
 
+    /// Stop owing the core the order and folder tree last sent, because its whole list has just
+    /// been adopted in place of this client's.
+    ///
+    /// Their versions cannot say so: they move only when the core publishes a change, and a
+    /// core that dropped a reorder without a word answers with the version it already had. Kept,
+    /// the dropped order would go out again with the next edit. Creates stay reserved: one sent
+    /// just before the answer may still be on its way, and a full-list edit must not omit it.
+    pub fn core_list_adopted(&mut self) {
+        self.queued_order = None;
+        self.queued_folders = None;
+    }
+
     /// Return whether live and still-pending placement views both match the caller's snapshot.
     ///
     /// Once the live snapshot catches up exactly, the redundant queued shadow is discarded. A

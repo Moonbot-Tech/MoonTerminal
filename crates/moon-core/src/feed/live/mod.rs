@@ -463,6 +463,10 @@ pub(super) fn run(
     // public snapshot can lag these commands, so conditional destructive actions check both.
     let mut strategy_placements = PlacementGuard::new();
     let mut selection_guard = commands::SelectionGuard::default();
+    // The terminal's own unanswered request for the core's whole strategy list
+    // (`CoreCmd::RefreshStrategies`). The station's one-time pull keeps its own ticket in
+    // `saved_snapshot_pull`.
+    let mut strategies_refresh: Option<moonproto::EngineActionTicket> = None;
     let mut report_tickets = commands::ReportRowTickets::default();
     let mut strat_db_initial = true;
     // Last HyperLiquid quota written to `channels.hl_limit`, so the channel reports the value the
@@ -597,6 +601,7 @@ pub(super) fn run(
             &mut local_strat_edits,
             &mut strategy_placements,
             &mut selection_guard,
+            &mut strategies_refresh,
             client_settings_sequence,
             shared_config_sequence,
             &mut core_config_events,
@@ -1350,8 +1355,8 @@ pub(super) fn run(
                         .server_version
                         .filter(|_| origin.matches(&client, &snap))
                     {
-                        let ticket = if automation_origin::supports_saved_snapshot_request(
-                            version,
+                        let ticket = if crate::feed::strategies_snapshot_supported(
+                            Some(version),
                             info.version_suffix.as_deref(),
                         ) && snap.strats().strategy_edits().next().is_none()
                         {
@@ -1752,6 +1757,29 @@ pub(super) fn run(
                         }
                     }
                     let result = convert::engine_action_result(e);
+                    if result.kind == crate::feed::EngineActionKind::RequestStrategiesSnapshot {
+                        if !strategy_publish::settles_refresh(&mut strategies_refresh, |ticket| {
+                            ticket.matches(e)
+                        }) {
+                            continue;
+                        }
+                        if result.success {
+                            // The core's list replaced MoonProto's. The signature below covers a
+                            // row's id, revision, edit time and checkbox, so a list that differs
+                            // only in the fields of an unchanged revision would reach neither the
+                            // window nor the version history. Publish it whatever the signature
+                            // says, and forget a delivery still in flight: its late
+                            // acknowledgement would mark this set as stored. The writer compares
+                            // contents, so an unchanged list adds no version.
+                            strategy_placements.core_list_adopted();
+                            last_strat_sig = u64::MAX;
+                            last_strats = Instant::now()
+                                .checked_sub(Duration::from_secs(1))
+                                .unwrap_or(last_strats);
+                            last_strat_db_generation = None;
+                            pending_strat_db_delivery = None;
+                        }
+                    }
                     if matches!(
                         result.kind,
                         crate::feed::EngineActionKind::ExpandCompactMarkets { .. }
