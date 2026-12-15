@@ -196,7 +196,7 @@ Rules that are easy to break unnoticed:
   otherwise a deleted server's uid would go to a new one together with its history.
 - **The counter is raised to a "floor" on every start** — the maximum uid that any
   durable store has ever seen: `reports.sqlite` (three tables keyed by `core_uid`), `strategies.sqlite`
-  (four), `order_traces.sqlite`, plus `layout.toml`, `charts.json` and `figures.json`. The counter appeared
+  (four), `order_traces.sqlite`, `exit_fills.sqlite`, plus `layout.toml`, `charts.json` and `figures.json`. The counter appeared
   only in schema v15, and before that it was seeded from SURVIVING servers, while the deleted core's rows
   are never cleaned. The floor is computed by `startup::observed_uid_floor` and passed into `AppConfig::load`
   as a number — no "config → DB" dependency arises. What is easy to break:

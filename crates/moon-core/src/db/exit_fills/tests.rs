@@ -526,3 +526,21 @@ fn archive_seeks_order_and_prune_indexes() {
         .unwrap();
     assert!(step.contains("exit_fill_orphans"), "{step}");
 }
+
+/// An unlinked order may be the last durable evidence of a removed core UID.
+#[test]
+fn unlinked_order_raises_core_uid_floor() {
+    let conn = Connection::open_in_memory().unwrap();
+    init(&conn).unwrap();
+    assert_eq!(max_core_uid_on(&conn).unwrap(), None);
+    file(&conn, KEY, Some(99));
+    file(
+        &conn,
+        OrderKey {
+            core_uid: 16,
+            ..KEY
+        },
+        None,
+    );
+    assert_eq!(max_core_uid_on(&conn).unwrap(), Some(16));
+}

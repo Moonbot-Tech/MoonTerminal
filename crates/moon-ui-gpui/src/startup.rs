@@ -445,6 +445,7 @@ fn observed_uid_floor(
         reports,
         strategies,
         traces,
+        store_floor("exit fills", moon_core::db::exit_fills::max_core_uid()),
         layout.max_core_uid(),
         figures.max_core_uid(),
         chart_persist::max_core_uid(chart_specs),

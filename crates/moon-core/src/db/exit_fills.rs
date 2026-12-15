@@ -498,6 +498,20 @@ fn forget_at(path: &Path, core_uid: u64, writer: impl FnOnce() -> Option<FillSin
     rx.recv_timeout(Duration::from_secs(10)) == Ok(true)
 }
 
+/// A core still present only in this archive must not have its UID reassigned.
+pub fn max_core_uid() -> ReadResult<Option<u64>> {
+    read_archive(&paths::exit_fills_db_path(), max_core_uid_on)
+}
+
+/// Include unlinked orders, whose core namespace also survives removal.
+fn max_core_uid_on(conn: &Connection) -> rusqlite::Result<Option<u64>> {
+    conn.query_row("SELECT MAX(core_uid) FROM exit_fill_orders", [], |row| {
+        Ok(row
+            .get::<_, Option<i64>>(0)?
+            .and_then(|uid| u64::try_from(uid).ok()))
+    })
+}
+
 /// Count each order once, including orphans that Storage can delete.
 pub fn orders_by_core() -> ReadResult<HashMap<u64, u64>> {
     read_archive(&paths::exit_fills_db_path(), |conn| {
