@@ -100,6 +100,10 @@ pub(crate) enum FillEvent {
         leg: LegState,
         fill: StoredFill,
     },
+    End {
+        key: OrderKey,
+        last_seq: u32,
+    },
     Link {
         key: OrderKey,
         report_uid: i64,
@@ -184,7 +188,19 @@ fn init(conn: &Connection) -> rusqlite::Result<()> {
             ALTER TABLE exit_fills ADD COLUMN leg_value REAL;",
         )?;
     }
+    if !has_settlement(&tx)? {
+        tx.execute_batch("ALTER TABLE exit_fills ADD COLUMN settled INTEGER NOT NULL DEFAULT 1;")?;
+    }
     tx.commit()
+}
+
+/// Earlier v1 observations do not carry explicit confirmation of the last piece.
+fn has_settlement(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('exit_fills') WHERE name='settled')",
+        [],
+        |row| row.get(0),
+    )
 }
 
 /// Read-only clients can open a v1 file before this build's first writer starts.
@@ -239,8 +255,8 @@ fn insert_fill(
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     save_order(&tx, key, identity, report_uid, fill.seq)?;
     let mut statement = tx.prepare_cached(
-        "INSERT INTO exit_fills (core_uid, order_uid, opened_ms, seq, t_ms, qty, price, leg_id, remaining, leg_value)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+        "INSERT INTO exit_fills (core_uid, order_uid, opened_ms, seq, t_ms, qty, price, leg_id, remaining, leg_value, settled)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
     )?;
     statement.execute(params![
         key.core_uid as i64,
@@ -252,7 +268,8 @@ fn insert_fill(
         fill.price,
         leg.id,
         leg.remaining,
-        leg.value
+        leg.value,
+        leg.remaining == 0.0
     ])?;
     drop(statement);
     tx.commit()
@@ -297,6 +314,13 @@ fn apply(conn: &Connection, event: &FillEvent) -> rusqlite::Result<()> {
             fill,
         } => {
             insert_fill(conn, *key, identity, *report_uid, *leg, *fill)?;
+        }
+        // Only a clean removal can authorize reconstructing a missing residual.
+        // If a final insert and its gap marker both failed, its sequence is absent
+        // and this conditional update cannot certify the preceding partial.
+        FillEvent::End { key, last_seq } => {
+            conn.prepare_cached("UPDATE exit_fills SET settled=1 WHERE core_uid=?1 AND order_uid=?2 AND opened_ms=?3 AND seq=?4")?
+                .execute(params![key.core_uid as i64,key.order_uid as i64,key.opened_ms,last_seq])?;
         }
         FillEvent::Link {
             key,
@@ -461,7 +485,12 @@ fn start_writer(path: &Path, dirty: &'static AtomicBool) -> anyhow::Result<Write
                 }
                 if matches!(event, FillEvent::Fill { .. })
                     || (result.is_ok()
-                        && matches!(event, FillEvent::Link { .. } | FillEvent::ForgetCore { .. }))
+                        && matches!(
+                            event,
+                            FillEvent::Link { .. }
+                                | FillEvent::End { .. }
+                                | FillEvent::ForgetCore { .. }
+                        ))
                 {
                     dirty.store(true, Ordering::Release);
                 }
@@ -695,6 +724,11 @@ fn read_many_on(
     ids.sort_unstable();
     ids.dedup();
     let mut out: HashMap<i64, Vec<StoredFill>> = HashMap::new();
+    let settled = if has_settlement(conn)? {
+        "f.settled"
+    } else {
+        "1"
+    };
     let (first, complete) = if has_sequence_metadata(conn)? {
         ("o.first_seq", "AND o.gapped=0")
     } else {
@@ -712,10 +746,11 @@ fn read_many_on(
         })
         .unwrap_or_default();
     let mut broken = HashSet::new();
+    let mut unfinished = HashSet::new();
     for chunk in ids.chunks(256) {
         let placeholders = vec!["?"; chunk.len()].join(",");
         let sql = format!(
-            "SELECT o.report_uid, f.seq, f.t_ms, f.qty, f.price, {first}, o.order_uid, o.opened_ms
+            "SELECT o.report_uid, f.seq, f.t_ms, f.qty, f.price, {first}, o.order_uid, o.opened_ms, {settled}
              FROM exit_fill_orders o JOIN exit_fills f USING (core_uid, order_uid, opened_ms)
              WHERE o.core_uid=? AND o.report_uid<>0 AND o.report_uid IN ({placeholders}) {complete}
              ORDER BY o.report_uid, f.seq"
@@ -727,6 +762,13 @@ fn read_many_on(
         while let Some(row) = rows.next()? {
             let uid = row.get(0)?;
             let seq: u32 = row.get(1)?;
+            // The final sequence decides. Persisting a partial as unsettled first
+            // also protects a restart after a disk failure lasting through shutdown.
+            if row.get::<_, bool>(8)? {
+                unfinished.remove(&uid);
+            } else {
+                unfinished.insert(uid);
+            }
             let series = out.entry(uid).or_default();
             if row.get::<_, u32>(5)?.checked_add(series.len() as u32) != Some(seq)
                 || (!pending.is_empty()
@@ -746,7 +788,7 @@ fn read_many_on(
             });
         }
     }
-    for uid in broken {
+    for uid in broken.into_iter().chain(unfinished) {
         out.remove(&uid);
     }
     Ok(out)

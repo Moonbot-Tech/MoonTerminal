@@ -281,7 +281,7 @@ fn cached_minute(previous: Option<&RecordExits>, minute: i64) -> Option<MinuteFa
 fn read_minutes(
     minutes: impl Iterator<Item = i64>,
     now_ms: i64,
-    read: impl FnOnce(i64, i64) -> Option<Vec<ChartCandle>>,
+    read: impl FnOnce(i64, i64, std::collections::HashSet<i64>) -> Option<Vec<ChartCandle>>,
 ) -> HashMap<i64, ChartCandle> {
     let needed: std::collections::HashSet<_> = minutes
         .filter(|minute| minute.saturating_add(60_000) <= now_ms)
@@ -293,10 +293,9 @@ fn read_minutes(
     let (from, to) = complete.fold((first, first), |(low, high), at| {
         (low.min(at), high.max(at))
     });
-    read(from, to)
+    read(from, to, needed)
         .unwrap_or_default()
         .into_iter()
-        .filter(|row| needed.contains(&(row.t_open_ms as i64)))
         .map(|row| (row.t_open_ms as i64, row))
         .collect()
 }
@@ -394,12 +393,18 @@ impl TradeExits {
                 }
             }
         }
-        let candles = read_minutes(pending.iter().map(|&(_, at, _)| at), now, |from, to| {
-            let (cache, exchange) = records
-                .iter()
-                .find_map(|row| source.kline_address(row.core_uid, market))?;
-            cache.read_range(&exchange, market, 1, from, to)
-        });
+        let candles = read_minutes(
+            pending.iter().map(|&(_, at, _)| at),
+            now,
+            |from, to, needed| {
+                let (cache, exchange) = records
+                    .iter()
+                    .find_map(|row| source.kline_address(row.core_uid, market))?;
+                let rows = cache.read_minute_range(&exchange, market, from, to, needed);
+                exits.retry |= rows.is_none();
+                rows
+            },
+        );
         for (key, at, price) in pending {
             let minute = minute_fade(at, price, &candles);
             if minute != MinuteFade::NoData {

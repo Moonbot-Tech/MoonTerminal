@@ -769,12 +769,8 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                     &mut recovery_notice_shown,
                     moon_core::db::report_recovery::status(),
                 );
+                edges.exit_archive = moon_core::db::exit_fills::take_dirty();
                 let revision = report_revision_gate.observe(edges, Instant::now());
-                // A late archive commit repaints charts without waking report valuation.
-                let revision = super::ReportRevisionDecision {
-                    notify: revision.notify | moon_core::db::exit_fills::take_dirty(),
-                    ..revision
-                };
                 let (show_reqs, open_debug_10) = coord_backend.update(cx, |b, cx| {
                     if revision.wake_valuation
                         && let Some(valuation) = &b.valuation {

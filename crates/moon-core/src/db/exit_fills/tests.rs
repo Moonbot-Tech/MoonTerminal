@@ -544,3 +544,75 @@ fn unlinked_order_raises_core_uid_floor() {
     );
     assert_eq!(max_core_uid_on(&conn).unwrap(), Some(16));
 }
+
+/// If even the gap update failed, a restart cannot authorize a residual from a stale prefix.
+#[test]
+fn refused_final_insert_and_marker_stay_hidden_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("archive.sqlite");
+    let conn = Connection::open(&path).unwrap();
+    init(&conn).unwrap();
+    let piece = |seq, remaining| FillEvent::Fill {
+        key: KEY,
+        identity: identity(),
+        report_uid: Some(-9),
+        leg: LegState { remaining, ..LEG },
+        fill: StoredFill {
+            seq,
+            t_ms: 120,
+            qty: 2.5,
+            price: 11.0,
+        },
+    };
+    apply(&conn, &piece(0, 2.5)).unwrap();
+    conn.execute_batch("CREATE TRIGGER reject BEFORE INSERT ON exit_fills BEGIN SELECT RAISE(ABORT,'full'); END;
+        CREATE TRIGGER reject_gap BEFORE UPDATE OF gapped ON exit_fill_orders BEGIN SELECT RAISE(ABORT,'full'); END;").unwrap();
+    let gaps = Mutex::default();
+    assert!(write_event(&conn, &piece(1, 0.0), &gaps).is_err());
+    assert!(gaps.into_inner().unwrap().contains(&KEY));
+    apply(
+        &conn,
+        &FillEvent::End {
+            key: KEY,
+            last_seq: 1,
+        },
+    )
+    .unwrap();
+    drop(conn);
+    assert!(read_at(&path, 7, &[-9]).unwrap().is_empty());
+}
+
+/// An observed removal with no further execution still allows the normal residual calculation.
+#[test]
+fn clean_end_releases_only_the_confirmed_prefix() {
+    let conn = Connection::open_in_memory().unwrap();
+    init(&conn).unwrap();
+    apply(
+        &conn,
+        &FillEvent::Fill {
+            key: KEY,
+            identity: identity(),
+            report_uid: Some(-9),
+            leg: LegState {
+                remaining: 2.0,
+                ..LEG
+            },
+            fill: StoredFill {
+                seq: 0,
+                t_ms: 120,
+                qty: 3.0,
+                price: 11.0,
+            },
+        },
+    )
+    .unwrap();
+    apply(
+        &conn,
+        &FillEvent::End {
+            key: KEY,
+            last_seq: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(read_many_on(&conn, 7, &[-9]).unwrap()[&-9][0].qty, 3.0);
+}

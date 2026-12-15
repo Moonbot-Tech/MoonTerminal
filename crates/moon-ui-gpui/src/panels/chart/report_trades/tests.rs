@@ -25,13 +25,13 @@ fn minute_fade_cached_once() {
 #[test]
 fn no_data_rechecked() {
     for result in [None, Some(Vec::new())] {
-        let candles = super::read_minutes([60_000].into_iter(), 120_000, |_, _| result);
+        let candles = super::read_minutes([60_000].into_iter(), 120_000, |_, _, _| result);
         assert_eq!(
             super::minute_fade(60_000, 2.0, &candles),
             MinuteFade::NoData
         );
     }
-    let candles = super::read_minutes([60_000].into_iter(), 120_000, |_, _| {
+    let candles = super::read_minutes([60_000].into_iter(), 120_000, |_, _, _| {
         Some(vec![moon_core::market::ChartCandle {
             t_open_ms: 60_000.0,
             low: 0.9,
@@ -239,7 +239,7 @@ fn trade_history_auto_retries_only_retryable_failures() {
 #[test]
 fn exit_archive_wakes_report_revision() {
     let boot = include_str!("../../../startup/boot.rs");
-    assert!(boot.contains("notify: revision.notify | moon_core::db::exit_fills::take_dirty()"));
+    assert!(boot.contains("edges.exit_archive = moon_core::db::exit_fills::take_dirty()"));
 }
 
 /// On normal quit the process-wide writer must drain even with live feed handles.
@@ -306,7 +306,8 @@ fn transient_exit_failure_preserves_evidence() {
 #[test]
 fn one_range_for_all_completed_minutes() {
     let mut reads = Vec::new();
-    let mut read = |from, to| {
+    let mut read = |from, to, needed| {
+        assert_eq!(needed, std::collections::HashSet::from([60_000, 120_000]));
         reads.push((from, to));
         Some(vec![moon_core::market::ChartCandle {
             t_open_ms: from as f64,
@@ -333,9 +334,11 @@ fn one_range_for_all_completed_minutes() {
 #[test]
 fn forming_minute_is_rechecked() {
     let at = 60_000;
-    let forming = super::read_minutes([at].into_iter(), 119_999, |_, _| panic!("forming minute"));
+    let forming = super::read_minutes([at].into_iter(), 119_999, |_, _, _| {
+        panic!("forming minute")
+    });
     assert_eq!(super::minute_fade(at, 1.2, &forming), MinuteFade::NoData);
-    let final_rows = super::read_minutes([at].into_iter(), 120_000, |_, _| {
+    let final_rows = super::read_minutes([at].into_iter(), 120_000, |_, _, _| {
         Some(vec![moon_core::market::ChartCandle {
             t_open_ms: at as f64,
             low: 0.9,

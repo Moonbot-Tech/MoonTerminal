@@ -256,8 +256,9 @@ fn missed_final_fill_leaves_remainder_unrecorded() {
     order.leg.remaining = 766.0;
     tracker.observe_order(order, false, 20, &mut out);
     tracker.observe_order(order, true, 30, &mut out);
-    assert_eq!(out.len(), 2);
-    assert!(matches!(&out[1], FillEvent::Fill { fill, .. } if fill.qty == 758.0));
+    assert!(
+        matches!(out.as_slice(), [FillEvent::OrderOpened {..}, FillEvent::Fill {fill,..}, FillEvent::End {last_seq:0,..}] if fill.qty == 758.0)
+    );
 }
 
 /// A partial close can borrow open fields and link a removed order until the grace deadline.

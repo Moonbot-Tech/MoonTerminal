@@ -165,6 +165,22 @@ fn cores_follow_the_connections_tree_then_the_rest() {
 fn exit_archive_is_deleted_directly_by_storage() {
     let source = include_str!("delete.rs");
     assert!(source.contains("exit_fills::forget_core"));
+    let mut erased = Vec::new();
+    assert!(!super::delete::delete_archives(
+        &[7, 8],
+        |uid| {
+            erased.push(uid);
+            true
+        },
+        |_| false
+    ));
+    assert_eq!(erased, [7, 8]);
+    assert!(!super::delete::delete_archives(
+        &[7, 8],
+        |uid| uid != 7,
+        |_| true
+    ));
+    assert!(super::delete::delete_archives(&[7, 8], |_| true, |_| true));
 }
 
 /// A core with only recorded executions still needs a selectable Storage row.

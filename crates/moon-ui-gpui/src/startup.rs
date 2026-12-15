@@ -206,6 +206,8 @@ struct ReportRevisionDecision {
 struct TickEdges {
     /// Live report data committed this tick.
     immediate_report: bool,
+    /// A late exit observation refreshes charts without restarting valuation.
+    exit_archive: bool,
     /// Historical catch-up report data committed this tick.
     background_report: bool,
     /// The valuation worker published historical values, coverage, or a current-rate snapshot this
@@ -289,7 +291,7 @@ impl ReportRevisionGate {
         // stall visible to surfaces that would otherwise poll the data generation forever.
         self.background_pending |=
             edges.background_report || edges.valuation || edges.valuation_status;
-        if edges.immediate_report || edges.recovery_notice {
+        if edges.immediate_report || edges.recovery_notice || edges.exit_archive {
             self.background_pending = false;
             self.last_published_at = now;
             return ReportRevisionDecision {

@@ -194,18 +194,17 @@ impl SettingsView {
             }
             if !trace_uids.is_empty() {
                 let traces = moon_core::db::order_traces::sink();
-                let mut ok = true;
-                for uid in trace_uids {
-                    ok &= moon_core::db::exit_fills::forget_core(uid);
-                    ok &= traces.as_ref().is_some_and(|sink| {
-                        let (done, rx) = std::sync::mpsc::sync_channel(1);
-                        sink.send(moon_core::db::order_traces::TraceDbMsg::ForgetCore {
-                            core_uid: uid,
-                            done,
-                        });
-                        rx.recv_timeout(WRITER_WAIT) == Ok(true)
+                let ok =
+                    delete_archives(&trace_uids, moon_core::db::exit_fills::forget_core, |uid| {
+                        traces.as_ref().is_some_and(|sink| {
+                            let (done, rx) = std::sync::mpsc::sync_channel(1);
+                            sink.send(moon_core::db::order_traces::TraceDbMsg::ForgetCore {
+                                core_uid: uid,
+                                done,
+                            });
+                            rx.recv_timeout(WRITER_WAIT) == Ok(true)
+                        })
                     });
-                }
                 if !ok {
                     failed.push(t!("storage.core_data_col_traces").to_string());
                 }
@@ -226,6 +225,20 @@ impl SettingsView {
             }
         });
     }
+}
+
+/// Always try both independent stores for every selected core, retaining any failure.
+pub(super) fn delete_archives(
+    uids: &[u64],
+    mut fills: impl FnMut(u64) -> bool,
+    mut traces: impl FnMut(u64) -> bool,
+) -> bool {
+    let mut ok = true;
+    for &uid in uids {
+        ok &= fills(uid);
+        ok &= traces(uid);
+    }
+    ok
 }
 
 /// The confirmation text: what goes, for how many cores, and what comes back.

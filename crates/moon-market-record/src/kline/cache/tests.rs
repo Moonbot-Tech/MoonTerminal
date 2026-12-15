@@ -652,6 +652,7 @@ fn kline_expired_read_runs_no_query() {
             kind_min: 1,
             from_ms: day,
             to_ms: day + DAY_MS,
+            selected: None,
             deadline: Instant::now() - Duration::from_secs(1),
             reply,
         })
@@ -1156,4 +1157,31 @@ fn a_kept_minute_day_outlives_its_retention() {
     assert_eq!(kept::replace_kept(&conn, &[], true).expect("clear"), 0);
     prune_expired(&conn);
     assert!(left("chunks_v2").is_empty(), "a day no longer claimed goes");
+}
+
+/// A sparse chart read must not materialize unrelated minutes, including intervening days.
+#[test]
+fn sparse_close_range_preserves_only_requested_minutes() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    let day = now_unix_ms() / DAY_MS * DAY_MS;
+    let last = day + 180 * DAY_MS;
+    let rows = [
+        candle(day as f64, 10.0),
+        candle((day + 60_000) as f64, 20.0),
+        candle((day + DAY_MS) as f64, 30.0),
+        candle(last as f64, 40.0),
+    ];
+    upsert_one(&conn, "x", "XALPHA", 1, &rows, 1, false).unwrap();
+    let (tx, rx) = mpsc::sync_channel(OP_QUEUE_CAP);
+    let pruned = Arc::new((Mutex::new(false), Condvar::new()));
+    let ready = pruned.clone();
+    let worker = std::thread::spawn(move || run(conn, rx, ready, None));
+    let cache = KlineCache { tx, pruned };
+    let selected = cache
+        .read_minute_range("x", "XALPHA", day, last, [day, last].into_iter().collect())
+        .unwrap();
+    assert_eq!(selected, [rows[0], rows[3]]);
+    drop(cache);
+    worker.join().unwrap();
 }

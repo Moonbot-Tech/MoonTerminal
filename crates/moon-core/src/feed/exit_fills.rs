@@ -375,6 +375,12 @@ impl ExitFillTracker {
         }
         if removed {
             if let Some(tracked) = self.orders.remove(&order.uid) {
+                if tracked.next_seq > 0 && tracked.leg.is_some_and(|leg| leg.remaining > 0.0) {
+                    out.push(FillEvent::End {
+                        key: tracked.key,
+                        last_seq: tracked.next_seq - 1,
+                    });
+                }
                 self.removed.push_back((now_ms, tracked));
             }
         }
