@@ -85,6 +85,7 @@ use moonproto::{
 
 use self::trace_backfill::TracePacer;
 use super::assets::{WalletArrivals, build_assets, build_transfer_assets, cached_market_names};
+use super::exit_fills::ExitFillTracker;
 use super::strategies::{
     alert_params, build_schema_model, detect_strat_name, fmt_field, schema_default_fields,
     strat_db_dump, strat_field_bool, tg_detect,
@@ -414,6 +415,12 @@ pub(super) fn run(
     // plus the recurring API-key expiration poll.
     let mut account_reconciliation = AccountReconciliation::new(Instant::now());
     let mut trade_sounds = crate::feed::trade_sound::TradeSoundState::default();
+    // Both station profiles archive traces, but only a terminal observes exit executions.
+    let mut exit_fills = if station.is_none() && server.feed.orders && server.feed.reports {
+        crate::db::exit_fills::sink().map(|sink| (ExitFillTracker::new(server.uid), sink))
+    } else {
+        None
+    };
     // Window for logging Balance events after our refresh, used to diagnose phantom Assets entries.
     let mut balance_refresh_log_until: Option<Instant> = None;
     // Transfer-assets cursor: publish only when the revision changes (request/response).
@@ -1519,6 +1526,16 @@ pub(super) fn run(
         // A station plays no sound: the Mini App station takes orders, and nobody would take the
         // sounds they ring.
         if server.feed.orders && station.is_none() {
+            if let Some((tracker, sink)) = exit_fills.as_mut().filter(|_| has_orders_table_event) {
+                // A snapshot can collapse several partial executions into one remainder.
+                let orders = events.iter().filter_map(|event| match event {
+                    Event::Order(order) => Some(order),
+                    _ => None,
+                });
+                for event in tracker.observe(orders, now_ms_i64()) {
+                    sink.send(event);
+                }
+            }
             let sound_snapshot = client.snapshot();
             let sounds = trade_sounds.observe(
                 &events,
@@ -2669,7 +2686,12 @@ pub(super) fn run(
         // A detect may be one its strategy reports to Telegram whatever this feed's flags say —
         // on a station, where `detects` is off, too.
         let has_detect = events.iter().any(|ev| matches!(ev, Event::Detect(_)));
-        if want_detects || has_detect || (server.feed.reports && reports.is_some()) || want_log {
+        if want_detects
+            || has_detect
+            || (server.feed.reports && reports.is_some())
+            || exit_fills.is_some()
+            || want_log
+        {
             let mut detects: Vec<DetectRow> = Vec::new();
             let mut logs: Vec<CoreLogLine> = Vec::new();
             let mut tg_events: Vec<CoreTgEvent> = Vec::new();
@@ -2875,6 +2897,9 @@ pub(super) fn run(
                         match rev {
                             ReportEvent::Schema(schema) => {
                                 trace_fields = trace_field_indices(schema);
+                                if let Some((tracker, _)) = &mut exit_fills {
+                                    tracker.set_schema(schema);
+                                }
                                 // A revision keeps the rows: what was remembered of them stays.
                                 capture = match (
                                     capture.take(),
@@ -2891,6 +2916,11 @@ pub(super) fn run(
                                 };
                             }
                             ReportEvent::RowUpsert(row) => {
+                                if let Some((tracker, sink)) = &mut exit_fills {
+                                    if let Some(link) = tracker.on_report_row(row, now_ms_i64()) {
+                                        sink.send(link);
+                                    }
+                                }
                                 if let (Some(fields), Some(sink)) = (trace_fields, &trace_sink) {
                                     if let Some(report_uid) = closed_row_uid(row, fields) {
                                         sink.send(TraceDbMsg::RowClosed {
@@ -2937,10 +2967,20 @@ pub(super) fn run(
                                     None => {}
                                 }
                             }
+                            ReportEvent::RowDelete { rec_id } => {
+                                if let Some((tracker, _)) = &mut exit_fills {
+                                    tracker.forget_row(*rec_id);
+                                }
+                            }
                             // A page row carries the core's whole column set: the open rows on
                             // it are what a later partial close completes itself from, and its
                             // waiting buys what a later partial fill is announced from.
                             ReportEvent::SyncPage(page) => {
+                                if let Some((tracker, _)) = &mut exit_fills {
+                                    for row in page.rows.iter() {
+                                        tracker.on_page_row(row);
+                                    }
+                                }
                                 if let Some(tracker) = capture.as_mut() {
                                     for row in page.rows.iter() {
                                         tracker.on_page_row(row);

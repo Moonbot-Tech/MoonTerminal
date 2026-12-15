@@ -144,6 +144,8 @@ pub(in crate::chartdx) struct ChartDataState {
     pub(in crate::chartdx) news_hovered: Option<usize>,
     /// Durable closed trades for this exact Main chart target.
     pub(in crate::chartdx) trade_history: std::rc::Rc<Vec<moon_core::db::ChartTradeRecord>>,
+    /// Exit evidence paired with the current report rows.
+    pub(in crate::chartdx) trade_exits: std::sync::Arc<trade_history_sync::TradeExits>,
     /// Optional frozen projection keyed to the exact raw rows and report axis.
     pub(in crate::chartdx) prepared_trade_rows: Option<trade_history_sync::PreparedTradeRows>,
     /// Cores the panel admitted for `trade_history`, or `None` when no set was handed over.
@@ -171,13 +173,9 @@ pub(in crate::chartdx) struct ChartDataState {
     /// Advances on every `set_archived_lines`; folded into the order signature and the per-pane
     /// gate so a new answer rebuilds the userdata buffer exactly like a live order change.
     pub(in crate::chartdx) archived_lines_rev: u64,
-    /// The trade arrow under the cursor as `(pane, mark index in that pane, buy)`. It is drawn
-    /// grown and fully opaque.
-    ///
-    /// Qualified by PANE because every pane draws only its own core's trades. Identified by an
-    /// ACTION — mark plus direction — rather than by cluster, because clusters are renumbered by
-    /// every rebuild and a bare mark names a whole trade rather than one of its two ends.
-    pub(in crate::chartdx) trade_hovered: Option<(usize, usize, bool)>,
+    /// Pane and action under the cursor. Each pane has its own mark indices and
+    /// re-clustering can renumber the arrows without changing their actions.
+    pub(in crate::chartdx) trade_hovered: Option<(usize, moon_chart::trade_marks::HotAction)>,
     /// This panel's warning badges (amber gems on the plot's bottom edge); see `warn_sync`. Shared
     /// with the panel, which hit-tests the same list.
     pub(in crate::chartdx) warn_marks: std::rc::Rc<Vec<moon_chart::news_marks::NewsMark>>,

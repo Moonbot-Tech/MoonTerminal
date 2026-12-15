@@ -73,7 +73,9 @@ fn close_test_off_index(branches: &str) -> String {
 ///
 /// Returns:
 ///     The predicate, or `None` when the source cannot express `closedate` at all.
-pub(super) fn open_row_predicate(cols: &std::collections::HashSet<String>) -> Option<String> {
+pub(in crate::db) fn open_row_predicate(
+    cols: &std::collections::HashSet<String>,
+) -> Option<String> {
     closed_row_predicate(cols).map(|closed| format!("(NOT {closed})"))
 }
 

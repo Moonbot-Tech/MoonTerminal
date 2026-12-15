@@ -596,7 +596,7 @@ impl TradeWindowView {
             self.neighbours = neighbours;
             let history = self.chart_history(cx);
             self.panel.update(cx, |panel, pcx| {
-                panel.publish_trade_history(history, pcx);
+                panel.publish_trade_history(history, self.prepared_history.exits.clone(), pcx);
             });
             // New neighbours may have arrived with the snapshot; resolve the ones not yet known and
             // redraw with whatever is already in hand.
@@ -629,7 +629,7 @@ impl TradeWindowView {
         self.fit_engaged |= self.fit_trade;
         let history = self.chart_history(cx);
         self.panel.update(cx, |panel, pcx| {
-            panel.publish_trade_history(history, pcx);
+            panel.publish_trade_history(history, self.prepared_history.exits.clone(), pcx);
         });
         self.backend.update(cx, |backend, _| {
             if backend.layout.trade_window_other_trades != Some(show) {
@@ -1284,7 +1284,7 @@ impl TradeWindowView {
             // drain, which this window deliberately never touches, so the clicked trade has to be
             // published here or the window shows a chart with nothing marked on it — which is the
             // one thing this whole feature exists to fix.
-            panel.publish_trade_history(history, pcx);
+            panel.publish_trade_history(history, self.prepared_history.exits.clone(), pcx);
             // The viewport is placed on the TRADE — fitted to it by `wanted_frame` — not on the
             // window the rows cover. Those
             // differ on purpose: the fetch is asymmetric by design, so framing it put a short

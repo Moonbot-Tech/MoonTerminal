@@ -109,10 +109,11 @@ fn collect() -> Result<Vec<CoreCounts>, String> {
     };
     let strategies = moon_core::strat_db::counts_by_core().map_err(|e| e.to_string())?;
     let traces = moon_core::db::order_traces::answers_by_core().map_err(|e| e.to_string())?;
+    let fills = moon_core::db::exit_fills::orders_by_core().map_err(|e| e.to_string())?;
     let warnings =
         crate::backend::core_warn::store::episodes_by_core(&paths::core_warnings_db_path())
             .map_err(|e| e.to_string())?;
-    Ok(merge(reports, strategies, traces, warnings))
+    Ok(merge(reports, strategies, traces, fills, warnings))
 }
 
 /// Merge the per-store counts into one row per core, newest report name winning.
@@ -120,6 +121,7 @@ fn merge(
     reports: Vec<(u64, String, u64)>,
     strategies: HashMap<u64, moon_core::strat_db::CoreStratCounts>,
     traces: HashMap<u64, u64>,
+    fills: HashMap<u64, u64>,
     warnings: HashMap<u64, u64>,
 ) -> Vec<CoreCounts> {
     fn row(out: &mut HashMap<u64, CoreCounts>, uid: u64) -> &mut CoreCounts {
@@ -142,8 +144,9 @@ fn merge(
             r.stored_name = c.name;
         }
     }
-    for (uid, n) in traces {
-        row(&mut out, uid).traces = n;
+    // The existing Traces choice owns both archives, including unlinked orders.
+    for (uid, n) in traces.into_iter().chain(fills) {
+        row(&mut out, uid).traces += n;
     }
     for (uid, n) in warnings {
         row(&mut out, uid).warnings = n;

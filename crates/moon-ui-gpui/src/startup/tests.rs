@@ -91,6 +91,7 @@ fn edges(
         valuation,
         valuation_status,
         recovery_notice: false,
+        exit_archive: false,
     }
 }
 
@@ -440,4 +441,26 @@ fn dock_dispatch_admits_two_of_ten_marks_at_100ms_steps() {
     }
     assert_eq!(dispatches, 2);
     assert!(dirty, "the trailing edit stays dirty for the next window");
+}
+
+/// A link that commits on an otherwise idle tick must publish once without waking valuation.
+#[test]
+fn late_exit_commit_refreshes_idle_chart() {
+    let now = Instant::now();
+    let mut gate = ReportRevisionGate::new(now);
+    let late = TickEdges {
+        exit_archive: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        gate.observe(late, now),
+        ReportRevisionDecision {
+            notify: true,
+            wake_valuation: false
+        }
+    );
+    assert_eq!(
+        gate.observe(TickEdges::default(), now),
+        ReportRevisionDecision::default()
+    );
 }

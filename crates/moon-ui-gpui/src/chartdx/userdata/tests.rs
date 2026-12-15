@@ -1,7 +1,8 @@
 //! CPU regressions for patching hovered trade arrows in the userdata marker union.
 
 use moon_chart::trade_marks::{
-    self, CONNECTOR_THICKNESS, TRADE_HOVER_SCALE, TradeGeometryCtx, TradeMark,
+    self, CONNECTOR_THICKNESS, FillSpan, HotAction, NO_FILL, TRADE_HOVER_SCALE, TradeGeometryCtx,
+    TradeMark,
 };
 
 use super::*;
@@ -9,6 +10,7 @@ use crate::chartdx::types::mk_of;
 
 mod recovery;
 
+/// Distinct round trips keep the patch targets independent.
 fn marks() -> Vec<TradeMark> {
     (0..5)
         .map(|i| TradeMark {
@@ -20,11 +22,23 @@ fn marks() -> Vec<TradeMark> {
             is_short: i % 2 == 0,
             show_entry: true,
             show_exit: true,
+            fills: FillSpan::NONE,
+            faded: false,
         })
         .collect()
 }
 
-fn ctx(hovered: Option<(usize, bool)>) -> TradeGeometryCtx {
+/// Select an action on a trade with a single exit.
+fn action(mark: usize, buy: bool) -> HotAction {
+    HotAction {
+        mark,
+        buy,
+        fill: NO_FILL,
+    }
+}
+
+/// Geometry settings shared by the full build and the patch.
+fn ctx(hovered: Option<HotAction>) -> TradeGeometryCtx {
     TradeGeometryCtx {
         epoch_ms: 1_000_000.0,
         long_rgb: [0, 180, 90],
@@ -54,19 +68,19 @@ fn patched_hover_equals_a_full_rebuild() {
     let build = |hovered| {
         let (mut markers, mut segs) = (Vec::new(), Vec::new());
         let clusters =
-            trade_marks::build_trade_geometry(&marks, &ctx(hovered), &mut markers, &mut segs);
+            trade_marks::build_trade_geometry(&marks, &[], &ctx(hovered), &mut markers, &mut segs);
         (clusters, markers)
     };
     let (clusters, cold) = build(None);
-    let first = Some((1, true));
-    let second = Some((4, false));
+    let first = Some(action(1, true));
+    let second = Some(action(4, false));
     let (_, hot_first) = build(first);
     let (_, hot_second) = build(second);
 
     let mut layer = UserDataLayer::new();
     let zone = [];
     layer.set(&zone, &[], &[], &cold);
-    let at = |h: Option<(usize, bool)>| {
+    let at = |h: Option<HotAction>| {
         clusters
             .iter()
             .position(|c| trade_marks::cluster_is_hot(c, h))
@@ -119,10 +133,11 @@ fn patched_hover_equals_a_full_rebuild() {
 fn set_after_a_patch_restores_the_unpatched_markers() {
     let marks = marks();
     let (mut markers, mut segs) = (Vec::new(), Vec::new());
-    let clusters = trade_marks::build_trade_geometry(&marks, &ctx(None), &mut markers, &mut segs);
+    let clusters =
+        trade_marks::build_trade_geometry(&marks, &[], &ctx(None), &mut markers, &mut segs);
     let mut layer = UserDataLayer::new();
     layer.set(&[], &[], &[], &markers);
-    let hot = Some((1, true));
+    let hot = Some(action(1, true));
     let ix = clusters
         .iter()
         .position(|c| trade_marks::cluster_is_hot(c, hot))
@@ -149,7 +164,7 @@ fn set_after_a_patch_restores_the_unpatched_markers() {
 fn a_tail_edit_keeps_the_other_marker_bytes() {
     let marks = marks();
     let (mut markers, mut segs) = (Vec::new(), Vec::new());
-    trade_marks::build_trade_geometry(&marks, &ctx(None), &mut markers, &mut segs);
+    trade_marks::build_trade_geometry(&marks, &[], &ctx(None), &mut markers, &mut segs);
     let mut layer = UserDataLayer::new();
     layer.set(&[], &[], &[], &markers);
     let before = layer.pending.as_ref().unwrap().mk.clone();

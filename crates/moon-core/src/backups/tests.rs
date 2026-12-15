@@ -11,7 +11,11 @@ fn daily_wake_launches_compaction_and_all_backup_domains() {
     for generation in [None, Some(42), Some(43)] {
         calls.clear();
         launch_due_jobs_with(generation, |domain| calls.push(domain));
-        let mut expected = vec![DailyDomain::Settings, DailyDomain::OrderTraces];
+        let mut expected = vec![
+            DailyDomain::Settings,
+            DailyDomain::OrderTraces,
+            DailyDomain::ExitFills,
+        ];
         if let Some(generation) = generation {
             expected.push(DailyDomain::Strategy(generation));
         }
