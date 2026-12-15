@@ -30,10 +30,11 @@ permissions:
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
-  # Kept identical to build.yml's triggers. The diagnostic compile skips this audit-only schedule.
+  # build.yml's triggers minus `tags:`: a release tag points at a commit main's push already
+  # probed, and a tag-push probe would take a second macOS runner from the pool the release's
+  # own macOS build queues on. The diagnostic compile skips this audit-only schedule.
   schedule:
     - cron: "0 6 * * 1"
 
