@@ -107,7 +107,7 @@ fn lockfile_contract_jobs() -> Vec<(&'static str, String, &'static str)> {
     jobs
 }
 
-/// The compiling jobs that BLOCK a merge — the Windows `.exe` release gate, the `tests` gate, the
+/// The compiling jobs that BLOCK a merge — the Windows `.exe` gate, the `tests` gate, the
 /// `clippy` gate and the station's Linux gate — and so must neither be silently skipped nor
 /// downgraded to a probe. The diagnostic macOS job lives in another workflow and is not a gate.
 const GATING_JOBS: [&str; 4] = ["windows", TEST_JOB, "clippy", STATION_JOB];
@@ -519,6 +519,56 @@ fn the_gating_jobs_stay_gates_not_probes() {
                 line.trim()
             );
         }
+    }
+}
+
+/// An unconditional release build ties up a PR runner for LTO. A dev build on main stops
+/// warming the release cache, and uploading from the wrong profile loses the downloadable exe.
+#[test]
+fn windows_builds_the_dev_exe_only_on_pull_requests() {
+    let text = workflow_text();
+    let windows = job_body(&text, "windows").expect("Windows exe job");
+    let steps = || windows.chunk_by(|_, next| !next.starts_with("      - "));
+    let builds: Vec<_> = steps()
+        .filter_map(|step| {
+            let command = step[0]
+                .trim()
+                .strip_prefix("- run: ")
+                .filter(|command| command.starts_with("cargo build"))
+                .map(str::to_owned)
+                .or_else(|| run_command(step, "cargo build"))?;
+            let condition = step
+                .iter()
+                .find(|line| line.trim().starts_with("if:"))
+                .expect("each Windows build must select its event");
+            Some((normalize_if_condition(condition), command))
+        })
+        .collect();
+    assert_eq!(
+        builds,
+        [
+            (
+                "github.event_name == 'pull_request'".to_owned(),
+                "cargo build -p moon-ui-gpui --bin moonterminal --target x86_64-pc-windows-msvc".to_owned(),
+            ),
+            (
+                "github.event_name != 'pull_request'".to_owned(),
+                "cargo build -p moon-ui-gpui --bin moonterminal --release --target x86_64-pc-windows-msvc".to_owned(),
+            ),
+        ]
+    );
+    let upload = steps()
+        .find(|step| {
+            step[0]
+                .trim()
+                .starts_with("- uses: actions/upload-artifact@")
+        })
+        .expect("Windows exe upload");
+    for required in [
+        "name: moonterminal-windows-x86_64",
+        "path: target/x86_64-pc-windows-msvc/${{ github.event_name == 'pull_request' && 'debug' || 'release' }}/moonterminal.exe",
+    ] {
+        assert!(upload.iter().any(|line| line.trim() == required));
     }
 }
 
@@ -1406,7 +1456,7 @@ fn releases_build_the_exact_canonical_tag() {
             && text.contains("cancel-in-progress: false"),
         "release runs for the same canonical tag must not overlap"
     );
-    let macos = job_body(&text, "macos").expect("release.yml must keep the macOS job");
+    let macos = job_body(&text, "macos-slice").expect("release.yml must keep the macOS job");
     assert!(
         macos
             .iter()
@@ -1466,23 +1516,27 @@ fn the_macos_deployment_floor_matches_the_bundle_it_ships() {
     );
 }
 
-/// The arm64 binary travels between jobs as an artifact, so the matrix target, artifact name,
-/// staging path and packaging script must agree. Reintroducing an Intel target or joining slices
-/// would also violate the Apple-silicon-only release contract without otherwise invalidating YAML.
+/// A separate packaging job queues for another Mac. Keep the arm64 binary outside the build
+/// tree so freeing disk for hdiutil and retrying packaging cannot destroy the only copy.
 #[test]
-fn the_macos_arm64_binary_reaches_packaging_under_the_name_it_reads() {
+fn one_macos_runner_builds_and_packages_the_arm64_release() {
     let text = release_workflow_text();
-    let script = make_dmg_text();
+    let script = shell_code(&make_dmg_text());
     let slice = job_body(&text, "macos-slice").expect("release.yml must keep the slice job");
-    let packaging = job_body(&text, "macos").expect("release.yml must keep the packaging job");
+    let publish = job_body(&text, "publish").expect("release must publish the dmg");
     let has = |body: &[&str], want: &str| body.iter().any(|line| line.trim() == want);
-
+    let mac_jobs: Vec<_> = job_names(&text)
+        .into_iter()
+        .filter(|job| {
+            job_body(&text, job)
+                .expect("release job")
+                .iter()
+                .any(|line| line.trim().starts_with("runs-on:") && line.contains("macos-"))
+        })
+        .collect();
+    assert_eq!(mac_jobs, ["macos-slice"]);
     assert!(
-        has(&slice, "- arch: arm64") && has(&slice, "target: aarch64-apple-darwin"),
-        "the macOS matrix must build only the Apple silicon target"
-    );
-    assert!(
-        !slice.iter().any(|line| line.contains("x86_64")),
+        !has(&slice, "matrix:") && !slice.iter().any(|line| line.contains("x86_64")),
         "the release must not build an Intel macOS slice"
     );
     assert!(
@@ -1492,18 +1546,32 @@ fn the_macos_arm64_binary_reaches_packaging_under_the_name_it_reads() {
         "make-dmg.sh must package the staged arm64 binary directly, without an Intel slice or lipo join"
     );
     assert!(
-        has(&slice, "name: macos-slice-${{ matrix.arch }}")
-            && has(&slice, "path: stage/moonterminal-${{ matrix.arch }}"),
-        "the arm64 build must upload the file make-dmg.sh reads under its per-arch artifact name"
+        !script.contains("rm -rf stage"),
+        "make-dmg.sh must preserve the staged binary for another attempt"
     );
+    let mut steps = slice.iter().map(|line| line.trim());
+    for required in [
+        "run: cargo build -p moon-ui-gpui --bin moonterminal --release --locked --target aarch64-apple-darwin",
+        "mv target/aarch64-apple-darwin/release/moonterminal stage/moonterminal-arm64",
+        "rm -rf target",
+        "for attempt in 1 2 3; do",
+        "if bash .github/scripts/make-dmg.sh \"$RELEASE_TAG\"; then",
+        "exit 0",
+        "done",
+        "exit 1",
+        "name: macos",
+        "path: dist/MoonTerminal.dmg",
+    ] {
+        assert!(
+            steps.any(|line| line == required),
+            "missing or out of order: {required}"
+        );
+    }
     assert!(
-        has(&packaging, "pattern: macos-slice-*")
-            && has(&packaging, "merge-multiple: true")
-            && has(&packaging, "path: stage")
-            && packaging
-                .iter()
-                .any(|line| line.trim() == "test -f stage/moonterminal-arm64 ||"),
-        "packaging must download and require the arm64 artifact in the layout make-dmg.sh expects"
+        has(&publish, "name: macos")
+            && has(&publish, "path: dist/macos")
+            && has(&publish, "dist/macos/MoonTerminal.dmg"),
+        "publish must download the macos artifact and ship its dmg"
     );
 }
 
@@ -1903,10 +1971,11 @@ fn releases_ship_the_station_under_the_names_its_updater_reads() {
         "the publish job must download every station binary into dist/station"
     );
     assert!(
-        text.lines()
-            .any(|line| line.trim()
-                == "needs: [validate, windows, macos, station, linux, linux-smoke]"),
-        "publication must wait for the station binaries"
+        has(
+            &publish,
+            "needs: [validate, windows, macos-slice, station, linux, linux-smoke]"
+        ),
+        "publication must wait for the packaged terminal and station binaries"
     );
     assert_eq!(
         publish

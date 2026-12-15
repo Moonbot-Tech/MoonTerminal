@@ -41,6 +41,7 @@ name: release
 # What restores: the cache key includes the job id, so the `windows` job below shares a
 # key with build.yml's `windows` and warm-starts from what `main` wrote. The `macos-slice`
 # job does not — macos-probe.yml's job is `macos-probe` — so the arm64 build compiles cold.
+# It packages the .dmg on the same runner to avoid queuing for a second Mac.
 on:
   push:
     tags: ["v*"]
@@ -134,16 +135,10 @@ jobs:
           overwrite: true
 
   macos-slice:
-    name: macOS slice (${{ matrix.arch }})
+    name: macOS .dmg (Apple silicon)
     needs: validate
     runs-on: macos-15
-    # Build separately so packaging starts without a release build tree on its runner.
-    # Apple silicon only: the Intel slice was dropped because its cross-build does not fit the runner's memory.
-    strategy:
-      matrix:
-        include:
-          - arch: arm64
-            target: aarch64-apple-darwin
+    # Apple silicon only. The Intel cross-build does not fit the runner's memory.
     env:
       # Keep the compiler floor in agreement with LSMinimumSystemVersion in make-dmg.sh.
       MACOSX_DEPLOYMENT_TARGET: "11.0"
@@ -158,11 +153,11 @@ jobs:
         run: bash .github/scripts/free-macos-disk.sh
       - uses: dtolnay/rust-toolchain@1.97.1
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: false
-          key: ${{ matrix.target }}
+          key: aarch64-apple-darwin
       # The lockfile contract — see the header and build.yml.
       - name: Verify the committed lockfile agrees with the manifests
         run: cargo fetch --locked
@@ -171,48 +166,25 @@ jobs:
       - name: Assert the refresh moved MoonUI and nothing else
         run: bash .github/scripts/assert-only-moonui-moved.sh
       - name: Build release binary
-        run: cargo build -p moon-ui-gpui --bin moonterminal --release --locked --target ${{ matrix.target }}
-      - name: Stage the slice
+        run: cargo build -p moon-ui-gpui --bin moonterminal --release --locked --target aarch64-apple-darwin
+      - name: Stage the binary and free disk space for hdiutil
         run: |
           mkdir -p stage
-          mv target/${{ matrix.target }}/release/moonterminal stage/moonterminal-${{ matrix.arch }}
-      # The name make-dmg.sh reads, so packaging downloads the arm64 binary into `stage/` unchanged.
-      # Upload strips the executable bit; make-dmg.sh chmods the bundled copy that ships.
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-slice-${{ matrix.arch }}
-          path: stage/moonterminal-${{ matrix.arch }}
-          if-no-files-found: error
-          # Artifacts are immutable, so a re-run that already uploaded would 409 without this.
-          # Keep the artifact available for a packaging-only re-run after a flaked `hdiutil`.
-          overwrite: true
-
-  macos:
-    name: macOS .dmg (Apple silicon)
-    needs: [validate, macos-slice]
-    runs-on: macos-15
-    # Packages the arm64 binary built above into MoonTerminal.app and a distributable .dmg.
-    # This job compiles nothing, so `hdiutil` runs without a Rust build tree on the same disk.
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.validate.outputs.commit }}
-          fetch-depth: 0
-      # `merge-multiple` puts the arm64 binary at `stage/moonterminal-arm64`, as make-dmg.sh expects.
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: macos-slice-*
-          merge-multiple: true
-          path: stage
-      # `download-artifact` only warns when no artifact matches; fail here with the real problem.
-      - name: Check the arm64 build arrived
-        run: |
-          test -f stage/moonterminal-arm64 ||
-            { echo "the macos-slice-arm64 artifact is missing" >&2; exit 1; }
+          mv target/aarch64-apple-darwin/release/moonterminal stage/moonterminal-arm64
+          rm -rf target
+      # Retry transient hdiutil failures here so a re-run does not have to rebuild the binary.
       - name: Package .app + .dmg
         env:
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
-        run: bash .github/scripts/make-dmg.sh "$RELEASE_TAG"
+        run: |
+          for attempt in 1 2 3; do
+            echo "Packaging attempt $attempt of 3"
+            if bash .github/scripts/make-dmg.sh "$RELEASE_TAG"; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then sleep 5; fi
+          done
+          exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: macos
@@ -437,7 +409,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [validate, windows, macos, station, linux, linux-smoke]
+    needs: [validate, windows, macos-slice, station, linux, linux-smoke]
     runs-on: ubuntu-latest
     # The human gate on shipping. The `release` environment has required reviewers, so this whole
     # job - draft upload, digest verification, publication - waits until one of them approves the
@@ -450,9 +422,7 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.commit }}
           fetch-depth: 0
-      # By name, not "everything": a bare download would also pull the intermediate macOS build
-      # artifact onto this runner. It could never be PUBLISHED — `files:` below is an explicit
-      # list — but naming what this job consumes keeps the release's inputs readable.
+      # Download only the release inputs, leaving the Linux smoke diagnostics behind.
       - uses: actions/download-artifact@v8
         with:
           name: windows

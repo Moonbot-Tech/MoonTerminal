@@ -4,7 +4,7 @@ permissions:
   contents: read
 
 # Seven jobs, all of which gate a merge:
-#   Windows .exe — the real release binary, uploaded as an artifact.
+#   Windows .exe — uploads a dev build on pull requests and a release build otherwise.
 #   Tests        — `cargo nextest run --workspace` plus doc-tests. Blocking: a red suite is a red PR.
 #   Clippy       — `cargo clippy --workspace --all-targets --locked -- -D warnings`. Blocking.
 #   Station      — the headless station for Linux (static musl): build, test and clippy of
@@ -106,12 +106,17 @@ jobs:
       - name: Assert the refresh moved MoonUI and nothing else
         shell: bash
         run: bash .github/scripts/assert-only-moonui-moved.sh
+      # Skip the expensive release link on PRs. Main still warms the release workflow's cache.
+      - name: Build dev binary
+        if: github.event_name == 'pull_request'
+        run: cargo build -p moon-ui-gpui --bin moonterminal --target x86_64-pc-windows-msvc
       - name: Build release binary
+        if: github.event_name != 'pull_request'
         run: cargo build -p moon-ui-gpui --bin moonterminal --release --target x86_64-pc-windows-msvc
       - uses: actions/upload-artifact@v7
         with:
           name: moonterminal-windows-x86_64
-          path: target/x86_64-pc-windows-msvc/release/moonterminal.exe
+          path: target/x86_64-pc-windows-msvc/${{ github.event_name == 'pull_request' && 'debug' || 'release' }}/moonterminal.exe
           if-no-files-found: error
 
   tests:
@@ -120,10 +125,7 @@ jobs:
     if: github.event_name != 'schedule'
     # A gate, not a probe: no `continue-on-error`, so a red suite is a red PR.
     #
-    # Its own job rather than a step in the .exe job, because that one builds
-    # `--release` and this one the `dev` profile — separate target dirs, so
-    # bolting it on would serialise a second full compile onto the exe job
-    # instead of running beside it.
+    # Keep test results independent of the .exe upload and the release link on main.
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.97.1

@@ -2,9 +2,8 @@
 # Package the staged macOS arm64 binary into MoonTerminal.app and a distributable .dmg.
 # Runs on the macos-15 runner (native tools: sips, iconutil, codesign, hdiutil, lipo).
 #
-# release.yml compiles the binary in its arm64 matrix job and downloads its artifact into `stage/`.
-# Assemble the bundle directly inside the DMG staging root and delete inputs once consumed to keep
-# runner disk use low.
+# release.yml moves the binary to stage/ before deleting the build tree. Keep that input
+# across retries and rebuild only dist/ so a failed image never contaminates the next attempt.
 set -euo pipefail
 
 BIN_ARM64="stage/moonterminal-arm64"
@@ -30,8 +29,6 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 EXE="$APP/Contents/MacOS/moonterminal"
 cp "$BIN_ARM64" "$EXE"
 chmod +x "$EXE"
-# The binary now lives inside the app; the staged copy would only consume runner disk.
-rm -rf stage
 
 # Build a multi-resolution .icns from the single PNG app icon.
 ICONSET="dist/AppIcon.iconset"
