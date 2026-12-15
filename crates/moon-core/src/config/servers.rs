@@ -188,6 +188,10 @@ pub struct ServerConfig {
     /// seed for [`ServerConfig::transport`].
     #[serde(default)]
     pub key: Secret,
+    /// A replacement of [`ServerConfig::key`] no connection has confirmed yet; `None` at rest.
+    /// Written to `servers.enc` through `ServerEntry`, never through this struct.
+    #[serde(skip)]
+    pub replacement_key: Option<Secret>,
     /// The Connections row's hand-typed `host`, `host:port` or `:port`, laid over the key's
     /// endpoint (`config::target_from_key`); empty follows the key. Kept as typed, like the key, so
     /// an invalid entry survives Save and is reported rather than silently dropped

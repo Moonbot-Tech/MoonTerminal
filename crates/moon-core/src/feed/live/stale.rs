@@ -72,6 +72,8 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::SetLeverage { .. }
         | CoreCmd::PanicSellMarket { .. }
         | CoreCmd::TurnOrderPanicSell { .. }
+        // Marked late, it changes which orders a bulk move pressed meanwhile takes.
+        | CoreCmd::SetClickImmunity { .. }
         | CoreCmd::MarketSellPosition { .. }
         | CoreCmd::LimitClosePosition { .. }
         | CoreCmd::MarketSellToken { .. }
@@ -89,6 +91,9 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::RestartProcess
         // Restarts the core into another mode: as late and unseen as a restart.
         | CoreCmd::SetExtremeMemoryMode(_)
+        // Its sender decides the outcome by the connections that follow at once; a late delivery
+        // would change the key after that decision, behind every terminal's back.
+        | CoreCmd::ChangeConnectionKey { .. }
         // Reloads the core's whole market list: as late and unseen as a mode switch.
         | CoreCmd::SetSpotCurrency(_)
         // Moves the core to another book: a late one lands on positions the operator never saw.
@@ -114,7 +119,9 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         CoreCmd::Watchdog(cmd) => cmd.tracked_action().is_some(),
         // A switch moves where the core takes its trades from; a refresh changes nothing.
         CoreCmd::MoonStreamer(cmd) => cmd.is_live_action(),
-        CoreCmd::SetMarket { .. }
+        // A late check still only reads what is published.
+        CoreCmd::CheckTestBuild
+        | CoreCmd::SetMarket { .. }
         | CoreCmd::EditStrategyFields { .. }
         | CoreCmd::DeleteStrategy { .. }
         | CoreCmd::DeleteStrategyIfUnchanged { .. }

@@ -925,6 +925,22 @@ impl SessionManager {
         self.send_core_cmd(core, CoreCmd::JoinSells { market, short }, "join sells")
     }
 
+    /// Set or clear the click-immunity mark of one order, or of every placed order of a market.
+    ///
+    /// Which moves skip a marked order is the core's rule; nothing here blocks one.
+    pub fn set_click_immunity(
+        &self,
+        core: CoreId,
+        target: crate::feed::ImmunityTarget,
+        on: bool,
+    ) -> Result<()> {
+        self.send_core_cmd(
+            core,
+            CoreCmd::SetClickImmunity { target, on },
+            "click immunity",
+        )
+    }
+
     /// Split the specific sell order selected from a line or row into `parts`.
     /// Values below two are ignored before the command reaches the feed.
     pub fn split_order(&self, core: CoreId, uid: u64, parts: i32) -> Result<()> {
@@ -1185,6 +1201,9 @@ impl SessionManager {
     /// Move an order's stop or take-profit line by dragging it on the chart. The absolute `price`
     /// sets SL or TS to a fixed-price stop, or sets take profit to an absolute price; the other
     /// stops are preserved. A non-positive `price` is ignored.
+    ///
+    /// A stop-loss the core refuses or does not confirm comes back as an
+    /// `EngineActionKind::MoveStopLoss` failure; see `feed::trade::stop_move`.
     pub fn move_order_stop_price(
         &self,
         core: CoreId,
@@ -1372,6 +1391,56 @@ impl SessionManager {
             CoreCmd::SetExtremeMemoryMode(on),
             "set extreme memory mode",
         )
+    }
+
+    /// Ask a core to replace its connection key `current` with `replacement`. For a connected core:
+    /// the feed drops the request when it cannot leave at once.
+    ///
+    /// No answer ever arrives: the core's listener restarts on the new key, or — an older core, or
+    /// one that itself connects to another core — nothing happens. The caller stores both keys
+    /// first and decides by connecting (`ServerConfig::replacement_key`).
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued; `Err` for a command channel that did not accept it.
+    pub fn change_connection_key(
+        &self,
+        core: CoreId,
+        current: crate::config::Secret,
+        replacement: crate::config::Secret,
+    ) -> Result<()> {
+        self.send_core_cmd(
+            core,
+            CoreCmd::ChangeConnectionKey {
+                current,
+                replacement,
+            },
+            "change the connection key",
+        )
+    }
+
+    /// Ask a core to look for the latest test build now (MoonBot 7.73 N8+) instead of waiting for
+    /// its hourly check.
+    ///
+    /// The core's own report is the gate, not its version number: only a build that knows the
+    /// request sends a discovery state, and a replaced core process drops it. A core already
+    /// checking is left alone — its answer is on the way.
+    ///
+    /// Args:
+    ///     core: Core to ask.
+    ///
+    /// Returns:
+    ///     `Ok` once the request is queued; the result lands in `CoreData::core_test_build`.
+    pub fn check_core_test_build(&self, core: CoreId) -> Result<()> {
+        let data = self
+            .store
+            .core(core)
+            .ok_or_else(|| anyhow!("no such core"))?;
+        if !data.can_check_test_build() {
+            return Err(anyhow!(
+                "core {core} is not connected, reports no test builds, or is already checking"
+            ));
+        }
+        self.send_core_cmd(core, CoreCmd::CheckTestBuild, "check test build")
     }
 
     /// Ask a core for the order lines its chart still keeps on one market (MoonBot 7.73 N5+).

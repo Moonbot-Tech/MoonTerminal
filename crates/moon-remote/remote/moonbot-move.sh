@@ -28,6 +28,12 @@
 #                                                 core has no file for that day, and
 #                                                 `LOGDAY_TOO_BIG=<bytes>` when it is over the limit
 #   retarget <instance dir> <new udp port>      — move the marker and its recorded firewall rule
+#   open-udp <udp port> <udp port to open>      — admit another UDP port of the located core (its
+#                                                 trade-stream server) in the firewall the way its
+#                                                 MoonProto port is admitted; OPEN_UDP= tells what
+#                                                 that took: opened, already, none (nothing on the
+#                                                 server closes it) or other (a firewall that is
+#                                                 not ufw closes it, and stays untouched)
 #   mb      <instance dir> <arguments…>         — one command of the core's own CLI; stdin passes
 #                                                 through; runs as the account the core runs as
 #   remove  <instance dir>                      — stop and delete an instance this script made
@@ -457,6 +463,31 @@ ufw_delete_marked() {
     if grep -qx ufw6 "$1"; then
         ufw_delete_family "$2" 6 "$3"
     fi
+}
+
+# Delete the allows of the extra ports marker $1 records for instance $2 (`ufw4 <port>` lines).
+ufw_delete_extra() {
+    for extra in $(sed -n 's/^ufw\([46]\) \([0-9][0-9]*\)$/\1:\2/p' "$1"); do
+        ufw_delete_family "${extra#*:}" "${extra%%:*}" "$2"
+    done
+}
+
+# Whether a firewall other than ufw closes ports by default: an input hook that drops what it did
+# not admit, by its policy or by a rule without conditions (firewalld, a cloud image's iptables
+# rules, a ruleset written by hand). A rule for one port or address list is not one.
+input_filtered() {
+    if command -v iptables >/dev/null 2>&1 &&
+        LC_ALL=C iptables -S INPUT 2>/dev/null |
+        grep -q -E '^-P INPUT DROP|^-A INPUT (-i [^ ]+ )?-j (DROP|REJECT)( |$)'; then
+        return 0
+    fi
+    command -v nft >/dev/null 2>&1 || return 1
+    nft list ruleset 2>/dev/null | awk '
+        /^[[:space:]]*chain / { input = 0 }
+        /hook input / { input = 1; if (/policy drop/) found = 1; next }
+        input && /^[[:space:]]*(counter packets [0-9]+ bytes [0-9]+ )?(drop|reject)/ { found = 1 }
+        END { exit !found }
+    '
 }
 
 # The running systemd's major version, 0 when it cannot be read.
@@ -1438,6 +1469,31 @@ retarget)
     rm -f -- "$kept"
     printf 'RETARGET_OK=%s\n' "$p"
     ;;
+open-udp)
+    validate_port "${1:-}"
+    core_port=$p
+    validate_port "${2:-}"
+    locate_port "$core_port" || { echo "No core is installed for UDP $core_port" >&2; exit 1; }
+    if ! ufw_active; then
+        if input_filtered; then echo OPEN_UDP=other; else echo OPEN_UDP=none; fi
+        exit 0
+    fi
+    result=opened
+    if ufw_has_v4 "$p" && { ! ufw_ipv6 || ufw_has_v6 "$p"; }; then
+        result=already
+    fi
+    ufw_open "$p" "$dir"
+    # Recorded beside the core's own port, so `remove` closes it too. A core installed by hand has
+    # no marker and is never removed by this script; the rule's comment names it.
+    if test -f "$dir/$marker"; then
+        for family in 4 6; do
+            case $family in 4) made=$new_ufw4 ;; *) made=$new_ufw6 ;; esac
+            test "$made" = 0 || grep -qx "ufw$family $p" "$dir/$marker" ||
+                echo "ufw$family $p" >> "$dir/$marker"
+        done
+    fi
+    echo "OPEN_UDP=$result"
+    ;;
 mb)
     dest=$(resolve_dir "$1")
     shift
@@ -1524,6 +1580,7 @@ remove)
     # Only rules this move opened go: either port family may have been open before it.
     if ufw_active; then
         ufw_delete_marked "$dest/$marker" "$port" "$dest"
+        ufw_delete_extra "$dest/$marker" "$dest"
     fi
     # Never fails: a rule reload that breaks for other cores must not leave this one half-removed.
     egress_undo "$unit"

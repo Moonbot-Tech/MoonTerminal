@@ -645,6 +645,7 @@ pub(super) fn drain_commands(
     market_probes: &mut super::market_probes::MarketProbes,
     trace_asks: &mut Vec<i64>,
     report_tickets: &mut ReportRowTickets,
+    stop_moves: &mut trade::StopMoves,
     ready_since: Option<std::time::Instant>,
     strategy_proof: crate::automation::StrategyProofs<'_>,
 ) -> CommandDrain {
@@ -1066,15 +1067,15 @@ pub(super) fn drain_commands(
                 *orders_mutated = true;
             }
             Ok(CoreCmd::SetOrderStop { uid, kind, on }) => {
-                trade::set_order_stop(client, server.id, uid, kind, on);
+                trade::set_order_stop(client, server.id, uid, kind, on, stop_moves);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::MoveOrderStopPrice { uid, kind, price }) => {
-                trade::move_order_stop_price(client, server.id, uid, kind, price);
+                trade::move_order_stop_price(client, server.id, uid, kind, price, stop_moves);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::UpdateOrderStopsForm { uid, form }) => {
-                order_edit::update_order_stops_form(client, server.id, uid, form);
+                order_edit::update_order_stops_form(client, server.id, uid, form, stop_moves);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::SetReportRowsDeleted {
@@ -1137,6 +1138,10 @@ pub(super) fn drain_commands(
             }
             Ok(CoreCmd::TurnOrderPanicSell { uid, on }) => {
                 trade::turn_order_panic_sell(client, server.id, uid, on);
+                *orders_mutated = true;
+            }
+            Ok(CoreCmd::SetClickImmunity { target, on }) => {
+                trade::set_click_immunity(client, server.id, target, on);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::MarketSellPosition { market }) => {
@@ -1299,6 +1304,26 @@ pub(super) fn drain_commands(
                     }
                 }
             }
+            Ok(CoreCmd::ChangeConnectionKey {
+                current,
+                replacement,
+            }) => {
+                // Neither result is reported back: the sender reads the outcome from the connection,
+                // which a core that takes the key drops. The error names no key.
+                match client
+                    .settings()
+                    .request_key_change(current.expose(), replacement.expose())
+                {
+                    Ok(()) => log::info!(
+                        "core {} connection key change requested",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => log::warn!(
+                        "core {} connection key change not sent: {error}",
+                        crate::feed::core_label(server.id)
+                    ),
+                }
+            }
             Ok(CoreCmd::MoonStreamer(cmd)) => {
                 moon_streamer::send(client, crate::feed::core_label(server.id), cmd, tx);
             }
@@ -1433,6 +1458,32 @@ pub(super) fn drain_commands(
                         "core {} update_version sent",
                         crate::feed::core_label(server.id)
                     );
+                }
+            }
+            Ok(CoreCmd::CheckTestBuild) => {
+                // Queued, not answered: the state it starts arrives as `TestUpdateChanged`. Sent
+                // only to a core this client holds a discovery state of, which is how a core says
+                // it knows the request at all.
+                let knows = client
+                    .snapshot()
+                    .is_some_and(|snap| snap.settings().test_update.is_some());
+                let sent = if knows {
+                    client
+                        .settings()
+                        .check_test_update()
+                        .map_err(|error| error.to_string())
+                } else {
+                    Err("the core reported no test-build state (needs MoonBot 7.73 N8)".into())
+                };
+                match sent {
+                    Ok(()) => log::info!(
+                        "core {} test build check requested",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => log::warn!(
+                        "core {} test build check not sent: {error}",
+                        crate::feed::core_label(server.id)
+                    ),
                 }
             }
             Ok(CoreCmd::TestProblem { text }) => {

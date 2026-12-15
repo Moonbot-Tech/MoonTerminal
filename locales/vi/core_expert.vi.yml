@@ -35,7 +35,7 @@ core_expert.plan: "Tham số sẽ đổi: %{params} · core: %{cores}"
 core_expert.plan_skipped: "không có trang: %{n} — sẽ bỏ qua"
 # --- Page body: a page not projected, or not drawn yet. ---
 core_expert.page_todo: "Trang này chưa được chuyển. Khung đã có: các tab, chế độ chuyên gia và gửi khi bấm OK."
-core_expert.page_absent: "Các cài đặt này không đi qua dây: khóa API, mật khẩu và giấy phép nằm ngoài phần an toàn. Điều khiển của trang bị khóa; OK vẫn gửi phần còn lại của trang cài đặt core."
+core_expert.page_absent: "Khóa API chỉ hiển thị để đọc. Khóa bí mật, mật khẩu và giấy phép không đi qua dây: chúng nằm ngoài phần an toàn. Các điều khiển còn lại của trang bị khóa; OK vẫn gửi phần còn lại của trang cài đặt core."
 
 # --- "Основные" page: rows Moonbot draws that the compact popup has no counterpart for. ---
 core_expert.gen_analyze_on_start: "Phân tích coin khi khởi động"

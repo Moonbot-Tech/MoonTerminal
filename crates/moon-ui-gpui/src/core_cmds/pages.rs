@@ -17,6 +17,8 @@ mod update;
 pub(super) use addr::{address_port, valid_address};
 
 use crate::backend::core_cmds::{CmdPhase, CoreFacts, MenuForm};
+use crate::backend::key_change::{KeyNotice, KeyTone};
+use crate::controls::exchange_key::CoreKey;
 use moon_remote::core_cmds::{Cmd, LogLines};
 use moon_remote::core_new::CoreState;
 use rust_i18n::t;
@@ -35,6 +37,12 @@ pub(super) struct ViewState {
     pub confirm: Option<Confirm>,
     pub service_attempted: bool,
     pub elapsed: String,
+    /// The public exchange key the core trades with now; the write boxes never take it.
+    pub exchange_key: CoreKey,
+    /// How the core's connection-key change stands, if there is one.
+    pub key_notice: Option<KeyNotice>,
+    /// Why the core's connection key cannot be changed now.
+    pub key_blocked: Option<String>,
 }
 
 /// A pending explicit confirmation, never a queued server command.
@@ -47,6 +55,8 @@ pub(super) enum Confirm {
     },
     /// Bind the core to this outgoing address (`None`: the primary one), restarting it.
     Egress(Option<std::net::Ipv4Addr>),
+    /// Give the core a new connection key, cutting off every client that holds the old one.
+    ChangeKey,
 }
 
 /// User intent; only the window turns an intent into a backend request.
@@ -66,6 +76,12 @@ pub(super) enum Action {
     ShowKey,
     HideKey,
     CopyKey,
+    /// Offer the key change for confirmation.
+    ChangeKey,
+    /// Send the new key to the station.
+    KeyToStation,
+    /// Put a finished key change's notice away.
+    KeyDismiss,
     OpenUpdates,
     AddLogin,
     /// Pick an outgoing address; it is applied only through its confirmation.
@@ -138,6 +154,8 @@ pub(super) enum Block {
     /// is the current one, and whether it can be picked.
     EgressChoices(Vec<(Option<std::net::Ipv4Addr>, String, bool, bool)>),
     Buttons(Vec<Button>),
+    /// The public exchange key in use now.
+    CurrentKey,
     Keys,
     Secret,
     Address,
@@ -196,6 +214,7 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
     if let Some(mut page) = errors::build(facts, view) {
         if page.kind == Kind::Failed && matches!(view.cmd, Cmd::ApiKeys | Cmd::MoonProtoAddress) {
             let valid = if view.cmd == Cmd::ApiKeys {
+                page.body.push(Block::CurrentKey);
                 page.body.push(Block::Keys);
                 view.key_filled && view.secret_filled
             } else {
@@ -208,10 +227,16 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
                 }
             }
         }
+        // The key page's own failure is about showing the key; a change under way outlives it.
+        if view.cmd == Cmd::ConnectionKey {
+            mpkey::push_change(&mut page, view);
+        }
         return page;
     }
     match view.cmd {
-        Cmd::Status => status::build(facts, view),
+        // The stream port is opened from the Moon Streamer block and has no page here; were this
+        // window ever pointed at it, the status page is the one that names the core and its server.
+        Cmd::Status | Cmd::OpenStreamPort => status::build(facts, view),
         Cmd::RetryLogin => retry::build(facts, view),
         // The day pull lives on the Log tab and has no page here; were this window ever pointed at
         // it, the log page is the one that tells the user where they are.
@@ -263,7 +288,7 @@ fn exchange_name(facts: &CoreFacts) -> String {
 /// The dictionary heading for a command, also used when an error replaces its page.
 pub(super) fn title(cmd: Cmd) -> &'static str {
     match cmd {
-        Cmd::Status => "core_cmds.status.title",
+        Cmd::Status | Cmd::OpenStreamPort => "core_cmds.status.title",
         Cmd::RetryLogin => "core_cmds.retry.title",
         Cmd::Log | Cmd::LogDay => "core_cmds.log.title",
         Cmd::Restart => "core_cmds.service.restart_title",

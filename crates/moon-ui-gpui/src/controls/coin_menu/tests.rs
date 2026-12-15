@@ -19,6 +19,9 @@ fn shared_menu_mutations_revalidate_before_their_first_side_effect() {
         ("\"coin-order-split\"", "b.session.split_order("),
         ("\"coin-order-split-n\"", "b.session.split_order("),
         ("\"coin-order-cancel\"", "b.session.cancel_order("),
+        ("\"coin-order-immune\"", ".set_click_immunity("),
+        ("\"coin-order-immune-all\"", ".set_click_immunity("),
+        ("\"coin-order-immune-clear\"", ".set_click_immunity("),
     ];
 
     for (key, side_effect) in cases {
@@ -259,6 +262,7 @@ fn market_facts() -> MenuFacts<(), Result<(), &'static str>> {
         screener_copy: false,
         blacklist: true,
         force_cancel: ForceCancelGate::NotEligible,
+        immune: None,
         server_auto: false,
     }
 }
@@ -380,6 +384,8 @@ fn plan_chart_sell_line_splits_behind_own_separator() {
             Split(23, 3),
             Split(23, 7),
             Sep,
+            Immunity(23, None),
+            Sep,
             CoinReport,
             Compare,
             CopyTicker,
@@ -401,6 +407,8 @@ fn plan_chart_sell_line_splits_behind_own_separator() {
             JoinSells,
             Sep,
             Split(23, 3),
+            Sep,
+            Immunity(23, None),
             Sep,
             CoinReport,
             Compare,
@@ -431,6 +439,8 @@ fn plan_chart_buy_line_cancel_after_separator_no_filter() {
             OrderEdit(23),
             Sep,
             Cancel(23),
+            Sep,
+            Immunity(23, None),
             Sep,
             CoinReport,
             Compare,
@@ -525,6 +535,8 @@ fn plan_orders_table_row() {
             Sep,
             Cancel(23),
             Sep,
+            Immunity(23, None),
+            Sep,
             CoinReport,
             Compare,
             CopyTicker,
@@ -604,6 +616,7 @@ fn plan_never_leading_trailing_or_double_separator() {
                     screener_copy: has(16),
                     blacklist: has(32),
                     force_cancel,
+                    immune: has(64).then_some(true),
                     server_auto: has(64),
                 });
                 assert_ne!(slots.first(), Some(&Sep));
@@ -766,4 +779,30 @@ fn force_cancel_sends_only_from_the_checked_answer() {
         !source.contains(".cancel_order("),
         "never the ordinary cancel"
     );
+}
+
+/// The immunity submenu follows any clicked order, a waiting trigger without a mark of its own
+/// included; a click on a bare coin gets none.
+///
+/// Mutation: plan it without an order (a Screener row would mark orders it does not name), or only
+/// for an order that has a mark (a trigger line would hide the way to mark the grid around it).
+#[test]
+fn plan_immunity_follows_the_clicked_order() {
+    let own = |order, immune| {
+        plan(&MenuFacts {
+            surface: CoinMenuOrigin::ChartLine,
+            order,
+            immune,
+            ..market_facts()
+        })
+        .into_iter()
+        .filter(|slot| matches!(slot, Immunity(..)))
+        .collect::<Vec<_>>()
+    };
+    for order in [Order::Sell(23), Order::Buy(23), Order::Table(23)] {
+        for immune in [Some(true), Some(false), None] {
+            assert_eq!(own(Some(order), immune), [Immunity(23, immune)]);
+        }
+    }
+    assert!(own(None, Some(true)).is_empty());
 }

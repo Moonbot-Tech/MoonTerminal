@@ -233,6 +233,26 @@ pub struct ServerEntry {
     /// Beside the override it qualifies, so the station push reads both from one file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub endpoint_to_station: bool,
+    /// The replacement key of an undecided key change; see `ServerConfig::replacement_key`. A field
+    /// of its own rather than a new meaning for `key`: a build that does not know it skips it and
+    /// keeps dialing the last key that worked. Not written at rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_key: Option<Secret>,
+}
+
+impl ServerEntry {
+    /// The entry that stores `server`. The one constructor behind every write of `servers.enc`:
+    /// a writer that left a field out would drop a key from the only file that holds it.
+    pub fn of(server: &servers::ServerConfig) -> Self {
+        Self {
+            uid: server.uid,
+            name: server.name.clone(),
+            key: server.key.clone(),
+            endpoint_override: server.endpoint_override.clone(),
+            endpoint_to_station: server.endpoint_to_station,
+            replacement_key: server.replacement_key.clone(),
+        }
+    }
 }
 
 /// Telegram bot credentials, pairing, and preferences stored only in `servers.enc`.

@@ -85,6 +85,10 @@ pub(super) struct PendingOrderDrag {
     kind: LineKind,
     price: f32,
     started: Instant,
+    /// `CoreData::stop_moves_failed` at the release. Once it moves, the core refused a stop move or
+    /// never confirmed one, and a stop line previewed at its drop price would show a stop that is
+    /// not there.
+    stop_moves_failed: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1239,8 +1243,10 @@ impl ChartPanel {
         {
             let b = self.backend.read(cx);
             if let Some(core_st) = b.session.store().core(pending.core) {
+                let stop_failed = pending.kind == LineKind::Stop
+                    && core_st.stop_moves_failed != pending.stop_moves_failed;
                 match core_st.order_lines.order_state(pending.uid) {
-                    Some(state) if state.active => {
+                    Some(state) if state.active && !stop_failed => {
                         if let Some(price) = core_st
                             .order_lines
                             .current_line_price(pending.uid, pending.kind)
@@ -1501,12 +1507,20 @@ impl ChartPanel {
             }
         });
         if sent {
+            let stop_moves_failed = self
+                .backend
+                .read(cx)
+                .session
+                .store()
+                .core(drag.core)
+                .map_or(0, |data| data.stop_moves_failed);
             self.pending_order_drag = Some(PendingOrderDrag {
                 core: drag.core,
                 uid: drag.uid,
                 kind: drag.kind,
                 price: drag.current_price as f32,
                 started: Instant::now(),
+                stop_moves_failed,
             });
             self.apply_order_visual(cx);
             self.arm_order_drag_preview_timeout(cx);

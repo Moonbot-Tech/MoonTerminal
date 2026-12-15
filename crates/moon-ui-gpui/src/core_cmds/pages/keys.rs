@@ -13,6 +13,7 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
         .block(Block::Text(
             t!("core_cmds.keys.sub", exchange = exchange_name(facts)).to_string(),
         ))
+        .block(Block::CurrentKey)
         .block(Block::Keys);
     if matches!(phase(facts, view), CmdPhase::Done) {
         page.body.push(Block::State(

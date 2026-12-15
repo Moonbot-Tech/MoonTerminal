@@ -10,7 +10,11 @@ use rust_i18n::t;
 
 use moon_core::feed::{
     CoreMoonStreamer, MoonStreamerListener, MoonStreamerReception, MoonStreamerReport,
+    MoonStreamerSource,
 };
+use moon_remote::core_cmds::PortAdmission;
+
+use crate::backend::core_cmds::{CmdError, StreamPortState};
 
 /// How a status line reads, mapped to the palette at draw time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +119,68 @@ pub(crate) fn distribution_line(state: &CoreMoonStreamer) -> (Tone, String) {
             t!("moon_streamer.tx.unknown", code = code).to_string(),
         ),
     }
+}
+
+/// Whether the block warns that this core gains nothing from the common streamer: a Linux core is
+/// a trading server, and one left without a stream sees no trades at all. The user's own server
+/// is what such a core is meant to take, so it draws no warning.
+pub(crate) fn warns_linux_common(state: &CoreMoonStreamer, linux: bool) -> bool {
+    linux && matches!(state.source, MoonStreamerSource::Common)
+}
+
+/// The line about the stream port in the server's firewall.
+///
+/// Args:
+///     access: Whether the terminal can enter the core's server and open the port itself.
+///     state: How an asked-for opening stands.
+///     port: The UDP port the core reports for its stream.
+///     ping_seen: Whether a check from outside has reached the port.
+///
+/// Returns:
+///     The line, or `None` when the port has been reached and the terminal could do nothing for
+///     it anyway.
+pub(crate) fn port_line(
+    access: bool,
+    state: &StreamPortState,
+    port: u16,
+    ping_seen: bool,
+) -> Option<(Tone, String)> {
+    if !access {
+        return (!ping_seen).then(|| {
+            (
+                Tone::Muted,
+                t!("moon_streamer.port.by_hand", port = port).to_string(),
+            )
+        });
+    }
+    let (tone, text) = match state {
+        StreamPortState::Idle => (Tone::Muted, t!("moon_streamer.port.hint", port = port)),
+        StreamPortState::Running => (Tone::Muted, t!("moon_streamer.port.opening", port = port)),
+        StreamPortState::Done(PortAdmission::Opened) => {
+            (Tone::Good, t!("moon_streamer.port.opened", port = port))
+        }
+        StreamPortState::Done(PortAdmission::AlreadyOpen) => {
+            (Tone::Good, t!("moon_streamer.port.already", port = port))
+        }
+        StreamPortState::Done(PortAdmission::NoFirewall) => (
+            Tone::Muted,
+            t!("moon_streamer.port.no_firewall", port = port),
+        ),
+        StreamPortState::Done(PortAdmission::OtherFirewall) => (
+            Tone::Warn,
+            t!("moon_streamer.port.other_firewall", port = port),
+        ),
+        StreamPortState::Failed(error) => (
+            Tone::Bad,
+            match error {
+                CmdError::Ssh(_) | CmdError::Timeout => t!("core_cmds.error.ssh"),
+                CmdError::NoCore { port } => t!("core_cmds.error.no_core", port = port),
+                CmdError::NotOurs => t!("core_cmds.error.refused"),
+                CmdError::Refused(reason) => t!("core_cmds.error.failed", reason = reason),
+            },
+        ),
+    };
+    Some((tone, text.to_string()))
 }
 
 /// The Core Status badge: its tone, and the words it carries when something is wrong.

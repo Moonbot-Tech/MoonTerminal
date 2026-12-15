@@ -61,6 +61,7 @@ key space — splitting into files is purely organisational, by UI area:
 | `core_expert.<lang>.yml`     | the Core settings — expert mode window (Moonbot tabs, page states) |
 | `core_move.<lang>.yml`       | a core moved onto a Linux server: its steps, outcomes, the card button |
 | `core_cmds.<lang>.yml`       | Linux core commands: menu, login banner, command window and results |
+| `key_change.<lang>.yml`      | replacing a core's connection key: the command window's key page and the core card |
 | `moon_streamer.<lang>.yml`   | the Moon Streamer block on the core settings' General page: reception, distribution, status |
 | `connect_wizard.<lang>.yml`  | the connect wizard: a new core, a move, a core by its key, Moonbot for Windows |
 | `sounds.<lang>.yml`          | own sounds: the folder block on the Trade sounds tab, the Sound not found toast, the no file mark |

@@ -229,6 +229,8 @@ pub struct CoreExpertView {
     page_behind: bool,
     /// The report counters last drawn, as raw bits; see the gate in the sync.
     seen_profit: Option<(u64, i32, u64, i32)>,
+    /// The public API key the anchor last reported, as the Login page draws it.
+    seen_exchange_key: crate::controls::exchange_key::CoreKey,
     /// The anchor's `core_config_edit_rev` last drawn: the store bumps it on every verdict of a
     /// write, including a give-up that moves no data revision, and the banner drawn from that
     /// row has no other way to be repainted.
@@ -361,6 +363,7 @@ impl CoreExpertView {
             seen_rev: 0,
             page_behind: false,
             seen_profit: None,
+            seen_exchange_key: Default::default(),
             seen_edit_rev: 0,
             page_asked: None,
             diff_key: Vec::new(),

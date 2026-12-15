@@ -1041,6 +1041,29 @@ lands in no on-screen figure, so a dollar-pegged quote costs not a single
 re-query. Expiry is still visible as a smaller set of rates, so the cut-off
 still reaches the screen in time.
 
+## Replacing a core's connection key
+
+The terminal makes the new key itself (`config::replacement_for`): the same address, port and
+transport mode as the present package, so only the key differs. The core never confirms a change, so
+the outcome is decided by connecting. Meanwhile `ServerConfig::key` stays the last CONFIRMED key and
+`ServerConfig::replacement_key` sits beside it, both in `servers.enc` only. A terminal that does not
+know the second field still reads the core and its confirmed key.
+
+- **Storing comes first.** The pair is on disk before anything is sent. `ServerEntry::of` is the one
+  constructor behind every write of `servers.enc`, and a Settings draft never owns an open change:
+  Save takes it from the saved config (`backend::key_change::keep_open_changes`).
+- **The session picks the key to dial** (`session/key_dial.rs`): the replacement while one is stored,
+  unless `dial_confirmed_key` says otherwise. So a restarted terminal tries the likelier key first.
+- **`backend::key_change` drives it** on a connected core: ask (`CoreCmd::ChangeConnectionKey`), and
+  keep the connection that carried the request. Still up after the request had its time, it means the
+  core kept its key. Once it drops, the two keys are dialed in turn until one reaches Ready, and that
+  one becomes the row's only key. While neither answers, both stay and the turns go on.
+- **A core switched off here waits with both keys.** Its turn starts over when it is dialed again; only
+  an outcome already proven is still saved meanwhile.
+- **A change does not start under a move or an update of the core** (`key_change_engaged`): a move
+  carries the key it started with, and an update reads the dropped link as the core leaving.
+- MoonBot keeps a connection key per exchange, so a change concerns the exchange selected at the time.
+
 ## Settings and strategy backups (`backups/`)
 
 `moon_core::backup_store` is the single internal owner of the file lifecycle of both snapshot kinds:

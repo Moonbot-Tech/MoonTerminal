@@ -900,9 +900,22 @@ fn delayed_workspace_actions_revalidate_inside_the_dispatch_path() {
         menu_guard.contains("backend.workspace_action_allows_core(group,*core)"),
         "every order action built here must revalidate all captured cores atomically"
     );
-    for action in ["order_edit", "join_sells", "split_order", "cancel_order"] {
+    // The immunity actions sit one level down: the builder reaches them through their submenu.
+    let immunity = compact(braced_body(&order_actions, "fn immunity("));
+    assert!(
+        menu_builder.contains("own::immunity("),
+        "the order menu must offer the immunity submenu"
+    );
+    for (action, reached) in [
+        ("order_edit", menu_builder.contains("own::order_edit(")),
+        ("join_sells", menu_builder.contains("own::join_sells(")),
+        ("split_order", menu_builder.contains("own::split_order(")),
+        ("cancel_order", menu_builder.contains("own::cancel_order(")),
+        ("immune_order", immunity.contains("immune_order(")),
+        ("immune_market", immunity.contains("immune_market(")),
+    ] {
         assert!(
-            menu_builder.contains(&format!("own::{action}("))
+            reached
                 && compact(braced_body(&order_actions, &format!("fn {action}("))).contains(
                     "workspace_action_allows_cores(b,workspace_group.as_deref(),&[core])"
                 ),

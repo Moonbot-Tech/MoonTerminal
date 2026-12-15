@@ -5,8 +5,8 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 use moon_remote::core_cmds::{
-    self, Cmd, LocateResult, Located, LogDay, LogDayUnusable, LogLines, LogTail, Login, Refusal,
-    ServiceAction, ServiceFailed, ServiceInfo,
+    self, Cmd, LocateResult, Located, LogDay, LogDayUnusable, LogLines, LogTail, Login,
+    PortAdmission, Refusal, ServiceAction, ServiceFailed, ServiceInfo,
 };
 use moon_remote::core_new::{self, ApiKeys, CoreStatus, Exchange};
 use moon_remote::script::Privilege;
@@ -32,6 +32,11 @@ pub(crate) enum Event {
     AddressChanged {
         host: String,
         port: u16,
+    },
+    /// What letting `port` through the server's firewall came to.
+    StreamPort {
+        port: u16,
+        admission: PortAdmission,
     },
     /// The daily trading logs the core still has, newest first.
     LogDays(Vec<LogDay>),
@@ -111,6 +116,8 @@ pub(crate) trait Runner {
     /// Bind the core on `port` to `address` (`None`: unbind): a running core is restarted there, a
     /// stopped one stays stopped and takes it on its next start.
     fn egress(&self, port: u16, address: Option<Ipv4Addr>) -> anyhow::Result<()>;
+    /// Let UDP port `open` of the core on `port` through the server's firewall.
+    fn open_udp(&self, port: u16, open: u16) -> anyhow::Result<PortAdmission>;
 }
 
 /// The cached location facts needed to execute one request.
@@ -218,6 +225,10 @@ impl Runner for SshRunner {
 
     fn egress(&self, port: u16, address: Option<Ipv4Addr>) -> anyhow::Result<()> {
         moon_remote::egress::set(&self.conn, &self.privilege, port, address)
+    }
+
+    fn open_udp(&self, port: u16, open: u16) -> anyhow::Result<PortAdmission> {
+        core_cmds::open_udp(&self.conn, &self.privilege, port, open)
     }
 
     fn log_days(&self, port: u16, dir_hint: Option<&str>) -> anyhow::Result<Vec<LogDay>> {
@@ -562,6 +573,19 @@ fn run_request(
             },
             _ => invalid_args(cmd, emit),
         },
+        Cmd::OpenStreamPort => match args {
+            CmdArgs::StreamPort(open) => match runner.open_udp(port, open) {
+                Ok(admission) => {
+                    emit(Event::StreamPort {
+                        port: open,
+                        admission,
+                    });
+                    done(cmd, emit)
+                }
+                Err(error) => fail(cmd, ssh_failure(error), emit),
+            },
+            _ => invalid_args(cmd, emit),
+        },
         Cmd::UpdateCore => match runner.status(&located.dir) {
             Ok(status) => {
                 emit(Event::Status(status));
@@ -715,7 +739,7 @@ fn ssh_failure(error: anyhow::Error) -> CmdError {
     if error.is::<ServiceFailed>()
         || error.is::<core_new::CoreRefusal>()
         || error.is::<LogDayUnusable>()
-        || error.is::<moon_remote::egress::EgressRefused>()
+        || error.is::<moon_remote::script::StepRefused>()
     {
         CmdError::Refused(error.to_string())
     } else {

@@ -301,6 +301,10 @@ impl SettingsView {
             // Commit the candidate only after validation and I/O succeed. Otherwise the config
             // would change without corresponding session and window reconciliation.
             let mut candidate = b.preview.as_ref().unwrap_or(&b.config).clone();
+            crate::backend::key_change::keep_open_changes(
+                &mut candidate.servers,
+                &b.config.servers,
+            );
             let res = candidate.save();
             if res.is_ok() {
                 // Propagate uid normalization from the save back into the draft so the next save

@@ -35,7 +35,7 @@ core_expert.plan: "Parameters to change: %{params} · cores: %{cores}"
 core_expert.plan_skipped: "without a page: %{n} — will be skipped"
 # --- Page body: a page not projected, or not drawn yet. ---
 core_expert.page_todo: "This page is not ported yet. The frame is in place: tabs, expert mode and the send on OK."
-core_expert.page_absent: "These settings never cross the wire: API keys, the password and the licence are outside the safe subset. This page's controls are blocked; OK still sends the rest of the core's settings page."
+core_expert.page_absent: "The API key is shown read-only. The secret, the password and the licence never cross the wire: they are outside the safe subset. The other controls of this page are blocked; OK still sends the rest of the core's settings page."
 
 # --- "Основные" page: rows Moonbot draws that the compact popup has no counterpart for. ---
 core_expert.gen_analyze_on_start: "Analyse coins on startup"

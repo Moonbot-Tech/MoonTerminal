@@ -71,6 +71,28 @@ impl Backend {
         self.core_cmds.facts.get(&uid)
     }
 
+    /// How letting UDP port `port` of core `uid` through its server's firewall stands. A request
+    /// still in the queue counts as running, so a second press within its tick adds no other.
+    pub(crate) fn core_cmds_stream_port(&self, uid: u64, port: u16) -> StreamPortState {
+        let queued = self.core_cmds.pending.iter().any(|(queued, request)| {
+            *queued == uid
+                && matches!(
+                    request,
+                    CmdRequest::Run {
+                        cmd: Cmd::OpenStreamPort,
+                        ..
+                    }
+                )
+        });
+        if queued {
+            return StreamPortState::Running;
+        }
+        self.core_cmds
+            .facts
+            .get(&uid)
+            .map_or(StreamPortState::Idle, |facts| facts.stream_port_state(port))
+    }
+
     /// The day-pull revision; see [`CoreCmdsState::day_rev`].
     pub(crate) fn core_cmds_day_rev(&self) -> u64 {
         self.core_cmds.day_rev
@@ -304,6 +326,7 @@ impl Backend {
         while let Ok((uid, generation, event)) = answers.try_recv() {
             changed |= self.core_cmds_event(uid, generation, event);
         }
+        changed |= self.key_changes_tick();
         if changed {
             cx.notify();
         }
@@ -533,7 +556,7 @@ impl CoreCmdsState {
     }
 
     /// Hide only the connection key and cancel its reveal so late results cannot expose it.
-    fn forget_key(&mut self, uid: u64) {
+    pub(super) fn forget_key(&mut self, uid: u64) {
         if let Some(facts) = self.facts.get_mut(&uid) {
             facts.key = None;
             facts.phases.insert(Cmd::ConnectionKey, CmdPhase::Idle);
@@ -588,6 +611,19 @@ impl CoreCmdsState {
 }
 
 impl CoreFacts {
+    /// How letting `port` through the firewall stands; an answer about another port is none.
+    fn stream_port_state(&self, port: u16) -> StreamPortState {
+        match self.phases.get(&Cmd::OpenStreamPort) {
+            Some(CmdPhase::Running { .. }) => StreamPortState::Running,
+            Some(CmdPhase::Failed(error)) => StreamPortState::Failed(error.clone()),
+            Some(CmdPhase::Done) => match self.stream_port {
+                Some((asked, admission)) if asked == port => StreamPortState::Done(admission),
+                _ => StreamPortState::Idle,
+            },
+            Some(CmdPhase::Idle) | None => StreamPortState::Idle,
+        }
+    }
+
     /// Apply a worker event that does not alter the terminal's saved endpoint.
     fn apply(&mut self, event: worker::Event) -> bool {
         match event {
@@ -629,6 +665,9 @@ impl CoreFacts {
                     return false;
                 }
                 self.day_log.pull = None;
+            }
+            worker::Event::StreamPort { port, admission } => {
+                self.stream_port = Some((port, admission));
             }
             worker::Event::LogDays(days) => self.day_log.days = Some(days),
             worker::Event::LogDaySaved { date, file } => {
@@ -733,6 +772,7 @@ impl CoreFacts {
         self.retarget_recovery = false;
         self.exchange_switched = None;
         self.day_log = DayLog::default();
+        self.stream_port = None;
         for phase in self.phases.values_mut() {
             *phase = CmdPhase::Idle;
         }
@@ -794,6 +834,7 @@ fn core_facts(target: String, port: u16) -> CoreFacts {
         exchange_attempt: 0,
         exchange_switched: None,
         day_log: DayLog::default(),
+        stream_port: None,
     }
 }
 

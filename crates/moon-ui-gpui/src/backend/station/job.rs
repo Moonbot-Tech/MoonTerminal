@@ -979,8 +979,9 @@ fn run(
             })
         }
         Job::CoreKey { target, uid } => {
-            // The station matches cores by address, and a moved core keeps its key: the station
-            // reads it as an address edit of the core it already has, so its history goes on.
+            // The address moved or the key was replaced. The station matches cores by address, then
+            // by an unchanged key, so it reads either as an edit of the core it already has, and that
+            // core's history goes on. A core that changed both since the last push matches neither.
             let status = bot::bot_state(&target)?.station.ok_or(CoresChanged)?;
             let listing = status.cores.ok_or(CoresChanged)?;
             let all = moon_core::config::read_core_keys()?;

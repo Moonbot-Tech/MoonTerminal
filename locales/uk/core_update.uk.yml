@@ -105,10 +105,12 @@ core_update.menu.named_hint_all: "%{all} тут не додає ядер: оно
 # The latest test build a 7.73 N8+ core reports, offered beside the build-name field.
 core_update.test_build.latest: "Остання тестова:"
 core_update.test_build.fill_tip: "Вписати %{name} у поле"
-core_update.test_build.checking: "Ядро перевіряє, яку тестову збірку опубліковано…"
+core_update.test_build.checking: "Ядро перевіряє тестові збірки…"
 core_update.test_build.failed: "Не вдалося перевірити тестову збірку: %{error}"
 core_update.test_build.failed_bare: "Не вдалося перевірити тестову збірку"
 core_update.test_build.none_new: "Нової тестової версії немає"
+core_update.test_build.check_now: "Перевірити зараз"
+core_update.test_build.check_tip: "Ядро перевіряє саме раз на годину. Кнопка просить його перевірити зараз; нічого не завантажується і не встановлюється."
 core_update.menu.unavailable: "Недоступно — ядро не готове або вже оновлюється"
 # --- A release asked for by its number (7.74) in the build field ---
 core_update.phase.failed.version_not_found: "Ядро не знайшло збірку %{name} на сервері MoonBot"

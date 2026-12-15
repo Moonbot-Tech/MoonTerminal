@@ -13,7 +13,9 @@ use rust_i18n::t;
 
 use super::ConnectWizardView;
 use super::render::{Screen, note};
-use crate::backend::core_move::{Command, FailOutcome, MoveForm, MovePhase, StepId, StepState};
+use crate::backend::core_move::{
+    Command, FailOutcome, MoveForm, MovePhase, StaleStream, StepId, StepState,
+};
 use crate::design;
 
 mod steps;
@@ -343,37 +345,46 @@ impl ConnectWizardView {
                 }
                 screen
             }
-            MovePhase::Done { address } => Screen::new(t!("connect_wizard.move.done_title"))
-                .child(
+            MovePhase::Done { address } => {
+                let stale = self.backend.read(cx).core_move_stale_stream(uid);
+                let mut screen = Screen::new(t!("connect_wizard.move.done_title")).child(
                     MoonAlert::success(
                         "cw-move-done",
                         t!("connect_wizard.move.done_body").to_string(),
                     )
-                    .title(t!("connect_wizard.move.done_head", address = address).to_string()),
-                )
-                .child(steps::checklist(rows, cx))
-                .left(
-                    MoonButton::new("cw-move-again")
-                        .size(design::CONTROL_TIER)
-                        .label(t!("connect_wizard.again").to_string())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.move_start_over(uid, cx);
-                            this.back_to_start(cx);
-                        }))
-                        .render(),
-                )
-                .right(
-                    MoonButton::new("cw-move-finish")
-                        .primary()
-                        .size(design::CONTROL_TIER)
-                        .label(t!("connect_wizard.finish").to_string())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.move_start_over(uid, cx);
-                            this.close(window, cx);
-                        }))
-                        .render(),
-                )
-                .with_log(),
+                    .title(t!("connect_wizard.move.done_head", address = &address).to_string()),
+                );
+                if let Some(body) = stale_stream_text(&stale, &address) {
+                    screen = screen.child(
+                        MoonAlert::warning("cw-move-stream", body)
+                            .title(t!("connect_wizard.move.stream_head").to_string()),
+                    );
+                }
+                screen
+                    .child(steps::checklist(rows, cx))
+                    .left(
+                        MoonButton::new("cw-move-again")
+                            .size(design::CONTROL_TIER)
+                            .label(t!("connect_wizard.again").to_string())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.move_start_over(uid, cx);
+                                this.back_to_start(cx);
+                            }))
+                            .render(),
+                    )
+                    .right(
+                        MoonButton::new("cw-move-finish")
+                            .primary()
+                            .size(design::CONTROL_TIER)
+                            .label(t!("connect_wizard.finish").to_string())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.move_start_over(uid, cx);
+                                this.close(window, cx);
+                            }))
+                            .render(),
+                    )
+                    .with_log()
+            }
             MovePhase::Failed { reason, outcome } => {
                 // A stop that broke off may have reached the old core: no claim it still trades.
                 let stop_broke = rows
@@ -433,6 +444,39 @@ impl ConnectWizardView {
             .render()
             .into_any_element()
     }
+}
+
+/// Which stored stream addresses still name the old machine, and where to change them; `None` when
+/// none does.
+///
+/// Args:
+///     stale: The addresses, see `Backend::core_move_stale_stream`.
+///     address: Where the moved core runs now, `ip:port`.
+fn stale_stream_text(stale: &StaleStream, address: &str) -> Option<String> {
+    let own = stale
+        .own
+        .map(|ip| t!("connect_wizard.move.stream_own", ip = ip.to_string()).to_string());
+    let others = (!stale.others.is_empty()).then(|| {
+        let ip = address.rsplit_once(':').map_or(address, |(ip, _)| ip);
+        t!(
+            "connect_wizard.move.stream_others",
+            cores = stale.others.join(", "),
+            ip = ip
+        )
+        .to_string()
+    });
+    let mut lines: Vec<String> = [own, others].into_iter().flatten().collect();
+    if lines.is_empty() {
+        return None;
+    }
+    lines.push(
+        t!(
+            "connect_wizard.move.stream_where",
+            tab = t!("core_settings.tab_general")
+        )
+        .to_string(),
+    );
+    Some(lines.join("\n"))
 }
 
 /// What a move carries over, and what it means for trading meanwhile.

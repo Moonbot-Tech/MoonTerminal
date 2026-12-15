@@ -17,7 +17,7 @@ use crate::venue::CoreVenue;
 
 use super::{
     ConnSummary, CoreId, CoreSession, CoreStore, DrainStats, LicenseSummary, SessionManager,
-    conn_sig, orderbook_kind_for_exchange,
+    conn_sig, key_dial, orderbook_kind_for_exchange,
 };
 
 mod catchup_markets;
@@ -356,6 +356,7 @@ impl SessionManager {
             compact_split: Default::default(),
             core_updates: crate::session::core_update::CoreUpdateQueue::default(),
             identity_respawns: Default::default(),
+            dial_confirmed: Default::default(),
         };
         let active: Vec<_> = config
             .servers
@@ -364,7 +365,8 @@ impl SessionManager {
             .collect();
         for (index, s) in active.iter().enumerate() {
             feed::arm_startup_delay(index, active.len());
-            mgr.spawn_core(s, conn_sig(s), config.chart_memory_percent, reports);
+            let s = key_dial::dialed(s, &mgr.dial_confirmed);
+            mgr.spawn_core(&s, conn_sig(&s), config.chart_memory_percent, reports);
         }
         if mgr.sessions.is_empty() {
             log::warn!("нет серверов в конфиге — добавь ядра в Настройках");
@@ -491,7 +493,7 @@ impl SessionManager {
             .servers
             .iter()
             .filter(|s| s.active && config.group(&s.group).active)
-            .cloned()
+            .map(|s| key_dial::dialed(s, &self.dial_confirmed))
             .collect();
         let desired_ids: HashSet<CoreId> = desired.iter().map(|s| s.id).collect();
 
@@ -729,6 +731,9 @@ impl SessionManager {
                             crate::feed::core_label(sess.id)
                         );
                         self.identity_respawns.request(sess.id);
+                        if let Some(core) = self.store.core_mut(sess.id) {
+                            core.forget_exchange_key();
+                        }
                         Self::note_market_switch(&mut self.market_switches, sess.id, cause);
                         stats.ui_state = true;
                     }
@@ -1622,7 +1627,12 @@ impl SessionManager {
         config: &AppConfig,
         reports: Option<&ReportTx>,
     ) -> bool {
-        let Some(server) = config.servers.iter().find(|s| s.id == id).cloned() else {
+        let Some(server) = config
+            .servers
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| key_dial::dialed(s, &self.dial_confirmed))
+        else {
             return false;
         };
         if !(server.active && config.group(&server.group).active) {

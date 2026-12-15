@@ -184,6 +184,7 @@ fn closed_order(
         chart_num: 0,
         pending: false,
         panic_sell: false,
+        immune_for_clicks: false,
         is_moon_shot: false,
         corridor_price_down: 0.0,
         corridor_price_up: 0.0,

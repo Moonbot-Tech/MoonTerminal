@@ -588,6 +588,9 @@ pub(super) fn general_tab(
         .child(
             v_flex()
                 .flex_1()
+                // Wraps the streamer's status lines beside their buttons; without it one long line
+                // sets the column's least width and pushes the column out of the popup.
+                .min_w_0()
                 .gap(design::ui_px(cx, 8.0))
                 .child(risks)
                 .child(leverage)

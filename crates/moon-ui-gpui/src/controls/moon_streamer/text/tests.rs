@@ -5,7 +5,10 @@ use moon_core::feed::{
     MoonStreamerReport, MoonStreamerSource,
 };
 
-use super::{Tone, parse_server_ip, percent, status_cell};
+use moon_remote::core_cmds::PortAdmission;
+
+use super::{Tone, parse_server_ip, percent, port_line, status_cell, warns_linux_common};
+use crate::backend::core_cmds::StreamPortState;
 
 /// A core receiving from its own server with the link up and distribution off.
 fn state() -> CoreMoonStreamer {
@@ -89,4 +92,34 @@ fn a_silent_core_has_no_cell_and_a_dead_stream_is_bad() {
         status_cell(&MoonStreamerReport::Full(s)).map(|c| c.0),
         Some(Tone::Bad)
     );
+}
+
+/// Breakage: warning on the user's own server tells them to leave the right setup, and warning a
+/// Windows core calls a desktop a trading server.
+#[test]
+fn only_a_linux_core_on_the_common_streamer_is_warned() {
+    let own = state();
+    let mut common = state();
+    common.source = MoonStreamerSource::Common;
+    assert!(warns_linux_common(&common, true));
+    assert!(!warns_linux_common(&common, false));
+    assert!(!warns_linux_common(&own, true));
+}
+
+/// Breakage: painting an untouched firewall or a missing one as opened, or asking the user to
+/// open by hand a port the outside has already reached.
+#[test]
+fn the_port_line_claims_open_only_when_it_is() {
+    let _locale = crate::test_locale::force("en");
+    let tone = |admission| {
+        port_line(true, &StreamPortState::Done(admission), 2503, false).map(|line| line.0)
+    };
+    assert_eq!(tone(PortAdmission::Opened), Some(Tone::Good));
+    assert_eq!(tone(PortAdmission::AlreadyOpen), Some(Tone::Good));
+    assert_eq!(tone(PortAdmission::NoFirewall), Some(Tone::Muted));
+    assert_eq!(tone(PortAdmission::OtherFirewall), Some(Tone::Warn));
+
+    let by_hand = port_line(false, &StreamPortState::Idle, 2503, false).unwrap();
+    assert!(by_hand.1.contains("2503"), "{}", by_hand.1);
+    assert_eq!(port_line(false, &StreamPortState::Idle, 2503, true), None);
 }

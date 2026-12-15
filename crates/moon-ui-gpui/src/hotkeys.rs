@@ -92,6 +92,9 @@ pub enum HotkeyAction {
     PanicSellOne,
     /// Join sell orders for the active chart's market using its current position side.
     JoinSells,
+    /// Set (`on`) or clear the click immunity of every placed order of the active chart's market,
+    /// both sides, so the core's bulk moves by a click leave them where they stand.
+    ClickImmunity { on: bool },
     /// Shift the active market's orders of one side by a percent, as Moonbot's ±1% does.
     ///
     /// `sell = false` addresses the buy phase, `sell = true` the sell phase; the core selects the
@@ -536,6 +539,7 @@ impl HotkeyAction {
                 | Self::NewLong
                 | Self::NewShort
                 | Self::JoinSells
+                | Self::ClickImmunity { .. }
                 | Self::PanicSell
                 | Self::PanicSellOne
                 // One press already reaches every market of every core; a held key would only
@@ -618,8 +622,9 @@ const fn builtin(
 ///   Mac-only change to one built-in, made on purpose rather than carried as an exception;
 /// - the window-local Y scale and the chart shot sit ABOVE the preset arrays: those are
 ///   user-editable, and a Moonbot import can move one onto any key at all;
-/// - the trading actions and the manual-strategy presets close the list, all but one: cancel buys
-///   on ALL cores sits after the presets, so it loses every collision.
+/// - the trading actions and the manual-strategy presets close the list, all but three: the two
+///   click-immunity commands and cancel buys on ALL cores sit after the presets, the cancel last,
+///   so it loses every collision.
 pub const DISPATCH: &[Step] = &[
     Step::Slot(KeySlot::DrawHline),
     Step::Slot(KeySlot::DrawHorizontalRay),
@@ -694,6 +699,8 @@ pub const DISPATCH: &[Step] = &[
     Step::Slot(KeySlot::ManualStrategy(7)),
     Step::Slot(KeySlot::ManualStrategy(8)),
     Step::Slot(KeySlot::ManualStrategy(9)),
+    Step::Slot(KeySlot::ImmuneAll),
+    Step::Slot(KeySlot::ImmuneClear),
     // Last on purpose: the widest action there is, and nothing guards a keystroke from landing on
     // it twice — the Moonbot import writes keys with no clash check. On a shared key every other
     // action wins, so a collision costs the fan-out rather than silently replacing, say, the
@@ -730,6 +737,8 @@ pub fn action_of(slot: KeySlot, hk: &HotkeysConfig) -> HotkeyAction {
         KeySlot::CancelAllBuys => A::CancelAllBuys,
         KeySlot::CancelAllBuysAllCores => A::CancelAllBuysAllCores,
         KeySlot::JoinSells => A::JoinSells,
+        KeySlot::ImmuneAll => A::ClickImmunity { on: true },
+        KeySlot::ImmuneClear => A::ClickImmunity { on: false },
         KeySlot::SwitchCharts => A::SwitchCharts,
         KeySlot::NewLong => A::NewLong,
         KeySlot::NewShort => A::NewShort,
@@ -1290,6 +1299,16 @@ pub fn apply(
                 let short = b.market_position_short(core, &market);
                 if let Err(error) = b.session.join_sells(core, market, short) {
                     log::warn!("hotkey join sells failed: {error}");
+                }
+                true
+            }
+            None => false,
+        },
+        A::ClickImmunity { on } => match target {
+            Some((core, market)) => {
+                let target = moon_core::feed::ImmunityTarget::Market(market);
+                if let Err(error) = b.session.set_click_immunity(core, target, on) {
+                    log::warn!("hotkey click immunity failed: {error}");
                 }
                 true
             }

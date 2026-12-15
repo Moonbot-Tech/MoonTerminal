@@ -6,6 +6,39 @@ use super::*;
 
 const VPS: Ipv4Addr = Ipv4Addr::new(45, 32, 41, 189);
 
+/// Wrap a clear text the way MoonBot does, under the password of the format it is in.
+fn sealed(mut plain: Vec<u8>, head: &str) -> String {
+    let checksum = checksum_w(&plain);
+    let stamp = 123_456_i64;
+    encode_buffer(&mut plain, &password(head, stamp));
+    let mut raw = stamp.to_le_bytes().to_vec();
+    raw.extend_from_slice(&checksum.to_le_bytes());
+    raw.extend_from_slice(&plain);
+    base64::engine::general_purpose::STANDARD.encode(raw)
+}
+
+/// The key of `packet` as old MoonBot builds exported it: nothing but the container.
+pub(crate) fn legacy_export(packet: &ConnectionPacket) -> String {
+    let mut plain = 7_i64.to_le_bytes().to_vec();
+    plain.extend_from_slice(&packet.container);
+    sealed(plain, OLD_PWD_HEAD)
+}
+
+/// A key as MoonBot exports it for a core reached over IPv6, which [`ConnectionPacket::export`]
+/// never writes.
+pub(crate) fn ipv6_export(address: std::net::Ipv6Addr, port: u16) -> String {
+    let source = ConnectionPacket::generate(VPS, port, TransportVersion::V0).unwrap();
+    let mut plain = 7_i64.to_le_bytes().to_vec();
+    plain.push(FORMAT_V1);
+    plain.extend_from_slice(&source.container);
+    plain.extend_from_slice(&port.to_le_bytes());
+    plain.push(1);
+    plain.extend_from_slice(&[0; 4]);
+    plain.extend_from_slice(&address.octets());
+    plain.push(0);
+    sealed(plain, NEW_PWD_HEAD)
+}
+
 #[test]
 fn a_generated_packet_reads_back_through_moonproto() {
     let packet = ConnectionPacket::generate(VPS, 5150, TransportVersion::V2).unwrap();
@@ -61,16 +94,7 @@ fn a_container_whose_own_hash_fails_is_refused() {
 #[test]
 fn a_legacy_packet_parses_without_an_endpoint() {
     let source = ConnectionPacket::generate(VPS, 3000, TransportVersion::V0).unwrap();
-    let mut plain = Vec::with_capacity(LEGACY_PLAIN);
-    plain.extend_from_slice(&7_i64.to_le_bytes());
-    plain.extend_from_slice(&source.container);
-    let checksum = checksum_w(&plain);
-    let stamp = 123_456_i64;
-    encode_buffer(&mut plain, &password(OLD_PWD_HEAD, stamp));
-    let mut raw = stamp.to_le_bytes().to_vec();
-    raw.extend_from_slice(&checksum.to_le_bytes());
-    raw.extend_from_slice(&plain);
-    let text = base64::engine::general_purpose::STANDARD.encode(raw);
+    let text = legacy_export(&source);
 
     assert!(
         parse_key_info(&text).is_some(),

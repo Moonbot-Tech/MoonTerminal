@@ -53,10 +53,10 @@ core_move.warn.strategies_refresh: "No se pudieron releer las estrategias; se ll
 core_move.warn.strategies_written: "Las estrategias del nuevo núcleo no están confirmadas: %{detail}"
 
 # --- The station ---
-core_move.station.same: "La estación ya tiene la nueva dirección."
+core_move.station.same: "La estación ya tiene la misma clave y dirección."
 core_move.station.not_followed: "La estación no sigue este núcleo."
-core_move.station.sent: "La nueva dirección se envió a la estación."
-core_move.station.failed: "La estación no aceptó la nueva dirección: %{reason}"
+core_move.station.sent: "La clave y la dirección del núcleo se enviaron a la estación."
+core_move.station.failed: "La estación no aceptó la clave y la dirección del núcleo: %{reason}"
 core_move.station.none: "No hay estación configurada desde este terminal."
 
 # --- The new core's own word after its start ---

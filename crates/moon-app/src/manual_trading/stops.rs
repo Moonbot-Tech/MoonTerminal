@@ -7,6 +7,7 @@ use super::types::{
     pin_at_fill_step, stop_price,
 };
 use moon_core::config::{GroupExitSettings, ManualStratState};
+use moon_core::feed::OrderLinePriceKind;
 use moon_core::session::{CoreId, SessionManager};
 use std::time::Instant;
 
@@ -188,9 +189,9 @@ impl ManualEdit<'_> {
     ///
     /// Called by the Assets `Order` button right before it sends the close; see
     /// [`super::selectors::position_stops_to_carry`] for why the core's new order has no stop of its
-    /// own. Each stop goes out the way the Active-order dialog sets one — a fixed price through
-    /// `update_order_stops` — the moment the new order appears, through the same queue a click on
-    /// the chart uses. A position with no stop queues nothing, and its close stays as the core
+    /// own. Each stop goes out the way a dragged stop line does — that one price through
+    /// `move_order_stop_price` — the moment the new order appears, through the same queue a click
+    /// on the chart uses. A position with no stop queues nothing, and its close stays as the core
     /// makes it.
     ///
     /// Args:
@@ -212,16 +213,8 @@ impl ManualEdit<'_> {
                  its limit close",
                 moon_core::feed::core_label(core)
             );
-            let form = moon_core::feed::OrderStopsForm {
-                sl: Some(moon_core::feed::StopGroupEdit {
-                    on: true,
-                    fixed: true,
-                    price,
-                }),
-                ..Default::default()
-            };
             self.desk()
-                .queue_stop_intent(core, market, short, StopIntent::Carry(form));
+                .queue_stop_intent(core, market, short, StopIntent::Carry(price));
         }
         stops.len()
     }
@@ -447,20 +440,29 @@ impl StopDesk<'_> {
             // Whatever happens next, this order has had its click: a later intent queued before it
             // appeared must not bind to it again.
             self.state.stop_bound_uids.insert((core, uid));
-            match intent {
-                StopIntent::Now(form) | StopIntent::Carry(form) => {
-                    log::info!("core {core} market {market} order {uid}: applying the queued stop");
-                    if let Err(error) = self.session.update_order_stops(core, uid, form) {
-                        log::warn!("pending stop failed: core={core} order={uid}: {error:#}");
-                        continue;
-                    }
-                    sent = true;
-                }
+            let result = match intent {
+                StopIntent::Now(form) => self.session.update_order_stops(core, uid, form),
+                StopIntent::Carry(price) => self.session.move_order_stop_price(
+                    core,
+                    uid,
+                    OrderLinePriceKind::StopLoss,
+                    price,
+                ),
                 StopIntent::AtFill { pct } => {
                     log::info!(
                         "core {core} market {market} order {uid}: stop {pct}% to pin at the fill"
                     );
                     self.state.stops_at_fill.insert((core, uid), pct);
+                    continue;
+                }
+            };
+            match result {
+                Ok(()) => {
+                    log::info!("core {core} market {market} order {uid}: applying the queued stop");
+                    sent = true;
+                }
+                Err(error) => {
+                    log::warn!("pending stop failed: core={core} order={uid}: {error:#}");
                 }
             }
         }
@@ -524,19 +526,16 @@ impl StopDesk<'_> {
                 "core {core} order {uid}: pinning the stop at {price} ({pct}% from the fill at {})",
                 row.map(|row| row.buy_price).unwrap_or_default()
             );
-            let form = moon_core::feed::OrderStopsForm {
-                sl: Some(moon_core::feed::StopGroupEdit {
-                    on: true,
-                    fixed: true,
-                    price,
-                }),
-                ..Default::default()
-            };
             // One attempt. The send fails only when the core has no session at all, and the next
             // tick would fail the same way ten times a second; the order then keeps the core's
             // shared stop, which is what the warning says.
             done.push((core, uid));
-            match self.session.update_order_stops(core, uid, form) {
+            // As a dragged stop line goes: alone on a core from 7.73 N11, so a trailing or take
+            // profit changed meanwhile survives the pin, and inside the whole set on an older one.
+            match self
+                .session
+                .move_order_stop_price(core, uid, OrderLinePriceKind::StopLoss, price)
+            {
                 Ok(()) => sent = true,
                 Err(error) => log::warn!(
                     "stop pin not sent, the order keeps the core's shared stop: core={core} \

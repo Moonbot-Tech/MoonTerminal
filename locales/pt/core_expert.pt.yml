@@ -35,7 +35,7 @@ core_expert.plan: "Parâmetros a mudar: %{params} · núcleos: %{cores}"
 core_expert.plan_skipped: "sem página: %{n} — serão pulados"
 # --- Page body: a page not projected, or not drawn yet. ---
 core_expert.page_todo: "Esta página ainda não foi portada. A moldura está no lugar: abas, modo especialista e o envio no OK."
-core_expert.page_absent: "Estas configurações não passam pelo fio: chaves de API, a senha e a licença ficam fora do subconjunto seguro. Os controles desta página estão bloqueados; OK ainda envia o resto da página de configurações do núcleo."
+core_expert.page_absent: "A chave API é mostrada só para leitura. O segredo, a senha e a licença não passam pelo fio: ficam fora do subconjunto seguro. Os demais controles desta página estão bloqueados; OK ainda envia o resto da página de configurações do núcleo."
 
 # --- "Основные" page: rows Moonbot draws that the compact popup has no counterpart for. ---
 core_expert.gen_analyze_on_start: "Analisar moedas na inicialização"

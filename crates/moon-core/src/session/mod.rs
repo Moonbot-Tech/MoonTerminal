@@ -25,6 +25,7 @@ pub mod store;
 
 mod commands;
 mod identity_respawn;
+mod key_dial;
 mod lifecycle;
 mod moon_streamer;
 mod rec_ranges;
@@ -233,6 +234,8 @@ pub struct SessionManager {
     /// Cores whose published exchange identity went stale, awaiting a debounced respawn; see
     /// `identity_respawn`.
     identity_respawns: identity_respawn::IdentityRespawnGate,
+    /// Cores that dial their confirmed key although a replacement is stored; see [`key_dial`].
+    dial_confirmed: HashSet<CoreId>,
 }
 
 /// Coalesced feed changes, separated by the consumers that need to wake.

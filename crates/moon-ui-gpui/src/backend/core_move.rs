@@ -11,6 +11,7 @@
 //! follow ([`Backend::core_move_switch`]).
 
 mod steps;
+mod stream;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -27,6 +28,7 @@ use moon_remote::ssh::Target;
 use rust_i18n::t;
 
 pub(crate) use steps::{StepEvent, StepId, StepNote, StepRow, StepState, Steps};
+pub(crate) use stream::StaleStream;
 pub(crate) use text::megabytes;
 pub(crate) use worker::{Command, MoveForm};
 
@@ -133,6 +135,8 @@ pub(crate) struct MoveJob {
     pub(crate) lines: Vec<String>,
     /// The six steps the wizard shows.
     pub(crate) steps: Steps,
+    /// The old core as the store knew it when the move proper started.
+    old: Option<stream::OldCore>,
     /// When the move proper started; the steps' times count from here.
     started: Option<Instant>,
     /// An answer was sent and the thread has not reported since: the answer buttons stay hidden,
@@ -259,12 +263,14 @@ impl Backend {
         }
     }
 
-    /// Add a line to core `uid`'s move log — the station's answer comes in this way.
+    /// Add a line to core `uid`'s move log — the station's answer comes in this way, to a core whose
+    /// key was replaced as well as to a moved one.
     pub(crate) fn core_move_note(&mut self, uid: u64, line: String) {
         log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}");
         if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
-            push_line(&mut job.lines, line);
+            push_line(&mut job.lines, line.clone());
         }
+        self.key_change_station_note(uid, line);
     }
 
     /// Register a move's thread and drain its channel until it ends.
@@ -277,6 +283,8 @@ impl Backend {
         cx: &mut Context<Self>,
     ) {
         let started = matches!(phase, MovePhase::Running).then(Instant::now);
+        // Read now: the move stops this core, and the store forgets what it reported.
+        let old = started.and_then(|_| self.core_move_old(uid));
         let lines = match phase {
             // The probe opens a fresh move; the move itself continues the probe's log.
             MovePhase::Probing => Vec::new(),
@@ -337,6 +345,7 @@ impl Backend {
                 phase,
                 lines,
                 steps: Steps::default(),
+                old,
                 started,
                 answering: false,
                 commands,

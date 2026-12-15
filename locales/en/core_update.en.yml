@@ -105,10 +105,12 @@ core_update.menu.named_hint_all: "%{all} adds no cores here: only the cores in t
 # The latest test build a 7.73 N8+ core reports, offered beside the build-name field.
 core_update.test_build.latest: "Latest test build:"
 core_update.test_build.fill_tip: "Put %{name} into the field"
-core_update.test_build.checking: "The core is checking which test build is published…"
+core_update.test_build.checking: "The core is checking for a test build…"
 core_update.test_build.failed: "Could not check for a test build: %{error}"
 core_update.test_build.failed_bare: "Could not check for a test build"
 core_update.test_build.none_new: "No new test build"
+core_update.test_build.check_now: "Check now"
+core_update.test_build.check_tip: "The core checks by itself once an hour. This asks it to check now; nothing is downloaded or installed."
 core_update.menu.unavailable: "Unavailable — core not ready or already updating"
 # --- A release asked for by its number (7.74) in the build field ---
 core_update.phase.failed.version_not_found: "The core did not find build %{name} on the MoonBot server"

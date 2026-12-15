@@ -40,6 +40,10 @@ pub(super) struct MenuFacts<Row, Log> {
     /// `CoreFeatures::force_cancel_gate` from its status and the core's build. Read only when
     /// [`Self::order`] is set.
     pub(super) force_cancel: ForceCancelGate,
+    /// The clicked order's click-immunity mark, or `None` where its own row does not apply: a
+    /// waiting trigger, which no bulk move takes, and an order already finished. Read only when
+    /// [`Self::order`] is set.
+    pub(super) immune: Option<bool>,
     /// Whether the core serving the clicked chart loads its history from ChartServer on its own
     /// (its switch «Подгрузка графиков с сервера», on while unknown). The manual
     /// [`Slot::ServerHistory`] row is offered only when it does not. Read only on a chart.
@@ -62,6 +66,9 @@ pub(super) enum Slot<Row, Log> {
     ForceCancel(u64),
     /// The same row, disabled, on a core that has not proved it is 7.73 N2+.
     ForceCancelNeedsCore,
+    /// The click-immunity submenu: the clicked order's own mark, `None` where it has none, and the
+    /// rows for every placed order of the coin.
+    Immunity(u64, Option<bool>),
     ScreenerCopy,
     FilterHere(Row),
     CoinReport,
@@ -131,6 +138,11 @@ pub(super) fn plan<Row: Copy, Log: Copy>(facts: &MenuFacts<Row, Log>) -> Vec<Slo
             own.extend(force_cancel_slot(facts.force_cancel, uid));
         }
         None => {}
+    }
+    // Last in the order's own block, so the rows above keep their place. It stands even where the
+    // order itself has no mark to change: its coin-wide rows serve the rest of the grid.
+    if let Some(Order::Sell(uid) | Order::Buy(uid) | Order::Table(uid)) = facts.order {
+        own.extend([Sep, Immunity(uid, facts.immune)]);
     }
     let screener = if facts.screener_copy {
         vec![ScreenerCopy]

@@ -120,21 +120,6 @@ pub(crate) fn install_option(egress: Option<Ipv4Addr>) -> Option<String> {
     egress.map(|address| format!("egress={address}"))
 }
 
-/// The server refused an outgoing-address change, in the script's own words: an old systemd, an
-/// address the server does not have, a core that came back outside its rules. Typed so a caller
-/// tells it from a lost connection.
-#[derive(Debug)]
-pub struct EgressRefused(pub String);
-
-impl std::fmt::Display for EgressRefused {
-    /// The script's reason as it wrote it.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for EgressRefused {}
-
 /// Bind the core on UDP `port` to `address`, or unbind it with `None`. A running core is restarted
 /// there — connections already open keep their source until then; a stopped one stays stopped and
 /// takes it on its next start. The script refuses an old systemd or an address the server does
@@ -145,7 +130,8 @@ impl std::error::Error for EgressRefused {}
 /// the script does not edit is refused.
 ///
 /// Errors:
-///     [`EgressRefused`] when the script said no; any other error is the connection's.
+///     [`script::StepRefused`] when the script said no — an old systemd, an address the server does
+///     not have, a core that came back outside its rules; any other error is the connection's.
 pub fn set(
     conn: &Conn,
     privilege: &Privilege,
@@ -160,22 +146,7 @@ pub fn set(
         &[],
         APT_TIMEOUT,
     )?;
-    if !out.ok() {
-        // No exit status: the session went away mid-step, which is not the server's answer.
-        anyhow::ensure!(
-            out.status.is_some(),
-            "the outgoing-address change ended without an exit status"
-        );
-        let stderr = out.stderr_text();
-        let reason = stderr
-            .lines()
-            .rev()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or("the outgoing-address change failed")
-            .trim()
-            .to_owned();
-        return Err(EgressRefused(reason).into());
-    }
+    script::refused(&out, "the outgoing-address change")?;
     let text = out.stdout_text();
     anyhow::ensure!(
         script::value(&text, "EGRESS_OK") == Some(wanted.as_str()),

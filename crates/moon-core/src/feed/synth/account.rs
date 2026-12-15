@@ -93,6 +93,10 @@ pub(super) fn send_account_state(
         // 7.73 N6 is the first build the update queue sends the addressed request to.
         version: if addressed { 773 } else { 772 },
         suffix: Some(if addressed { "N6" } else { "" }.to_string()),
+        // An invented key of a real one's length, so the pages that show it can be judged here.
+        api_key: Some(crate::config::Secret::new(
+            "SYNTHxKEYx0000000000000000000000000000000000000000000000000000001",
+        )),
     });
     let _ = tx.send(FeedMsg::Endpoint(CoreEndpoint {
         address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10 + (core_uid % 200) as u8)),
@@ -106,6 +110,11 @@ pub(super) fn send_account_state(
     }
     if let Some(build) = test_build() {
         let _ = tx.send(FeedMsg::CoreTestBuild(Some(build)));
+    }
+    if let Some(state) = moon_streamer() {
+        let _ = tx.send(FeedMsg::MoonStreamer(
+            crate::feed::MoonStreamerReport::Full(state),
+        ));
     }
     send_telegram(tx);
     let _ = tx.send(FeedMsg::ChartText(vec![ChartTextRows {
@@ -168,6 +177,60 @@ pub(super) fn answer_core_update(cmd: &crate::feed::CoreCmd, tx: &FeedTx) {
         _ => return,
     };
     let _ = tx.send(msg);
+}
+
+/// Answer a test-build check as a live core does at first: it is checking. The bench has no
+/// publisher to ask, so the result never comes.
+pub(super) fn answer_test_build_check(cmd: &crate::feed::CoreCmd, tx: &FeedTx) {
+    if !matches!(cmd, crate::feed::CoreCmd::CheckTestBuild) {
+        return;
+    }
+    if let Some(build) = test_build() {
+        let _ = tx.send(FeedMsg::CoreTestBuild(Some(crate::feed::CoreTestBuild {
+            status: crate::feed::CoreTestBuildStatus::Checking,
+            error: String::new(),
+            ..build
+        })));
+    }
+}
+
+/// The Moon Streamer state `MOON_SYNTH_STREAMER` names, or `None` when it is unset.
+///
+/// `common` and `custom` are the source; reception is off and distribution on in both, the state
+/// in which the block shows the most. Nothing answers its switches.
+fn moon_streamer() -> Option<crate::feed::CoreMoonStreamer> {
+    use crate::feed::{
+        CoreMoonStreamer, MoonStreamerDistribution, MoonStreamerListener, MoonStreamerReceiver,
+        MoonStreamerSource,
+    };
+    let source = match std::env::var("MOON_SYNTH_STREAMER").ok()?.trim() {
+        "common" => MoonStreamerSource::Common,
+        "custom" => MoonStreamerSource::Custom(Ipv4Addr::new(203, 0, 113, 9)),
+        _ => return None,
+    };
+    Some(CoreMoonStreamer {
+        receive_enabled: false,
+        source,
+        last_custom_server: Some(Ipv4Addr::new(203, 0, 113, 9)),
+        distribution_enabled: true,
+        can_configure: true,
+        reception_supported: true,
+        fast_charts: true,
+        udp_port: 2503,
+        receiver: MoonStreamerReceiver {
+            online: false,
+            trades_per_second: 0,
+            packet_loss_percent: 0.0,
+            max_packet_loss_percent: 0.0,
+            source_users: 0,
+            checksum_errors: 0,
+        },
+        distribution: MoonStreamerDistribution {
+            listener: MoonStreamerListener::Listening,
+            port_ping_seen: false,
+            subscribers: 2,
+        },
+    })
 }
 
 /// The test-build discovery `MOON_SYNTH_TEST_BUILD` names, or `None` when it is unset.
@@ -574,6 +637,7 @@ fn order_base(market: &str, price: f64, strategy: &(u64, String)) -> OrderRow {
         pending_cond: None,
         liq: None,
         panic_sell: false,
+        immune_for_clicks: false,
         is_moon_shot: false,
         corridor_price_down: 0.0,
         corridor_price_up: 0.0,

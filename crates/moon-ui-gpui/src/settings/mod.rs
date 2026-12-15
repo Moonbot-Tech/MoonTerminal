@@ -1074,6 +1074,10 @@ fn settings_sig(b: &Backend) -> u64 {
         // Key input and Paste callbacks explicitly refresh draft endpoint cells.
         // Keep secret contents out of this broader settings signature.
         s.key.is_empty().hash(&mut h);
+        // A move or an update turns the card's key button off.
+        b.key_change_engaged(s)
+            .map(|held| std::mem::discriminant(&held))
+            .hash(&mut h);
         s.group.hash(&mut h);
         s.market.hash(&mut h);
         s.color.hash(&mut h);
@@ -1085,6 +1089,8 @@ fn settings_sig(b: &Backend) -> u64 {
     b.telegram.revision.hash(&mut h);
     // The station job's progress lives in the backend (the Station tab).
     b.station.revision.hash(&mut h);
+    // So does a key change, and the core card shows how it stands.
+    b.key_changes.revision.hash(&mut h);
     cfg.telegram.token.is_empty().hash(&mut h);
     cfg.telegram.authorized_chat_ids.hash(&mut h);
     cfg.telegram.owner_chat_id.hash(&mut h);
