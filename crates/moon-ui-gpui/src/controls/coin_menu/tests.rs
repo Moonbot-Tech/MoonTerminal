@@ -384,9 +384,7 @@ fn plan_chart_sell_line_splits_behind_own_separator() {
             Split(23, 3),
             Split(23, 7),
             Sep,
-            ImmuneMarket(true),
-            ImmuneMarket(false),
-            ImmuneNotes,
+            Immunity(23, None),
             Sep,
             CoinReport,
             Compare,
@@ -410,9 +408,7 @@ fn plan_chart_sell_line_splits_behind_own_separator() {
             Sep,
             Split(23, 3),
             Sep,
-            ImmuneMarket(true),
-            ImmuneMarket(false),
-            ImmuneNotes,
+            Immunity(23, None),
             Sep,
             CoinReport,
             Compare,
@@ -444,9 +440,7 @@ fn plan_chart_buy_line_cancel_after_separator_no_filter() {
             Sep,
             Cancel(23),
             Sep,
-            ImmuneMarket(true),
-            ImmuneMarket(false),
-            ImmuneNotes,
+            Immunity(23, None),
             Sep,
             CoinReport,
             Compare,
@@ -541,9 +535,7 @@ fn plan_orders_table_row() {
             Sep,
             Cancel(23),
             Sep,
-            ImmuneMarket(true),
-            ImmuneMarket(false),
-            ImmuneNotes,
+            Immunity(23, None),
             Sep,
             CoinReport,
             Compare,
@@ -789,14 +781,13 @@ fn force_cancel_sends_only_from_the_checked_answer() {
     );
 }
 
-/// The order's own immunity row shows its value and stands down for a waiting trigger, while the two
-/// coin-wide rows follow any order; a click on a bare coin gets none of them.
+/// The immunity submenu follows any clicked order, a waiting trigger without a mark of its own
+/// included; a click on a bare coin gets none.
 ///
-/// Mutation: plan the rows without an order (a Screener row would mark orders it does not name), or
-/// tie the coin-wide pair to the order's own row (a trigger line would hide the way to mark the grid
-/// around it).
+/// Mutation: plan it without an order (a Screener row would mark orders it does not name), or only
+/// for an order that has a mark (a trigger line would hide the way to mark the grid around it).
 #[test]
-fn plan_immunity_rows_follow_the_clicked_order() {
+fn plan_immunity_follows_the_clicked_order() {
     let own = |order, immune| {
         plan(&MenuFacts {
             surface: CoinMenuOrigin::ChartLine,
@@ -805,25 +796,13 @@ fn plan_immunity_rows_follow_the_clicked_order() {
             ..market_facts()
         })
         .into_iter()
-        .filter(|slot| matches!(slot, Immune(..) | ImmuneMarket(_) | ImmuneNotes))
+        .filter(|slot| matches!(slot, Immunity(..)))
         .collect::<Vec<_>>()
     };
     for order in [Order::Sell(23), Order::Buy(23), Order::Table(23)] {
-        for on in [true, false] {
-            assert_eq!(
-                own(Some(order), Some(on)),
-                [
-                    Immune(23, on),
-                    ImmuneMarket(true),
-                    ImmuneMarket(false),
-                    ImmuneNotes
-                ]
-            );
+        for immune in [Some(true), Some(false), None] {
+            assert_eq!(own(Some(order), immune), [Immunity(23, immune)]);
         }
-        assert_eq!(
-            own(Some(order), None),
-            [ImmuneMarket(true), ImmuneMarket(false), ImmuneNotes]
-        );
     }
     assert!(own(None, Some(true)).is_empty());
 }

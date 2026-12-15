@@ -180,19 +180,45 @@ pub(super) fn immune_state(b: &Backend, core: CoreId, uid: Option<u64>) -> Optio
     (!order.pending && !order.job_is_done).then_some(order.immune_for_clicks)
 }
 
-/// The clicked order's immunity as a checkmark: a click turns over the value the menu showed.
-pub(super) fn immune_order(
+/// The immunity submenu: a heading that says what the mark does, the clicked order's checkmark
+/// where it has one, the two rows for the whole coin, and what still moves a marked order.
+///
+/// The closing remark is a disabled row, not a label: a label starts left of the rows' text, and
+/// under them it reads as sticking out of the menu.
+///
+/// Args:
+///     immune: The clicked order's mark, see [`immune_state`].
+pub(super) fn immunity(
     ctx: &CoinMenuCtx,
     backend: &Entity<Backend>,
     uid: u64,
-    on: bool,
+    immune: Option<bool>,
 ) -> MoonMenuItem {
+    let mut rows = vec![MoonMenuItem::label(
+        t!("chart.order_menu.immune_head").to_string(),
+    )];
+    rows.extend(immune.map(|on| immune_order(ctx, backend, uid, on)));
+    rows.extend([
+        immune_market(ctx, backend, true),
+        immune_market(ctx, backend, false),
+        MoonMenuItem::separator(),
+        MoonMenuItem::with_key(
+            "coin-immunity-still",
+            t!("chart.order_menu.immune_still").to_string(),
+        )
+        .disabled(true),
+    ]);
+    MoonMenuItem::with_key("coin-immunity", t!("chart.order_menu.immune").to_string()).submenu(rows)
+}
+
+/// The clicked order's immunity as a checkmark: a click turns over the value the menu showed.
+fn immune_order(ctx: &CoinMenuCtx, backend: &Entity<Backend>, uid: u64, on: bool) -> MoonMenuItem {
     let core = ctx.core;
     let backend_i = backend.clone();
     let workspace_group = ctx.workspace_group.clone();
     MoonMenuItem::with_key(
         "coin-order-immune",
-        t!("chart.order_menu.immune").to_string(),
+        t!("chart.order_menu.immune_order").to_string(),
     )
     .checked(on)
     .on_click(move |_, window, app| {
@@ -208,11 +234,7 @@ pub(super) fn immune_order(
 }
 
 /// Set or clear the immunity of every placed order of the clicked coin on its core.
-pub(super) fn immune_market(
-    ctx: &CoinMenuCtx,
-    backend: &Entity<Backend>,
-    on: bool,
-) -> MoonMenuItem {
+fn immune_market(ctx: &CoinMenuCtx, backend: &Entity<Backend>, on: bool) -> MoonMenuItem {
     let core = ctx.core;
     let market = ctx.market.clone();
     let backend_i = backend.clone();
@@ -238,13 +260,4 @@ pub(super) fn immune_market(
             }
         });
     })
-}
-
-/// What the mark protects an order from and what still moves it, as two muted lines: the word
-/// alone tells nothing to a trader who never met it in MoonBot.
-pub(super) fn immune_notes() -> [MoonMenuItem; 2] {
-    [
-        MoonMenuItem::label(t!("chart.order_menu.immune_note_skips").to_string()),
-        MoonMenuItem::label(t!("chart.order_menu.immune_note_moves").to_string()),
-    ]
 }

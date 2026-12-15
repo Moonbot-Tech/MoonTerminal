@@ -66,12 +66,9 @@ pub(super) enum Slot<Row, Log> {
     ForceCancel(u64),
     /// The same row, disabled, on a core that has not proved it is 7.73 N2+.
     ForceCancelNeedsCore,
-    /// The clicked order's click immunity as a checkmark, with its current value.
-    Immune(u64, bool),
-    /// Set (`true`) or clear the click immunity of every placed order of the coin.
-    ImmuneMarket(bool),
-    /// Two muted lines: what the mark protects an order from, and what still moves it.
-    ImmuneNotes,
+    /// The click-immunity submenu: the clicked order's own mark, `None` where it has none, and the
+    /// rows for every placed order of the coin.
+    Immunity(u64, Option<bool>),
     ScreenerCopy,
     FilterHere(Row),
     CoinReport,
@@ -142,12 +139,10 @@ pub(super) fn plan<Row: Copy, Log: Copy>(facts: &MenuFacts<Row, Log>) -> Vec<Slo
         }
         None => {}
     }
-    // Last in the order's own block, so the rows above keep their place. The two coin-wide rows
-    // stand even where the order's own does not: the rest of the grid is still there.
+    // Last in the order's own block, so the rows above keep their place. It stands even where the
+    // order itself has no mark to change: its coin-wide rows serve the rest of the grid.
     if let Some(Order::Sell(uid) | Order::Buy(uid) | Order::Table(uid)) = facts.order {
-        own.push(Sep);
-        own.extend(facts.immune.map(|on| Immune(uid, on)));
-        own.extend([ImmuneMarket(true), ImmuneMarket(false), ImmuneNotes]);
+        own.extend([Sep, Immunity(uid, facts.immune)]);
     }
     let screener = if facts.screener_copy {
         vec![ScreenerCopy]

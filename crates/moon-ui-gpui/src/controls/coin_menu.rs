@@ -200,12 +200,7 @@ fn build_items(ctx: CoinMenuCtx, backend: &Entity<Backend>, cx: &App) -> Vec<Moo
             Slot::Cancel(uid) => own::cancel_order(&ctx, backend, uid),
             Slot::ForceCancel(uid) => force_cancel::item(&ctx, backend, b, uid),
             Slot::ForceCancelNeedsCore => force_cancel::needs_core_item(),
-            Slot::Immune(uid, on) => own::immune_order(&ctx, backend, uid, on),
-            Slot::ImmuneMarket(on) => own::immune_market(&ctx, backend, on),
-            Slot::ImmuneNotes => {
-                items.extend(own::immune_notes());
-                continue;
-            }
+            Slot::Immunity(uid, immune) => own::immunity(&ctx, backend, uid, immune),
             Slot::ScreenerCopy => {
                 items.extend(ctx.screener_copy.iter().cloned());
                 continue;
