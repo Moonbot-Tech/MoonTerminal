@@ -94,10 +94,10 @@ an ad-hoc signature by default and `codesign --verify --deep --strict`.
 This is **a local dev bundle, not what goes to Releases**: it is built for the machine's own
 architecture, with bundle id `pro.moonbot.terminal` and `LSMinimumSystemVersion 13.0`. The distribution is made by CI —
 `.github/scripts/make-dmg.sh` in the `macOS .dmg (Apple silicon)` job: an Apple-silicon-only
-`arm64` binary, bundle id `com.moonbot.moonterminal`, minimum macOS 11. The binary is compiled
-earlier in the `macOS slice (arm64)` job and arrives at packaging as an artifact. The Intel slice
-was dropped because its cross-build does not fit the runner's memory. Before the build, the arm64
-job also runs `.github/scripts/free-macos-disk.sh` to remove extra Xcode and simulators. The data
+`arm64` binary, bundle id `com.moonbot.moonterminal`, minimum macOS 11. The same job compiles the
+binary first, then deletes the build tree to give `hdiutil` its disk room, so a release waits on
+one macOS runner. The Intel slice was dropped because its cross-build does not fit the runner's
+memory. Before the build, the job also runs `.github/scripts/free-macos-disk.sh` to remove extra Xcode and simulators. The data
 directory is ONE for both bundles: `paths.rs` holds `APP_ID` as a baked-in constant
 `com.moonbot.moonterminal` and does not read `CFBundleIdentifier` — only the identity of the bundle
 itself diverges, which Keychain and Launch Services see. The local bundle script does not reproduce
