@@ -147,12 +147,6 @@ jobs:
     env:
       # Keep the compiler floor in agreement with LSMinimumSystemVersion in make-dmg.sh.
       MACOSX_DEPLOYMENT_TARGET: "11.0"
-      # Thin LTO over parallel codegen units, the trade the station profile already makes. The
-      # release profile's fat LTO with one codegen unit runs single-threaded on this 3-core, 7 GB
-      # runner and took ~104 min of a cold build (v0.70.4), every other crate started in the first
-      # ~12 min; Windows and Linux keep the full release profile.
-      CARGO_PROFILE_RELEASE_LTO: thin
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v7
         with:
