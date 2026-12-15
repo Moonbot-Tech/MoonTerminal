@@ -239,26 +239,23 @@ pub(super) fn groups(
     has_names: bool,
     by_strategy: bool,
 ) -> ReadResult<Vec<GroupStat>> {
-    const CTX: &str = "analytics: groups";
-    // Keep the projection narrow: materializing the wide report source copies columns this
-    // aggregate never reads. The fence prevents SQLite from expanding pnl and identity CASEs
-    // again for every aggregate and GROUP BY expression.
-    let narrow = "o.strategyid, o.core_uid, o.core_name, o.coin, o.pnl,
-                  o.profitbtc, o.spentbtc, o.basecurrency, o.sellreason";
-    let (normalized, src, raw_src) = if by_strategy {
-        let raw = raw_src
-            .map(|source| {
-                format!("raw_normalized AS MATERIALIZED (SELECT {narrow} FROM {source}), ")
-            })
-            .unwrap_or_default();
-        (
-            format!("normalized AS MATERIALIZED (SELECT {narrow} FROM {src}), {raw}"),
-            "normalized o",
-            raw_src.map(|_| "raw_normalized o"),
-        )
-    } else {
-        (String::new(), src, raw_src)
-    };
+    let sql = groups_sql(src, raw_src, q, by_strategy);
+    read_groups(conn, &sql, q, has_names, by_strategy)
+}
+
+/// Build the grouping statement [`groups`] runs: fenced sources, one aggregate row per group,
+/// the optional raw-money join, and a total order.
+///
+/// Args:
+///     src: Active-lens filtered source.
+///     raw_src: Optional raw-quote source.
+///     q: Filter and period; only its profit lens shapes the text.
+///     by_strategy: Whether to group by strategy identity instead of coin.
+///
+/// Returns:
+///     The SQL text, binding the period as `?1`/`?2`.
+fn groups_sql(src: &str, raw_src: Option<&str>, q: &Query, by_strategy: bool) -> String {
+    let (normalized, src, raw_src) = fenced_sources(src, raw_src, by_strategy);
     // Strategy key is `id@core_uid`, splitting PER CORE so each core's activity is visible.
     // Renames do not create groups, distinct strategies sharing a name do not merge, and the
     // name is only a label.
@@ -286,39 +283,17 @@ pub(super) fn groups(
     // `ORDER BY`, and `read_version_metadata` retains the first row SQLite emits. Keeping that
     // unspecified choice avoids inventing a version-selection policy in Analytics.
     let key = if by_strategy {
-        "CAST(o.strategyid AS TEXT) || '@' || CAST(o.core_uid AS TEXT)".to_string()
+        "CAST(o.strategyid AS TEXT) || '@' || CAST(o.core_uid AS TEXT)"
     } else {
-        "COALESCE(o.coin,'')".to_string()
+        "COALESCE(o.coin,'')"
     };
     // The label a group carries when metadata cannot supply one: the bare strategy id, or the
     // coin, which IS its own label. Enrichment replaces the strategy case when a head names it.
     let name_fallback = if by_strategy { "a.sid_text" } else { "a.k" };
-    // The correlation pair is carried out of the aggregate only for strategy groups. The coin
-    // path reads none of these columns, so it avoids an unused per-row CAST and three aggregates.
-    // `sid_text` is separate from `sid` because the name falls back to
-    // `CAST(o.strategyid AS TEXT)`, and taking the MAX of the CAST rather than casting the MAX
-    // keeps that fallback identical even where the column's storage class is not the INTEGER its
-    // affinity suggests (`rep::apply_upsert` writes whatever the core sends).
-    //
-    // Both halves of the correlation pair are gated on `typeof(...) = 'integer'`, the same guard
-    // `summary_stream` puts on its own numeric strategy id — and here it is load-bearing rather
-    // than tidy. `rep::apply_upsert` writes whatever the core sends, so `strategyid` can carry a
-    // TEXT storage class despite the column's INTEGER affinity (which is exactly why `sid_text`
-    // exists beside it). The retired subqueries never decoded these values in Rust — SQLite
-    // compared them under affinity — but the pair IS decoded now, and `Option<i64>` over a TEXT
-    // value is an error that would fail the WHOLE strategy-base read. Ungated, one odd row from
-    // one core would blank the entire Strategies tab. Gated, that group simply keeps the bare
-    // text id it already carries, which is the degradation the old form produced anyway.
-    let (pair, pair_out) = if by_strategy {
-        (
-            "MAX(CASE WHEN typeof(o.strategyid) = 'integer' THEN o.strategyid END) AS sid,
-         MAX(CAST(o.strategyid AS TEXT)) AS sid_text,
-         MAX(CASE WHEN typeof(o.core_uid) = 'integer' THEN o.core_uid END) AS cid,",
-            "a.sid, a.cid",
-        )
-    } else {
-        ("", "NULL, NULL")
-    };
+    let (pair, pair_out) = strategy_pair_columns(by_strategy);
+    let raw = raw_money_join(key, raw_src);
+    let funding_filter = funding_filter(q);
+    let money = raw_money_aggregates(&" ".repeat(20));
     // `ORDER BY a.profit DESC, a.k` — the tie-break is what makes the order TOTAL, and it has to
     // be stated: profit alone leaves equally profitable groups in whatever order the sorter
     // happens to emit, which changes with the query plan. That order is read as an answer — the
@@ -326,48 +301,7 @@ pub(super) fn groups(
     // means the same data can name a different best strategy from one build to the next. The key
     // is unique per group, so this decides every tie. Tuning applies its own total comparators
     // whenever the user selects a table sort.
-    let (raw_cte, raw_join, raw_profit, avg_order, quote_stats) = if let Some(raw_src) = raw_src {
-        (
-            format!(
-                ", raw AS (
-                     SELECT {key} AS k,
-                            COALESCE(SUM(o.profitbtc), 0) AS raw_profit,
-                            COALESCE(AVG(CASE WHEN {NOT_A_TRADE} AND o.spentbtc > 0
-                                              THEN o.spentbtc END), 0) AS avg_order,
-                            MIN(CASE WHEN typeof(o.basecurrency) = 'integer' THEN o.basecurrency END) AS quote_min,
-                            MAX(CASE WHEN typeof(o.basecurrency) = 'integer' THEN o.basecurrency END) AS quote_max,
-                            COUNT(CASE WHEN typeof(o.basecurrency) = 'integer' THEN 1 END) AS quote_integral,
-                            COUNT(*) AS quote_rows
-                     FROM {raw_src}
-                     GROUP BY k
-                 )"
-            ),
-            "LEFT JOIN raw ON raw.k IS a.k",
-            "COALESCE(raw.raw_profit, 0)",
-            "COALESCE(raw.avg_order, 0)",
-            "raw.quote_min, raw.quote_max, raw.quote_integral, raw.quote_rows",
-        )
-    } else {
-        (
-            String::new(),
-            "",
-            "a.raw_profit",
-            "a.avg_order",
-            "a.quote_min, a.quote_max, a.quote_integral, a.quote_rows",
-        )
-    };
-    // Funding is money without a trade (`NOT_A_TRADE`), the rule the Summary stream's
-    // `GroupAccumulator::push` applies to the same groups: its money stays in `profit` and
-    // `raw_profit`, and it is in nothing that counts or ranks trades, nor in the average order
-    // (the funded position is not an order the group placed). Under the Percent lens its rows
-    // are dropped before grouping, since a percent return on no spend is no number at all —
-    // which also keeps a funding-only group off that lens, as in the stream.
-    let funding_filter = if q.metric == crate::db::ProfitMetric::Percent {
-        format!("WHERE {NOT_A_TRADE}")
-    } else {
-        String::new()
-    };
-    let sql = format!(
+    format!(
         "WITH {normalized}a AS (
              SELECT {key} AS k,
                     {pair}
@@ -380,13 +314,7 @@ pub(super) fn groups(
                     COALESCE(SUM(CASE WHEN {NOT_A_TRADE} AND o.pnl <= 0 THEN -o.pnl END),0) AS lsum,
                     COALESCE(MAX(CASE WHEN {NOT_A_TRADE} THEN o.pnl END),0) AS best,
                     COALESCE(MIN(CASE WHEN {NOT_A_TRADE} THEN o.pnl END),0) AS worst,
-                    COALESCE(SUM(o.profitbtc), 0) AS raw_profit,
-                    COALESCE(AVG(CASE WHEN {NOT_A_TRADE} AND o.spentbtc > 0
-                                      THEN o.spentbtc END), 0) AS avg_order,
-                    MIN(CASE WHEN typeof(o.basecurrency) = 'integer' THEN o.basecurrency END) AS quote_min,
-                    MAX(CASE WHEN typeof(o.basecurrency) = 'integer' THEN o.basecurrency END) AS quote_max,
-                    COUNT(CASE WHEN typeof(o.basecurrency) = 'integer' THEN 1 END) AS quote_integral,
-                    COUNT(*) AS quote_rows
+                    {money}
              FROM {src}
              {funding_filter}
              GROUP BY k
@@ -395,9 +323,193 @@ pub(super) fn groups(
                 a.n, a.profit, a.wins, a.wsum, a.lsum, a.best, a.worst,
                 {raw_profit}, {avg_order}, {quote_stats}, {pair_out}
          FROM a {raw_join}
-         ORDER BY a.profit DESC, a.k"
-    );
-    let mut stmt = conn.prepare(&sql).map_err(|e| read_fail_on(conn, CTX, e))?;
+         ORDER BY a.profit DESC, a.k",
+        raw_cte = raw.cte,
+        raw_profit = raw.raw_profit,
+        avg_order = raw.avg_order,
+        quote_stats = raw.quote_stats,
+        raw_join = raw.join,
+    )
+}
+
+/// Fence the strategy path's sources behind narrow materialized CTEs.
+///
+/// Keep the projection narrow: materializing the wide report source copies columns this
+/// aggregate never reads. The fence prevents SQLite from expanding pnl and identity CASEs
+/// again for every aggregate and GROUP BY expression. The coin path keeps its sources as given.
+///
+/// Args:
+///     src: Active-lens filtered source.
+///     raw_src: Optional raw-quote source.
+///     by_strategy: Whether the strategy path is being built.
+///
+/// Returns:
+///     The CTE prefix (empty or ending in `, `), then the sources the aggregates read.
+fn fenced_sources<'a>(
+    src: &'a str,
+    raw_src: Option<&'a str>,
+    by_strategy: bool,
+) -> (String, &'a str, Option<&'a str>) {
+    let narrow = "o.strategyid, o.core_uid, o.core_name, o.coin, o.pnl,
+                  o.profitbtc, o.spentbtc, o.basecurrency, o.sellreason";
+    if by_strategy {
+        let raw = raw_src
+            .map(|source| {
+                format!("raw_normalized AS MATERIALIZED (SELECT {narrow} FROM {source}), ")
+            })
+            .unwrap_or_default();
+        (
+            format!("normalized AS MATERIALIZED (SELECT {narrow} FROM {src}), {raw}"),
+            "normalized o",
+            raw_src.map(|_| "raw_normalized o"),
+        )
+    } else {
+        (String::new(), src, raw_src)
+    }
+}
+
+/// The correlation-pair aggregates and the columns that carry them out of the statement.
+///
+/// The correlation pair is carried out of the aggregate only for strategy groups. The coin
+/// path reads none of these columns, so it avoids an unused per-row CAST and three aggregates.
+/// `sid_text` is separate from `sid` because the name falls back to
+/// `CAST(o.strategyid AS TEXT)`, and taking the MAX of the CAST rather than casting the MAX
+/// keeps that fallback identical even where the column's storage class is not the INTEGER its
+/// affinity suggests (`rep::apply_upsert` writes whatever the core sends).
+///
+/// Both halves of the correlation pair are gated on `typeof(...) = 'integer'`, the same guard
+/// `summary_stream` puts on its own numeric strategy id — and here it is load-bearing rather
+/// than tidy. `rep::apply_upsert` writes whatever the core sends, so `strategyid` can carry a
+/// TEXT storage class despite the column's INTEGER affinity (which is exactly why `sid_text`
+/// exists beside it). The retired subqueries never decoded these values in Rust — SQLite
+/// compared them under affinity — but the pair IS decoded now, and `Option<i64>` over a TEXT
+/// value is an error that would fail the WHOLE strategy-base read. Ungated, one odd row from
+/// one core would blank the entire Strategies tab. Gated, that group simply keeps the bare
+/// text id it already carries, which is the degradation the old form produced anyway.
+///
+/// Returns:
+///     The aggregate lines (empty, or ending in a comma) and the two output columns.
+fn strategy_pair_columns(by_strategy: bool) -> (&'static str, &'static str) {
+    if by_strategy {
+        (
+            "MAX(CASE WHEN typeof(o.strategyid) = 'integer' THEN o.strategyid END) AS sid,
+         MAX(CAST(o.strategyid AS TEXT)) AS sid_text,
+         MAX(CASE WHEN typeof(o.core_uid) = 'integer' THEN o.core_uid END) AS cid,",
+            "a.sid, a.cid",
+        )
+    } else {
+        ("", "NULL, NULL")
+    }
+}
+
+/// Native-money and quote aggregates of one group, shared by the active and raw aggregates.
+///
+/// Raw profit, the average order and the integral-quote statistics `group_quote_scope` reads.
+/// Funding rows count in the money but not in the average order.
+///
+/// Args:
+///     indent: Leading whitespace of every line after the first, matching the enclosing CTE so
+///         the statement text stays byte-identical to the one each CTE spelled out before.
+fn raw_money_aggregates(indent: &str) -> String {
+    format!(
+        "COALESCE(SUM(o.profitbtc), 0) AS raw_profit,
+{indent}COALESCE(AVG(CASE WHEN {NOT_A_TRADE} AND o.spentbtc > 0
+{indent}                  THEN o.spentbtc END), 0) AS avg_order,
+{indent}MIN(CASE WHEN typeof(o.basecurrency) = 'integer' THEN o.basecurrency END) AS quote_min,
+{indent}MAX(CASE WHEN typeof(o.basecurrency) = 'integer' THEN o.basecurrency END) AS quote_max,
+{indent}COUNT(CASE WHEN typeof(o.basecurrency) = 'integer' THEN 1 END) AS quote_integral,
+{indent}COUNT(*) AS quote_rows"
+    )
+}
+
+/// Where a group's raw-money columns come from: a separate aggregate over the raw source,
+/// joined on the group key, or the active aggregate's own columns.
+struct RawMoneyJoin {
+    /// The `raw` CTE (starting with `, `), or empty without a raw source.
+    cte: String,
+    /// The join clause onto `a`, or empty.
+    join: &'static str,
+    /// Raw profit column.
+    raw_profit: &'static str,
+    /// Average order column.
+    avg_order: &'static str,
+    /// The four quote-scope columns.
+    quote_stats: &'static str,
+}
+
+/// Pick the raw-money columns for [`groups_sql`].
+///
+/// Args:
+///     key: The group-key expression, identical to the active aggregate's.
+///     raw_src: Optional raw-quote source; absent when the active aggregate's money is native.
+///
+/// Returns:
+///     The CTE, join and column expressions to splice into the statement.
+fn raw_money_join(key: &str, raw_src: Option<&str>) -> RawMoneyJoin {
+    let Some(raw_src) = raw_src else {
+        return RawMoneyJoin {
+            cte: String::new(),
+            join: "",
+            raw_profit: "a.raw_profit",
+            avg_order: "a.avg_order",
+            quote_stats: "a.quote_min, a.quote_max, a.quote_integral, a.quote_rows",
+        };
+    };
+    let money = raw_money_aggregates(&" ".repeat(28));
+    RawMoneyJoin {
+        cte: format!(
+            ", raw AS (
+                     SELECT {key} AS k,
+                            {money}
+                     FROM {raw_src}
+                     GROUP BY k
+                 )"
+        ),
+        join: "LEFT JOIN raw ON raw.k IS a.k",
+        raw_profit: "COALESCE(raw.raw_profit, 0)",
+        avg_order: "COALESCE(raw.avg_order, 0)",
+        quote_stats: "raw.quote_min, raw.quote_max, raw.quote_integral, raw.quote_rows",
+    }
+}
+
+/// The `WHERE` clause that drops funding rows under the Percent lens, or empty.
+///
+/// Funding is money without a trade (`NOT_A_TRADE`), the rule the Summary stream's
+/// `GroupAccumulator::push` applies to the same groups: its money stays in `profit` and
+/// `raw_profit`, and it is in nothing that counts or ranks trades, nor in the average order
+/// (the funded position is not an order the group placed). Under the Percent lens its rows
+/// are dropped before grouping, since a percent return on no spend is no number at all —
+/// which also keeps a funding-only group off that lens, as in the stream.
+fn funding_filter(q: &Query) -> String {
+    if q.metric == crate::db::ProfitMetric::Percent {
+        format!("WHERE {NOT_A_TRADE}")
+    } else {
+        String::new()
+    }
+}
+
+/// Run the grouping statement, decode every row in statement order, then label the groups.
+///
+/// The statement stays prepared until enrichment has finished, as when this was one function.
+///
+/// Args:
+///     conn: Open analytics read connection.
+///     sql: The statement from [`groups_sql`].
+///     q: Supplies the period parameters.
+///     has_names: Whether strategy metadata enrichment is available.
+///     by_strategy: Whether rows are strategy groups.
+///
+/// Returns:
+///     The labelled groups, or the first query or row failure.
+fn read_groups(
+    conn: &Connection,
+    sql: &str,
+    q: &Query,
+    has_names: bool,
+    by_strategy: bool,
+) -> ReadResult<Vec<GroupStat>> {
+    const CTX: &str = "analytics: groups";
+    let mut stmt = conn.prepare(sql).map_err(|e| read_fail_on(conn, CTX, e))?;
     let rows = stmt
         .query_map(rusqlite::params![q.from, q.to], |r| {
             group_from_row(r, by_strategy)
