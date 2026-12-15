@@ -78,7 +78,7 @@
 //! starting their reply timeout; expired queued reads then skip the query. Chart merges coalesce
 //! without blocking, while background batch writers use bounded backpressure instead of dropping rows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -268,6 +268,7 @@ pub enum Op {
         kind_min: u32,
         from_ms: i64,
         to_ms: i64,
+        selected: Option<HashSet<i64>>,
         deadline: Instant,
         reply: mpsc::Sender<Vec<ChartCandle>>,
     },
@@ -613,6 +614,32 @@ impl KlineCache {
         from_ms: i64,
         to_ms: i64,
     ) -> Option<Vec<ChartCandle>> {
+        self.read_selection(exchange, market, kind_min, from_ms, to_ms, None)
+    }
+
+    /// One inclusive range request for sparse trade closes. Skip unrequested day blobs
+    /// and discard other minutes before merging the two on-disk representations.
+    pub fn read_minute_range(
+        &self,
+        exchange: &str,
+        market: &str,
+        from_ms: i64,
+        to_ms: i64,
+        selected: HashSet<i64>,
+    ) -> Option<Vec<ChartCandle>> {
+        self.read_selection(exchange, market, 1, from_ms, to_ms, Some(selected))
+    }
+
+    /// Both range shapes share the startup barrier and one queue/reply deadline.
+    fn read_selection(
+        &self,
+        exchange: &str,
+        market: &str,
+        kind_min: u32,
+        from_ms: i64,
+        to_ms: i64,
+        selected: Option<HashSet<i64>>,
+    ) -> Option<Vec<ChartCandle>> {
         {
             let (ready, wake) = &*self.pruned;
             let ready = ready
@@ -632,6 +659,7 @@ impl KlineCache {
                 kind_min,
                 from_ms,
                 to_ms,
+                selected,
                 deadline,
                 reply,
             })
@@ -937,13 +965,32 @@ fn run(
                 kind_min,
                 from_ms,
                 to_ms,
+                selected,
                 deadline,
                 reply,
             } => {
                 if Instant::now() >= deadline {
                     continue;
                 }
-                let rows = read_or_empty(&conn, &exchange, &market, kind_min, from_ms, to_ms);
+                let rows = if let Some(minutes) = selected {
+                    match read_selected_rows(
+                        &conn,
+                        &exchange,
+                        &market,
+                        kind_min,
+                        from_ms,
+                        to_ms,
+                        Some(&minutes),
+                    ) {
+                        Ok(rows) => rows,
+                        Err(error) => {
+                            log::warn!(target: LOG_TARGET, "close candle read failed: {error}");
+                            continue;
+                        }
+                    }
+                } else {
+                    read_or_empty(&conn, &exchange, &market, kind_min, from_ms, to_ms)
+                };
                 let _ = reply.send(rows);
             }
             Op::MinuteInventory { reply } => {
@@ -1211,6 +1258,20 @@ pub(super) fn read_rows(
     from_ms: i64,
     to_ms: i64,
 ) -> rusqlite::Result<Vec<ChartCandle>> {
+    read_selected_rows(conn, exchange, market, kind_min, from_ms, to_ms, None)
+}
+
+/// Avoid decoding unrelated days or building a month-sized result for sparse minute checks.
+fn read_selected_rows(
+    conn: &rusqlite::Connection,
+    exchange: &str,
+    market: &str,
+    kind_min: u32,
+    from_ms: i64,
+    to_ms: i64,
+    selected: Option<&HashSet<i64>>,
+) -> rusqlite::Result<Vec<ChartCandle>> {
+    let days = selected.map(|times| times.iter().map(|t| t / DAY_MS).collect::<HashSet<_>>());
     let from_day = from_ms / DAY_MS;
     let to_day = to_ms / DAY_MS;
     let mut v1_chunks: BTreeMap<i64, (Vec<u8>, i64)> = BTreeMap::new();
@@ -1223,7 +1284,10 @@ pub(super) fn read_rows(
             exchange, market, kind_min, from_day, to_day
         ])?;
         while let Some(row) = q.next()? {
-            v1_chunks.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
+            let day = row.get(0)?;
+            if days.as_ref().is_none_or(|days| days.contains(&day)) {
+                v1_chunks.insert(day, (row.get(1)?, row.get(2)?));
+            }
         }
     }
     let mut v2_chunks: BTreeMap<i64, (Vec<u8>, i64)> = BTreeMap::new();
@@ -1236,12 +1300,17 @@ pub(super) fn read_rows(
             exchange, market, kind_min, from_day, to_day
         ])?;
         while let Some(row) = q.next()? {
-            v2_chunks.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
+            let day = row.get(0)?;
+            if days.as_ref().is_none_or(|days| days.contains(&day)) {
+                v2_chunks.insert(day, (row.get(1)?, row.get(2)?));
+            }
         }
     }
     let days: std::collections::BTreeSet<i64> =
         v1_chunks.keys().chain(v2_chunks.keys()).copied().collect();
     let v1_volume_is_quote = legacy_volume_is_quote(exchange, kind_min);
+    let wanted =
+        |row: &ChartCandle| selected.is_none_or(|times| times.contains(&(row.t_open_ms as i64)));
     let mut out = Vec::new();
     for day in days {
         let day_start = day * DAY_MS;
@@ -1256,14 +1325,17 @@ pub(super) fn read_rows(
         let mut merged: BTreeMap<u32, ChartCandle> = BTreeMap::new();
         let insert_v1 = |merged: &mut BTreeMap<u32, ChartCandle>| {
             if let Some((blob, _)) = v1 {
-                for c in unpack_rows_v1(blob, day_start, v1_volume_is_quote) {
+                for c in unpack_rows_v1(blob, day_start, v1_volume_is_quote)
+                    .into_iter()
+                    .filter(wanted)
+                {
                     merged.insert((c.t_open_ms as i64 - day_start) as u32, c);
                 }
             }
         };
         let insert_v2 = |merged: &mut BTreeMap<u32, ChartCandle>| {
             if let Some((blob, _)) = v2 {
-                for c in unpack_rows_v2(blob, day_start) {
+                for c in unpack_rows_v2(blob, day_start).into_iter().filter(wanted) {
                     merged.insert((c.t_open_ms as i64 - day_start) as u32, c);
                 }
             }

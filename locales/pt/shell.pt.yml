@@ -331,6 +331,9 @@ chart.trade_history.hover.qty: "Qtd"
 chart.trade_history.hover.pnl: "P&L"
 chart.trade_history.hover.pnl_unknown: "desconhecido"
 chart.trade_history.hover.more: "mais %{n}"
+chart.trade_history.hover.closes: "Fechamentos: %{n}"
+chart.trade_history.hover.avg: "média"
+chart.trade_history.hover.avg_no_fill: "O preço de saída é uma média e não houve negócio a esse preço"
 # Live open-order figures beside the closed-trade badge. Keep each translation short because its
 # active-language characters consume the overlay width budget on a narrow chart. The P/L wording
 # deliberately matches `chart.trade_history.hover.pnl`; two names for the same quantity on one chart

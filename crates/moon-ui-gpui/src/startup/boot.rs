@@ -593,6 +593,9 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
             // still inside a blocking long poll can no longer delay the save behind it.
             b.telegram.stop();
         });
+        if !moon_core::db::exit_fills::shutdown(std::time::Duration::from_secs(2)) {
+            log::warn!("exit fills: shutdown did not finish");
+        }
         // What the open trades' prices hold since the last 30-second flush; a few milliseconds.
         if let Err(error) =
             moon_core::market::price_recorder::shutdown(std::time::Duration::from_secs(2))
@@ -766,6 +769,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                     &mut recovery_notice_shown,
                     moon_core::db::report_recovery::status(),
                 );
+                edges.exit_archive = moon_core::db::exit_fills::take_dirty();
                 let revision = report_revision_gate.observe(edges, Instant::now());
                 let (show_reqs, open_debug_10) = coord_backend.update(cx, |b, cx| {
                     if revision.wake_valuation

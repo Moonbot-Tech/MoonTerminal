@@ -196,7 +196,7 @@ Rules that are easy to break unnoticed:
   otherwise a deleted server's uid would go to a new one together with its history.
 - **The counter is raised to a "floor" on every start** — the maximum uid that any
   durable store has ever seen: `reports.sqlite` (three tables keyed by `core_uid`), `strategies.sqlite`
-  (four), `order_traces.sqlite`, plus `layout.toml`, `charts.json` and `figures.json`. The counter appeared
+  (four), `order_traces.sqlite`, `exit_fills.sqlite`, plus `layout.toml`, `charts.json` and `figures.json`. The counter appeared
   only in schema v15, and before that it was seeded from SURVIVING servers, while the deleted core's rows
   are never cleaned. The floor is computed by `startup::observed_uid_floor` and passed into `AppConfig::load`
   as a number — no "config → DB" dependency arises. What is easy to break:
@@ -766,7 +766,7 @@ of operations rests on one rule: **only the transaction that applied the map wri
   (matched by the `sync_id` its `sync()` returned) it acknowledges without applying every other page
   of the core and skips every alive map: the catch-up the delete replaced may still have one in
   flight. The same section deletes the core's strategies (`StratMsg::ForgetCore`, which evicts the
-  writer's head cache), order traces and warning episodes.
+  writer's head cache), order traces, terminal-observed exits and warning episodes.
 - Failure order: a page is committed before its `page_applied`, `SyncComplete` arrives after
   the last ACK, `DbMsg::SyncComplete` and `DbMsg::AliveMap` go in one FIFO to one writer.
   Rolling back a batch moves neither the checkpoint nor the published start state — the next
@@ -862,6 +862,19 @@ exists anywhere.
   takes part in the uid "floor" (`observed_uid_floor`), like the other stores with `core_uid`.
 - Point prices are stored as `f64` (the wire docs forbid a downcast on save); they narrow to the chart's `f32`
   only when building `LineTrace`.
+
+### Terminal-observed exits (`exit_fills.sqlite`)
+
+A separate WAL archive (schema_version 1) stores the terminal's UTC observation time,
+quantity and price for each exit piece. A first partial is one observation at first sight.
+The key is the core, order UID and opening observation time. A unique value match on coin,
+side, entry price and quantity links it to the report's signed `ReportUID`. Restart resumes
+only a matching incarnation whose report is still open or whose link is pending. The writer
+prunes unlinked orders older than 30 days at startup. A failed insert marks the series
+incomplete so the chart uses the report average.
+
+Storage groups these orders with traces for counting and deletion. The two archives have
+independent daily `VACUUM INTO` backups with the same seven UTC-noon slots.
 
 ### The core's saved trade chart (MoonBot 7.73 N12)
 

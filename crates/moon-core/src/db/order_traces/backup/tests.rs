@@ -38,7 +38,7 @@ fn open_writer(path: &Path) -> Connection {
 /// Return the answered report uids stored in a snapshot's database, ascending.
 fn snapshot_uids(dir: &Path) -> Vec<i64> {
     let conn = Connection::open_with_flags(
-        dir.join(DATABASE_NAME),
+        dir.join(paths::ORDER_TRACES_DB_FILE),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .unwrap();
@@ -55,8 +55,8 @@ fn snapshot_uids(dir: &Path) -> Vec<i64> {
 fn create_snapshot_dir(backups: &Path, name: &str) {
     let dir = backups.join(name);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(DATABASE_NAME), b"SQLite format 3\0").unwrap();
-    std::fs::write(dir.join(COMPLETION_NAME), COMPLETION_CONTENT).unwrap();
+    std::fs::write(dir.join(paths::ORDER_TRACES_DB_FILE), b"SQLite format 3\0").unwrap();
+    std::fs::write(dir.join(COMPLETION_NAME), TRACES.marker).unwrap();
 }
 
 /// Replacing `VACUUM INTO` with a raw `fs::copy` of the main file would lose every answer still
@@ -64,13 +64,13 @@ fn create_snapshot_dir(backups: &Path, name: &str) {
 #[test]
 fn a_snapshot_under_a_live_writer_holds_exactly_the_committed_rows() {
     let root = temp_root("live-writer");
-    let src = root.join(DATABASE_NAME);
+    let src = root.join(paths::ORDER_TRACES_DB_FILE);
     let backups = root.join("backups");
     let writer = open_writer(&src);
     writer
         .execute("INSERT INTO trace_answers VALUES (2, 0)", [])
         .unwrap();
-    let wal = root.join(format!("{DATABASE_NAME}-wal"));
+    let wal = root.join(format!("{}-wal", paths::ORDER_TRACES_DB_FILE));
     assert!(
         std::fs::metadata(&wal).unwrap().len() > 0,
         "committed rows must still be in the WAL for this test to mean anything"
@@ -81,14 +81,14 @@ fn a_snapshot_under_a_live_writer_holds_exactly_the_committed_rows() {
         .unwrap();
 
     let DueOutcome::Created(published) =
-        backup_due_into(&src, &backups, 20_000 * DAY_MS + NOON_MS).unwrap()
+        backup_due_into(&TRACES, &src, &backups, 20_000 * DAY_MS + NOON_MS).unwrap()
     else {
         panic!("an existing archive must produce a snapshot");
     };
 
     assert_eq!(snapshot_uids(&published), vec![1, 2]);
     writer.execute_batch("COMMIT").unwrap();
-    assert!(is_completed_snapshot(&published));
+    assert!(is_completed_snapshot(&TRACES, &published));
     drop(writer);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -98,19 +98,19 @@ fn a_snapshot_under_a_live_writer_holds_exactly_the_committed_rows() {
 #[test]
 fn publication_renames_one_marked_directory_and_leaves_no_staging() {
     let root = temp_root("publish");
-    let src = root.join(DATABASE_NAME);
+    let src = root.join(paths::ORDER_TRACES_DB_FILE);
     let backups = root.join("backups");
     drop(open_writer(&src));
     let now = 20_000 * DAY_MS + NOON_MS + 60_000;
 
-    let DueOutcome::Created(first) = backup_due_into(&src, &backups, now).unwrap() else {
+    let DueOutcome::Created(first) = backup_due_into(&TRACES, &src, &backups, now).unwrap() else {
         panic!("the due slot must be published");
     };
-    let second = backup_due_into(&src, &backups, now).unwrap();
+    let second = backup_due_into(&TRACES, &src, &backups, now).unwrap();
 
     assert_eq!(
         std::fs::read(first.join(COMPLETION_NAME)).unwrap(),
-        COMPLETION_CONTENT
+        TRACES.marker
     );
     assert_eq!(
         second,
@@ -133,14 +133,14 @@ fn a_foreign_marker_does_not_complete_a_snapshot() {
     let root = temp_root("foreign");
     let dir = root.join("snap");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(DATABASE_NAME), b"SQLite format 3\0").unwrap();
+    std::fs::write(dir.join(paths::ORDER_TRACES_DB_FILE), b"SQLite format 3\0").unwrap();
     std::fs::write(
         dir.join(COMPLETION_NAME),
         b"moonterminal-strategy-backup-v1\n",
     )
     .unwrap();
 
-    assert!(!is_completed_snapshot(&dir));
+    assert!(!is_completed_snapshot(&TRACES, &dir));
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -157,7 +157,7 @@ fn retention_keeps_the_latest_seven_utc_periods() {
     }
     std::fs::create_dir_all(backups.join("keep-me")).unwrap();
 
-    assert_eq!(prune(&backups, current), 1);
+    assert_eq!(prune(&TRACES, &backups, current), 1);
     assert!(
         !backups
             .join(utc_stamp_compact(current - 7 * DAY_MS))
@@ -177,19 +177,19 @@ fn retention_keeps_the_latest_seven_utc_periods() {
 #[test]
 fn catch_up_publishes_the_missed_noon_slot_once_and_waits_for_the_file() {
     let root = temp_root("catch-up");
-    let src = root.join(DATABASE_NAME);
+    let src = root.join(paths::ORDER_TRACES_DB_FILE);
     let backups = root.join("backups");
     let day = 20_000 * DAY_MS;
     let now = day + NOON_MS - 60_000;
     let due = backups.join(utc_stamp_compact(day + NOON_MS - DAY_MS));
 
     assert_eq!(
-        backup_due_into(&src, &backups, now).unwrap(),
+        backup_due_into(&TRACES, &src, &backups, now).unwrap(),
         DueOutcome::SourceMissing
     );
     drop(open_writer(&src));
-    let first = backup_due_into(&src, &backups, now).unwrap();
-    let second = backup_due_into(&src, &backups, now + 1_000).unwrap();
+    let first = backup_due_into(&TRACES, &src, &backups, now).unwrap();
+    let second = backup_due_into(&TRACES, &src, &backups, now + 1_000).unwrap();
 
     assert_eq!(first, DueOutcome::Created(due.clone()));
     assert_eq!(second, DueOutcome::Current(due.clone()));
@@ -232,22 +232,52 @@ fn completed_snapshot_requires_a_directory_a_sqlite_file_and_the_exact_marker() 
     let root = temp_root("completion-shape");
     let plain_file = root.join("file");
     std::fs::write(&plain_file, b"x").unwrap();
-    assert!(!is_completed_snapshot(&plain_file));
-    assert!(!is_completed_snapshot(&root.join("absent")));
+    assert!(!is_completed_snapshot(&TRACES, &plain_file));
+    assert!(!is_completed_snapshot(&TRACES, &root.join("absent")));
 
     let dir = root.join("snapshot");
     std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join(COMPLETION_NAME), COMPLETION_CONTENT).unwrap();
-    assert!(!is_completed_snapshot(&dir));
-    std::fs::write(dir.join(DATABASE_NAME), b"SQLite format").unwrap();
-    assert!(!is_completed_snapshot(&dir));
-    std::fs::write(dir.join(DATABASE_NAME), b"SQLite format 3\0").unwrap();
-    assert!(is_completed_snapshot(&dir));
+    std::fs::write(dir.join(COMPLETION_NAME), TRACES.marker).unwrap();
+    assert!(!is_completed_snapshot(&TRACES, &dir));
+    std::fs::write(dir.join(paths::ORDER_TRACES_DB_FILE), b"SQLite format").unwrap();
+    assert!(!is_completed_snapshot(&TRACES, &dir));
+    std::fs::write(dir.join(paths::ORDER_TRACES_DB_FILE), b"SQLite format 3\0").unwrap();
+    assert!(is_completed_snapshot(&TRACES, &dir));
     std::fs::remove_file(dir.join(COMPLETION_NAME)).unwrap();
-    assert!(!is_completed_snapshot(&dir));
+    assert!(!is_completed_snapshot(&TRACES, &dir));
     std::fs::write(dir.join(COMPLETION_NAME), b"moonterminal-other-backup-v1\n").unwrap();
-    assert!(!is_completed_snapshot(&dir));
-    std::fs::write(dir.join(COMPLETION_NAME), COMPLETION_CONTENT).unwrap();
-    assert!(is_completed_snapshot(&dir));
+    assert!(!is_completed_snapshot(&TRACES, &dir));
+    std::fs::write(dir.join(COMPLETION_NAME), TRACES.marker).unwrap();
+    assert!(is_completed_snapshot(&TRACES, &dir));
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// An independent domain must include committed WAL frames even before any trace backup.
+#[test]
+fn fills_snapshot_is_recoverable_without_traces() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join(paths::EXIT_FILLS_DB_FILE);
+    let writer = Connection::open(&src).unwrap();
+    writer.pragma_update(None, "journal_mode", "WAL").unwrap();
+    writer
+        .execute_batch("CREATE TABLE exit_fills(qty REAL); INSERT INTO exit_fills VALUES(2),(3)")
+        .unwrap();
+    let DueOutcome::Created(path) =
+        backup_due_into(&FILLS, &src, &dir.path().join("snapshots"), 20_000 * DAY_MS).unwrap()
+    else {
+        panic!("no snapshot")
+    };
+    assert!(is_completed_snapshot(&FILLS, &path));
+    assert!(!is_completed_snapshot(&TRACES, &path));
+    let copy = Connection::open_with_flags(
+        path.join(paths::EXIT_FILLS_DB_FILE),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    assert_eq!(
+        copy.query_row("SELECT SUM(qty) FROM exit_fills", [], |r| r
+            .get::<_, f64>(0))
+            .unwrap(),
+        5.0
+    );
 }

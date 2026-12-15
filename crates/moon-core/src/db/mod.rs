@@ -20,6 +20,7 @@ pub mod analytics;
 pub mod coin_lists;
 mod core_names;
 mod dates;
+pub mod exit_fills;
 pub mod integrity;
 pub mod maint;
 pub mod metrics;

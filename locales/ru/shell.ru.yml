@@ -331,6 +331,9 @@ chart.trade_history.hover.qty: "Объём"
 chart.trade_history.hover.pnl: "П/У"
 chart.trade_history.hover.pnl_unknown: "нет данных"
 chart.trade_history.hover.more: "ещё %{n}"
+chart.trade_history.hover.closes: "Закрытия: %{n}"
+chart.trade_history.hover.avg: "средняя"
+chart.trade_history.hover.avg_no_fill: "Цена выхода — средняя, по ней сделки не было"
 # Live open-order figures beside the closed-trade badge. Keep each translation short because its
 # active-language characters consume the overlay width budget on a narrow chart. The P/L wording
 # deliberately matches `chart.trade_history.hover.pnl`; two names for the same quantity on one chart

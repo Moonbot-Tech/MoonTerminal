@@ -253,8 +253,9 @@ impl ChartEngine {
     pub(crate) fn set_trade_history(
         &mut self,
         records: std::rc::Rc<Vec<moon_core::db::ChartTradeRecord>>,
+        exits: std::sync::Arc<super::trade_history_sync::TradeExits>,
     ) -> bool {
-        self.data.borrow_mut().set_trade_history(records)
+        self.data.borrow_mut().set_trade_history(records, exits)
     }
 
     /// Replace the admitted core set those markers may widen to.
@@ -391,14 +392,13 @@ impl ChartEngine {
     /// Set the trade arrow under the cursor, which draws grown and fully opaque.
     ///
     /// Args:
-    ///     hovered: Pane index, mark index within that pane, and whether that end BUYS; `None` for
-    ///         no hover.
+    ///     hovered: Pane and pane-local action, or `None` to clear the hover.
     ///
     /// Returns:
     ///     Whether anything changed, so the caller can skip the userdata resync.
     pub(crate) fn set_trade_hover(
         &mut self,
-        hovered: Option<(usize, usize, bool)>,
+        hovered: Option<(usize, moon_chart::trade_marks::HotAction)>,
     ) -> super::trade_history_sync::TradeHoverChange {
         self.data.borrow_mut().set_trade_hover(hovered)
     }

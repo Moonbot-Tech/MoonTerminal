@@ -25,12 +25,17 @@
 //! movement threshold the order-line hover already pays and by the hit test failing for almost
 //! every pointer position.
 
+mod fills;
+#[cfg(test)]
+mod tests;
+
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{MoonPalette, MoonSurface, MoonSurfaceVariant, h_flex, v_flex};
 use rust_i18n::t;
 
-use moon_core::db::ChartTradeRecord;
+use moon_chart::trade_marks::{ExitFill, HotAction, NO_FILL, piece_pnl};
+use moon_core::db::{ChartTradeRecord, ReportStamp};
 use moon_core::figures::Proj;
 use moon_core::util::fmt;
 use moon_core::util::now_unix_ms_i64;
@@ -82,16 +87,13 @@ struct TradeHover {
     /// history request, the admitted set, so the mark index below is still per pane and
     /// meaningless without it.
     pane: usize,
-    /// The hovered ACTION as `(mark index in this pane's filtered numbering, buy)`.
-    ///
-    /// Not a cluster index: publishing the hover forces a geometry rebuild, and that rebuild
-    /// re-clusters at the live view scale, which renumbers clusters. A stale cluster index would
-    /// then grow whatever arrow now sits at that position instead of the one under the cursor. The
-    /// direction is part of the identity because a trade's entry and exit share one mark index.
-    anchor: (usize, bool),
+    /// The pane-local seed action survives re-clustering and distinguishes partial exits.
+    anchor: HotAction,
     /// Indices into the panel's published record list, sorted and deduplicated so two overlapping
     /// clusters sharing a trade list it once.
-    trades: Vec<usize>,
+    trades: Vec<(usize, usize)>,
+    /// All local exit indices merged into the nearest single-trade arrow.
+    hot: Vec<u32>,
 }
 
 impl ChartPanel {
@@ -224,7 +226,7 @@ impl ChartPanel {
         {
             return None;
         }
-        let (anchor, trades) = self.chart.with_trade_geometry(pane, |geom| {
+        let (anchor, trades, hot) = self.chart.with_trade_geometry(pane, |geom| {
             let hit = moon_chart::trade_marks::hit_trade_marks_windowed(
                 &geom.clusters,
                 &geom.order_by_t,
@@ -243,21 +245,30 @@ impl ChartPanel {
                 .iter()
                 .filter_map(|&cluster| geom.clusters.get(cluster))
                 .flat_map(|cluster| cluster.members.iter())
-                .filter_map(|&member| geom.sources.get(member).copied())
+                .filter_map(|&(member, _)| Some((*geom.sources.get(member)?, member)))
                 .collect::<Vec<_>>();
             trades.sort_unstable();
             trades.dedup();
-            // The nearest cluster's first member, paired with its direction, anchors the highlight.
-            // Any member would do; the first is the one the sweep seeded the cluster with, so it is
-            // stable for as long as the cluster exists at all.
+            // Keep the seed action of the nearest arrow across geometry rebuilds.
             let cluster = geom.clusters.get(hit.nearest)?;
-            let anchor = (cluster.members.first().copied()?, cluster.buy);
-            Some((anchor, trades))
+            let &(mark, fill) = cluster.members.first()?;
+            let anchor = HotAction {
+                mark,
+                buy: cluster.buy,
+                fill,
+            };
+            let hot = if trades.len() == 1 && anchor.fill != NO_FILL {
+                cluster.members.iter().map(|&(_, fill)| fill).collect()
+            } else {
+                Vec::new()
+            };
+            Some((anchor, trades, hot))
         })??;
         (!trades.is_empty()).then_some(TradeHover {
             pane,
             anchor,
             trades,
+            hot,
         })
     }
 
@@ -279,7 +290,7 @@ impl ChartPanel {
             .trade_hover
             .hover
             .as_ref()
-            .map(|hover| (hover.pane, hover.anchor.0, hover.anchor.1));
+            .map(|hover| (hover.pane, hover.anchor));
         // A patched hover rewrote the two arrows in place; only a rebuild needs the order sync.
         if self.chart.set_trade_hover(hovered)
             == crate::chartdx::trade_history_sync::TradeHoverChange::NeedsRebuild
@@ -350,17 +361,20 @@ impl ChartPanel {
         } else {
             Vec::new()
         };
+        let (marks, arena) = self
+            .chart
+            .with_trade_geometry(hover.pane, |geom| (geom.marks.clone(), geom.fills.clone()))?;
         let rows = self.chart.with_report_axis(|axis| {
             self.chart.with_trade_records(|records| {
                 let mut shown = hover
                     .trades
                     .iter()
-                    .filter_map(|&index| records.get(index))
+                    .filter_map(|&(index, mark)| Some((records.get(index)?, marks.get(mark)?)))
                     .collect::<Vec<_>>();
                 // Chronological on the chart's true-UTC axis. Two admitted cores can sit on
                 // different clock offsets, so raw `buy_date` order is not the order the axis
                 // draws. The close stamp is the same tie-break as before, corrected the same way.
-                shown.sort_by(|left, right| {
+                shown.sort_by(|(left, _), (right, _)| {
                     axis.stamp_to_utc_ms(left.buy_stamp(), left.core_uid)
                         .cmp(&axis.stamp_to_utc_ms(right.buy_stamp(), right.core_uid))
                         .then(
@@ -368,11 +382,12 @@ impl ChartPanel {
                                 .cmp(&axis.stamp_to_utc_ms(right.close_stamp(), right.core_uid)),
                         )
                 });
+                let single = shown.len() == 1;
                 let hidden = shown.len().saturating_sub(CARD_MAX_ITEMS);
                 let rows = shown
                     .into_iter()
                     .take(CARD_MAX_ITEMS)
-                    .map(|record| {
+                    .map(|(record, mark)| {
                         let core_name = show_core.then(|| {
                             session_names
                                 .iter()
@@ -380,7 +395,18 @@ impl ChartPanel {
                                 .map(|(_, name)| name.clone())
                                 .unwrap_or_else(|| record.core_uid.to_string())
                         });
-                        trade_row(record, axis, now_ms, palette, core_name, cx)
+                        trade_row(
+                            record,
+                            axis,
+                            now_ms,
+                            palette,
+                            core_name,
+                            mark.fills.slice(&arena),
+                            mark.fills.last_from_report,
+                            mark.faded,
+                            single.then_some(hover.hot.as_slice()),
+                            cx,
+                        )
                     })
                     .collect::<Vec<_>>();
                 (rows, hidden)
@@ -415,40 +441,51 @@ impl ChartPanel {
                 .left(px(left))
                 .top(px(top))
                 .w(px(card_w))
-                // Never taller than the room below the cursor; a deep stack clips rather than
-                // covering the whole chart.
                 .max_h(px(max_h))
                 .overflow_hidden()
                 .shadow_md()
-                .child(
-                    MoonSurface::new()
-                        .variant(MoonSurfaceVariant::Card)
-                        // Opaque over a busy chart: the Card variant's faint tint is unreadable
-                        // against candles.
-                        .bg_color(palette.card)
-                        .bg_alpha(1.0)
-                        .border_color(palette.border_card)
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .gap(design::ui_px(cx, 6.0))
-                                .p(design::ui_px(cx, 8.0))
-                                .children(rows)
-                                .when(hidden > 0, |this| {
-                                    this.child(
-                                        div()
-                                            .text_size(design::t_caption(cx))
-                                            .text_color(rgb(palette.text_muted))
-                                            .child(
-                                                t!("chart.trade_history.hover.more", n = hidden)
-                                                    .to_string(),
-                                            ),
-                                    )
-                                }),
-                        ),
-                )
+                .child(card_surface(rows, hidden, palette, cx))
                 .into_any_element(),
         )
+    }
+}
+
+/// Keep production card padding and border in the layout probe.
+fn card_surface(
+    rows: Vec<AnyElement>,
+    hidden: usize,
+    palette: MoonPalette,
+    cx: &App,
+) -> MoonSurface {
+    MoonSurface::new()
+        .variant(MoonSurfaceVariant::Card)
+        .bg_color(palette.card)
+        .bg_alpha(1.0)
+        .border_color(palette.border_card)
+        .child(
+            v_flex()
+                .w_full()
+                .gap(design::ui_px(cx, 6.0))
+                .p(design::ui_px(cx, 8.0))
+                .children(rows)
+                .when(hidden > 0, |this| this.child(more(hidden, palette, cx))),
+        )
+}
+
+/// Use the same localized count for hidden trades and runs of hidden fills.
+fn more(n: usize, p: MoonPalette, cx: &App) -> Div {
+    div()
+        .text_size(design::t_caption(cx))
+        .text_color(rgb(p.text_muted))
+        .child(t!("chart.trade_history.hover.more", n = n).to_string())
+}
+
+/// Format a UTC instant at its available precision in the chart's display zone.
+fn clock(utc_ms: i64, millis: bool, now_ms: i64) -> String {
+    if millis {
+        crate::chartdx::axes::format_clock_dated_ms(utc_ms, now_ms)
+    } else {
+        crate::chartdx::axes::format_clock_dated(utc_ms as f64, true, now_ms as f64)
     }
 }
 
@@ -504,6 +541,10 @@ fn profit_text(record: &ChartTradeRecord) -> Option<(String, fmt::DeltaSign)> {
 ///     p: Active theme palette.
 ///     core_name: Session name of the record's core, when more than one core can contribute.
 ///         `None` leaves the row as it was for a single-core card.
+///     exits: Completed pieces used to draw this trade.
+///     last_from_report: Whether the last timestamp is inferred from the report.
+///     faded: Whether the average lies outside the closing candle.
+///     hot: Highlighted indices for single-trade cards only.
 ///     cx: Application context used for scaled design tokens and translations.
 ///
 /// Returns:
@@ -514,6 +555,10 @@ fn trade_row(
     now_ms: i64,
     p: MoonPalette,
     core_name: Option<String>,
+    exits: &[ExitFill],
+    last_from_report: bool,
+    faded: bool,
+    hot: Option<&[u32]>,
     cx: &App,
 ) -> AnyElement {
     let side_color = if record.is_short { p.red } else { p.green };
@@ -526,17 +571,14 @@ fn trade_row(
     // a trade happened — and it adds the date when the trade is not from today. Per END, and
     // deliberately NOT through `stamp_pair_to_utc_ms`: this card states what the core reported for
     // each leg, so neither leg is reconciled against the other.
-    let clock = |stamp: moon_core::db::ReportStamp| {
-        let utc_ms = axis.stamp_to_utc_ms(stamp, record.core_uid);
-        match stamp {
-            moon_core::db::ReportStamp::Seconds(_) => {
-                crate::chartdx::axes::format_clock_dated(utc_ms as f64, true, now_ms as f64)
-            }
-            moon_core::db::ReportStamp::Millis(_) => {
-                crate::chartdx::axes::format_clock_dated_ms(utc_ms, now_ms)
-            }
-        }
+    let reported_clock = |stamp| {
+        clock(
+            axis.stamp_to_utc_ms(stamp, record.core_uid),
+            matches!(stamp, ReportStamp::Millis(_)),
+            now_ms,
+        )
     };
+    let split = exits.len() > 1;
     // WRAP rather than clip or truncate: a dated millisecond pair outgrows the card's fixed width
     // at the default font delta, and both of the alternatives lose the end of the string -- which is
     // exactly the `.mmm` the reader opened this card for. The card is `max_h`, not a fixed height,
@@ -561,8 +603,8 @@ fn trade_row(
                 .font_family(design::mono())
                 .child(format!(
                     "{} → {}",
-                    clock(record.buy_stamp()),
-                    clock(record.close_stamp())
+                    reported_clock(record.buy_stamp()),
+                    reported_clock(record.close_stamp())
                 )),
         )
         .when_some(core_name, |this, name| {
@@ -586,6 +628,7 @@ fn trade_row(
         });
     let prices = h_flex()
         .w_full()
+        .when(split, |line| line.flex_wrap())
         .items_center()
         .gap(design::ui_px(cx, 6.0))
         .child(
@@ -600,6 +643,15 @@ fn trade_row(
                     fmt::adaptive(record.sell_price)
                 )),
         )
+        .when(split, |line| {
+            line.child(
+                div()
+                    .flex_none()
+                    .text_size(design::t_caption(cx))
+                    .text_color(rgb(p.text_muted))
+                    .child(t!("chart.trade_history.hover.avg").to_string()),
+            )
+        })
         .child(
             div()
                 .flex_none()
@@ -629,11 +681,144 @@ fn trade_row(
                 t!("chart.trade_history.hover.pnl_unknown")
             )),
     };
-    v_flex()
+    let mut row = v_flex()
         .w_full()
         .gap(design::ui_px(cx, 2.0))
         .child(head)
-        .child(prices)
-        .child(result)
-        .into_any_element()
+        .child(prices);
+    if split {
+        let closes = div()
+            .flex_none()
+            .text_size(design::t_caption(cx))
+            .text_color(rgb(p.text_muted))
+            .child(t!("chart.trade_history.hover.closes", n = exits.len()).to_string());
+        if let Some(hot) = hot {
+            row = row.child(result).child(closes).child(fill_list(
+                record,
+                exits,
+                last_from_report,
+                hot,
+                now_ms,
+                p,
+                cx,
+            ));
+        } else {
+            row = row.child(
+                h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(design::ui_px(cx, 6.0))
+                    .child(result)
+                    .child(closes),
+            );
+        }
+    } else {
+        row = row.child(result).when(faded, |row| {
+            row.child(
+                div()
+                    .w_full()
+                    .text_size(design::t_caption(cx))
+                    .text_color(rgb(p.text_muted))
+                    .child(t!("chart.trade_history.hover.avg_no_fill").to_string()),
+            )
+        });
+    }
+    row.into_any_element()
+}
+
+/// Keep endpoint and hovered rows prominent on long trades, as in the compact card.
+const DETAIL_CAP: usize = 3;
+
+/// Format visible pieces after allocating fees across the entire trade. Missing settlement
+/// data gets the same unknown-result label as the header.
+fn fill_list(
+    record: &ChartTradeRecord,
+    exits: &[ExitFill],
+    last_from_report: bool,
+    hot: &[u32],
+    now_ms: i64,
+    p: MoonPalette,
+    cx: &App,
+) -> Div {
+    let profits = record.profit.zip(record.quote).map(|(profit, quote)| {
+        let decimals = quote.display_decimals();
+        (
+            piece_pnl(
+                record.buy_price,
+                record.is_short,
+                exits,
+                profit,
+                decimals as u32,
+            ),
+            decimals,
+        )
+    });
+    let side = if record.is_short { p.red } else { p.green };
+    let mut list = v_flex().w_full().gap(design::ui_px(cx, 1.0));
+    for row in fills::visible_rows(exits.len(), hot, DETAIL_CAP) {
+        match row {
+            fills::Row::More(count) => list = list.child(more(count, p, cx)),
+            fills::Row::Fill(index) => {
+                let fill = exits[index];
+                let (amount, tone) = if let Some((pieces, decimals)) = &profits {
+                    let (text, sign) = fmt::signed_amount(pieces[index], *decimals);
+                    (text, sign.pick(p.green, p.red, p.text_muted))
+                } else {
+                    (
+                        t!("chart.trade_history.hover.pnl_unknown").to_string(),
+                        p.text_muted,
+                    )
+                };
+                let share = fill.qty / record.quantity * 100.0;
+                let millis = !last_from_report
+                    || index + 1 < exits.len()
+                    || matches!(record.close_stamp(), ReportStamp::Millis(_));
+                let values = [
+                    clock(fill.t_ms, millis, now_ms),
+                    fmt::adaptive(fill.price),
+                    format!("{} · {share:.0}%", fmt::compact(fill.qty, 8)),
+                    amount,
+                ];
+                let selected = hot.contains(&(index as u32));
+                let mut line = h_flex()
+                    .relative()
+                    .w_full()
+                    .flex_none()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap(design::ui_px(cx, 2.0))
+                    .pl(design::ui_px(cx, 6.0))
+                    .text_size(design::t_caption(cx))
+                    .font_family(design::mono())
+                    .when(selected, |line| {
+                        line.font_weight(FontWeight::SEMIBOLD).child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .bottom_0()
+                                .w(design::ui_px(cx, 3.0))
+                                .bg(rgb(side)),
+                        )
+                    });
+                // Keep numbers indivisible. A dated timestamp or a long amount can move
+                // the following cell onto another line without hiding its trailing digits.
+                for (column, value) in values.into_iter().enumerate() {
+                    let color = if column == 3 { tone } else { p.text };
+                    let cell = div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_color(rgb(color))
+                        .child(value);
+                    #[cfg(test)]
+                    let cell = cell.debug_selector(|| format!("exit-{index}-{column}"));
+                    line = line.child(cell);
+                }
+                #[cfg(test)]
+                let line = line.debug_selector(|| format!("exit-{index}"));
+                list = list.child(line);
+            }
+        }
+    }
+    list
 }

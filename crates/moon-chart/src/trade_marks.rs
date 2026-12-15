@@ -1,4 +1,4 @@
-//! Closed-trade history geometry: one arrow per action plus a dashed connector per trade.
+//! Closed-trade history geometry: action arrows and connectors to the first and last exits.
 //!
 //! # The encoding
 //!
@@ -32,6 +32,9 @@
 //! `marker_size`/`knot_size` there belong to order lines, and making one slider move both
 //! surfaces is exactly what this layer refused to do.
 
+mod fills;
+
+pub use fills::{ExitFill, FADED_ALPHA, FillSpan, avg_outside_minute, complete_fills, piece_pnl};
 use moon_core::config::ChartGraphicsCfg;
 
 use crate::layers::{
@@ -286,6 +289,10 @@ pub struct TradeMark {
     pub show_entry: bool,
     /// Whether the exit end draws its arrow; same reason.
     pub show_exit: bool,
+    /// Chronological exit observations in the shared arena.
+    pub fills: FillSpan,
+    /// The unobserved exit average lies outside the closing minute's price range.
+    pub faded: bool,
 }
 
 impl TradeMark {
@@ -293,12 +300,31 @@ impl TradeMark {
     pub fn whole(&self) -> bool {
         self.show_entry && self.show_exit
     }
+
+    /// Only split exits override the report point for arrows and connectors.
+    fn partial_exits(self, fills: &[ExitFill]) -> &[ExitFill] {
+        if self.fills.len < 2 {
+            return &[];
+        }
+        self.fills.slice(fills)
+    }
 }
 
 /// Pixel radius within which two actions of the SAME kind collapse into one cluster, in logical
 /// px, applied on BOTH axes. An x-only threshold would merge an entry at 100 and one at 130 into a
 /// single marker at 115, sitting on neither.
 pub const CLUSTER_PX: f32 = 8.0;
+
+/// Entries and unsplit exits have no fill index.
+pub const NO_FILL: u32 = u32::MAX;
+
+/// Stable identity across view-dependent regrouping. Fill indices are local to the mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HotAction {
+    pub mark: usize,
+    pub buy: bool,
+    pub fill: u32,
+}
 
 /// One end of one trade: the atom clustering works on.
 ///
@@ -316,6 +342,9 @@ pub struct TradeAction {
     pub is_short: bool,
     /// Index into the `marks` slice this action came from.
     pub mark: usize,
+    /// Zero-based index within the trade's exits, or [`NO_FILL`].
+    pub fill: u32,
+    pub faded: bool,
 }
 
 /// A group of actions drawn as one arrow.
@@ -330,11 +359,13 @@ pub struct TradeCluster {
     pub price: f64,
     pub buy: bool,
     pub is_short: bool,
-    /// Indices into `marks`, in the order the members were swept (chronological).
-    pub members: Vec<usize>,
+    /// Chronological (mark, local fill) pairs, with [`NO_FILL`] for unsplit actions.
+    pub members: Vec<(usize, u32)>,
+    /// A confirmed member keeps the aggregate visible at normal opacity.
+    pub faded: bool,
 }
 
-/// Explode trades into their two actions each.
+/// Explode trades into their visible entries and exits.
 ///
 /// A long enters by buying and exits by selling; a short does the opposite. The replica's field
 /// names are written from a long's point of view, so this is the ONE place that reading is
@@ -342,37 +373,53 @@ pub struct TradeCluster {
 ///
 /// Args:
 ///     marks: Closed trades to split into entry and exit actions.
+///     fills: Shared arena addressed by the marks' spans.
 ///
 /// Returns:
-///     Two actions per trade, in each trade's entry-then-exit order.
-pub fn explode_actions(marks: &[TradeMark]) -> Vec<TradeAction> {
+///     Actions in trade order, each entry before its exits.
+pub fn explode_actions(marks: &[TradeMark], fills: &[ExitFill]) -> Vec<TradeAction> {
     let mut actions = Vec::with_capacity(marks.len().saturating_mul(2));
     for (idx, mark) in marks.iter().enumerate() {
+        let entry = TradeAction {
+            t_ms: mark.buy_ms,
+            price: mark.buy_price,
+            qty: mark.qty,
+            buy: !mark.is_short,
+            is_short: mark.is_short,
+            mark: idx,
+            fill: NO_FILL,
+            faded: false,
+        };
         if mark.show_entry {
-            actions.push(TradeAction {
-                t_ms: mark.buy_ms,
-                price: mark.buy_price,
-                qty: mark.qty,
-                buy: !mark.is_short,
-                is_short: mark.is_short,
-                mark: idx,
-            });
+            actions.push(entry);
         }
-        if mark.show_exit {
-            actions.push(TradeAction {
-                t_ms: mark.close_ms,
-                price: mark.sell_price,
-                qty: mark.qty,
-                buy: mark.is_short,
-                is_short: mark.is_short,
-                mark: idx,
-            });
+        if !mark.show_exit {
+            continue;
+        }
+        let exit = TradeAction {
+            t_ms: mark.close_ms,
+            price: mark.sell_price,
+            buy: mark.is_short,
+            faded: mark.faded,
+            ..entry
+        };
+        let pieces = mark.partial_exits(fills);
+        if pieces.is_empty() {
+            actions.push(exit);
+        } else {
+            actions.extend(pieces.iter().enumerate().map(|(i, piece)| TradeAction {
+                t_ms: piece.t_ms,
+                price: piece.price,
+                qty: piece.qty,
+                fill: i as u32,
+                ..exit
+            }));
         }
     }
     actions
 }
 
-/// Collapse actions that land within [`CLUSTER_PX`] of each other into single markers.
+/// Collapse nearby actions and overlapping exits of the same trade into single markers.
 ///
 /// Actions are PARTITIONED by `(buy, is_short)` before the sweep, never merely skipped during it: a
 /// green up arrow and a red down arrow in the same pixel are opposite facts, and a single pass over
@@ -380,7 +427,7 @@ pub fn explode_actions(marks: &[TradeMark]) -> Vec<TradeAction> {
 /// have merged.
 ///
 /// Each cluster is anchored to its SEED rather than to its running mean, so its on-screen extent
-/// stays bounded by `2 * CLUSTER_PX`. A mean-chasing sweep would let a chain of near-neighbours
+/// stays bounded by twice the reach. A mean-chasing sweep would let a chain of near-neighbours
 /// grow a cluster without limit, and the marker would end up far from most of its own members.
 ///
 /// Args:
@@ -388,6 +435,7 @@ pub fn explode_actions(marks: &[TradeMark]) -> Vec<TradeAction> {
 ///     px_per_ms: Horizontal scale, physical px per millisecond, from the pane's own view.
 ///     px_per_price: Vertical scale, physical px per price unit, from the same view.
 ///     scale: Device pixel scale, applied to [`CLUSTER_PX`].
+///     arrow_scale: Configured arrow multiplier for same-trade overlap.
 ///
 /// Returns:
 ///     One cluster per drawn marker, ordered by kind and then chronologically.
@@ -396,8 +444,16 @@ pub fn cluster_actions(
     px_per_ms: f32,
     px_per_price: f32,
     scale: f32,
+    arrow_scale: f32,
 ) -> Vec<TradeCluster> {
-    cluster_sorted(&sort_actions(actions), None, px_per_ms, px_per_price, scale)
+    cluster_sorted(
+        &sort_actions(actions),
+        None,
+        px_per_ms,
+        px_per_price,
+        scale,
+        arrow_scale,
+    )
 }
 
 /// The four `(buy, is_short)` partitions, in the order clusters are emitted.
@@ -437,7 +493,7 @@ impl SortedActions {
 ///     actions: Actions to group, in any order.
 ///
 /// Returns:
-///     One ascending `(t_ms, price, mark)` list per `(buy, is_short)` partition.
+///     One ascending `(t_ms, price, mark, fill)` list per `(buy, is_short)` partition.
 pub fn sort_actions(actions: &[TradeAction]) -> SortedActions {
     let mut sorted = SortedActions::default();
     for (part, key) in sorted.keys.iter_mut().zip(ACTION_KEYS) {
@@ -449,6 +505,7 @@ pub fn sort_actions(actions: &[TradeAction]) -> SortedActions {
                 .cmp(&b.t_ms)
                 .then(a.price.total_cmp(&b.price))
                 .then(a.mark.cmp(&b.mark))
+                .then(a.fill.cmp(&b.fill))
         });
     }
     sorted
@@ -469,6 +526,7 @@ pub fn sort_actions(actions: &[TradeAction]) -> SortedActions {
 ///     px_per_ms: Horizontal scale, physical px per millisecond.
 ///     px_per_price: Vertical scale, physical px per price unit.
 ///     scale: Device pixel scale, applied to [`CLUSTER_PX`].
+///     arrow_scale: Configured arrow multiplier for same-trade overlap.
 ///
 /// Returns:
 ///     One cluster per drawn marker, ordered by kind and then chronologically.
@@ -478,8 +536,13 @@ pub fn cluster_sorted(
     px_per_ms: f32,
     px_per_price: f32,
     scale: f32,
+    arrow_scale: f32,
 ) -> Vec<TradeCluster> {
     let reach = (CLUSTER_PX * scale.max(0.1)) as f64;
+    let arrow = clamp_arrow_scale(arrow_scale);
+    let fill_x = (2.0 * ARROW_HALF_W * scale * arrow * GROWTH_CAP) as f64;
+    let fill_y = (2.0 * ARROW_HALF_H * scale * arrow * GROWTH_CAP) as f64;
+    let window_reach = reach.max(fill_x);
     // A degenerate view (a pane mid-layout, a collapsed price range) must not merge the whole
     // history into one marker: with no usable scale, nothing is close enough to anything.
     let (ppm, ppp) = (px_per_ms as f64, px_per_price as f64);
@@ -498,38 +561,44 @@ pub fn cluster_sorted(
                 if usable {
                     while i0 > 0
                         && i0 < part.len()
-                        && !((part[i0].t_ms - part[i0 - 1].t_ms) as f64 * ppm > reach)
+                        && (part[i0].t_ms - part[i0 - 1].t_ms) as f64 * ppm <= window_reach
                     {
                         i0 -= 1;
                     }
                 }
-                let hi = if usable { hi + reach / ppm + 1.0 } else { hi };
+                let hi = if usable {
+                    hi + window_reach / ppm + 1.0
+                } else {
+                    hi
+                };
                 let i1 = part.partition_point(|a| (a.t_ms as f64) <= hi).max(i0);
                 i0..i1
             }
         };
 
-        let mut group: Vec<&TradeAction> = Vec::new();
-        for action in &part[span] {
+        // Groups are contiguous in the sorted partition, so the sweep needs no scratch vector.
+        let actions = &part[span];
+        let mut start = 0;
+        for (i, action) in actions.iter().enumerate() {
             #[cfg(test)]
             CLUSTER_VISITED.with(|n| n.set(n.get() + 1));
-            let joins = match group.first() {
-                Some(seed) if usable => {
-                    let dx = (action.t_ms - seed.t_ms) as f64 * ppm;
-                    let dy = (action.price - seed.price) * ppp;
-                    dx.abs() <= reach && dy.abs() <= reach
-                }
-                Some(_) => false,
-                None => true,
-            };
-            if !joins {
-                out.push(fold_cluster(&group, key));
-                group.clear();
+            if i == start {
+                continue;
             }
-            group.push(action);
+            let seed = &actions[start];
+            let dx = (action.t_ms - seed.t_ms) as f64 * ppm;
+            let dy = (action.price - seed.price).abs() * ppp;
+            if usable
+                && ((dx <= reach && dy <= reach)
+                    || (action.mark == seed.mark && dx <= fill_x && dy <= fill_y))
+            {
+                continue;
+            }
+            out.push(fold_cluster(&actions[start..i], key));
+            start = i;
         }
-        if !group.is_empty() {
-            out.push(fold_cluster(&group, key));
+        if !actions.is_empty() {
+            out.push(fold_cluster(&actions[start..], key));
         }
     }
     out
@@ -569,7 +638,7 @@ fn cluster_weight(qty: f64) -> f64 {
 ///
 /// Returns:
 ///     One cluster containing the group's aggregate position and source-mark indices.
-fn fold_cluster(group: &[&TradeAction], key: (bool, bool)) -> TradeCluster {
+fn fold_cluster(group: &[TradeAction], key: (bool, bool)) -> TradeCluster {
     // One pass, not three: the weight is the same value in all three sums, and computing it once
     // per action is also what keeps the numerators and the denominator provably in step — they
     // were once written as separate passes, and drifted (see [`cluster_weight`]).
@@ -596,7 +665,8 @@ fn fold_cluster(group: &[&TradeAction], key: (bool, bool)) -> TradeCluster {
         price,
         buy: key.0,
         is_short: key.1,
-        members: group.iter().map(|a| a.mark).collect(),
+        members: group.iter().map(|a| (a.mark, a.fill)).collect(),
+        faded: group.iter().all(|a| a.faded),
     }
 }
 
@@ -671,26 +741,16 @@ pub struct TradeGeometryCtx {
     pub arrow_scale: f32,
     /// User connector thickness in logical px, clamped by [`clamp_connector_thickness`] at use.
     pub connector_thickness: f32,
-    /// The ACTION under the cursor as `(marks index, buy)`; its cluster grows and goes fully opaque.
-    ///
-    /// Deliberately not a cluster index. The caller takes this from the snapshot of a PREVIOUS
-    /// build, and this call re-clusters at the view scale live right now — which is not the scale
-    /// that snapshot was built at, because the rebuild signature quantizes scale into buckets and
-    /// the view keeps moving inside one. A positional cluster index taken from the old clustering
-    /// can therefore name a different arrow in the new one, growing a marker the hover card is not
-    /// describing. An action survives re-clustering; only its grouping changes.
-    ///
-    /// The `buy` half is load-bearing, not decoration: a trade explodes into TWO actions that carry
-    /// the SAME marks index — its entry and its exit — so a bare mark identifies a TRADE and would
-    /// grow both of its arrows at once. Clusters never mix the two, so pairing the mark with the
-    /// direction names exactly one cluster per build.
-    pub hovered: Option<(usize, bool)>,
+    /// Mark, action direction and local fill under the cursor. Unlike cluster indices, this
+    /// identity survives regrouping when the view changes between hit-testing and drawing.
+    pub hovered: Option<HotAction>,
 }
 
 /// Append arrows and connectors for the visible trades, clustering dense ones.
 ///
 /// Args:
 ///     marks: Trades to draw, already filtered to the pane's own core and coin.
+///     fills: Shared chronological exit arena indexed by the marks.
 ///     ctx: The pane's epoch, colours and scales.
 ///     markers: Marker union to extend, shared with orders, figures, news and warnings.
 ///     segs: Segment union to extend, shared with order ladders and figures.
@@ -702,12 +762,13 @@ pub struct TradeGeometryCtx {
 ///     same bucket can split or merge a cluster the GPU is still displaying whole.
 pub fn build_trade_geometry(
     marks: &[TradeMark],
+    fills: &[ExitFill],
     ctx: &TradeGeometryCtx,
     markers: &mut Vec<MarkerInstance>,
     segs: &mut Vec<SegInstance>,
 ) -> Vec<TradeCluster> {
-    let sorted = sort_actions(&explode_actions(marks));
-    build_trade_geometry_sorted(marks, &sorted, None, ctx, markers, segs)
+    let sorted = sort_actions(&explode_actions(marks, fills));
+    build_trade_geometry_sorted(marks, fills, &sorted, None, ctx, markers, segs)
 }
 
 /// [`build_trade_geometry`] over actions sorted once by the caller, culled to a time window.
@@ -715,7 +776,8 @@ pub fn build_trade_geometry(
 ///
 /// Args:
 ///     marks: Trades to draw, already filtered to the pane's own core and coin.
-///     sorted: `sort_actions(&explode_actions(marks))`, retained by the caller across pans.
+///     fills: Shared chronological exit arena indexed by the marks.
+///     sorted: `sort_actions(&explode_actions(marks, fills))`, retained by the caller across pans.
 ///     window: Absolute-ms span the result must be exact over, already widened by
 ///         [`trade_glyph_margin_ms`]; `None` builds everything. Connectors wholly outside it are
 ///         left out; clusters are swept as [`cluster_sorted`] documents.
@@ -727,6 +789,7 @@ pub fn build_trade_geometry(
 ///     The cluster snapshot the markers were built from, as [`build_trade_geometry`] documents.
 pub fn build_trade_geometry_sorted(
     marks: &[TradeMark],
+    fills: &[ExitFill],
     sorted: &SortedActions,
     window: Option<(f64, f64)>,
     ctx: &TradeGeometryCtx,
@@ -744,7 +807,14 @@ pub fn build_trade_geometry_sorted(
         hovered,
         ..
     } = *ctx;
-    let clusters = cluster_sorted(sorted, window, px_per_ms, px_per_price, scale);
+    let clusters = cluster_sorted(
+        sorted,
+        window,
+        px_per_ms,
+        px_per_price,
+        scale,
+        ctx.arrow_scale,
+    );
 
     markers.reserve(clusters.len());
     for cluster in &clusters {
@@ -756,42 +826,50 @@ pub fn build_trade_geometry_sorted(
     {
         let thickness = clamp_connector_thickness(connector_thickness) * scale;
         let min_px = (CONNECTOR_MIN_PX * scale.max(0.1)) as f64;
-        for mark in marks {
-            // Cull the connector before per-mark work; the full marks list still owns hit keys.
-            if let Some((lo, hi)) = window {
-                let (a, b) = (mark.buy_ms as f64, mark.close_ms as f64);
-                if (a < lo && b < lo) || (a > hi && b > hi) {
-                    continue;
-                }
-            }
-            // A connector joins two arrows; with one end drawn as a line there is nothing to
-            // join it to.
+        for (index, mark) in marks.iter().enumerate() {
             if !mark.whole() {
                 continue;
             }
-            // Skip a connector too short to read. Measured in the CURRENT view, so the same trade
-            // gains its line back the moment the user zooms in on it.
-            let dx = (mark.close_ms - mark.buy_ms) as f64 * px_per_ms as f64;
-            let dy = (mark.sell_price - mark.buy_price) * px_per_price as f64;
-            let len_px = dx.hypot(dy);
-            if len_px.is_finite() && len_px < min_px {
-                continue;
+            // Each segment has its own visibility and minimum-length cutoff.
+            let mut connect = |time: i64, price: f64| {
+                if let Some((lo, hi)) = window {
+                    let (a, b) = (mark.buy_ms as f64, time as f64);
+                    if (a < lo && b < lo) || (a > hi && b > hi) {
+                        return;
+                    }
+                }
+                let dx = (time - mark.buy_ms) as f64 * px_per_ms as f64;
+                let dy = (price - mark.buy_price) * px_per_price as f64;
+                let len_px = dx.hypot(dy);
+                if len_px.is_finite() && len_px < min_px {
+                    return;
+                }
+                let rgb = if mark.is_short { short_rgb } else { long_rgb };
+                let alpha = if mark.faded && hovered.is_none_or(|hot| hot.mark != index) {
+                    CONNECTOR_ALPHA * FADED_ALPHA
+                } else {
+                    CONNECTOR_ALPHA
+                };
+                // Extending to the edge would flatten a sloped segment.
+                segs.push(SegInstance {
+                    t0_rel: (mark.buy_ms as f64 - epoch_ms) as f32,
+                    p0: mark.buy_price as f32,
+                    t1_rel: (time as f64 - epoch_ms) as f32,
+                    p1: price as f32,
+                    thickness,
+                    pattern: SEG_PATTERN_DASH,
+                    extend: SEG_EXTEND_NONE,
+                    clamp: SEG_CLAMP_NONE,
+                    color: rgba(rgb, alpha),
+                });
+            };
+            match mark.partial_exits(fills) {
+                [first, .., last] => {
+                    connect(first.t_ms, first.price);
+                    connect(last.t_ms, last.price);
+                }
+                _ => connect(mark.close_ms, mark.sell_price),
             }
-            let rgb = if mark.is_short { short_rgb } else { long_rgb };
-            // The connector must NOT extend: `SEG_EXTEND_EDGE` moves the far end in time while
-            // keeping its price, which flattens any sloped segment — and a trade that moved is
-            // exactly the case this line exists to show.
-            segs.push(SegInstance {
-                t0_rel: (mark.buy_ms as f64 - epoch_ms) as f32,
-                p0: mark.buy_price as f32,
-                t1_rel: (mark.close_ms as f64 - epoch_ms) as f32,
-                p1: mark.sell_price as f32,
-                thickness,
-                pattern: SEG_PATTERN_DASH,
-                extend: SEG_EXTEND_NONE,
-                clamp: SEG_CLAMP_NONE,
-                color: rgba(rgb, CONNECTOR_ALPHA),
-            });
         }
     }
 
@@ -802,12 +880,14 @@ pub fn build_trade_geometry_sorted(
 ///
 /// Args:
 ///     cluster: A built cluster.
-///     hovered: `(marks index, buy)` of the hovered action, as `TradeGeometryCtx::hovered`.
+///     hovered: Pane-local action identity from `TradeGeometryCtx::hovered`.
 ///
 /// Returns:
 ///     Whether the cluster draws hot.
-pub fn cluster_is_hot(cluster: &TradeCluster, hovered: Option<(usize, bool)>) -> bool {
-    hovered.is_some_and(|(mark, buy)| cluster.buy == buy && cluster.members.contains(&mark))
+pub fn cluster_is_hot(cluster: &TradeCluster, hovered: Option<HotAction>) -> bool {
+    hovered.is_some_and(|hot| {
+        cluster.buy == hot.buy && cluster.members.contains(&(hot.mark, hot.fill))
+    })
 }
 
 /// The arrow instance one cluster draws as.
@@ -834,7 +914,13 @@ pub fn trade_marker(cluster: &TradeCluster, ctx: &TradeGeometryCtx, hot: bool) -
     // The hovered arrow grows and goes fully opaque. The growth is applied HERE and not through
     // the cluster count, so it stays out of `cluster_growth` and therefore out of the hit area.
     let grow = if hot { TRADE_HOVER_SCALE } else { 1.0 };
-    let alpha = if hot { 1.0 } else { MARKER_ALPHA };
+    let alpha = if hot {
+        1.0
+    } else if cluster.faded {
+        MARKER_ALPHA * FADED_ALPHA
+    } else {
+        MARKER_ALPHA
+    };
     // The arrow points the way the ACTION went: an up arrow is a buy whichever side opened it.
     let shape = if cluster.buy {
         MARKER_SHAPE_ARROW_UP

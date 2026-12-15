@@ -2,6 +2,53 @@
 
 use std::time::Duration;
 
+use super::MinuteFade;
+
+/// Refreshing a known minute reuses it; a different close or a cache miss needs a new range.
+#[test]
+fn minute_fade_cached_once() {
+    for minute in [MinuteFade::Inside(60_000), MinuteFade::Outside(60_000)] {
+        let old = super::RecordExits {
+            minute,
+            ..Default::default()
+        };
+        assert_eq!(super::cached_minute(Some(&old), 60_000), Some(minute));
+        assert_eq!(super::cached_minute(Some(&old), 120_000), None);
+    }
+    assert_eq!(
+        super::cached_minute(Some(&super::RecordExits::default()), 60_000),
+        None
+    );
+}
+
+/// Missing ranges stay unknown so a later download can correct the verdict.
+#[test]
+fn no_data_rechecked() {
+    for result in [None, Some(Vec::new())] {
+        let candles = super::read_minutes([60_000].into_iter(), 120_000, |_, _, _| result);
+        assert_eq!(
+            super::minute_fade(60_000, 2.0, &candles),
+            MinuteFade::NoData
+        );
+    }
+    let candles = super::read_minutes([60_000].into_iter(), 120_000, |_, _, _| {
+        Some(vec![moon_core::market::ChartCandle {
+            t_open_ms: 60_000.0,
+            low: 0.9,
+            high: 1.1,
+            ..Default::default()
+        }])
+    });
+    assert_eq!(
+        super::minute_fade(60_000, 2.0, &candles),
+        MinuteFade::Outside(60_000)
+    );
+    assert_eq!(
+        super::minute_fade(60_000, 0.9, &candles),
+        MinuteFade::Inside(60_000)
+    );
+}
+
 use moon_core::db::FailKind;
 
 use super::{
@@ -186,4 +233,121 @@ fn trade_history_auto_retries_only_retryable_failures() {
     assert!(!ReportTradesStatus::Failed(FailKind::Corrupt).auto_retries());
     assert!(!ReportTradesStatus::Failed(FailKind::ReplicaAccessDenied).auto_retries());
     assert!(!ReportTradesStatus::NotReady.auto_retries());
+}
+
+/// A quiet terminal needs a commit edge even when the reports writer finished first.
+#[test]
+fn exit_archive_wakes_report_revision() {
+    let boot = include_str!("../../../startup/boot.rs");
+    assert!(boot.contains("edges.exit_archive = moon_core::db::exit_fills::take_dirty()"));
+}
+
+/// On normal quit the process-wide writer must drain even with live feed handles.
+#[test]
+fn exit_archive_is_drained_on_app_quit() {
+    let boot = include_str!("../../../startup/boot.rs");
+    let quit = boot
+        .split_once("cx.on_app_quit")
+        .unwrap()
+        .1
+        .split_once(".detach()")
+        .unwrap()
+        .0;
+    assert!(quit.contains("exit_fills::shutdown"));
+}
+
+/// A transient archive miss must carry the old observation and request another read.
+#[test]
+fn transient_exit_failure_preserves_evidence() {
+    let prior = super::RecordExits {
+        recorded: vec![super::ExitFill {
+            t_ms: 100,
+            qty: 1.0,
+            price: 4.0,
+        }],
+        ..Default::default()
+    };
+    let mut retry = false;
+    let observed = super::recorded_exits(
+        &Err(super::ReadFail::NotReady),
+        Some(7),
+        Some(&prior),
+        &mut retry,
+    );
+    assert!(retry);
+    assert_eq!(observed, prior.recorded);
+    let mut retry = false;
+    assert!(
+        super::recorded_exits(&Ok(Default::default()), Some(7), Some(&prior), &mut retry)
+            .is_empty()
+    );
+    assert!(!retry);
+    let rows = super::HashMap::from([(
+        7,
+        vec![super::db::exit_fills::StoredFill {
+            seq: 0,
+            t_ms: 120,
+            qty: 2.0,
+            price: 8.0,
+        }],
+    )]);
+    let recovered = super::recorded_exits(&Ok(rows), Some(7), Some(&prior), &mut retry);
+    assert_eq!(
+        recovered,
+        [super::ExitFill {
+            t_ms: 120,
+            qty: 2.0,
+            price: 8.0
+        }]
+    );
+}
+
+/// Candle requests for a market must be batched, with no verdict from a forming minute.
+#[test]
+fn one_range_for_all_completed_minutes() {
+    let mut reads = Vec::new();
+    let mut read = |from, to, needed| {
+        assert_eq!(needed, std::collections::HashSet::from([60_000, 120_000]));
+        reads.push((from, to));
+        Some(vec![moon_core::market::ChartCandle {
+            t_open_ms: from as f64,
+            low: 0.9,
+            high: 1.1,
+            ..Default::default()
+        }])
+    };
+    let times = [60_000, 120_000, 180_000];
+    let candles = super::read_minutes(times.into_iter(), 190_000, &mut read);
+    let verdicts = times.map(|at| super::minute_fade(at, 1.2, &candles));
+    assert_eq!(reads, [(60_000, 120_000)]);
+    assert_eq!(
+        verdicts,
+        [
+            MinuteFade::Outside(60_000),
+            MinuteFade::NoData,
+            MinuteFade::NoData
+        ]
+    );
+}
+
+/// An unfinished wick can still expand around the average before the minute ends.
+#[test]
+fn forming_minute_is_rechecked() {
+    let at = 60_000;
+    let forming = super::read_minutes([at].into_iter(), 119_999, |_, _, _| {
+        panic!("forming minute")
+    });
+    assert_eq!(super::minute_fade(at, 1.2, &forming), MinuteFade::NoData);
+    let final_rows = super::read_minutes([at].into_iter(), 120_000, |_, _, _| {
+        Some(vec![moon_core::market::ChartCandle {
+            t_open_ms: at as f64,
+            low: 0.9,
+            high: 1.3,
+            ..Default::default()
+        }])
+    });
+    assert_eq!(
+        super::minute_fade(at, 1.2, &final_rows),
+        MinuteFade::Inside(at)
+    );
 }
