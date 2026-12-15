@@ -267,20 +267,43 @@ pub(super) fn admitted_history_cores(
     admitted
 }
 
-/// Compare at candle precision so an exact wick price cannot fade due to f32 conversion.
-fn minute_fade(
-    previous: Option<&RecordExits>,
-    minute: i64,
-    average: f64,
-    read: impl FnOnce() -> Option<Vec<ChartCandle>>,
-) -> MinuteFade {
-    if let Some(old) = previous {
-        match old.minute {
-            MinuteFade::Inside(at) | MinuteFade::Outside(at) if at == minute => return old.minute,
-            _ => {}
+/// Only completed minutes and unchanged report averages can supply a cached verdict.
+fn cached_minute(previous: Option<&RecordExits>, minute: i64) -> Option<MinuteFade> {
+    match previous?.minute {
+        verdict @ (MinuteFade::Inside(at) | MinuteFade::Outside(at)) if at == minute => {
+            Some(verdict)
         }
+        _ => None,
     }
-    let Some(row) = read().and_then(|rows| rows.first().copied()) else {
+}
+
+/// One inclusive cache request per market. Missing buckets and forming candles remain unknown.
+fn read_minutes(
+    minutes: impl Iterator<Item = i64>,
+    now_ms: i64,
+    read: impl FnOnce(i64, i64) -> Option<Vec<ChartCandle>>,
+) -> HashMap<i64, ChartCandle> {
+    let needed: std::collections::HashSet<_> = minutes
+        .filter(|minute| minute.saturating_add(60_000) <= now_ms)
+        .collect();
+    let mut complete = needed.iter().copied();
+    let Some(first) = complete.next() else {
+        return HashMap::new();
+    };
+    let (from, to) = complete.fold((first, first), |(low, high), at| {
+        (low.min(at), high.max(at))
+    });
+    read(from, to)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|row| needed.contains(&(row.t_open_ms as i64)))
+        .map(|row| (row.t_open_ms as i64, row))
+        .collect()
+}
+
+/// Compare at candle precision so an exact wick price cannot fade due to f32 conversion.
+fn minute_fade(minute: i64, average: f64, candles: &HashMap<i64, ChartCandle>) -> MinuteFade {
+    let Some(row) = candles.get(&minute) else {
         return MinuteFade::NoData;
     };
     let range = (f64::from(row.low), f64::from(row.high));
@@ -291,20 +314,36 @@ fn minute_fade(
     }
 }
 
-/// Keep the report snapshot usable when its optional execution archive is unavailable.
-fn fills_or_empty(
-    result: db::ReadResult<HashMap<i64, Vec<db::exit_fills::StoredFill>>>,
-    warn: impl FnOnce(ReadFail),
-) -> HashMap<i64, Vec<db::exit_fills::StoredFill>> {
-    result.unwrap_or_else(|error| {
-        warn(error);
-        HashMap::new()
-    })
+/// Only a successful read can remove previously drawn fills for the exact same trade.
+fn recorded_exits(
+    result: &db::ReadResult<HashMap<i64, Vec<db::exit_fills::StoredFill>>>,
+    uid: Option<i64>,
+    previous: Option<&RecordExits>,
+    retry: &mut bool,
+) -> Vec<ExitFill> {
+    match result {
+        Ok(rows) => uid
+            .and_then(|uid| rows.get(&uid))
+            .into_iter()
+            .flatten()
+            .map(|fill| ExitFill {
+                t_ms: fill.t_ms,
+                price: fill.price,
+                qty: fill.qty,
+            })
+            .collect(),
+        Err(error) => {
+            static LOG_ONCE: std::sync::Once = std::sync::Once::new();
+            LOG_ONCE.call_once(|| log::warn!("chart exit fills unavailable: {error}"));
+            *retry |= error.kind().is_none_or(db_read_failed_retryable);
+            previous.map(|old| old.recorded.clone()).unwrap_or_default()
+        }
+    }
 }
 
 impl TradeExits {
-    /// Resolve executions and missing-fill candle checks on the history worker. A terminal
-    /// timestamps observations in UTC. Only the report close needs the core clock correction.
+    /// All admitted cores share the chart venue. Collect unresolved minutes across them
+    /// before querying the market cache, independently of archive availability per core.
     pub(crate) fn load(
         records: &[ChartTradeRecord],
         axis: &db::ReportAxis,
@@ -317,45 +356,60 @@ impl TradeExits {
             by_core.entry(row.core_uid).or_default().push(row);
         }
         let mut exits = Self::default();
+        let mut pending = Vec::new();
+        let now = moon_core::util::now_unix_ms_i64();
         for (core, rows) in by_core {
             let ids = rows
                 .iter()
                 .filter_map(|row| row.report_uid)
                 .collect::<Vec<_>>();
-            let observed = fills_or_empty(db::exit_fills::read_many(core, &ids), |error| {
-                static LOG_ONCE: std::sync::Once = std::sync::Once::new();
-                LOG_ONCE.call_once(|| log::warn!("chart exit fills unavailable: {error}"));
-            });
-            let address = source.kline_address(core, market);
-            let mut minutes = HashMap::new();
+            let observed = db::exit_fills::read_many(core, &ids);
             for row in rows {
                 let key = Self::key(row);
-                let mut exit = RecordExits::default();
-                if let Some(fills) = row.report_uid.and_then(|uid| observed.get(&uid)) {
-                    exit.recorded = fills
-                        .iter()
-                        .map(|fill| ExitFill {
-                            t_ms: fill.t_ms,
-                            price: fill.price,
-                            qty: fill.qty,
-                        })
-                        .collect();
-                } else if let Some((cache, exchange)) = &address {
-                    let close = axis.stamp_to_utc_ms(row.close_stamp(), core);
-                    let minute = close.div_euclid(60_000) * 60_000;
-                    exit.minute =
-                        minute_fade(previous.rows.get(&key), minute, row.sell_price, || {
-                            minutes
-                                .entry(minute)
-                                .or_insert_with(|| {
-                                    cache.read_range(exchange, market, 1, minute, minute)
-                                })
-                                .clone()
-                        });
+                let old = previous.rows.get(&key);
+                let recorded = recorded_exits(&observed, row.report_uid, old, &mut exits.retry);
+                if !recorded.is_empty() {
+                    exits.rows.insert(
+                        key,
+                        RecordExits {
+                            recorded,
+                            ..Default::default()
+                        },
+                    );
+                    continue;
                 }
-                if exit.minute != MinuteFade::NoData || !exit.recorded.is_empty() {
-                    exits.rows.insert(key, exit);
+                let close = axis.stamp_to_utc_ms(row.close_stamp(), core);
+                let minute = close.div_euclid(60_000).saturating_mul(60_000);
+                if let Some(minute) = cached_minute(old, minute) {
+                    exits.rows.insert(
+                        key,
+                        RecordExits {
+                            minute,
+                            ..Default::default()
+                        },
+                    );
+                } else {
+                    pending.push((key, minute, row.sell_price));
+                    exits.retry |= minute <= now && now < minute.saturating_add(60_000);
                 }
+            }
+        }
+        let candles = read_minutes(pending.iter().map(|&(_, at, _)| at), now, |from, to| {
+            let (cache, exchange) = records
+                .iter()
+                .find_map(|row| source.kline_address(row.core_uid, market))?;
+            cache.read_range(&exchange, market, 1, from, to)
+        });
+        for (key, at, price) in pending {
+            let minute = minute_fade(at, price, &candles);
+            if minute != MinuteFade::NoData {
+                exits.rows.insert(
+                    key,
+                    RecordExits {
+                        minute,
+                        ..Default::default()
+                    },
+                );
             }
         }
         Arc::new(exits)
@@ -726,6 +780,9 @@ impl ChartPanel {
                             // in its OWN window, which exists for exactly that. Keeping the two
                             // apart is the point: this one stays an ordinary live chart.
                             this.report_trades.status = ReportTradesStatus::Ready;
+                            if exits.retry {
+                                this.arm_history_refresh_timer(HISTORY_RETRY_BACKOFF, cx);
+                            }
                             this.report_trades.exits = exits.clone();
                             this.publish_trade_history(Rc::new(history.records), exits, cx);
                         }

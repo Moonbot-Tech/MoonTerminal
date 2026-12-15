@@ -114,6 +114,8 @@ pub(crate) struct RecordExits {
 /// Exit evidence shared between the full history and a focused trade window.
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct TradeExits {
+    /// A transient archive failure or a forming close needs a trailing refresh.
+    pub retry: bool,
     pub rows: std::collections::HashMap<ExitKey, RecordExits>,
 }
 

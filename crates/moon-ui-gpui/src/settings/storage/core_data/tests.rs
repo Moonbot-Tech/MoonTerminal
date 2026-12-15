@@ -57,7 +57,13 @@ fn every_store_contributes_its_cores() {
     let traces = HashMap::from([(3, 7)]);
     let warnings = HashMap::from([(1, 5)]);
 
-    let rows = merge(vec![(1, "New".into(), 100)], strategies, traces, warnings);
+    let rows = merge(
+        vec![(1, "New".into(), 100)],
+        strategies,
+        traces,
+        HashMap::new(),
+        warnings,
+    );
 
     assert_eq!(rows.len(), 3);
     assert_eq!(
@@ -151,6 +157,30 @@ fn cores_follow_the_connections_tree_then_the_rest() {
             "7",
             "23",
         ]
+    );
+}
+
+/// A failed trace writer must not prevent the independent fills deletion.
+#[test]
+fn exit_archive_is_deleted_directly_by_storage() {
+    let source = include_str!("delete.rs");
+    assert!(source.contains("exit_fills::forget_core"));
+}
+
+/// A core with only recorded executions still needs a selectable Storage row.
+#[test]
+fn exit_archive_participates_in_per_core_counts() {
+    assert!(include_str!("../core_data.rs").contains("exit_fills::orders_by_core"));
+    let rows = merge(
+        vec![],
+        HashMap::new(),
+        HashMap::from([(1, 2)]),
+        HashMap::from([(1, 3), (2, 4)]),
+        HashMap::new(),
+    );
+    assert_eq!(
+        rows.iter().map(|r| (r.uid, r.traces)).collect::<Vec<_>>(),
+        [(1, 5), (2, 4)]
     );
 }
 

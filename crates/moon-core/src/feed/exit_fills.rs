@@ -2,10 +2,15 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use moonproto::state::{Order, OrderEvent};
 use moonproto::{ReportFieldKind, ReportRow, ReportSchema, ReportValue};
 
-use crate::db::exit_fills::{FillEvent, OrderKey, StoredFill};
+use crate::db::exit_fills::{FillEvent, Identity, LegState, OrderKey, Resume, StoredFill};
 
 const GRACE_MS: i64 = 10 * 60 * 1000;
 const MAX_OPEN_ROWS: usize = 20_000;
@@ -68,59 +73,105 @@ impl<'a> From<&'a Order> for Observation<'a> {
     }
 }
 
-/// One order's entry identity and the last usable exit baseline.
+/// A queued link reserves the match but is retried until the writer confirms it.
+struct Link {
+    report_uid: i64,
+    committed: Arc<AtomicBool>,
+}
+
+/// Last known entry and sell-leg cost for one incarnation.
 struct Tracked {
     key: OrderKey,
-    coin: String,
-    is_short: bool,
-    entry_price: f64,
-    entry_qty: f64,
-    leg: Option<Leg>,
+    identity: Identity,
+    previous_entry: Option<(f64, f64)>,
+    leg: Option<LegState>,
     next_seq: u32,
-    linked: bool,
+    link: Option<Link>,
 }
 
 impl Tracked {
-    /// Count only observed drops. A part-filled first snapshot establishes the baseline.
-    fn update(&mut self, order: Observation<'_>, now_ms: i64) -> Option<FillEvent> {
-        // A partial entry can grow before the report receives its final price and quantity.
-        self.entry_price = order.entry_price;
-        self.entry_qty = order.entry_qty;
+    /// Capture the first partial at observation time. After a restart a nonempty
+    /// sequence already accounts for the baseline, so never replay it.
+    fn update(&mut self, order: Observation<'_>, now_ms: i64, out: &mut Vec<FillEvent>) {
+        if order.entry_price > 0.0
+            && order.entry_qty > 0.0
+            && (order.entry_price != self.identity.entry_price
+                || order.entry_qty != self.identity.entry_qty)
+        {
+            self.previous_entry = Some((self.identity.entry_price, self.identity.entry_qty));
+            self.identity.entry_price = order.entry_price;
+            self.identity.entry_qty = order.entry_qty;
+            out.push(FillEvent::EntryChanged {
+                key: self.key,
+                price: order.entry_price,
+                qty: order.entry_qty,
+            });
+        }
         let leg = order.leg;
         if !(leg.quantity > 0.0 && (0.0..=leg.quantity).contains(&leg.remaining)) {
-            return None;
+            return;
         }
-        let previous = self.leg.replace(leg)?;
-        let (before, prior_value) = if previous.id == leg.id {
-            (previous.remaining, previous.value())
-        } else if leg.remaining == 0.0 {
-            // A replacement may execute completely between two live updates.
-            (leg.quantity, 0.0)
-        } else {
-            return None;
-        };
-        let qty = before - leg.remaining;
-        if qty <= 0.0 {
-            return None;
-        }
-        let price = if leg.mean_price > 0.0 {
-            (leg.value() - prior_value) / qty
-        } else if order.actual_price > 0.0 {
+        let fallback = if order.actual_price > 0.0 {
             order.actual_price
         } else {
             order.sell_price
         };
+        let (before, prior_value) = match self.leg {
+            Some(previous) if previous.id == leg.id => (previous.remaining, previous.value),
+            None if self.next_seq != 0 => {
+                // Older v1 files did not store the leg baseline. Do not replay old executions.
+                let value = if leg.mean_price > 0.0 {
+                    leg.value()
+                } else {
+                    fallback * (leg.quantity - leg.remaining)
+                };
+                self.leg = Some(LegState {
+                    id: leg.id,
+                    remaining: leg.remaining,
+                    value,
+                });
+                return;
+            }
+            _ => (leg.quantity, 0.0),
+        };
+        let qty = before - leg.remaining;
+        if qty <= 0.0 {
+            self.leg = Some(LegState {
+                id: leg.id,
+                remaining: leg.remaining,
+                value: prior_value,
+            });
+            return;
+        }
+        let price = if leg.mean_price > 0.0 {
+            (leg.value() - prior_value) / qty
+        } else {
+            fallback
+        };
+        let state = LegState {
+            id: leg.id,
+            remaining: leg.remaining,
+            value: prior_value + price * qty,
+        };
+        self.leg = Some(state);
         let fill = StoredFill {
             seq: self.next_seq,
             t_ms: now_ms,
             qty,
             price,
         };
-        self.next_seq += 1;
-        Some(FillEvent::Fill {
+        self.next_seq = self.next_seq.saturating_add(1);
+        out.push(FillEvent::Fill {
             key: self.key,
+            identity: self.identity.clone(),
+            report_uid: self
+                .link
+                .as_ref()
+                .filter(|link| link.committed.load(Ordering::Acquire))
+                .map(|link| link.report_uid),
+            leg: state,
             fill,
-        })
+        });
     }
 }
 
@@ -192,25 +243,26 @@ impl Entry {
         }
     }
 
-    /// Relative tolerance preserves discrimination between small token prices.
+    /// Sparse closes may still carry the price and quantity from before the entry grew.
     fn matches(&self, order: &Tracked) -> bool {
-        let near = |a: f64, b: f64| {
-            a.is_finite() && b.is_finite() && (a - b).abs() <= 1e-6 * a.abs().max(b.abs())
-        };
-        if self.short != Some(order.is_short) || self.coin != order.coin {
+        let Some(short) = self.short else {
             return false;
+        };
+        if order
+            .link
+            .as_ref()
+            .is_some_and(|link| link.report_uid == self.report_uid)
+        {
+            return true;
         }
-        let matched = near(self.price, order.entry_price) && near(self.qty, order.entry_qty);
-        if !matched {
-            log::debug!(
-                "exit fills: report price={} qty={} vs order price={} qty={}",
-                self.price,
-                self.qty,
-                order.entry_price,
-                order.entry_qty
-            );
-        }
-        matched
+        let identity = &order.identity;
+        identity.matches(&self.coin, short, self.price, self.qty)
+            || order.previous_entry.is_some_and(|(price, qty)| {
+                self.coin == identity.coin
+                    && short == identity.is_short
+                    && Identity::near(self.price, price)
+                    && Identity::near(self.qty, qty)
+            })
     }
 }
 
@@ -252,56 +304,74 @@ impl ExitFillTracker {
                 removed,
                 now_ms,
                 &mut out,
-                crate::db::exit_fills::unlinked_key,
+                crate::db::exit_fills::resume,
             );
         }
         out
     }
 
-    /// Resume an unlinked order once or emit its opening before the first execution.
+    /// A failed read leaves the order unseen so the next snapshot retries the lookup.
     fn track_order(
         &mut self,
         order: Observation<'_>,
         removed: bool,
         now_ms: i64,
         out: &mut Vec<FillEvent>,
-        lookup: impl FnOnce(u64, u64) -> crate::db::ReadResult<Option<(OrderKey, u32)>>,
+        lookup: impl FnOnce(u64, u64, &Identity) -> crate::db::ReadResult<Option<Resume>>,
     ) {
         if order.entry_filled {
-            let tracked = self.orders.entry(order.uid).or_insert_with(|| {
-                let saved = lookup(self.core_uid, order.uid).unwrap_or_else(|error| {
-                    log::warn!("exit fills: cannot resume order: {error}");
-                    None
-                });
-                let (key, next_seq) = saved.unwrap_or_else(|| {
-                    let key = OrderKey {
-                        core_uid: self.core_uid,
-                        order_uid: order.uid,
-                        opened_ms: now_ms,
-                    };
-                    out.push(FillEvent::OrderOpened {
-                        key,
+            let tracked = match self.orders.entry(order.uid) {
+                std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    let identity = Identity {
                         coin: order.coin.to_owned(),
                         is_short: order.is_short,
                         entry_price: order.entry_price,
                         entry_qty: order.entry_qty,
+                    };
+                    let saved = match lookup(self.core_uid, order.uid, &identity) {
+                        Ok(saved) => saved,
+                        Err(error) => {
+                            log::warn!("exit fills: cannot resume order: {error}");
+                            return;
+                        }
+                    };
+                    let Resume {
+                        key,
+                        next_seq,
+                        report_uid,
+                        leg,
+                    } = saved.unwrap_or_else(|| {
+                        let key = OrderKey {
+                            core_uid: self.core_uid,
+                            order_uid: order.uid,
+                            opened_ms: now_ms,
+                        };
+                        out.push(FillEvent::OrderOpened {
+                            key,
+                            identity: identity.clone(),
+                        });
+                        Resume {
+                            key,
+                            next_seq: 0,
+                            report_uid: None,
+                            leg: None,
+                        }
                     });
-                    (key, 0)
-                });
-                Tracked {
-                    key,
-                    coin: order.coin.to_owned(),
-                    is_short: order.is_short,
-                    entry_price: order.entry_price,
-                    entry_qty: order.entry_qty,
-                    leg: None,
-                    next_seq,
-                    linked: false,
+                    slot.insert(Tracked {
+                        key,
+                        identity,
+                        previous_entry: None,
+                        leg,
+                        next_seq,
+                        link: report_uid.map(|report_uid| Link {
+                            report_uid,
+                            committed: Arc::new(AtomicBool::new(true)),
+                        }),
+                    })
                 }
-            });
-            if let Some(fill) = tracked.update(order, now_ms) {
-                out.push(fill);
-            }
+            };
+            tracked.update(order, now_ms, out);
         }
         if removed {
             if let Some(tracked) = self.orders.remove(&order.uid) {
@@ -351,39 +421,40 @@ impl ExitFillTracker {
         self.entries.remove(&rec_id);
     }
 
-    /// Link only a unique live or recently removed order. A previous link still counts
-    /// towards ambiguity and cannot be reassigned by a later edit to a similar report.
+    /// A pending request retains the original unique match across sparse close upserts.
+    /// Keep counting committed orders too, so another trade cannot steal an ambiguous row.
     pub(super) fn on_report_row(&mut self, row: &ReportRow, now_ms: i64) -> Option<FillEvent> {
         let fields = self.fields?;
         self.expire(now_ms);
         self.remember(fields, row);
-        let closed = fields.closed(row);
         let entry = self.entries.get(&row.rec_id)?;
+        if entry.report_uid == 0 {
+            return None;
+        }
         let mut candidates = self
             .orders
             .values_mut()
             .chain(self.removed.iter_mut().map(|(_, order)| order))
             .filter(|order| entry.matches(order));
-        let link = match (candidates.next(), candidates.next()) {
-            (Some(order), None)
-                if !order.linked
-                    && entry.report_uid != 0
-                    && !entry.coin.is_empty()
-                    && entry.price > 0.0
-                    && entry.qty > 0.0 =>
-            {
-                order.linked = true;
-                Some(FillEvent::Link {
-                    key: order.key,
-                    report_uid: entry.report_uid,
-                })
-            }
-            _ => None,
+        let (Some(order), None) = (candidates.next(), candidates.next()) else {
+            return None;
         };
-        if closed || link.is_some() {
-            self.forget_row(row.rec_id);
+        let link = order.link.get_or_insert_with(|| Link {
+            report_uid: entry.report_uid,
+            committed: Arc::new(AtomicBool::new(false)),
+        });
+        if link.report_uid != entry.report_uid {
+            return None;
         }
-        link
+        if link.committed.load(Ordering::Acquire) {
+            self.forget_row(row.rec_id);
+            return None;
+        }
+        Some(FillEvent::Link {
+            key: order.key,
+            report_uid: link.report_uid,
+            committed: link.committed.clone(),
+        })
     }
 }
 

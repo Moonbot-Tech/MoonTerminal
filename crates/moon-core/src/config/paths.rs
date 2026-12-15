@@ -906,11 +906,14 @@ pub fn order_traces_db_path() -> PathBuf {
 
 /// Observed exit executions survive report replica rebuilds and trace schema changes.
 pub fn exit_fills_db_path() -> PathBuf {
-    db_dir().join("exit_fills.sqlite")
+    db_dir().join(EXIT_FILLS_DB_FILE)
 }
 
 /// File name of the order-trace archive, shared with its snapshot directories.
 pub(crate) const ORDER_TRACES_DB_FILE: &str = "order_traces.sqlite";
+
+/// Same name in the live directory and in each completed daily snapshot.
+pub(crate) const EXIT_FILLS_DB_FILE: &str = "exit_fills.sqlite";
 
 /// SQLite database for core warning episodes (sustained CPU / memory growth / connectivity), kept
 /// forever. DELIBERATELY separate from `reports.sqlite`: warning history is the only copy and must
@@ -993,6 +996,11 @@ pub fn strategies_backups_dir() -> PathBuf {
 /// The directory is created lazily by `db::order_traces::backup` only when the archive exists.
 pub fn order_traces_backups_dir() -> PathBuf {
     backups_dir().join("order_traces")
+}
+
+/// Independent noon slots let a fills-only installation back up without a trace file.
+pub fn exit_fills_backups_dir() -> PathBuf {
+    backups_dir().join("exit_fills")
 }
 
 /// Snapshot directory name, kept as a constant so a test can prove that migration lists exclude it.

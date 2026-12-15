@@ -193,29 +193,21 @@ impl SettingsView {
                 }
             }
             if !trace_uids.is_empty() {
-                match moon_core::db::order_traces::sink() {
-                    None => failed.push(t!("storage.core_data_col_traces").to_string()),
-                    Some(sink) => {
-                        let waits: Vec<_> = trace_uids
-                            .iter()
-                            .map(|uid| {
-                                let (done, rx) = std::sync::mpsc::sync_channel(1);
-                                sink.send(moon_core::db::order_traces::TraceDbMsg::ForgetCore {
-                                    core_uid: *uid,
-                                    done,
-                                });
-                                rx
-                            })
-                            .collect();
-                        // A full queue drops the message and with it the sender, so a lost
-                        // delete answers here as an error rather than as success.
-                        if waits
-                            .iter()
-                            .any(|rx| rx.recv_timeout(WRITER_WAIT) != Ok(true))
-                        {
-                            failed.push(t!("storage.core_data_col_traces").to_string());
-                        }
-                    }
+                let traces = moon_core::db::order_traces::sink();
+                let mut ok = true;
+                for uid in trace_uids {
+                    ok &= moon_core::db::exit_fills::forget_core(uid);
+                    ok &= traces.as_ref().is_some_and(|sink| {
+                        let (done, rx) = std::sync::mpsc::sync_channel(1);
+                        sink.send(moon_core::db::order_traces::TraceDbMsg::ForgetCore {
+                            core_uid: uid,
+                            done,
+                        });
+                        rx.recv_timeout(WRITER_WAIT) == Ok(true)
+                    });
+                }
+                if !ok {
+                    failed.push(t!("storage.core_data_col_traces").to_string());
                 }
             }
             if failed.is_empty() {

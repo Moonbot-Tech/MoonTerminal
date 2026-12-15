@@ -1,7 +1,7 @@
-//! Shared daily scheduling for the settings, strategy and order-trace backup domains.
+//! Shared daily scheduling for the settings, strategy and execution archive backup domains.
 //!
 //! One wall-clock coordinator owns the 12:00 UTC deadline and wakes independent domain jobs.
-//! Settings and order traces never wait for strategy synchronization, while a fresh strategy
+//! Settings and execution archives never wait for strategy synchronization, while a fresh strategy
 //! database becomes eligible only after every expected live core commits one complete set.
 
 use std::collections::HashSet;
@@ -163,6 +163,7 @@ static SETTINGS_JOB_ACTIVE: AtomicBool = AtomicBool::new(false);
 static STRATEGY_JOB_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Prevent overlapping order-trace jobs while one archive copy is still running.
 static ORDER_TRACES_JOB_ACTIVE: AtomicBool = AtomicBool::new(false);
+static EXIT_FILLS_JOB_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Prevent overlapping daily compaction attempts.
 static COMPACTION_JOB_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Exclude strategy snapshot assembly from database compaction in either launch order.
@@ -276,6 +277,13 @@ fn launch_due_jobs() {
     launch_due_jobs_with(COORDINATOR.strategy_claim(), |domain| match domain {
         DailyDomain::Settings => launch_settings_job(),
         DailyDomain::OrderTraces => launch_order_traces_job(),
+        DailyDomain::ExitFills => launch_domain_job(
+            "exit-fills-backup",
+            "exit fills",
+            &EXIT_FILLS_JOB_ACTIVE,
+            false,
+            crate::db::order_traces::backup::exit_fills_due_at,
+        ),
         DailyDomain::Strategy(generation) => launch_strategy_job(generation),
         DailyDomain::Compaction => launch_compaction_job(),
     });
@@ -286,6 +294,7 @@ fn launch_due_jobs() {
 enum DailyDomain {
     Settings,
     OrderTraces,
+    ExitFills,
     Strategy(u64),
     Compaction,
 }
@@ -294,6 +303,7 @@ enum DailyDomain {
 fn launch_due_jobs_with(generation: Option<u64>, mut launch: impl FnMut(DailyDomain)) {
     launch(DailyDomain::Settings);
     launch(DailyDomain::OrderTraces);
+    launch(DailyDomain::ExitFills);
     if let Some(generation) = generation {
         launch(DailyDomain::Strategy(generation));
     }
