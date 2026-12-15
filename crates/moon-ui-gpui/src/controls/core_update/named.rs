@@ -314,6 +314,7 @@ pub(crate) fn open_named_dialog(
                                 .size(design::INPUT_SIZE),
                         )
                         .children(test_build_row(
+                            &offer_backend,
                             &test_build_offer(&offer_backend, &offer_cores, cx),
                             &field,
                             p,

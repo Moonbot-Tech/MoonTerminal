@@ -308,6 +308,7 @@ fn embedded_script_has_all_steps_and_only_safe_mb_exceptions() {
         "logdays)",
         "logday)",
         "retarget)",
+        "open-udp)",
     ] {
         assert!(SCRIPT.contains(arm), "missing script arm {arm}");
     }

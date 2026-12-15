@@ -17,8 +17,9 @@ pub use crate::core_new::{
 pub use access::{Login, open};
 pub use wire::{
     Cmd, LOG_DAY_MAX_BYTES, LocateResult, Located, LogDay, LogDayReply, LogDayUnusable, LogLines,
-    LogTail, Refusal, ServiceAction, ServiceFailed, ServiceInfo, gate, gunzip_log_day, is_log_date,
-    parse_info, parse_locate, parse_log, parse_log_days, parse_service, split_log_day,
+    LogTail, PortAdmission, Refusal, ServiceAction, ServiceFailed, ServiceInfo, gate,
+    gunzip_log_day, is_log_date, parse_info, parse_locate, parse_log, parse_log_days,
+    parse_port_admission, parse_service, split_log_day,
 };
 
 /// How long one day's log may take to arrive. A step's two minutes are not enough for tens of
@@ -164,6 +165,29 @@ pub fn retarget(conn: &Conn, privilege: &Privilege, dir: &str, port: u16) -> any
         "the server did not confirm the new MoonProto port"
     );
     Ok(())
+}
+
+/// Let UDP port `open` of the core on MoonProto port `port` through the server's firewall, the way
+/// the core's own port is let through; see [`PortAdmission`] for what that can come to.
+///
+/// Errors:
+///     [`script::StepRefused`] when the script said no; any other error is the connection's.
+pub fn open_udp(
+    conn: &Conn,
+    privilege: &Privilege,
+    port: u16,
+    open: u16,
+) -> anyhow::Result<PortAdmission> {
+    let args = [port.to_string(), open.to_string()];
+    let out = privilege.run_raw(
+        conn,
+        &command("open-udp", &[&args[0], &args[1]]),
+        &[],
+        STEP_TIMEOUT,
+    )?;
+    script::refused(&out, "opening the port")?;
+    parse_port_admission(&out.stdout_text())
+        .ok_or_else(|| anyhow::anyhow!("the server did not say what became of the port"))
 }
 
 /// A successful MoonProto setup, including a retarget failure that must not discard its key.

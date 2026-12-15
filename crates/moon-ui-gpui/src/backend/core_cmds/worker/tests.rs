@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::net::Ipv4Addr;
 
 use moon_remote::core_cmds::{
-    Cmd, LocateResult, Located, LogDay, LogDayUnusable, LogLines, LogTail, ServiceAction,
-    ServiceInfo,
+    Cmd, LocateResult, Located, LogDay, LogDayUnusable, LogLines, LogTail, PortAdmission,
+    ServiceAction, ServiceInfo,
 };
 use moon_remote::core_new::{CoreState, CoreStatus, Exchange};
 use zeroize::Zeroizing;
@@ -243,6 +243,11 @@ impl Runner for FakeRunner {
         self.record(format!("egress:{port}:{address:?}"));
         Ok(())
     }
+
+    fn open_udp(&self, port: u16, open: u16) -> anyhow::Result<PortAdmission> {
+        self.record(format!("open_udp:{port}:{open}"));
+        Ok(PortAdmission::Opened)
+    }
 }
 
 /// Build a request snapshot with no cached location.
@@ -472,6 +477,11 @@ fn every_command_reaches_its_runner_method() {
             Cmd::Egress,
             CmdArgs::Egress(Some("203.0.113.12".parse().expect("address"))),
             "egress:",
+        ),
+        (
+            Cmd::OpenStreamPort,
+            CmdArgs::StreamPort(2503),
+            "open_udp:3302:2503",
         ),
         (Cmd::LogDay, CmdArgs::None, "log_days:"),
         (

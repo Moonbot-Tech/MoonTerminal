@@ -5,13 +5,14 @@
 //! Compact on purpose: it shares a half-width column with the risk limits, so every explanation
 //! that is not needed right now stays out — the receive hint shows only while reception is off,
 //! the common-streamer warning only while Common is selected, the subscriber report only on
-//! request.
+//! request. The firewall line keeps room for three lines, which its own answers fit, so a press
+//! that swaps its text moves neither its button nor the host's OK below the block.
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonCheckbox, MoonGroupBox, MoonInput, MoonPalette, MoonRadio,
-    MoonText, MoonTone, h_flex, v_flex,
+    MoonText, MoonTextMetrics, MoonTone, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -19,6 +20,7 @@ use moon_core::feed::{
     ConnStatus, CoreMoonStreamer, MoonStreamerCmd, MoonStreamerReport, MoonStreamerSource,
 };
 
+use crate::backend::core_cmds::StreamPortState;
 use crate::design;
 use crate::panels::popup_group;
 
@@ -33,10 +35,15 @@ pub(super) fn block(
     cx: &mut Context<MoonStreamerBlock>,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
-    let Some((report, subscribers)) = this.core.and_then(|core| {
+    let Some((report, subscribers, linux)) = this.core.and_then(|core| {
         let data = this.backend.read(cx).session.store().core(core)?;
-        matches!(data.status, ConnStatus::Ready)
-            .then(|| (data.moon_streamer, data.moon_streamer_subscribers.clone()))
+        matches!(data.status, ConnStatus::Ready).then(|| {
+            (
+                data.moon_streamer,
+                data.moon_streamer_subscribers.clone(),
+                data.is_linux(),
+            )
+        })
     }) else {
         return div().into_any_element();
     };
@@ -56,7 +63,16 @@ pub(super) fn block(
                 MoonStreamerSource::Common => state.last_custom_server,
             };
             this.sync_ip_field(seed, window, cx);
-            full_rows(this, group, &state, subscribers.as_deref(), p, &view, cx)
+            full_rows(
+                this,
+                group,
+                &state,
+                linux,
+                subscribers.as_deref(),
+                p,
+                &view,
+                cx,
+            )
         }
     };
     group
@@ -72,6 +88,7 @@ fn full_rows(
     this: &MoonStreamerBlock,
     group: MoonGroupBox,
     state: &CoreMoonStreamer,
+    linux: bool,
     subscribers: Option<&str>,
     p: MoonPalette,
     view: &Entity<MoonStreamerBlock>,
@@ -79,6 +96,7 @@ fn full_rows(
 ) -> MoonGroupBox {
     let can = state.can_configure;
     let common = matches!(state.source, MoonStreamerSource::Common);
+    let linux_common = text::warns_linux_common(state, linux);
     let (rx_tone, rx_text) = text::reception_line(state);
     let (tx_tone, tx_text) = text::distribution_line(state);
     group
@@ -87,8 +105,14 @@ fn full_rows(
         })
         // Reception: the switch, then what it is doing, with Reconnect beside the status.
         .child(receive_box(state.receive_enabled, can, view))
+        // On a Linux core about to receive from Common the line under the switch says what that
+        // costs, before the press.
         .when(!state.receive_enabled, |g| {
-            g.child(paragraph(t!("moon_streamer.receive_hint"), p.text_soft, cx))
+            g.child(if linux_common {
+                paragraph(t!("moon_streamer.common_linux"), p.red_text, cx)
+            } else {
+                paragraph(t!("moon_streamer.receive_hint"), p.text_soft, cx)
+            })
         })
         .child(
             h_flex()
@@ -124,7 +148,11 @@ fn full_rows(
         // The source.
         .child(source_rows(this, state, can, view, cx))
         .when(common, |g| {
-            g.child(paragraph(t!("moon_streamer.common_hint"), p.amber, cx))
+            g.child(if linux_common && state.receive_enabled {
+                paragraph(t!("moon_streamer.common_linux"), p.red_text, cx)
+            } else {
+                paragraph(t!("moon_streamer.common_hint"), p.amber, cx)
+            })
         })
         .when(this.ip_invalid, |g| {
             g.child(line(t!("moon_streamer.ip_invalid"), p.red_text, cx))
@@ -181,6 +209,7 @@ fn full_rows(
                 p.text_soft,
                 cx,
             ))
+            .children(port_row(this, state, p, view, cx))
         })
         .when(this.show_subscribers && state.distribution_enabled, |g| {
             let (text, color) = match subscribers {
@@ -196,6 +225,54 @@ fn full_rows(
             };
             g.child(subscriber_report(text, color, cx))
         })
+}
+
+/// Text lines the firewall row keeps room for beside its button: what its longest own answer takes
+/// there. A reason the server gave in its own words may still run longer.
+const PORT_LINES: f32 = 3.0;
+
+/// The stream port in the server's firewall: what is known of it, and the button that opens it on
+/// a server the terminal can enter. `None` when there is nothing to say (see `text::port_line`).
+fn port_row(
+    this: &MoonStreamerBlock,
+    state: &CoreMoonStreamer,
+    p: MoonPalette,
+    view: &Entity<MoonStreamerBlock>,
+    cx: &App,
+) -> Option<AnyElement> {
+    let port = state.udp_port;
+    let face = this.port_face(port, cx)?;
+    let (tone, text) = text::port_line(
+        face.access,
+        &face.state,
+        port,
+        state.distribution.port_ping_seen,
+    )?;
+    Some(
+        h_flex()
+            .w_full()
+            .items_start()
+            .when(face.access, |row| {
+                row.min_h(px(paragraph_metrics(cx).line_height * PORT_LINES))
+            })
+            .gap(design::ui_px(cx, 6.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(paragraph(text, tone.color(p), cx)),
+            )
+            .when(face.access, |row| {
+                row.child(button(
+                    "moon-streamer-open-port",
+                    t!("moon_streamer.port.open").to_string(),
+                    face.state != StreamPortState::Running,
+                    view,
+                    move |this, cx| this.open_port(port, cx),
+                ))
+            })
+            .into_any_element(),
+    )
 }
 
 /// The source: Moonbot's common server, or the user's own by address on its own row so the field
@@ -336,12 +413,17 @@ fn line(text: impl Into<SharedString>, color: u32, cx: &App) -> impl IntoElement
         .child(text.into())
 }
 
+/// Size and line height of [`paragraph`]'s text, as rendered.
+fn paragraph_metrics(cx: &App) -> MoonTextMetrics {
+    design::text_metrics(cx, -2.0, 13.0)
+}
+
 /// A wrapping paragraph in a colour, for the lines that may run longer than the column.
 fn paragraph(text: impl Into<SharedString>, color: u32, cx: &App) -> impl IntoElement {
     div().w_full().min_w_0().child(
         MoonText::new(text)
             .color(color)
-            .rendered_metrics(design::text_metrics(cx, -2.0, 13.0))
+            .rendered_metrics(paragraph_metrics(cx))
             .uppercase(false)
             .wrap()
             .render(),

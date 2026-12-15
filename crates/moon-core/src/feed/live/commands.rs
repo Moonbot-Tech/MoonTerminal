@@ -1435,6 +1435,32 @@ pub(super) fn drain_commands(
                     );
                 }
             }
+            Ok(CoreCmd::CheckTestBuild) => {
+                // Queued, not answered: the state it starts arrives as `TestUpdateChanged`. Sent
+                // only to a core this client holds a discovery state of, which is how a core says
+                // it knows the request at all.
+                let knows = client
+                    .snapshot()
+                    .is_some_and(|snap| snap.settings().test_update.is_some());
+                let sent = if knows {
+                    client
+                        .settings()
+                        .check_test_update()
+                        .map_err(|error| error.to_string())
+                } else {
+                    Err("the core reported no test-build state (needs MoonBot 7.73 N8)".into())
+                };
+                match sent {
+                    Ok(()) => log::info!(
+                        "core {} test build check requested",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => log::warn!(
+                        "core {} test build check not sent: {error}",
+                        crate::feed::core_label(server.id)
+                    ),
+                }
+            }
             Ok(CoreCmd::TestProblem { text }) => {
                 // The reply is a diagnostic row arriving through the normal problems events, not a
                 // response to this call — the library promises no request-specific answer. So the

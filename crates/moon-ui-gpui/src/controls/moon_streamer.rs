@@ -27,8 +27,28 @@ use moon_ui::{MoonInputEvent, MoonInputState};
 
 use moon_core::feed::{ConnStatus, MoonStreamerCmd, MoonStreamerSource};
 use moon_core::session::{CoreId, MOON_STREAMER_REFRESH_MS};
+use moon_remote::core_cmds::Cmd;
 
 use crate::Backend;
+use crate::backend::core_cmds::{CmdArgs, CmdRequest, StreamPortState, core_host_port};
+
+/// What the block draws from the Backend, compared on every notification to decide a repaint.
+#[derive(Clone, PartialEq)]
+struct Seen {
+    /// The store's revision of the core's streamer state.
+    rev: u64,
+    ready: bool,
+    /// `CoreData::is_linux`.
+    linux: bool,
+    port: StreamPortState,
+}
+
+/// The stream port in the firewall of the core's server, as the block offers it.
+struct PortFace {
+    /// Whether the terminal holds a login for that server, without which it can open nothing.
+    access: bool,
+    state: StreamPortState,
+}
 
 /// The block's state for the core it shows.
 pub(crate) struct MoonStreamerBlock {
@@ -46,8 +66,8 @@ pub(crate) struct MoonStreamerBlock {
     ip_invalid: bool,
     /// Whether the subscriber report is unfolded under the distribution group.
     show_subscribers: bool,
-    /// The store revision and readiness last drawn — the repaint gate on Backend notifications.
-    seen: Option<(u64, bool)>,
+    /// What was last drawn from the Backend — the repaint gate on its notifications.
+    seen: Option<Seen>,
     /// The armed refresh timer. Replaced, never cleared from inside its own body: dropping a task
     /// from inside it would cancel the body.
     poll: Option<Task<()>>,
@@ -90,8 +110,8 @@ impl MoonStreamerBlock {
                 // refusal from before the outage no longer describes anything on screen.
                 // Only a flip between two observations of the same core counts: `None` is the
                 // first look after `new` or `set_core`, not a link that just came back.
-                if let (Some((_, was)), Some((_, now))) = (this.seen, seen)
-                    && was != now
+                if let (Some(was), Some(now)) = (&this.seen, &seen)
+                    && was.ready != now.ready
                 {
                     this.show_subscribers = false;
                     this.refused = false;
@@ -142,14 +162,66 @@ impl MoonStreamerBlock {
         cx.notify();
     }
 
-    /// The core's streamer revision and readiness, as the repaint gate compares them.
-    fn observed(&self, cx: &App) -> Option<(u64, bool)> {
+    /// What the repaint gate compares. The firewall command's progress belongs here because no
+    /// core revision moves with it; the server login does not, since adding one takes another
+    /// window and the next refresh of this block picks it up.
+    fn observed(&self, cx: &App) -> Option<Seen> {
         let core = self.core?;
-        let data = self.backend.read(cx).session.store().core(core)?;
-        Some((
-            data.moon_streamer_rev,
-            matches!(data.status, ConnStatus::Ready),
-        ))
+        let b = self.backend.read(cx);
+        let data = b.session.store().core(core)?;
+        let port = data
+            .moon_streamer
+            .full()
+            .filter(|state| state.distribution_enabled)
+            .zip(b.config.servers.iter().find(|s| s.id == core))
+            .map_or(StreamPortState::Idle, |(state, server)| {
+                b.core_cmds_stream_port(server.uid, state.udp_port)
+            });
+        Some(Seen {
+            rev: data.moon_streamer_rev,
+            ready: matches!(data.status, ConnStatus::Ready),
+            linux: data.is_linux(),
+            port,
+        })
+    }
+
+    /// The stream port `port` of the block's core in its server's firewall.
+    fn port_face(&self, port: u16, cx: &App) -> Option<PortFace> {
+        let core = self.core?;
+        let b = self.backend.read(cx);
+        let server = b.config.servers.iter().find(|s| s.id == core)?;
+        Some(PortFace {
+            access: core_host_port(server)
+                .is_some_and(|(host, _)| b.core_cmds_login_for(&host).is_some()),
+            state: b.core_cmds_stream_port(server.uid, port),
+        })
+    }
+
+    /// Ask the core's server to let its stream port through the firewall, on the user's press.
+    fn open_port(&mut self, port: u16, cx: &mut Context<Self>) {
+        let Some(core) = self.core else {
+            return;
+        };
+        self.backend.update(cx, |b, bcx| {
+            let Some(uid) = b
+                .config
+                .servers
+                .iter()
+                .find(|s| s.id == core)
+                .map(|s| s.uid)
+            else {
+                return;
+            };
+            b.core_cmds_send(
+                uid,
+                CmdRequest::Run {
+                    cmd: Cmd::OpenStreamPort,
+                    args: CmdArgs::StreamPort(port),
+                },
+            );
+            bcx.notify();
+        });
+        cx.notify();
     }
 
     /// Ask the core for fresh counters and arm the next ask, unless a timer is already pending.

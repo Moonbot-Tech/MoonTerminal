@@ -981,6 +981,11 @@ pub enum CoreCmd {
         target: UpdateTarget,
         addressed: bool,
     },
+    /// Ask the core to look for the latest test build now, instead of at its next hourly check,
+    /// through moonproto `settings().check_test_update()` (MoonBot 7.73 N8+). A metadata check: it
+    /// downloads and installs nothing. The answer is the discovery state itself —
+    /// [`FeedMsg::CoreTestBuild`], first `Checking`, then what the check found.
+    CheckTestBuild,
     /// Restart only the core's PROCESS through moonproto `settings().request_core_restart()`
     /// (MoonBot 7.73 N10+, see [`core_restart_supported`]): the installed version and the saved
     /// configuration stay, the core leaves through its normal shutdown path — entries are cancelled

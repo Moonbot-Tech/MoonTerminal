@@ -6,6 +6,9 @@
 //! found as a button that FILLS the field with its install name. The press itself stays the
 //! prompt's own Done or Yes, so the scope, the single confirm and the update queue are exactly
 //! those of a typed name.
+//!
+//! Between its own checks a core knows nothing of a build published since, so the same row carries
+//! "Check now": it asks the scope's cores that report the discovery to look again at once.
 
 use gpui::*;
 use moon_core::feed::{CoreTestBuild, CoreTestBuildStatus};
@@ -36,6 +39,23 @@ pub(crate) struct TestBuildOffer {
     pub(crate) builds: Vec<OfferedBuild>,
     /// The one line drawn under the buttons, when there is something to say.
     pub(crate) note: Option<TestBuildNote>,
+    /// The cores "Check now" asks (`CoreData::can_check_test_build`), in scope order.
+    pub(crate) check: Vec<CoreId>,
+    /// Whether a core of the scope is checking. With nobody left to ask, the button stays in its
+    /// place disabled until the check ends.
+    pub(crate) checking: bool,
+}
+
+/// One core of the scope, as [`fold_offer`] reads it.
+#[derive(Clone, Copy)]
+pub(crate) struct ScopeCore<'a> {
+    pub(crate) id: CoreId,
+    /// `CoreData::can_check_test_build`.
+    pub(crate) can_check: bool,
+    pub(crate) build: Option<&'a CoreTestBuild>,
+    /// The version and the build letter the core reports.
+    pub(crate) version: Option<u32>,
+    pub(crate) suffix: Option<&'a str>,
 }
 
 /// The line under the test-build buttons. One at a time, in this precedence: a failure beats a
@@ -61,23 +81,24 @@ pub(crate) enum TestBuildNote {
 /// unknown while a build is advertised proves nothing either way.
 ///
 /// Args:
-///     cores: Per core of the scope: its discovery, its reported version and its build letter.
+///     cores: The prompt's cores, in scope order.
 ///
 /// Returns:
 ///     The offer the prompt draws.
-pub(crate) fn fold_offer<'a>(
-    cores: impl IntoIterator<Item = (Option<&'a CoreTestBuild>, Option<u32>, Option<&'a str>)>,
-) -> TestBuildOffer {
+pub(crate) fn fold_offer<'a>(cores: impl IntoIterator<Item = ScopeCore<'a>>) -> TestBuildOffer {
     let mut offer = TestBuildOffer::default();
     let mut failed: Option<String> = None;
-    let mut any_checking = false;
     let mut any_settled = false;
-    for (build, version, suffix) in cores {
-        let Some(build) = build else {
+    for core in cores {
+        let (version, suffix) = (core.version, core.suffix);
+        let Some(build) = core.build else {
             continue;
         };
+        if core.can_check {
+            offer.check.push(core.id);
+        }
         match build.status {
-            CoreTestBuildStatus::Checking => any_checking = true,
+            CoreTestBuildStatus::Checking => offer.checking = true,
             CoreTestBuildStatus::Failed if failed.is_none() => {
                 failed = Some(build.error.trim().to_string());
             }
@@ -106,7 +127,7 @@ pub(crate) fn fold_offer<'a>(
     let nothing_offered = offer.builds.is_empty();
     offer.note = match failed {
         Some(error) => Some(TestBuildNote::Failed(error)),
-        None if nothing_offered && any_checking => Some(TestBuildNote::Checking),
+        None if nothing_offered && offer.checking => Some(TestBuildNote::Checking),
         None if nothing_offered && any_settled => Some(TestBuildNote::NoneNew),
         None => None,
     };
@@ -135,17 +156,20 @@ pub(crate) fn test_build_offer(
     let store = b.session.store();
     fold_offer(cores.iter().filter_map(|core| {
         let state = store.core(*core)?;
-        Some((
-            state.core_test_build.as_ref(),
-            state.server_version,
-            state.server_version_suffix.as_deref(),
-        ))
+        Some(ScopeCore {
+            id: *core,
+            can_check: state.can_check_test_build(),
+            build: state.core_test_build.as_ref(),
+            version: state.server_version,
+            suffix: state.server_version_suffix.as_deref(),
+        })
     }))
 }
 
-/// The row under the field: a button per offered build, then the note.
+/// The row under the field: a button per offered build and "Check now", then the note.
 ///
 /// Args:
+///     backend: Shared terminal state, for the check.
 ///     offer: What the scope's cores reported.
 ///     input: The prompt's own field, which a press fills.
 ///     p: Active Moon palette.
@@ -154,15 +178,17 @@ pub(crate) fn test_build_offer(
 /// Returns:
 ///     The row, or `None` when there is nothing to offer or report.
 pub(crate) fn test_build_row(
+    backend: &Entity<Backend>,
     offer: &TestBuildOffer,
     input: &Entity<MoonInputState>,
     p: MoonPalette,
     cx: &App,
 ) -> Option<AnyElement> {
-    if offer.builds.is_empty() && offer.note.is_none() {
+    let check = check_button(backend, offer);
+    if offer.builds.is_empty() && offer.note.is_none() && check.is_none() {
         return None;
     }
-    let buttons = (!offer.builds.is_empty()).then(|| {
+    let buttons = (!offer.builds.is_empty() || check.is_some()).then(|| {
         h_flex()
             .w_full()
             .flex_wrap()
@@ -194,6 +220,7 @@ pub(crate) fn test_build_row(
                 })
                 .render()
             }))
+            .children(check)
     });
     let note = offer.note.as_ref().map(|note| match note {
         TestBuildNote::Failed(error) if error.is_empty() => (
@@ -224,6 +251,37 @@ pub(crate) fn test_build_row(
                     .text_color(moon(color))
                     .child(text)
             }))
+            .into_any_element(),
+    )
+}
+
+/// "Check now", or `None` for a scope with no core that reports the discovery.
+///
+/// Asks every core that can be asked and leaves the one already checking alone; with only such
+/// cores left it is drawn disabled. Nothing is timed here: the row follows the state each core
+/// reports, and a failed check leaves the core askable again.
+fn check_button(backend: &Entity<Backend>, offer: &TestBuildOffer) -> Option<AnyElement> {
+    if offer.check.is_empty() && !offer.checking {
+        return None;
+    }
+    let backend = backend.clone();
+    let cores = offer.check.clone();
+    Some(
+        MoonButton::new("core-update-test-build-check")
+            .outline()
+            .size(MoonSize::Xs)
+            .label(t!("core_update.test_build.check_now").to_string())
+            .tooltip(t!("core_update.test_build.check_tip").to_string())
+            .disabled(cores.is_empty())
+            .on_click(move |_, _, cx| {
+                let session = &backend.read(cx).session;
+                for core in &cores {
+                    if let Err(error) = session.check_core_test_build(*core) {
+                        log::warn!("test build check: {error:#}");
+                    }
+                }
+            })
+            .render()
             .into_any_element(),
     )
 }

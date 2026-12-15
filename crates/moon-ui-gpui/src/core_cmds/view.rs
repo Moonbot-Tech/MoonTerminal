@@ -1138,6 +1138,7 @@ fn empty_facts() -> CoreFacts {
         exchange_attempt: 0,
         exchange_switched: None,
         day_log: Default::default(),
+        stream_port: None,
     }
 }
 
@@ -1189,6 +1190,8 @@ fn snapshot(facts: &CoreFacts, cmd: Cmd) -> CoreFacts {
         exchange_switched: facts.exchange_switched,
         // The command window has no page for the day pull; the Log tab reads it from the backend.
         day_log: Default::default(),
+        // Nor for the stream port, which the Moon Streamer block reads there.
+        stream_port: None,
     }
 }
 

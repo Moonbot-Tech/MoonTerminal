@@ -699,6 +699,22 @@ impl CoreData {
         self.sys.is_compact()
     }
 
+    /// Whether this core runs on Linux, by its own word: only a Linux core reports the update
+    /// status of its host. One too old to report it reads as unknown, which is not Linux here.
+    pub fn is_linux(&self) -> bool {
+        self.linux_update.is_some()
+    }
+
+    /// Whether this core can be asked to look for a test build right now: connected, on a build
+    /// that reports the discovery at all (MoonBot 7.73 N8+), and not checking already.
+    pub fn can_check_test_build(&self) -> bool {
+        matches!(self.status, ConnStatus::Ready)
+            && self
+                .core_test_build
+                .as_ref()
+                .is_some_and(|build| build.status != crate::feed::CoreTestBuildStatus::Checking)
+    }
+
     /// Keep one Telegram event for the bot, numbered after the last; the oldest goes past
     /// [`MAX_TG_EVENTS`].
     ///

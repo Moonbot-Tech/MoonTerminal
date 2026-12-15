@@ -146,6 +146,30 @@ impl std::error::Error for LogDayUnusable {}
 /// A busy core writes tens of megabytes a day; this leaves an order of magnitude above that.
 pub const LOG_DAY_MAX_BYTES: u64 = 512 * 1024 * 1024;
 
+/// What it took to let another UDP port of a core through its server's firewall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortAdmission {
+    /// An allow was added for at least one address family.
+    Opened,
+    /// Every family already had one.
+    AlreadyOpen,
+    /// Nothing on the server closes ports: there was nothing to open.
+    NoFirewall,
+    /// A firewall the terminal does not manage closes ports by default; it was left untouched.
+    OtherFirewall,
+}
+
+/// Parse an `open-udp` reply; `None` for an answer this terminal does not know.
+pub fn parse_port_admission(text: &str) -> Option<PortAdmission> {
+    match script::value(text, "OPEN_UDP")? {
+        "opened" => Some(PortAdmission::Opened),
+        "already" => Some(PortAdmission::AlreadyOpen),
+        "none" => Some(PortAdmission::NoFirewall),
+        "other" => Some(PortAdmission::OtherFirewall),
+        _ => None,
+    }
+}
+
 /// A command the terminal may request for a core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cmd {
@@ -165,6 +189,10 @@ pub enum Cmd {
     /// Read or change the server address the core's outgoing connections leave from. Bound to
     /// the core's systemd unit, not its folder, so a hand-installed core can be bound too.
     Egress,
+    /// Let the core's trade-stream server through the server's firewall. Pressed in the Moon
+    /// Streamer block, so the command window has no page for it. It changes the server, not the
+    /// core, so a hand-installed core can have it too.
+    OpenStreamPort,
 }
 
 /// Why a located core cannot perform a requested command.

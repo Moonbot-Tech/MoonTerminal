@@ -1425,6 +1425,7 @@ impl CoreStatusView {
                                         // row menu's prompt offers it; it only fills the field,
                                         // so Yes stays the one gate. Re-read on every render.
                                         .children(core_update::test_build_row(
+                                            &offer_backend,
                                             &core_update::test_build_offer(
                                                 &offer_backend,
                                                 &offer_cores,

@@ -1374,6 +1374,31 @@ impl SessionManager {
         )
     }
 
+    /// Ask a core to look for the latest test build now (MoonBot 7.73 N8+) instead of waiting for
+    /// its hourly check.
+    ///
+    /// The core's own report is the gate, not its version number: only a build that knows the
+    /// request sends a discovery state, and a replaced core process drops it. A core already
+    /// checking is left alone — its answer is on the way.
+    ///
+    /// Args:
+    ///     core: Core to ask.
+    ///
+    /// Returns:
+    ///     `Ok` once the request is queued; the result lands in `CoreData::core_test_build`.
+    pub fn check_core_test_build(&self, core: CoreId) -> Result<()> {
+        let data = self
+            .store
+            .core(core)
+            .ok_or_else(|| anyhow!("no such core"))?;
+        if !data.can_check_test_build() {
+            return Err(anyhow!(
+                "core {core} is not connected, reports no test builds, or is already checking"
+            ));
+        }
+        self.send_core_cmd(core, CoreCmd::CheckTestBuild, "check test build")
+    }
+
     /// Ask a core for the order lines its chart still keeps on one market (MoonBot 7.73 N5+).
     ///
     /// The answer lands in the store as `CoreData::order_line_snapshots[market]`. An older core

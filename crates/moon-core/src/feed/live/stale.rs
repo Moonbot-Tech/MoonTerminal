@@ -114,7 +114,9 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         CoreCmd::Watchdog(cmd) => cmd.tracked_action().is_some(),
         // A switch moves where the core takes its trades from; a refresh changes nothing.
         CoreCmd::MoonStreamer(cmd) => cmd.is_live_action(),
-        CoreCmd::SetMarket { .. }
+        // A late check still only reads what is published.
+        CoreCmd::CheckTestBuild
+        | CoreCmd::SetMarket { .. }
         | CoreCmd::EditStrategyFields { .. }
         | CoreCmd::DeleteStrategy { .. }
         | CoreCmd::DeleteStrategyIfUnchanged { .. }
