@@ -35,7 +35,7 @@ core_expert.plan: "Değişecek parametre: %{params} · çekirdek: %{cores}"
 core_expert.plan_skipped: "sayfası olmayan: %{n} — atlanacak"
 # --- Page body: a page not projected, or not drawn yet. ---
 core_expert.page_todo: "Bu sayfa henüz taşınmadı. Çerçeve hazır: sekmeler, uzman kipi ve OK ile gönderme."
-core_expert.page_absent: "Bu ayarlar hattan geçmez: API anahtarları, parola ve lisans güvenli alt kümenin dışında. Bu sayfanın kontrolleri kilitli; OK çekirdek ayar sayfasının kalanını eskisi gibi gönderir."
+core_expert.page_absent: "API anahtarı yalnızca okunur gösterilir. Gizli anahtar, parola ve lisans hattan geçmez: güvenli alt kümenin dışındadır. Bu sayfanın diğer kontrolleri kilitli; OK çekirdek ayar sayfasının kalanını eskisi gibi gönderir."
 
 # --- "Основные" page: rows Moonbot draws that the compact popup has no counterpart for. ---
 core_expert.gen_analyze_on_start: "Başlangıçta coinleri incele"

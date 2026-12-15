@@ -53,6 +53,7 @@ pub(super) fn fixture() -> (SessionManager, FeedTx) {
         compact_split: Default::default(),
         core_updates: Default::default(),
         identity_respawns: Default::default(),
+        dial_confirmed: Default::default(),
     };
     (session, tx)
 }

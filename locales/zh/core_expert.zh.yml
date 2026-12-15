@@ -35,7 +35,7 @@ core_expert.plan: "将更改参数：%{params} · 内核：%{cores}"
 core_expert.plan_skipped: "无页面：%{n}——将被跳过"
 # --- Page body: a page not projected, or not drawn yet. ---
 core_expert.page_todo: "此页面尚未移植。窗口框架已就绪：标签页、专家模式以及点击“OK”发送。"
-core_expert.page_absent: "这些设置不通过连接传输：API 密钥、密码和许可证不在安全子集内。此页面的控件已锁定；“OK”仍会照常发送内核设置页面的其余部分。"
+core_expert.page_absent: "API 密钥仅供查看。密钥的私密部分、密码和许可证不通过连接传输：它们不在安全子集内。此页面的其他控件已锁定；“OK”仍会照常发送内核设置页面的其余部分。"
 
 # --- "Основные" page: rows Moonbot draws that the compact popup has no counterpart for. ---
 core_expert.gen_analyze_on_start: "启动时分析币种"

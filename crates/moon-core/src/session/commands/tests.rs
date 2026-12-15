@@ -109,6 +109,7 @@ pub(in crate::session) fn fixture(on: bool, text: &str) -> Fixture {
         compact_split: Default::default(),
         core_updates: Default::default(),
         identity_respawns: Default::default(),
+        dial_confirmed: Default::default(),
     };
     Fixture {
         session,

@@ -1418,6 +1418,31 @@ impl SessionManager {
         )
     }
 
+    /// Ask a core to replace its connection key `current` with `replacement`. For a connected core:
+    /// the feed drops the request when it cannot leave at once.
+    ///
+    /// No answer ever arrives: the core's listener restarts on the new key, or — an older core, or
+    /// one that itself connects to another core — nothing happens. The caller stores both keys
+    /// first and decides by connecting (`ServerConfig::replacement_key`).
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued; `Err` for a command channel that did not accept it.
+    pub fn change_connection_key(
+        &self,
+        core: CoreId,
+        current: crate::config::Secret,
+        replacement: crate::config::Secret,
+    ) -> Result<()> {
+        self.send_core_cmd(
+            core,
+            CoreCmd::ChangeConnectionKey {
+                current,
+                replacement,
+            },
+            "change the connection key",
+        )
+    }
+
     /// Ask a core to look for the latest test build now (MoonBot 7.73 N8+) instead of waiting for
     /// its hourly check.
     ///

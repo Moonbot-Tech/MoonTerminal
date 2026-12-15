@@ -206,6 +206,15 @@ impl SettingsView {
                 cx.notify();
             }
             CoreAction::PasteKey => self.paste_selected_key(window, cx),
+            CoreAction::ChangeKey(uid) => self.ask_change_key(uid, window, cx),
+            CoreAction::KeyToStation(uid) => self.backend.update(cx, |b, bcx| {
+                b.key_change_to_station(uid, bcx);
+                bcx.notify();
+            }),
+            CoreAction::KeyDismiss(uid) => self.backend.update(cx, |b, bcx| {
+                b.key_change_dismiss(uid);
+                bcx.notify();
+            }),
             CoreAction::Reconnect => {
                 let Some(i) = self.conn_selected_index() else {
                     return;
@@ -551,6 +560,37 @@ impl SettingsView {
             apply_pasted_key(s, &text);
             true
         });
+    }
+
+    /// Ask before replacing the connection key of core `uid`; only the dialog's confirm does it.
+    fn ask_change_key(&mut self, uid: u64, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::settings::common::{Confirm, ConfirmBtn, ConfirmKind, confirm};
+        let backend = self.backend.clone();
+        confirm(
+            window,
+            cx,
+            Confirm {
+                title: t!("key_change.confirm").to_string(),
+                body: t!("key_change.confirm_why").to_string(),
+                buttons: vec![
+                    ConfirmBtn {
+                        label: t!("conn.card.cancel").to_string(),
+                        kind: ConfirmKind::Cancel,
+                        on: Rc::new(|_, _| {}),
+                    },
+                    ConfirmBtn {
+                        label: t!("key_change.do").to_string(),
+                        kind: ConfirmKind::DangerSolid,
+                        on: Rc::new(move |window, app| {
+                            backend.update(app, |b, cx| {
+                                cx.notify();
+                                crate::backend::key_change::start_or_say(b, uid, window, cx)
+                            });
+                        }),
+                    },
+                ],
+            },
+        );
     }
 
     /// Ask before deleting the selected core; only the dialog's confirm deletes.
@@ -966,6 +1006,8 @@ impl SettingsView {
                 active: s.active,
                 // A synthetic core has no key at all, so nothing was rejected.
                 key_bad: !s.synthetic && !moon_core::config::key_is_readable(s.key.expose()),
+                key_blocked: self.backend.read(cx).key_change_blocked(s.uid),
+                key_notice: self.backend.read(cx).key_change_notice(s.uid),
                 addr_note,
                 addr_invalid: endpoint.is_some_and(|e| e.invalid),
                 has_override: !s.endpoint_override.trim().is_empty(),

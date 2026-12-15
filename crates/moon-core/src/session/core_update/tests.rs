@@ -109,6 +109,7 @@ fn manager() -> SessionManager {
         compact_split: Default::default(),
         core_updates: CoreUpdateQueue::default(),
         identity_respawns: Default::default(),
+        dial_confirmed: Default::default(),
     }
 }
 

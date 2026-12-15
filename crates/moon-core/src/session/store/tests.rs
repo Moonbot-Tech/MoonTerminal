@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
-use super::{BalanceState, ConnStatus, CoreData};
+use super::{BalanceState, ConnStatus, CoreData, ExchangeKey};
 use crate::feed::{
     ApiKeyExpiry, ChartTextRows, ConnFault, ConnFaultKind, CoreEndpoint, CoreIdentityFacts,
     CoreLogLine, CoreStartupStatus, CoreSysStatus, DetectRow, FeedMsg, OrderRow, OrderTrace,
@@ -108,6 +108,7 @@ fn core_status_version_belongs_only_to_the_ready_connection_that_reported_it() {
     core.apply(FeedMsg::CoreVersion {
         version: 734,
         suffix: None,
+        api_key: None,
     });
     assert_eq!(core.server_version, Some(734));
     assert_eq!(core.server_version_suffix, None);
@@ -129,6 +130,7 @@ fn core_status_version_belongs_only_to_the_ready_connection_that_reported_it() {
         core.apply(FeedMsg::CoreVersion {
             version: 735,
             suffix: None,
+            api_key: None,
         });
         core.apply(FeedMsg::Status(status));
         assert_eq!(
@@ -150,6 +152,7 @@ fn core_status_version_suffix_follows_the_build_that_reported_it() {
     core.apply(FeedMsg::CoreVersion {
         version: 771,
         suffix: Some("R3".to_string()),
+        api_key: None,
     });
     assert_eq!(core.server_version, Some(771));
     assert_eq!(core.server_version_suffix.as_deref(), Some("R3"));
@@ -161,6 +164,7 @@ fn core_status_version_suffix_follows_the_build_that_reported_it() {
     core.apply(FeedMsg::CoreVersion {
         version: 771,
         suffix: Some(String::new()),
+        api_key: None,
     });
     assert_eq!(core.server_version_suffix.as_deref(), Some(""));
 
@@ -172,10 +176,51 @@ fn core_status_version_suffix_follows_the_build_that_reported_it() {
     core.apply(FeedMsg::CoreVersion {
         version: 771,
         suffix: Some("R3".to_string()),
+        api_key: None,
     });
     core.begin_connection_attempt();
     assert_eq!(core.server_version, None);
     assert_eq!(core.server_version_suffix, None);
+}
+
+/// The exchange key shown must be the one this very connection reported: kept past a disconnect or
+/// a replaced feed it would be the previous exchange's or another core's. And its absence must say
+/// which of three things it is — nothing read yet, a build that reports no key, a core without one.
+#[test]
+fn the_exchange_key_belongs_to_the_connection_that_reported_it() {
+    let report = |api_key: Option<&str>| FeedMsg::CoreVersion {
+        version: 773,
+        suffix: Some("N9".into()),
+        api_key: api_key.map(crate::config::Secret::new),
+    };
+    let mut core = CoreData::new();
+    assert!(matches!(core.exchange_key(), ExchangeKey::Unread));
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    assert!(matches!(core.exchange_key(), ExchangeKey::Unread));
+
+    core.apply(report(Some("PUBLICxKEYxA")));
+    assert!(matches!(core.exchange_key(), ExchangeKey::Set(key) if key.expose() == "PUBLICxKEYxA"));
+    assert!(!format!("{:?}", core.exchange_key()).contains("PUBLICxKEYxA"));
+    assert!(!format!("{:?}", report(Some("PUBLICxKEYxA"))).contains("PUBLICxKEYxA"));
+
+    core.apply(FeedMsg::Status(ConnStatus::Stage("reconnecting".into())));
+    assert!(matches!(core.exchange_key(), ExchangeKey::Unread));
+
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    core.apply(report(Some("PUBLICxKEYxB")));
+    core.begin_connection_attempt();
+    assert!(matches!(core.exchange_key(), ExchangeKey::Unread));
+
+    // A hot exchange switch leaves the connection up, with the previous exchange's key on it.
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    core.apply(report(Some("PUBLICxKEYxB")));
+    core.forget_exchange_key();
+    assert!(matches!(core.exchange_key(), ExchangeKey::Unread));
+
+    core.apply(report(Some("")));
+    assert!(matches!(core.exchange_key(), ExchangeKey::NotSet));
+    core.apply(report(None));
+    assert!(matches!(core.exchange_key(), ExchangeKey::NotReported));
 }
 
 /// A retained test offer keeps its comparison build across an ordinary disconnect, so the Updates
@@ -186,6 +231,7 @@ fn test_offer_version_survives_disconnect_but_not_replacement() {
     core.apply(FeedMsg::CoreVersion {
         version: 773,
         suffix: Some("N7".to_string()),
+        api_key: None,
     });
     core.apply(FeedMsg::Status(ConnStatus::Disconnected));
 
@@ -208,11 +254,13 @@ fn a_later_handshake_without_a_letter_clears_the_previous_one() {
     core.apply(FeedMsg::CoreVersion {
         version: 771,
         suffix: Some("R3".to_string()),
+        api_key: None,
     });
 
     core.apply(FeedMsg::CoreVersion {
         version: 771,
         suffix: None,
+        api_key: None,
     });
 
     assert_eq!(core.server_version, Some(771));
@@ -230,6 +278,7 @@ fn a_server_restart_clears_the_letter_until_a_fresh_core_version() {
     core.apply(FeedMsg::CoreVersion {
         version: 771,
         suffix: Some("R2".to_string()),
+        api_key: None,
     });
 
     core.apply(FeedMsg::Status(ConnStatus::Stage(
@@ -248,6 +297,7 @@ fn a_server_restart_clears_the_letter_until_a_fresh_core_version() {
     core.apply(FeedMsg::CoreVersion {
         version: 771,
         suffix: Some("R3".to_string()),
+        api_key: None,
     });
     assert_eq!(core.server_version, Some(771));
     assert_eq!(core.server_version_suffix.as_deref(), Some("R3"));

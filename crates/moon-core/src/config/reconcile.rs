@@ -247,6 +247,7 @@ fn runtime_server(
         active: m.map(|m| m.active).unwrap_or(true),
         feed: m.map(|m| m.feed).unwrap_or_default(),
         key: e.key,
+        replacement_key: e.replacement_key,
         endpoint_override: e.endpoint_override,
         endpoint_to_station: e.endpoint_to_station,
         group: m
@@ -303,16 +304,7 @@ pub fn split(
     telegram: TelegramConfig,
 ) -> (ServersFile, SettingsFile) {
     let sf = ServersFile {
-        servers: servers
-            .iter()
-            .map(|s| ServerEntry {
-                uid: s.uid,
-                name: s.name.clone(),
-                key: s.key.clone(),
-                endpoint_override: s.endpoint_override.clone(),
-                endpoint_to_station: s.endpoint_to_station,
-            })
-            .collect(),
+        servers: servers.iter().map(ServerEntry::of).collect(),
         telegram,
     };
     let meta = SettingsFile {

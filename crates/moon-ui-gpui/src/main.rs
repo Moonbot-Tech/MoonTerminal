@@ -103,6 +103,8 @@ struct Backend {
     core_moves: backend::core_move::CoreMoves,
     /// Server command queues, cached core facts, session logins, and worker channels.
     core_cmds: backend::core_cmds::CoreCmdsState,
+    /// Connection keys being replaced, one change per core: they outlive their windows.
+    key_changes: backend::key_change::KeyChanges,
     /// A host waiting for the connect wizard's provider-login flow.
     connect_login_request: Option<String>,
     /// The core whose detached Updates view has been requested.

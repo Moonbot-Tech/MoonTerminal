@@ -53,10 +53,10 @@ core_move.warn.strategies_refresh: "The strategies could not be read again; the 
 core_move.warn.strategies_written: "The strategies on the new core are not confirmed: %{detail}"
 
 # --- The station ---
-core_move.station.same: "The station already has the new address."
+core_move.station.same: "The station already has the same key and address."
 core_move.station.not_followed: "The station does not follow this core."
-core_move.station.sent: "The new address is sent to the station."
-core_move.station.failed: "The station did not take the new address: %{reason}"
+core_move.station.sent: "The core's key and address are sent to the station."
+core_move.station.failed: "The station did not take the core's key and address: %{reason}"
 core_move.station.none: "No station is set up from this terminal."
 
 # --- The new core's own word after its start ---

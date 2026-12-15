@@ -350,4 +350,4 @@ fn decode_buffer(buf: &mut [u8], code: &[u8]) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

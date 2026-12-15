@@ -53,10 +53,10 @@ core_move.warn.strategies_refresh: "Stratejiler yeniden okunamadı; önceki set 
 core_move.warn.strategies_written: "Yeni çekirdekteki stratejiler doğrulanmadı: %{detail}"
 
 # --- The station ---
-core_move.station.same: "İstasyonda yeni adres zaten var."
+core_move.station.same: "İstasyonda aynı anahtar ve adres zaten var."
 core_move.station.not_followed: "İstasyon bu çekirdeği izlemiyor."
-core_move.station.sent: "Yeni adres istasyona gönderildi."
-core_move.station.failed: "İstasyon yeni adresi kabul etmedi: %{reason}"
+core_move.station.sent: "Çekirdeğin anahtarı ve adresi istasyona gönderildi."
+core_move.station.failed: "İstasyon çekirdeğin anahtarını ve adresini kabul etmedi: %{reason}"
 core_move.station.none: "Bu terminalden kurulmuş bir istasyon yok."
 
 # --- The new core's own word after its start ---

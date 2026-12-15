@@ -8,6 +8,7 @@ fn core(version: u32, suffix: &str) -> CoreData {
     core.apply(FeedMsg::CoreVersion {
         version,
         suffix: Some(suffix.to_string()),
+        api_key: None,
     });
     core
 }

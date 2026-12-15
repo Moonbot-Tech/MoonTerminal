@@ -17,6 +17,7 @@
 //! - `backup` creates daily snapshots in `backups/settings/` and protects schema migrations;
 //! - `uid_counter` requires every counter construction path to name the optional store floor;
 //! - `endpoint_override` parses the hand-typed address that overrides a core's key (#616);
+//! - `key_change` makes the key that replaces a core's connection key;
 //! - `key_endpoint` resolves a core's connection target for draft display and live connections.
 //! - `station_cores` selects enabled credentials and names keyless omissions before installation.
 
@@ -54,6 +55,7 @@ pub mod trade_sounds;
 mod backup;
 pub mod book_width;
 pub mod endpoint_override;
+mod key_change;
 mod key_endpoint;
 mod migrate;
 mod persistence;
@@ -109,6 +111,7 @@ pub use hotkeys::{
     RulerDrag, SELL_PRESET_KEYS, SHIFT_PERCENT, SPLIT_ORDER_PARTS, SPLIT_PARTS_MAX,
     SPLIT_PARTS_MIN, WheelModifier,
 };
+pub use key_change::{NoReplacement, replacement_for};
 pub(crate) use key_endpoint::target_from_network;
 pub use key_endpoint::{CoreTarget, ResolvedTarget, target_from_key};
 pub use lang::Language;
@@ -850,6 +853,7 @@ impl AppConfig {
                 active: true,
                 feed: FeedFlags::default(),
                 key: Secret::new(key.clone()),
+                replacement_key: None,
                 endpoint_override: String::new(),
                 endpoint_to_station: false,
                 group: group.clone(),
@@ -949,17 +953,7 @@ impl AppConfig {
             // Use the already opened config, retaining pending encryption key-slot changes.
             // Reopening servers.enc here would replace the live vault with its older slots.
             let encrypted = schema::ServersFile {
-                servers: self
-                    .servers
-                    .iter()
-                    .map(|server| schema::ServerEntry {
-                        uid: server.uid,
-                        name: server.name.clone(),
-                        key: server.key.clone(),
-                        endpoint_override: server.endpoint_override.clone(),
-                        endpoint_to_station: server.endpoint_to_station,
-                    })
-                    .collect(),
+                servers: self.servers.iter().map(schema::ServerEntry::of).collect(),
                 telegram: self.telegram.clone(),
             };
             store::write_servers(&encrypted)
@@ -1134,6 +1128,8 @@ impl AppConfig {
                 // Whether the STATION follows the override: it changes nothing this terminal
                 // connects to or shows, so it must not reconnect or rebuild anything here.
                 endpoint_to_station: false,
+                // A key being replaced is decided by its own connections, never by a Save.
+                replacement_key: None,
                 ..s.clone()
             })
             .collect();

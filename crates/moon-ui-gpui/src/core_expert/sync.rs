@@ -50,6 +50,15 @@ impl CoreExpertView {
             self.had_page = false;
             changed = true;
         }
+        // Beside the page, not with it: the key comes with the core's identity, which a switch of
+        // exchange or keys renews without touching the configuration the page is seeded from.
+        let key = crate::controls::exchange_key::CoreKey::of(
+            anchor.and_then(|core| b.session.store().core(core)),
+        );
+        if key != self.seen_exchange_key {
+            self.seen_exchange_key = key;
+            changed |= self.tab == super::ExpertTab::Login;
+        }
         let state = match anchor {
             None => PageState::NoCore,
             Some(core) => {

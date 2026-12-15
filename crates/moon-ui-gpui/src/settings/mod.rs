@@ -1085,6 +1085,8 @@ fn settings_sig(b: &Backend) -> u64 {
     b.telegram.revision.hash(&mut h);
     // The station job's progress lives in the backend (the Station tab).
     b.station.revision.hash(&mut h);
+    // So does a key change, and the core card shows how it stands.
+    b.key_changes.revision.hash(&mut h);
     cfg.telegram.token.is_empty().hash(&mut h);
     cfg.telegram.authorized_chat_ids.hash(&mut h);
     cfg.telegram.owner_chat_id.hash(&mut h);

@@ -53,10 +53,10 @@ core_move.warn.strategies_refresh: "Không đọc lại được chiến lược
 core_move.warn.strategies_written: "Chiến lược trên lõi mới chưa được xác nhận: %{detail}"
 
 # --- The station ---
-core_move.station.same: "Trạm đã có địa chỉ mới."
+core_move.station.same: "Trạm đã có cùng khóa và địa chỉ."
 core_move.station.not_followed: "Trạm không theo dõi lõi này."
-core_move.station.sent: "Đã gửi địa chỉ mới tới trạm."
-core_move.station.failed: "Trạm không nhận địa chỉ mới: %{reason}"
+core_move.station.sent: "Đã gửi khóa và địa chỉ của lõi tới trạm."
+core_move.station.failed: "Trạm không nhận khóa và địa chỉ của lõi: %{reason}"
 core_move.station.none: "Chưa có trạm nào được cài từ terminal này."
 
 # --- The new core's own word after its start ---

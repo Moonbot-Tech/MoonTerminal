@@ -16,6 +16,7 @@ use super::{chrome, pages, rail};
 use crate::backend::core_cmds::{
     CmdArgs, CmdPhase, CmdRequest, CoreFacts, MenuForm, core_host_port,
 };
+use crate::controls::exchange_key::{CoreKey, exchange_key};
 use crate::{Backend, design};
 
 /// Command forms hold inputs; command outcomes and the revealed connection key stay in Backend.
@@ -451,6 +452,12 @@ impl CoreCmdsView {
                     return;
                 };
                 let (cmd, args) = match confirm {
+                    Confirm::ChangeKey => {
+                        self.with_backend(cx, |b, uid, cx| {
+                            crate::backend::key_change::start_or_say(b, uid, window, cx)
+                        });
+                        return;
+                    }
                     Confirm::Service(cmd) => (cmd, CmdArgs::None),
                     Confirm::Exchange { id, .. } => (Cmd::SwitchExchange, CmdArgs::Exchange(id)),
                     Confirm::Egress(address) => (Cmd::Egress, CmdArgs::Egress(address)),
@@ -495,6 +502,11 @@ impl CoreCmdsView {
                     cx.write_to_clipboard(ClipboardItem::new_string(key.to_string()));
                 }
             }
+            Action::ChangeKey => self.confirm = Some(Confirm::ChangeKey),
+            Action::KeyDismiss => self.with_backend(cx, |b, uid, _| b.key_change_dismiss(uid)),
+            Action::KeyToStation => {
+                self.with_backend(cx, |b, uid, cx| b.key_change_to_station(uid, cx))
+            }
             Action::OpenUpdates => self.on_open_updates(window, cx),
             Action::AddLogin => self.on_add_login(window, cx),
             Action::Egress(address) => {
@@ -504,6 +516,17 @@ impl CoreCmdsView {
             }
         }
         cx.notify();
+    }
+
+    /// Run `f` on the shared backend for this window's core and tell its observers.
+    fn with_backend(&self, cx: &mut App, f: impl FnOnce(&mut Backend, u64, &mut Context<Backend>)) {
+        if let Some(backend) = &self.backend {
+            let uid = self.uid;
+            backend.update(cx, |b, cx| {
+                f(b, uid, cx);
+                cx.notify();
+            });
+        }
     }
 
     /// Open the existing fleet Updates surface from the command window's button handler.
@@ -613,6 +636,19 @@ impl CoreCmdsView {
             confirm: self.confirm.clone(),
             service_attempted: self.service_attempt == Some(self.cmd),
             elapsed,
+            exchange_key: self
+                .backend
+                .as_ref()
+                .map(|b| CoreKey::of(b.read(cx).session.store().core(self.uid)))
+                .unwrap_or_default(),
+            key_notice: self
+                .backend
+                .as_ref()
+                .and_then(|b| b.read(cx).key_change_notice(self.uid)),
+            key_blocked: self
+                .backend
+                .as_ref()
+                .and_then(|b| b.read(cx).key_change_blocked(self.uid)),
         }
     }
 
@@ -668,6 +704,17 @@ impl CoreCmdsView {
             Block::Buttons(buttons) => {
                 chrome::buttons_row(buttons, &format!("cc-body-{id}"), cx).into_any_element()
             }
+            Block::CurrentKey => v_flex()
+                .w_full()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(rgba_from(MoonPalette::active(cx).text_muted, 1.0))
+                        .child(t!("core_cmds.keys.current").to_string()),
+                )
+                .child(exchange_key("cc-current-key", &state.exchange_key, cx))
+                .into_any_element(),
             Block::Keys => self.fields(
                 [
                     ("core_cmds.keys.key", &self.key_input),

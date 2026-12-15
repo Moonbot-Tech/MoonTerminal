@@ -748,6 +748,7 @@ pub(super) fn run(
                     let _ = tx.send(FeedMsg::CoreVersion {
                         version,
                         suffix: info.version_suffix.clone(),
+                        api_key: info.api_key.as_deref().map(crate::config::Secret::new),
                     });
                 }
                 version_sent = true;

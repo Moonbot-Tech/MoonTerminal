@@ -326,6 +326,7 @@ impl Backend {
         while let Ok((uid, generation, event)) = answers.try_recv() {
             changed |= self.core_cmds_event(uid, generation, event);
         }
+        changed |= self.key_changes_tick();
         if changed {
             cx.notify();
         }
@@ -555,7 +556,7 @@ impl CoreCmdsState {
     }
 
     /// Hide only the connection key and cancel its reveal so late results cannot expose it.
-    fn forget_key(&mut self, uid: u64) {
+    pub(super) fn forget_key(&mut self, uid: u64) {
         if let Some(facts) = self.facts.get_mut(&uid) {
             facts.key = None;
             facts.phases.insert(Cmd::ConnectionKey, CmdPhase::Idle);

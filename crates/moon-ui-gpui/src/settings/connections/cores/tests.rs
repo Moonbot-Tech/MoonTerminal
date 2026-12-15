@@ -23,6 +23,7 @@ use super::{
     plain_dot,
 };
 use super::{CARD_LABEL_W, LIST_SHARE};
+use crate::backend::key_change::{KeyNotice, KeyTone};
 use crate::settings::layout_probe::{ProbeSpec, Probed, sweep};
 
 /// Synthetic core config.
@@ -34,6 +35,7 @@ fn server(name: &str, group: &str) -> ServerConfig {
         active: true,
         feed: FeedFlags::default(),
         key: Secret::new(""),
+        replacement_key: None,
         endpoint_override: String::new(),
         endpoint_to_station: false,
         group: group.to_string(),
@@ -297,6 +299,15 @@ fn card() -> CoreCard {
         name: "VEGA ~ F-BB / SUB 13".into(),
         active: true,
         key_bad: true,
+        key_blocked: None,
+        // The widest state: an outcome with its reason and every button the notice can carry.
+        key_notice: Some(KeyNotice {
+            tone: KeyTone::Warn,
+            title: rust_i18n::t!("key_change.undecided").to_string(),
+            why: rust_i18n::t!("key_change.undecided_why").to_string(),
+            to_station: true,
+            over: true,
+        }),
         addr_note: Some("Address duplicates core ALPHA".into()),
         addr_invalid: false,
         has_override: true,
@@ -467,6 +478,10 @@ fn the_cores_page_fits_the_body(cx: &mut gpui::TestAppContext) {
                 // The widest card row: a card narrower than its controls pushes these out.
                 "core-card-key".into(),
                 "core-card-paste".into(),
+                "core-card-key-change".into(),
+                "core-card-key-notice".into(),
+                "core-card-key-station".into(),
+                "core-card-key-dismiss".into(),
                 "cores-empty".into(),
             ],
             // The list's scroll box, not the list: below the breakpoint the list scrolls inside

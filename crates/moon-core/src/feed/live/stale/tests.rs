@@ -77,6 +77,14 @@ fn classification_separates_actions_from_state() {
     // A Compact switch restarts the core: delivered after an outage it would restart a core
     // nobody chose to restart then.
     assert!(is_live_action(&CoreCmd::SetExtremeMemoryMode(true)));
+    // A late key change would replace the key after its sender already decided which one holds.
+    let change = CoreCmd::ChangeConnectionKey {
+        current: crate::config::Secret::new("CURRENTxKEY"),
+        replacement: crate::config::Secret::new("NEXTxKEY"),
+    };
+    assert!(is_live_action(&change));
+    let shown = format!("{change:?}");
+    assert!(!shown.contains("CURRENTxKEY") && !shown.contains("NEXTxKEY"));
     // A deployer switch delivered after an outage would move a core whose orders the operator
     // last saw before it.
     assert!(is_live_action(&CoreCmd::SwitchDex("xyz".into())));

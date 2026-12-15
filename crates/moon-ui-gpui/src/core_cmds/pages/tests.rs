@@ -2,6 +2,7 @@
 
 use super::{Action, Block, Confirm, Kind, ViewState, address_port, build, valid_address};
 use crate::backend::core_cmds::{CmdError, CmdPhase, CoreFacts, MenuForm};
+use crate::backend::key_change::{KeyNotice, KeyTone};
 use moon_remote::core_cmds::{Cmd, Located};
 use moon_remote::core_new::{CoreState, CoreStatus};
 use std::time::Instant;
@@ -61,6 +62,9 @@ fn state(cmd: Cmd) -> ViewState {
         confirm: None,
         service_attempted: false,
         elapsed: "0:42".into(),
+        exchange_key: Default::default(),
+        key_notice: None,
+        key_blocked: None,
     }
 }
 
@@ -562,4 +566,79 @@ fn egress_offers_primary_over_a_foreign_binding_on_a_one_address_server() {
     let choices = egress_choices(&page).expect("choices");
     assert_eq!(choices.len(), 1);
     assert_eq!((choices[0].0, choices[0].3), (None, true));
+}
+
+/// Changing the key cuts every other client off, so one click may only ask; and a change under way
+/// must hold the button, or a second key would be made before the first one is settled.
+#[test]
+fn a_key_change_is_confirmed_and_never_doubled() {
+    let _locale = crate::test_locale::force("en");
+    let facts = facts();
+    let mut state = state(Cmd::ConnectionKey);
+    let buttons = |state: &ViewState| -> Vec<(Action, bool)> {
+        build(&facts, state)
+            .body
+            .into_iter()
+            .flat_map(|block| match block {
+                Block::Buttons(buttons) | Block::Confirm { buttons, .. } => buttons,
+                _ => Vec::new(),
+            })
+            .map(|button| (button.action, button.enabled))
+            .collect()
+    };
+    assert_eq!(buttons(&state), [(Action::ChangeKey, true)]);
+    state.confirm = Some(Confirm::ChangeKey);
+    assert_eq!(
+        buttons(&state),
+        [(Action::Confirm, true), (Action::CancelConfirm, true)]
+    );
+    state.confirm = None;
+    let mut notice = KeyNotice {
+        tone: KeyTone::Busy,
+        title: "Connecting with the new key".into(),
+        why: String::new(),
+        to_station: false,
+        over: false,
+    };
+    state.key_notice = Some(notice.clone());
+    state.key_blocked = Some("The previous change is not finished".into());
+    assert_eq!(buttons(&state), [(Action::ChangeKey, false)]);
+    notice.over = true;
+    notice.to_station = true;
+    state.key_notice = Some(notice);
+    state.key_blocked = None;
+    assert_eq!(
+        buttons(&state),
+        [
+            (Action::KeyToStation, true),
+            (Action::KeyDismiss, true),
+            (Action::ChangeKey, true)
+        ]
+    );
+}
+
+/// The key in use is shown above the boxes a new pair is typed into, also when the last save
+/// failed: that is when the user compares them.
+#[test]
+fn the_key_in_use_stands_above_the_write_boxes() {
+    let _locale = crate::test_locale::force("en");
+    let mut facts = facts();
+    let state = state(Cmd::ApiKeys);
+    let order = |facts: &CoreFacts| -> Vec<&'static str> {
+        build(facts, &state)
+            .body
+            .iter()
+            .filter_map(|block| match block {
+                Block::CurrentKey => Some("current"),
+                Block::Keys => Some("boxes"),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(order(&facts), ["current", "boxes"]);
+    facts.phases.insert(
+        Cmd::ApiKeys,
+        CmdPhase::Failed(CmdError::Refused("no".into())),
+    );
+    assert_eq!(order(&facts), ["current", "boxes"]);
 }

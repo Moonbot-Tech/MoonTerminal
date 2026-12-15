@@ -1030,6 +1030,14 @@ pub enum CoreCmd {
     /// Any other core refuses. Either answer arrives as an Engine action result, which the
     /// terminal toasts; the ticket itself is not kept.
     SetExtremeMemoryMode(bool),
+    /// Replace the core's connection key through moonproto `settings().request_key_change()`. The
+    /// core changes it only while `current` is still its active key, restarts its listener and
+    /// says nothing back: whoever sends this decides the outcome by connecting. Both keys are
+    /// masked in `Debug`.
+    ChangeConnectionKey {
+        current: crate::config::Secret,
+        replacement: crate::config::Secret,
+    },
     /// One Moon Streamer request (moonproto `client.moon_streamer()`, MoonBot 7.73 N2+; on an N1
     /// core only [`MoonStreamerCmd::SetReceive`], through `settings().set_moon_stream_enabled`).
     /// The N2 answers arrive as Engine action results; a refresh among them is not toasted.

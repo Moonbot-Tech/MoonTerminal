@@ -53,10 +53,10 @@ core_move.warn.strategies_refresh: "无法重新读取策略，沿用之前的�
 core_move.warn.strategies_written: "新内核上的策略未得到确认：%{detail}"
 
 # --- The station ---
-core_move.station.same: "服务站已经是新地址。"
+core_move.station.same: "服务站已有相同的密钥和地址。"
 core_move.station.not_followed: "服务站没有跟踪此内核。"
-core_move.station.sent: "新地址已发送到服务站。"
-core_move.station.failed: "服务站没有接受新地址：%{reason}"
+core_move.station.sent: "内核的密钥和地址已发送到服务站。"
+core_move.station.failed: "服务站没有接受内核的密钥和地址：%{reason}"
 core_move.station.none: "此终端没有设置服务站。"
 
 # --- The new core's own word after its start ---
