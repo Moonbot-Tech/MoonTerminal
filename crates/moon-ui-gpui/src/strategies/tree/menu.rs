@@ -560,26 +560,6 @@ impl StrategiesView {
                         });
                     }
                 }));
-                let plan = self.refresh_plan(&self.refresh_targets(core), cx);
-                let mut refresh = MoonMenuItem::with_key(
-                    "refresh-from-core",
-                    match plan.ready.len() {
-                        0 | 1 => t!("strat.menu_refresh").to_string(),
-                        n => t!("strat.menu_refresh_many", n = n).to_string(),
-                    },
-                )
-                .disabled(plan.ready.is_empty());
-                if let Some(hint) = plan.hint() {
-                    refresh = refresh.right_label(hint);
-                }
-                items.push(refresh.on_click({
-                    let view = view.clone();
-                    move |_, window, app| {
-                        window.close_context_menu(app);
-                        let cores = plan.ready.clone();
-                        view.update(app, |this, cx| this.request_refresh(cores, window, cx));
-                    }
-                }));
                 items.push(MoonMenuItem::separator());
                 if self.rail_expanded_core != Some(core) {
                     let open = self.expanded_cores.contains(&core);

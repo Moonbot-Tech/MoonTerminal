@@ -46,9 +46,9 @@ pub(super) struct WhitelistWatch {
     /// A fresh client may see strategies before the core's full snapshot lands (the core sends it
     /// in reply to the client's own at connect); a list read then can lack strategies still to
     /// come, and a coin missing from it would read as a narrowing nobody's edit caused. Only a
-    /// full snapshot replaces the whole list. moonproto never leaves the list incomplete again during
-    /// the client's life (a refresh from the core swaps one whole list for another), so the flag is
-    /// never reset. A gain is safe to act on from any
+    /// full snapshot replaces the whole list. moonproto never clears the list again during the
+    /// client's life (it empties it only on a manual core-authoritative replacement, which this
+    /// terminal does not send), so the flag is never reset. A gain is safe to act on from any
     /// list, a loss only from a complete one.
     complete: bool,
 }

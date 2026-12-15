@@ -41,19 +41,3 @@ fn dropped_reports_every_tracked_service_action_and_nothing_else() {
     assert!(dropped(&CoreCmd::Watchdog(WatchdogCmd::Refresh), "offline").is_none());
     assert!(dropped(&CoreCmd::Watchdog(WatchdogCmd::CancelBuys), "offline").is_some());
 }
-
-/// A strategy list refresh dropped unsent answers with a failure of its own kind: without it the
-/// Strategies window would call the core refreshing until the link is lost.
-#[test]
-fn a_dropped_strategy_refresh_reports_a_failed_one() {
-    let Some(FeedMsg::EngineActions(results)) = dropped(&CoreCmd::RefreshStrategies, "offline")
-    else {
-        panic!("the drop must be reported as an Engine action result");
-    };
-    assert_eq!(results.len(), 1);
-    assert_eq!(
-        results[0].kind,
-        crate::feed::EngineActionKind::RequestStrategiesSnapshot
-    );
-    assert!(!results[0].success);
-}

@@ -41,8 +41,6 @@ pub(super) mod order_retirement;
 mod restart;
 /// Retained row models and per-core capacity limits.
 mod rows;
-/// A request for the core's whole strategy list, until it is answered.
-mod strategies_refresh;
 
 pub use core_store::*;
 pub use dex_switch::DexSwitchWait;
@@ -53,7 +51,6 @@ use rows::{
     MAX_DETECTS, MAX_ENGINE_ACTIONS, MAX_LOG, MAX_REPORT_TRACES, MAX_SERVER_LOG_RAW, MAX_TG_EVENTS,
     MAX_TG_OPENED,
 };
-pub use strategies_refresh::StrategiesRefreshBlock;
 
 static NEXT_INCARNATION: AtomicU64 = AtomicU64::new(1);
 
@@ -321,14 +318,8 @@ pub struct CoreData {
     /// (`FeedMsg::LogDeliveryIgnored`): an older core. Connections says so beside the flag rather
     /// than letting it read as though the stream had stopped.
     pub log_delivery_ignored: bool,
-    /// Whether this terminal's request for the core's whole strategy list is still unanswered.
-    /// Set by `SessionManager::refresh_strategies`; its result or a lost link clears it.
-    pub strategies_refreshing: bool,
-    /// Advances on each strategy list adopted from the core at this terminal's request.
-    pub strategies_refreshed_rev: u64,
     /// Unshown Engine action results for toasts. The active window's shell drains them through
-    /// [`CoreData::take_engine_actions`]; the answers to a strategy list refresh go to the
-    /// Strategies window instead when that one is active.
+    /// [`CoreData::take_engine_actions`].
     engine_actions: VecDeque<EngineActionResult>,
     /// The process restart this terminal asked for and has not seen through yet. Core Status
     /// shows the row as restarting while it is set. A refusal or the core's return clears it,
@@ -887,8 +878,6 @@ impl CoreData {
             update_rejects: 0,
             last_update_refusal: None,
             log_delivery_ignored: false,
-            strategies_refreshing: false,
-            strategies_refreshed_rev: 0,
             engine_actions: VecDeque::new(),
             restart: None,
             deployers: Vec::new(),
@@ -1526,10 +1515,6 @@ impl CoreData {
                     self.strategy_runtime_origin = None;
                     self.strategy_snapshot_origin = None;
                     self.strategy_schema_origin = None;
-                    // A client replaced after this point takes its unanswered request with it, so
-                    // no answer is promised any more. One that survives the gap may still bring the
-                    // list; the window then keeps its drafts, which is the safe side.
-                    self.strategies_refreshing = false;
                     self.server_version = None;
                     self.server_version_suffix = None;
                     self.api_key = None;
@@ -2190,7 +2175,6 @@ impl CoreData {
                     .filter(|r| matches!(r.kind, EngineActionKind::MoveStopLoss { .. }))
                     .count() as u64;
                 self.stop_moves_failed = self.stop_moves_failed.wrapping_add(stops);
-                self.settle_strategies_refresh(&results);
                 // A periodic request's answers are not news to toast; what they brought is
                 // already in the state they refreshed.
                 self.engine_actions

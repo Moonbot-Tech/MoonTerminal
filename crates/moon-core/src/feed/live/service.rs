@@ -35,15 +35,6 @@ pub(super) fn dropped(cmd: &CoreCmd, reason: &str) -> Option<FeedMsg> {
     if matches!(cmd, CoreCmd::RestartProcess) {
         return Some(FeedMsg::CoreRestartSent(Err(format!("dropped: {reason}"))));
     }
-    // The Strategies window shows the refresh as running until an answer comes.
-    if matches!(cmd, CoreCmd::RefreshStrategies) {
-        return Some(FeedMsg::EngineActions(vec![
-            crate::feed::EngineActionResult::not_sent(
-                crate::feed::EngineActionKind::RequestStrategiesSnapshot,
-                format!("dropped: {reason}"),
-            ),
-        ]));
-    }
     // A Compact switch is answered by an Engine action toast; a dropped one gets that toast too.
     if let CoreCmd::SetExtremeMemoryMode(on) = cmd {
         return Some(FeedMsg::EngineActions(vec![

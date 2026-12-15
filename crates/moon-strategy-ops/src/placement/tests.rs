@@ -133,19 +133,3 @@ fn the_cores_own_published_order_retires_the_queued_one() {
     // ... and it stays retired, including for a later call that repeats the old version.
     assert_eq!(guard.pending_order(7), None);
 }
-
-/// Adopting the core's whole list ends what is owed even though neither version moved: a core that
-/// dropped a reorder or a folder edit in silence answers with the versions it already had, and a
-/// kept shadow would send the dropped change again with the next edit.
-#[test]
-fn an_adopted_core_list_retires_the_order_and_folders_at_the_same_version() {
-    let mut guard = PlacementGuard::new();
-    guard.note_queued_sync(vec![(1, String::new())], vec![3, 1, 2], 7);
-    guard.note_queued_folders(vec!["Sent".to_string()], 11);
-    guard.core_list_adopted();
-    assert_eq!(guard.pending_order(7), None);
-    assert_eq!(
-        guard.folder_base(vec!["Core".to_string()], 11),
-        vec!["Core".to_string()]
-    );
-}

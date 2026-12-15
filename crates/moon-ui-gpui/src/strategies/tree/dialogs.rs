@@ -185,7 +185,6 @@ fn op_title(op: &TreeOp) -> String {
         | TreeOp::ConfirmDeleteFolder { .. }
         | TreeOp::ConfirmDeleteEmptyFolders { .. } => t!("dialogs.delete_q").to_string(),
         TreeOp::ConfirmForget { .. } => t!("strat.forget_title").to_string(),
-        TreeOp::ConfirmRefresh { .. } => t!("strat.refresh_title").to_string(),
     }
 }
 
@@ -201,7 +200,6 @@ fn op_ok_label(op: &TreeOp) -> String {
         | TreeOp::ConfirmDeleteFolder { .. }
         | TreeOp::ConfirmDeleteEmptyFolders { .. } => t!("dialogs.yes").to_string(),
         TreeOp::ConfirmForget { .. } => t!("strat.forget_ok").to_string(),
-        TreeOp::ConfirmRefresh { .. } => t!("strat.refresh_ok").to_string(),
         // Picked by clicking a destination, so the footer carries Cancel alone.
         TreeOp::MoveToFolder { .. } => t!("dialogs.cancel").to_string(),
     }
@@ -214,7 +212,6 @@ fn op_has_close_button(op: &TreeOp) -> bool {
             | TreeOp::ConfirmDeleteFolder { .. }
             | TreeOp::ConfirmDeleteEmptyFolders { .. }
             | TreeOp::ConfirmForget { .. }
-            | TreeOp::ConfirmRefresh { .. }
     )
 }
 
@@ -229,7 +226,6 @@ fn op_ok_is_danger(op: &TreeOp) -> bool {
             | TreeOp::ConfirmDeleteFolder { .. }
             | TreeOp::ConfirmDeleteEmptyFolders { .. }
             | TreeOp::ConfirmForget { .. }
-            | TreeOp::ConfirmRefresh { .. }
     )
 }
 
@@ -618,16 +614,6 @@ fn op_dialog_body(
                 .w_full()
                 .text_color(moon(p.text))
                 .child(t!("strat.forget_confirm", what = label).to_string())
-                .into_any_element(),
-        ),
-        TreeOp::ConfirmRefresh { label, loss, .. } => Some(
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .gap_2()
-                .text_color(moon(p.text))
-                .child(t!("strat.refresh_confirm", what = label).to_string())
-                .children(loss.lines())
                 .into_any_element(),
         ),
     }
@@ -1118,23 +1104,6 @@ impl StrategiesView {
                     return Ok(false);
                 }
                 return self.confirm_rename_strategy(core, id, name, workspace_generation, cx);
-            }
-            TreeOp::ConfirmRefresh {
-                cores,
-                workspace_generation,
-                ..
-            } => {
-                let generation = self.action_workspace_generation(cx);
-                if cores.iter().all(|core| {
-                    tree_op_authorized(
-                        workspace_generation,
-                        generation,
-                        self.workspace_cores.as_deref(),
-                        *core,
-                    )
-                }) {
-                    self.send_refresh(&cores, window, cx);
-                }
             }
             // Confirmed by clicking a destination in the body, not by an OK button.
             TreeOp::MoveToFolder { .. } => {}

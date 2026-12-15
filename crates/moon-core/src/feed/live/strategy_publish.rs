@@ -27,25 +27,6 @@ pub(super) fn apply_strategy_delivery_ack(
     }
 }
 
-/// Whether a finished strategy-list request is the one this terminal waits on, ending the wait.
-///
-/// The kind alone does not say whose answer it is: MoonProto also completes a request a newer one
-/// superseded, as a failure, and reporting that would end the newer wait with an error.
-///
-/// Args:
-///     waiting: The request still unanswered; cleared when this answer is its own.
-///     matches: Whether the finished action carries the given ticket.
-pub(super) fn settles_refresh<T>(
-    waiting: &mut Option<T>,
-    matches: impl FnOnce(&T) -> bool,
-) -> bool {
-    if !waiting.as_ref().is_some_and(matches) {
-        return false;
-    }
-    *waiting = None;
-    true
-}
-
 /// Fold the currently open strategy-edit set into a change signature.
 ///
 /// Kept SEPARATE from the confirmed-snapshot fold in the strategies block below: submitting or

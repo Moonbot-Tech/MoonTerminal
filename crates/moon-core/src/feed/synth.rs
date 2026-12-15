@@ -44,8 +44,8 @@
 //!
 //! Under `--fixture triggers` each bench core reports the strategies the bench gives it and applies
 //! a field edit sent from the Strategies window, confirming it as a live core would
-//! (`strategy_core`), and hands over its strategy list on request. Those two, the addressed update
-//! request and the test-build check above are the only commands a synthetic core answers.
+//! (`strategy_core`). Beside the addressed update request and the test-build check above, it is the
+//! one command a synthetic core answers.
 
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};

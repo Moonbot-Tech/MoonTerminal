@@ -19,8 +19,8 @@
 //! back untouched; its edit time moves past the old one; a `SignalType` naming another kind moves
 //! the strategy to that kind, as the sender rebuilds it. The new list goes out and the edit
 //! resolves `Confirmed` — the verdict a live core's echo produces when it stored what was sent.
-//! A request for the whole list is answered with it, and nothing else is executed: checkbox
-//! changes, creates, deletes and moves stay unanswered, as on every other synthetic core.
+//! Nothing else is executed: checkbox changes, creates, deletes and moves stay unanswered, as on
+//! every other synthetic core.
 
 use std::sync::Arc;
 
@@ -29,9 +29,9 @@ use moonproto::{FieldValue, StrategyFieldType, StrategyFields, StrategyKind, Str
 
 use super::super::strategies::schema_kind_name;
 use super::super::{
-    CoreCmd, EngineActionKind, EngineActionResult, FeedMsg, FeedTx, SchemaField, SchemaFieldUi,
-    SchemaKind, SchemaSection, StrategyEditResolution, StrategyEditResult, StrategyEditSnapshot,
-    StrategyRow, StrategySchemaModel, fmt_field,
+    CoreCmd, FeedMsg, FeedTx, SchemaField, SchemaFieldUi, SchemaKind, SchemaSection,
+    StrategyEditResolution, StrategyEditResult, StrategyEditSnapshot, StrategyRow,
+    StrategySchemaModel, fmt_field,
 };
 
 /// One field of a synthetic core's schema, typed as the core holds it.
@@ -205,7 +205,7 @@ impl StrategyCore {
         first
     }
 
-    /// Answer one terminal command, if it is a field edit or a request for the whole list.
+    /// Answer one terminal command, if it is a field edit.
     ///
     /// The new list goes out before the verdict, so the confirmed value is already in the rows
     /// when the pending marker clears; the live feed forces the same order for the same reason.
@@ -215,19 +215,8 @@ impl StrategyCore {
     ///     now_ms: The edit time to stamp, in Unix milliseconds.
     ///     tx: The feed's channel to the terminal.
     pub(crate) fn answer(&mut self, cmd: &CoreCmd, now_ms: u64, tx: &FeedTx) {
-        let edits = match cmd {
-            CoreCmd::EditStrategyFields { edits, .. } => edits,
-            CoreCmd::RefreshStrategies => {
-                let _ = tx.send(FeedMsg::EngineActions(vec![EngineActionResult {
-                    kind: EngineActionKind::RequestStrategiesSnapshot,
-                    success: true,
-                    error_code: 0,
-                    error_msg: String::new(),
-                }]));
-                let _ = tx.send(FeedMsg::Strategies(self.rows()));
-                return;
-            }
-            _ => return,
+        let CoreCmd::EditStrategyFields { edits, .. } = cmd else {
+            return;
         };
         let resolved = self.apply(edits, now_ms);
         if resolved.is_empty() {

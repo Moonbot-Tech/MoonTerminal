@@ -156,12 +156,6 @@ impl Shell {
             let _ = handle.update(app, move |_, window, app| {
                 use moon_ui::MoonWindowExt as _;
                 for (core, r, brand) in toasts {
-                    // Worded in one place with the Strategies window, which shows the same
-                    // result when it is the active one.
-                    if r.kind == moon_core::feed::EngineActionKind::RequestStrategiesSnapshot {
-                        window.push_notification(crate::strategies::refresh_note(&core, &r), app);
-                        continue;
-                    }
                     let action = engine_action_label(&r.kind, brand);
                     // A switched core restarts, and a restart that wins the race with the
                     // answer ends the wait as a timeout or a closed receiver: the switch may
@@ -791,7 +785,7 @@ fn strategy_edit_toast_notification(
 ///
 /// Returns:
 ///     The text to append after the action label.
-pub(crate) fn engine_error_text(msg: &str, code: i32) -> String {
+fn engine_error_text(msg: &str, code: i32) -> String {
     let msg = msg.trim();
     if msg.chars().any(char::is_alphanumeric) {
         msg.to_string()

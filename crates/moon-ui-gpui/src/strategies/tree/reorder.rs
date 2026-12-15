@@ -80,11 +80,6 @@ impl PendingOrder {
         &self.ids
     }
 
-    /// Whether this order went to the core before `at`.
-    pub(in crate::strategies) fn sent_before(&self, at: Instant) -> bool {
-        self.sent < at
-    }
-
     /// Position of one strategy in the sent sequence, or `None` for an id it never named.
     pub(in crate::strategies) fn rank(&self, id: u64) -> Option<usize> {
         self.ranks.get(&id).copied()

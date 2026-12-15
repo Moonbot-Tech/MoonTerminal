@@ -58,9 +58,6 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         // Checkbox edits alone are configuration; Start/Stop is the engine itself.
         CoreCmd::StrategiesAction { start_stop, .. } => start_stop.is_some(),
         CoreCmd::DisableRunningStrategy { .. }
-        // Throws away unconfirmed edits, which the trader agreed to for the ones open at the
-        // press; after an outage it would take later ones, and reach a core of another build.
-        | CoreCmd::RefreshStrategies
         | CoreCmd::TransferAsset { .. }
         | CoreCmd::ConvertDust
         | CoreCmd::PlaceOrder { .. }

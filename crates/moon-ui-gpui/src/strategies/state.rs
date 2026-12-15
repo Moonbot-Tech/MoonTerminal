@@ -213,11 +213,6 @@ fn strategies_sig(b: &Backend, workspace_cores: Option<&[CoreId]>) -> u64 {
                 .wrapping_mul(31)
                 .wrapping_add(c.strategies_running_rev)
                 .wrapping_mul(31)
-                // A refresh that failed changes no strategy, and its answer is shown from here.
-                .wrapping_add(c.strategies_refreshed_rev)
-                .wrapping_mul(31)
-                .wrapping_add(u64::from(c.strategies_refreshing))
-                .wrapping_mul(31)
                 // The core's folder tree, which moves on its own: an empty folder created or
                 // deleted changes no strategy, and without this the window would not repaint for
                 // it — not even for the confirmation of a folder it created itself. It is also what
@@ -403,8 +398,7 @@ impl StrategiesView {
             let settle_cut = !this.cut_followups.is_empty();
             // Draft cleanup follows the store, not a delete gesture or the visible signature:
             // folder/drag/core deletes and changes on hidden cores all retire the same keys.
-            let drafts_dropped = this.reconcile_field_edits(b.session.store())
-                | this.settle_refresh_drops(b.session.store());
+            let drafts_dropped = this.reconcile_field_edits(b.session.store());
             if strategies_changed || goto {
                 if strategies_changed {
                     this.reconcile_ui_folders(b.session.store());
@@ -430,7 +424,6 @@ impl StrategiesView {
             if settle_cut {
                 this.reconcile_cut_followups(cx);
             }
-            this.show_refresh_results(cx);
         })
         .detach();
 
@@ -624,8 +617,6 @@ impl StrategiesView {
             staged: HashMap::new(),
             row_cache: Default::default(),
             field_edits: HashMap::new(),
-            refresh_drops: Vec::new(),
-            window_handle: window.window_handle(),
             last_edit_note_seq: HashMap::new(),
             field_inputs: HashMap::new(),
             field_memos: HashMap::new(),

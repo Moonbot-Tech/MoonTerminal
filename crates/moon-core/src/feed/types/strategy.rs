@@ -34,9 +34,8 @@ pub enum EngineActionKind {
     },
     ReloadOrderBook,
     /// The core's full strategy list was asked for and adopted in place of this client's
-    /// (moonproto `request_snapshot`, MoonBot 7.72 L7 and later), from the Strategies window's core
-    /// menu. Only the answer to this terminal's latest request leaves the feed under this kind; it
-    /// also ends `CoreData::strategies_refreshing`.
+    /// (moonproto `request_snapshot`, MoonBot 7.72 L7 and later). The terminal does not send this
+    /// request yet; the variant exists so the projection of moonproto's kinds stays total.
     RequestStrategiesSnapshot,
     /// A Moon Streamer request (moonproto `client.moon_streamer()`, MoonBot 7.73 N2 and later),
     /// sent from the Moon Streamer block of the core settings or by the periodic refresh. A refresh

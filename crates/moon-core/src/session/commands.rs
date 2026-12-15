@@ -1355,31 +1355,6 @@ impl SessionManager {
         self.send_core_cmd(core, CoreCmd::RestartProcess, "restart process")
     }
 
-    /// Replace this terminal's copy of a core's strategies with the core's complete list.
-    ///
-    /// The list, its order, the folders, the checkboxes and every field become the core's, and
-    /// MoonProto drops the edits it still waits on; the caller asks the user first. Refused for
-    /// the reasons [`crate::session::store::StrategiesRefreshBlock`] names. The feed checks the
-    /// build once more when it sends.
-    ///
-    /// Returns:
-    ///     `Ok` once the command is queued, with `CoreData::strategies_refreshing` set; the
-    ///     outcome then arrives as an Engine action result.
-    pub fn refresh_strategies(&mut self, core: CoreId) -> Result<()> {
-        let data = self
-            .store
-            .core(core)
-            .ok_or_else(|| anyhow!("no such core"))?;
-        if let Some(block) = data.strategies_refresh_block() {
-            return Err(anyhow!("strategy list refresh refused: {block:?}"));
-        }
-        self.send_core_cmd(core, CoreCmd::RefreshStrategies, "refresh strategies")?;
-        if let Some(data) = self.store.core_mut(core) {
-            data.strategies_refreshing = true;
-        }
-        Ok(())
-    }
-
     /// Switch a core's extreme RAM savings (Compact) mode (MoonBot 7.73 N7+).
     ///
     /// Only a Linux core running as a systemd service acts on it: it saves the mode and restarts

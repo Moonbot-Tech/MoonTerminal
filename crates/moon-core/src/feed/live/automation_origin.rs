@@ -14,6 +14,18 @@
 //!
 //! Generic over the proof type so the decisions are testable without a live client.
 
+/// Older Linux cores may crash on an unknown Engine request. The SDK requires 7.72 L7.
+pub(super) fn supports_saved_snapshot_request(version: u32, suffix: Option<&str>) -> bool {
+    match version {
+        773.. => true,
+        772 => suffix
+            .and_then(|suffix| suffix.strip_prefix('L'))
+            .and_then(|build| build.parse::<u32>().ok())
+            .is_some_and(|build| build >= 7),
+        _ => false,
+    }
+}
+
 /// A deliberate full pull replaces SDK state and can clear pending edits. Qualify new saved
 /// evidence only after the SDK finishes that pull, including when a full push raced its reply.
 pub(super) enum SavedSnapshotPull<T> {

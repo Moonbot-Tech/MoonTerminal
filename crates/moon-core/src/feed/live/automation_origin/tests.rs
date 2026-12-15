@@ -165,6 +165,22 @@ fn a_retained_schema_cannot_qualify_offers_after_restart_or_parse_failure() {
 }
 
 #[test]
+fn explicit_saved_snapshot_request_requires_a_compatible_build() {
+    let supports = super::supports_saved_snapshot_request;
+    assert!(supports(772, Some("L7")));
+    assert!(supports(772, Some("L10")));
+    assert!(supports(774, None));
+    for (version, suffix) in [
+        (771, Some("L10")),
+        (772, Some("L6")),
+        (772, None),
+        (772, Some("L?")),
+    ] {
+        assert!(!supports(version, suffix));
+    }
+}
+
+#[test]
 fn a_full_push_while_a_saved_pull_is_pending_cannot_admit_an_edit() {
     let mut pull = super::SavedSnapshotPull::Idle;
     pull.attempted(Some(11));

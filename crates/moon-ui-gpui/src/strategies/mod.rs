@@ -20,7 +20,6 @@ pub(crate) mod logic;
 mod overview;
 mod param_entries;
 mod params;
-mod refresh;
 pub(crate) mod right_tab;
 mod rules;
 mod section_clip;
@@ -37,7 +36,6 @@ mod version_facts;
 mod versions;
 mod window;
 
-pub(crate) use refresh::refresh_note;
 use sections::section_display_title;
 use split::{PanelResizeDrag, PanelSplit};
 use tree::pane_cache::{LeftPaneFrame, PaneCache};
@@ -160,10 +158,6 @@ pub struct StrategiesView {
     row_cache: std::cell::RefCell<HashMap<CoreId, StrategyRowCache>>,
     /// Draft field edits mapping core, strategy id, and field name to the new UI string.
     field_edits: HashMap<FieldEditKey, String>,
-    /// Refreshes from the core under way, until each list arrives or does not.
-    refresh_drops: Vec<refresh::RefreshDrop>,
-    /// This window, to tell whether it is the active one outside a render.
-    window_handle: AnyWindowHandle,
     /// Highest `StrategyEditNote::seq` acknowledged in the Adjusted/Superseded banner, per
     /// core: the sequence is generated PER `CoreData`, so a single scalar cursor shared across
     /// cores would suppress another core's lower-sequence notes.
