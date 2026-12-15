@@ -17,6 +17,8 @@ mod update;
 pub(super) use addr::{address_port, valid_address};
 
 use crate::backend::core_cmds::{CmdPhase, CoreFacts, MenuForm};
+use crate::backend::key_change::{KeyNotice, KeyTone};
+use crate::controls::exchange_key::CoreKey;
 use moon_remote::core_cmds::{Cmd, LogLines};
 use moon_remote::core_new::CoreState;
 use rust_i18n::t;
@@ -35,6 +37,12 @@ pub(super) struct ViewState {
     pub confirm: Option<Confirm>,
     pub service_attempted: bool,
     pub elapsed: String,
+    /// The public exchange key the core trades with now; the write boxes never take it.
+    pub exchange_key: CoreKey,
+    /// How the core's connection-key change stands, if there is one.
+    pub key_notice: Option<KeyNotice>,
+    /// Why the last key change asked for here did not start.
+    pub key_refusal: Option<String>,
 }
 
 /// A pending explicit confirmation, never a queued server command.
@@ -47,6 +55,8 @@ pub(super) enum Confirm {
     },
     /// Bind the core to this outgoing address (`None`: the primary one), restarting it.
     Egress(Option<std::net::Ipv4Addr>),
+    /// Have the core make a new connection key, cutting off every client that holds the old one.
+    RotateKey,
 }
 
 /// User intent; only the window turns an intent into a backend request.
@@ -66,6 +76,14 @@ pub(super) enum Action {
     ShowKey,
     HideKey,
     CopyKey,
+    /// Offer the key change for confirmation.
+    RotateKey,
+    /// Ask the server again which key the core has.
+    KeyAskAgain,
+    /// Send the new key to the station.
+    KeyToStation,
+    /// Put a finished key change's notice away.
+    KeyDismiss,
     OpenUpdates,
     AddLogin,
     /// Pick an outgoing address; it is applied only through its confirmation.
@@ -138,6 +156,8 @@ pub(super) enum Block {
     /// is the current one, and whether it can be picked.
     EgressChoices(Vec<(Option<std::net::Ipv4Addr>, String, bool, bool)>),
     Buttons(Vec<Button>),
+    /// The public exchange key in use now.
+    CurrentKey,
     Keys,
     Secret,
     Address,
@@ -196,6 +216,7 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
     if let Some(mut page) = errors::build(facts, view) {
         if page.kind == Kind::Failed && matches!(view.cmd, Cmd::ApiKeys | Cmd::MoonProtoAddress) {
             let valid = if view.cmd == Cmd::ApiKeys {
+                page.body.push(Block::CurrentKey);
                 page.body.push(Block::Keys);
                 view.key_filled && view.secret_filled
             } else {
@@ -208,6 +229,10 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
                 }
             }
         }
+        // The key page's own failure is about showing the key; a change under way outlives it.
+        if view.cmd == Cmd::ConnectionKey {
+            mpkey::push_change(&mut page, view);
+        }
         return page;
     }
     match view.cmd {
@@ -219,7 +244,8 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
         Cmd::Start | Cmd::Stop | Cmd::Restart => service::build(facts, view),
         Cmd::SwitchExchange => exchange::build(facts, view),
         Cmd::ApiKeys => keys::build(facts, view),
-        Cmd::ConnectionKey => mpkey::build(facts, view),
+        // Changing the key has no page of its own: it is a button on the key's.
+        Cmd::ConnectionKey | Cmd::RotateKey => mpkey::build(facts, view),
         Cmd::MoonProtoAddress => addr::build(facts, view),
         Cmd::UpdateCore => update::build(facts, view),
         Cmd::Egress => egress::build(facts, view),
@@ -271,7 +297,7 @@ pub(super) fn title(cmd: Cmd) -> &'static str {
         Cmd::Start => "core_cmds.service.start_title",
         Cmd::SwitchExchange => "core_cmds.exchange.title",
         Cmd::ApiKeys => "core_cmds.keys.title",
-        Cmd::ConnectionKey => "core_cmds.mpkey.title",
+        Cmd::ConnectionKey | Cmd::RotateKey => "core_cmds.mpkey.title",
         Cmd::MoonProtoAddress => "core_cmds.addr.title",
         Cmd::UpdateCore => "core_cmds.update.title",
         Cmd::Egress => "core_cmds.egress.title",

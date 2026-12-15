@@ -11,6 +11,7 @@ use super::ProfileAge;
 use super::core_groups::CoreGroup;
 use super::groups::{self, GroupConfig};
 use super::hotkeys::HotkeysConfig;
+use super::key_change::KeyChange;
 use super::lang::Language;
 use super::secrets::Secret;
 use super::servers::{
@@ -233,6 +234,45 @@ pub struct ServerEntry {
     /// Beside the override it qualifies, so the station push reads both from one file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub endpoint_to_station: bool,
+    /// The replacement key of an undecided key change; see `ServerConfig::key_change`. A field of
+    /// its own rather than a new meaning for `key`: a build that does not know it skips it and
+    /// keeps dialing the last key that worked. Plain text fields, not a serialized enum: a reader
+    /// that cannot interpret an enum quotes its value in the error, and this value is a key.
+    #[serde(default, skip_serializing_if = "Secret::is_empty")]
+    pub replacement_key: Secret,
+    /// The core was told on its server to make a new key that never arrived here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub key_change_asked: bool,
+}
+
+impl ServerEntry {
+    /// The entry that stores `server`. The one constructor behind every write of `servers.enc`:
+    /// a writer that left a field out would drop a key from the only file that holds it.
+    pub fn of(server: &servers::ServerConfig) -> Self {
+        let change = server.key_change.as_ref();
+        Self {
+            uid: server.uid,
+            name: server.name.clone(),
+            key: server.key.clone(),
+            endpoint_override: server.endpoint_override.clone(),
+            endpoint_to_station: server.endpoint_to_station,
+            replacement_key: change
+                .and_then(KeyChange::replacement)
+                .cloned()
+                .unwrap_or_default(),
+            key_change_asked: matches!(change, Some(KeyChange::Asked)),
+        }
+    }
+
+    /// The undecided key change this entry holds, if any. A stored key outranks the mark that one
+    /// was asked for: it is the answer to it.
+    pub fn key_change(&self) -> Option<KeyChange> {
+        if !self.replacement_key.is_empty() {
+            Some(KeyChange::Replacement(self.replacement_key.clone()))
+        } else {
+            self.key_change_asked.then_some(KeyChange::Asked)
+        }
+    }
 }
 
 /// Telegram bot credentials, pairing, and preferences stored only in `servers.enc`.

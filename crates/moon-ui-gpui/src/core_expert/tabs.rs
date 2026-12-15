@@ -54,8 +54,8 @@ pub(crate) enum ExpertTab {
     Login,
     /// Moonbot's "Основные": exits, risk limits, order execution.
     ///
-    /// The default page rather than Moonbot's own Login: Login is the one page nothing can ever
-    /// arrive for, and opening on it would greet every trader with a dead tab.
+    /// The default page rather than Moonbot's own Login: nothing on Login can be set, and opening
+    /// on it would greet every trader with a dead tab.
     #[default]
     General,
     /// Telegram channels, message parsing and report messages.
@@ -129,7 +129,8 @@ impl ExpertTab {
     /// Interface page's appearance block together with the alert sounds Moonbot puts on it, the
     /// AutoBuy page's signal sources and message filter, the Telegram page's channels, the Special
     /// page's engine switches with its logging and its order watchdog, and the Hotkeys page's
-    /// mouse gestures. That is every page but Login, which is not on the wire at all.
+    /// mouse gestures. That is every page but Login, which the configuration never carries: the one
+    /// value that page shows, the public API key, comes with the core's identity instead.
     ///
     /// A `Projected` page is not necessarily projected in FULL — every one of the seven draws rows
     /// the snapshot does not carry. The rating answers "can this page be filled and sent at all",
@@ -137,7 +138,7 @@ impl ExpertTab {
     /// answers for itself, by being disabled.
     pub(crate) fn source(self) -> TabSource {
         match self {
-            // Login carries the API key and secret, the local password and the support identity —
+            // Login carries the API secret, the local password and the support identity —
             // none of which safe-share transports. Two of its lesser controls (the connection
             // variant, the log switches) DO travel, but not one field the page exists for.
             Self::Login => TabSource::Absent,

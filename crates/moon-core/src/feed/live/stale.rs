@@ -89,6 +89,9 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::RestartProcess
         // Restarts the core into another mode: as late and unseen as a restart.
         | CoreCmd::SetExtremeMemoryMode(_)
+        // Its sender decides the outcome by the connections that follow at once; a late delivery
+        // would change the key after that decision, behind every terminal's back.
+        | CoreCmd::ChangeConnectionKey { .. }
         // Reloads the core's whole market list: as late and unseen as a mode switch.
         | CoreCmd::SetSpotCurrency(_)
         // Moves the core to another book: a late one lands on positions the operator never saw.

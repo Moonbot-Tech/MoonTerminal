@@ -14,7 +14,7 @@
 //! script made; hand-installed cores accept only status and login retry. A command runs under the
 //! account the core runs as, the only one its command channel answers.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -269,15 +269,42 @@ pub fn setup_moonproto(
     host: Ipv4Addr,
     port: u16,
 ) -> anyhow::Result<Zeroizing<String>> {
+    setup(conn, privilege, dir, host.into(), port, false)
+}
+
+/// Have the core make a NEW connection key for the server it already runs at `host:port`, and
+/// return it. The core saves the key before it answers and restarts its MoonProto listener on it,
+/// so from then on every client needs the new one; trading goes on. A core that is itself a
+/// MoonProto client refuses.
+///
+/// An error does not prove the old key still holds: the answer may have been lost after the key
+/// was saved. Only [`crate::core_cmds::moonproto_key`] tells.
+pub(crate) fn rotate_moonproto(
+    conn: &Conn,
+    privilege: &Privilege,
+    dir: &str,
+    host: IpAddr,
+    port: u16,
+) -> anyhow::Result<Zeroizing<String>> {
+    setup(conn, privilege, dir, host, port, true)
+}
+
+/// `mb --setup-moonproto`, with a new key when `rotate` is set, and the key it hands back.
+fn setup(
+    conn: &Conn,
+    privilege: &Privilege,
+    dir: &str,
+    host: IpAddr,
+    port: u16,
+    rotate: bool,
+) -> anyhow::Result<Zeroizing<String>> {
     let host = host.to_string();
     let port = port.to_string();
-    let reply = mb(
-        conn,
-        privilege,
-        dir,
-        &["--setup-moonproto", "--host", &host, "--port", &port],
-        &[],
-    )?;
+    let mut args = vec!["--setup-moonproto", "--host", &host, "--port", &port];
+    if rotate {
+        args.push("--rotate-key");
+    }
+    let reply = mb(conn, privilege, dir, &args, &[])?;
     let key = reply
         .get("key")
         .and_then(|key| key.as_str())

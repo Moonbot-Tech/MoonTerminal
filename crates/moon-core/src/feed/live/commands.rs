@@ -1299,6 +1299,26 @@ pub(super) fn drain_commands(
                     }
                 }
             }
+            Ok(CoreCmd::ChangeConnectionKey {
+                current,
+                replacement,
+            }) => {
+                // Neither result is reported back: the sender reads the outcome from the connection,
+                // which a core that takes the key drops. The error names no key.
+                match client
+                    .settings()
+                    .request_key_change(current.expose(), replacement.expose())
+                {
+                    Ok(()) => log::info!(
+                        "core {} connection key change requested",
+                        crate::feed::core_label(server.id)
+                    ),
+                    Err(error) => log::warn!(
+                        "core {} connection key change not sent: {error}",
+                        crate::feed::core_label(server.id)
+                    ),
+                }
+            }
             Ok(CoreCmd::MoonStreamer(cmd)) => {
                 moon_streamer::send(client, crate::feed::core_label(server.id), cmd, tx);
             }

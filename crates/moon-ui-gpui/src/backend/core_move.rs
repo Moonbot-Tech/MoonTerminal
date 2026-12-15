@@ -259,12 +259,14 @@ impl Backend {
         }
     }
 
-    /// Add a line to core `uid`'s move log — the station's answer comes in this way.
+    /// Add a line to core `uid`'s move log — the station's answer comes in this way, to a core whose
+    /// key was replaced as well as to a moved one.
     pub(crate) fn core_move_note(&mut self, uid: u64, line: String) {
         log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}");
         if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
-            push_line(&mut job.lines, line);
+            push_line(&mut job.lines, line.clone());
         }
+        self.key_change_station_note(uid, line);
     }
 
     /// Register a move's thread and drain its channel until it ends.

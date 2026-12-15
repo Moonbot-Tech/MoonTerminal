@@ -400,6 +400,7 @@ impl CoreExpertView {
             bl_reveal,
             watchdog,
             remote,
+            exchange_key: &self.seen_exchange_key,
             streamer,
         };
         let page = self
@@ -409,7 +410,7 @@ impl CoreExpertView {
             .and_then(|draft| pages::page(self.tab, &view, &self.editors, draft, &ctx, p, cx));
         // A page whose rows are all dead still says WHY above itself: the note explains the page a
         // trader is looking at, rather than standing in for one that is missing. Only Login
-        // qualifies now — nothing will ever arrive for it.
+        // qualifies now — nothing but the public API key will ever arrive for it.
         let source_note_over_page = page.is_some() && self.tab.source() != TabSource::Projected;
         // Only when there is no page to draw: a note about a page the trader is already looking at
         // would be describing what is on screen beside it.

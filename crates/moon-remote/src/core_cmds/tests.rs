@@ -92,6 +92,7 @@ fn gate_refuses_reconfiguration_and_missing_mb() {
         Cmd::SwitchExchange,
         Cmd::ApiKeys,
         Cmd::ConnectionKey,
+        Cmd::RotateKey,
         Cmd::MoonProtoAddress,
         Cmd::UpdateCore,
     ] {
@@ -176,6 +177,33 @@ fn a_bare_packet_reply_is_the_key() {
     // The JSON form older builds answered with still reads.
     let json = format!("{{\"ok\":true,\"key\":\"{packet}\"}}");
     assert_eq!(key_reply(true, &json, "").unwrap().as_str(), packet);
+}
+
+/// A new key is asked for at the address the core already exports: any other would be saved as the
+/// core's own. The terminal's address stands in only for an export that names none.
+#[test]
+fn a_new_key_keeps_the_address_the_core_exports() {
+    use moon_core::config::TransportVersion;
+    use moon_core::core_move::key_packet::ConnectionPacket;
+    let export = |ip: Ipv4Addr| {
+        ConnectionPacket::generate(ip, 5017, TransportVersion::V0)
+            .unwrap()
+            .export()
+            .unwrap()
+    };
+    let own = Ipv4Addr::new(198, 51, 100, 7);
+    assert_eq!(
+        exported_endpoint(&export(own), "203.0.113.4").unwrap(),
+        (own.into(), 5017)
+    );
+    let blank = export(Ipv4Addr::UNSPECIFIED);
+    assert_eq!(
+        exported_endpoint(&blank, "203.0.113.4").unwrap(),
+        (Ipv4Addr::new(203, 0, 113, 4).into(), 5017)
+    );
+    assert!(exported_endpoint(&blank, "core.example.net").is_err());
+    let error = exported_endpoint("SECRETPACKET", "203.0.113.4").unwrap_err();
+    assert!(!format!("{error:#}").contains("SECRETPACKET"));
 }
 
 /// A failed or garbled bare reply must fail without quoting stdout, which may hold the key.

@@ -10,6 +10,7 @@ pub(crate) mod core_warn;
 mod detect_sound;
 mod favorites;
 mod figures;
+pub(crate) mod key_change;
 mod manual_trading;
 mod market_switch;
 mod open_request;

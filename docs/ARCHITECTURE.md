@@ -1028,6 +1028,28 @@ lands in no on-screen figure, so a dollar-pegged quote costs not a single
 re-query. Expiry is still visible as a smaller set of rates, so the cut-off
 still reaches the screen in time.
 
+## Replacing a core's connection key
+
+A core never confirms a key change on the connection that asked for it, and an answer over SSH can be
+lost, so the outcome is decided by connecting. `config::KeyChange` (`moon-core/src/config/key_change.rs`)
+is what a row keeps meanwhile, in `servers.enc` only: `ServerConfig::key` stays the last CONFIRMED key,
+beside it sits either the replacement or the mark that the core was told on its server to make one.
+A terminal that does not know these fields still reads the core and its confirmed key.
+
+- **Storing comes first.** The pair is on disk before anything is sent. `ServerEntry::of` is the one
+  constructor behind every write of `servers.enc`, and a Settings draft never owns an open change:
+  Save takes it from the saved config (`backend::key_change::keep_open_changes`).
+- **The session picks the key to dial** (`session/key_dial.rs`): the replacement while one is stored,
+  unless `dial_confirmed_key` says otherwise. So a restarted terminal tries the likelier key first.
+- **`backend::key_change` drives it**: ask (`CoreCmd::ChangeConnectionKey` on a connected core, or
+  `Cmd::RotateKey` on its server), then dial the two keys in turn until one reaches Ready. That key
+  becomes the row's only one. While neither answers, both stay and the turns go on. A connection
+  with the old key settles nothing until the request, or a server command whose answer was lost,
+  can no longer reach the core.
+- **A lost answer from the server** is settled by reading the key the core exports now
+  (`moonproto_key`), never by asking for another new one.
+- MoonBot keeps a connection key per exchange, so a change concerns the exchange selected at the time.
+
 ## Settings and strategy backups (`backups/`)
 
 `moon_core::backup_store` is the single internal owner of the file lifecycle of both snapshot kinds:

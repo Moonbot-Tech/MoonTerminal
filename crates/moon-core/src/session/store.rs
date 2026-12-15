@@ -54,6 +54,19 @@ use rows::{
 
 static NEXT_INCARNATION: AtomicU64 = AtomicU64::new(1);
 
+/// The public exchange API key a core reported, or why there is none to show.
+#[derive(Clone, Copy, Debug)]
+pub enum ExchangeKey<'a> {
+    /// The core is not connected, or has not identified itself on this connection yet.
+    Unread,
+    /// The core's build does not report its key (MoonBot before 7.73 N9).
+    NotReported,
+    /// The core has no exchange key.
+    NotSet,
+    /// The key in use, whole. Public, yet masked in `Debug` like the secret ones.
+    Set(&'a crate::config::Secret),
+}
+
 /// Retained account-plane and operational state for one configured core.
 pub struct CoreData {
     /// Process-local identity of this retained core row, distinct after remove/recreate.
@@ -271,6 +284,13 @@ pub struct CoreData {
     /// rebuilds on the backend observer rather than polling one, and a counter nothing reads is
     /// dead weight.
     pub server_version_suffix: Option<String>,
+    /// The public exchange API key the core trades with, from the same handshake as
+    /// [`Self::server_version`] and dropped on the same line: a key kept past the connection that
+    /// reported it could be another exchange's or another core's. Read it through
+    /// [`Self::exchange_key`], which says what its absence means.
+    ///
+    /// The outer `None` is "not read on this connection", the inner one "this build reports none".
+    pub(crate) api_key: Option<Option<crate::config::Secret>>,
     /// Monotonic count of `Ready -> not-Ready` departures this core has made, wrapping on
     /// overflow.
     ///
@@ -689,6 +709,25 @@ impl CoreData {
         self.operation_incarnation
     }
 
+    /// What is known now about the exchange API key this core trades with.
+    ///
+    /// Only a live connection that has identified its core may answer, and only until the core is
+    /// found to have moved to another exchange.
+    pub fn exchange_key(&self) -> ExchangeKey<'_> {
+        match &self.api_key {
+            None => ExchangeKey::Unread,
+            Some(None) => ExchangeKey::NotReported,
+            Some(Some(key)) if key.is_empty() => ExchangeKey::NotSet,
+            Some(Some(key)) => ExchangeKey::Set(key),
+        }
+    }
+
+    /// Forget the exchange key while the core's identity is stale. The connection stays up until
+    /// its replacement is due, and the key it reported may be the previous exchange's.
+    pub(crate) fn forget_exchange_key(&mut self) {
+        self.api_key = None;
+    }
+
     /// Whether this connection's core reported itself Compact — what every core list's badge reads.
     ///
     /// Read from the live telemetry on purpose: a replacement feed clears it
@@ -814,6 +853,7 @@ impl CoreData {
             api_quota: None,
             server_version: None,
             server_version_suffix: None,
+            api_key: None,
             conn_epoch: 0,
             update_rejects: 0,
             last_update_refusal: None,
@@ -1456,6 +1496,7 @@ impl CoreData {
                     self.strategy_schema_origin = None;
                     self.server_version = None;
                     self.server_version_suffix = None;
+                    self.api_key = None;
                     self.features = CoreFeatures::default();
                     self.forget_moon_streamer();
                     if self.runtime_state_confirmed {
@@ -2226,7 +2267,12 @@ impl CoreData {
                     self.news_rev = self.news_rev.wrapping_add(1);
                 }
             }
-            FeedMsg::CoreVersion { version, suffix } => {
+            FeedMsg::CoreVersion {
+                version,
+                suffix,
+                api_key,
+            } => {
+                self.api_key = Some(api_key);
                 self.server_version = Some(version);
                 self.server_version_suffix = suffix.clone();
                 self.test_offer_version = Some(version);

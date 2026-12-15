@@ -238,6 +238,7 @@ fn runtime_server(
     // older config that predates the field gets its mode from the key it already has,
     // while a stored choice outranks the key it was seeded from.
     let transport = servers::seeded_transport(m.and_then(|m| m.transport), e.key.expose());
+    let key_change = e.key_change();
     ServerConfig {
         // Runtime CoreId equals the stable uid, NOT a position, so it survives server
         // additions/removals/reordering without recreating windows, subscriptions, or layout.
@@ -247,6 +248,7 @@ fn runtime_server(
         active: m.map(|m| m.active).unwrap_or(true),
         feed: m.map(|m| m.feed).unwrap_or_default(),
         key: e.key,
+        key_change,
         endpoint_override: e.endpoint_override,
         endpoint_to_station: e.endpoint_to_station,
         group: m
@@ -303,16 +305,7 @@ pub fn split(
     telegram: TelegramConfig,
 ) -> (ServersFile, SettingsFile) {
     let sf = ServersFile {
-        servers: servers
-            .iter()
-            .map(|s| ServerEntry {
-                uid: s.uid,
-                name: s.name.clone(),
-                key: s.key.clone(),
-                endpoint_override: s.endpoint_override.clone(),
-                endpoint_to_station: s.endpoint_to_station,
-            })
-            .collect(),
+        servers: servers.iter().map(ServerEntry::of).collect(),
         telegram,
     };
     let meta = SettingsFile {

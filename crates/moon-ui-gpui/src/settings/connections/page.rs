@@ -206,6 +206,19 @@ impl SettingsView {
                 cx.notify();
             }
             CoreAction::PasteKey => self.paste_selected_key(window, cx),
+            CoreAction::ChangeKey(uid) => self.ask_change_key(uid, window, cx),
+            CoreAction::KeyAskAgain(uid) => self.backend.update(cx, |b, bcx| {
+                b.key_change_ask_again(uid);
+                bcx.notify();
+            }),
+            CoreAction::KeyToStation(uid) => self.backend.update(cx, |b, bcx| {
+                b.key_change_to_station(uid, bcx);
+                bcx.notify();
+            }),
+            CoreAction::KeyDismiss(uid) => self.backend.update(cx, |b, bcx| {
+                b.key_change_dismiss(uid);
+                bcx.notify();
+            }),
             CoreAction::Reconnect => {
                 let Some(i) = self.conn_selected_index() else {
                     return;
@@ -550,6 +563,129 @@ impl SettingsView {
         self.edit_selected(cx, |s| {
             apply_pasted_key(s, &text);
             true
+        });
+    }
+
+    /// Replace the connection key of saved core `uid`: on its server when this terminal installed
+    /// it there, otherwise with a key the user pastes into this dialog, which is also the one
+    /// confirmation. A refused key stays in the field, with the reason under it.
+    fn ask_change_key(&mut self, uid: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let on_server = {
+            let b = self.backend.read(cx);
+            b.config
+                .servers
+                .iter()
+                .find(|s| s.uid == uid)
+                .and_then(core_host_port)
+                .is_some_and(|(host, _)| {
+                    let located = b
+                        .core_cmds_facts(uid)
+                        .and_then(|facts| facts.located.as_ref());
+                    menu_form(b.core_cmds_login_for(&host).is_some(), located) == MenuForm::Ours
+                })
+        };
+        if on_server {
+            self.on_core_action(
+                CoreAction::CoreCmd(uid, moon_remote::core_cmds::Cmd::ConnectionKey),
+                window,
+                cx,
+            );
+            return;
+        }
+        let input = cx.new(|cx| MoonInputState::new(window, cx).masked(true));
+        let refusal = Rc::new(std::cell::RefCell::new(None::<String>));
+        let backend = self.backend.clone();
+        window.open_unique_moon_dialog("core-key-change", cx, move |dialog, _window, cx| {
+            let p = MoonPalette::active(cx);
+            let change = {
+                let input = input.clone();
+                let refusal = refusal.clone();
+                let backend = backend.clone();
+                MoonButton::new("core-key-change-do")
+                    .variant(MoonButtonVariant::Red)
+                    .label(t!("key_change.do").to_string())
+                    .on_click(move |_, window, app| {
+                        let text = zeroize::Zeroizing::new(input.read(app).value().to_string());
+                        let started = backend.update(app, |b, cx| {
+                            cx.notify();
+                            b.key_change_paste(uid, &text)
+                        });
+                        match started {
+                            Ok(()) => window.close_dialog(app),
+                            Err(error) => {
+                                *refusal.borrow_mut() =
+                                    Some(crate::backend::key_change::start_error(&error));
+                                window.refresh();
+                            }
+                        }
+                    })
+                    .render()
+            };
+            let cancel = MoonButton::new("core-key-change-cancel")
+                .ghost()
+                .label(t!("conn.card.cancel").to_string())
+                .on_click(|_, window, app| window.close_dialog(app))
+                .render();
+            let field = input.clone();
+            let refused = refusal.borrow().clone();
+            dialog
+                .w(design::ui_px(cx, 460.0))
+                .close_button(true)
+                .overlay(true)
+                .overlay_closable(true)
+                // Facet skin: no override, so MoonUI's popup surface shows.
+                .when(!design::is_facet(cx), |dialog| {
+                    dialog
+                        .bg(rgba_from(p.shell_high, 1.0))
+                        .border_color(rgba_from(p.border, 1.0))
+                })
+                .rounded(design::r_container(cx))
+                .text_color(rgba_from(p.text, 1.0))
+                .header(
+                    div()
+                        .w_full()
+                        .py_2()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t!("key_change.confirm").to_string()),
+                )
+                .content(move |content, _window, cx| {
+                    content.child(
+                        v_flex()
+                            .w_full()
+                            .gap(design::ui_px(cx, 10.0))
+                            .child(div().w_full().child(t!("key_change.paste_how").to_string()))
+                            .child(
+                                MoonInput::new("core-key-change-key")
+                                    .state(&field)
+                                    .mono(true)
+                                    .mask_toggle()
+                                    .cleanable(true)
+                                    .placeholder(t!("key_change.paste_ph").to_string()),
+                            )
+                            .children(refused.clone().map(|reason| {
+                                div()
+                                    .debug_selector(|| "core-key-change-refusal".into())
+                                    .w_full()
+                                    .text_color(rgba_from(p.red_text, 1.0))
+                                    .child(reason)
+                            }))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_color(rgba_from(p.text_muted, 1.0))
+                                    .child(t!("key_change.confirm_why").to_string()),
+                            ),
+                    )
+                })
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(cancel)
+                        .child(change)
+                        .into_any_element(),
+                )
         });
     }
 
@@ -966,6 +1102,7 @@ impl SettingsView {
                 active: s.active,
                 // A synthetic core has no key at all, so nothing was rejected.
                 key_bad: !s.synthetic && !moon_core::config::key_is_readable(s.key.expose()),
+                key_notice: self.backend.read(cx).key_change_notice(s.uid),
                 addr_note,
                 addr_invalid: endpoint.is_some_and(|e| e.invalid),
                 has_override: !s.endpoint_override.trim().is_empty(),

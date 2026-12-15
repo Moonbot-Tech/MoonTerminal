@@ -93,6 +93,10 @@ pub(super) fn send_account_state(
         // 7.73 N6 is the first build the update queue sends the addressed request to.
         version: if addressed { 773 } else { 772 },
         suffix: Some(if addressed { "N6" } else { "" }.to_string()),
+        // An invented key of a real one's length, so the pages that show it can be judged here.
+        api_key: Some(crate::config::Secret::new(
+            "SYNTHxKEYx0000000000000000000000000000000000000000000000000000001",
+        )),
     });
     let _ = tx.send(FeedMsg::Endpoint(CoreEndpoint {
         address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10 + (core_uid % 200) as u8)),

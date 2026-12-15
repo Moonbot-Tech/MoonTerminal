@@ -53,10 +53,10 @@ core_move.warn.strategies_refresh: "Не удалось перечитать с�
 core_move.warn.strategies_written: "Стратегии на новом ядре не подтверждены: %{detail}"
 
 # --- The station ---
-core_move.station.same: "У станции уже новый адрес."
+core_move.station.same: "У станции уже те же ключ и адрес."
 core_move.station.not_followed: "Станция не ведёт это ядро."
-core_move.station.sent: "Новый адрес отправлен на станцию."
-core_move.station.failed: "Станция не приняла новый адрес: %{reason}"
+core_move.station.sent: "Ключ и адрес ядра отправлены на станцию."
+core_move.station.failed: "Станция не приняла ключ и адрес ядра: %{reason}"
 core_move.station.none: "С этого терминала станция не настроена."
 
 # --- The new core's own word after its start ---

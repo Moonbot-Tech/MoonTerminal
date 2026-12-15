@@ -1,12 +1,14 @@
 //! Moonbot's "Логин" page, control for control.
 //!
-//! Not one control here is live, and none can become live: safe-share carries no secrets, so the
-//! API key and secret, the local password, the support identity and the licence state never cross
-//! the wire at all. The page is drawn anyway — a trader reads this window beside Moonbot's own
-//! dialog, and a page missing from the strip reads as a bug where a dead one reads as a limit.
+//! Not one control here can change the core: safe-share carries no secrets, so the API secret, the
+//! local password, the support identity and the licence state never cross the wire at all. The page
+//! is drawn anyway — a trader reads this window beside Moonbot's own dialog, and a page missing
+//! from the strip reads as a bug where a dead one reads as a limit.
 //!
-//! The fields are drawn EMPTY rather than filled with a plausible value. Showing an API key that is
-//! not the core's, or a password box that suggests one is set, would be worse than showing nothing.
+//! The one value shown is the public API key, which the core names when a connection identifies it
+//! ([`crate::controls::exchange_key`]); it is read-only. Every other field is drawn EMPTY rather
+//! than filled with a plausible value: a password box that suggests one is set would be worse than
+//! showing nothing.
 
 use gpui::*;
 use moon_ui::{MoonPalette, h_flex, v_flex};
@@ -14,6 +16,7 @@ use rust_i18n::t;
 
 use moon_core_settings::CoreConfig;
 
+use crate::controls::exchange_key::{CoreKey, exchange_key};
 use crate::design;
 use crate::shell::editors::EditorStore;
 
@@ -28,14 +31,13 @@ const DEAD: fn(&mut CoreConfig, &str) = |_, _| {};
 
 /// See [`super::field_specs`].
 ///
-/// Six fields, all empty and all dead: they exist so the page has Moonbot's shape, not so it can
-/// carry a value.
+/// Five fields, all empty and all dead: they exist so the page has Moonbot's shape, not so it can
+/// carry a value. The API key is not among them: it is shown, never edited.
 #[allow(clippy::type_complexity)]
 pub(super) fn field_specs(
     _draft: &CoreConfig,
 ) -> Vec<(&'static str, String, fn(&mut CoreConfig, &str))> {
     vec![
-        ("exp-log-api-key", String::new(), DEAD),
         ("exp-log-api-secret", String::new(), DEAD),
         ("exp-log-name", String::new(), DEAD),
         ("exp-log-telegram", String::new(), DEAD),
@@ -48,6 +50,7 @@ pub(super) fn field_specs(
 pub(super) fn body(
     view: &Entity<CoreExpertView>,
     store: &EditorStore,
+    key: &CoreKey,
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
@@ -94,7 +97,7 @@ pub(super) fn body(
                 .child(link("exp-log-hmac", "HMAC".to_string(), false))
                 .child(link("exp-log-rsa", "RSA".to_string(), false)),
         )
-        .children(field(store, "exp-log-api-key", false))
+        .child(exchange_key("exp-log-api-key", key, cx))
         .child(labeled(
             t!("core_expert.log_api_secret").to_string(),
             field(store, "exp-log-api-secret", false),

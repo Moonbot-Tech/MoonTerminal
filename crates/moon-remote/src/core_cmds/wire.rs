@@ -158,6 +158,9 @@ pub enum Cmd {
     SwitchExchange,
     ApiKeys,
     ConnectionKey,
+    /// Have the core make a new connection key, or read back the one it has after an answer to
+    /// that was lost. Shown on the connection-key page; it has none of its own.
+    RotateKey,
     MoonProtoAddress,
     UpdateCore,
     /// List the core's daily trading logs, or pull one of them onto this computer.
@@ -357,6 +360,7 @@ pub fn gate(located: &Located, cmd: Cmd) -> Result<(), Refusal> {
         Cmd::SwitchExchange
             | Cmd::ApiKeys
             | Cmd::ConnectionKey
+            | Cmd::RotateKey
             | Cmd::MoonProtoAddress
             | Cmd::UpdateCore
     ) && !located.ours
@@ -370,6 +374,7 @@ pub fn gate(located: &Located, cmd: Cmd) -> Result<(), Refusal> {
             | Cmd::SwitchExchange
             | Cmd::ApiKeys
             | Cmd::ConnectionKey
+            | Cmd::RotateKey
             | Cmd::MoonProtoAddress
     ) && !located.has_mb
     {

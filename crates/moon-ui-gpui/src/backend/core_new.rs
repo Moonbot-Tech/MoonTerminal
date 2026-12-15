@@ -619,6 +619,8 @@ impl Backend {
                 return Some(false);
             }
             row.key = moon_core::config::Secret::new(key);
+            // Whatever was to replace the old key is void with it.
+            row.key_change = None;
             row.transport = moon_core::config::seeded_transport(row.transport, key);
             Some(true)
         };

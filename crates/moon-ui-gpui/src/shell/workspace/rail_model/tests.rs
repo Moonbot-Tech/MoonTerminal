@@ -277,6 +277,7 @@ fn configured(key: &str, endpoint_override: &str) -> moon_core::config::ServerCo
         active: true,
         feed: moon_core::config::FeedFlags::default(),
         key: moon_core::config::Secret::new(key),
+        key_change: None,
         endpoint_override: endpoint_override.into(),
         endpoint_to_station: false,
         group: "G1".into(),

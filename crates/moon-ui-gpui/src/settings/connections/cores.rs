@@ -10,6 +10,7 @@
 use std::rc::Rc;
 
 use crate::backend::core_cmds::CoreFacts;
+use crate::backend::key_change::{KeyNotice, KeyTone};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_remote::core_cmds::Cmd;
@@ -17,7 +18,7 @@ use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonCheckbox,
     MoonColorPickerState, MoonDisclosure, MoonDisclosureDirection, MoonDropdown, MoonInput,
     MoonInputState, MoonMenuItem, MoonPalette, MoonSegmentItem, MoonSegmentSelection,
-    MoonSegmentedControl, MoonTag, MoonToggle, MoonTone, h_flex, rgba_from, v_flex,
+    MoonSegmentedControl, MoonSpinner, MoonTag, MoonToggle, MoonTone, h_flex, rgba_from, v_flex,
 };
 use rust_i18n::t;
 
@@ -73,6 +74,14 @@ pub(crate) enum CoreAction {
     Disclose(&'static str),
     /// Put the clipboard's key into the selected core.
     PasteKey,
+    /// Replace this core's connection key on the core itself.
+    ChangeKey(u64),
+    /// Ask the core's server again which key the core has.
+    KeyAskAgain(u64),
+    /// Send the new key to the station.
+    KeyToStation(u64),
+    /// Put a finished key change's notice away.
+    KeyDismiss(u64),
     Reconnect,
     /// Open the connect wizard on the selected core's move to a Linux server.
     MoveToVps,
@@ -547,6 +556,8 @@ pub(crate) struct CoreCard {
     pub(crate) active: bool,
     /// The key cannot be read: the Key row's caption says so in place of its hint.
     pub(crate) key_bad: bool,
+    /// How this core's connection-key change stands, if there is one.
+    pub(crate) key_notice: Option<KeyNotice>,
     /// The address field's state: `Some(text)` explains a problem (danger when `addr_invalid`).
     pub(crate) addr_note: Option<String>,
     pub(crate) addr_invalid: bool,
@@ -791,7 +802,7 @@ pub(crate) fn core_card(
         )
     };
 
-    let key = h_flex()
+    let key_fields = h_flex()
         .w_full()
         .gap(design::ui_px(cx, 6.0))
         .items_center()
@@ -821,7 +832,35 @@ pub(crate) fn core_card(
                     .on_click(on(act, CoreAction::PasteKey))
                     .render(),
             ),
-        )
+        );
+    let key = v_flex()
+        .w_full()
+        .gap(design::ui_px(cx, 6.0))
+        .child(key_fields)
+        // Only a saved core has a key another terminal may hold; an empty row is just filled in.
+        .when(card.uid != 0, |el| {
+            let open = card.key_notice.as_ref().is_some_and(|notice| !notice.over);
+            el.child(
+                h_flex().child(
+                    div()
+                        .flex_none()
+                        .debug_selector(|| "core-card-key-change".into())
+                        .child(
+                            MoonButton::new("core-card-key-change")
+                                .variant(MoonButtonVariant::Neutral)
+                                .size(MoonButtonSize::density(cx))
+                                .label(t!("key_change.button").to_string())
+                                .tooltip(t!("key_change.button_tip").to_string())
+                                .disabled(open)
+                                .on_click(on(act, CoreAction::ChangeKey(card.uid)))
+                                .render(),
+                        ),
+                ),
+            )
+        })
+        .when_some(card.key_notice.as_ref(), |el, notice| {
+            el.child(key_change_banner(card.uid, notice, act, cx))
+        })
         .into_any_element();
 
     let station_act = act.clone();
@@ -1221,6 +1260,94 @@ pub(crate) fn core_card(
                 )
             },
         )
+        .into_any_element()
+}
+
+/// How a connection-key change stands, under the key it is about, with what can be done about it.
+fn key_change_banner(uid: u64, notice: &KeyNotice, act: &CoreAct, cx: &App) -> AnyElement {
+    let p = MoonPalette::active(cx);
+    let color = match notice.tone {
+        KeyTone::Busy => p.accent,
+        KeyTone::Ok => p.green_text,
+        KeyTone::Warn => p.amber,
+    };
+    let button = |id: &'static str, label: String, action: CoreAction, main: bool| {
+        div().flex_none().debug_selector(move || id.into()).child(
+            MoonButton::new(id)
+                .variant(if main {
+                    MoonButtonVariant::Blue
+                } else {
+                    MoonButtonVariant::Neutral
+                })
+                .size(MoonButtonSize::density(cx))
+                .label(label)
+                .on_click(on(act, action))
+                .render(),
+        )
+    };
+    v_flex()
+        .id("core-card-key-notice")
+        .debug_selector(|| "core-card-key-notice".into())
+        .w_full()
+        .min_w_0()
+        .gap(design::ui_px(cx, 6.0))
+        .py(design::ui_px(cx, 8.0))
+        .px(design::ui_px(cx, 10.0))
+        .rounded(design::ui_px(cx, 6.0))
+        .bg(rgba_from(color, 0.10))
+        .font_family(design::ui_font())
+        .child(
+            h_flex()
+                .w_full()
+                .gap(design::ui_px(cx, 8.0))
+                .items_center()
+                .when(notice.tone == KeyTone::Busy, |row| {
+                    row.child(MoonSpinner::new())
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgba_from(color, 1.0))
+                        .child(notice.title.clone()),
+                ),
+        )
+        .when(!notice.why.is_empty(), |el| {
+            el.child(div().w_full().child(notice.why.clone()))
+        })
+        .when(notice.to_station || notice.ask_again || notice.over, |el| {
+            el.child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(design::ui_px(cx, 8.0))
+                    .when(notice.to_station, |row| {
+                        row.child(button(
+                            "core-card-key-station",
+                            t!("key_change.to_station").to_string(),
+                            CoreAction::KeyToStation(uid),
+                            true,
+                        ))
+                    })
+                    .when(notice.ask_again, |row| {
+                        row.child(button(
+                            "core-card-key-ask",
+                            t!("key_change.ask_again").to_string(),
+                            CoreAction::KeyAskAgain(uid),
+                            true,
+                        ))
+                    })
+                    .when(notice.over, |row| {
+                        row.child(button(
+                            "core-card-key-dismiss",
+                            t!("key_change.dismiss").to_string(),
+                            CoreAction::KeyDismiss(uid),
+                            false,
+                        ))
+                    }),
+            )
+        })
         .into_any_element()
 }
 

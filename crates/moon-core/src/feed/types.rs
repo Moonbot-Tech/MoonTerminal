@@ -187,6 +187,12 @@ pub enum FeedMsg {
         /// `Some("")` is a release. `Some("R3")` is a named build. An empty string is never
         /// normalized to `None`.
         suffix: Option<String>,
+        /// The public exchange API key the core is configured with, from that same handshake, so
+        /// it shares the build's lifetime: withheld until a restarted process is identified and
+        /// dropped with the connection. `None` means the build does not report it (MoonBot before
+        /// 7.73 N9); an empty one means the core has no key. Not a secret, but kept in a
+        /// [`Secret`](crate::config::Secret) so no `Debug` dump or log line prints it.
+        api_key: Option<crate::config::Secret>,
     },
     /// Notify that the market read model changed. This lightweight wake-up makes
     /// `SessionManager` mark particular markets dirty while visible charts pull the snapshots they

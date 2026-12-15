@@ -1374,6 +1374,38 @@ impl SessionManager {
         )
     }
 
+    /// Ask a connected core to replace its connection key `current` with `replacement`.
+    ///
+    /// No answer ever arrives: the core's listener restarts on the new key, or — an older core, or
+    /// one that itself connects to another core — nothing happens. The caller stores both keys
+    /// first and decides by connecting (`config::KeyChange`).
+    ///
+    /// Returns:
+    ///     `Ok` once the command is queued; `Err` for a core that is not connected or a command
+    ///     channel that did not accept it.
+    pub fn change_connection_key(
+        &self,
+        core: CoreId,
+        current: crate::config::Secret,
+        replacement: crate::config::Secret,
+    ) -> Result<()> {
+        let data = self
+            .store
+            .core(core)
+            .ok_or_else(|| anyhow!("no such core"))?;
+        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
+            return Err(anyhow!("core is not connected"));
+        }
+        self.send_core_cmd(
+            core,
+            CoreCmd::ChangeConnectionKey {
+                current,
+                replacement,
+            },
+            "change the connection key",
+        )
+    }
+
     /// Ask a core for the order lines its chart still keeps on one market (MoonBot 7.73 N5+).
     ///
     /// The answer lands in the store as `CoreData::order_line_snapshots[market]`. An older core

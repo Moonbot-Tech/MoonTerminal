@@ -1165,8 +1165,8 @@ impl Backend {
         cx.notify();
     }
 
-    /// Have the station follow a core moved to a new address, behind whatever job runs now. A
-    /// terminal with no station of its own tells the move so and sends nothing.
+    /// Have the station follow a core moved to a new address or given a new key, behind whatever job
+    /// runs now. A terminal with no station of its own says so to the core's move and sends nothing.
     pub(crate) fn station_follow_core(&mut self, uid: u64, cx: &mut Context<Self>) {
         let Some(target) = known_target() else {
             self.core_move_note(uid, t!("core_move.station.none").to_string());
@@ -1328,13 +1328,18 @@ impl Backend {
         }
         if kind == Kind::CoreMove {
             // The job's own lines say what it did; only a failure needs one more.
+            let failed = match done {
+                job::Done::Failed { reason, .. } => {
+                    Some(t!("core_move.station.failed", reason = reason))
+                }
+                job::Done::NeedsAdminPassword => Some(t!("telegram.server.needs_old_admin")),
+                _ => None,
+            };
             if let Some(uid) = self.station.core_move_running.take()
-                && let job::Done::Failed { reason, .. } = done
+                && let Some(failed) = failed
             {
-                self.core_move_note(
-                    uid,
-                    t!("core_move.station.failed", reason = reason).to_string(),
-                );
+                self.core_move_note(uid, failed.to_string());
+                self.key_change_station_failed(uid);
             }
             return true;
         }

@@ -218,9 +218,11 @@ non-loopback literal IPv4 address) has server commands on its right-click menu: 
 exchange login, log, restart/stop/start its service, its outgoing IP (which of the server's
 addresses it reaches the exchange from; systemd 255+, picked as well on the new-core check screen
 and typed on the move's server step), and — only for a core MoonTerminal installed —
-change exchange, API keys, show the connection key, MoonProto address, update; without a server
+change exchange, API keys (the page names the public key in use), show or change the connection
+key, MoonProto address, update; without a server
 login the menu offers to add one; when the server's status reports a failed exchange login, the
-core's card shows a banner with Retry.
+core's card shows a banner with Retry. Any other core's connection key is changed from its card,
+by pasting a new one made in Moonbot; the old key is kept until the core accepts the new one.
 
 **Other**: Screener (deltas in Moonbot ranges, the coin menu on a row's market, a multi-core
 selector with exchange rows and saved core groups — with more than one core selected, one row

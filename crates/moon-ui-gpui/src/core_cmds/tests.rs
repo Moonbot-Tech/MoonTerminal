@@ -591,6 +591,7 @@ fn scenario_facts(
         }
         12 => facts.log = Some(LogTail::default()),
         13 | 17 => confirm = Some(Confirm::Service(cmd)),
+        31 => confirm = Some(Confirm::RotateKey),
         25 => {
             confirm = Some(Confirm::Exchange {
                 id: "xbeta".into(),

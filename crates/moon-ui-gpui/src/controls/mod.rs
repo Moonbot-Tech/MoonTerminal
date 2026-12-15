@@ -34,6 +34,7 @@
 //! - [`strips`] provides size and sell preset strips with native MoonUI interaction;
 //! - [`scale`] provides price-scale dropdowns for tabs, AddToChart stacks, and trade windows;
 //! - [`wrap_fit`] lets a wrapping panel row shrink its selectors before it takes a second line;
+//! - [`exchange_key`] shows the public exchange API key a core trades with, with a copy button;
 //! - [`date_range`] provides the shared from/to date+time bounds of Report and Analytics;
 //! - [`toolbar`] composes the toolbar row.
 
@@ -53,6 +54,7 @@ pub(crate) mod core_rail;
 pub(crate) mod core_run;
 pub(crate) mod core_update;
 pub(crate) mod date_range;
+pub(crate) mod exchange_key;
 mod fmt;
 mod label_fields;
 mod manual_strat;

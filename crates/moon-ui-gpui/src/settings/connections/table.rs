@@ -85,6 +85,7 @@ pub(crate) fn new_server_row(
         active: true,
         feed: FeedFlags::default(),
         key: Secret::new(key.to_string()),
+        key_change: None,
         endpoint_override: String::new(),
         endpoint_to_station: false,
         group,

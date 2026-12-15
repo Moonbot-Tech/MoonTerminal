@@ -12,6 +12,7 @@ fn installation_and_service_state_gate_commands() {
             Cmd::SwitchExchange,
             Cmd::ApiKeys,
             Cmd::ConnectionKey,
+            Cmd::RotateKey,
             Cmd::MoonProtoAddress,
             Cmd::UpdateCore,
         ] {

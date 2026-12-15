@@ -16,6 +16,7 @@ use super::{chrome, pages, rail};
 use crate::backend::core_cmds::{
     CmdArgs, CmdPhase, CmdRequest, CoreFacts, MenuForm, core_host_port,
 };
+use crate::controls::exchange_key::{CoreKey, exchange_key};
 use crate::{Backend, design};
 
 /// Command forms hold inputs; command outcomes and the revealed connection key stay in Backend.
@@ -30,6 +31,8 @@ pub(super) struct CoreCmdsView {
     pub(super) port_input: Entity<MoonInputState>,
     pub(super) revealed: bool,
     pub(super) confirm: Option<Confirm>,
+    /// Why the last key change asked for here did not start; gone with the page or the next try.
+    pub(super) key_refusal: Option<String>,
     pub(super) picker: Entity<MoonSelectState<Cmd>>,
     pub(super) log_picker: Entity<MoonSelectState<LogLines>>,
     pub(super) elapsed: Option<std::time::Duration>,
@@ -151,6 +154,7 @@ impl CoreCmdsView {
             port_input,
             revealed: false,
             confirm: None,
+            key_refusal: None,
             picker,
             log_picker,
             elapsed: None,
@@ -216,6 +220,7 @@ impl CoreCmdsView {
             self.elapsed = None;
         }
         self.cmd = cmd;
+        self.key_refusal = None;
         if matches!(cmd, Cmd::Start | Cmd::Stop | Cmd::Restart) {
             self.service_attempt = None;
         }
@@ -451,6 +456,10 @@ impl CoreCmdsView {
                     return;
                 };
                 let (cmd, args) = match confirm {
+                    Confirm::RotateKey => {
+                        self.change_key(cx);
+                        return;
+                    }
                     Confirm::Service(cmd) => (cmd, CmdArgs::None),
                     Confirm::Exchange { id, .. } => (Cmd::SwitchExchange, CmdArgs::Exchange(id)),
                     Confirm::Egress(address) => (Cmd::Egress, CmdArgs::Egress(address)),
@@ -495,6 +504,15 @@ impl CoreCmdsView {
                     cx.write_to_clipboard(ClipboardItem::new_string(key.to_string()));
                 }
             }
+            Action::RotateKey => {
+                self.key_refusal = None;
+                self.confirm = Some(Confirm::RotateKey);
+            }
+            Action::KeyAskAgain => self.with_backend(cx, |b, uid, _| b.key_change_ask_again(uid)),
+            Action::KeyDismiss => self.with_backend(cx, |b, uid, _| b.key_change_dismiss(uid)),
+            Action::KeyToStation => {
+                self.with_backend(cx, |b, uid, cx| b.key_change_to_station(uid, cx))
+            }
             Action::OpenUpdates => self.on_open_updates(window, cx),
             Action::AddLogin => self.on_add_login(window, cx),
             Action::Egress(address) => {
@@ -504,6 +522,30 @@ impl CoreCmdsView {
             }
         }
         cx.notify();
+    }
+
+    /// Start the confirmed key change; its progress then reads from the backend.
+    fn change_key(&mut self, cx: &mut Context<Self>) {
+        let mut refusal = None;
+        self.with_backend(cx, |b, uid, _| {
+            refusal = b
+                .key_change_on_server(uid)
+                .err()
+                .map(|error| crate::backend::key_change::start_error(&error));
+        });
+        self.key_refusal = refusal;
+        cx.notify();
+    }
+
+    /// Run `f` on the shared backend for this window's core and tell its observers.
+    fn with_backend(&self, cx: &mut App, f: impl FnOnce(&mut Backend, u64, &mut Context<Backend>)) {
+        if let Some(backend) = &self.backend {
+            let uid = self.uid;
+            backend.update(cx, |b, cx| {
+                f(b, uid, cx);
+                cx.notify();
+            });
+        }
     }
 
     /// Open the existing fleet Updates surface from the command window's button handler.
@@ -613,6 +655,16 @@ impl CoreCmdsView {
             confirm: self.confirm.clone(),
             service_attempted: self.service_attempt == Some(self.cmd),
             elapsed,
+            exchange_key: self
+                .backend
+                .as_ref()
+                .map(|b| CoreKey::of(b.read(cx).session.store().core(self.uid)))
+                .unwrap_or_default(),
+            key_notice: self
+                .backend
+                .as_ref()
+                .and_then(|b| b.read(cx).key_change_notice(self.uid)),
+            key_refusal: self.key_refusal.clone(),
         }
     }
 
@@ -668,6 +720,17 @@ impl CoreCmdsView {
             Block::Buttons(buttons) => {
                 chrome::buttons_row(buttons, &format!("cc-body-{id}"), cx).into_any_element()
             }
+            Block::CurrentKey => v_flex()
+                .w_full()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(rgba_from(MoonPalette::active(cx).text_muted, 1.0))
+                        .child(t!("core_cmds.keys.current").to_string()),
+                )
+                .child(exchange_key("cc-current-key", &state.exchange_key, cx))
+                .into_any_element(),
             Block::Keys => self.fields(
                 [
                     ("core_cmds.keys.key", &self.key_input),
