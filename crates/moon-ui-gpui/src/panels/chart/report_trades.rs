@@ -19,7 +19,7 @@ use rust_i18n::t;
 use super::ChartPanel;
 use crate::Backend;
 use crate::backend::ChartHistoryScope;
-use crate::chartdx::trade_history_sync::{RecordExits, TradeExits, TradeHistoryCores};
+use crate::chartdx::trade_history_sync::{MinuteFade, RecordExits, TradeExits, TradeHistoryCores};
 use crate::load_state::{db_read_failed_hint, db_read_failed_retryable};
 use crate::workspace::RetainedCoreScope;
 use moon_core::session::core_order::{ExchangeSection, section_of};
@@ -273,15 +273,33 @@ fn minute_fade(
     minute: i64,
     average: f64,
     read: impl FnOnce() -> Option<Vec<ChartCandle>>,
-) -> bool {
-    if let Some(old) = previous.filter(|old| old.minute == Some(minute)) {
-        return old.faded;
+) -> MinuteFade {
+    if let Some(old) = previous {
+        match old.minute {
+            MinuteFade::Inside(at) | MinuteFade::Outside(at) if at == minute => return old.minute,
+            _ => {}
+        }
     }
-    let range = read().and_then(|rows| {
-        rows.first()
-            .map(|row| (f64::from(row.low), f64::from(row.high)))
-    });
-    avg_outside_minute(f64::from(average as f32), range)
+    let Some(row) = read().and_then(|rows| rows.first().copied()) else {
+        return MinuteFade::NoData;
+    };
+    let range = (f64::from(row.low), f64::from(row.high));
+    if avg_outside_minute(f64::from(average as f32), Some(range)) {
+        MinuteFade::Outside(minute)
+    } else {
+        MinuteFade::Inside(minute)
+    }
+}
+
+/// Keep the report snapshot usable when its optional execution archive is unavailable.
+fn fills_or_empty(
+    result: db::ReadResult<HashMap<i64, Vec<db::exit_fills::StoredFill>>>,
+    warn: impl FnOnce(ReadFail),
+) -> HashMap<i64, Vec<db::exit_fills::StoredFill>> {
+    result.unwrap_or_else(|error| {
+        warn(error);
+        HashMap::new()
+    })
 }
 
 impl TradeExits {
@@ -293,7 +311,7 @@ impl TradeExits {
         source: &MarketDataSource,
         market: &str,
         previous: &Self,
-    ) -> db::ReadResult<Arc<Self>> {
+    ) -> Arc<Self> {
         let mut by_core: HashMap<CoreId, Vec<&ChartTradeRecord>> = HashMap::new();
         for row in records {
             by_core.entry(row.core_uid).or_default().push(row);
@@ -304,7 +322,10 @@ impl TradeExits {
                 .iter()
                 .filter_map(|row| row.report_uid)
                 .collect::<Vec<_>>();
-            let observed = db::exit_fills::read_many(core, &ids)?;
+            let observed = fills_or_empty(db::exit_fills::read_many(core, &ids), |error| {
+                static LOG_ONCE: std::sync::Once = std::sync::Once::new();
+                LOG_ONCE.call_once(|| log::warn!("chart exit fills unavailable: {error}"));
+            });
             let address = source.kline_address(core, market);
             let mut minutes = HashMap::new();
             for row in rows {
@@ -322,8 +343,7 @@ impl TradeExits {
                 } else if let Some((cache, exchange)) = &address {
                     let close = axis.stamp_to_utc_ms(row.close_stamp(), core);
                     let minute = close.div_euclid(60_000) * 60_000;
-                    exit.minute = Some(minute);
-                    exit.faded =
+                    exit.minute =
                         minute_fade(previous.rows.get(&key), minute, row.sell_price, || {
                             minutes
                                 .entry(minute)
@@ -333,12 +353,12 @@ impl TradeExits {
                                 .clone()
                         });
                 }
-                if exit.minute.is_some() || !exit.recorded.is_empty() {
+                if exit.minute != MinuteFade::NoData || !exit.recorded.is_empty() {
                     exits.rows.insert(key, exit);
                 }
             }
         }
-        Ok(Arc::new(exits))
+        Arc::new(exits)
     }
 }
 
@@ -374,7 +394,7 @@ fn load_history(
     )?;
     drop(snapshot);
     drop(conn);
-    let exits = TradeExits::load(&history.records, axis, source, market, previous)?;
+    let exits = TradeExits::load(&history.records, axis, source, market, previous);
     Ok((history, exits))
 }
 

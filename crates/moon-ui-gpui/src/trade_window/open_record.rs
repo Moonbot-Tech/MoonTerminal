@@ -228,11 +228,7 @@ fn load_trade(
         stamp(&axis, core, record.buy_stamp()),
         stamp(&axis, core, record.close_stamp()),
     );
-    let exits = TradeExits::load(&history, &axis, &source, &market, &TradeExits::default())
-        .unwrap_or_else(|error| {
-            log::warn!("trade window exit history unavailable: {error}");
-            Default::default()
-        });
+    let exits = TradeExits::load(&history, &axis, &source, &market, &TradeExits::default());
     let (neighbours, prepared) = prepare_history(&history, &record, axis, exits);
     Some(super::TradeSeed {
         record,

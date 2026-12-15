@@ -2,6 +2,26 @@
 
 use std::time::Duration;
 
+use super::MinuteFade;
+
+/// A failed archive read must leave the report available for the ordinary single-exit path.
+#[test]
+fn fills_read_error_keeps_trades() {
+    let mut warnings = 0;
+    let fills = super::fills_or_empty(Err(super::ReadFail::NotReady), |_| warnings += 1);
+    assert_eq!(warnings, 1);
+    assert!(fills.is_empty());
+    let captured = super::db::exit_fills::StoredFill {
+        seq: 0,
+        t_ms: 100,
+        price: 9.0,
+        qty: 1.0,
+    };
+    let rows = super::HashMap::from([(7, vec![captured])]);
+    let recovered = super::fills_or_empty(Ok(rows), |_| panic!("unexpected warning"));
+    assert_eq!(recovered[&7], [captured]);
+}
+
 /// Refreshing an unchanged close must not read the cache again. A new UTC minute must.
 #[test]
 fn minute_fade_cached_once() {
@@ -15,28 +35,57 @@ fn minute_fade_cached_once() {
         reads += 1;
         Some(vec![candle])
     };
-    let faded = super::minute_fade(None, 60_000, 1.2, &mut read);
-    assert!(faded);
+    let minute = super::minute_fade(None, 60_000, 1.2, &mut read);
+    assert_eq!(minute, MinuteFade::Outside(60_000));
     let previous = super::RecordExits {
-        minute: Some(60_000),
-        faded,
+        minute,
         ..Default::default()
     };
-    assert!(super::minute_fade(Some(&previous), 60_000, 1.2, &mut read));
-    assert!(!super::minute_fade(
-        Some(&previous),
-        120_000,
-        0.9,
-        &mut read
-    ));
+    assert_eq!(
+        super::minute_fade(Some(&previous), 60_000, 1.2, &mut read),
+        minute
+    );
+    let inside = super::minute_fade(Some(&previous), 120_000, 0.9, &mut read);
+    assert_eq!(inside, MinuteFade::Inside(120_000));
+    let previous = super::RecordExits {
+        minute: inside,
+        ..Default::default()
+    };
+    assert_eq!(
+        super::minute_fade(Some(&previous), 120_000, 0.9, &mut read),
+        inside
+    );
     assert_eq!(reads, 2);
+}
+
+/// A later download can establish that yesterday's unknown average lies outside its candle.
+#[test]
+fn no_data_rechecked() {
+    let previous = super::RecordExits {
+        minute: super::minute_fade(None, 60_000, 2.0, || None),
+        ..Default::default()
+    };
+    let verdict = super::minute_fade(Some(&previous), 60_000, 2.0, || {
+        Some(vec![moon_core::market::ChartCandle {
+            low: 0.9,
+            high: 1.1,
+            ..Default::default()
+        }])
+    });
+    assert_eq!(verdict, MinuteFade::Outside(60_000));
 }
 
 /// Neither an unreadable range nor a gap in history can rule out the average.
 #[test]
 fn no_minute_rows_means_not_faded() {
-    assert!(!super::minute_fade(None, 60_000, 2.0, || None));
-    assert!(!super::minute_fade(None, 60_000, 2.0, || Some(Vec::new())));
+    assert_eq!(
+        super::minute_fade(None, 60_000, 2.0, || None),
+        MinuteFade::NoData
+    );
+    assert_eq!(
+        super::minute_fade(None, 60_000, 2.0, || Some(Vec::new())),
+        MinuteFade::NoData
+    );
 }
 
 use moon_core::db::FailKind;

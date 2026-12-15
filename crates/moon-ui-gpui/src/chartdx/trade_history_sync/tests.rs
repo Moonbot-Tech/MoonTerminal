@@ -353,8 +353,11 @@ fn exit_chart(faded: bool) -> ChartEngine {
         TradeExits::key(&record),
         RecordExits {
             recorded: observed,
-            minute: faded.then_some(300_000),
-            faded,
+            minute: if faded {
+                super::MinuteFade::Outside(300_000)
+            } else {
+                super::MinuteFade::NoData
+            },
         },
     );
     let mut engine = ChartEngine::new(0.0, ChartTheme::default());

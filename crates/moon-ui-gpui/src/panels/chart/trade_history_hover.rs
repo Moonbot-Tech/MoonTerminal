@@ -245,19 +245,20 @@ impl ChartPanel {
                 .iter()
                 .filter_map(|&cluster| geom.clusters.get(cluster))
                 .flat_map(|cluster| cluster.members.iter())
-                .filter_map(|&member| Some((*geom.sources.get(member)?, member)))
+                .filter_map(|&(member, _)| Some((*geom.sources.get(member)?, member)))
                 .collect::<Vec<_>>();
             trades.sort_unstable();
             trades.dedup();
             // Keep the seed action of the nearest arrow across geometry rebuilds.
             let cluster = geom.clusters.get(hit.nearest)?;
+            let &(mark, fill) = cluster.members.first()?;
             let anchor = HotAction {
-                mark: *cluster.members.first()?,
+                mark,
                 buy: cluster.buy,
-                fill: *cluster.fills.first()?,
+                fill,
             };
             let hot = if trades.len() == 1 && anchor.fill != NO_FILL {
-                cluster.fills.clone()
+                cluster.members.iter().map(|&(_, fill)| fill).collect()
             } else {
                 Vec::new()
             };
@@ -394,15 +395,14 @@ impl ChartPanel {
                                 .map(|(_, name)| name.clone())
                                 .unwrap_or_else(|| record.core_uid.to_string())
                         });
-                        let start = mark.fills.start as usize;
-                        let exits = &arena[start..start + mark.fills.len as usize];
                         trade_row(
                             record,
                             axis,
                             now_ms,
                             palette,
                             core_name,
-                            exits,
+                            mark.fills.slice(&arena),
+                            mark.fills.last_from_report,
                             mark.faded,
                             single.then_some(hover.hot.as_slice()),
                             cx,
@@ -433,16 +433,13 @@ impl ChartPanel {
         // a short pane, which is the same mistake as the fixed width: it turns "at least readable"
         // into "at least this tall, slot or no slot".
         let room = (slot_h - inset * 2.0).max(1.0);
-        let above = cursor_y > slot_h * 0.5;
-        let edge = if above { slot_h - cursor_y } else { cursor_y };
-        let offset = (edge + gap).clamp(inset, (slot_h - inset - CARD_MIN_H.min(room)).max(inset));
-        let max_h = (slot_h - offset - inset).max(CARD_MIN_H.min(room));
+        let top = (cursor_y + gap).clamp(inset, (slot_h - inset - CARD_MIN_H.min(room)).max(inset));
+        let max_h = (slot_h - top - inset).max(CARD_MIN_H.min(room));
         Some(
             div()
                 .absolute()
                 .left(px(left))
-                .when(above, |card| card.bottom(px(offset)))
-                .when(!above, |card| card.top(px(offset)))
+                .top(px(top))
                 .w(px(card_w))
                 .max_h(px(max_h))
                 .overflow_hidden()
@@ -544,6 +541,10 @@ fn profit_text(record: &ChartTradeRecord) -> Option<(String, fmt::DeltaSign)> {
 ///     p: Active theme palette.
 ///     core_name: Session name of the record's core, when more than one core can contribute.
 ///         `None` leaves the row as it was for a single-core card.
+///     exits: Completed pieces used to draw this trade.
+///     last_from_report: Whether the last timestamp is inferred from the report.
+///     faded: Whether the average lies outside the closing candle.
+///     hot: Highlighted indices for single-trade cards only.
 ///     cx: Application context used for scaled design tokens and translations.
 ///
 /// Returns:
@@ -555,6 +556,7 @@ fn trade_row(
     p: MoonPalette,
     core_name: Option<String>,
     exits: &[ExitFill],
+    last_from_report: bool,
     faded: bool,
     hot: Option<&[u32]>,
     cx: &App,
@@ -691,10 +693,15 @@ fn trade_row(
             .text_color(rgb(p.text_muted))
             .child(t!("chart.trade_history.hover.closes", n = exits.len()).to_string());
         if let Some(hot) = hot {
-            row = row
-                .child(result)
-                .child(closes)
-                .child(fill_list(record, exits, hot, now_ms, p, cx));
+            row = row.child(result).child(closes).child(fill_list(
+                record,
+                exits,
+                last_from_report,
+                hot,
+                now_ms,
+                p,
+                cx,
+            ));
         } else {
             row = row.child(
                 h_flex()
@@ -727,6 +734,7 @@ const DETAIL_CAP: usize = 3;
 fn fill_list(
     record: &ChartTradeRecord,
     exits: &[ExitFill],
+    last_from_report: bool,
     hot: &[u32],
     now_ms: i64,
     p: MoonPalette,
@@ -762,8 +770,11 @@ fn fill_list(
                     )
                 };
                 let share = fill.qty / record.quantity * 100.0;
+                let millis = !last_from_report
+                    || index + 1 < exits.len()
+                    || matches!(record.close_stamp(), ReportStamp::Millis(_));
                 let values = [
-                    clock(fill.t_ms, fill.t_ms.rem_euclid(1000) != 0, now_ms),
+                    clock(fill.t_ms, millis, now_ms),
                     fmt::adaptive(fill.price),
                     format!("{} · {share:.0}%", fmt::compact(fill.qty, 8)),
                     amount,

@@ -236,13 +236,13 @@ fn start_writer(path: &Path) -> anyhow::Result<(FillSink, std::thread::JoinHandl
     Ok((FillSink(tx), handle))
 }
 
-/// Join the trace writer's deletion barrier without creating an unused archive.
+/// Join the trace deletion barrier only when a fills writer is available to acknowledge it.
 pub(super) fn forget_core(core_uid: u64) -> bool {
     if matches!(paths::exit_fills_db_path().try_exists(), Ok(false)) {
         return true;
     }
     let Some(sink) = sink() else {
-        return false;
+        return true;
     };
     let (done, rx) = sync_channel(1);
     sink.send(FillEvent::ForgetCore { core_uid, done });
@@ -255,19 +255,63 @@ pub fn read_many(core_uid: u64, report_uids: &[i64]) -> ReadResult<HashMap<i64, 
     read_at(&paths::exit_fills_db_path(), core_uid, report_uids)
 }
 
-/// Open an independent read snapshot. Damage here must not trip the report replica write barrier.
+/// Skip the archive entirely when there are no reports to resolve.
 fn read_at(
     path: &Path,
     core_uid: u64,
     report_uids: &[i64],
 ) -> ReadResult<HashMap<i64, Vec<StoredFill>>> {
-    const CTX: &str = "exit fills: read";
-    if report_uids.is_empty()
-        || !path
-            .try_exists()
-            .map_err(|e| read_fail::io_fail(CTX, path, &e))?
-    {
+    if report_uids.is_empty() {
         return Ok(HashMap::new());
+    }
+    read_archive(path, |conn| read_many_on(conn, core_uid, report_uids))
+}
+
+/// Recover the latest unlinked incarnation once when the feed first sees an order.
+pub(crate) fn unlinked_key(core_uid: u64, order_uid: u64) -> ReadResult<Option<(OrderKey, u32)>> {
+    read_archive(&paths::exit_fills_db_path(), |conn| {
+        unlinked_key_on(conn, core_uid, order_uid)
+    })
+}
+
+/// Resume after the highest committed sequence, including an opening with no fills yet.
+fn unlinked_key_on(
+    conn: &Connection,
+    core_uid: u64,
+    order_uid: u64,
+) -> rusqlite::Result<Option<(OrderKey, u32)>> {
+    conn.query_row(
+        "SELECT o.opened_ms, COALESCE((
+             SELECT MAX(f.seq) + 1 FROM exit_fills f
+             WHERE f.core_uid=o.core_uid AND f.order_uid=o.order_uid AND f.opened_ms=o.opened_ms
+         ), 0)
+         FROM exit_fill_orders o
+         WHERE o.core_uid=?1 AND o.order_uid=?2 AND o.report_uid IS NULL
+         ORDER BY o.opened_ms DESC LIMIT 1",
+        params![core_uid as i64, order_uid as i64],
+        |row| {
+            let key = OrderKey {
+                core_uid,
+                order_uid,
+                opened_ms: row.get(0)?,
+            };
+            Ok((key, row.get(1)?))
+        },
+    )
+    .optional()
+}
+
+/// Open an independent read snapshot. Damage here must not trip the report replica write barrier.
+fn read_archive<T: Default>(
+    path: &Path,
+    query: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> ReadResult<T> {
+    const CTX: &str = "exit fills: read";
+    if !path
+        .try_exists()
+        .map_err(|e| read_fail::io_fail(CTX, path, &e))?
+    {
+        return Ok(T::default());
     }
     let read = || {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -276,7 +320,7 @@ fn read_at(
         super::trace::install_on(&mut conn);
         let tx = conn.transaction()?;
         check_version(&tx)?;
-        read_many_on(&tx, core_uid, report_uids)
+        query(&tx)
     };
     read().map_err(|error| {
         let code = match &error {

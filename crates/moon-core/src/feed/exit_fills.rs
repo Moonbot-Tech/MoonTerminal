@@ -16,6 +16,14 @@ struct Leg {
     id: i64,
     quantity: f64,
     remaining: f64,
+    mean_price: f64,
+}
+
+impl Leg {
+    /// The leg mean covers all executions so far, not just the latest drop.
+    fn value(self) -> f64 {
+        self.mean_price * (self.quantity - self.remaining)
+    }
 }
 
 /// Event-time facts, before a later packet changes the retained order snapshot.
@@ -52,6 +60,7 @@ impl<'a> From<&'a Order> for Observation<'a> {
                 id: sell.int_id,
                 quantity: sell.quantity,
                 remaining: sell.quantity_remaining,
+                mean_price: sell.mean_price,
             },
             actual_price: sell.actual_price,
             sell_price: order.sell_price,
@@ -72,7 +81,7 @@ struct Tracked {
 }
 
 impl Tracked {
-    /// Count a new leg from its own quantity, even when first seen already filled.
+    /// Count only observed drops. A part-filled first snapshot establishes the baseline.
     fn update(&mut self, order: Observation<'_>, now_ms: i64) -> Option<FillEvent> {
         // A partial entry can grow before the report receives its final price and quantity.
         self.entry_price = order.entry_price;
@@ -81,18 +90,25 @@ impl Tracked {
         if !(leg.quantity > 0.0 && (0.0..=leg.quantity).contains(&leg.remaining)) {
             return None;
         }
-        let previous = self.leg.replace(leg);
-        let before = previous
-            .filter(|last| last.id == leg.id)
-            .map_or(leg.quantity, |last| last.remaining);
+        let previous = self.leg.replace(leg)?;
+        let (before, prior_value) = if previous.id == leg.id {
+            (previous.remaining, previous.value())
+        } else if leg.remaining == 0.0 {
+            // A replacement may execute completely between two live updates.
+            (leg.quantity, 0.0)
+        } else {
+            return None;
+        };
         let qty = before - leg.remaining;
         if qty <= 0.0 {
             return None;
         }
-        let price = if order.actual_price == 0.0 {
-            order.sell_price
-        } else {
+        let price = if leg.mean_price > 0.0 {
+            (leg.value() - prior_value) / qty
+        } else if order.actual_price > 0.0 {
             order.actual_price
+        } else {
+            order.sell_price
         };
         let fill = StoredFill {
             seq: self.next_seq,
@@ -179,12 +195,22 @@ impl Entry {
     /// Relative tolerance preserves discrimination between small token prices.
     fn matches(&self, order: &Tracked) -> bool {
         let near = |a: f64, b: f64| {
-            a.is_finite() && b.is_finite() && (a - b).abs() <= 1e-9 * a.abs().max(b.abs())
+            a.is_finite() && b.is_finite() && (a - b).abs() <= 1e-6 * a.abs().max(b.abs())
         };
-        self.short == Some(order.is_short)
-            && self.coin == order.coin
-            && near(self.price, order.entry_price)
-            && near(self.qty, order.entry_qty)
+        if self.short != Some(order.is_short) || self.coin != order.coin {
+            return false;
+        }
+        let matched = near(self.price, order.entry_price) && near(self.qty, order.entry_qty);
+        if !matched {
+            log::debug!(
+                "exit fills: report price={} qty={} vs order price={} qty={}",
+                self.price,
+                self.qty,
+                order.entry_price,
+                order.entry_qty
+            );
+        }
+        matched
     }
 }
 
@@ -221,32 +247,46 @@ impl ExitFillTracker {
                 OrderEvent::Removed(order) => (order, true),
                 _ => continue,
             };
-            self.observe_order(order.as_ref().into(), removed, now_ms, &mut out);
+            self.track_order(
+                order.as_ref().into(),
+                removed,
+                now_ms,
+                &mut out,
+                crate::db::exit_fills::unlinked_key,
+            );
         }
         out
     }
 
-    /// Emit one opening before the first execution. Removal alone never implies a fill.
-    fn observe_order(
+    /// Resume an unlinked order once or emit its opening before the first execution.
+    fn track_order(
         &mut self,
         order: Observation<'_>,
         removed: bool,
         now_ms: i64,
         out: &mut Vec<FillEvent>,
+        lookup: impl FnOnce(u64, u64) -> crate::db::ReadResult<Option<(OrderKey, u32)>>,
     ) {
         if order.entry_filled {
             let tracked = self.orders.entry(order.uid).or_insert_with(|| {
-                let key = OrderKey {
-                    core_uid: self.core_uid,
-                    order_uid: order.uid,
-                    opened_ms: now_ms,
-                };
-                out.push(FillEvent::OrderOpened {
-                    key,
-                    coin: order.coin.to_owned(),
-                    is_short: order.is_short,
-                    entry_price: order.entry_price,
-                    entry_qty: order.entry_qty,
+                let saved = lookup(self.core_uid, order.uid).unwrap_or_else(|error| {
+                    log::warn!("exit fills: cannot resume order: {error}");
+                    None
+                });
+                let (key, next_seq) = saved.unwrap_or_else(|| {
+                    let key = OrderKey {
+                        core_uid: self.core_uid,
+                        order_uid: order.uid,
+                        opened_ms: now_ms,
+                    };
+                    out.push(FillEvent::OrderOpened {
+                        key,
+                        coin: order.coin.to_owned(),
+                        is_short: order.is_short,
+                        entry_price: order.entry_price,
+                        entry_qty: order.entry_qty,
+                    });
+                    (key, 0)
                 });
                 Tracked {
                     key,
@@ -255,7 +295,7 @@ impl ExitFillTracker {
                     entry_price: order.entry_price,
                     entry_qty: order.entry_qty,
                     leg: None,
-                    next_seq: 0,
+                    next_seq,
                     linked: false,
                 }
             });

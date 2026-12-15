@@ -145,6 +145,48 @@ fn read_many_unlinked_is_absent() {
     );
 }
 
+/// A restart must skip linked trades and resume an unlinked one after its highest sequence.
+#[test]
+fn unlinked_key_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("archive.sqlite");
+    let lookup = || read_archive(&path, |conn| unlinked_key_on(conn, 7, 11)).unwrap();
+    assert_eq!(lookup(), None);
+    {
+        let conn = Connection::open(&path).unwrap();
+        init(&conn).unwrap();
+        file(&conn, KEY, None);
+        file(&conn, OrderKey { core_uid: 8, ..KEY }, None);
+        file(
+            &conn,
+            OrderKey {
+                order_uid: 12,
+                ..KEY
+            },
+            None,
+        );
+        file(
+            &conn,
+            OrderKey {
+                opened_ms: 200,
+                ..KEY
+            },
+            Some(77),
+        );
+    }
+    assert_eq!(lookup(), Some((KEY, 2)));
+    let conn = Connection::open(&path).unwrap();
+    apply(
+        &conn,
+        &FillEvent::Link {
+            key: KEY,
+            report_uid: 88,
+        },
+    )
+    .unwrap();
+    assert_eq!(lookup(), None);
+}
+
 /// A read-only reopen after the last writer exits must still recover the complete trade.
 #[test]
 fn reopen_keeps_rows() {

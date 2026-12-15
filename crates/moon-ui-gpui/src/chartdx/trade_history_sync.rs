@@ -95,12 +95,20 @@ fn pane_admits_record(pane: CoreId, record: CoreId, cores: Option<&TradeHistoryC
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ExitKey(CoreId, Option<i64>, i64, i64, u64);
 
+/// Only a known candle can establish a cacheable verdict for its UTC minute.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) enum MinuteFade {
+    #[default]
+    NoData,
+    Inside(i64),
+    Outside(i64),
+}
+
 /// Recorded stamps are already UTC. A missing recording can have a cached minute verdict.
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct RecordExits {
     pub recorded: Vec<ExitFill>,
-    pub minute: Option<i64>,
-    pub faded: bool,
+    pub minute: MinuteFade,
 }
 
 /// Exit evidence shared between the full history and a focused trade window.
@@ -178,9 +186,11 @@ fn trade_mark_with(
             FillSpan {
                 start: start as u32,
                 len: (fills.len() - start) as u32,
+                last_from_report: exit.is_some_and(|e| fills.len() - start > e.recorded.len()),
             }
         },
-        faded: exit.is_some_and(|e| e.recorded.is_empty() && e.faded),
+        faded: exit
+            .is_some_and(|e| e.recorded.is_empty() && matches!(e.minute, MinuteFade::Outside(_))),
     }
 }
 

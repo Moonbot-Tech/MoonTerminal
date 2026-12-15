@@ -77,6 +77,7 @@ impl Render for CardProbe {
             Some("CORE_A".into()),
             &exits,
             false,
+            false,
             Some(&[9]),
             cx,
         );

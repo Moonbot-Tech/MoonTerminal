@@ -306,8 +306,7 @@ impl TradeMark {
         if self.fills.len < 2 {
             return &[];
         }
-        let start = self.fills.start as usize;
-        &fills[start..start + self.fills.len as usize]
+        self.fills.slice(fills)
     }
 }
 
@@ -360,10 +359,8 @@ pub struct TradeCluster {
     pub price: f64,
     pub buy: bool,
     pub is_short: bool,
-    /// Indices into `marks`, in the order the members were swept (chronological).
-    pub members: Vec<usize>,
-    /// Fill indices parallel to `members`, including [`NO_FILL`] for unsplit actions.
-    pub fills: Vec<u32>,
+    /// Chronological (mark, local fill) pairs, with [`NO_FILL`] for unsplit actions.
+    pub members: Vec<(usize, u32)>,
     /// A confirmed member keeps the aggregate visible at normal opacity.
     pub faded: bool,
 }
@@ -391,7 +388,7 @@ pub fn explode_actions(marks: &[TradeMark], fills: &[ExitFill]) -> Vec<TradeActi
             is_short: mark.is_short,
             mark: idx,
             fill: NO_FILL,
-            faded: mark.faded,
+            faded: false,
         };
         if mark.show_entry {
             actions.push(entry);
@@ -403,6 +400,7 @@ pub fn explode_actions(marks: &[TradeMark], fills: &[ExitFill]) -> Vec<TradeActi
             t_ms: mark.close_ms,
             price: mark.sell_price,
             buy: mark.is_short,
+            faded: mark.faded,
             ..entry
         };
         let pieces = mark.partial_exits(fills);
@@ -667,8 +665,7 @@ fn fold_cluster(group: &[TradeAction], key: (bool, bool)) -> TradeCluster {
         price,
         buy: key.0,
         is_short: key.1,
-        members: group.iter().map(|a| a.mark).collect(),
-        fills: group.iter().map(|a| a.fill).collect(),
+        members: group.iter().map(|a| (a.mark, a.fill)).collect(),
         faded: group.iter().all(|a| a.faded),
     }
 }
@@ -889,12 +886,7 @@ pub fn build_trade_geometry_sorted(
 ///     Whether the cluster draws hot.
 pub fn cluster_is_hot(cluster: &TradeCluster, hovered: Option<HotAction>) -> bool {
     hovered.is_some_and(|hot| {
-        cluster.buy == hot.buy
-            && cluster
-                .members
-                .iter()
-                .zip(&cluster.fills)
-                .any(|(&mark, &fill)| mark == hot.mark && fill == hot.fill)
+        cluster.buy == hot.buy && cluster.members.contains(&(hot.mark, hot.fill))
     })
 }
 

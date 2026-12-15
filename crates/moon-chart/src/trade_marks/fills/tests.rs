@@ -40,7 +40,53 @@ fn missed_final_fill_derived() {
     assert_eq!(out, [fill(10, 9.0), fill(20, 10.0), fill(30, 11.0)]);
 }
 
-/// Surplus observations and rounding dust must never create a phantom final arrow.
+/// A captured limit price on the final leg must not override the report settlement.
+#[test]
+fn full_capture_last_price_derived() {
+    let first = ExitFill {
+        t_ms: 100,
+        price: 0.94940,
+        qty: 758.0,
+    };
+    let last = ExitFill {
+        t_ms: 200,
+        price: 0.97,
+        qty: 766.0,
+    };
+    let mut out = Vec::new();
+    complete_fills(&[first, last], 0.96484, 1524.0, 300, &mut out);
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0], first);
+    assert_eq!((out[1].t_ms, out[1].qty), (200, 766.0));
+    assert_eq!(round_to(out[1].price, 5), Some(0.98012));
+    let value = out.iter().map(|fill| fill.price * fill.qty).sum::<f64>();
+    assert!((value / 1524.0 - 0.96484).abs() < 1e-12);
+}
+
+/// Sub-threshold dust belongs to the last observed execution, unlike a real remainder.
+#[test]
+fn dust_remainder_folds_into_last() {
+    let first = ExitFill {
+        t_ms: 10,
+        price: 9.0,
+        qty: 5000.0,
+    };
+    let mut last = ExitFill {
+        t_ms: 20,
+        qty: 4999.5,
+        ..first
+    };
+    let mut out = Vec::new();
+    complete_fills(&[first, last], 10.0, 10000.0, 30, &mut out);
+    assert_eq!(out.len(), 2);
+    assert_eq!((out[1].t_ms, out[1].qty, out[1].price), (20, 5000.0, 11.0));
+    out.clear();
+    last.qty = 4999.0;
+    complete_fills(&[first, last], 10.0, 10000.0, 30, &mut out);
+    assert_eq!((out[2].t_ms, out[2].qty), (30, 1.0));
+}
+
+/// Surplus observations must never create a phantom arrow or bias the final price.
 #[test]
 fn recorded_overshoot_clamps() {
     let first = ExitFill {
@@ -50,8 +96,10 @@ fn recorded_overshoot_clamps() {
     };
     let next = ExitFill { t_ms: 20, ..first };
     let mut out = vec![first];
-    complete_fills(&[first, next, next], 9.0, 4.0, 30, &mut out);
-    assert_eq!(out, [first, first, ExitFill { qty: 1.0, ..next }]);
+    complete_fills(&[first, next, next], 10.0, 4.0, 30, &mut out);
+    assert_eq!(out.len(), 3);
+    assert_eq!(&out[..2], &[first, first]);
+    assert_eq!((out[2].t_ms, out[2].qty, out[2].price), (20, 1.0, 13.0));
     out.clear();
     complete_fills(&[first], 9.0, 3.0 + 1e-10, 30, &mut out);
     assert_eq!(out.len(), 1);

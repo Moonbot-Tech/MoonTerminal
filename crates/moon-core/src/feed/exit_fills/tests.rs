@@ -13,6 +13,19 @@ const FIELDS: Fields = Fields {
     close: Some(6),
 };
 
+impl ExitFillTracker {
+    /// Simulate a fresh archive without consulting the machine's live order history.
+    fn observe_order(
+        &mut self,
+        order: Observation<'_>,
+        removed: bool,
+        now_ms: i64,
+        out: &mut Vec<FillEvent>,
+    ) {
+        self.track_order(order, removed, now_ms, out, |_, _| Ok(None));
+    }
+}
+
 /// An entered short with a working take and no exit executions yet.
 fn order() -> Observation<'static> {
     Observation {
@@ -26,6 +39,7 @@ fn order() -> Observation<'static> {
             id: 10,
             quantity: 1524.0,
             remaining: 1524.0,
+            mean_price: 0.0,
         },
         actual_price: 0.94940,
         sell_price: 0.95000,
@@ -103,12 +117,69 @@ fn remainder_drops_become_fills() {
     assert_eq!((b.seq, b.t_ms, b.qty, b.price), (1, 130, 200.0, 0.95000));
 }
 
+/// A reconnect snapshot cannot date executions that happened before it arrived.
+#[test]
+fn first_sighting_part_filled_is_baseline() {
+    let mut tracker = ExitFillTracker::new(CORE_A);
+    let mut order = order();
+    let mut out = Vec::new();
+    order.leg.remaining = 766.0;
+    tracker.observe_order(order, false, 10, &mut out);
+    assert!(matches!(out.as_slice(), [FillEvent::OrderOpened { .. }]));
+    order.leg.remaining = 600.0;
+    tracker.observe_order(order, false, 20, &mut out);
+    assert!(matches!(&out[1], FillEvent::Fill { fill, .. } if fill.qty == 166.0 && fill.seq == 0));
+}
+
+/// A second execution at 13 moves the mean of two units at 10 and one at 13 to 11.
+#[test]
+fn price_from_mean_price_delta() {
+    let mut tracker = ExitFillTracker::new(CORE_A);
+    let mut order = order();
+    let mut out = Vec::new();
+    tracker.observe_order(order, false, 10, &mut out);
+    order.leg.remaining -= 2.0;
+    order.leg.mean_price = 10.0;
+    tracker.observe_order(order, false, 20, &mut out);
+    order.leg.remaining -= 1.0;
+    order.leg.mean_price = 11.0;
+    tracker.observe_order(order, false, 30, &mut out);
+    assert!(matches!(&out[1], FillEvent::Fill { fill, .. } if fill.price == 10.0));
+    assert!(matches!(&out[2], FillEvent::Fill { fill, .. } if fill.price == 13.0));
+}
+
+/// A restart must continue the original sequence without inserting another opening.
+#[test]
+fn restart_resumes_unlinked_key() {
+    let mut tracker = ExitFillTracker::new(CORE_A);
+    let mut order = order();
+    let mut out = Vec::new();
+    let key = OrderKey {
+        core_uid: CORE_A,
+        order_uid: 42,
+        opened_ms: 10,
+    };
+    order.leg.remaining = 766.0;
+    tracker.track_order(order, false, 50, &mut out, |core, uid| {
+        assert_eq!((core, uid), (CORE_A, 42));
+        Ok(Some((key, 3)))
+    });
+    order.leg.remaining = 0.0;
+    tracker.track_order(order, true, 60, &mut out, |_, _| panic!("repeated lookup"));
+    let [FillEvent::Fill { key: resumed, fill }] = out.as_slice() else {
+        panic!("one new execution expected: {out:?}");
+    };
+    assert_eq!(*resumed, key);
+    assert_eq!((fill.seq, fill.qty, fill.t_ms), (3, 766.0, 60));
+}
+
 /// A replacement starts at its own quantity even if its first observation is already closed.
 #[test]
 fn leg_replacement_take_then_panic() {
     let mut tracker = ExitFillTracker::new(CORE_A);
     let mut order = order();
     let mut out = Vec::new();
+    tracker.observe_order(order, false, 5, &mut out);
     order.leg.remaining = 766.0;
     tracker.observe_order(order, false, 10, &mut out);
     order.leg.quantity = 0.0;
@@ -118,8 +189,9 @@ fn leg_replacement_take_then_panic() {
         id: 11,
         quantity: 766.0,
         remaining: 0.0,
+        mean_price: 0.0,
     };
-    order.actual_price = 0.98012;
+    order.actual_price = 0.97;
     tracker.observe_order(order, true, 30, &mut out);
     let [
         _,
@@ -130,7 +202,7 @@ fn leg_replacement_take_then_panic() {
         panic!("replacement lost or duplicated a piece: {out:?}");
     };
     assert_eq!((take.qty, take.price), (758.0, 0.94940));
-    assert_eq!((panic.seq, panic.qty, panic.price), (1, 766.0, 0.98012));
+    assert_eq!((panic.seq, panic.qty, panic.price), (1, 766.0, 0.97));
     assert!(matches!(out[0], FillEvent::OrderOpened { .. }));
 
     // A replacement sized below the previous remainder must not inherit that remainder.
@@ -139,13 +211,17 @@ fn leg_replacement_take_then_panic() {
         id: 20,
         quantity: 1524.0,
         remaining: 1524.0,
+        mean_price: 0.0,
     };
     tracker.observe_order(order, false, 40, &mut out);
     order.leg = Leg {
         id: 21,
         quantity: 500.0,
-        remaining: 300.0,
+        remaining: 500.0,
+        mean_price: 0.0,
     };
+    tracker.observe_order(order, false, 45, &mut out);
+    order.leg.remaining = 300.0;
     tracker.observe_order(order, false, 50, &mut out);
     assert!(matches!(&out[4], FillEvent::Fill { fill, .. } if fill.qty == 200.0));
 }

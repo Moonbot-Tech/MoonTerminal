@@ -15,18 +15,30 @@ pub struct ExitFill {
 pub struct FillSpan {
     pub start: u32,
     pub len: u32,
+    /// Only an appended residual inherits the report clock's precision.
+    pub last_from_report: bool,
 }
 
 impl FillSpan {
     /// No recorded exits. The report supplies the single exit point.
-    pub const NONE: Self = Self { start: 0, len: 0 };
+    pub const NONE: Self = Self {
+        start: 0,
+        len: 0,
+        last_from_report: false,
+    };
+
+    /// Borrow the chronological executions from the arena that owns this span.
+    pub fn slice<'a>(&self, arena: &'a [ExitFill]) -> &'a [ExitFill] {
+        let start = self.start as usize;
+        &arena[start..start + self.len as usize]
+    }
 }
 
 /// Opacity multiplier for an unobserved exit outside its closing candle.
 pub const FADED_ALPHA: f32 = 0.4;
 
 /// Append one trade's recorded exits in time order, capped at the report quantity.
-/// A missing remainder closes at the price implied by the report's weighted average.
+/// The report fixes the last price even when the terminal observed the whole quantity.
 /// With no observations the arena stays unchanged so the caller can use the report alone.
 pub fn complete_fills(
     recorded: &[ExitFill],
@@ -43,17 +55,23 @@ pub fn complete_fills(
     out[start..].sort_by_key(|fill| fill.t_ms);
     let mut remaining = total_qty;
     let mut value = 0.0;
-    for (i, fill) in out[start..].iter_mut().enumerate() {
-        if remaining - fill.qty <= total_qty * 1e-9 {
-            fill.qty = remaining;
-            out.truncate(start + i + 1);
-            return;
+    let mut last_ms = close_ms;
+    for (i, fill) in out[start..].iter().enumerate() {
+        // Keep the execution time when the difference is only rounding dust or overshoot.
+        if remaining - fill.qty < total_qty * 1e-4 {
+            last_ms = fill.t_ms;
+            out.truncate(start + i);
+            break;
         }
         remaining -= fill.qty;
         value += fill.price * fill.qty;
     }
+    if remaining <= 0.0 {
+        out.truncate(start);
+        return;
+    }
     out.push(ExitFill {
-        t_ms: close_ms,
+        t_ms: last_ms,
         price: (avg * total_qty - value) / remaining,
         qty: remaining,
     });

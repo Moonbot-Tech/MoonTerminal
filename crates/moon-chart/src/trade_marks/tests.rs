@@ -186,7 +186,7 @@ fn trade_marks_hit_test_unchanged() {
                 ctx.arrow_scale,
             )
             .expect("visible entry hits");
-            assert_eq!(clusters[hit.nearest].members, vec![2]);
+            assert_eq!(clusters[hit.nearest].members, vec![(2, NO_FILL)]);
             assert!(!clusters[hit.nearest].buy, "a short entry sells");
         }
     }
@@ -485,7 +485,7 @@ fn culling_fixture(rng: &mut Rng, ppm: f64) -> Vec<TradeMark> {
 
 /// Times of the actions a cluster was built from.
 fn member_times<'a>(c: &'a TradeCluster, marks: &'a [TradeMark]) -> impl Iterator<Item = i64> + 'a {
-    c.members.iter().map(move |&m| {
+    c.members.iter().map(move |&(m, _)| {
         let mark = &marks[m];
         // An entry buys for a long; an exit buys for a short.
         if c.buy != mark.is_short {
@@ -667,7 +667,10 @@ fn split_mark(len: u32) -> TradeMark {
         is_short: true,
         show_entry: true,
         show_exit: true,
-        fills: FillSpan { start: 0, len },
+        fills: FillSpan {
+            len,
+            ..FillSpan::NONE
+        },
         faded: false,
     }
 }
@@ -771,7 +774,10 @@ fn twenty_five_fills_merge_at_overview_and_separate_zoomed() {
         } else {
             assert!(exits.len() < 10);
         }
-        let indices: Vec<_> = exits.iter().flat_map(|c| c.fills.iter().copied()).collect();
+        let indices: Vec<_> = exits
+            .iter()
+            .flat_map(|c| c.members.iter().map(|&(_, i)| i))
+            .collect();
         assert_eq!(indices, (0..25).collect::<Vec<_>>());
     }
 }
@@ -794,8 +800,8 @@ fn hover_on_one_fill_marks_only_its_cluster() {
         ..fill_ctx()
     };
     let (clusters, markers, _) = draw(split_mark(3), &fills, &ctx);
-    assert_eq!(clusters[1].fills, [0, 1]);
-    assert_eq!(clusters[2].fills, [2]);
+    assert_eq!(clusters[1].members, [(0, 0), (0, 1)]);
+    assert_eq!(clusters[2].members, [(0, 2)]);
     assert_eq!(markers[0].size, ARROW_HALF_H);
     assert_eq!(markers[1].size, ARROW_HALF_H * TRADE_HOVER_SCALE);
     assert_eq!(markers[1].color[3], 1.0);
@@ -829,7 +835,7 @@ fn single_fill_draws_as_today() {
     let (a, arrows, lines) = draw(split_mark(1), &fills, &fill_ctx());
     let (b, original, connectors) = draw(split_mark(0), &[], &fill_ctx());
     assert_eq!(a, b);
-    assert_eq!(a[1].fills, [NO_FILL]);
+    assert_eq!(a[1].members, [(0, NO_FILL)]);
     assert_eq!(
         bytemuck::cast_slice::<_, u8>(&arrows),
         bytemuck::cast_slice::<_, u8>(&original)
@@ -856,14 +862,14 @@ fn lines_style_hides_all_fill_arrows() {
     assert!(segs.is_empty());
 }
 
-/// Fading must preserve the trade colour, normal hover and confirmed neighbours.
+/// Only the unobserved exit and its connector fade, preserving entry and neighbour opacity.
 #[test]
 fn faded_mark_alpha_and_hot_full() {
     let mut mark = split_mark(0);
     mark.faded = true;
     let mut ctx = fill_ctx();
     let (_, arrows, segs) = draw(mark, &[], &ctx);
-    assert_eq!(arrows[0].color, rgba(ctx.short_rgb, MARKER_ALPHA * 0.4));
+    assert_eq!(arrows[0].color, rgba(ctx.short_rgb, MARKER_ALPHA));
     assert_eq!(arrows[1].color[3], MARKER_ALPHA * 0.4);
     assert_eq!(segs[0].color[3], CONNECTOR_ALPHA * 0.4);
     ctx.hovered = Some(HotAction {
@@ -873,7 +879,7 @@ fn faded_mark_alpha_and_hot_full() {
     });
     let (_, arrows, segs) = draw(mark, &[], &ctx);
     assert_eq!(arrows[1].color[3], 1.0);
-    assert_eq!(arrows[0].color[3], MARKER_ALPHA * 0.4);
+    assert_eq!(arrows[0].color[3], MARKER_ALPHA);
     assert_eq!(segs[0].color[3], CONNECTOR_ALPHA);
     let actions = explode_actions(&[mark, split_mark(0)], &[]);
     let mixed = cluster_actions(&actions, 1.0, 1.0, 1.0, 1.0);
