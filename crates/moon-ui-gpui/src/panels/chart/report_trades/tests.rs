@@ -2,51 +2,54 @@
 
 use std::time::Duration;
 
-use super::MinuteFade;
+use super::TradeExits;
 
-/// Refreshing a known minute reuses it; a different close or a cache miss needs a new range.
+/// A different close needs a new range, while corrected prices reuse the same candle.
 #[test]
 fn minute_fade_cached_once() {
-    for minute in [MinuteFade::Inside(60_000), MinuteFade::Outside(60_000)] {
-        let old = super::RecordExits {
-            minute,
-            ..Default::default()
-        };
-        assert_eq!(super::cached_minute(Some(&old), 60_000), Some(minute));
-        assert_eq!(super::cached_minute(Some(&old), 120_000), None);
-    }
-    assert_eq!(
-        super::cached_minute(Some(&super::RecordExits::default()), 60_000),
-        None
+    let mut previous = TradeExits::default();
+    previous.minutes.insert(60_000, (9.0, 11.0));
+    let mut exits = TradeExits::default();
+    exits.read_minutes(
+        [60_123, 120_456].into_iter(),
+        &previous,
+        180_000,
+        |from, to, needed| {
+            assert_eq!((from, to), (120_000, 120_000));
+            assert_eq!(needed, super::HashSet::from([120_000]));
+            Some(Vec::new())
+        },
     );
+    assert!(exits.fade_average(60_123, 12.0));
+    assert!(!exits.fade_average(60_123, 10.0));
+    assert!(!exits.fade_average(120_456, 12.0));
 }
 
 /// Missing ranges stay unknown so a later download can correct the verdict.
 #[test]
 fn no_data_rechecked() {
     for result in [None, Some(Vec::new())] {
-        let candles = super::read_minutes([60_000].into_iter(), 120_000, |_, _, _| result);
-        assert_eq!(
-            super::minute_fade(60_000, 2.0, &candles),
-            MinuteFade::NoData
+        let mut previous = TradeExits::default();
+        previous.read_minutes(
+            [60_000].into_iter(),
+            &TradeExits::default(),
+            120_000,
+            |_, _, _| result,
         );
+        assert!(previous.minutes.is_empty());
+        assert!(!previous.fade_average(60_000, 2.0));
+        let mut exits = TradeExits::default();
+        exits.read_minutes([60_000].into_iter(), &previous, 120_000, |_, _, _| {
+            Some(vec![moon_core::market::ChartCandle {
+                t_open_ms: 60_000.0,
+                low: 0.9,
+                high: 1.1,
+                ..Default::default()
+            }])
+        });
+        assert!(exits.fade_average(60_000, 2.0));
+        assert!(!exits.fade_average(60_000, 0.9));
     }
-    let candles = super::read_minutes([60_000].into_iter(), 120_000, |_, _, _| {
-        Some(vec![moon_core::market::ChartCandle {
-            t_open_ms: 60_000.0,
-            low: 0.9,
-            high: 1.1,
-            ..Default::default()
-        }])
-    });
-    assert_eq!(
-        super::minute_fade(60_000, 2.0, &candles),
-        MinuteFade::Outside(60_000)
-    );
-    assert_eq!(
-        super::minute_fade(60_000, 0.9, &candles),
-        MinuteFade::Inside(60_000)
-    );
 }
 
 use moon_core::db::FailKind;
@@ -259,14 +262,11 @@ fn exit_archive_is_drained_on_app_quit() {
 /// A transient archive miss must carry the old observation and request another read.
 #[test]
 fn transient_exit_failure_preserves_evidence() {
-    let prior = super::RecordExits {
-        recorded: vec![super::ExitFill {
-            t_ms: 100,
-            qty: 1.0,
-            price: 4.0,
-        }],
-        ..Default::default()
-    };
+    let prior = [super::ExitFill {
+        t_ms: 100,
+        qty: 1.0,
+        price: 4.0,
+    }];
     let mut retry = false;
     let observed = super::recorded_exits(
         &Err(super::ReadFail::NotReady),
@@ -275,7 +275,7 @@ fn transient_exit_failure_preserves_evidence() {
         &mut retry,
     );
     assert!(retry);
-    assert_eq!(observed, prior.recorded);
+    assert_eq!(observed, prior);
     let mut retry = false;
     assert!(
         super::recorded_exits(&Ok(Default::default()), Some(7), Some(&prior), &mut retry)
@@ -317,28 +317,38 @@ fn one_range_for_all_completed_minutes() {
         }])
     };
     let times = [60_000, 120_000, 180_000];
-    let candles = super::read_minutes(times.into_iter(), 190_000, &mut read);
-    let verdicts = times.map(|at| super::minute_fade(at, 1.2, &candles));
+    let mut exits = TradeExits::default();
+    exits.read_minutes(
+        times.into_iter(),
+        &TradeExits::default(),
+        190_000,
+        &mut read,
+    );
     assert_eq!(reads, [(60_000, 120_000)]);
     assert_eq!(
-        verdicts,
-        [
-            MinuteFade::Outside(60_000),
-            MinuteFade::NoData,
-            MinuteFade::NoData
-        ]
+        times.map(|at| exits.fade_average(at, 1.2)),
+        [true, false, false]
     );
+    assert_eq!(exits.minutes.len(), 1);
+    assert!(exits.retry);
 }
 
 /// An unfinished wick can still expand around the average before the minute ends.
 #[test]
 fn forming_minute_is_rechecked() {
     let at = 60_000;
-    let forming = super::read_minutes([at].into_iter(), 119_999, |_, _, _| {
-        panic!("forming minute")
-    });
-    assert_eq!(super::minute_fade(at, 1.2, &forming), MinuteFade::NoData);
-    let final_rows = super::read_minutes([at].into_iter(), 120_000, |_, _, _| {
+    let mut forming = TradeExits::default();
+    forming.read_minutes(
+        [at].into_iter(),
+        &TradeExits::default(),
+        119_999,
+        |_, _, _| panic!("forming minute"),
+    );
+    assert!(forming.retry);
+    assert!(forming.minutes.is_empty());
+    assert!(!forming.fade_average(at, 1.2));
+    let mut settled = TradeExits::default();
+    settled.read_minutes([at].into_iter(), &forming, 120_000, |_, _, _| {
         Some(vec![moon_core::market::ChartCandle {
             t_open_ms: at as f64,
             low: 0.9,
@@ -346,8 +356,7 @@ fn forming_minute_is_rechecked() {
             ..Default::default()
         }])
     });
-    assert_eq!(
-        super::minute_fade(at, 1.2, &final_rows),
-        MinuteFade::Inside(at)
-    );
+    assert!(!settled.retry);
+    assert_eq!(settled.minutes.get(&at), Some(&(0.9, 1.3)));
+    assert!(!settled.fade_average(at, 1.2));
 }

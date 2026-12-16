@@ -10,6 +10,7 @@
 //! the chart epoch, resolving theme colours, publishing hover state, and retaining the exact
 //! cluster snapshot uploaded for hit-testing.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -90,25 +91,14 @@ fn pane_admits_record(pane: CoreId, record: CoreId, cores: Option<&TradeHistoryC
     matches!(cores, Some(c) if c.owner == pane && c.admitted.contains(&record))
 }
 
-/// The report ID can be absent, and a legacy record ID can be zero. Include the close
-/// and price so a correction cannot reuse the previous average's candle verdict.
+/// The report ID can be absent and a legacy record ID can be zero. Include the close
+/// and price so a corrected report cannot inherit a different trade's observations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ExitKey(CoreId, Option<i64>, i64, i64, u64);
 
-/// Only a known candle can establish a cacheable verdict for its UTC minute.
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub(crate) enum MinuteFade {
-    #[default]
-    NoData,
-    Inside(i64),
-    Outside(i64),
-}
-
-/// Recorded stamps are already UTC. A missing recording can have a cached minute verdict.
-#[derive(Default, Debug, PartialEq)]
-pub(crate) struct RecordExits {
-    pub recorded: Vec<ExitFill>,
-    pub minute: MinuteFade,
+/// Bucket both archive observations and corrected report stamps on the candle's UTC axis.
+pub(crate) fn exit_minute(utc_ms: i64) -> i64 {
+    utc_ms.div_euclid(60_000).saturating_mul(60_000)
 }
 
 /// Exit evidence shared between the full history and a focused trade window.
@@ -116,10 +106,34 @@ pub(crate) struct RecordExits {
 pub(crate) struct TradeExits {
     /// A transient archive failure or a forming close needs a trailing refresh.
     pub retry: bool,
-    pub rows: std::collections::HashMap<ExitKey, RecordExits>,
+    pub rows: HashMap<ExitKey, Vec<ExitFill>>,
+    /// Completed UTC minute ranges shared by the trades on this market.
+    pub minutes: HashMap<i64, (f32, f32)>,
+    /// One exchange tick allows for rounding in the cumulative execution mean.
+    pub tick: Option<f64>,
 }
 
 impl TradeExits {
+    /// Compare at candle precision after allowing one tick on either side of an execution.
+    /// A missing minute cannot disprove a recorded or reconstructed price.
+    fn impossible_piece(&self, piece: &ExitFill) -> bool {
+        let tick = self.tick.unwrap_or(0.0);
+        self.minutes
+            .get(&exit_minute(piece.t_ms))
+            .is_some_and(|&(low, high)| {
+                ((piece.price + tick) as f32) < low || (piece.price - tick) as f32 > high
+            })
+    }
+
+    /// The report-only arrow fades strictly outside the closing wick at chart precision.
+    pub(crate) fn fade_average(&self, close_ms: i64, average: f64) -> bool {
+        let range = self
+            .minutes
+            .get(&exit_minute(close_ms))
+            .map(|&(low, high)| (f64::from(low), f64::from(high)));
+        trade_marks::avg_outside_minute(f64::from(average as f32), range)
+    }
+
     /// Preserve the source core when two admitted histories share a report identity.
     pub(crate) fn key(row: &ChartTradeRecord) -> ExitKey {
         ExitKey(
@@ -144,16 +158,11 @@ impl TradeExits {
 /// Args:
 ///     record: Raw closed-trade record, straight from the durable replica.
 ///     axis: This engine's current report axis.
+///     exits: Observations and completed minute ranges for this market.
+///     fills: Output arena shared by this pane's marks.
 ///
 /// Returns:
 ///     The mark with `buy_ms`/`close_ms` on the chart's true-UTC millisecond epoch.
-/// One record as a mark, with a choice of which ends draw their arrows.
-///
-/// Args:
-///     record: The closed trade.
-///     axis: The report axis its stamps are lifted through.
-///     exits: Observations and minute evidence from the same history publication.
-///     fills: Output arena shared by this pane's marks.
 fn trade_mark_with(
     record: &ChartTradeRecord,
     axis: &moon_core::db::ReportAxis,
@@ -162,16 +171,20 @@ fn trade_mark_with(
 ) -> TradeMark {
     let (buy, close) = (record.buy_stamp(), record.close_stamp());
     let (buy_ms, close_ms) = axis.stamp_pair_to_utc_ms(buy, close, record.core_uid);
-    let exit = exits.rows.get(&TradeExits::key(record));
+    let recorded = exits.rows.get(&TradeExits::key(record));
     let start = fills.len();
-    if let Some(exit) = exit {
-        trade_marks::complete_fills(
-            &exit.recorded,
-            record.sell_price,
-            record.quantity,
-            close_ms,
-            fills,
-        );
+    if let Some(pieces) = recorded
+        && !pieces.iter().any(|piece| exits.impossible_piece(piece))
+    {
+        trade_marks::complete_fills(pieces, record.sell_price, record.quantity, close_ms, fills);
+        // Reconciliation can replace the last price or append the missing close.
+        // Earlier prices came straight from the checked observations.
+        if fills[start..]
+            .last()
+            .is_some_and(|piece| exits.impossible_piece(piece))
+        {
+            fills.truncate(start);
+        }
     }
     TradeMark {
         buy_ms,
@@ -188,11 +201,10 @@ fn trade_mark_with(
             FillSpan {
                 start: start as u32,
                 len: (fills.len() - start) as u32,
-                last_from_report: exit.is_some_and(|e| fills.len() - start > e.recorded.len()),
+                last_from_report: recorded.is_some_and(|pieces| fills.len() - start > pieces.len()),
             }
         },
-        faded: exit
-            .is_some_and(|e| e.recorded.is_empty() && matches!(e.minute, MinuteFade::Outside(_))),
+        faded: fills.len() == start && exits.fade_average(close_ms, record.sell_price),
     }
 }
 
