@@ -1,6 +1,6 @@
-//! The connect wizard: one window for every way a core reaches this terminal — a new core on a
-//! Linux server, a core moved onto one, a core of the user's Moonbot by its key, and (on
-//! Windows) Moonbot itself.
+//! The connect wizard: one window for every way a core reaches this terminal — a core on this
+//! computer (Windows only), a new core on a Linux server, a core moved onto one, a core of the
+//! user's Moonbot by its key, and (on Windows) Moonbot itself.
 //!
 //! It opens by itself while the terminal has no core, from the "Connect a core" button of
 //! Settings → Cores, and on the move branch from a core card's "Move to VPS…". The window owns
@@ -8,11 +8,13 @@
 //! the backend, so closing the window stops neither, and opening the wizard again shows where
 //! they stand.
 
+mod ai;
 mod attach;
 mod by_key;
 mod done;
 #[cfg(windows)]
 mod download;
+mod local;
 mod login;
 mod move_core;
 mod new_core;
@@ -32,11 +34,13 @@ use moon_ui::{
 use rust_i18n::t;
 
 use crate::Backend;
+use crate::backend::connect_ai::After;
 use crate::backend::core_new::{NewCommand, NewForm, NewPhase};
+use crate::controls::language_picker::{LanguageState, language_state};
 use server::ServerFields;
 
 /// Default and minimum window sizes in design pixels. The default height holds the start screen —
-/// its four cards, the demo tick with its description under the new-core card, and the note
+/// its cards, the demo tick with its description under the new-core card, and the note
 /// shown while Settings is open — with room for a translation that wraps a line or two more.
 /// Text scales with the window (the content zoom), so the fit is the same for every user.
 const DEFAULT_SIZE: (f32, f32) = (900.0, 780.0);
@@ -47,6 +51,8 @@ const DEFAULT_DIR: &str = "mbcore";
 /// The ways the wizard connects a core, picked on its start screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Branch {
+    /// A new core on this computer.
+    Local,
     /// A new core on a Linux server.
     NewCore,
     /// An already running Linux service, discovered through a confirmed SSH login.
@@ -70,15 +76,20 @@ pub(crate) struct ConnectWizardView {
     /// the wizard asks for no exchange keys. An install takes it with its first step; from then
     /// on the install's own flag speaks ([`Self::demo_install`]).
     demo: bool,
-    /// The start screen's language and theme pickers, applied and saved at once.
-    language: Entity<MoonSelectState<Language>>,
+    /// The same tick of the card for a core on this computer.
+    local_demo: bool,
+    /// "Connect AI", and what is left of it once the core is connected.
+    ai: ai::AiPart,
+    /// The start screen's language picker.
+    language: Entity<LanguageState>,
+    /// The start screen's theme picker; like the language it is applied and saved at once.
     theme: Entity<MoonSelectState<UiThemeMode>>,
     /// The language the theme picker's names were built in.
     look_language: Language,
     server: ServerFields,
     /// The stored acceptance of Moonbot's agreement, read when the window opened.
     eula: Option<EulaAcceptance>,
-    /// The agreement's checkbox on the server step.
+    /// The agreement's checkbox, under the start screen's cards.
     eula_ticked: bool,
     /// The exchange picked on the keys step, by its `mb --exchange` id.
     exchange: Entity<MoonSelectState<String>>,
@@ -128,15 +139,21 @@ impl ConnectWizardView {
         };
         let exchange = cx.new(|cx| MoonSelectState::new(Vec::new(), None, window, cx));
         let egress = cx.new(|cx| MoonSelectState::new(Vec::new(), None, window, cx));
-        let (language, theme) = look_pickers(&backend, window, cx);
+        let theme = theme_picker(&backend, window, cx);
         let look_language = backend.read(cx).config.language;
+        let picked = |this: &mut Self, language, cx: &mut Context<Self>| {
+            this.set_look(Some(language), None, cx);
+        };
+        let language = language_state(look_language, picked, window, cx);
         // A running install continues where it stands.
-        let (branch, choice) = if backend.read(cx).core_new.is_some() {
-            (Some(Branch::NewCore), Branch::NewCore)
-        } else {
-            (None, Branch::NewCore)
+        let (branch, choice) = match backend.read(cx).core_new.as_ref() {
+            Some(job) if job.local => (Some(Branch::Local), Branch::Local),
+            Some(_) => (Some(Branch::NewCore), Branch::NewCore),
+            None if backend.read(cx).local_core_offered() => (None, Branch::Local),
+            None => (None, Branch::NewCore),
         };
         let by_key = by_key::ByKeyState::new(window, cx);
+        let ai = ai::AiPart::new(&backend, window, cx);
         by_key.observe_inputs(cx);
         Self {
             server: ServerFields::new(DEFAULT_DIR, window, cx),
@@ -167,6 +184,8 @@ impl ConnectWizardView {
             branch,
             choice,
             demo: false,
+            local_demo: true,
+            ai,
             look_language,
             language,
             theme,
@@ -203,7 +222,7 @@ impl ConnectWizardView {
         }
     }
 
-    /// Show in the pickers what the terminal runs with: a pick that was refused or not saved, or
+    /// Show in the theme picker what the terminal runs with: a pick that was refused or not saved, or
     /// a Settings save made meanwhile, must not leave a value on screen that is not in effect.
     /// The theme names follow the language they are shown in.
     fn sync_look(&mut self, cx: &mut Context<Self>) {
@@ -215,10 +234,6 @@ impl ConnectWizardView {
             self.look_language = language;
             self.theme
                 .update(cx, |state, cx| state.set_items(theme_items(), cx));
-        }
-        if self.language.read(cx).selected_value() != Some(&language) {
-            self.language
-                .update(cx, |state, _| state.set_selected_value(&language));
         }
         if self.theme.read(cx).selected_value() != Some(&theme) {
             self.theme
@@ -260,19 +275,26 @@ impl ConnectWizardView {
     /// Go into the branch picked on the start screen.
     fn next_from_start(&mut self, cx: &mut Context<Self>) {
         self.error = None;
+        if self.choice == Branch::Local {
+            self.install_here(cx);
+            return;
+        }
+        // The steps after this one ask for it no more.
+        if self.choice == Branch::NewCore && !self.accept_eula(cx) {
+            return;
+        }
         if self.choice == Branch::ByKey && self.by_key.uid.is_none() {
             self.by_key.step = by_key::logic::Step::Port;
             self.by_key.accepted_mismatch = None;
         }
-        self.branch = Some(self.choice);
+        // A new core's install under way is shown as what it is, whichever of its two cards was picked.
+        let local = self.backend.read(cx).core_new.as_ref();
+        let local = local.is_some_and(|job| job.local && !job.phase.ended());
+        self.branch = Some(match self.choice {
+            Branch::NewCore if local => Branch::Local,
+            choice => choice,
+        });
         self.leave_login();
-        if self.choice == Branch::Attach {
-            self.by_key.forget_attempt();
-            self.backend
-                .update(cx, |b, cx| b.core_new_prepare_login(cx));
-            self.server.fingerprint_ok = false;
-            self.server.login_only = true;
-        }
         cx.notify();
     }
 
@@ -329,6 +351,7 @@ impl ConnectWizardView {
     /// always the start screen: a running install is one choice away there.
     fn back_to_start(&mut self, cx: &mut Context<Self>) {
         self.error = None;
+        self.ai_forget(cx);
         self.move_uid = None;
         self.move_at_server = false;
         if self.branch == Some(Branch::Attach) {
@@ -352,11 +375,11 @@ impl ConnectWizardView {
             .core_new
             .as_ref()
             .filter(|job| job.phase.ended())
-            .map(|job| (matches!(job.phase, NewPhase::Done), job.demo));
-        if let Some((done, demo)) = ended {
+            .map(|job| (matches!(job.phase, NewPhase::Done) && !job.local, job.demo));
+        if let Some((done_on_server, demo)) = ended {
             // The tick follows what a finished install ended as: one that went on to the user's
             // own keys is no demo to offer again by default.
-            if done {
+            if done_on_server {
                 self.demo = demo;
             }
             self.backend.update(cx, |b, bcx| b.core_new_forget(bcx));
@@ -425,13 +448,14 @@ impl ConnectWizardView {
             .update(cx, |b, bcx| b.core_new_start(form, bcx));
     }
 
-    /// Install the core, recording the agreement first when it was ticked now.
-    fn install(&mut self, cx: &mut Context<Self>) {
+    /// Whether Moonbot's agreement is accepted, recording it first when it was ticked now. Says
+    /// what is missing when it is not.
+    fn accept_eula(&mut self, cx: &mut Context<Self>) -> bool {
         if self.eula.is_none() {
             if !self.eula_ticked {
                 self.error = Some(t!("connect_wizard.eula.need").to_string());
                 cx.notify();
-                return;
+                return false;
             }
             match EulaAcceptance::accept_current(moon_core::util::time::unix_ms_i64_of(
                 std::time::SystemTime::now(),
@@ -443,13 +467,22 @@ impl ConnectWizardView {
                             .to_string(),
                     );
                     cx.notify();
-                    return;
+                    return false;
                 }
             }
         }
         self.error = None;
+        true
+    }
+
+    /// Install the core on the checked server.
+    fn install(&mut self, cx: &mut Context<Self>) {
+        if !self.accept_eula(cx) {
+            return;
+        }
         let egress = self.egress.read(cx).selected_value().copied().flatten();
         self.command(NewCommand::Install { egress }, cx);
+        self.ai_go(Some(After::Install), cx);
     }
 
     /// Pass a command to the install.
@@ -485,6 +518,7 @@ impl ConnectWizardView {
 
     /// Close the wizard; an install that is over is forgotten with it.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ai_forget(cx);
         if self
             .backend
             .read(cx)
@@ -498,33 +532,14 @@ impl ConnectWizardView {
     }
 }
 
-/// The language and theme pickers, set to what the terminal shows now; a pick is applied to every
-/// window and saved at once.
-fn look_pickers(
+/// The theme picker, set to what the terminal shows now; a pick is applied to every window and saved
+/// at once.
+fn theme_picker(
     backend: &Entity<Backend>,
     window: &mut Window,
     cx: &mut Context<ConnectWizardView>,
-) -> (
-    Entity<MoonSelectState<Language>>,
-    Entity<MoonSelectState<UiThemeMode>>,
-) {
-    let (lang_now, theme_now) = {
-        let config = &backend.read(cx).config;
-        (config.language, config.ui_theme_mode)
-    };
-    let language = cx.new(|cx| {
-        MoonSelectState::new(
-            Language::ALL
-                .iter()
-                .map(|l| MoonSelectItem::new(*l, l.label())),
-            Language::ALL
-                .iter()
-                .position(|l| *l == lang_now)
-                .map(IndexPath::new),
-            window,
-            cx,
-        )
-    });
+) -> Entity<MoonSelectState<UiThemeMode>> {
+    let theme_now = backend.read(cx).config.ui_theme_mode;
     let labels = crate::settings::THEME_MODE_LABELS;
     let theme = cx.new(|cx| {
         MoonSelectState::new(
@@ -537,19 +552,13 @@ fn look_pickers(
             cx,
         )
     });
-    cx.subscribe(&language, |this, _, ev: &MoonSelectEvent<Language>, cx| {
-        if let MoonSelectEvent::Confirm(Some(language)) = ev {
-            this.set_look(Some(*language), None, cx);
-        }
-    })
-    .detach();
     cx.subscribe(&theme, |this, _, ev: &MoonSelectEvent<UiThemeMode>, cx| {
         if let MoonSelectEvent::Confirm(Some(mode)) = ev {
             this.set_look(None, Some(*mode), cx);
         }
     })
     .detach();
-    (language, theme)
+    theme
 }
 
 /// The theme picker's items, named in the current language.

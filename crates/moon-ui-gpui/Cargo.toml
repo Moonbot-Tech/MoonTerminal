@@ -33,6 +33,8 @@ moon-core-settings = { path = "../moon-core-settings" }
 moon-app = { path = "../moon-app" }
 moon-strategy-ops = { path = "../moon-strategy-ops" }
 moon-tg = { path = "../moon-tg" }
+# AI clients on this computer: the station's tools and the local channel (`backend/ai_access.rs`).
+moon-ai = { path = "../moon-ai" }
 # The station's server setup (Settings -> Telegram -> Bot on a server).
 moon-remote = { path = "../moon-remote" }
 zeroize = "1"
@@ -130,6 +132,11 @@ windows = { version = "0.61", features = [
     # GetLocalTime, the crash dump's file-name stamp (diagnostics/crash/minidump.rs).
     "Win32_System_SystemInformation",
     "Win32_Storage_FileSystem",
+    # AttachConsole: `moonterminal agent` typed in a console answers there (startup/ai_client.rs).
+    "Win32_System_Console",
+    # ShutdownBlockReasonCreate, shown while cores stop at the end of a session
+    # (startup/session_end.rs).
+    "Win32_System_Shutdown",
     "Win32_System_Threading",
     # The CF_DIB clipboard format id.
     "Win32_System_Ole",

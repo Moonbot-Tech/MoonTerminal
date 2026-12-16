@@ -2,7 +2,9 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_ui::{MoonDisclosure, MoonPalette, MoonSteps, MoonWindowFrame, h_flex, rgba_from, v_flex};
+use moon_ui::{
+    MoonDisclosure, MoonLink, MoonPalette, MoonSteps, MoonWindowFrame, h_flex, rgba_from, v_flex,
+};
 use rust_i18n::t;
 
 use super::{Branch, ConnectWizardView};
@@ -17,6 +19,9 @@ const HEADER_H: f32 = 30.0;
 pub(super) const RAIL_W: f32 = 210.0;
 /// Below this content width the rail is hidden and the step's own title carries the place.
 pub(super) const RAIL_MIN_WINDOW_W: f32 = 640.0;
+
+/// Line of a link against its text: the rule under it sits at the line's lower edge.
+const LINK_LINE: f32 = 1.2;
 
 /// One step as the frame shows it.
 pub(super) struct Screen {
@@ -53,6 +58,12 @@ impl Screen {
         self
     }
 
+    /// Add `child` when there is one.
+    pub(super) fn maybe_child(mut self, child: Option<AnyElement>) -> Self {
+        self.body.extend(child);
+        self
+    }
+
     pub(super) fn left(mut self, button: impl IntoElement) -> Self {
         self.left.push(button.into_any_element());
         self
@@ -80,6 +91,7 @@ impl Render for ConnectWizardView {
         let chrome_width = f32::from(window.viewport_size().width);
         let screen = match self.branch {
             None => self.start_screen(cx),
+            Some(Branch::Local) => self.local_screen(cx),
             Some(Branch::NewCore) => self.new_core_screen(window, cx),
             Some(Branch::ByKey) => self.by_key_screen(cx),
             Some(Branch::Move) => self.move_screen(cx),
@@ -285,10 +297,19 @@ impl ConnectWizardView {
     /// The rail's steps for the branch being taken (or picked) and the index of the current one.
     fn rail(&self, cx: &App) -> (Vec<String>, usize) {
         let first = t!("connect_wizard.rail.way").to_string();
-        let branch = self.branch.unwrap_or(self.choice);
+        let branch = if self.asks_for_linux() {
+            Branch::Attach
+        } else {
+            self.branch.unwrap_or(self.choice)
+        };
         // A demo install asks for no keys: its login is part of the install.
         let demo = branch == Branch::NewCore && self.demo_install(cx);
         let steps = match branch {
+            Branch::Local => vec![
+                first,
+                t!("connect_wizard.rail.install").to_string(),
+                t!("connect_wizard.rail.done").to_string(),
+            ],
             Branch::NewCore if demo => vec![
                 first,
                 t!("connect_wizard.rail.server").to_string(),
@@ -326,6 +347,10 @@ impl ConnectWizardView {
         };
         let current = match self.branch {
             None => 0,
+            Some(Branch::Local) => match self.job_phase(cx) {
+                Some(NewPhase::Done) => 2,
+                _ => 1,
+            },
             Some(Branch::NewCore) => match self.job_phase(cx) {
                 None
                 | Some(
@@ -335,7 +360,7 @@ impl ConnectWizardView {
                     | NewPhase::Checked { .. }
                     | NewPhase::Failed { .. },
                 ) => 1,
-                Some(NewPhase::Installing) => 2,
+                Some(NewPhase::Installing | NewPhase::Starting) => 2,
                 Some(NewPhase::Keys | NewPhase::LoggingIn | NewPhase::Stuck { .. }) if demo => 2,
                 Some(NewPhase::Keys | NewPhase::LoggingIn | NewPhase::Stuck { .. }) => 3,
                 Some(
@@ -396,6 +421,17 @@ pub(super) fn note(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_color(rgba_from(MoonPalette::active(cx).text_muted, 1.0))
         .child(text.into())
+}
+
+/// A link in a line of text, in the face and size of that line. The component's own defaults are
+/// those of a monospaced table, and it scales the sizes given to it twice.
+pub(super) fn link(id: &'static str, label: impl Into<SharedString>, cx: &App) -> MoonLink {
+    let body = f32::from(design::t_body(cx));
+    let twice = |size: f32| design::font_base_for(cx, design::font_base_for(cx, size));
+    MoonLink::new(id, label)
+        .mono(false)
+        .font_size(twice(body))
+        .line_height(twice(body * LINK_LINE))
 }
 
 /// A wrapping row of buttons.

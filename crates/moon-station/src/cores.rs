@@ -67,7 +67,7 @@
 //! language = "ru"          # ru | en | es | uk | tr | pt | vi | zh; en when absent
 //! ```
 //!
-//! `[mcp]` runs the AI access service (`crate::mcp`): `public_url` for clients that open an HTTPS
+//! `[mcp]` runs the AI access service (`moon_ai::mcp`): `public_url` for clients that open an HTTPS
 //! address (set up by `moon-remote` with Caddy), `tunnel_id` for ChatGPT through the station's own
 //! OpenAI Secure MCP Tunnel client, whose key is the systemd credential `openai-tunnel-key`. Either
 //! or both.
@@ -120,7 +120,7 @@ struct StationFile {
     #[serde(default)]
     tape: Tape,
     telegram: Option<TelegramSection>,
-    mcp: Option<crate::mcp::Config>,
+    mcp: Option<moon_ai::mcp::Config>,
     #[cfg(target_os = "linux")]
     local_agent: Option<crate::local_agent::Config>,
     #[serde(default)]
@@ -220,7 +220,7 @@ impl Telegram {
 pub struct Station {
     /// Independent AI access: the public HTTPS endpoint, the OpenAI tunnel for ChatGPT, or both;
     /// its owner permissions live in the private auth store.
-    pub mcp: Option<crate::mcp::Config>,
+    pub mcp: Option<moon_ai::mcp::Config>,
     #[cfg(target_os = "linux")]
     pub local_agent: Option<crate::local_agent::Config>,
     /// Persisted allocation floor, raised from all configured identities.

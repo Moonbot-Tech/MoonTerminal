@@ -43,6 +43,7 @@ pub(crate) fn backoff_feed(
             rx,
             cmd_tx: super::CoreCmdTx::new(commands, wake, super::LatestMarketRole::default()),
             client: super::SharedMoonClient::default(),
+            log_kept: true,
             _stop: stop,
             _join: join,
         },

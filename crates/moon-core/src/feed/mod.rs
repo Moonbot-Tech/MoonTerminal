@@ -1,6 +1,7 @@
 //! Feed: the boundary between a core and the UI. One backend thread per core sends `FeedMsg`
 //! to the UI. The UI never calls moonproto directly. Live mode is the only mode.
 
+pub mod ai_access;
 pub(crate) mod assets;
 mod conn_verdict;
 mod core_label;
@@ -219,8 +220,8 @@ struct MoonClientSlot {
     /// with [`pin_clock`](moon_market_record::clock::pin_clock), must not make a connection look
     /// older or younger than it is.
     catalog_since: Option<std::time::Instant>,
-    /// The station automation's proof for the installed client (`feed::live::automation_origin`),
-    /// cleared with the client. Always `None` on a terminal, whose feed mints none.
+    /// The automation proof for the installed client (`feed::live::automation_origin`), cleared
+    /// with the client. Always `None` while AI access is off (`feed::ai_access`).
     automation_origin: Option<crate::automation::ConnectionOrigin>,
 }
 
@@ -266,7 +267,7 @@ impl SharedMoonClient {
         self.get_with_epoch().map(|(client, _)| client)
     }
 
-    /// Publish the feed's current station-automation proof for the installed client.
+    /// Publish the feed's current automation proof for the installed client.
     pub(crate) fn set_automation_origin(
         &self,
         origin: Option<crate::automation::ConnectionOrigin>,
@@ -277,7 +278,7 @@ impl SharedMoonClient {
             .automation_origin = origin;
     }
 
-    /// The station-automation proof the feed last published for the installed client.
+    /// The automation proof the feed last published for the installed client.
     pub(crate) fn automation_origin(&self) -> Option<crate::automation::ConnectionOrigin> {
         self.inner
             .read()
@@ -552,7 +553,7 @@ pub enum CoreCmd {
     /// Owner-authorized automation, checked again by the feed before submission.
     Automation(Box<crate::automation::Submission>),
     MarketProbe(crate::automation::markets::MarketProbe),
-    /// A finite Station-only order-book observation.
+    /// A finite order-book observation for an AI client.
     ObserveBook(Box<crate::automation::markets::BookRequest>),
     /// Desired market role of the core as full state, not a delta.
     ///
@@ -1336,6 +1337,10 @@ pub struct FeedHandle {
     pub rx: FeedRx,
     pub cmd_tx: CoreCmdTx,
     pub client: SharedMoonClient,
+    /// Whether the user lets this core's log into the process: `FeedFlags::log_delivery` asks the
+    /// core for it and `FeedFlags::log` keeps it. An AI's log capture reads the same lines, so in a
+    /// terminal it may not turn on what the user turned off (`SessionManager::automation_logs`).
+    pub(crate) log_kept: bool,
     /// Sole owner of the backoff lifetime signal. Reconnect replaces this handle;
     /// shutdown drops it. Neither operation depends on command-sender clones.
     _stop: Sender<()>,
@@ -1453,6 +1458,7 @@ pub fn spawn(
     let cmd_tx = CoreCmdTx::new(cmd_data_tx, run_wake_tx.clone(), latest_market_role.clone());
     let client = SharedMoonClient::default();
     let thread_client = client.clone();
+    let log_kept = server.feed.log_delivery && server.feed.log;
     let join = std::thread::Builder::new()
         .name(format!("feed-{}", server.id))
         .spawn(move || {
@@ -1496,6 +1502,7 @@ pub fn spawn(
         rx,
         cmd_tx,
         client,
+        log_kept,
         _stop: stop_tx,
         _join: join,
     }
@@ -1524,6 +1531,7 @@ pub(crate) fn order_gate_test_feed() -> (FeedTx, FeedHandle, Receiver<()>) {
         rx: FeedRx::new(rx, &tx, wake.clone()),
         cmd_tx: CoreCmdTx::new(commands, wake, LatestMarketRole::default()),
         client: SharedMoonClient::default(),
+        log_kept: true,
         _stop: stop,
         _join: std::thread::spawn(|| {}),
     };

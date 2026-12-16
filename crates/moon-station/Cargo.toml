@@ -16,6 +16,8 @@ path = "src/main.rs"
 moon-core = { path = "../moon-core", default-features = false }
 # The bot and the Mini App, as the terminal runs them; built on moon-core without `desktop` too.
 moon-tg = { path = "../moon-tg" }
+# AI access: the tools, their dispatch and transports; built on moon-core without `desktop` too.
+moon-ai = { path = "../moon-ai" }
 anyhow = "1"
 # Zone ids pushed by the terminal are resolved through moon-core's jiff database (bundled + zoneinfo).
 jiff = { version = "0.2.35", default-features = false, features = ["std"] }
@@ -24,18 +26,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 zeroize = "1"
-# MCP uses the official protocol transport; only loopback HTTP reaches this process.
-rmcp = { version = "3.9", default-features = false, features = ["server", "transport-streamable-http-server"] }
-axum = { version = "0.8", features = ["form", "json", "query", "tokio", "http1"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
-tokio-util = "0.7"
-sha2 = "0.10"
-hmac = "0.12"
-base64 = "0.22"
-getrandom = "0.2"
-url = "2"
-ureq = { version = "3", features = ["json"] }
-jsonschema = { version = "0.40", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "0.4", default-features = false }
@@ -51,6 +41,10 @@ terminal-config = ["moon-core/desktop"]
 [lints]
 workspace = true
 
+# The local agent's tests hold an answer back (`local_agent/tests.rs`).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tokio = { version = "1", features = ["sync"] }
+
 [dev-dependencies]
 moon-core = { path = "../moon-core", default-features = false, features = ["test-support"] }
-tower = { version = "0.5", features = ["util"] }
+moon-ai = { path = "../moon-ai", features = ["test-support"] }

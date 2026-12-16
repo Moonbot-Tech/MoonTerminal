@@ -1,6 +1,6 @@
 # MoonStation local agent access
 
-On Linux, `moon-station agent` calls Station's operations through a Unix socket. It works while the Station process is running, including when its MCP service is disabled. Clients use the same local Station executable. A remote consumer can run that executable on the Station host over an existing SSH session with the authorized Unix identity.
+On Linux, `moon-station agent` calls Station's operations through a Unix socket. It works while the Station process is running, including when its MCP service is disabled. `moon-station mcp-stdio` serves an AI client such as Claude Code through the same socket as a standard MCP server ([below](#mcp-clients-over-stdio)). Clients use the same local Station executable. A remote consumer can run that executable on the Station host over an existing SSH session with the authorized Unix identity.
 
 ## Enable a binding
 
@@ -40,6 +40,13 @@ moon-station agent call strategy_list '{"core":"79","offset":0}'
 moon-station agent call reports_query '{"filter":{"from_ms":1700000000000,"to_ms":1700003600000},"limit":10}'
 ```
 
+`call NAME -` reads the JSON arguments from stdin, with the same result. Use it from Windows PowerShell 5.1, which strips the double quotes of a JSON argument given to a program, and for long arguments over SSH. A UTF-8 byte order mark and a Windows line end are accepted. PowerShell 5.1 pipes non-ASCII text as question marks until its output encoding is set:
+
+```powershell
+$OutputEncoding = [Text.UTF8Encoding]::new()
+'{"core":"79","section":"status"}' | ssh user@server moon-station agent call core_state -
+```
+
 Pass `--socket PATH` before the command to select another instance. Discover returns the per-core `access` list and callable operations. A one-core binding also retains the top-level `core` and `scopes` fields. Describe returns the JSON schema of the named operation. Use the core ID as a string and use the read's own pagination fields where present. Report windows use UTC milliseconds. An omitted or empty report core list selects all readable bound cores. An explicit foreign core is refused, including within a report filter. Follow the returned `next_page.arguments` exactly, including any resolved core and archive venue. Use `settings_read` for safe-share settings.
 
 CLI discovery and MCP list the same tools and argument schemas for equivalent grants. Availability of live snapshots, saved sections and history depends on the core and its build. A local-only Station can use a saved public documentation snapshot. Site tools return the same public links and data through both transports. MCP clients with Apps support can additionally render the clip inline.
@@ -64,6 +71,30 @@ If apply returns an `unknown` error, use the included `operation_id` to observe 
 
 CLI calls use the same tool timing as MCP. Some reads complete after a separate owner handoff, including saved charts and paged edit history. Socket frame I/O is bounded once Station starts sending the reply.
 
+## MCP clients over stdio
+
+An AI client that starts its MCP servers as programs uses `moon-station mcp-stdio`. It runs as the configured `peer_uid`, with that user's cores and scopes, and needs no HTTPS address, OAuth or `[mcp]` section.
+
+```sh
+claude mcp add --scope user --transport stdio MoonStation -- moon-station mcp-stdio
+```
+
+Pass `--socket PATH` after `mcp-stdio` to select another instance. `moon-station capabilities` prints `mcp_stdio=yes` when the binary has the command.
+
+The command holds no tool, schema or rule of its own. It carries each JSON-RPC line of stdin to the Station on a separate connection and writes the Station's answer to stdout unchanged, up to eight at a time. The Station answers it through the service that answers HTTPS clients and the OpenAI tunnel, so tools, schemas, instructions, annotations, the clip resource and errors are the same objects. Stdout carries only the protocol. Stderr names the protocol method that failed and the cause, without arguments. A line is one message in UTF-8; batches are refused.
+
+The client's connection survives the Station. Claude Code does not start a stdio server again by itself after its `initialize` failed or it exited, so while the Station is away the command:
+
+- answers `initialize` and `ping` itself, with the same server identity, and announces `listChanged`, which the Station's own `initialize` does not;
+- answers every other request with a JSON-RPC error that names the cause and says that nothing was sent;
+- looks for the Station every two seconds and, once it answers, sends `notifications/tools/list_changed` and `notifications/resources/list_changed`, upon which the client reads the tools.
+
+A client therefore shows the server as connected while the Station is down, and shows the cause with its tools. `claude mcp get MoonStation` prints both. The next request after a Station restart works without any step by the user.
+
+A request is sent once. When the connection breaks after a request was sent, its answer says that it may have run. For `action_apply` that answer is the same `UNKNOWN` outcome with the `operation_id` that the Station itself gives. Observe it with `operation_get` and do not repeat the action. Closing stdin ends only this command, after the answers already due and at most 30 seconds later. The Station finishes what it already took.
+
+The answer "The running MoonStation is older than mcp-stdio" means that the service still runs a version without this operation. Update the Station and restart it.
+
 ## Direct socket clients
 
-The local protocol version is 1. Connect to `agent.sock` and read the authentication response before sending one request. A frame starts with a big-endian unsigned 32-bit length followed by that many UTF-8 JSON bytes. Successful authentication returns `{"ok":{"protocol":1}}`. Supported request shapes are `{"op":"discover"}`, `{"op":"describe","name":"core_state"}` and `{"op":"call","name":"station_overview","arguments":{}}`. The reply uses the same fields as the CLI. After a successful handshake, transport loss during apply leaves the original ID available from the request for observation.
+The local protocol version is 1. Connect to `agent.sock` and read the authentication response before sending one request. A frame starts with a big-endian unsigned 32-bit length followed by that many UTF-8 JSON bytes. Successful authentication returns `{"ok":{"protocol":1}}`. Supported request shapes are `{"op":"discover"}`, `{"op":"describe","name":"core_state"}` and `{"op":"call","name":"station_overview","arguments":{}}`. The reply uses the same fields as the CLI. One further shape carries a JSON-RPC message of an MCP client, `{"op":"mcp","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"},"client":"claude-code"}`. Its `ok` is the JSON-RPC answer, or `null` for a notification, and can be up to 2 MiB, since an MCP result carries its content as text and as structure. The optional `client` is the name the program gives itself. It is shown to the owner and grants nothing. A Station without this shape answers `invalid_request`. After a successful handshake, transport loss during apply leaves the original ID available from the request for observation.

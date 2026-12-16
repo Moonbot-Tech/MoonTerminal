@@ -53,7 +53,7 @@ pub(super) fn execute(
                     .schema
                     .is_some_and(|origin| origin.matches(client, &snap)),
             )?;
-            // Station-only: on a core the feed can bind (it reports an exchange code), a deletion
+            // On a core the feed can bind (it reports an exchange code), a deletion
             // needs a runtime report observed on this very connection, so a retained snapshot
             // the previous connection or process left cannot vouch for "stopped".
             ensure!(

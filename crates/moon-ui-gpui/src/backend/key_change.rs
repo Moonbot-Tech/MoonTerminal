@@ -398,6 +398,7 @@ impl Backend {
     fn key_change_dial(&mut self, uid: u64, core: CoreId, key: Which, turns: u32) {
         self.session
             .dial_confirmed_key(core, key == Which::Confirmed);
+        // The rows are as they were; only the key to dial changes.
         let reports = self.reports.as_ref().map(|h| &h.tx);
         self.session.reconcile(&self.config, reports);
         self.key_changes.enter(

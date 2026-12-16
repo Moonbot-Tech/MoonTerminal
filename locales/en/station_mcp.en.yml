@@ -1,11 +1,8 @@
 _version: 1
 station_mcp.setup: "Enable and set up MCP"
 station_mcp.setup_hint: "Sets up trusted HTTPS on this server, opens TCP 443 and restarts the Station. No certificate files or domain purchase are needed."
-station_mcp.title: "AI access"
 station_mcp.description: "Connect your AI to this Station and choose its permissions."
-station_mcp.keywords: "ai mcp oauth permissions clients"
 station_mcp.refresh: "Refresh access"
-station_mcp.no_station: "Set up a Station on the Overview page first."
 station_mcp.connection: "AI connection"
 station_mcp.copy: "Copy connection address"
 station_mcp.enabled: "Allow authorized AI clients"

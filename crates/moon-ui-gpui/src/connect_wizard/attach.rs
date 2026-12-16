@@ -34,10 +34,12 @@ impl ConnectWizardView {
             return self.login_screen(window, cx);
         };
         let mut screen = Screen::new(t!("connect_wizard.attach.pick")).left(self.back_button(cx));
-        let dirs = &instances.dirs;
+        let dirs = instances.dirs.clone();
         if dirs.is_empty() {
             return screen.child(note(t!("connect_wizard.attach.empty"), cx));
         }
+        // Picking a core is the last step here, so the tick stands before them.
+        screen = screen.maybe_child(self.ai_tick(cx));
         for (index, dir) in dirs.iter().enumerate() {
             screen = screen.child(
                 MoonButton::new(("cw-attach-instance", index))

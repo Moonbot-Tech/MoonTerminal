@@ -140,8 +140,14 @@ moonproto = { git = "https://github.com/Moonbot-Tech/MoonProtoBeta" }
 [target.'cfg(windows)'.dependencies]
 # Performance: the GPU-engine PDH query (metrics.rs). Threading + Foundation:
 # GetProcessHandleCount / GetGuiResources for the resource watch (metrics/resource_watch.rs).
+# The rest: a Moonbot core on this computer (local_core/sys.rs), its process, console and UDP
+# ports.
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_System_Console",
     "Win32_System_Performance",
     "Win32_System_Threading",
 ] }

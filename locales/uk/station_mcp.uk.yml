@@ -1,11 +1,8 @@
 _version: 1
 station_mcp.setup: "Увімкнути й налаштувати MCP"
 station_mcp.setup_hint: "Налаштує довірений HTTPS на цьому сервері, відкриє TCP 443 і перезапустить Станцію. Купувати домен і завантажувати сертифікати не потрібно."
-station_mcp.title: "Доступ ШІ"
 station_mcp.description: "Підключіть свій ШІ до Станції та виберіть його права."
-station_mcp.keywords: "ші mcp oauth права клієнти"
 station_mcp.refresh: "Оновити доступи"
-station_mcp.no_station: "Спочатку налаштуйте Станцію на сторінці «Огляд»."
 station_mcp.connection: "Підключення ШІ"
 station_mcp.copy: "Скопіювати адресу підключення"
 station_mcp.enabled: "Дозволити доступ підключеним ШІ"

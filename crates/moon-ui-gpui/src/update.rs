@@ -1182,6 +1182,38 @@ fn cleanup_staged_download(staged: &Path) {
     }
 }
 
+/// Delete the previous executables that finished updates had to leave behind.
+///
+/// Windows does not delete a running file, and an AI client runs the previous version as its
+/// `mcp-stdio` until the client is closed. Only a transaction whose manifest is gone is touched: the
+/// manifest is the last thing an accepted one loses, so no update still needs that backup.
+pub(crate) fn sweep_finished_transactions() {
+    std::thread::spawn(|| {
+        if let Ok(root) = paths::update_root() {
+            sweep_finished_under(&root);
+        }
+    });
+}
+
+/// [`sweep_finished_transactions`] for the transactions under `root`.
+fn sweep_finished_under(root: &Path) {
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        let directory = entry.path();
+        let plain = fs::symlink_metadata(&directory).is_ok_and(|m| paths::is_plain_directory(&m));
+        let nonce = entry.file_name();
+        let Some(files) = nonce.to_str().filter(|_| plain).and_then(|nonce| {
+            paths::update_helper_paths(&directory.join("transaction.json"), nonce).ok()
+        }) else {
+            continue;
+        };
+        // A manifest that cannot be looked at is not one that is gone.
+        let finished = matches!(files.manifest.try_exists(), Ok(false));
+        if finished && files.backup.exists() && remove_plain_file(&files.backup) {
+            let _ = fs::remove_dir(&directory);
+        }
+    }
+}
+
 /// Remove the staged helper once it has exited: Windows keeps a running executable locked, and
 /// on every platform its transaction directory is not empty until the file is gone.
 fn schedule_completed_staging_cleanup(staged: PathBuf) {
@@ -1425,11 +1457,25 @@ fn replace_target(_target: &Path, _incoming: &Path, _backup: &Path) -> anyhow::R
 /// Restore the verified backup over a failed replacement.
 #[cfg(windows)]
 fn restore_backup(target: &Path, backup: &Path) -> anyhow::Result<()> {
-    if target.exists() {
-        replace_file(target, backup, None).context("restore previous executable")
-    } else {
-        fs::rename(backup, target).context("restore missing previous executable")
+    if target.exists() && replace_file(target, backup, None).is_ok() {
+        return Ok(());
     }
+    // `ReplaceFileW` refuses a replacement that is running, and the previous executable may be: an
+    // AI client keeps it as its `mcp-stdio` for as long as the client is open. A running file can
+    // still be renamed.
+    let failed = backup.with_file_name("MoonTerminal.failed.exe");
+    let displaced = target.exists();
+    if displaced {
+        fs::rename(target, &failed).context("set the failed executable aside")?;
+    }
+    if let Err(error) = fs::rename(backup, target) {
+        if displaced {
+            let _ = fs::rename(&failed, target);
+        }
+        return Err(error).context("restore previous executable");
+    }
+    remove_plain_file(&failed);
+    Ok(())
 }
 
 /// Restore the verified backup over a failed replacement.

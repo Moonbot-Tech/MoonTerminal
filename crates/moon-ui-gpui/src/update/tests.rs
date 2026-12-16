@@ -199,3 +199,64 @@ fn installer_image_is_reused_only_while_it_exists() {
     assert_eq!(reusable_installer_image(None), None);
     let _ = fs::remove_dir(&root);
 }
+
+/// An AI client keeps the installed executable running as `moonterminal mcp-stdio` across an
+/// update. Regression target: a swap, a rollback or a cleanup that needs it gone, which would ask
+/// the user to close Claude, leave a version that does not start, or keep the old one on disk.
+#[cfg(windows)]
+#[test]
+fn an_update_goes_through_while_an_ai_client_runs_the_installed_executable() {
+    use std::process::{Child, Command, Stdio};
+
+    /// Stops the stand-in however the test ends.
+    struct Adapter(Child);
+    impl Drop for Adapter {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("mt-live-swap-{}", std::process::id()));
+    let updates = root.join(".moonterminal-update");
+    let transaction = updates.join("a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+    fs::create_dir_all(&transaction).unwrap();
+    let target = root.join("MoonTerminal.exe");
+    let incoming = transaction.join("MoonTerminal.incoming.exe");
+    let backup = transaction.join("MoonTerminal.backup.exe");
+    // Any program that runs until it is stopped.
+    let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+    fs::copy(system.join("System32/ping.exe"), &target).unwrap();
+    let old = fs::read(&target).unwrap();
+    let mut adapter = Adapter(
+        Command::new(&target)
+            .args(["-n", "600", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+
+    let swap = || {
+        fs::write(&incoming, b"new").unwrap();
+        super::replace_target(&target, &incoming, &backup).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+    };
+    swap();
+    // The new version did not come up healthy.
+    super::restore_backup(&target, &backup).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), old);
+    assert_eq!(fs::read_dir(&transaction).unwrap().count(), 0);
+    swap();
+    assert!(adapter.0.try_wait().unwrap().is_none(), "never stopped");
+    drop(adapter);
+
+    // Its manifest still names an update in progress: the backup is its way back.
+    let manifest = transaction.join("transaction.json");
+    fs::write(&manifest, b"{}").unwrap();
+    super::sweep_finished_under(&updates);
+    assert!(backup.exists());
+    fs::remove_file(&manifest).unwrap();
+    super::sweep_finished_under(&updates);
+    assert!(!transaction.exists() && target.exists());
+    fs::remove_dir_all(&root).unwrap();
+}

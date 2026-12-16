@@ -1,77 +1,11 @@
-//! Verify that the native reply cap preserves recoverable action results.
+//! The Station's binding to one Unix user, and that user's requests through the real socket.
 
-use super::{Delivery, REPLY_BYTES, Reply, read_call_reply, reply_bytes};
 use serde_json::{Value, json};
-
-/// A bounded encoding failure cannot turn a possibly dispatched apply into a pre-dispatch error.
-#[test]
-fn oversized_apply_preserves_the_original_handle_and_unknown_outcome() {
-    let reply = Reply::Ok(json!({"result":"x".repeat(REPLY_BYTES)}));
-    let bytes = reply_bytes(reply, Delivery::Apply("same-preview".into())).unwrap();
-    let bounded: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(bounded["error"]["code"], "unknown");
-    assert_eq!(bounded["error"]["operation_id"], "same-preview");
-    assert!(bytes.len() < 1024);
-}
-
-/// Known partial outcomes stay visible even when the adjusted-field detail is too large to send.
-#[test]
-fn oversized_receipt_keeps_status_handle_and_each_strategy_outcome() {
-    let receipt = json!({
-        "operation_id":"same-preview","core":"79",
-        "result":{
-            "status":"unknown","execution_confirmed":false,"strategies":{"unknown":["41"],"adjusted":["42"]},
-            "adjusted_details_omitted":1,"adjusted":[{"id":"42","kept_by_core":"x".repeat(REPLY_BYTES)}]
-        }
-    });
-    let bytes = reply_bytes(Reply::Ok(receipt), Delivery::Observe).unwrap();
-    let bounded: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(bounded["ok"]["operation_id"], "same-preview");
-    assert_eq!(bounded["ok"]["result"]["status"], "unknown");
-    assert_eq!(
-        bounded["ok"]["result"]["strategies"],
-        json!({"unknown":["41"],"adjusted":["42"]})
-    );
-    assert_eq!(bounded["ok"]["result"]["adjusted_details_omitted"], 2);
-    assert_eq!(bounded["ok"]["details_omitted"], true);
-    assert!(bytes.len() < 1024);
-}
-
-#[test]
-fn frame_timeout_starts_only_after_the_first_reply_byte() {
-    use std::io::Write;
-    use std::os::unix::net::UnixStream;
-    use std::time::Duration;
-
-    let frame_timeout = Duration::from_millis(100);
-    let (mut client, mut station) = UnixStream::pair().unwrap();
-    let responding = std::thread::spawn(move || {
-        std::thread::sleep(frame_timeout * 2);
-        let body = br#"{"ok":{"phase":"done"}}"#;
-        station
-            .write_all(&(body.len() as u32).to_be_bytes())
-            .unwrap();
-        station.write_all(body).unwrap();
-    });
-    assert!(
-        matches!(read_call_reply(&mut client, frame_timeout).unwrap(), Reply::Ok(value) if value["phase"] == "done")
-    );
-    responding.join().unwrap();
-
-    for partial in [&[0_u8][..], &[0, 0, 0, 4, b'{'][..]] {
-        let (mut client, mut station) = UnixStream::pair().unwrap();
-        station.write_all(partial).unwrap();
-        let result = read_call_reply(&mut client, frame_timeout);
-        assert!(
-            matches!(result, Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|error| matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)))
-        );
-    }
-}
 
 /// A retained receipt is scoped to the current immutable Unix binding.
 #[test]
 fn audit_receipt_requires_same_uid_and_core_and_live_binding() {
-    use super::{ActionAccess, AuditEntry, Binding, Config, Journal, Scope};
+    use super::{ActionAccess, AuditEntry, Binding, Config, Journal, LocalAccess, Scope};
     use std::collections::VecDeque;
     use std::path::PathBuf;
     use std::sync::Mutex;
@@ -176,4 +110,144 @@ access = [{core=79, scopes=["read"]}]"#,
     ] {
         assert!(parse(ambiguous).is_err(), "{ambiguous}");
     }
+}
+
+/// A pending selected-book read uses the real Unix frame and queued dispatch path. A controlled
+/// owner response holds it open until another socket's cancellation reaches that same owner.
+#[test]
+fn native_book_wait_leaves_status_and_cancel_independent() {
+    use super::{LocalAgent, Scope};
+    use moon_ai::mcp::test_support::HeldOwner;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::net::UnixStream;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+    use tokio::sync::oneshot;
+
+    const BOOK: &str = "market_book_observe";
+    const LIMIT: Duration = Duration::from_secs(2);
+    fn read(stream: &mut UnixStream) -> Value {
+        crate::api::read_frame_with_limit(stream, 256 * 1024).unwrap()
+    }
+    fn connect(path: &Path) -> UnixStream {
+        let stream = UnixStream::connect(path).unwrap();
+        stream.set_read_timeout(Some(LIMIT)).unwrap();
+        stream.set_write_timeout(Some(LIMIT)).unwrap();
+        stream
+    }
+    fn request(path: &Path, name: &str, arguments: Value) -> UnixStream {
+        let mut stream = connect(path);
+        assert_eq!(read(&mut stream)["ok"]["protocol"], 1);
+        let message =
+            serde_json::to_vec(&json!({"op":"call","name":name,"arguments":arguments})).unwrap();
+        stream
+            .write_all(&(message.len() as u32).to_be_bytes())
+            .unwrap();
+        stream.write_all(&message).unwrap();
+        stream
+    }
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let scratch =
+        Scratch(PathBuf::from("/tmp").join(format!("m77-{}-{nonce}", std::process::id())));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&scratch.0)
+        .unwrap();
+    let socket = scratch
+        .0
+        .join(moon_core::config::paths::STATION_LOCAL_AGENT_SOCKET_FILE);
+    let config =
+        |uid| toml::from_str(&format!("peer_uid={uid}\ncore=78\nscopes=['read']")).unwrap();
+    let uid = unsafe { libc::geteuid() };
+    let owner = HeldOwner::start();
+    let server = LocalAgent::start(config(uid), &scratch.0, owner.client()).unwrap();
+
+    let mut wait = request(
+        &socket,
+        BOOK,
+        json!({"core":"78","observation_id":"lease","after":"1","wait_ms":5000}),
+    );
+    let pending = owner.next(LIMIT);
+    assert_eq!(pending.name(), BOOK);
+    assert_eq!(pending.arguments()["after"], "1");
+    assert!(pending.check(Scope::Read, &[78]).is_ok());
+    let (ended, complete) = oneshot::channel();
+    assert!(pending.answer_later(78, async move {
+        complete.await?;
+        Ok(json!({"status":"cancelled"}))
+    }));
+
+    let mut status = request(
+        &socket,
+        "core_state",
+        json!({"core":"78","section":"status"}),
+    );
+    let status_call = owner.next(LIMIT);
+    assert_eq!(status_call.name(), "core_state");
+    assert!(status_call.check(Scope::Read, &[78]).is_ok());
+    assert!(status_call.answer(78, json!({"connection":"Ready"})));
+    assert_eq!(read(&mut status)["ok"]["connection"], "Ready");
+
+    let mut denied = request(
+        &socket,
+        "core_state",
+        json!({"core":"80","section":"status"}),
+    );
+    let denied_call = owner.next(LIMIT);
+    let refusal = denied_call.check(Scope::Read, &[80]).unwrap_err();
+    assert!(denied_call.refuse(refusal));
+    assert_eq!(read(&mut denied)["error"]["code"], "permission_denied");
+
+    let mut cancel = request(
+        &socket,
+        BOOK,
+        json!({"core":"78","observation_id":"lease","cancel":true}),
+    );
+    let cancel_call = owner.next(LIMIT);
+    assert_eq!(cancel_call.arguments()["cancel"], true);
+    assert!(cancel_call.check(Scope::Read, &[78]).is_ok());
+    assert!(cancel_call.answer(78, json!({"status":"cancelled"})));
+    ended.send(()).unwrap();
+    assert_eq!(read(&mut cancel)["ok"]["status"], "cancelled");
+    assert_eq!(read(&mut wait)["ok"]["status"], "cancelled");
+
+    // A saved chart can complete after the old native execution timer while its producer ticket
+    // is still making progress. Socket framing stays bounded once Station begins the reply.
+    let mut chart = request(
+        &socket,
+        "report_chart",
+        json!({"core":"78","report_uid":"33"}),
+    );
+    let queued = owner.next(LIMIT);
+    let (complete, reading) = oneshot::channel();
+    assert!(queued.answer_later(78, async move {
+        reading.await?;
+        Ok(json!({"status":"complete"}))
+    }));
+    std::thread::sleep(Duration::from_millis(10_100));
+    complete.send(()).unwrap();
+    assert_eq!(read(&mut chart)["ok"]["status"], "complete");
+
+    let mut idle = connect(&socket);
+    assert_eq!(read(&mut idle)["ok"]["protocol"], 1);
+    drop(server);
+    assert_eq!(idle.read(&mut [0]).unwrap(), 0);
+    let _wrong_peer =
+        LocalAgent::start(config(uid.wrapping_add(1)), &scratch.0, owner.client()).unwrap();
+    assert_eq!(
+        read(&mut connect(&socket))["error"]["code"],
+        "permission_denied"
+    );
+    assert!(owner.is_idle());
 }

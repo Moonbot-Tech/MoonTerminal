@@ -1,0 +1,64 @@
+# A core on this computer: its card in Settings, questions and failures.
+_version: 1
+
+# --- Names a new core gets ---
+local_core.name_demo: "演示"
+
+# --- The core card ---
+local_core.here: "在本机上"
+local_core.here_hint: "随 MoonTerminal 一起启动和关闭。"
+local_core.state.running: "运行中"
+local_core.state.stopped: "未运行"
+local_core.state.silent: "已启动，尚未响应"
+local_core.state.starting: "正在启动…"
+local_core.state.stopping: "正在停止…"
+local_core.state.restarting: "正在重启…"
+local_core.state.removing: "正在删除内核…"
+local_core.start: "启动"
+local_core.stop: "停止…"
+
+# --- Questions before a stop and a removal ---
+local_core.ask_stop.title: "停止内核“%{name}”？"
+local_core.ask_stop.body: "内核会取消入场单并关闭。再次启动之前，策略不会运行。下次打开终端时，它会自动启动。"
+local_core.ask_stop.confirm: "停止"
+local_core.ask_remove.body: "内核“%{name}”将停止，并连同其设置、交易所密钥和交易历史一起从本机删除，无法恢复。终端中的报告会保留。"
+local_core.holds.positions: "未平仓位：%{n}（%{coins}）。内核停止后无人看管。"
+local_core.holds.orders: "活动订单：%{n}。"
+local_core.holds.unknown: "终端未连接到内核，无法得知是否有仓位或订单。"
+
+# --- Closing the terminal ---
+local_core.quit.body: "整个终端及其图表窗口都会关闭。本机内核会停止，服务器上的内核继续运行。窗口布局会在下次启动时恢复。"
+local_core.quit.positions: "本机内核有未平仓位：%{n}（%{coins}）。它会随终端一起停止，终端关闭期间无人看管。"
+local_core.quit.unseen: "终端未连接到本机内核（%{names}），无法得知是否有未平仓位。内核会随终端一起停止。"
+local_core.quit.stopping: "正在停止内核…"
+local_core.quit.stopping_note: "内核正在取消订单并保存数据。终端会自动关闭。"
+local_core.quit.goes_on: "如果现在关闭终端，内核会继续独立运行。"
+
+# --- A core taken out of the settings, and stopped for that ---
+local_core.left.title: "内核“%{name}”已停止"
+local_core.left.body: "它已从内核列表中删除，或其密钥或地址已更改，因此终端将其停止。"
+local_core.left.positions: "根据最后的数据，它有未平仓位：%{n}（%{coins}）。现在无人看管。"
+local_core.left.unseen: "终端当时未连接到它，不知道是否还有未平仓位。"
+local_core.left.failed: "内核“%{name}”未能停止"
+local_core.left.runs_on: "它已从内核列表中删除，或其密钥或地址已更改，但尚未关闭。请等几分钟。如果任务管理器中仍有 MoonBot.exe，请在那里结束它。内核文件夹：%{folder}"
+
+# --- What did not work, and what to do next ---
+local_core.failed.start: "内核未能启动"
+local_core.failed.stop: "内核未能停止"
+local_core.failed.remove: "内核未能删除"
+local_core.error.unsupported: "本机内核需要 Windows。"
+local_core.error.download: "内核下载失败。请检查网络后重试。（%{reason}）"
+local_core.error.checksum: "下载的文件未通过校验，内核未安装。请重试。"
+local_core.error.package: "内核文件已损坏。请重试；如仍无效，请更新终端。"
+local_core.error.disk_full: "磁盘已满。请释放空间后重试。"
+local_core.error.blocked: "杀毒软件或 Windows 防护拦截了 MoonBot.exe。请在其中放行后重试。"
+local_core.error.no_port: "没有可供内核使用的空闲端口（UDP 5101–5199）。请关闭不需要的程序后重试。"
+local_core.error.port_taken: "端口 %{port} 被其他程序占用。请重试：内核会改用其他端口。"
+local_core.error.config: "内核无法打开自己的设置，已关闭。请删除后重新安装。"
+local_core.error.exited: "内核启动后立即关闭（代码 %{code}）。请重试；如仍无效，请删除后重新安装。"
+local_core.error.not_listening: "内核已运行，但尚未响应。请等一分钟后重试。"
+local_core.error.still_running: "内核仍在关闭。请等一分钟后重试。"
+local_core.error.out_of_reach: "内核以管理员身份运行，终端无法控制它。请自行关闭后重试。"
+local_core.error.bad_key: "无法读取设置中的内核密钥。请删除内核并重新安装。"
+local_core.error.refused: "Windows 拒绝了操作：%{reason} 请重试。"
+local_core.error.not_saved: "终端设置未保存：%{reason}。请重试。"

@@ -64,6 +64,13 @@ pub struct CoreSession {
     handle: FeedHandle,
 }
 
+impl CoreSession {
+    /// Whether the user lets this core's log into the process (`FeedHandle::log_kept`).
+    pub(crate) fn keeps_log(&self) -> bool {
+        self.handle.log_kept
+    }
+}
+
 /// Return a process-stable hash of the server fields that require a feed-thread restart.
 ///
 /// The name, group, market, color, link, and size fields are excluded because they can be updated

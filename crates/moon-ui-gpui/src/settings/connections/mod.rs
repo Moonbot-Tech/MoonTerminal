@@ -16,6 +16,7 @@ mod core_menu;
 mod cores;
 mod endpoints;
 mod entries;
+mod local;
 mod page;
 mod tab;
 pub(crate) mod table;
@@ -26,6 +27,9 @@ mod tests;
 // The same group → exchange → core tree, reused by Settings → Storage's "Data by core" list.
 pub(in crate::settings) use columns::{CONN_INDENT_MARGIN, CONN_INDENT_PAD, CONN_TABLE_INSET};
 pub(in crate::settings) use entries::{EntryLabels, flatten_entries};
+pub(in crate::settings) use local::LocalWatch;
+// The question before the terminal closes names positions the same way.
+pub(crate) use local::coins_text;
 pub(in crate::settings) use tab::{
     ServerRowMeta, group_count, group_icon, group_name, group_pill, sorted_group_rows,
     subsection_header_row,

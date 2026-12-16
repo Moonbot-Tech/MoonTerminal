@@ -12,6 +12,7 @@
 //! [`render`] owns the tab bar, header, body, and Save footer, [`apply`] owns persistence and
 //! activation, and [`common`] provides the shared UI and draft-binding helpers re-exported below.
 
+pub(crate) mod ai_access;
 mod apply;
 mod badges;
 mod common;
@@ -49,10 +50,9 @@ use moon_ui::{
 use rust_i18n::t;
 
 use crate::Backend;
+use crate::controls::language_picker::{LanguageState, language_state};
 use crate::media::icons::IconSet;
-use moon_core::config::{
-    AppConfig, CoreSortMode, GroupConfig, Language, LiveScope, Notation, UiThemeMode,
-};
+use moon_core::config::{AppConfig, CoreSortMode, GroupConfig, LiveScope, Notation, UiThemeMode};
 use moon_core::db::valuation::ValuationMode;
 use moon_core::market::MarketDataMode;
 use moon_core::session::CoreId;
@@ -69,6 +69,7 @@ const SETTINGS_HEADER_H: f32 = 30.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Tab {
     Cores,
+    AiAccess,
     TgBot,
     TgNotify,
     TgMessages,
@@ -77,7 +78,6 @@ pub(crate) enum Tab {
     StCores,
     StTape,
     StMaint,
-    StMcp,
     Appearance,
     Lines,
     Badges,
@@ -92,6 +92,7 @@ impl Tab {
     /// Every page in navigation order.
     pub(crate) const ALL: [Tab; 18] = [
         Tab::Cores,
+        Tab::AiAccess,
         Tab::TgBot,
         Tab::TgNotify,
         Tab::TgMessages,
@@ -100,7 +101,6 @@ impl Tab {
         Tab::StCores,
         Tab::StTape,
         Tab::StMaint,
-        Tab::StMcp,
         Tab::Appearance,
         Tab::Lines,
         Tab::Badges,
@@ -115,6 +115,7 @@ impl Tab {
     fn id(self) -> &'static str {
         match self {
             Tab::Cores => "cores",
+            Tab::AiAccess => "ai-access",
             Tab::TgBot => "tg-bot",
             Tab::TgNotify => "tg-notify",
             Tab::TgMessages => "tg-msg",
@@ -123,7 +124,6 @@ impl Tab {
             Tab::StCores => "st-cores",
             Tab::StTape => "st-tape",
             Tab::StMaint => "st-maint",
-            Tab::StMcp => "st-mcp",
             Tab::Appearance => "appearance",
             Tab::Lines => "lines",
             Tab::Badges => "badges",
@@ -139,6 +139,7 @@ impl Tab {
     fn title(self) -> String {
         match self {
             Tab::Cores => t!("settings.page.cores.title"),
+            Tab::AiAccess => t!("ai_access.title"),
             Tab::TgBot => t!("settings.page.tg_bot.title"),
             Tab::TgNotify => t!("settings.page.tg_notify.title"),
             Tab::TgMessages => t!("settings.page.tg_msg.title"),
@@ -147,7 +148,6 @@ impl Tab {
             Tab::StCores => t!("settings.page.st_cores.title"),
             Tab::StTape => t!("settings.page.st_tape.title"),
             Tab::StMaint => t!("settings.page.st_maint.title"),
-            Tab::StMcp => t!("station_mcp.title"),
             Tab::Appearance => t!("settings.page.appearance.title"),
             Tab::Lines => t!("settings.page.lines.title"),
             Tab::Badges => t!("settings.page.badges.title"),
@@ -164,6 +164,7 @@ impl Tab {
     fn desc(self) -> String {
         match self {
             Tab::Cores => t!("settings.page.cores.desc"),
+            Tab::AiAccess => t!("ai_access.read_only"),
             Tab::TgBot => t!("settings.page.tg_bot.desc"),
             Tab::TgNotify => t!("settings.page.tg_notify.desc"),
             Tab::TgMessages => t!("settings.page.tg_msg.desc"),
@@ -172,7 +173,6 @@ impl Tab {
             Tab::StCores => t!("settings.page.st_cores.desc"),
             Tab::StTape => t!("settings.page.st_tape.desc"),
             Tab::StMaint => t!("settings.page.st_maint.desc"),
-            Tab::StMcp => t!("station_mcp.description"),
             Tab::Appearance => t!("settings.page.appearance.desc"),
             Tab::Lines => t!("settings.page.lines.desc"),
             Tab::Badges => t!("settings.page.badges.desc"),
@@ -189,6 +189,7 @@ impl Tab {
     fn keywords(self) -> String {
         match self {
             Tab::Cores => t!("settings.page.cores.keywords"),
+            Tab::AiAccess => t!("ai_access.keywords"),
             Tab::TgBot => t!("settings.page.tg_bot.keywords"),
             Tab::TgNotify => t!("settings.page.tg_notify.keywords"),
             Tab::TgMessages => t!("settings.page.tg_msg.keywords"),
@@ -197,7 +198,6 @@ impl Tab {
             Tab::StCores => t!("settings.page.st_cores.keywords"),
             Tab::StTape => t!("settings.page.st_tape.keywords"),
             Tab::StMaint => t!("settings.page.st_maint.keywords"),
-            Tab::StMcp => t!("station_mcp.keywords"),
             Tab::Appearance => t!("settings.page.appearance.keywords"),
             Tab::Lines => t!("settings.page.lines.keywords"),
             Tab::Badges => t!("settings.page.badges.keywords"),
@@ -213,11 +213,9 @@ impl Tab {
     /// Navigation group the page is listed under.
     fn group(self) -> NavGroup {
         match self {
-            Tab::Cores => NavGroup::Connections,
+            Tab::Cores | Tab::AiAccess => NavGroup::Connections,
             Tab::TgBot | Tab::TgNotify | Tab::TgMessages | Tab::TgCore => NavGroup::Telegram,
-            Tab::StOverview | Tab::StCores | Tab::StTape | Tab::StMaint | Tab::StMcp => {
-                NavGroup::Station
-            }
+            Tab::StOverview | Tab::StCores | Tab::StTape | Tab::StMaint => NavGroup::Station,
             Tab::Appearance | Tab::Lines | Tab::Badges => NavGroup::Appearance,
             Tab::Hotkeys => NavGroup::Control,
             Tab::General | Tab::Security | Tab::Storage | Tab::Sounds => NavGroup::Common,
@@ -231,14 +229,12 @@ impl Tab {
     pub(crate) fn save_mode(self, station: bool) -> SaveMode {
         match self {
             // TgCore's settings live in the core itself, not in the terminal's config.
-            Tab::StOverview
-            | Tab::StCores
-            | Tab::StTape
-            | Tab::StMaint
-            | Tab::StMcp
-            | Tab::TgCore => SaveMode::Remote,
+            Tab::StOverview | Tab::StCores | Tab::StTape | Tab::StMaint | Tab::TgCore => {
+                SaveMode::Remote
+            }
             Tab::TgBot | Tab::TgMessages | Tab::TgNotify if station => SaveMode::Remote,
-            Tab::Storage | Tab::Sounds | Tab::TgNotify => SaveMode::Live,
+            // While the station is the chosen way, the page itself says Remote.
+            Tab::AiAccess | Tab::Storage | Tab::Sounds | Tab::TgNotify => SaveMode::Live,
             Tab::Cores
             | Tab::Appearance
             | Tab::Lines
@@ -466,7 +462,7 @@ pub struct SettingsView {
     /// Interface-theme selector for the General tab.
     theme_mode: Entity<MoonSelectState<UiThemeMode>>,
     /// Language selector for the General tab.
-    lang: Entity<MoonSelectState<Language>>,
+    lang: Entity<LanguageState>,
     /// Quote-money conversion selector for the General tab.
     valuation: Entity<MoonSelectState<ValuationMode>>,
     /// Live-scope selector for the General tab's charts section (#688).
@@ -507,6 +503,8 @@ pub struct SettingsView {
     next_row_key: u64,
     /// Core and captured ownership form of the open server-command context menu.
     core_menu_open: Option<(u64, crate::backend::core_cmds::MenuForm)>,
+    /// The watch over the core on this computer whose card is shown.
+    local_watch: Option<connections::LocalWatch>,
     /// The backend's count of rows changed outside this window, as the Connections fields last
     /// showed it (`Backend::servers_changed_outside`).
     servers_changed_seen: u64,
@@ -539,6 +537,8 @@ pub struct SettingsView {
     /// Telegram tab editor; see [`telegram`].
     telegram: telegram::TelegramEd,
     mcp: station_mcp::McpEd,
+    /// AI access through this computer; see [`ai_access`].
+    ai: ai_access::AiPage,
 }
 
 impl SettingsView {
@@ -597,6 +597,7 @@ impl SettingsView {
         let security_ed = security::build(&backend, window, cx);
         let telegram_ed = telegram::build(&backend, window, cx);
         let mcp = station_mcp::McpEd::new(window, cx);
+        let ai = ai_access::AiPage::new(window, cx);
 
         // The zoom slider reinstalls the draft theme only on release; dragging keeps its percentage caption live.
         let ui_zoom = general::build_zoom(&backend, cx);
@@ -692,28 +693,15 @@ impl SettingsView {
             },
         )
         .detach();
-        let lang_items = Language::ALL
-            .iter()
-            .map(|l| MoonSelectItem::new(*l, l.label()))
-            .collect::<Vec<_>>();
-        let lang_idx = Language::ALL
-            .iter()
-            .position(|l| *l == cur_lang)
-            .unwrap_or(0);
-        let lang = cx
-            .new(|cx| MoonSelectState::new(lang_items, Some(IndexPath::new(lang_idx)), window, cx));
-        cx.subscribe(&lang, |this, _e, ev: &MoonSelectEvent<Language>, cx| {
-            if let MoonSelectEvent::Confirm(Some(language)) = ev {
-                let language = *language;
-                this.backend.update(cx, |b, bcx| {
-                    if let Some(p) = b.preview.as_mut() {
-                        p.language = language;
-                        bcx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
+        let picked = |this: &mut Self, language, cx: &mut Context<Self>| {
+            this.backend.update(cx, |b, bcx| {
+                if let Some(p) = b.preview.as_mut() {
+                    p.language = language;
+                    bcx.notify();
+                }
+            });
+        };
+        let lang = language_state(cur_lang, picked, window, cx);
 
         // Quote-money conversion. It lives here rather than on the Report or Analytics toolbars
         // because it is an expert setting almost nobody should touch: the default answers "what was
@@ -900,6 +888,8 @@ impl SettingsView {
             if this.mcp.settle(backend.read(cx).station.mcp.as_ref()) {
                 cx.notify();
             }
+            // The way AI clients go, or the station itself, may have changed.
+            this.ai_page_sync(cx);
             let b = backend.read(cx);
             let sig = settings_sig(b);
             // The dirty flag is a SECOND repaint trigger, not a consequence of the first:
@@ -1000,6 +990,7 @@ impl SettingsView {
             picking: None,
             conn_selected: None,
             core_menu_open: None,
+            local_watch: None,
             servers_changed_seen,
             last_sig: initial_sig,
             draft_dirty: initial_dirty,
@@ -1020,6 +1011,7 @@ impl SettingsView {
             security: security_ed,
             telegram: telegram_ed,
             mcp,
+            ai,
         }
     }
 }
@@ -1089,8 +1081,14 @@ fn settings_sig(b: &Backend) -> u64 {
     b.telegram.revision.hash(&mut h);
     // The station job's progress lives in the backend (the Station tab).
     b.station.revision.hash(&mut h);
+    // AI access and its switch between the station and this terminal, which end on their own.
+    b.config.ai_access.enabled.hash(&mut h);
+    b.ai_switching().hash(&mut h);
+    b.ai_switch_problem().hash(&mut h);
     // So does a key change, and the core card shows how it stands.
     b.key_changes.revision.hash(&mut h);
+    // And what is being done with a core on this computer.
+    b.local_cores.revision.hash(&mut h);
     cfg.telegram.token.is_empty().hash(&mut h);
     cfg.telegram.authorized_chat_ids.hash(&mut h);
     cfg.telegram.owner_chat_id.hash(&mut h);
@@ -1236,11 +1234,12 @@ fn canonical_groups(cfg: &AppConfig) -> Vec<GroupConfig> {
 /// transport mode "no changes". Distinct from `AppConfig::structural_sig`, which neutralizes
 /// exactly the presentation fields the Connections tab edits.
 ///
-/// Three `AppConfig` fields are deliberately EXCLUDED, named here so the `theme_contract`
+/// Four `AppConfig` fields are deliberately EXCLUDED, named here so the `theme_contract`
 /// exhaustiveness test can see them and so a reader knows the omission was a decision:
 /// `next_uid` moves only inside `save`, which then writes the same candidate into both the draft
 /// and the saved config; `settings_unreadable` and `chart_core_remap_needed` are runtime flags no
-/// tab edits. Every other field is covered.
+/// tab edits; `ai_access` is never a draft, because its setter (`Backend::change_ai_access`) writes
+/// the saved config and the open draft together. Every other field is covered.
 ///
 /// Args:
 ///     cfg: Saved config or live draft; both sides go through this identically.
@@ -1382,7 +1381,7 @@ fn page_sig(cfg: &AppConfig, tab: Tab) -> Option<u64> {
         | Tab::StCores
         | Tab::StTape
         | Tab::StMaint
-        | Tab::StMcp
+        | Tab::AiAccess
         | Tab::Security
         | Tab::Storage
         | Tab::Sounds => return None,
@@ -1475,7 +1474,8 @@ fn nav_counts(b: &Backend) -> nav::NavCounts {
 #[cfg(test)]
 mod tests;
 
-/// Open Settings on its default tab, in a separate OS window backed by a live-preview draft.
+/// Open Settings in a separate OS window backed by a live-preview draft, for a control that names no
+/// page: a new window starts on the Cores page, an open one is only brought forward.
 ///
 /// Args:
 ///     backend: Application state the window edits through its preview.
@@ -1488,21 +1488,19 @@ pub fn open(
     owner_display: Option<DisplayId>,
     cx: &mut App,
 ) {
-    open_on_tab(backend, owner, owner_display, Tab::Cores, cx);
+    show(backend, owner, owner_display, None, cx);
 }
 
 /// Open the settings window on a named tab, for a control that sends the trader somewhere precise.
 ///
-/// An ALREADY open window is only brought forward, not re-tabbed: its draft state belongs to
-/// whatever the trader was doing in it, and switching the page under them would lose their place.
-/// If a draft exists without a usable window, opening is ignored so two windows cannot share one
-/// draft.
+/// An open window goes to that page as a click in its sidebar would: the draft is one for all pages,
+/// so nothing unsaved is lost.
 ///
 /// Args:
 ///     backend: Application state the window edits through its preview.
-///     owner: Window this one belongs to, for placement.
+///     owner: Window this one belongs to: it closes with it.
 ///     owner_display: Display the owner sits on.
-///     tab: Tab to select when the window is created.
+///     tab: Tab to show.
 ///     cx: Application context.
 pub fn open_on_tab(
     backend: Entity<Backend>,
@@ -1511,13 +1509,30 @@ pub fn open_on_tab(
     tab: Tab,
     cx: &mut App,
 ) {
-    if let Some(handle) = backend.read(cx).settings_window
-        && handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
-    {
-        return;
+    show(backend, owner, owner_display, Some(tab), cx);
+}
+
+/// [`open`], or [`open_on_tab`] with a `tab`. If a draft exists without a usable window, opening is
+/// ignored so two windows cannot share one draft.
+fn show(
+    backend: Entity<Backend>,
+    owner: Option<AnyWindowHandle>,
+    owner_display: Option<DisplayId>,
+    tab: Option<Tab>,
+    cx: &mut App,
+) {
+    if let Some(handle) = backend.read(cx).settings_window {
+        let shown = handle.update(cx, |root, window, cx| {
+            window.activate_window();
+            if let (Some(tab), Ok(view)) = (tab, root.view().clone().downcast::<SettingsView>()) {
+                view.update(cx, |view, cx| view.show_page(tab, cx));
+            }
+        });
+        if shown.is_ok() {
+            return;
+        }
     }
+    let tab = tab.unwrap_or(Tab::Cores);
     if backend.read(cx).preview.is_some() {
         return;
     }

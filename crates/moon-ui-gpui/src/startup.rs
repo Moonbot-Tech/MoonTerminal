@@ -562,7 +562,10 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
         None
     } else {
         match instance::acquire()? {
-            instance::Acquire::Primary(guard) => Some(guard),
+            instance::Acquire::Primary(guard) => {
+                crate::update::sweep_finished_transactions();
+                Some(guard)
+            }
             // GPU options cannot reach a renderer that already runs. `acquire` has already
             // brought the running window forward; the options are not applied to it, and this
             // launch says so and fails with the same code as every other refused GPU option.
@@ -988,6 +991,7 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
 }
 
 mod action_buttons_migration;
+pub(crate) mod ai_client;
 mod book_width_migration;
 mod boot;
 mod fixture;
@@ -997,6 +1001,7 @@ mod lines_migration;
 #[cfg(any(unix, test))]
 mod open_file_limit;
 mod path_visibility_migration;
+pub(crate) mod session_end;
 mod strategy_filters_migration;
 mod unlock;
 

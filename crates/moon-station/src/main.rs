@@ -43,6 +43,11 @@
 //! `moon-station capabilities` prints supported config fields without opening files or feeds,
 //! so the helper can negotiate a first push even before the station has started.
 //!
+//! `moon-station agent` and `moon-station mcp-stdio` are the local channel's clients
+//! (`moon_ai::mcp::local`): one JSON command per run, and the MCP server an AI client starts as a
+//! program. The station opens the channel for the one Unix user `[local_agent]` names
+//! (`local_agent.rs`).
+//!
 //! Signals: SIGTERM (and SIGINT) stop it cleanly — the tape recorder files what it drained before
 //! the process exits; the report replica and the order traces need no such step, the replica
 //! resuming from its last committed checkpoint and the traces backfilled at the next start.
@@ -63,7 +68,6 @@ mod host;
 mod linux;
 #[cfg(target_os = "linux")]
 mod local_agent;
-mod mcp;
 mod pull;
 mod release;
 mod signals;
@@ -76,6 +80,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use moon_ai::mcp;
 use moon_core::session::SessionManager;
 use moon_core::station_api::{Answer, BotStatus, ListedCore, Reply, Request, Status};
 
@@ -105,6 +110,8 @@ fn main() -> anyhow::Result<()> {
         // `[mcp] tunnel_id` and an `[mcp]` without `public_url`: an older binary refuses both
         // (`deny_unknown_fields`, a required `public_url`) and would not start at all.
         println!("mcp_tunnel=yes");
+        // `moon-station mcp-stdio`, the server an AI client on this machine starts as a program.
+        println!("mcp_stdio=yes");
         // The bot languages this binary parses. A terminal writes `[telegram] language` only
         // from this list: a code this binary does not know fails the whole config
         // (`cores::telegram`), so a newer terminal's language must not reach an older station.
@@ -116,9 +123,19 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("ctl") {
         return api::ctl(std::env::args().skip(2));
     }
-    #[cfg(target_os = "linux")]
+    // The local channel's clients: no log, no data root, no credentials. They are built on every
+    // system; the station itself opens the channel on Linux alone, so elsewhere they need --socket.
     if std::env::args().nth(1).as_deref() == Some("agent") {
-        std::process::exit(local_agent::cli(std::env::args().skip(2))?);
+        std::process::exit(mcp::local::agent(
+            &local_program(),
+            std::env::args().skip(2),
+        )?);
+    }
+    if std::env::args().nth(1).as_deref() == Some("mcp-stdio") {
+        std::process::exit(mcp::local::mcp_stdio(
+            &local_program(),
+            std::env::args().skip(2),
+        )?);
     }
     // The root updater's download: no log, no data root — one release found, fetched, checked.
     if std::env::args().nth(1).as_deref() == Some("release-fetch") {
@@ -138,9 +155,9 @@ fn main() -> anyhow::Result<()> {
     );
     let (diag_cfg, diag_err) = moon_core::diagnostics::init();
     // The terminal's base filter raises only its own crates to `info`; the station's startup,
-    // tape-window and minute status lines come from this one.
+    // tape-window and minute status lines, and the AI access log, come from these.
     let filter = format!(
-        "{},moon_station=info",
+        "{},moon_station=info,moon_ai=info",
         moon_core::diagnostics::filter_string(&diag_cfg)
     );
     if let Err(e) = moon_core::applog::install(&filter) {
@@ -452,6 +469,18 @@ fn main() -> anyhow::Result<()> {
         if feed_wakes.try_recv().is_err() {
             std::thread::park_timeout(cadence);
         }
+    }
+}
+
+/// How the local clients name this program and reach the running service.
+fn local_program() -> mcp::local::Program {
+    mcp::local::Program {
+        name: "moon-station",
+        endpoint: Path::new(moon_core::station_api::SERVICE_SOCKET)
+            .with_file_name(moon_core::config::paths::STATION_LOCAL_AGENT_SOCKET_FILE),
+        absent: "MoonStation does not answer: it is not running, or its configuration has no [local_agent] section.",
+        outdated: "The running MoonStation is older than mcp-stdio: update the station and restart it.",
+        about: mcp::Words::STATION.about,
     }
 }
 

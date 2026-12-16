@@ -451,7 +451,7 @@ impl TgHost for StationHost<'_> {
 
     /// The station's one `klines.sqlite` handle, shared with the MCP's `market_candles`.
     fn candle_cache(&self) -> Option<moon_tg::CandleCacheOpener> {
-        Some(Box::new(crate::mcp::candle_cache))
+        Some(Box::new(moon_ai::mcp::candle_cache))
     }
 
     fn config(&self) -> &AppConfig {

@@ -154,6 +154,7 @@ fn a_taken_name_gets_the_first_free_number() {
 fn job(phase: NewPhase) -> Option<NewJob> {
     Some(NewJob {
         phase,
+        local: false,
         lines: Vec::new(),
         status: None,
         exchanges: Vec::new(),

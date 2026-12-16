@@ -16,8 +16,11 @@ feature — a row in the map, a new user word — a row in the dictionary.
    core_move (a core moved onto a Linux server: steps and outcomes),
    core_cmds (a Linux core's server commands: the right-click menu, the login banner, the Core
    commands window and its results),
-   connect_wizard (the connect wizard: a new core, a move, a core by its key, Moonbot for Windows),
-   station_mcp (the Station's AI access: HTTPS setup, per-core AI permissions, consent and the
+   connect_wizard (the connect wizard: a core on this computer, a new core, a move, a core by its
+   key, Moonbot for Windows),
+   local_core (a core on this computer: its card in Settings, questions and failures),
+   ai_access (the AI access page: AI applications on this computer, the choice between it and the
+   Station), station_mcp (the Station's part of it: HTTPS setup, per-core AI permissions, consent and the
    change log), auto_figures (the chart's auto figures: the row popup and the row editor;
    `auto_figures_chart` — their captions, hover card and line menu on the chart), dialogs, crowd,
    assets, trade_window, station, telegram and telegram_*; also common, general, errors, tables,
@@ -47,6 +50,9 @@ feature — a row in the map, a new user word — a row in the dictionary.
 - `crates/moon-tg` — Telegram bot reports, navigation and Mini App routes,
   shared by the terminal and the station through `TgHost`; transport stays in
   `moon-core::telegram`.
+- `crates/moon-ai` — AI access to the cores, run by a host (the station today): tools and their
+  dispatch, owner consent, HTTPS and the OpenAI tunnel, and the local channel with the `agent`
+  command and the `mcp-stdio` server for AI clients on the same computer.
 - `crates/moon-station` — headless server: report replication, order traces,
   trade tape and market-price recording, the strategy version archive (Account profile), optional
   Telegram bot/Mini App hosting, and an optional MCP service that lets an owner-approved AI client
@@ -207,7 +213,11 @@ core updates from the terminal (multi-select, a named build).
 
 **Connections**: a core = key + address, core colour, MoonProto transport mode
 per-core (a hint for “the one that works” from the user's bots' experience),
-servers.enc bound to the machine, moved with a password. The connect wizard installs a new core
+servers.enc bound to the machine, moved with a password. On Windows the connect wizard can put a core on this computer (Demo mode by
+default); it starts and closes with the terminal, and its card shows whether it runs and starts, stops
+or deletes it.
+It stays hidden until a package is published. On the way to any new core the wizard offers to connect
+an AI application found on this computer. The wizard also installs a new core
 on a rented Linux server — optionally in Demo mode: Moonbot's demo account in the emulator, no
 exchange keys of the user's needed, keys can be added later — moves a core onto one, or connects
 a running Linux core over SSH by selecting its instance, or an existing Moonbot core by its key, step by step (port, Moon Proto window, key); a new core's
@@ -267,8 +277,17 @@ included — on the Connections tree; delete them per core, a connected core's
 reports download again), one instance per install folder, FireTest
 (`chart-smoke`) — the built-in chart bench.
 
-**AI access (Station)**: Settings → Station → AI access sets up trusted HTTPS on the server and
-gives the address to paste into Claude as an MCP connector. ChatGPT does not connect to a server by
+**AI access**: Settings → Connections → AI access. One switch lets AI applications on this computer
+read the cores while MoonTerminal is open; reading only, trading and settings stay with the user. The
+page lists the applications it finds (Claude Desktop, Claude Code, ChatGPT / Codex, Gemini, Grok
+Build, Cursor, VS Code, LM Studio) with Connect, what is left to do in each and when it last read the
+cores; any other one is connected by hand with the text, path and command under "Another
+application". Single cores can be kept from AI under "AI sees all cores". With a Station set up the
+page starts with a choice, through the Station or through this computer, never both; switching to this
+computer revokes the Station's AI clients and happens only once the Station has confirmed it.
+
+**AI access through the Station**: the same page, with "Through the Station" chosen, sets up trusted
+HTTPS on the server and gives the address to paste into Claude as an MCP connector. ChatGPT does not connect to a server by
 IP address, so it has its own ChatGPT box: the owner creates a tunnel and a key with the Tunnels
 permission in OpenAI Platform, pastes both there and presses Connect ChatGPT; the station then
 reaches OpenAI through its built-in tunnel client with no open port, and the box shows whether the
@@ -280,6 +299,10 @@ selected core, strategies, trading and settings on the cores ticked; a client's 
 from its card, access is revoked per client or all at once, and the change log records every
 applied action and every permission change made from a client's card (reads show only as the last
 contact time).
+
+An AI client running on the station's own server needs neither HTTPS nor a code: with
+`[local_agent]` in `station.toml`, `moon-station mcp-stdio` gives the named Linux user the same tools
+over stdio, and `moon-station agent` gives them to scripts (`docs/STATION_LOCAL_AGENT.md`).
 
 **Your own sounds**: the `sounds/` folder next to the exe (on macOS — in the data directory),
 drop a `.wav` — it appears in every sound list (strategies, trade

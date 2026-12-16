@@ -141,6 +141,44 @@ pub(crate) fn render_image_bgra(
     Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
 }
 
+/// Rasterize an SVG into a square of `px` pixels in the layout [`render_image_bgra`] expects.
+///
+/// The longest edge is fitted and the rest CENTRED: the shipped files are square, but a replacement
+/// dropped beside the executable need not be, and scaling one axis to fill would distort a mark while
+/// anchoring it top-left would hang it off centre in its row.
+///
+/// Args:
+///     bytes: The SVG.
+///     px: Edge of the square, in texture pixels.
+///
+/// Returns:
+///     Straight-alpha BGRA bytes, or why there are none.
+pub(crate) fn rasterize_svg(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
+    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())
+        .map_err(|error| format!("unparsable SVG: {error}"))?;
+    let size = tree.size();
+    let longest = size.width().max(size.height());
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(px, px)
+        .filter(|_| longest > 0.0)
+        .ok_or("an empty picture")?;
+    let scale = px as f32 / longest;
+    let offset_x = (px as f32 - size.width() * scale) * 0.5;
+    let offset_y = (px as f32 - size.height() * scale) * 0.5;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_translate(offset_x, offset_y).pre_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    // resvg paints premultiplied RGBA; GPUI takes straight-alpha BGRA, the same layout the PNG
+    // loaders produce. Demultiplying here rather than in the renderer keeps one convention.
+    let mut bgra = Vec::with_capacity((px * px * 4) as usize);
+    for pixel in pixmap.pixels() {
+        let color = pixel.demultiply();
+        bgra.extend_from_slice(&[color.blue(), color.green(), color.red(), color.alpha()]);
+    }
+    Ok(bgra)
+}
+
 /// Decode a PNG into the layout [`render_image_bgra`] expects.
 ///
 /// Args:

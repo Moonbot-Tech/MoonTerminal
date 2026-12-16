@@ -8,7 +8,8 @@ permissions:
 #   Tests        — `cargo nextest run --workspace` plus doc-tests. Blocking: a red suite is a red PR.
 #   Clippy       — `cargo clippy --workspace --all-targets --locked -- -D warnings`. Blocking.
 #   Station      — the headless station for Linux (static musl): build, test and clippy of
-#                  `moon-station` on the target it ships for. Blocking.
+#                  `moon-station`, and of the `moon-ai` service inside it, on the target it ships
+#                  for. Blocking.
 #   Audit        — cargo-deny over the committed lockfile. Blocking.
 #   Tour         — deterministic interactive and AI documentation. Blocking.
 #   Fmt          — `cargo fmt --all -- --check`. Blocking.
@@ -234,11 +235,12 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      # A bin-only package has no doc-tests; nextest runs its entire test set.
+      # `moon-ai` is the AI access service the station hosts. Neither package has doc-tests here:
+      # one is bin-only, and the workspace job runs the other's.
       - name: Test the station
-        run: cargo nextest run -p moon-station --profile ci --locked --target x86_64-unknown-linux-musl
+        run: cargo nextest run -p moon-station -p moon-ai --profile ci --locked --target x86_64-unknown-linux-musl
       - name: Lint the station
-        run: cargo clippy -p moon-station --all-targets --locked --target x86_64-unknown-linux-musl -- -D warnings
+        run: cargo clippy -p moon-station -p moon-ai --all-targets --locked --target x86_64-unknown-linux-musl -- -D warnings
 
   audit:
     name: Dependency audit (cargo-deny)

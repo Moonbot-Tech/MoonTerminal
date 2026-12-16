@@ -1,8 +1,8 @@
 //! The station's mode, pinned in source (`docs-internal/STATION.md` §3.1).
 //!
 //! What the station may ask a core is decided by which calls exist in its code, so the guard reads
-//! the code: the station crate itself, the bot and Mini App it runs (`moon-tg`, shared with the
-//! terminal), the tape recorder, and the narrow client that recorder owns. A red test here is a
+//! the code: the station crate itself, the AI access service it runs (`moon-ai`), the bot and Mini
+//! App (`moon-tg`, shared with the terminal), the tape recorder, and the narrow client that recorder owns. A red test here is a
 //! station that can now do something it was never meant to — subscribe to every market, trade
 //! outside the Mini App's commands or the MCP authorization bridge, or hold a raw `MoonClient`.
 //!
@@ -26,7 +26,7 @@ fn capabilities_are_available_without_config_credentials_or_a_running_service() 
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap().trim(),
-        "core_endpoint_override=yes\nmcp_https=yes\nmcp_tunnel=yes\nlanguages=ru,en,es,uk,tr,pt,vi,zh"
+        "core_endpoint_override=yes\nmcp_https=yes\nmcp_tunnel=yes\nmcp_stdio=yes\nlanguages=ru,en,es,uk,tr,pt,vi,zh"
     );
 }
 
@@ -138,8 +138,12 @@ fn sources(dir: &str) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
+/// The station's own crate and the AI access service it hosts: one reach to the cores between them,
+/// so every rule on the station's code holds in both.
 fn station_sources() -> Vec<(PathBuf, String)> {
-    sources("crates/moon-station/src")
+    let mut all = sources("crates/moon-station/src");
+    all.extend(sources("crates/moon-ai/src"));
+    all
 }
 
 /// The bot and the Mini App the station runs: its code is the station's as much as the terminal's.
@@ -211,11 +215,11 @@ const TG_HOST_SESSION_CALLS: [&str; 2] = ["panic_sell_market", "store"];
 #[test]
 fn the_station_calls_only_its_share_of_the_session() {
     let tg_host = workspace().join("crates/moon-station/src/tg.rs");
-    let mcp_bridge = workspace().join("crates/moon-station/src/mcp/bridge.rs");
-    let mcp_capture = workspace().join("crates/moon-station/src/mcp/capture.rs");
-    let mcp_chart = workspace().join("crates/moon-station/src/mcp/chart.rs");
-    let mcp_history = workspace().join("crates/moon-station/src/mcp/history.rs");
-    let mcp_book = workspace().join("crates/moon-station/src/mcp/book_observation.rs");
+    let mcp_bridge = workspace().join("crates/moon-ai/src/mcp/bridge.rs");
+    let mcp_capture = workspace().join("crates/moon-ai/src/mcp/capture.rs");
+    let mcp_chart = workspace().join("crates/moon-ai/src/mcp/chart.rs");
+    let mcp_history = workspace().join("crates/moon-ai/src/mcp/history.rs");
+    let mcp_book = workspace().join("crates/moon-ai/src/mcp/book_observation.rs");
     for (path, code) in station_sources() {
         let mut allowed: BTreeSet<String> = SESSION_CALLS.iter().map(|s| s.to_string()).collect();
         if path == tg_host {
@@ -704,7 +708,7 @@ fn the_station_opens_its_candle_store_once_and_never_asks_a_core_for_candles() {
     assert!(
         openers[0]
             .replace('\\', "/")
-            .ends_with("crates/moon-station/src/mcp/mod.rs x1"),
+            .ends_with("crates/moon-ai/src/mcp/mod.rs x1"),
         "the one opener is `mcp::candle_cache`, found {openers:?}"
     );
     // The station lends that handle to the Mini App: without the override the trait's default
@@ -712,7 +716,7 @@ fn the_station_opens_its_candle_store_once_and_never_asks_a_core_for_candles() {
     let tg = code(&workspace().join("crates/moon-station/src/tg.rs"));
     assert!(
         tg.contains("fn candle_cache(&self) -> Option<moon_tg::CandleCacheOpener>")
-            && tg.contains("Some(Box::new(crate::mcp::candle_cache))"),
+            && tg.contains("Some(Box::new(moon_ai::mcp::candle_cache))"),
         "the station's TgHost must lend `mcp::candle_cache` to the Mini App's minute history"
     );
     for (path, code) in station_sources().into_iter().chain(tg_sources()) {
@@ -722,4 +726,33 @@ fn the_station_opens_its_candle_store_once_and_never_asks_a_core_for_candles() {
             path.display()
         );
     }
+}
+
+/// Breakage guarded: one of the two versions bumped alone. `moon-ai` sends its own version to
+/// OpenAI's tunnel service and to the MoonTerminal site under the station's name, so the pair must
+/// move together or a station starts reporting a version it does not have.
+#[test]
+fn the_ai_service_reports_the_stations_version() {
+    let version = |krate: &str| {
+        let path = workspace().join("crates").join(krate).join("Cargo.toml");
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+            .lines()
+            .find(|line| line.starts_with("version = "))
+            .unwrap_or_else(|| panic!("{krate} must declare its version"))
+            .to_owned()
+    };
+    assert_eq!(version("moon-ai"), version("moon-station"));
+}
+
+/// Breakage guarded: the station's log filter losing the AI service's crate. Its request and call
+/// lines are `info`, below the base filter's `warn`: without the directive the log that shows why
+/// an AI client could not connect goes silent, and nothing else says so.
+#[test]
+fn the_station_logs_the_ai_service_at_info() {
+    let main = code(&workspace().join("crates/moon-station/src/main.rs"));
+    assert!(
+        main.contains("moon_station=info,moon_ai=info"),
+        "main.rs must raise both crates to `info`"
+    );
 }

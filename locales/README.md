@@ -63,10 +63,12 @@ key space — splitting into files is purely organisational, by UI area:
 | `core_cmds.<lang>.yml`       | Linux core commands: menu, login banner, command window and results |
 | `key_change.<lang>.yml`      | replacing a core's connection key: the command window's key page and the core card |
 | `moon_streamer.<lang>.yml`   | the Moon Streamer block on the core settings' General page: reception, distribution, status |
+| `local_core.<lang>.yml`      | a core on this computer: its card in Settings, questions and failures |
 | `connect_wizard.<lang>.yml`  | the connect wizard: a new core, a move, a core by its key, Moonbot for Windows |
 | `sounds.<lang>.yml`          | own sounds: the folder block on the Trade sounds tab, the Sound not found toast, the no file mark |
 | `trade_sounds.<lang>.yml`    | the Trade sounds tab: entry and exit sounds per exchange      |
 | `station.<lang>.yml`         | the Station tab (remote server login and host-key errors)     |
+| `ai_access.<lang>.yml`       | the AI access page: AI applications on this computer, the choice between it and the Station |
 | `station_mcp.<lang>.yml`     | Station HTTPS setup, AI permissions, consent and revocation  |
 
 A new UI section → a new area file in every language folder; we name the key `<area>.<...>` (dot as the separator).
@@ -116,6 +118,7 @@ Industry standard / tech metrics we leave as they are in every language:
     Size · Sell · SL · TP · Lev · TS · VStop · Buy · Fill · Strat · Host · Port
     USDT eq. in the Size, USDT eq. caption — a technical equivalent label
     PRO · FREE (plan names)
+    Moonbot Classic (the Moonbot with windows of its own; the core and the product as a whole are Moonbot)
     Hotkeys (the tab label in expert core settings — labelled the same in Moonbot itself)
     Copy to ClipBoard · Paste (the Settings transfer buttons — in Moonbot they are Latin in every language)
     HMAC · RSA · @MBOnlineBot · RU/EN/ES (the Login tab of expert settings — the same in Moonbot)

@@ -40,7 +40,7 @@ ignore = [
     # (RUSTSEC-2026-0555) no longer applies. MoonUI moved to jiff as well, so no crate of ours or
     # of MoonUI depends on chrono. It stays in the lock only through third-party crates, none of
     # which can drop it by a feature switch:
-    # - rmcp (moon-station's MCP server): a non-optional native dependency, used in its protocol
+    # - rmcp (the MCP server in moon-ai, hosted by moon-station): a non-optional native dependency, used in its protocol
     #   model types; its `server` feature, which the station needs, also turns on schemars'
     #   optional `chrono04` support.
     # - russh-util (moon-remote, through russh): declared for wasm32 only, so it is never compiled

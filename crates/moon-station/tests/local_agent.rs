@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
-#[path = "support/strategy_preview.rs"]
+#[path = "../../moon-ai/tests/support/strategy_preview.rs"]
 mod strategy_preview;
 
 const STATION: &str = env!("CARGO_BIN_EXE_moon-station");
@@ -767,4 +767,94 @@ fn actual_station_accepts_integral_report_numbers_and_rejects_trace_limit() {
         false,
     );
     assert_eq!(error["error"]["code"], "invalid_arguments");
+}
+
+/// One MCP client keeps its adapter while the Station is down, starts, and is started anew.
+#[test]
+fn actual_mcp_client_outlives_the_station_it_reads() {
+    use std::io::BufRead;
+
+    let uid = unsafe { libc::geteuid() };
+    if uid == 0 {
+        return;
+    }
+    let mut fixture = Fixture::new();
+    let mut adapter = Command::new(STATION)
+        .arg("mcp-stdio")
+        .arg("--socket")
+        .arg(fixture.socket())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = adapter.stdin.take().unwrap();
+    let mut stdout = std::io::BufReader::new(adapter.stdout.take().unwrap()).lines();
+    let mut heard = move || -> Value {
+        serde_json::from_str(&stdout.next().expect("stdout open").unwrap()).unwrap()
+    };
+    let mut say = |id: u64, method: &str, params: Value| {
+        let message = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+        writeln!(stdin, "{message}").unwrap();
+    };
+    let overview = json!({"name":"station_overview","arguments":{}});
+
+    say(
+        0,
+        "initialize",
+        json!({"protocolVersion":"2025-11-25","capabilities":{},
+            "clientInfo":{"name":"claude-code","version":"1"}}),
+    );
+    let greeted = heard();
+    assert_eq!(
+        greeted["result"]["capabilities"]["tools"]["listChanged"],
+        true
+    );
+    say(1, "tools/list", json!({}));
+    let refused = heard();
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("MoonStation does not answer")
+    );
+
+    fixture.start(uid, r#""read""#, false);
+    assert_eq!(heard()["method"], "notifications/tools/list_changed");
+    assert_eq!(heard()["method"], "notifications/resources/list_changed");
+    say(2, "tools/list", json!({}));
+    let listed = heard();
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|tool| tool["name"] == "station_overview"));
+    assert!(!tools.iter().any(|tool| tool["name"] == "action_apply"));
+    say(3, "tools/call", overview.clone());
+    let read = heard();
+    let cores = &read["result"]["structuredContent"]["cores"];
+    assert_eq!(cores[0]["name"], "Fixture 79");
+    assert!(cores[1].is_null(), "the one core of this user");
+
+    let mut station = fixture.station.take().unwrap();
+    assert_eq!(unsafe { libc::kill(station.id() as i32, libc::SIGTERM) }, 0);
+    assert!(station.wait().unwrap().success());
+    assert!(
+        !fixture.socket().exists(),
+        "a stopped Station leaves no socket"
+    );
+    fixture.start(uid, r#""read""#, false);
+    say(4, "tools/call", overview);
+    assert_eq!(
+        heard()["result"]["structuredContent"]["cores"][0]["name"],
+        "Fixture 79"
+    );
+    drop(stdin);
+    assert!(adapter.wait().unwrap().success());
+    assert!(
+        fixture
+            .station
+            .as_mut()
+            .unwrap()
+            .try_wait()
+            .unwrap()
+            .is_none()
+    );
 }

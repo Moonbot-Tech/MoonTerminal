@@ -754,7 +754,12 @@ fn settings_dirty_signature_covers_or_explicitly_excludes_every_config_field() {
     let blank = code_only(braced_body(&config, "pub(in crate::config) fn blank("));
     let settings = read_src("settings/mod.rs");
     let signature = code_only(braced_body(&settings, "fn draft_sig("));
-    let excluded = ["next_uid", "settings_unreadable", "chart_core_remap_needed"];
+    let excluded = [
+        "next_uid",
+        "settings_unreadable",
+        "chart_core_remap_needed",
+        "ai_access",
+    ];
     let fields = blank
         .lines()
         .filter_map(|line| line.trim().split_once(':').map(|(field, _)| field.trim()))

@@ -18,7 +18,7 @@ use super::render::note;
 use crate::design;
 
 /// Label column of the summary, unscaled.
-const LABEL_W: f32 = 130.0;
+pub(super) const LABEL_W: f32 = 130.0;
 
 impl ConnectWizardView {
     /// The connected core `uid`: name, address, status, license and the trading mode switch.

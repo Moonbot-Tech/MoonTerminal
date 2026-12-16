@@ -176,6 +176,41 @@ fn saved_coverage(
     }
 }
 
+/// What vouches for the run state a read reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RuntimeEvidence {
+    /// Nothing: the retained state may describe a connection or process that is gone.
+    Unverified,
+    /// The process now answering reported it, but no packet has repeated it since the link came
+    /// back. Only a host that keeps its client across a lost link (the terminal) reads this: the
+    /// SDK clears the state on the first packet of a new session or process, and a restarted
+    /// core's connection proof needs two of its answers first, so what is still held then is this
+    /// process's last report. A change lost with the link would not show.
+    Retained,
+    /// A runtime packet was seen on this very connection, or the core can never prove one.
+    Current,
+}
+
+/// The evidence behind `snapshot`'s run state.
+///
+/// Args:
+///     observed: The proof a runtime packet was accepted under.
+///     kept: The connection proof, on a host that keeps its client across a lost link.
+pub(super) fn runtime_evidence(
+    client: &MoonClient,
+    snapshot: &moonproto::MoonStateSnapshot,
+    observed: Option<&super::ConnectionOrigin>,
+    kept: Option<&super::ConnectionOrigin>,
+) -> RuntimeEvidence {
+    if runtime_current(client, snapshot, observed) {
+        RuntimeEvidence::Current
+    } else if kept.is_some_and(|origin| origin.matches(client, snapshot)) {
+        RuntimeEvidence::Retained
+    } else {
+        RuntimeEvidence::Unverified
+    }
+}
+
 /// Attach the independently observed runtime state to a saved strategy row.
 pub(super) fn annotate_runtime(
     row: &mut Value,
@@ -183,12 +218,15 @@ pub(super) fn annotate_runtime(
     engine: Option<bool>,
     id: u64,
     pending_edit: bool,
-    current: bool,
+    evidence: RuntimeEvidence,
 ) {
-    let (active, source) = if current {
-        activity(members, engine, id)
-    } else {
-        (None, "awaiting_current_runtime")
+    let (active, source) = match evidence {
+        RuntimeEvidence::Unverified => (None, "awaiting_current_runtime"),
+        RuntimeEvidence::Current => activity(members, engine, id),
+        RuntimeEvidence::Retained => match activity(members, engine, id) {
+            (Some(active), _) => (Some(active), "last_report_before_link_resume"),
+            unknown => unknown,
+        },
     };
     row["active"] = json!(active);
     row["active_source"] = json!(source);
@@ -212,10 +250,11 @@ pub(super) fn read(
     id: Option<u64>,
     offset: usize,
     proof: super::StrategyProofs<'_>,
+    kept: Option<&super::ConnectionOrigin>,
 ) -> Result<Value> {
     let snapshot = client.snapshot().context("no live snapshot")?;
     let schema = snapshot.strats().strategy_schema();
-    let current = runtime_current(client, &snapshot, proof.runtime);
+    let evidence = runtime_evidence(client, &snapshot, proof.runtime, kept);
     let members = snapshot.strats().active_strategy_ids();
     let engine = snapshot.strats().strategies_running();
     let saved_current = proof
@@ -249,7 +288,7 @@ pub(super) fn read(
                 engine,
                 s.strategy_id,
                 snapshot.strategy_edit(s.strategy_id).is_some(),
-                current,
+                evidence,
             );
             annotate_lifecycle(&mut result, s.kind());
             result
@@ -290,6 +329,7 @@ pub(super) fn read_selected(
     id: u64,
     names: &[String],
     proof: super::StrategyProofs<'_>,
+    kept: Option<&super::ConnectionOrigin>,
 ) -> Result<Value> {
     let snapshot = client.snapshot().context("no live snapshot")?;
     let saved_current = proof
@@ -301,14 +341,14 @@ pub(super) fn read_selected(
         .with_context(|| missing_saved_strategy(saved_current))?;
     let schema = qualified_schema(client, &snapshot, proof.schema);
     let mut result = row(strategy);
-    let current = runtime_current(client, &snapshot, proof.runtime);
+    let evidence = runtime_evidence(client, &snapshot, proof.runtime, kept);
     annotate_runtime(
         &mut result,
         snapshot.strats().active_strategy_ids().as_deref(),
         snapshot.strats().strategies_running(),
         id,
         snapshot.strategy_edit(id).is_some(),
-        current,
+        evidence,
     );
     annotate_lifecycle(&mut result, strategy.kind());
     select_fields(&mut result, names, |name| {

@@ -1,4 +1,4 @@
-//! One-shot Station reads use the feed's existing SDK event owner.
+//! One-shot AI reads use the feed's existing SDK event owner.
 
 use std::{
     sync::mpsc::SyncSender,
@@ -29,7 +29,7 @@ enum StatsSlot {
     },
 }
 
-/// The Station feed's short-lived read requests and regular chart restoration.
+/// The feed's short-lived AI read requests and regular chart restoration.
 #[derive(Default)]
 pub(super) struct MarketProbes {
     books: books::Books,

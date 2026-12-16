@@ -753,12 +753,13 @@ fn the_clippy_job_is_a_gate_that_actually_runs_cargo_clippy() {
 }
 
 /// Breakage guarded: the station's Linux gate quietly narrowing — its test step dropped, clippy
-/// allowed to warn, a command chained to swallow a failure, or the target switched away from the
-/// static musl build the terminal installs on the user's server. Any of those turns the only
-/// Linux compile in CI into a job that passes whatever the station does there. Or the baseline
-/// C flags or the smoke on a CPU without AVX dropping out, so a runner image whose compiler
-/// defaults past baseline x86-64 reaches a release before anything starts the station without
-/// AVX2.
+/// allowed to warn, either of them losing `moon-ai` (the AI service the station hosts, whose tests
+/// moved out of the station crate), a command chained to swallow a failure, or the target switched
+/// away from the static musl build the terminal installs on the user's server. Any of those turns
+/// the only Linux compile in CI into a job that passes whatever the station does there. Or the
+/// baseline C flags or the smoke on a CPU without AVX dropping out, so a runner image whose
+/// compiler defaults past baseline x86-64 reaches a release before anything starts the station
+/// without AVX2.
 #[test]
 fn the_station_job_builds_tests_and_lints_for_linux() {
     let text = workflow_text();
@@ -794,8 +795,8 @@ fn the_station_job_builds_tests_and_lints_for_linux() {
         .collect();
     for expected in [
         "cargo build -p moon-station --locked --target x86_64-unknown-linux-musl",
-        "cargo nextest run -p moon-station --profile ci --locked --target x86_64-unknown-linux-musl",
-        "cargo clippy -p moon-station --all-targets --locked --target x86_64-unknown-linux-musl -- -D warnings",
+        "cargo nextest run -p moon-station -p moon-ai --profile ci --locked --target x86_64-unknown-linux-musl",
+        "cargo clippy -p moon-station -p moon-ai --all-targets --locked --target x86_64-unknown-linux-musl -- -D warnings",
     ] {
         assert!(
             commands.contains(&expected),

@@ -49,6 +49,7 @@ pub(super) fn reconnect_is_operational(fresh: bool, init_completed: bool) -> boo
 }
 
 /// A lost Station connection needs the SDK's one-time strategy initialization on a fresh client.
+/// The terminal keeps its client and reads only the second case: a Ready after an interrupted init.
 #[derive(Default)]
 pub(super) struct StrategyReconnect {
     init_interrupted: bool,

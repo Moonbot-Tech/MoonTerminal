@@ -1,4 +1,4 @@
-//! Candle history for the station's AI tool `market_candles`.
+//! Candle history for the AI tool `market_candles`.
 //!
 //! # Where the bars come from
 //!
@@ -12,8 +12,9 @@
 //!
 //! # Where they are kept
 //!
-//! In the terminal's own [`KlineCache`] format (`klines.sqlite`, its retention per kind), opened
-//! once and lazily by the station (`mcp::candle_cache`) and shared with the Telegram Mini App tick
+//! In the terminal's own [`KlineCache`] format (`klines.sqlite`, its retention per kind), which the
+//! host lends (`moon_ai::mcp::Host::candles`): in the terminal it is the charts' one open copy; on a
+//! station it is opened once and lazily (`moon_ai::mcp::candle_cache`) and shared with the Telegram Mini App tick
 //! chart's minute history (`moon-tg` `mini_app/history.rs`), which fills its kind-1 rows through
 //! the same [`crate::market::kline_fill`]. A call reads that copy first and asks the venue only for the
 //! bars it lacks ([`fill_window`]); what the venue sends is stored where the copy has nothing

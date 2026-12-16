@@ -1,0 +1,64 @@
+# A core on this computer: its card in Settings, questions and failures.
+_version: 1
+
+# --- Names a new core gets ---
+local_core.name_demo: "Демо"
+
+# --- The core card ---
+local_core.here: "На цьому комп’ютері"
+local_core.here_hint: "Запускається і закривається разом із MoonTerminal."
+local_core.state.running: "Працює"
+local_core.state.stopped: "Не запущено"
+local_core.state.silent: "Запущено, ще не відповідає"
+local_core.state.starting: "Запускаємо…"
+local_core.state.stopping: "Зупиняємо…"
+local_core.state.restarting: "Перезапускаємо…"
+local_core.state.removing: "Видаляємо ядро…"
+local_core.start: "Запустити"
+local_core.stop: "Зупинити…"
+
+# --- Questions before a stop and a removal ---
+local_core.ask_stop.title: "Зупинити ядро «%{name}»?"
+local_core.ask_stop.body: "Ядро скасує заявки на вхід і закриється. Стратегії не працюватимуть, доки не запустите його знову. З наступним запуском термінала воно запуститься саме."
+local_core.ask_stop.confirm: "Зупинити"
+local_core.ask_remove.body: "Ядро «%{name}» зупиниться й видалиться з цього комп’ютера разом із налаштуваннями, ключами біржі та історією угод. Повернути їх не можна. Звіти в терміналі залишаться."
+local_core.holds.positions: "Відкритих позицій: %{n} (%{coins}). Без ядра за ними ніхто не стежить."
+local_core.holds.orders: "Активних заявок: %{n}."
+local_core.holds.unknown: "Термінал не підключений до ядра й не бачить, чи має воно позиції та заявки."
+
+# --- Closing the terminal ---
+local_core.quit.body: "Закриється весь термінал разом з вікнами графіків. Ядро на цьому комп’ютері зупиниться, ядра на серверах продовжать працювати. Розкладка вікон повернеться під час наступного запуску."
+local_core.quit.positions: "На ядрі цього комп’ютера відкриті позиції: %{n} (%{coins}). Воно зупиниться разом із терміналом, і поки термінал закритий, за ними ніхто не стежить."
+local_core.quit.unseen: "Термінал не підключений до ядра на цьому комп’ютері (%{names}) і не бачить, чи є на ньому відкриті позиції. Ядро зупиниться разом із терміналом."
+local_core.quit.stopping: "Зупиняю ядро…"
+local_core.quit.stopping_note: "Ядро скасовує заявки й зберігає дані. Термінал закриється сам."
+local_core.quit.goes_on: "Якщо закрити термінал зараз, ядро продовжить працювати без нього."
+
+# --- A core taken out of the settings, and stopped for that ---
+local_core.left.title: "Ядро «%{name}» зупинено"
+local_core.left.body: "Його видалили зі списку ядер або змінили його ключ чи адресу, тому термінал його зупинив."
+local_core.left.positions: "За останніми даними, на ньому відкриті позиції: %{n} (%{coins}). За ними тепер ніхто не стежить."
+local_core.left.unseen: "Термінал не був до нього підключений і не знає, чи залишилися на ньому відкриті позиції."
+local_core.left.failed: "Ядро «%{name}» не зупинено"
+local_core.left.runs_on: "Його видалили зі списку ядер або змінили його ключ чи адресу, але воно ще не закрилося. Зачекайте кілька хвилин. Якщо MoonBot.exe так і залишиться в Диспетчері завдань, завершіть його там. Папка ядра: %{folder}"
+
+# --- What did not work, and what to do next ---
+local_core.failed.start: "Ядро не запущено"
+local_core.failed.stop: "Ядро не зупинено"
+local_core.failed.remove: "Ядро не видалено"
+local_core.error.unsupported: "Ядро на цей комп’ютер ставиться лише у Windows."
+local_core.error.download: "Ядро не завантажилося. Перевірте інтернет і спробуйте знову. (%{reason})"
+local_core.error.checksum: "Завантажений файл не пройшов перевірку, ядро не встановлено. Спробуйте знову."
+local_core.error.package: "Файл ядра пошкоджено. Спробуйте знову; якщо не допоможе, оновіть термінал."
+local_core.error.disk_full: "На диску немає місця. Звільніть місце і спробуйте знову."
+local_core.error.blocked: "Антивірус або захист Windows не пропустили MoonBot.exe. Дозвольте його там і спробуйте знову."
+local_core.error.no_port: "Немає вільного порту для ядра (UDP 5101–5199). Закрийте зайві програми і спробуйте знову."
+local_core.error.port_taken: "Порт %{port} займає інша програма. Спробуйте знову: ядро візьме інший порт."
+local_core.error.config: "Ядро не змогло відкрити свої налаштування й закрилося. Видаліть його й поставте знову."
+local_core.error.exited: "Ядро закрилося одразу після запуску (код %{code}). Спробуйте знову; якщо не допоможе, видаліть його й поставте знову."
+local_core.error.not_listening: "Ядро запущено, але ще не відповідає. Зачекайте хвилину і спробуйте знову."
+local_core.error.still_running: "Ядро ще завершує роботу. Зачекайте хвилину і спробуйте знову."
+local_core.error.out_of_reach: "Ядро запущено від імені адміністратора, термінал не може ним керувати. Закрийте його самі і спробуйте знову."
+local_core.error.bad_key: "Ключ ядра в налаштуваннях не читається. Видаліть ядро й поставте знову."
+local_core.error.refused: "Windows не дозволила це зробити: %{reason} Спробуйте знову."
+local_core.error.not_saved: "Налаштування термінала не збереглися: %{reason}. Спробуйте знову."

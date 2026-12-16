@@ -1,11 +1,65 @@
 //! Automation reads distinguish core intent, exchange facts and incomplete valuations.
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 use crate::session::SessionManager;
 
 pub mod markets;
+
+/// One core's market names for a report, read later and elsewhere than the session is owned.
+pub struct ReportMarketCatalog {
+    core: u64,
+    client: Arc<moonproto::MoonClient>,
+    origin: super::ConnectionOrigin,
+    source: crate::market::MarketDataSource,
+}
+
+impl ReportMarketCatalog {
+    /// The venue, and each name of each market as `(alias, quote, native)`. `None` when the core's
+    /// connection changed meanwhile. Listing membership is unknown.
+    pub fn read(&self) -> Option<(Option<String>, Vec<(String, String, String)>)> {
+        let snapshot = self.client.snapshot()?;
+        if !snapshot.identity_is_current() || !snapshot.markets().indexes_synchronized() {
+            return None;
+        }
+        let mut rows = Vec::new();
+        for handle in snapshot.markets().iter() {
+            handle.with(|market| {
+                let quote = &market.base_currency;
+                if quote.is_empty() {
+                    return;
+                }
+                let native = handle.name();
+                let aliases = [
+                    native,
+                    market.market_name_mb_classic.as_str(),
+                    market.market_currency.as_str(),
+                    market.market_currency_canonic.as_str(),
+                ];
+                rows.extend(
+                    aliases
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(index, alias)| {
+                            !alias.is_empty()
+                                && !aliases[..*index]
+                                    .iter()
+                                    .any(|prev| prev.eq_ignore_ascii_case(alias))
+                        })
+                        .map(|(_, alias)| (alias.to_owned(), quote.clone(), native.to_owned())),
+                );
+            });
+        }
+        let venue = snapshot.markets().iter().next().and_then(|market| {
+            self.source
+                .recorded_market_exchange(self.core, market.name())
+        });
+        self.origin.current(&self.client).then_some((venue, rows))
+    }
+}
 
 impl SessionManager {
     /// Return every open position, preserving both hedge legs even when their net size is zero.
@@ -115,50 +169,16 @@ impl SessionManager {
             "coverage":"Retained native detects observed by this Station process. Producer coverage and event source time are unknown. Detects and trigger execution are separate facts.","trigger_execution":null}))
     }
 
-    /// Retained native names and exact aliases on a ready venue. Listing membership is unknown.
-    pub fn automation_report_market_catalog(
-        &self,
-        core: u64,
-    ) -> Option<(Option<String>, Vec<(String, String, String)>)> {
+    /// The read of one core's retained native names and exact aliases on a ready venue, to be run
+    /// off this thread: it copies every market of the core, and a report can cover all cores.
+    pub fn automation_report_market_catalog(&self, core: u64) -> Option<ReportMarketCatalog> {
         let client = self.automation_client(core).ok()?;
-        let origin = self.automation_origin(core, &client)?;
-        let snapshot = client.snapshot()?;
-        if !snapshot.identity_is_current() || !snapshot.markets().indexes_synchronized() {
-            return None;
-        }
-        let mut rows = Vec::new();
-        for handle in snapshot.markets().iter() {
-            handle.with(|market| {
-                let quote = &market.base_currency;
-                if quote.is_empty() {
-                    return;
-                }
-                let native = handle.name();
-                let aliases = [
-                    native,
-                    market.market_name_mb_classic.as_str(),
-                    market.market_currency.as_str(),
-                    market.market_currency_canonic.as_str(),
-                ];
-                rows.extend(
-                    aliases
-                        .into_iter()
-                        .enumerate()
-                        .filter(|(index, alias)| {
-                            !alias.is_empty()
-                                && !aliases[..*index]
-                                    .iter()
-                                    .any(|prev| prev.eq_ignore_ascii_case(alias))
-                        })
-                        .map(|(_, alias)| (alias.to_owned(), quote.clone(), native.to_owned())),
-                );
-            });
-        }
-        let venue = snapshot.markets().iter().next().and_then(|market| {
-            self.market_source()
-                .recorded_market_exchange(core, market.name())
-        });
-        origin.current(&client).then_some((venue, rows))
+        Some(ReportMarketCatalog {
+            core,
+            origin: self.automation_origin(core, &client)?,
+            client,
+            source: self.market_source(),
+        })
     }
 
     /// One bounded page from this call's active-order snapshot. Exchange order values are

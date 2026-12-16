@@ -604,9 +604,9 @@ pub struct CoreData {
     /// reconnect the core may volunteer one and stay silent about the other.
     pub strategies_running_confirmed: bool,
     /// The connection on which the feed last accepted a native strategy runtime packet
-    /// (`FeedMsg::StrategyRuntimeObserved`). Station automation reads it so a strategy's "active"
-    /// and a deletion's "stopped" are vouched for by the process now answering; the terminal
-    /// never reads it.
+    /// (`FeedMsg::StrategyRuntimeObserved`). Automation reads it so a strategy's "active" and a
+    /// deletion's "stopped" are vouched for by the process now answering; the terminal's own
+    /// panels and commands never read it.
     pub(crate) strategy_runtime_origin: Option<crate::automation::ConnectionOrigin>,
     pub(crate) strategy_snapshot_origin: Option<crate::automation::ConnectionOrigin>,
     pub(crate) strategy_schema_origin: Option<crate::automation::ConnectionOrigin>,

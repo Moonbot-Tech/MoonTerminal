@@ -3,16 +3,18 @@
 use std::rc::Rc;
 
 use gpui::*;
-use moon_ui::{
-    MoonInput, MoonInputState, MoonLink, MoonSegmentItem, MoonSegmentedControl, MoonSpinner,
-    h_flex, v_flex,
-};
+use moon_ui::{MoonInput, MoonInputState, MoonSelectableCard, MoonSpinner, h_flex, v_flex};
 use rust_i18n::t;
 
 use super::logic::Host;
 use super::parts::{self, Callout};
-use crate::connect_wizard::render::{Screen, note};
+use crate::connect_wizard::render::{Screen, link, note};
+use crate::connect_wizard::start::option_body;
+use crate::controls::marks::System;
 use crate::design;
+
+/// Narrowest card of a place where the core can run, unscaled; narrower ones go to the next row.
+const HOST_MIN_W: f32 = 150.0;
 
 /// Display facts for the port instructions, independent of the input's pending text.
 pub(super) struct PortOptions {
@@ -21,12 +23,13 @@ pub(super) struct PortOptions {
     pub(super) copied: bool,
 }
 
-/// Port instructions adapt to a remote Windows server or Moonbot on this computer.
+/// Where the core runs, and what that answer needs before a key: a port opened on a Windows server,
+/// nothing on this computer, an SSH login on a Linux one. A key already copied skips all of it.
 pub(super) fn port_screen(
     options: PortOptions,
     port: &Entity<MoonInputState>,
     on_host: impl Fn(Host, &ClickEvent, &mut Window, &mut App) + 'static,
-    on_linux: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_key_at_hand: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_copy: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Screen {
@@ -36,121 +39,136 @@ pub(super) fn port_screen(
         copied,
     } = options;
     let on_host = Rc::new(on_host);
-    // Separate fitted cells can wrap as whole controls in long translations.
-    let segments = h_flex()
-        .id("cw-key-seg")
-        .debug_selector(|| "cw-key-seg".into())
+    let hosts = h_flex()
+        .id("cw-key-hosts")
+        .debug_selector(|| "cw-key-hosts".into())
         .w_full()
         .min_w(px(0.0))
         .flex_wrap()
-        .gap(design::ui_px(cx, 4.0))
+        .items_stretch()
+        .gap(design::ui_px(cx, 10.0))
         .children(
             [
                 (
                     Host::WindowsServer,
+                    System::Windows,
                     "cw-key-server",
-                    t!("connect_wizard.by_key.where_server").to_string(),
+                    t!("connect_wizard.by_key.where_server"),
+                    t!("connect_wizard.by_key.next_server"),
+                ),
+                (
+                    Host::LinuxServer,
+                    System::Linux,
+                    "cw-key-linux",
+                    t!("connect_wizard.by_key.where_linux"),
+                    t!("connect_wizard.by_key.next_linux"),
                 ),
                 (
                     Host::ThisComputer,
+                    System::here(),
                     "cw-key-local",
-                    t!("connect_wizard.by_key.where_local").to_string(),
+                    t!("connect_wizard.by_key.where_local"),
+                    t!("connect_wizard.by_key.next_local"),
                 ),
             ]
             .into_iter()
-            .map(|(value, id, title)| {
+            .map(|(value, system, id, title, next)| {
                 let on_host = on_host.clone();
-                MoonSegmentedControl::new(id)
-                    .item(
-                        MoonSegmentItem::new("", title)
-                            .fit_width(cx, 0.0, f32::MAX)
-                            .selected(host == value),
-                    )
-                    .on_click(move |_, event, window, cx| on_host(value, event, window, cx))
-                    .into_any_element()
+                let body = option_body(Some(system), title.into(), next.into(), None, cx);
+                let card = MoonSelectableCard::new(id)
+                    .selected(host == value)
+                    .on_click(move |event, window, cx| on_host(value, event, window, cx))
+                    .child(body);
+                // A one-cell grid stretches the card to the tallest of its row and lets its text wrap.
+                div()
+                    .grid()
+                    .grid_cols(1)
+                    .flex_1()
+                    .min_w(design::font_w_px(cx, HOST_MIN_W))
+                    .child(card)
             }),
         );
-    let mut screen = Screen::new(t!("connect_wizard.by_key.port_title"))
-        .sub(t!("connect_wizard.by_key.port_sub"))
+    let key_at_hand = h_flex()
+        .debug_selector(|| "cw-key-at-hand".into())
+        .w_full()
+        .min_w(px(0.0))
+        .flex_wrap()
+        .gap(design::ui_px(cx, 6.0))
+        .child(note(t!("connect_wizard.by_key.at_hand"), cx))
         .child(
-            v_flex()
-                .w_full()
-                .min_w(px(0.0))
-                .gap(design::ui_px(cx, 4.0))
-                .child(note(t!("connect_wizard.by_key.where"), cx))
-                .child(segments),
-        )
+            link(
+                "cw-key-at-hand",
+                t!("connect_wizard.by_key.at_hand_go").to_string(),
+                cx,
+            )
+            .on_click(on_key_at_hand),
+        );
+    let screen = Screen::new(t!("connect_wizard.by_key.where"))
+        .child(hosts)
+        .child(key_at_hand);
+    if host == Host::LinuxServer {
+        return screen;
+    }
+    let port_row = v_flex()
+        .w_full()
+        .min_w(px(0.0))
+        .gap(design::ui_px(cx, 4.0))
+        .child(note(t!("connect_wizard.server.port"), cx))
         .child(
             h_flex()
-                .debug_selector(|| "cw-key-linux".into())
                 .w_full()
-                .min_w(px(0.0))
                 .flex_wrap()
-                .gap(design::ui_px(cx, 4.0))
+                .items_center()
+                .gap(design::ui_px(cx, 10.0))
                 .child(
-                    note(t!("connect_wizard.by_key.linux_note"), cx)
-                        .debug_selector(|| "cw-key-linux-note".into())
-                        .flex_1()
-                        .min_w(px(0.0)),
+                    div()
+                        .debug_selector(|| "cw-key-port".into())
+                        .w(design::ui_px(cx, 90.0))
+                        .flex_none()
+                        .child(
+                            MoonInput::new("cw-key-port")
+                                .state(port)
+                                .size(design::INPUT_SIZE),
+                        ),
                 )
                 .child(
-                    MoonLink::new(
-                        "cw-key-linux",
-                        t!("connect_wizard.start.new_title").to_string(),
-                    )
-                    .on_click(on_linux),
-                ),
-        )
-        .child(
-            v_flex()
-                .w_full()
-                .min_w(px(0.0))
-                .gap(design::ui_px(cx, 4.0))
-                .child(note(t!("connect_wizard.server.port"), cx))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(design::ui_px(cx, 10.0))
-                        .child(
-                            div()
-                                .debug_selector(|| "cw-key-port".into())
-                                .w(design::ui_px(cx, 90.0))
-                                .flex_none()
-                                .child(
-                                    MoonInput::new("cw-key-port")
-                                        .state(port)
-                                        .size(design::INPUT_SIZE),
-                                ),
-                        )
-                        .child(
-                            note(t!("connect_wizard.by_key.port_hint"), cx)
-                                .debug_selector(|| "cw-key-port-hint".into())
-                                .flex_1()
-                                .min_w(px(0.0)),
-                        ),
+                    note(t!("connect_wizard.by_key.port_hint"), cx)
+                        .debug_selector(|| "cw-key-port-hint".into())
+                        .flex_1()
+                        .min_w(px(0.0)),
                 ),
         );
-    screen = match host {
-        Host::ThisComputer => screen.child(parts::callout(
+    if host == Host::ThisComputer {
+        return screen.child(port_row).child(parts::callout(
             Callout::Ok,
             t!("connect_wizard.by_key.local_title").to_string(),
             t!("connect_wizard.by_key.local_body").to_string(),
             cx,
-        )),
-        Host::WindowsServer => screen
-            .child(note(t!("connect_wizard.by_key.command"), cx))
-            .child(parts::code_box(command_port, copied, on_copy, cx))
-            .child(note(t!("connect_wizard.by_key.command_where"), cx))
-            .child(parts::callout(
-                Callout::Info,
-                t!("connect_wizard.by_key.hoster_title").to_string(),
-                t!("connect_wizard.by_key.hoster_body", port = command_port).to_string(),
-                cx,
-            )),
-    };
+        ));
+    }
     screen
+        .child(
+            v_flex()
+                .w_full()
+                .min_w(px(0.0))
+                .gap(design::ui_px(cx, 4.0))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t!("connect_wizard.by_key.port_title").to_string()),
+                )
+                .child(note(t!("connect_wizard.by_key.port_sub"), cx)),
+        )
+        .child(port_row)
+        .child(note(t!("connect_wizard.by_key.command"), cx))
+        .child(parts::code_box(command_port, copied, on_copy, cx))
+        .child(note(t!("connect_wizard.by_key.command_where"), cx))
+        .child(parts::callout(
+            Callout::Info,
+            t!("connect_wizard.by_key.hoster_title").to_string(),
+            t!("connect_wizard.by_key.hoster_body", port = command_port).to_string(),
+            cx,
+        ))
 }
 
 /// Ordered Moonbot actions avoid repeating the navigation path in the checklist.

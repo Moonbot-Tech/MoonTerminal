@@ -108,6 +108,7 @@ fn retired_keys_leave_the_persistence_pipeline_quietly() {
         merged.live_scope,
         merged.number_notation,
         merged.confirm_quit,
+        &merged.ai_access,
         merged.next_uid.get(),
         merged.telegram,
     );
@@ -399,6 +400,7 @@ fn a_clean_core_group_list_round_trips_through_merge_and_split() {
         merged.live_scope,
         merged.number_notation,
         merged.confirm_quit,
+        &merged.ai_access,
         merged.next_uid.get(),
         TelegramConfig::default(),
     );
@@ -475,6 +477,7 @@ fn the_station_tick_round_trips_and_an_older_file_reads_it_off() {
         merged.live_scope,
         merged.number_notation,
         merged.confirm_quit,
+        &merged.ai_access,
         merged.next_uid.get(),
         TelegramConfig::default(),
     );
@@ -581,6 +584,7 @@ fn the_endpoint_override_round_trips_through_servers_enc() {
         merged.live_scope,
         merged.number_notation,
         merged.confirm_quit,
+        &merged.ai_access,
         merged.next_uid.get(),
         TelegramConfig::default(),
     );
@@ -657,6 +661,7 @@ fn the_transport_survives_a_split() {
         crate::config::LiveScope::default(),
         crate::config::Notation::default(),
         false,
+        &Default::default(),
         8,
         TelegramConfig::default(),
     );
@@ -722,6 +727,7 @@ id = 2981",
         crate::config::LiveScope::default(),
         crate::config::Notation::default(),
         false,
+        &Default::default(),
         8,
         TelegramConfig::default(),
     );
@@ -774,6 +780,7 @@ fn the_total_mode_survives_a_split_and_reload() {
             crate::config::LiveScope::default(),
             crate::config::Notation::default(),
             false,
+            &Default::default(),
             8,
             TelegramConfig::default(),
         );
@@ -848,6 +855,7 @@ fn the_quit_question_defaults_off_and_survives_merge_and_split() {
         merged.live_scope,
         merged.number_notation,
         merged.confirm_quit,
+        &merged.ai_access,
         merged.next_uid.get(),
         TelegramConfig::default(),
     );

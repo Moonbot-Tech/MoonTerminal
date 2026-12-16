@@ -624,7 +624,7 @@ fn log_folder_edit(server_id: u64, action: &str, subject: &str, outcome: FolderO
 /// one per press. `core_config_events` collects any shared-config edit lifecycle events a queue-drain
 /// send produced; the caller sends them as `FeedMsg::CoreConfigEdit` and stamps their clock, the
 /// same as the events an event-batch-driven `LiveSharedConfig::drive` produces.
-/// `strategy_proof` carries scoped runtime, saved-list and schema coverage for Station automation.
+/// `strategy_proof` carries scoped runtime, saved-list and schema coverage for automation.
 pub(super) fn drain_commands(
     cmd_rx: &Receiver<crate::feed::QueuedCmd>,
     tx: &FeedTx,

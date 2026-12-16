@@ -561,12 +561,26 @@ fn runtime_membership_has_connection_scoped_evidence_independent_of_selection() 
 fn retained_membership_or_stopped_engine_after_reconnect_is_unknown() {
     for members in [Some(&[4][..]), Some(&[][..]), None] {
         let mut row = json!({"checked":false});
-        super::annotate_runtime(&mut row, members, Some(false), 4, true, false);
+        super::annotate_runtime(
+            &mut row,
+            members,
+            Some(false),
+            4,
+            true,
+            RuntimeEvidence::Unverified,
+        );
         assert_eq!(row["active"], Value::Null);
         assert_eq!(row["active_source"], "awaiting_current_runtime");
         assert_eq!(row["checked"], false);
         assert_eq!(row["pending_edit"], true);
-        super::annotate_runtime(&mut row, members, Some(false), 4, true, true);
+        super::annotate_runtime(
+            &mut row,
+            members,
+            Some(false),
+            4,
+            true,
+            RuntimeEvidence::Current,
+        );
         assert_eq!(row["active"], members.is_some_and(|ids| ids.contains(&4)));
     }
 }
@@ -592,4 +606,43 @@ fn retained_snapshot_presence_cannot_admit_a_same_or_changed_edit() {
             .to_string()
             .contains("current saved state is unknown")
     );
+}
+
+/// After a link blip a terminal keeps its client and the core may repeat nothing: the process's
+/// last report is still an answer, but under its own name, and "never reported" stays unknown.
+#[test]
+fn a_report_retained_across_a_link_resume_is_labelled_as_such() {
+    let mut row = json!({"checked":true});
+    for (members, engine, active, source) in [
+        (
+            Some(&[4][..]),
+            None,
+            json!(true),
+            "last_report_before_link_resume",
+        ),
+        (
+            Some(&[][..]),
+            None,
+            json!(false),
+            "last_report_before_link_resume",
+        ),
+        (
+            None,
+            Some(false),
+            json!(false),
+            "last_report_before_link_resume",
+        ),
+        (None, None, Value::Null, "membership_unavailable"),
+    ] {
+        super::annotate_runtime(
+            &mut row,
+            members,
+            engine,
+            4,
+            false,
+            RuntimeEvidence::Retained,
+        );
+        assert_eq!(row["active"], active);
+        assert_eq!(row["active_source"], source);
+    }
 }

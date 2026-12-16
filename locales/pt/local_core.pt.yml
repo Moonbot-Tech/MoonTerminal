@@ -1,0 +1,64 @@
+# A core on this computer: its card in Settings, questions and failures.
+_version: 1
+
+# --- Names a new core gets ---
+local_core.name_demo: "Demo"
+
+# --- The core card ---
+local_core.here: "Neste computador"
+local_core.here_hint: "Inicia e fecha junto com o MoonTerminal."
+local_core.state.running: "Em execução"
+local_core.state.stopped: "Parado"
+local_core.state.silent: "Iniciado, ainda não responde"
+local_core.state.starting: "Iniciando…"
+local_core.state.stopping: "Parando…"
+local_core.state.restarting: "Reiniciando…"
+local_core.state.removing: "Excluindo o núcleo…"
+local_core.start: "Iniciar"
+local_core.stop: "Parar…"
+
+# --- Questions before a stop and a removal ---
+local_core.ask_stop.title: "Parar o núcleo «%{name}»?"
+local_core.ask_stop.body: "O núcleo cancela as ordens de entrada e fecha. As estratégias não funcionam até você iniciá-lo de novo. Na próxima abertura do terminal ele inicia sozinho."
+local_core.ask_stop.confirm: "Parar"
+local_core.ask_remove.body: "O núcleo «%{name}» para e é excluído deste computador com suas configurações, chaves da corretora e histórico de operações. Não é possível recuperá-los. Os relatórios do terminal ficam."
+local_core.holds.positions: "Posições abertas: %{n} (%{coins}). Sem o núcleo ninguém cuida delas."
+local_core.holds.orders: "Ordens ativas: %{n}."
+local_core.holds.unknown: "O terminal não está conectado ao núcleo e não vê se ele tem posições ou ordens."
+
+# --- Closing the terminal ---
+local_core.quit.body: "O terminal inteiro fecha junto com as janelas de gráficos. O núcleo deste computador para; os núcleos nos servidores continuam rodando. O layout das janelas volta na próxima inicialização."
+local_core.quit.positions: "O núcleo deste computador tem posições abertas: %{n} (%{coins}). Ele para junto com o terminal e, enquanto estiver fechado, ninguém cuida delas."
+local_core.quit.unseen: "O terminal não está conectado ao núcleo deste computador (%{names}) e não vê se ele tem posições abertas. O núcleo para junto com o terminal."
+local_core.quit.stopping: "Parando o núcleo…"
+local_core.quit.stopping_note: "O núcleo está cancelando ordens e salvando os dados. O terminal fecha sozinho."
+local_core.quit.goes_on: "Se fechar o terminal agora, o núcleo continuará rodando sem ele."
+
+# --- A core taken out of the settings, and stopped for that ---
+local_core.left.title: "Núcleo «%{name}» parado"
+local_core.left.body: "Ele foi removido da lista de núcleos, ou sua chave ou endereço mudou, por isso o terminal o parou."
+local_core.left.positions: "Segundo os últimos dados, ele tem posições abertas: %{n} (%{coins}). Agora ninguém cuida delas."
+local_core.left.unseen: "O terminal não estava conectado a ele e não sabe se restaram posições abertas."
+local_core.left.failed: "O núcleo «%{name}» não parou"
+local_core.left.runs_on: "Ele foi removido da lista de núcleos, ou sua chave ou endereço mudou, mas ainda não fechou. Espere alguns minutos. Se o MoonBot.exe continuar no Gerenciador de Tarefas, finalize-o lá. Pasta do núcleo: %{folder}"
+
+# --- What did not work, and what to do next ---
+local_core.failed.start: "O núcleo não iniciou"
+local_core.failed.stop: "O núcleo não parou"
+local_core.failed.remove: "O núcleo não foi excluído"
+local_core.error.unsupported: "Um núcleo neste computador requer o Windows."
+local_core.error.download: "O núcleo não foi baixado. Verifique a internet e tente de novo. (%{reason})"
+local_core.error.checksum: "O arquivo baixado não passou na verificação e o núcleo não foi instalado. Tente de novo."
+local_core.error.package: "O arquivo do núcleo está danificado. Tente de novo; se não ajudar, atualize o terminal."
+local_core.error.disk_full: "O disco está cheio. Libere espaço e tente de novo."
+local_core.error.blocked: "O antivírus ou a proteção do Windows bloqueou o MoonBot.exe. Permita-o lá e tente de novo."
+local_core.error.no_port: "Não há porta livre para o núcleo (UDP 5101–5199). Feche programas desnecessários e tente de novo."
+local_core.error.port_taken: "Outro programa está usando a porta %{port}. Tente de novo: o núcleo usará outra porta."
+local_core.error.config: "O núcleo não conseguiu abrir suas configurações e fechou. Exclua-o e instale de novo."
+local_core.error.exited: "O núcleo fechou logo após iniciar (código %{code}). Tente de novo; se não ajudar, exclua-o e instale novamente."
+local_core.error.not_listening: "O núcleo está rodando, mas ainda não responde. Espere um minuto e tente de novo."
+local_core.error.still_running: "O núcleo ainda está fechando. Espere um minuto e tente de novo."
+local_core.error.out_of_reach: "O núcleo está rodando como administrador e o terminal não consegue controlá-lo. Feche-o você mesmo e tente de novo."
+local_core.error.bad_key: "A chave do núcleo nas configurações não pode ser lida. Exclua o núcleo e instale de novo."
+local_core.error.refused: "O Windows não permitiu: %{reason} Tente de novo."
+local_core.error.not_saved: "As configurações do terminal não foram salvas: %{reason}. Tente de novo."

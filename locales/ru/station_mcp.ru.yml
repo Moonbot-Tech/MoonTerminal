@@ -1,11 +1,8 @@
 _version: 1
 station_mcp.setup: "Включить и настроить MCP"
 station_mcp.setup_hint: "Настроит доверенный HTTPS на этом сервере, откроет TCP 443 и перезапустит Станцию. Покупать домен и скачивать сертификаты не нужно."
-station_mcp.title: "Доступ ИИ"
 station_mcp.description: "Подключите свой ИИ к Станции и выберите его права."
-station_mcp.keywords: "ии mcp oauth права клиенты"
 station_mcp.refresh: "Обновить доступы"
-station_mcp.no_station: "Сначала настройте Станцию на странице «Обзор»."
 station_mcp.connection: "Подключение ИИ"
 station_mcp.copy: "Скопировать адрес подключения"
 station_mcp.enabled: "Разрешить доступ подключённым ИИ"

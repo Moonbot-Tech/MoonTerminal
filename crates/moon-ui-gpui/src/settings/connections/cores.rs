@@ -25,6 +25,7 @@ use rust_i18n::t;
 #[cfg(test)]
 use super::entries::CoreDot;
 use super::entries::{CoreListRow, CoresModel, GroupBlock};
+use super::local::LocalCard;
 use super::table::{FEED_FLAGS, FEED_TOTAL};
 use crate::design;
 use crate::settings::common::{Action, column_row, floored_checkbox};
@@ -85,6 +86,10 @@ pub(crate) enum CoreAction {
     MoveToVps,
     /// Ask to switch the selected core's Compact (extreme RAM savings) mode to the given value.
     CompactMode(bool),
+    /// Start the selected core, which stands on this computer.
+    LocalStart,
+    /// Stop it: asks first.
+    LocalStop,
     /// The delete button: asks first.
     AskDelete,
     /// The dialog's confirm: deletes the core at this draft index.
@@ -576,6 +581,8 @@ pub(crate) struct CoreCard {
     pub(crate) total: TotalMode,
     /// The Compact switch, while the core is connected and has reported its mode.
     pub(crate) compact: Option<CompactSwitch>,
+    /// The core stands on this computer: how it is.
+    pub(crate) local: Option<LocalCard>,
 }
 
 /// The core's Compact (extreme RAM savings) mode as the card's switch shows it.
@@ -1105,6 +1112,15 @@ pub(crate) fn core_card(
         .rounded(design::r_container(cx))
         .bg(rgba_from(p.shell_high, 1.0))
         .child(header)
+        .when_some(card.local.as_ref(), |el, local| {
+            el.child(row(
+                "core-card-local-row",
+                t!("local_core.here").to_string(),
+                Some(t!("local_core.here_hint").to_string()),
+                None,
+                local.render(act, cx),
+            ))
+        })
         .child(row(
             "core-card-name",
             t!("conn.card.name").to_string(),

@@ -117,6 +117,7 @@ impl ConnectWizardView {
             multiple: false,
             prompt: Some(t!("connect_wizard.download.pick").to_string().into()),
         });
+        let backend = self.backend.clone();
         cx.spawn_in(window, async move |view, cx| {
             let chosen = match selection.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
@@ -165,7 +166,12 @@ impl ConnectWizardView {
                         "Moonbot started from {}; closing the terminal",
                         exe.display()
                     );
-                    let _ = cx.update(|_, app| app.quit());
+                    let _ = view.update(cx, |this, cx| {
+                        this.download = Download::default();
+                        cx.notify();
+                    });
+                    // The wizard's own window may be closed by now.
+                    AsyncApp::update(cx, |app| crate::window::quit_confirm::quit(backend, app));
                 }
                 Err(e) => {
                     log::warn!("Moonbot download failed: {e:#}");

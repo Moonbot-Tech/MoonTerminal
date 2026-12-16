@@ -103,8 +103,17 @@ pub(super) fn clock(at: Duration) -> String {
 /// Under the Facet skin the list is a card resting on the page.
 pub(super) fn checklist(rows: &[StepRow], cx: &App) -> impl IntoElement + use<> {
     let p = MoonPalette::active(cx);
-    let mut list = v_flex()
-        .debug_selector(|| "cw-move-steps".into())
+    let mut list = step_list(p, cx).debug_selector(|| "cw-move-steps".into());
+    for (i, row) in rows.iter().enumerate() {
+        let detail = row.note.as_ref().map(detail);
+        list = list.child(step_row(i, title(row.id), row.state, detail, row.at, p, cx));
+    }
+    list
+}
+
+/// The bordered list [`step_row`]s go into.
+pub(in crate::connect_wizard) fn step_list(p: MoonPalette, cx: &App) -> Div {
+    v_flex()
         .w_full()
         .border_1()
         .border_color(rgba_from(p.border, 1.0))
@@ -112,17 +121,21 @@ pub(super) fn checklist(rows: &[StepRow], cx: &App) -> impl IntoElement + use<> 
         .bg(rgba_from(p.panel, 1.0))
         .when(design::is_facet(cx), |this| {
             design::facet_surface(this, moon_ui::MoonFacetKind::Card, cx)
-        });
-    for (i, row) in rows.iter().enumerate() {
-        list = list.child(step_row(i, row, p, cx));
-    }
-    list
+        })
 }
 
 /// One step: its mark, title and detail, and its finish time.
-fn step_row(i: usize, row: &StepRow, p: MoonPalette, cx: &App) -> Div {
-    let quiet = matches!(row.state, StepState::Waiting | StepState::Skipped);
-    let detail_color = match row.state {
+pub(in crate::connect_wizard) fn step_row(
+    i: usize,
+    title: String,
+    state: StepState,
+    detail: Option<String>,
+    at: Option<Duration>,
+    p: MoonPalette,
+    cx: &App,
+) -> Div {
+    let quiet = matches!(state, StepState::Waiting | StepState::Skipped);
+    let detail_color = match state {
         StepState::Hold => p.amber,
         StepState::Failed => p.red_text,
         _ => p.text_muted,
@@ -137,14 +150,14 @@ fn step_row(i: usize, row: &StepRow, p: MoonPalette, cx: &App) -> Div {
                 .debug_selector(move || format!("cw-move-step-title-{i}"))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgba_from(if quiet { p.text_muted } else { p.text }, 1.0))
-                .child(title(row.id)),
+                .child(title),
         )
-        .children(row.note.as_ref().map(|note| {
+        .children(detail.map(|detail| {
             div()
                 .debug_selector(move || format!("cw-move-step-detail-{i}"))
                 .text_size(design::t_caption(cx))
                 .text_color(rgba_from(detail_color, 1.0))
-                .child(detail(note))
+                .child(detail)
         }));
     h_flex()
         .debug_selector(move || format!("cw-move-step-{i}"))
@@ -156,9 +169,9 @@ fn step_row(i: usize, row: &StepRow, p: MoonPalette, cx: &App) -> Div {
         .when(i > 0, |row| {
             row.border_t_1().border_color(rgba_from(p.border, 1.0))
         })
-        .child(mark(row.state, p, cx))
+        .child(mark(state, p, cx))
         .child(text)
-        .children(row.at.map(|at| {
+        .children(at.map(|at| {
             div()
                 .debug_selector(move || format!("cw-move-step-time-{i}"))
                 .flex_none()
@@ -184,7 +197,8 @@ fn mark(state: StepState, p: MoonPalette, cx: &App) -> AnyElement {
             .size(size)
             .rounded_full()
             .border_1()
-            .border_color(rgba_from(p.border, 1.0))
+            // Not `border`: that is for lines between surfaces, and alone on one it is hardly seen.
+            .border_color(rgba_from(p.text_muted, 1.0))
     };
     let mark = match state {
         StepState::Waiting => ring().into_any_element(),

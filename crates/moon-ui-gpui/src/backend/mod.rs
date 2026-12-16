@@ -2,7 +2,11 @@
 //! `main.rs`, the crate root, so its private fields are visible to descendant modules. Methods in
 //! this sibling module use `pub(crate)` because private items here would not be crate-wide.
 
+pub(crate) mod ai_access;
+pub(crate) mod ai_apps;
+pub(crate) mod ai_switch;
 mod alert_sound;
+pub(crate) mod connect_ai;
 pub(crate) mod core_cmds;
 pub(crate) mod core_move;
 pub(crate) mod core_new;
@@ -11,6 +15,7 @@ mod detect_sound;
 mod favorites;
 mod figures;
 pub(crate) mod key_change;
+pub(crate) mod local_core;
 mod manual_trading;
 mod market_switch;
 mod open_request;

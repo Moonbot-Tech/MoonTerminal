@@ -5,7 +5,8 @@
 //! core's whitelist narrowing — and both end here, so the question a trader answers and the
 //! command it sends cannot drift apart. The restart itself is moonproto
 //! `settings().request_core_restart()` behind `SessionManager::restart_core_process`; the row
-//! then shows the core as restarting until it is back (`CoreData::restart`).
+//! then shows the core as restarting until it is back (`CoreData::restart`). A core the terminal
+//! installed on this computer is stopped and started instead (`backend::local_core`).
 
 use std::rc::Rc;
 
@@ -19,6 +20,7 @@ use moon_core::session::CoreId;
 use super::interactions::problem_confirm_dialog;
 use super::model::CoreStatusRow;
 use crate::Backend;
+use crate::backend::local_core::LocalAct;
 use crate::display_text::plural_key;
 
 /// Whether a row may be offered a restart now: connected, on a build that takes the request, and
@@ -96,11 +98,20 @@ fn send_restarts(
     window: &mut Window,
     app: &mut App,
 ) {
+    let asked_from = window.window_handle();
+    let (local, remote): (Vec<_>, Vec<_>) = cores
+        .iter()
+        .zip(names)
+        .partition(|(core, _)| backend.read(app).local_core(**core).is_some());
+    backend.update(app, |b, cx| {
+        for (core, _) in local {
+            b.local_core_act(*core, LocalAct::Restart, asked_from, cx);
+        }
+    });
     let failures: Vec<(String, String)> = {
         let session = &backend.read(app).session;
-        cores
-            .iter()
-            .zip(names)
+        remote
+            .into_iter()
             .filter_map(|(core, name)| {
                 session
                     .restart_core_process(*core)

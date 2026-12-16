@@ -15,6 +15,7 @@ use moon_ui::{MoonColorPickerState, MoonInputState};
 use super::super::entries::{
     CoreDot, CoreListRow, CoresModel, ExBlock, GroupBlock, reselect, valid_selection,
 };
+use super::super::local::LocalCard;
 use super::super::page::set_core_group;
 use super::super::table::{FEED_TOTAL, feed_count, feed_set, set_core_active, set_for_station};
 use super::{
@@ -25,6 +26,7 @@ use super::{
 use super::{CARD_LABEL_W, LIST_SHARE};
 use crate::backend::key_change::{KeyNotice, KeyTone};
 use crate::settings::layout_probe::{ProbeSpec, Probed, sweep};
+use moon_core::local_core::State;
 
 /// Synthetic core config.
 fn server(name: &str, group: &str) -> ServerConfig {
@@ -320,6 +322,13 @@ fn card() -> CoreCard {
         preset: WorkspaceMembership::default(),
         total: TotalMode::default(),
         compact: None,
+        // The longest thing the card can say of a core on this computer.
+        local: Some(LocalCard {
+            seen: Some(Err(
+                rust_i18n::t!("local_core.error.out_of_reach").to_string()
+            )),
+            busy: None,
+        }),
     }
 }
 
@@ -562,6 +571,45 @@ fn the_key_field_stays_put_when_the_key_turns_unreadable(cx: &mut gpui::TestAppC
             anchors: vec!["core-card-key", "core-card-paste"],
         },
     );
+}
+
+/// The state of a core on this computer stays on one line beside its button. In a wrapping row it
+/// once shrank to a letter wide and pushed the button under the next field.
+#[gpui::test]
+fn a_local_core_state_keeps_its_line(cx: &mut gpui::TestAppContext) {
+    cx.update(moon_ui::init);
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for state in [State::Stopped, State::NotListening, State::Listening] {
+            let handle = cx.open_window(gpui::size(px(460.0), px(900.0)), |window, cx| {
+                let fields = inputs(window, cx);
+                Host {
+                    scroll: ScrollHandle::new(),
+                    width: 460.0,
+                    build: Rc::new(move |window, cx| {
+                        let shown = CoreCard {
+                            local: Some(LocalCard {
+                                seen: Some(Ok(state)),
+                                busy: None,
+                            }),
+                            ..card()
+                        };
+                        let ready = moon_remote::core_new::CoreState::Ready;
+                        body_with_card(window, cx, &fields, &shown, ready)
+                    }),
+                }
+            });
+            let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+            visual.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+            let text = visual.debug_bounds("core-card-local-state").unwrap();
+            assert!(
+                text.size.width > text.size.height,
+                "{language:?}/{state:?}: {text:?}"
+            );
+        }
+    }
 }
 
 /// A cached error reason must not keep the red banner visible after the status becomes Ready.
