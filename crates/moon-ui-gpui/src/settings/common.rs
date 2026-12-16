@@ -31,16 +31,6 @@ pub(super) fn number_state(
     cx.new(|cx| moon_ui::MoonInputState::new(window, cx).default_value(value))
 }
 
-/// Convert color-picker `Hsla` to an sRGB `[u8; 3]` for `ChartTheme` or `OrdersStyle`.
-pub(super) fn hsla_u8(h: Hsla) -> [u8; 3] {
-    let c: Rgba = h.into();
-    [
-        (c.r * 255.0).round() as u8,
-        (c.g * 255.0).round() as u8,
-        (c.b * 255.0).round() as u8,
-    ]
-}
-
 /// Width of the widest word of `text` in the UI face, body or caption size, in layout pixels.
 ///
 /// A word is what the wrapper will not break ([`design::unbreakable_units`]): text between spaces,
@@ -502,7 +492,7 @@ pub(super) fn draft_color(
         let MoonColorPickerEvent::Change(h) = ev else {
             return;
         };
-        let c = hsla_u8(*h);
+        let c = design::hsla_to_rgb8(*h);
         this.backend.update(cx, |b, bcx| {
             if let Some(p) = b.preview.as_mut()
                 && apply(p, c)
