@@ -64,6 +64,25 @@ fn fixture() -> (Vec<String>, ReportData) {
     )
 }
 
+/// A pending coin click follows its deal across a refresh, never a reused index or record id.
+#[test]
+fn coin_click_tracks_the_rendered_trade_across_refresh() {
+    use crate::panels::report::columns::ReportCoinTarget;
+
+    let (_, mut data) = fixture();
+    data.epochs.insert(1, 7);
+    let clicked = ReportCoinTarget::from_row(&data, 1);
+    let legacy = ReportCoinTarget::from_row(&data, 3);
+    data.filter = Default::default();
+    data.row_keys.swap(1, 3);
+    assert_eq!(clicked.current_row(&data), Some(3));
+    assert_eq!(legacy.current_row(&data), Some(1));
+    data.epochs.insert(1, 8);
+    assert_eq!(clicked.current_row(&data), None);
+    data.row_keys[1] = None;
+    assert_eq!(legacy.current_row(&data), None);
+}
+
 /// Changing `selection.rs:ReportSelection::click` so a plain click keeps old rows, Ctrl cannot
 /// remove a row, Ctrl clears the set, or Shift toggles only its endpoint must fail the exact
 /// selected-key assertions. Those regressions would make the totals-row commands target different
