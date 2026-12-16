@@ -149,10 +149,10 @@ pub(crate) fn coalesced_order_rows(
     }
 }
 
-/// Hand changed station-automation proofs to their readers: the connection proof to the client
+/// Hand changed automation proofs to their readers: the connection proof to the client
 /// slot the session's automation reads, the runtime proof to the store as
 /// `FeedMsg::StrategyRuntimeObserved`.
-fn publish_station_proofs(
+fn publish_automation_proofs(
     changed: automation_origin::Changed,
     proofs: &automation_origin::ProofLifecycle<crate::automation::ConnectionOrigin>,
     slot: &SharedMoonClient,
@@ -383,10 +383,12 @@ pub(super) fn run(
     // Withholds the build from a `ServerRestart` until MoonProto confirms the new process's
     // identity with `Event::IdentityUpdated`; see `publish_gate::RestartIdentity`.
     let mut restart_identity = publish_gate::RestartIdentity::default();
-    // The station automation's connection and runtime proofs; see `automation_origin`. Kept on a
-    // station only: the terminal previews no automation action, and its commands consult none.
-    let mut station_proofs =
-        automation_origin::ProofLifecycle::<crate::automation::ConnectionOrigin>::default();
+    // The automation proofs; see `automation_origin`. While AI access is off none is minted, so
+    // nothing below publishes one.
+    let mut automation_proofs = match station {
+        Some(_) => automation_origin::ProofLifecycle::default(),
+        None => automation_origin::ProofLifecycle::for_kept_client(),
+    };
     let mut strategy_reconnect = StrategyReconnect::default();
     let mut saved_snapshot_pull = automation_origin::SavedSnapshotPull::Idle;
     // Which run-state halves the MoonBot instance CURRENTLY on the other end has reported.
@@ -622,9 +624,9 @@ pub(super) fn run(
             &mut stop_moves,
             ready_since,
             crate::automation::StrategyProofs {
-                runtime: station_proofs.runtime(),
-                saved: station_proofs.saved(),
-                schema: station_proofs.schema(),
+                runtime: automation_proofs.runtime(),
+                saved: automation_proofs.saved(),
+                schema: automation_proofs.schema(),
             },
         );
         if command_drain == CommandDrain::Disconnected {
@@ -820,6 +822,9 @@ pub(super) fn run(
         // A pass that drained a lifecycle boundary: a strategy runtime packet drained after it may
         // predate the boundary (see `automation_origin`).
         let mut boundary_pass = false;
+        // The Ready that ends an interrupted initialization: no boundary for the rest of the
+        // feed, but its packets prove nothing.
+        let mut mixed_init_pass = false;
         let mut requalifying = false;
         for ev in lifecycle_events.drain(..) {
             if matches!(
@@ -848,17 +853,16 @@ pub(super) fn run(
                     crate::feed::core_label(server.id)
                 );
             }
-            if station.is_some()
-                && !requalifying
-                && strategy_reconnect.reinitialize(init_completed, &ev)
-            {
+            let reinitialize =
+                !requalifying && strategy_reconnect.reinitialize(init_completed, &ev);
+            if station.is_some() && reinitialize {
                 // This SDK requests the strategy schema only during initialization. A resume
                 // carries retained rows and has no schema refresh API. Stop the old client at the
                 // first observed loss and use the existing retry path with an empty SDK client.
                 let _ = client.disconnect();
                 requalifying = true;
-                let changed = station_proofs.boundary();
-                publish_station_proofs(changed, &station_proofs, &client_slot, tx);
+                let changed = automation_proofs.boundary();
+                publish_automation_proofs(changed, &automation_proofs, &client_slot, tx);
                 market_probes.connection_lost();
                 if tx
                     .send(FeedMsg::Status(ConnStatus::Stage(
@@ -913,20 +917,25 @@ pub(super) fn run(
                 report_tickets.connection_changed();
                 boundary_pass = true;
             }
-            if station.is_some() {
-                let changed = match &ev {
-                    LifecycleEvent::MarketChanged { .. } => station_proofs.retire(),
-                    LifecycleEvent::ServerRestart => station_proofs.server_restarted(),
-                    LifecycleEvent::Connected { fresh: false }
-                    | LifecycleEvent::Reconnecting
-                    | LifecycleEvent::Disconnected => station_proofs.boundary(),
-                    _ => automation_origin::Changed::default(),
-                };
-                if boundary_pass {
-                    market_probes.connection_lost();
+            let changed = match &ev {
+                LifecycleEvent::MarketChanged { .. } => automation_proofs.retire(),
+                LifecycleEvent::ServerRestart => automation_proofs.server_restarted(),
+                // The SDK buffers an interrupted initialization's packets until this Ready, so
+                // the ones drained up to this pass may predate the interruption. The station has
+                // already left for a fresh client; the kept client waits for the next packets.
+                LifecycleEvent::Ready if reinitialize => {
+                    mixed_init_pass = true;
+                    automation_proofs.interrupted_init()
                 }
-                publish_station_proofs(changed, &station_proofs, &client_slot, tx);
+                LifecycleEvent::Connected { fresh: false }
+                | LifecycleEvent::Reconnecting
+                | LifecycleEvent::Disconnected => automation_proofs.boundary(),
+                _ => automation_origin::Changed::default(),
+            };
+            if boundary_pass {
+                market_probes.connection_lost();
             }
+            publish_automation_proofs(changed, &automation_proofs, &client_slot, tx);
             let st = match ev {
                 LifecycleEvent::Connecting => ConnStatus::Stage("connecting…".into()),
                 LifecycleEvent::Connected { fresh } => {
@@ -1089,9 +1098,9 @@ pub(super) fn run(
             // the key may have been replaced while this core was away — subject to the poll's own
             // cooldown, which is what keeps a flapping core from asking on every reconnect.
             let ready = st == ConnStatus::Ready;
-            if !ready && station.is_some() {
-                let changed = station_proofs.not_ready();
-                publish_station_proofs(changed, &station_proofs, &client_slot, tx);
+            if !ready {
+                let changed = automation_proofs.not_ready();
+                publish_automation_proofs(changed, &automation_proofs, &client_slot, tx);
             }
             if ready && !is_ready {
                 ready_since = Some(Instant::now());
@@ -1270,18 +1279,19 @@ pub(super) fn run(
         restart_identity.lifecycle_drained();
         // After the lifecycle drain and before the domain drain: a proof is minted only once every
         // boundary queued ahead of the current identity has been seen (see `automation_origin`).
-        if station.is_some() {
-            let changed = station_proofs.refresh(
-                is_ready && !boundary_pass && !restart_identity.withholds(),
-                |origin| !origin.current(&client),
-                || {
-                    client.snapshot().and_then(|snap| {
-                        crate::automation::ConnectionOrigin::capture(&client, &snap)
-                    })
-                },
-            );
-            publish_station_proofs(changed, &station_proofs, &client_slot, tx);
-        }
+        // The switch is read here, once per pass: it moves while the core stays connected.
+        let ai_access = crate::feed::ai_access::enabled();
+        let changed = automation_proofs.pass(
+            ai_access,
+            is_ready && !boundary_pass && !restart_identity.withholds(),
+            |origin| !origin.current(&client),
+            || {
+                client
+                    .snapshot()
+                    .and_then(|snap| crate::automation::ConnectionOrigin::capture(&client, &snap))
+            },
+        );
+        publish_automation_proofs(changed, &automation_proofs, &client_slot, tx);
         // Propagate a terminal startup failure as Err so the app-level loop recreates the client;
         // moonproto cannot revive this runtime itself.
         if let Some(e) = connect_failed {
@@ -1295,7 +1305,8 @@ pub(super) fn run(
         market_probes.drive_books(
             &client,
             &events,
-            ready_since.is_some() && !boundary_pass,
+            // Access switched off ends the AI's book leases now instead of at their deadline.
+            ai_access && ready_since.is_some() && !boundary_pass,
             market_role,
             server.id,
         );
@@ -1309,87 +1320,6 @@ pub(super) fn run(
         // Read before the station filter, which keeps no identity event: a restart's build is
         // withheld on every host until MoonProto confirms the new process's version and account.
         let mut restart_confirmed_in_batch = false;
-        if station.is_some() {
-            if events.iter().any(|ev| matches!(ev, Event::IdentityUpdated))
-                && station_proofs
-                    .origin()
-                    .is_some_and(|origin| !origin.current(&client))
-            {
-                let changed = station_proofs.identity_updated();
-                publish_station_proofs(changed, &station_proofs, &client_slot, tx);
-            }
-            if events
-                .iter()
-                .any(|ev| matches!(ev, Event::Strat(StratEvent::RuntimeState { .. })))
-            {
-                let changed =
-                    station_proofs.runtime_packet(boundary_pass, |origin| origin.current(&client));
-                publish_station_proofs(changed, &station_proofs, &client_slot, tx);
-            }
-            let full = !boundary_pass
-                && events
-                    .iter()
-                    .any(|event| matches!(event, Event::Strat(StratEvent::SnapshotFull { .. })));
-            let saved = saved_snapshot_pull.full_observed(full, |ticket: &moonproto::EngineActionTicket| {
-                events.iter().any(|event| matches!(event, Event::EngineAction(action) if ticket.matches(action)))
-            })
-                && station_proofs
-                    .full_saved_snapshot(boundary_pass, |origin| origin.current(&client));
-            let schema = events
-                .iter()
-                .rev()
-                .find_map(|event| match event {
-                    Event::Strat(StratEvent::SchemaApplied { .. }) => Some(true),
-                    Event::Strat(StratEvent::SchemaParseFailed { .. }) => Some(false),
-                    _ => None,
-                })
-                .is_some_and(|applied| {
-                    station_proofs
-                        .schema_packet(applied, boundary_pass, |origin| origin.current(&client))
-                });
-            if saved || schema {
-                let _ = tx.send(FeedMsg::StrategySnapshotObserved {
-                    saved: station_proofs.saved().cloned(),
-                    schema: station_proofs.schema().cloned(),
-                });
-            }
-            // Some cores send a full saved snapshot during init. For a known capable core
-            // without one, ask once on this client. Only the SDK's applied SnapshotFull can
-            // qualify it, whether pushed by the core or returned in answer to this read.
-            if matches!(
-                saved_snapshot_pull,
-                automation_origin::SavedSnapshotPull::Idle
-            ) && station_proofs.saved().is_none()
-            {
-                if let Some((origin, snap)) = station_proofs.origin().zip(client.snapshot()) {
-                    let info = snap.server_info();
-                    if let Some(version) = info
-                        .server_version
-                        .filter(|_| origin.matches(&client, &snap))
-                    {
-                        let ticket = if automation_origin::supports_saved_snapshot_request(
-                            version,
-                            info.version_suffix.as_deref(),
-                        ) && snap.strats().strategy_edits().next().is_none()
-                        {
-                            match client.strategies().request_snapshot() {
-                                Ok(ticket) => Some(ticket),
-                                Err(error) => {
-                                    log::warn!(
-                                        "core {} request saved strategy snapshot failed: {error}",
-                                        crate::feed::core_label(server.id)
-                                    );
-                                    None
-                                }
-                            }
-                        } else {
-                            None
-                        };
-                        saved_snapshot_pull.attempted(ticket);
-                    }
-                }
-            }
-        }
         if events.iter().any(|ev| matches!(ev, Event::IdentityUpdated)) {
             let current = client
                 .snapshot()
@@ -1407,9 +1337,15 @@ pub(super) fn run(
         // `Some(included_funding)` once a market-list price update was applied in this batch.
         let mut prices_applied: Option<bool> = None;
         let mut prices_skipped = false;
+        let mut strategy_packets = automation_origin::StrategyPackets::default();
         for ev in &events {
-            let Event::Markets(markets_ev) = ev else {
-                continue;
+            let markets_ev = match ev {
+                Event::Markets(markets_ev) => markets_ev,
+                Event::Strat(strat_ev) => {
+                    strategy_packets.note(strat_ev);
+                    continue;
+                }
+                _ => continue,
             };
             if let moonproto::state::MarketsEvent::PricesUpdated {
                 included_funding, ..
@@ -1445,6 +1381,81 @@ pub(super) fn run(
             };
             if let Some(cause) = identity_refresh::stale_on_markets(markets_ev, catalog) {
                 let _ = tx.send(FeedMsg::IdentityStale(cause));
+            }
+        }
+        // After the loop above, which read the strategy packets, and before the station's filter,
+        // which drops them on the light profile.
+        let unproven_pass = boundary_pass || mixed_init_pass;
+        if automation_proofs.origin().is_some()
+            && events.iter().any(|ev| matches!(ev, Event::IdentityUpdated))
+            && automation_proofs
+                .origin()
+                .is_some_and(|origin| !origin.current(&client))
+        {
+            let changed = automation_proofs.identity_updated();
+            publish_automation_proofs(changed, &automation_proofs, &client_slot, tx);
+        }
+        if strategy_packets.runtime {
+            let changed =
+                automation_proofs.runtime_packet(unproven_pass, |origin| origin.current(&client));
+            publish_automation_proofs(changed, &automation_proofs, &client_slot, tx);
+        }
+        let full = !unproven_pass && strategy_packets.full_snapshot;
+        let saved =
+            saved_snapshot_pull.full_observed(full, |ticket: &moonproto::EngineActionTicket| {
+                events.iter().any(
+                    |event| matches!(event, Event::EngineAction(action) if ticket.matches(action)),
+                )
+            }) && automation_proofs
+                .full_saved_snapshot(unproven_pass, |origin| origin.current(&client));
+        let schema = strategy_packets.schema.is_some_and(|applied| {
+            automation_proofs
+                .schema_packet(applied, unproven_pass, |origin| origin.current(&client))
+        });
+        if saved || schema {
+            let _ = tx.send(FeedMsg::StrategySnapshotObserved {
+                saved: automation_proofs.saved().cloned(),
+                schema: automation_proofs.schema().cloned(),
+            });
+        }
+        // Some cores send a full saved snapshot during init. For a known capable core
+        // without one, ask once on this client. Only the SDK's applied SnapshotFull can
+        // qualify it, whether pushed by the core or returned in answer to this read.
+        // Never from a terminal: the answer replaces the strategy list together with the edits
+        // its user has not seen confirmed yet.
+        if station.is_some()
+            && matches!(
+                saved_snapshot_pull,
+                automation_origin::SavedSnapshotPull::Idle
+            )
+            && automation_proofs.saved().is_none()
+        {
+            if let Some((origin, snap)) = automation_proofs.origin().zip(client.snapshot()) {
+                let info = snap.server_info();
+                if let Some(version) = info
+                    .server_version
+                    .filter(|_| origin.matches(&client, &snap))
+                {
+                    let ticket = if automation_origin::supports_saved_snapshot_request(
+                        version,
+                        info.version_suffix.as_deref(),
+                    ) && snap.strats().strategy_edits().next().is_none()
+                    {
+                        match client.strategies().request_snapshot() {
+                            Ok(ticket) => Some(ticket),
+                            Err(error) => {
+                                log::warn!(
+                                    "core {} request saved strategy snapshot failed: {error}",
+                                    crate::feed::core_label(server.id)
+                                );
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    saved_snapshot_pull.attempted(ticket);
+                }
             }
         }
         turnover_armed |= list_applied;

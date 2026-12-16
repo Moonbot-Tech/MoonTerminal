@@ -1,4 +1,4 @@
-//! Owner consent for AI clients, administered through the Station's existing private connection.
+//! The station's part of the AI access page: owner consent for AI clients, administered through the Station's existing private connection.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,9 +17,8 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::{
-    SettingsView, Tab,
+    SettingsView,
     common::{floored_checkbox, group_title, prose},
-    frame::PageParts,
 };
 use crate::{
     backend::station::{job::Job, usable_target},
@@ -684,7 +683,7 @@ impl SettingsView {
     /// Whether the page has a station to administer: a saved server whose install the last read
     /// did not find unfinished. Every MCP action edits the station's `station.toml` and asks its
     /// running API, which an unfinished install has neither of; finishing it is the Overview's.
-    fn mcp_station(&self, cx: &App) -> bool {
+    pub(super) fn mcp_station(&self, cx: &App) -> bool {
         self.station_known() && !self.backend.read(cx).station.install_unfinished()
     }
 
@@ -816,111 +815,109 @@ impl SettingsView {
             )
     }
 
-    /// Display cached authorization state; buttons, never layout, initiate remote operations.
-    pub(super) fn st_mcp_page(&self, width: f32, cx: &Context<Self>) -> PageParts {
-        let station = &self.backend.read(cx).station;
-        let busy = station.busy();
-        let refresh = MoonButton::new("mcp-refresh")
+    /// The header button that reads the station's access again.
+    pub(super) fn st_mcp_refresh(&self, cx: &Context<Self>) -> AnyElement {
+        MoonButton::new("mcp-refresh")
             .label(t!("station_mcp.refresh").to_string())
-            .disabled(busy || !self.mcp_station(cx))
+            .disabled(self.backend.read(cx).station.busy())
             .on_click(cx.listener(|this, _, _, cx| this.mcp_admin(AdminRequest::Status, cx)))
-            .into_any_element();
-        let mut body = v_flex()
-            .w(px((width - design::ui_value(cx, 32.0)).max(0.0)))
-            .gap(design::ui_px(cx, 12.0))
-            .text_size(design::t_body(cx));
-        if !self.mcp_station(cx) {
-            body = body.child(MoonAlert::info(
-                "mcp-no-station",
-                t!("station_mcp.no_station").to_string(),
-            ));
-        } else {
-            let mut connection = MoonGroupBox::new("mcp-connection")
-                .padding(14.0)
-                .gap(10.0)
-                .child(group_title(t!("station_mcp.connection").to_string(), cx));
-            if let Some(state) = &station.mcp {
-                if let Some(endpoint) = &state.endpoint {
-                    let endpoint = endpoint.clone();
-                    let prompt = codex_prompt(&endpoint);
-                    connection = connection
-                        .child(div().child(endpoint.clone()))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .flex_wrap()
-                                .gap(design::ui_px(cx, 8.0))
-                                .child(
-                                    MoonButton::new("mcp-copy")
-                                        .label(t!("station_mcp.copy").to_string())
-                                        .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                endpoint.clone(),
-                                            ))
-                                        }),
-                                )
-                                .child(
-                                    MoonButton::new("mcp-copy-codex")
-                                        .label(t!("station_mcp.copy_codex").to_string())
-                                        .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                prompt.clone(),
-                                            ))
-                                        }),
-                                ),
-                        )
-                        .child(div().child(t!("station_mcp.paste_where").to_string()))
-                        .child(div().child(t!("station_mcp.path_claude").to_string()))
-                        .child(div().child(t!("station_mcp.path_chatgpt").to_string()));
-                } else if state.tunnel.is_none() {
-                    connection =
-                        connection.child(div().child(t!("station_mcp.unconfigured").to_string()));
-                }
-                // The switch governs both ways in, so a station reached only through the tunnel
-                // has it too.
-                if state.endpoint.is_some() || state.tunnel.is_some() {
-                    connection = connection
-                        .child(
-                            MoonCheckbox::new("mcp-enabled")
-                                .checked(state.enabled)
-                                .disabled(busy)
-                                .label(t!("station_mcp.enabled").to_string())
-                                .on_change(cx.listener(|this, enabled: &bool, _, cx| {
-                                    this.mcp_admin(
-                                        AdminRequest::SetEnabled { enabled: *enabled },
-                                        cx,
-                                    );
-                                })),
-                        )
-                        .child(div().child(t!("station_mcp.disable_hint").to_string()));
-                }
-            } else if busy {
-                connection = connection.child(div().child(t!("station_mcp.loading").to_string()));
+            .into_any_element()
+    }
+
+    /// The station's part, of a station [`Self::mcp_station`] finds. Display cached authorization
+    /// state; buttons, never layout, initiate remote operations.
+    pub(super) fn st_mcp_body(&self, cx: &Context<Self>) -> Div {
+        let backend = self.backend.read(cx);
+        let station = &backend.station;
+        let busy = station.busy();
+        let mut body = v_flex().w_full().min_w_0().gap(design::ui_px(cx, 12.0));
+        let mut connection = MoonGroupBox::new("mcp-connection")
+            .padding(14.0)
+            .gap(10.0)
+            .child(group_title(t!("station_mcp.connection").to_string(), cx));
+        if let Some(state) = &station.mcp {
+            if let Some(endpoint) = &state.endpoint {
+                let endpoint = endpoint.clone();
+                let prompt = codex_prompt(&endpoint);
+                connection = connection
+                    .child(div().child(endpoint.clone()))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .gap(design::ui_px(cx, 8.0))
+                            .child(
+                                MoonButton::new("mcp-copy")
+                                    .label(t!("station_mcp.copy").to_string())
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            endpoint.clone(),
+                                        ))
+                                    }),
+                            )
+                            .child(
+                                MoonButton::new("mcp-copy-codex")
+                                    .label(t!("station_mcp.copy_codex").to_string())
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            prompt.clone(),
+                                        ))
+                                    }),
+                            ),
+                    )
+                    .child(div().child(t!("station_mcp.paste_where").to_string()))
+                    .child(div().child(t!("station_mcp.path_claude").to_string()))
+                    .child(div().child(t!("station_mcp.path_chatgpt").to_string()));
+            } else if state.tunnel.is_none() {
+                connection =
+                    connection.child(div().child(t!("station_mcp.unconfigured").to_string()));
             }
-            connection = connection
-                .child(
-                    MoonButton::new("mcp-setup")
-                        .label(t!("station_mcp.setup").to_string())
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(target) = usable_target() {
-                                this.backend.update(cx, |backend, cx| {
-                                    backend.station_start(Job::McpSetup { target }, false, cx)
-                                });
-                            }
-                        })),
-                )
-                .child(div().child(t!("station_mcp.setup_hint").to_string()));
-            body =
-                body.child(connection)
-                    .child(self.mcp_tunnel_box(station.mcp.as_ref(), busy, cx));
+            // The switch governs both ways in, so a station reached only through the tunnel
+            // has it too.
+            if state.endpoint.is_some() || state.tunnel.is_some() {
+                connection = connection
+                    .child(
+                        MoonCheckbox::new("mcp-enabled")
+                            .checked(state.enabled)
+                            .disabled(busy)
+                            .label(t!("station_mcp.enabled").to_string())
+                            .on_change(cx.listener(|this, enabled: &bool, _, cx| {
+                                this.mcp_admin(AdminRequest::SetEnabled { enabled: *enabled }, cx);
+                            })),
+                    )
+                    .child(div().child(t!("station_mcp.disable_hint").to_string()));
+            }
+        } else if busy {
+            connection = connection.child(div().child(t!("station_mcp.loading").to_string()));
         }
+        connection = connection
+            .child(
+                MoonButton::new("mcp-setup")
+                    .label(t!("station_mcp.setup").to_string())
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(target) = usable_target() {
+                            this.backend.update(cx, |backend, cx| {
+                                backend.station_start(Job::McpSetup { target }, false, cx)
+                            });
+                        }
+                    })),
+            )
+            .child(div().child(t!("station_mcp.setup_hint").to_string()));
+        body = body
+            .child(connection)
+            .child(self.mcp_tunnel_box(station.mcp.as_ref(), busy, cx));
         // Above the long table, where a refused change is seen beside the form that caused it.
-        if let Some(Err(error)) = &station.outcome {
+        // What a failed switch already says above is not said twice.
+        if let Some(Err(error)) = &station.outcome
+            && !backend
+                .ai_switch_problem()
+                .is_some_and(|said| said.contains(error.as_str()))
+        {
             body = body.child(MoonAlert::error("mcp-error", error.clone()));
         }
-        if let Some(state) = station.mcp.as_ref().filter(|_| self.mcp_station(cx)) {
+        if let Some(state) = &station.mcp {
             let mut consent_column = None;
             let muted = rgba_from(MoonPalette::active(cx).text_muted, 1.0);
             let editing = self
@@ -1197,7 +1194,7 @@ impl SettingsView {
                 cx,
             ));
         }
-        self.page_parts(Tab::StMcp, body.into_any_element(), vec![refresh], cx)
+        body
     }
 }
 

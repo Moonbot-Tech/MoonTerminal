@@ -257,8 +257,6 @@ impl SettingsView {
         let saved = self.backend.read(cx).config.clone();
         self.theme_mode
             .update(cx, |s, _| s.set_selected_value(&saved.ui_theme_mode));
-        self.lang
-            .update(cx, |s, _| s.set_selected_value(&saved.language));
         self.valuation.update(cx, |s, _| {
             s.set_selected_value(&saved.report_valuation_mode)
         });
@@ -465,8 +463,7 @@ impl SettingsView {
             // case it applies the new mode. Keep `chart_market_refs`: surviving windows retain their
             // subscriptions, closed panels release theirs, and new panels register when opened.
             self.backend.update(cx, |b, bcx| {
-                let reports = b.reports.as_ref().map(|h| &h.tx);
-                b.session.reconcile(&b.config, reports);
+                b.sessions_reconcile(&before.servers, bcx);
                 b.session.set_market_mode(b.config.market_mode);
                 b.market_catalog_revision.update(bcx, |_, cx| cx.notify());
                 if b.reconcile_open_main_request_group() {

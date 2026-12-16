@@ -69,7 +69,7 @@ pub enum SortDirection {
     Desc,
 }
 
-/// Explicit, finite SDK reads that run on the Station feed.
+/// Explicit, finite SDK reads that run on the core's feed.
 #[derive(Clone, Debug)]
 pub enum MarketProbeKind {
     Stats,
@@ -142,7 +142,7 @@ impl MarketProbe {
 }
 
 impl SessionManager {
-    /// Queue a read on the existing Station feed; retain its exact connection and reply channel.
+    /// Queue a read on the core's existing feed; retain its exact connection and reply channel.
     pub fn automation_market_probe(
         &self,
         core: u64,
@@ -150,8 +150,8 @@ impl SessionManager {
         deadline: Instant,
     ) -> Result<(MarketProbeScope, mpsc::Receiver<MarketProbeReceipt>)> {
         ensure!(
-            crate::feed::station::enabled(),
-            "market diagnostics require the Station feed"
+            crate::feed::ai_access::enabled(),
+            "market diagnostics require AI access to be on"
         );
         let client = self.automation_client(core)?;
         let identity = client.snapshot().context("snapshot unavailable")?;

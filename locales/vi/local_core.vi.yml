@@ -1,0 +1,64 @@
+# A core on this computer: its card in Settings, questions and failures.
+_version: 1
+
+# --- Names a new core gets ---
+local_core.name_demo: "Demo"
+
+# --- The core card ---
+local_core.here: "Trên máy tính này"
+local_core.here_hint: "Mở và đóng cùng MoonTerminal."
+local_core.state.running: "Đang chạy"
+local_core.state.stopped: "Chưa chạy"
+local_core.state.silent: "Đã chạy, chưa phản hồi"
+local_core.state.starting: "Đang khởi động…"
+local_core.state.stopping: "Đang dừng…"
+local_core.state.restarting: "Đang khởi động lại…"
+local_core.state.removing: "Đang xóa lõi…"
+local_core.start: "Khởi động"
+local_core.stop: "Dừng…"
+
+# --- Questions before a stop and a removal ---
+local_core.ask_stop.title: "Dừng lõi «%{name}»?"
+local_core.ask_stop.body: "Lõi sẽ hủy các lệnh vào và đóng lại. Chiến lược không chạy cho đến khi bạn khởi động lại lõi. Lần mở terminal tiếp theo lõi sẽ tự khởi động."
+local_core.ask_stop.confirm: "Dừng"
+local_core.ask_remove.body: "Lõi «%{name}» sẽ dừng và bị xóa khỏi máy tính này cùng cài đặt, khóa sàn và lịch sử giao dịch. Không thể khôi phục. Báo cáo trong terminal vẫn còn."
+local_core.holds.positions: "Vị thế đang mở: %{n} (%{coins}). Không có lõi thì không ai theo dõi chúng."
+local_core.holds.orders: "Lệnh đang hoạt động: %{n}."
+local_core.holds.unknown: "Terminal chưa kết nối với lõi nên không biết lõi có vị thế hay lệnh nào không."
+
+# --- Closing the terminal ---
+local_core.quit.body: "Toàn bộ terminal sẽ đóng cùng các cửa sổ biểu đồ. Lõi trên máy tính này dừng lại, các lõi trên máy chủ vẫn chạy. Bố cục cửa sổ sẽ trở lại ở lần khởi động sau."
+local_core.quit.positions: "Lõi trên máy tính này đang có vị thế mở: %{n} (%{coins}). Lõi dừng cùng terminal, và khi terminal đóng thì không ai theo dõi chúng."
+local_core.quit.unseen: "Terminal chưa kết nối với lõi trên máy tính này (%{names}) nên không biết lõi có vị thế mở hay không. Lõi dừng cùng terminal."
+local_core.quit.stopping: "Đang dừng lõi…"
+local_core.quit.stopping_note: "Lõi đang hủy lệnh và lưu dữ liệu. Terminal sẽ tự đóng."
+local_core.quit.goes_on: "Nếu đóng terminal bây giờ, lõi vẫn tiếp tục chạy mà không có terminal."
+
+# --- A core taken out of the settings, and stopped for that ---
+local_core.left.title: "Đã dừng lõi «%{name}»"
+local_core.left.body: "Lõi đã bị xóa khỏi danh sách lõi, hoặc khóa hay địa chỉ của nó đã đổi, nên terminal đã dừng nó."
+local_core.left.positions: "Theo dữ liệu gần nhất, lõi có vị thế mở: %{n} (%{coins}). Giờ không ai theo dõi chúng."
+local_core.left.unseen: "Terminal không kết nối với lõi này nên không biết nó còn vị thế mở hay không."
+local_core.left.failed: "Chưa dừng được lõi «%{name}»"
+local_core.left.runs_on: "Lõi đã bị xóa khỏi danh sách lõi, hoặc khóa hay địa chỉ của nó đã đổi, nhưng nó chưa đóng. Hãy đợi vài phút. Nếu MoonBot.exe vẫn còn trong Trình quản lý tác vụ, hãy kết thúc nó ở đó. Thư mục của lõi: %{folder}"
+
+# --- What did not work, and what to do next ---
+local_core.failed.start: "Lõi chưa khởi động được"
+local_core.failed.stop: "Lõi chưa dừng được"
+local_core.failed.remove: "Chưa xóa được lõi"
+local_core.error.unsupported: "Lõi trên máy tính này cần Windows."
+local_core.error.download: "Không tải được lõi. Hãy kiểm tra mạng và thử lại. (%{reason})"
+local_core.error.checksum: "Tệp tải về không qua được kiểm tra nên lõi chưa được cài. Hãy thử lại."
+local_core.error.package: "Tệp lõi bị hỏng. Hãy thử lại; nếu không được, hãy cập nhật terminal."
+local_core.error.disk_full: "Ổ đĩa đã đầy. Hãy giải phóng dung lượng và thử lại."
+local_core.error.blocked: "Phần mềm diệt virus hoặc bảo vệ Windows đã chặn MoonBot.exe. Hãy cho phép rồi thử lại."
+local_core.error.no_port: "Không còn cổng trống cho lõi (UDP 5101–5199). Hãy đóng các chương trình không cần thiết và thử lại."
+local_core.error.port_taken: "Chương trình khác đang dùng cổng %{port}. Hãy thử lại: lõi sẽ lấy cổng khác."
+local_core.error.config: "Lõi không mở được cài đặt của mình và đã đóng. Hãy xóa và cài lại."
+local_core.error.exited: "Lõi đóng ngay sau khi khởi động (mã %{code}). Hãy thử lại; nếu không được, hãy xóa và cài lại."
+local_core.error.not_listening: "Lõi đang chạy nhưng chưa phản hồi. Hãy đợi một phút rồi thử lại."
+local_core.error.still_running: "Lõi vẫn đang đóng. Hãy đợi một phút rồi thử lại."
+local_core.error.out_of_reach: "Lõi đang chạy với quyền quản trị nên terminal không điều khiển được. Hãy tự đóng lõi rồi thử lại."
+local_core.error.bad_key: "Không đọc được khóa của lõi trong cài đặt. Hãy xóa lõi và cài lại."
+local_core.error.refused: "Windows không cho phép: %{reason} Hãy thử lại."
+local_core.error.not_saved: "Chưa lưu được cài đặt của terminal: %{reason}. Hãy thử lại."

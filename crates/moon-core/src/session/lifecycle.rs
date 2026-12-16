@@ -319,8 +319,9 @@ impl SessionManager {
         let market_source = MarketDataSource::new(market.clone());
         // The optional local kline cache preserves candle history across restarts. The station's
         // market source keeps none; the station opens the file on its own, once and lazily
-        // (`moon-station` `mcp::candle_cache`), for its AI tool `market_candles`
-        // (`automation::candles`) and the Mini App tick chart's minute history.
+        // (`moon_ai::mcp::candle_cache`), for its AI tool `market_candles`
+        // (`automation::candles`) and the Mini App tick chart's minute history. The terminal lends
+        // this one to the same tool (`moon_ai::mcp::Host::candles`).
         if !crate::feed::station::enabled() {
             market_source.init_kline_cache(crate::config::paths::klines_db_path());
         }

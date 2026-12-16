@@ -14,14 +14,14 @@ pub const RELEASE_URL: &str = "https://api.moonbot.pro/files/MoonBot.zip";
 /// The folder made inside a chosen one that is not empty.
 const SUBFOLDER: &str = "Moonbot";
 /// The archive is about 25 MB; anything far past that is not it.
-const MAX_BYTES: u64 = 300 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 300 * 1024 * 1024;
 /// What the archive may unpack to, all entries together: MoonBot is well under 200 MB, and an
 /// archive that inflates past this is not MoonBot.
 const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
 /// The whole download, on a slow line.
 const TIMEOUT: Duration = Duration::from_secs(600);
 /// The program to start, at the archive's root or one folder down.
-const EXE: &str = "MoonBot.exe";
+pub(crate) const EXE: &str = "MoonBot.exe";
 
 /// Where Moonbot goes for the folder the user chose: the folder itself when it is new or empty,
 /// else a `Moonbot` folder inside it, which must be new or empty too. Never over files.
@@ -44,12 +44,23 @@ pub fn target_dir(chosen: &Path) -> anyhow::Result<PathBuf> {
 /// `dir` is the free folder [`target_dir`] picked: a failed unpack takes it out again, so the next
 /// try lands in the same place rather than beside a half-unpacked copy.
 pub fn install(url: &str, dir: &Path) -> anyhow::Result<PathBuf> {
+    let bytes = download(url)?;
+    let unpacked = unpack(&bytes, dir)
+        .and_then(|()| find_exe(dir).ok_or_else(|| anyhow::anyhow!("the archive has no {EXE}")));
+    if unpacked.is_err() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    unpacked
+}
+
+/// Download the archive at `url`, over https and no bigger than [`MAX_BYTES`].
+pub(crate) fn download(url: &str) -> anyhow::Result<Vec<u8>> {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
         .https_only(true)
         .build();
     let agent = ureq::Agent::new_with_config(config);
-    let bytes = agent
+    agent
         .get(url)
         .call()
         .with_context(|| format!("download {url}"))?
@@ -57,13 +68,7 @@ pub fn install(url: &str, dir: &Path) -> anyhow::Result<PathBuf> {
         .with_config()
         .limit(MAX_BYTES)
         .read_to_vec()
-        .with_context(|| format!("read {url}"))?;
-    let unpacked = unpack(&bytes, dir)
-        .and_then(|()| find_exe(dir).ok_or_else(|| anyhow::anyhow!("the archive has no {EXE}")));
-    if unpacked.is_err() {
-        let _ = std::fs::remove_dir_all(dir);
-    }
-    unpacked
+        .with_context(|| format!("read {url}"))
 }
 
 /// Unpack `zip` into `dir`. An entry whose path would leave `dir` is refused, the whole archive

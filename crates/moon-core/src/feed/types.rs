@@ -339,11 +339,11 @@ pub enum FeedMsg {
         /// Whether the receipted command was a Start (`false`: a Stop).
         start: bool,
     },
-    /// A native strategy runtime packet was accepted on this connection: the station's proof that
+    /// A native strategy runtime packet was accepted on this connection: automation's proof that
     /// "active" and "stopped" describe the process now answering, not a retained earlier one.
-    /// Read only by station automation; `None` withdraws the proof.
+    /// Read only by automation and never sent while AI access is off; `None` withdraws the proof.
     StrategyRuntimeObserved(Option<crate::automation::ConnectionOrigin>),
-    /// The SDK applied a full saved-strategy snapshot on this connection. Used by Station reads.
+    /// The SDK applied a full saved-strategy snapshot on this connection. Used by automation reads.
     StrategySnapshotObserved {
         saved: Option<crate::automation::ConnectionOrigin>,
         schema: Option<crate::automation::ConnectionOrigin>,

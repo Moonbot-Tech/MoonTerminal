@@ -1,4 +1,4 @@
-//! The returning user's new-core card must explain the VPS without clipping its description, and
+//! The new-core card must say its line without clipping it, and
 //! its demo tick must leave the rest of its line to the card.
 
 use gpui::{Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window, px};
@@ -8,6 +8,7 @@ use rust_i18n::t;
 
 use super::{demo_tick, option_body};
 use crate::connect_wizard::{DEFAULT_SIZE, MIN_SIZE};
+use crate::controls::marks::System;
 use crate::design;
 
 /// The new-core card as the start screen draws it: its text, then the demo tick.
@@ -25,12 +26,17 @@ impl Render for DemoTickProbe {
             .child(
                 MoonSelectableCard::new("cw-opt-new")
                     .child(option_body(
+                        Some(System::Linux),
                         t!("connect_wizard.start.new_title").to_string(),
-                        t!("connect_wizard.start.new_more").to_string(),
+                        t!("connect_wizard.start.new_desc").to_string(),
                         None,
                         cx,
                     ))
-                    .child(demo_tick(MoonCheckbox::new("cw-opt-new-demo"), cx)),
+                    .child(demo_tick(
+                        MoonCheckbox::new("cw-opt-new-demo"),
+                        t!("connect_wizard.start.demo_desc").to_string(),
+                        cx,
+                    )),
             )
     }
 }
@@ -90,8 +96,9 @@ impl Render for StartCardProbe {
                 MoonSelectableCard::new("cw-opt-new")
                     .selected(true)
                     .child(option_body(
+                        Some(System::Linux),
                         t!("connect_wizard.start.new_title").to_string(),
-                        t!("connect_wizard.start.new_more").to_string(),
+                        t!("connect_wizard.start.new_desc").to_string(),
                         None,
                         cx,
                     )),
@@ -99,9 +106,10 @@ impl Render for StartCardProbe {
     }
 }
 
-/// Longer translations or a shrinking card must not hide the VPS requirements or add a fourth line.
+/// A longer translation or a shrinking card must not turn the card's one line into a paragraph: two
+/// lines at the narrowest, nothing clipped.
 #[gpui::test]
-fn new_more_fits_three_lines_at_wizard_minimum_width(cx: &mut gpui::TestAppContext) {
+fn the_new_core_card_stays_short_at_wizard_minimum_width(cx: &mut gpui::TestAppContext) {
     for language in Language::ALL {
         let _locale = crate::test_locale::force(language.code());
         for theme in [
@@ -142,7 +150,7 @@ fn new_more_fits_three_lines_at_wizard_minimum_width(cx: &mut gpui::TestAppConte
                 ),
                 (
                     "cw-option-description",
-                    "connect_wizard.start.new_more",
+                    "connect_wizard.start.new_desc",
                     FontWeight::NORMAL,
                 ),
             ] {
@@ -174,7 +182,7 @@ fn new_more_fits_three_lines_at_wizard_minimum_width(cx: &mut gpui::TestAppConte
                     (height, f32::from(line_height))
                 });
                 assert!(
-                    height <= 3.0 * line_height + 0.5,
+                    height <= 2.0 * line_height + 0.5,
                     "{language:?}/{theme:?}/{selector}: text needs {} lines",
                     height / line_height
                 );

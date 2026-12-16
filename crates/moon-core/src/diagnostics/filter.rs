@@ -42,7 +42,8 @@ pub use moon_tape_model::observe::TICKS_AXIS_TARGET;
 /// [`PRICE_PULL_TARGET`] is the fifth: the price pull from the station writes one line per run,
 /// the only sign it ran and what it filed. [`STRATEGY_SYNC_TARGET`] is the sixth, for the same
 /// reason: a pass that goes through says nothing else, and without its line a finished one reads as
-/// a hung one.
+/// a hung one. [`AI_ACCESS_TARGET`] is the seventh: one line each time AI access is switched on or
+/// off. The service's own `moon_ai` stays at `warn`: it writes a line for every tool call.
 ///
 /// `gpui_wgpu` is MoonUI's renderer for Linux (`moon-gpui-wgpu`, `[lib] name = "gpui_wgpu"`, which
 /// `moon_gpui` does not reach). Its `info` lines are written when a window's renderer is built or
@@ -52,6 +53,7 @@ pub use moon_tape_model::observe::TICKS_AXIS_TARGET;
 pub const DEFAULT_BASE_FILTER: &str = "warn,moonterminal::panels::chart=info,\
     moonterminal::analytics::tuner::ticks=info,moon_tg=info,\
     moonterminal::backend::core_move=info,\
+    moonterminal::backend::ai_access=info,\
     moonterminal::backend::station::prices_pull=info,\
     moonterminal::backend::station::strategies_sync=info,moon_gpui=info,gpui_wgpu=info,\
     moon_core=info";
@@ -181,3 +183,8 @@ pub const PRICE_PULL_TARGET: &str = "moonterminal::backend::station::prices_pull
 /// to `info` by [`DEFAULT_BASE_FILTER`]. Named beside the directive for the reason
 /// [`TICKS_AXIS_TARGET`] is.
 pub const STRATEGY_SYNC_TARGET: &str = "moonterminal::backend::station::strategies_sync";
+
+/// Explicit `target:` of the terminal's AI access switch — on, off and a failed start — raised to
+/// `info` by [`DEFAULT_BASE_FILTER`]. Named beside the directive for the reason
+/// [`TICKS_AXIS_TARGET`] is.
+pub const AI_ACCESS_TARGET: &str = "moonterminal::backend::ai_access";

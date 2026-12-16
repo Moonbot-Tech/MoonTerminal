@@ -193,3 +193,47 @@ fn agent_market_declined_chart_restore_stays_pending() {
     assert!(probes.record_restore(&mut coordinator, now, true));
     assert!(!probes.chart_active());
 }
+
+/// A chart opened while an AI reads another market's text gets its own market back when the read
+/// ends, rather than the market selected before the read or none at all.
+#[test]
+fn the_end_of_an_agent_chart_read_installs_the_charts_latest_market() {
+    // Named as the feed names its clients: MoonProto starts no nameless one. Nothing answers.
+    let config = crate::feed::station::with_application(moonproto::ClientConfig::new(
+        "127.0.0.1".to_owned(),
+        9,
+        [0; 16],
+        [0; 16],
+    ));
+    let offline = MoonClient::connect(
+        config,
+        moonproto::ConnectConfig::new(moonproto::InitConfig::default()),
+    )
+    .unwrap();
+    let now = Instant::now();
+    let mut wanted = ChartTextWanted::default();
+    wanted.wants("BTCUSDT".into(), true, now);
+    let (reply, received) = mpsc::sync_channel(1);
+    let mut probes = MarketProbes {
+        chart: Some(ChartRead {
+            market: "DOGEUSDT".into(),
+            requested_at_ms: 17,
+            deadline: now,
+            reply,
+        }),
+        ..Default::default()
+    };
+    wanted.wants("ETHUSDT".into(), true, now);
+    assert!(probes.chart_active());
+    assert!(!wanted.accepts("DOGEUSDT"));
+
+    probes.drive(&offline, &mut wanted, &[], true, "");
+
+    assert!(matches!(
+        received.try_recv().unwrap(),
+        MarketProbeReceipt::Unknown(_)
+    ));
+    assert!(!probes.chart_active());
+    assert!(wanted.accepts("ETHUSDT"));
+    assert!(!wanted.due(now));
+}

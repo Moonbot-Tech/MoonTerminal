@@ -86,6 +86,7 @@ MoonTerminal is a Rust virtual workspace built around a UI-agnostic core with th
 | [`moon-app`](crates/moon-app) | GUI-free app rules — what the Detects feed takes in, and manual trading (order sizing and terms, exits, stops, Panic Sell); the terminal calls them, and the station is to share them. |
 | [`moon-chart`](crates/moon-chart) | Chart math — time/price view, default scale, pan/zoom, axes (wgpu-free). |
 | [`moon-tg`](crates/moon-tg) | Telegram bot and Mini App — shared by the desktop terminal and the station. |
+| [`moon-ai`](crates/moon-ai) | AI access to the cores — tools, permissions, HTTPS, the OpenAI tunnel, and the local stdio server; hosted by the station. |
 | [`moon-ui-gpui`](crates/moon-ui-gpui) | The `moonterminal` binary — GPUI shell, panels, debug tooling, chart integration. |
 | [`moon-station`](crates/moon-station) | Headless server binary — report replica, order traces, and the trade tape, with no window. |
 | [`moon-remote`](crates/moon-remote) | Prepares a Linux server for `moon-station` over SSH, from the terminal's machine. |

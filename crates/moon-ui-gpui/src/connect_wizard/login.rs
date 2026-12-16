@@ -104,6 +104,7 @@ impl ConnectWizardView {
             cx,
         );
         Screen::new(t!("connect_wizard.server.title"))
+            .sub(t!("connect_wizard.server.login_from"))
             .child(form)
             .child(note(t!("connect_wizard.server.probe_note"), cx))
             .left(self.back_button(cx))

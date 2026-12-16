@@ -79,6 +79,7 @@ fn crate_sources() -> Vec<PathBuf> {
         "moon-tape-model",
         "moon-report-model",
         "moon-tg",
+        "moon-ai",
         "moon-ui-gpui",
     ] {
         collect(&root.join(krate).join("src"), &mut out);

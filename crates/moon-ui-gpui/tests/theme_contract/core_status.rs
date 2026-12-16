@@ -1,6 +1,6 @@
 //! Source-level Core Status table contracts for the binary-only GPUI crate.
 
-use super::support::{braced_body, code_only, read_module, read_src};
+use super::support::{Path, braced_body, code_only, fs, read_module, read_src, rust_sources};
 
 /// `panels/core_status/**` must route update requests through `controls::core_update` and
 /// `update_menu.rs` must not call `select_core_row`. Mutation: call an enqueue method directly
@@ -25,6 +25,34 @@ fn core_status_bulk_updates_stay_queued_and_right_click_preserves_selection() {
     assert!(
         !menu.contains("select_core_row("),
         "opening a Core Status update menu must not move the existing selection"
+    );
+}
+
+/// MoonProto's restart brings a core of this computer back in a window, and closing that window cuts
+/// the core off. Mutation: send it from a second place, or before the local cores are taken out.
+#[test]
+fn a_core_of_this_computer_is_never_restarted_over_moonproto() {
+    let mut files = Vec::new();
+    rust_sources(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    let callers: Vec<_> = files
+        .iter()
+        .filter(|path| {
+            code_only(&fs::read_to_string(path).unwrap()).contains(".restart_core_process(")
+        })
+        .collect();
+    assert_eq!(
+        callers.len(),
+        1,
+        "restart_core_process callers: {callers:?}"
+    );
+    let restart = code_only(&read_src("panels/core_status/restart.rs"));
+    let send = braced_body(&restart, "fn send_restarts(");
+    assert!(
+        send.find(".local_core(").unwrap() < send.find(".restart_core_process(").unwrap(),
+        "{send}"
     );
 }
 

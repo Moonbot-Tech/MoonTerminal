@@ -21,6 +21,7 @@
 //! - `key_endpoint` resolves a core's connection target for draft display and live connections.
 //! - `station_cores` selects enabled credentials and names keyless omissions before installation.
 
+pub mod ai_access;
 pub mod arb_view;
 pub mod auto_figures;
 pub mod badges;
@@ -74,6 +75,7 @@ mod wire_id;
 mod tests;
 
 pub use crate::util::fmt::Notation;
+pub use ai_access::AiAccessConfig;
 pub use arb_view::{
     ARB_MAX_ROWS, ArbRow, ArbShow, ArbVenueCfg, ArbViewCfg, LABEL_SCROLL_TAIL,
     label_scroll_first_max,
@@ -355,6 +357,10 @@ pub struct AppConfig {
     /// Read from the SAVED config at the moment of the close, never from the Settings draft, so an
     /// unsaved tick does not change what the cross does.
     pub confirm_quit: bool,
+    /// Whether AI clients on this computer reach the cores, and what they may do on each
+    /// (`settings.toml`). Off by default. The running service follows it through
+    /// `Backend::reconcile_ai_access`.
+    pub ai_access: AiAccessConfig,
     /// Next uid candidate after config entries and the supplied durable-store floor are reconciled.
     ///
     /// Private to `config`: a `pub` field could be overwritten with a stale counter from
@@ -421,6 +427,7 @@ impl AppConfig {
             live_scope: Default::default(),
             number_notation: Default::default(),
             confirm_quit: Default::default(),
+            ai_access: Default::default(),
             hotkeys: Default::default(),
             theme: Default::default(),
             orders: Default::default(),
@@ -542,6 +549,7 @@ impl AppConfig {
                 live_scope: merged.live_scope,
                 number_notation: merged.number_notation,
                 confirm_quit: merged.confirm_quit,
+                ai_access: merged.ai_access,
                 next_uid: merged.next_uid,
                 hotkeys,
                 theme,
@@ -895,6 +903,7 @@ impl AppConfig {
             live_scope: settings.live_scope,
             number_notation: settings.number_notation,
             confirm_quit: settings.confirm_quit,
+            ai_access: settings.ai_access,
             // The counter starts above the highest uid issued above, before applying the optional
             // store floor. This mode can share `data/` with encrypted-config runs.
             next_uid: UidCounter::new(next, uid_floor),
@@ -985,6 +994,7 @@ impl AppConfig {
         // Deliberately NOT pruned like `prune_orphan_groups` above — a saved core group keeps a
         // member whose core is currently gone.
         core_groups::sanitize_core_groups(&mut self.core_groups);
+        self.ai_access.forget_rights_of_gone(&self.servers);
         self.validate()
     }
 
@@ -1044,6 +1054,7 @@ impl AppConfig {
             self.live_scope,
             self.number_notation,
             self.confirm_quit,
+            &self.ai_access,
             self.next_uid.get(),
             self.telegram.clone(),
         )
@@ -1173,6 +1184,8 @@ impl AppConfig {
             Notation::default(),
             // The quit question is read when a window closes: no session or window.
             false,
+            // AI access opens a channel beside the sessions and reconnects none of them.
+            &AiAccessConfig::default(),
             // The uid counter advances on save and does not describe structure by itself.
             0,
             // Telegram credentials are not a session/window reconnect trigger, and the token

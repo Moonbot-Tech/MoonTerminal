@@ -97,6 +97,8 @@ struct Backend {
     persistence: std::rc::Rc<std::cell::RefCell<persistence::coordinator::PersistenceCoordinator>>,
     /// Optional Telegram service, joined before application owners disappear.
     telegram: moon_tg::TelegramState,
+    /// AI clients on this computer: the running service while the user keeps it switched on.
+    ai: backend::ai_access::AiAccess,
     /// The station's server work (Settings -> Telegram -> Bot on a server): outlives the window.
     station: backend::station::StationJobs,
     /// Moves of cores onto Linux servers, one per core: they outlive their windows.
@@ -113,6 +115,10 @@ struct Backend {
     wizard_move_request: Option<u64>,
     /// The connect wizard's install of a fresh core: it outlives the wizard's window.
     core_new: Option<backend::core_new::NewJob>,
+    /// Cores on this computer and what is being done with them.
+    local_cores: backend::local_core::LocalCores,
+    /// The AI application the connect wizard connects once its core is connected.
+    connect_ai: Option<Entity<backend::connect_ai::ConnectAi>>,
     /// The connect wizard's window, while it is open.
     connect_wizard_window: Option<WindowHandle<Root>>,
     /// How many times a core's row changed outside the Settings window — a move pointed it at
@@ -746,7 +752,13 @@ struct CoreFilterRevision;
 /// Returns:
 ///     Success after the selected process role exits.
 fn main() -> anyhow::Result<()> {
-    // FIRST, and at the base of the stack on purpose. `rust_i18n` builds its translation backend
+    // Before everything: an AI client starts this executable as its MCP server, beside a running
+    // terminal and while it is closed. That process must not touch the installation, and nothing
+    // below is for it.
+    if let Some(code) = startup::ai_client::run_if_asked() {
+        std::process::exit(code);
+    }
+    // FIRST of the application itself, and at the base of the stack on purpose. `rust_i18n` builds its translation backend
     // once, lazily, on the first `t!()` — and its generated initializer materialises all ~2600 keys
     // in ONE stack frame, large enough that the `__chkstk` probe entering it faults outright when
     // the first lookup happens deep inside window construction. That is not hypothetical: it is a

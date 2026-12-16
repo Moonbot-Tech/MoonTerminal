@@ -25,10 +25,15 @@ experimental migration plans.
 - `moon-chart` — chart math: time/price view, phase-clean default scale, pan/zoom, axes.
 - `moon-tg` — the Telegram bot and Mini App over `moon-core`'s transport: chat reports, labels,
   Mini App routes, pairing. The terminal and the station each host it through `TgHost`.
+- `moon-ai` — AI access to the cores (`moon_ai::mcp`): the tool catalogue and its dispatch, the
+  owner queue, the authorization store with its HTTPS/OAuth listener, the OpenAI tunnel client, and
+  the local channel (`mcp/local/`) with its `agent` and `mcp-stdio` clients. It names no host: a
+  host starts it, ticks it from the thread that owns the sessions, and lends the local user's rights
+  as `LocalAccess` (the station's are the `[local_agent]` binding of `local_agent.rs`).
 - `moon-ui-gpui` — the `moonterminal` binary: GPUI shell, panels, debug-tools, chart integration.
 - `moon-station` — the headless `moon-station` binary for a Linux server: report replica, order
   traces, the trade tape and the market-list prices around every trade, without a window; it hosts
-  `moon-tg` too.
+  `moon-tg` and `moon-ai` too.
 - `moon-remote` — prepares a Linux server for `moon-station` over SSH, and installs a Moonbot core
   on one: moved from another machine (`core_move`), or fresh and set up through the core's own
   command line (`core_new`). A library the terminal calls — its connect wizard
@@ -1064,6 +1069,47 @@ know the second field still reads the core and its confirmed key.
   carries the key it started with, and an update reads the dropped link as the core leaving.
 - MoonBot keeps a connection key per exchange, so a change concerns the exchange selected at the time.
 
+## Cores on this computer
+
+`moon_core::local_core` installs a Moonbot console core for the current Windows user and starts,
+stops and removes it; `backend/local_core.rs` runs that for the connect wizard and for the core's
+card in Settings. The wizard offers it only while the terminal knows a package: the `RELEASE`
+constant (an https address and a SHA-256), or, for development, the local ZIP that
+`MOON_LOCAL_CORE_PACKAGE` names. Cores from a named ZIP stay in the terminal's own data folder; a
+user's are in `%LOCALAPPDATA%\MoonTerminal\cores`.
+
+- **Which row is such a core** is read, not stored: the row is reached at this computer's own
+  address and at the port recorded in an installed core's folder. A Moonbot the terminal did not
+  install is never among them, so it is never started, stopped or deleted.
+- **The row is saved before the core starts**, and so is a new key: when another program has the
+  core's port, the core is stopped, moved to a free port, and started after the row took the key.
+- **A restart is a stop and a start.** MoonProto's own restart brings the core back in a window, and
+  closing that window cuts the core off. `panels/core_status/restart.rs` is the one place that
+  restarts cores, and it takes these out first.
+- **These cores live and end with the terminal.** Its start starts every one whose row and group
+  are on, behind the window (`Backend::local_cores_open`). The close that quits it stops them first
+  (`window/quit_confirm.rs`): the window stays and says so, still holding the instance lock, and an
+  open position is asked about in the same one question as "Ask before closing". A core that does not
+  stop is told to the user and never ended by force.
+- **A row may leave its core**: another key or address, the row or its group deleted. Nothing would
+  show or stop that core any more, so it is stopped at once, the way the close does it, and a
+  notification that stays names it and the positions it was last seen to hold. `sessions_reconcile`,
+  given the rows as they were, is the one door all such changes come through; nothing about such a
+  core is remembered past its stop, so an update or a crash leaves none unknown behind. Something
+  being done with the core is waited out first. A move to a free port is no leaving, and neither is a
+  move to a server, which has stopped the core itself. The cores of another copy of the terminal, in
+  the same folder, are never touched.
+- **A row or a group switched off stops nothing**: the core may hold a position and runs on until the
+  close. The terminal is not connected to it then, and the question before the close says that what
+  it holds is not known.
+- **The restart of an update stops nothing**: it goes through `App::quit`, which the stop is not part
+  of, and the new version finds the cores running. So does a start after a crash.
+- **The end of the Windows session** ends the terminal without any of this, so a hidden window of its
+  own (`startup/session_end.rs`) is told of it early and stops the cores before Windows goes on.
+- A bench, a scripted run, a capture build and the AI client modes never start or stop a core.
+- The card reads the core's state from the system every two seconds while it is shown, and nothing is
+  read otherwise.
+
 ## Settings and strategy backups (`backups/`)
 
 `moon_core::backup_store` is the single internal owner of the file lifecycle of both snapshot kinds:
@@ -1518,7 +1564,7 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   cache's 1-minute retention and never past the disk's reserve; the answer's `pending` makes the
   page ask again three seconds later to pick them up. The core is never asked. The cache is the
   terminal's market-source cache, or on the station — whose market source keeps none — the
-  station's one lazily opened `klines.sqlite` handle (`mcp::candle_cache`), shared with the AI
+  station's one lazily opened `klines.sqlite` handle (`moon_ai::mcp::candle_cache`), shared with the AI
   tool `market_candles` and lent through `TgHost::candle_cache` (opened on the executor). The
   station contract test pins that single opener.
 - **Trading from the Mini App chart (owner only).** `POST /api/chart/market` answers what the
@@ -1650,7 +1696,9 @@ turns APT's own periodic upgrade off.
 
 ## Station MCP: public tools and private owner consent
 
-`moon-station::mcp` is independent of Telegram. Presence of `[mcp]` selects the existing account
+The service is the `moon-ai` crate (`crates/moon-ai/src/mcp/`, the `mcp/…` files named below). The
+station hosts all of it, as described here; the terminal hosts its tools and local channel, as the
+section's last part says. It is independent of Telegram. Presence of `[mcp]` selects the existing account
 feed (orders, balances and strategies) alongside report replication. Its loopback HTTP listener
 is published through the dedicated Caddy service installed by `moon-remote::station::mcp`.
 The setup uses the prepared server's public IP or existing DNS name, automatic short-lived ACME
@@ -1672,7 +1720,7 @@ the grant is then bound to that account's subject until revoked; the tunnel prot
 OAuth, and a tunnel grant can never be refreshed or exchanged.
 
 OAuth registration is public; approval is not. The browser's code must be entered in the
-Terminal's Station AI-access page through the existing pinned SSH/control-socket channel.
+Terminal's AI access page, while the Station is its chosen way, through the existing pinned SSH/control-socket channel.
 The owner selects explicit core IDs and, per core, read/strategies/trading/settings scopes: read is
 required on every selected core, and a write permission on one core gives nothing on another. OAuth's
 single `scope` value is the union of them and grants nothing by itself. Approval cannot go past what
@@ -1693,6 +1741,24 @@ HMAC and expiry; one current hash and a private verification key per grant detec
 without retaining thirty days of consumed-token tombstones. No raw token is saved.
 Last contact updates in memory on authenticated HTTP access and persists on the next durable transition.
 Disabling access revokes grants. It cannot undo a command already dispatched to a core.
+
+A program on the host's own computer comes in through the local channel (`mcp/local/`): a Unix
+socket on Linux and macOS, a named pipe on Windows, open to one operating system user. The system
+names the user of every connection: `SO_PEERCRED` on the socket, and on the pipe the SID read by
+impersonating the client for identification. The pipe is created only as the first instance of its
+name, refuses remote clients, is owned by that user and lists nobody else, and its client checks
+the owner before it sends anything. One connection carries one framed request. `discover`,
+`describe` and `call` are the `agent` command's protocol v1; `mcp` carries one JSON-RPC message to
+the in-process service the tunnel uses, with `Caller::Local` attached, and its answer comes back as
+the service's own bytes. `mcp-stdio` (`mcp/local/stdio.rs`) is the MCP server an AI client starts as
+a program: it forwards lines and knows no tool. It is stateless per message, so a host that restarts
+costs its clients nothing; while the host is away it answers `initialize` and `ping` itself and
+announces the changed lists once the host is back, because a client drops a stdio server whose
+`initialize` failed ([`STATION_LOCAL_AGENT.md`](STATION_LOCAL_AGENT.md)). It never repeats a request;
+a lost `action_apply` is answered as unknown with its operation ID. `LocalServer::clients` tells the
+host which AI client it answered and when a tool that reads cores last succeeded for it: display
+data under a name the client gave itself, in memory, at most eight. The station opens the channel on
+Linux alone (`moon-station/src/local_agent.rs`); its clients are built on every system.
 
 HTTP workers never own a SessionManager or raw MoonClient. A bounded queue transfers semantic
 reads and commands to the Station owner. Only `mcp/bridge.rs` reaches the `automation_*` session
@@ -1741,7 +1807,9 @@ one-way priority; an MCP observation never holds them behind a full-settings ech
 requires a new full snapshot. Unknown outcomes are not retried automatically. There is no
 server-side CAS, multi-core transaction or full-import rollback guarantee.
 
-Diagnostic leases union their log subscriptions and expire without a connected chat. Logs are
+Diagnostic leases union their log subscriptions and expire without a connected chat. In a terminal
+a capture cannot turn on a log its user turned off in Connections: `logs_start` returns that refusal,
+and a capture running when the log is turned off ends as `core_log_turned_off`. Logs are
 bounded and redacted before model-visible storage. Core-local forwarding time and UTC reception
 time stay separate. Low-priority ServerLog has no historical replay or reliable delivery;
 Station cursors identify local loss/reconnects, not every upstream packet loss.
@@ -1803,6 +1871,58 @@ answered is asked first for 30 minutes; a 3xx is never followed, it moves to the
 (`mcp/site/clip.html`, the one resource, gated by the read grant like the tool list) and plays the
 answer's clip from the site; any other client shows the same fields as text. The site offers a clip
 only once it is rendered.
+
+### AI clients in the terminal
+
+The terminal hosts the same service for AI clients on its own computer (`backend/ai_access.rs`),
+while `[ai_access] enabled` of `settings.toml` is on; it is off by default, and off means no thread,
+no channel and no work on any tick. `Backend::reconcile_ai_access` starts and stops the service at
+startup and on every change of the setting, and tells the feeds through
+`SessionManager::set_ai_access`. The setting also holds the user's rights per core uid: a core it
+does not name may be read, one without `read` is excluded, and rights leave the file with their
+core. Whatever the file says, the terminal's `LocalAccess` (`Grant`) grants reading alone and only on
+cores of the live configuration, which every pass compares.
+
+- **One user, one folder.** The channel's name is the data folder's identity token plus the user's
+  SID (`paths::local_ai_endpoint`; a socket in the data folder elsewhere), so the running terminal
+  and `moonterminal mcp-stdio` derive the same one and two copies never meet.
+- **This executable is the client's server.** `mcp-stdio` and `agent …` are answered at the top of
+  `main` (`startup/ai_client.rs`), before the updater, the instance lock, a setting, a log or a
+  window. Typed in a console, `agent` writes into it; PowerShell captures it only through a pipe, as
+  it does any program built for windows.
+- **Calls run on the UI thread**, where the sessions live. `mcp::Host::wake` raises the feed loop's
+  wake, as the Telegram service does, and the 100 ms coordination tick keeps log captures, book
+  observations and events current. Neither gets a GPUI context, so a call repaints nothing. A pass
+  stops taking calls after 8 ms and lets the window draw. SQL, MoonDoc, site, candle and report
+  catalogue work is done on the service's blocking workers.
+- **The host lends its stores** (`mcp::Host`): the charts' one open `klines.sqlite`, and
+  `trades.sqlite` in place of the station's tape (the same format under the same venue keys).
+- **The page** (Settings → Connections → AI access, `settings/ai_access.rs`) shows this computer's
+  part or, where a station is set up and chosen, the station's (`settings/station_mcp.rs`). Without
+  a usable station it never mentions one. The setting is written and in force at once
+  (`Backend::change_ai_access`) and is never part of the Settings draft.
+- **One way, never both** (`backend/ai_switch.rs`). The station and the terminal number the same
+  cores differently, so a client connected to both could address the wrong one. The choice is not
+  stored: `[ai_access] enabled` is the choice of this computer. A switch asks first, then changes the
+  station's side (`AdminRequest::SetEnabled`, which revokes every client at once) and the terminal's
+  only on a state the station has reported since; a station that does not answer leaves the choice as
+  it was. It runs in the Backend, so a closed Settings window does not leave it half-way. Both ways
+  open at once, by something done elsewhere, shows as a warning with a button for each way out.
+- **The applications** (`backend/ai_apps.rs`, over `moon_core::ai_clients`) are an entity of their
+  own that any window can hold: `scan`, `act`, `recheck` and `rows`, with the wording in
+  `ai_apps/words.rs`. Looking and connecting run off the UI thread, one job at a time, when the page
+  opens, on a button, and when the window is active again after the user was sent to confirm. An
+  application is called connected only on proof: its own configuration names this executable, or it
+  has called. While the page shows this computer's part it reads who has called every 2 s and
+  repaints only when a drawn line changes, so a busy client costs no frames.
+- **The host supplies its words** (`mcp::Words`). The tool catalogue is the station's byte for byte
+  and names a station; the terminal's opening instructions say that the word means this terminal.
+
+The connect wizard offers the same on the way to a new core (`connect_wizard/ai.rs`): a tick, on by
+default, with the applications found here. `backend/connect_ai.rs` holds that wish in the Backend, so
+it outlives the wizard's window, and acts on it only once the core is connected: it switches access
+on and connects the one application. The core never waits for it. With a station set up the wizard
+does not offer it.
 
 ## UI Components
 
@@ -1960,6 +2080,13 @@ any failure terminates only the launched child, restores the backup and reopens 
 version with a notification; after it, rolling back the old exe is already forbidden, so old
 code does not read a new schema. The helper deletes the backup only after its own read of `healthy`. `cfg/`, `data/`,
 `logs/`, `backups/` and `servers.enc` do not take part in the transaction.
+
+An AI client may keep the installed executable running through all of this: it starts it as
+`mcp-stdio` and holds it until the client closes. `ReplaceFileW` moves a running target aside, so the
+swap goes through, but it refuses a running replacement, so the rollback falls back to two renames;
+and the previous version cannot be deleted while it runs, so its transaction keeps the backup without
+a manifest until a later start of the terminal finds it deletable
+(`update::sweep_finished_transactions`).
 
 **Linux runs the same transaction.** A release offers a Linux build the single executable
 `MoonTerminal-linux-x86_64`, under the same rules as the `.exe`; a release without that asset

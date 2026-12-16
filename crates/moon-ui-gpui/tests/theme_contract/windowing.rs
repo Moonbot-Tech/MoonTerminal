@@ -1462,3 +1462,21 @@ fn every_window_root_is_framed_in_windowing() {
         "`windowing::frame` must set the client-side shadow margin to zero"
     );
 }
+
+/// A control that names a Settings page shows that page, also in a window already open, and the
+/// connect wizard's one opens a window that outlives the wizard: a window closes with its owner, and
+/// took the unsaved draft with it.
+#[test]
+fn a_named_settings_page_is_shown_and_outlives_the_wizard() {
+    let settings = code_only(&read_src("settings/mod.rs"));
+    let show = braced_body(&settings, "fn show(");
+    let open = show.split_once("return;").unwrap().0;
+    assert!(open.contains("view.show_page(tab, cx)"), "{open}");
+    assert!(braced_body(&settings, "pub fn open_on_tab(").contains("Some(tab)"));
+    assert!(braced_body(&settings, "pub fn open(").contains("None"));
+
+    let wizard = code_only(&read_src("connect_wizard/ai.rs"));
+    let call = wizard.split_once("settings::open_on_tab(").unwrap().1;
+    let call = call.split_once(");").unwrap().0;
+    assert!(!call.contains("window_handle()"), "{call}");
+}

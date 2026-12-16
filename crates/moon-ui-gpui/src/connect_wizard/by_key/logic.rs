@@ -14,6 +14,8 @@ pub(super) enum Host {
     #[default]
     WindowsServer,
     ThisComputer,
+    /// Found by an SSH login instead of by a key: the attach branch takes over from the question.
+    LinuxServer,
 }
 
 /// The instructions before a connection attempt is added.
@@ -108,7 +110,7 @@ pub(super) fn pick_failure(
     key: Option<&CoreTarget>,
     host: Host,
 ) -> FailScreen {
-    if host == Host::WindowsServer && key.is_some_and(needs_remote_address) {
+    if host != Host::ThisComputer && key.is_some_and(needs_remote_address) {
         return FailScreen::NoAddress;
     }
     match class {

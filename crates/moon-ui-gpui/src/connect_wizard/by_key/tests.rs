@@ -25,12 +25,12 @@ impl Render for Probe {
         let state = self.state;
         let input = &self.inputs;
         let screen = match state {
-            "port-server" | "port-local" => steps::port_screen(
+            "port-server" | "port-linux" | "port-local" => steps::port_screen(
                 steps::PortOptions {
-                    host: if state == "port-local" {
-                        Host::ThisComputer
-                    } else {
-                        Host::WindowsServer
+                    host: match state {
+                        "port-local" => Host::ThisComputer,
+                        "port-linux" => Host::LinuxServer,
+                        _ => Host::WindowsServer,
                     },
                     command_port: 3000,
                     copied: false,
@@ -88,7 +88,7 @@ impl Render for Probe {
             "fallback" => Footer::Failure(FailScreen::Fallback),
             "done" => Footer::Done,
             "moonbot" => Footer::Instructions(Step::Moonbot),
-            "port-server" | "port-local" => Footer::Instructions(Step::Port),
+            "port-server" | "port-linux" | "port-local" => Footer::Instructions(Step::Port),
             "key" | "key-mismatch" => Footer::Instructions(Step::Key),
             _ => unreachable!(),
         };
@@ -136,6 +136,7 @@ fn all_by_key_states_fit_both_minimum_columns(cx: &mut TestAppContext) {
         for width in [MIN_SIZE.0, render::RAIL_MIN_WINDOW_W] {
             for state in [
                 "port-server",
+                "port-linux",
                 "port-local",
                 "moonbot",
                 "key",
@@ -170,14 +171,17 @@ fn all_by_key_states_fit_both_minimum_columns(cx: &mut TestAppContext) {
                 let mut previous = visual.debug_bounds("cw-screen-title").expect("title");
                 assert!(inside(previous), "title outside content");
                 let body_count = match state {
-                    "port-server" => 7,
+                    "port-server" => 8,
                     "port-local" => 4,
+                    "port-linux" => 2,
                     "moonbot" | "key-mismatch" | "connecting" | "refused" => 2,
                     "refused-mismatch" => 3,
                     _ => 1,
                 };
                 let mut selectors = Vec::new();
-                if !matches!(state, "connecting" | "fallback" | "done") {
+                if !matches!(state, "connecting" | "fallback" | "done")
+                    && !state.starts_with("port-")
+                {
                     selectors.push("cw-screen-sub");
                 }
                 selectors.extend(
@@ -189,6 +193,7 @@ fn all_by_key_states_fit_both_minimum_columns(cx: &mut TestAppContext) {
                         "cw-key-body-4",
                         "cw-key-body-5",
                         "cw-key-body-6",
+                        "cw-key-body-7",
                     ]
                     .into_iter()
                     .take(body_count),
@@ -209,12 +214,12 @@ fn all_by_key_states_fit_both_minimum_columns(cx: &mut TestAppContext) {
                 }
                 let mut controls = match state {
                     "port-server" | "port-local" => vec![
-                        "cw-key-seg",
+                        "cw-key-hosts",
+                        "cw-key-at-hand",
                         "cw-key-port",
-                        "cw-key-linux",
-                        "cw-key-linux-note",
                         "cw-key-port-hint",
                     ],
+                    "port-linux" => vec!["cw-key-hosts", "cw-key-at-hand"],
                     "moonbot" => vec!["cw-key-steps"],
                     "key" | "key-mismatch" => {
                         vec!["cw-key-name", "cw-key-box", "cw-key-paste", "cw-key-key"]
@@ -226,6 +231,13 @@ fn all_by_key_states_fit_both_minimum_columns(cx: &mut TestAppContext) {
                     "noaddr" => vec!["cw-key-ip"],
                     _ => vec![],
                 };
+                if state.starts_with("port") {
+                    controls.extend([
+                        "moon-selectable-card:cw-key-server",
+                        "moon-selectable-card:cw-key-linux",
+                        "moon-selectable-card:cw-key-local",
+                    ]);
+                }
                 if state == "port-server" || state.starts_with("noresp") {
                     controls.extend(["cw-key-code", "cw-key-copy", "cw-key-command-text"]);
                 }
@@ -244,24 +256,16 @@ fn all_by_key_states_fit_both_minimum_columns(cx: &mut TestAppContext) {
                         "replacement name is never applied"
                     );
                 }
-                if state.starts_with("port-") {
-                    for (selector, key) in [
-                        ("cw-key-linux-note", "connect_wizard.by_key.linux_note"),
-                        ("cw-key-port-hint", "connect_wizard.by_key.port_hint"),
-                    ] {
-                        let bounds = visual.debug_bounds(selector).expect("required note");
-                        text_fits(
-                            &mut visual,
-                            bounds,
-                            t!(key).to_string(),
-                            design::ui_font(),
-                            FontWeight::NORMAL,
-                            design::t_body,
-                        );
-                    }
-                }
-                if state == "port-server" || state == "port-local" {
-                    assert!(visual.debug_bounds("cw-key-seg").is_some());
+                if matches!(state, "port-server" | "port-local") {
+                    let bounds = visual.debug_bounds("cw-key-port-hint").expect("port hint");
+                    text_fits(
+                        &mut visual,
+                        bounds,
+                        t!("connect_wizard.by_key.port_hint").to_string(),
+                        design::ui_font(),
+                        FontWeight::NORMAL,
+                        design::t_body,
+                    );
                 }
                 if state == "port-server" || state.starts_with("noresp") {
                     assert!(visual.debug_bounds("cw-key-code").is_some());
@@ -284,7 +288,9 @@ fn all_by_key_states_fit_both_minimum_columns(cx: &mut TestAppContext) {
                     "refused-mismatch" => &["cw-key-drop", "cw-key-accept", "cw-key-repaste"],
                     "noaddr" => &["cw-key-drop", "cw-key-connect"],
                     "done" => &["cw-again", "cw-finish"],
-                    "port-server" | "port-local" | "moonbot" => &["cw-key-back", "cw-key-next"],
+                    "port-server" | "port-linux" | "port-local" | "moonbot" => {
+                        &["cw-key-back", "cw-key-next"]
+                    }
                     "key-mismatch" => &["cw-key-back", "cw-key-accept", "cw-key-repaste"],
                     "key" => &["cw-key-back", "cw-key-connect"],
                     _ => unreachable!(),
@@ -310,7 +316,7 @@ fn all_by_key_states_fit_both_minimum_columns(cx: &mut TestAppContext) {
                     button_bounds.push(bounds);
                 }
                 let title = match state {
-                    "port-server" | "port-local" => "connect_wizard.by_key.port_title",
+                    "port-server" | "port-linux" | "port-local" => "connect_wizard.by_key.where",
                     "moonbot" => "connect_wizard.by_key.moonbot_title",
                     "key" | "key-mismatch" => "connect_wizard.by_key.key_title",
                     "connecting" => "connect_wizard.by_key.connecting_title",

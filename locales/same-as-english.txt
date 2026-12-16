@@ -386,6 +386,8 @@ iface.theme.obsidian: es tr pt vi
 # Moonbot's English output is quoted verbatim outside Russian and Spanish, its other two languages.
 connect_wizard.by_key.step3_ok: uk tr pt vi zh
 connect_wizard.by_key.step4_ok: uk tr pt vi zh
+# "AI" is the Vietnamese word as well.
+connect_wizard.ai.step: vi
 # Auto figures: "Detector" is the native Spanish and Portuguese word as well.
 auto_figures.edit.detector: es pt
 # Auto figures: POC, VAH and VAL are the volume profile's own abbreviations, Latin everywhere.
@@ -670,3 +672,5 @@ telegram.mini_trade_take: es pt
 telegram.mini_trade_take_btn: ru es uk tr pt vi zh
 # Linux is the operating system's name: the station bot's section heading keeps it in every language.
 telegram.station.section_linux: ru es uk tr pt vi zh
+# Demo is the native word in these languages too, the one Moonbot names its demo account with.
+local_core.name_demo: es tr pt vi

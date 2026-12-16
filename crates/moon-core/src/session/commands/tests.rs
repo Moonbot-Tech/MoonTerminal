@@ -635,3 +635,68 @@ fn a_test_build_check_goes_only_to_a_connected_core_that_reports_and_is_idle() {
         );
     }
 }
+
+/// The AI access switch is process-wide, so one test walks all of it: off by default and then
+/// refusing AI reads by name, on without touching a session, and waking every core's feed.
+#[test]
+fn the_ai_access_switch_wakes_feeds_and_gates_agent_reads() {
+    let mut session = fixture(true, "");
+    let (_tx, handle, wakes) = crate::feed::order_gate_test_feed();
+    session.sessions.push(CoreSession {
+        id: CORE + 1,
+        name: "CORE_B".into(),
+        group: String::new(),
+        conn_sig: 0,
+        handle,
+    });
+    let read = |session: &SessionManager| {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let probe = session
+            .automation_market_probe(
+                CORE + 1,
+                crate::automation::markets::MarketProbeKind::Stats,
+                deadline,
+            )
+            .map(|_| ());
+        let book = session
+            .automation_observe_book(
+                CORE + 1,
+                "BTCUSDT",
+                false,
+                1,
+                deadline,
+                std::sync::Arc::new(|_| {}),
+            )
+            .map(|_| ());
+        [probe, book].map(|result| result.unwrap_err().to_string())
+    };
+    assert!(read(&session).iter().all(|e| e.contains("AI access")));
+    assert!(wakes.try_recv().is_err());
+
+    session.set_ai_access(true);
+    assert!(wakes.try_recv().is_ok());
+    assert!(read(&session).iter().all(|e| e == "core is not connected"));
+
+    session.set_ai_access(false);
+    assert!(wakes.try_recv().is_ok());
+    assert!(read(&session).iter().all(|e| e.contains("AI access")));
+}
+
+/// A capture's lines land in the terminal's Log panel and file, so an AI may not start the log of
+/// a core whose log the user turned off; releasing it stays allowed.
+#[test]
+fn an_agent_log_capture_cannot_turn_on_a_log_the_user_turned_off() {
+    let mut session = fixture(true, "");
+    let refused = |session: &SessionManager, on: bool| {
+        // The inert feed has no client, which is the next thing the call needs.
+        session
+            .automation_logs(CORE, on)
+            .unwrap_err()
+            .to_string()
+            .contains("turned off")
+    };
+    assert!(!refused(&session, true));
+    session.sessions[0].handle.log_kept = false;
+    assert!(refused(&session, true));
+    assert!(!refused(&session, false));
+}

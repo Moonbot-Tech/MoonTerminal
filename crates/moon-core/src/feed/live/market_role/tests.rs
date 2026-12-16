@@ -95,3 +95,46 @@ fn exact_agent_book_names_share_ownership_without_enabling_the_market_role() {
     role.begin_client();
     assert!(role.desired_books.is_empty());
 }
+
+/// The market subscriptions one pass queues, as `+name` / `-name`.
+fn applied_books(role: &mut MarketRoleState) -> Vec<String> {
+    let queued = std::cell::RefCell::new(Vec::new());
+    let note = |sign: char, market: &str| {
+        queued.borrow_mut().push(format!("{sign}{market}"));
+        true
+    };
+    role.applied_books = reconcile_orderbook_subs(
+        &role.desired_books,
+        &role.applied_books,
+        |market| note('+', market),
+        |market| note('-', market),
+    );
+    queued.into_inner()
+}
+
+/// A terminal chart and an AI observation can hold the same book: whichever closes first must
+/// leave it subscribed for the other, and the last one releases it.
+#[test]
+fn a_chart_and_an_agent_lease_release_a_shared_book_only_together() {
+    let book = || vec!["DOGEUSDT".to_string()];
+    let chart = |role: &mut MarketRoleState, open: bool| {
+        let books = if open { book() } else { Vec::new() };
+        role.update(true, book(), books, None);
+    };
+    for agent_ends_first in [true, false] {
+        let mut role = MarketRoleState::default();
+        chart(&mut role, true);
+        assert_eq!(applied_books(&mut role), ["+DOGEUSDT"]);
+        role.set_agent_books(book().into_iter());
+        assert!(applied_books(&mut role).is_empty());
+        if agent_ends_first {
+            role.set_agent_books(std::iter::empty());
+        } else {
+            chart(&mut role, false);
+        }
+        assert!(applied_books(&mut role).is_empty());
+        chart(&mut role, false);
+        role.set_agent_books(std::iter::empty());
+        assert_eq!(applied_books(&mut role), ["-DOGEUSDT"]);
+    }
+}

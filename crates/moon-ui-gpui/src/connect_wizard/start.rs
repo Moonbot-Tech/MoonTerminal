@@ -11,6 +11,8 @@ use rust_i18n::t;
 
 use super::render::{Screen, note};
 use super::{Branch, ConnectWizardView};
+use crate::controls::language_picker::LanguagePicker;
+use crate::controls::marks::{System, system_logo};
 use crate::design;
 
 impl ConnectWizardView {
@@ -18,26 +20,33 @@ impl ConnectWizardView {
         self.sync_look(cx);
         let cores = self.backend.read(cx).config.servers.len();
         let first_run = cores == 0;
+        let offered = self.backend.read(cx).local_core_offered();
+        let here = self.choice == Branch::Local;
+        let installs = matches!(self.choice, Branch::Local | Branch::NewCore);
+        let refused = installs && self.eula.is_none() && !self.eula_ticked;
         let mut screen = if first_run {
-            Screen::new(t!("connect_wizard.start.first_title"))
-                .sub(t!("connect_wizard.start.first_sub"))
+            Screen::new(t!("connect_wizard.start.first_title")).sub(if offered {
+                t!("connect_wizard.local.first_sub")
+            } else {
+                t!("connect_wizard.start.first_sub")
+            })
         } else {
             Screen::new(t!("connect_wizard.start.title"))
                 .sub(t!("connect_wizard.start.sub", n = cores))
         };
         let demo_toggle = self.demo_toggle(cx);
+        screen = screen.child(self.look_row(cx));
+        if offered {
+            screen = screen.child(self.local_option(cx));
+        }
         screen = screen
-            .child(self.look_row(cx))
             .child(
                 self.option(
                     Branch::NewCore,
                     t!("connect_wizard.start.new_title").to_string(),
-                    if first_run {
-                        t!("connect_wizard.start.new_first").to_string()
-                    } else {
-                        t!("connect_wizard.start.new_more").to_string()
-                    },
-                    first_run.then(|| {
+                    t!("connect_wizard.start.new_desc").to_string(),
+                    // With a core on this computer offered, that card is the one picked already.
+                    (first_run && !offered).then(|| {
                         (
                             t!("connect_wizard.start.recommended").to_string(),
                             MoonTone::Positive,
@@ -48,23 +57,30 @@ impl ConnectWizardView {
                 .child(demo_toggle),
             )
             .child(self.option(
-                Branch::Attach,
-                t!("connect_wizard.attach.title").to_string(),
-                t!("connect_wizard.attach.desc").to_string(),
-                None,
-                cx,
-            ))
-            .child(self.move_option(first_run, cx))
-            .child(self.option(
                 Branch::ByKey,
-                t!("connect_wizard.start.key_title").to_string(),
-                t!("connect_wizard.start.key_desc").to_string(),
+                t!("connect_wizard.start.connect_title").to_string(),
+                t!("connect_wizard.start.connect_desc").to_string(),
                 None,
                 cx,
             ));
+        // There is nothing to move while no core is connected.
+        if !first_run {
+            screen = screen.child(self.option(
+                Branch::Move,
+                t!("connect_wizard.start.move_title").to_string(),
+                t!("connect_wizard.start.move_desc").to_string(),
+                None,
+                cx,
+            ));
+        }
+        screen = screen.child(self.eula_block(installs, cx));
         #[cfg(windows)]
         {
             screen = screen.child(self.download_block(first_run, cx));
+        }
+        if refused {
+            // Beside the button it explains: in a small window the agreement is below the fold.
+            screen = screen.right(note(t!("connect_wizard.eula.first"), cx));
         }
         screen
             .left(
@@ -82,7 +98,12 @@ impl ConnectWizardView {
                 MoonButton::new("cw-next")
                     .primary()
                     .size(design::CONTROL_TIER)
-                    .label(t!("connect_wizard.next").to_string())
+                    .disabled(refused)
+                    .label(if here {
+                        t!("connect_wizard.local.install").to_string()
+                    } else {
+                        t!("connect_wizard.next").to_string()
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.next_from_start(cx)))
                     .render(),
             )
@@ -97,26 +118,33 @@ impl ConnectWizardView {
                 .items_center()
                 .gap(design::ui_px(cx, 6.0))
                 .child(note(label, cx))
-                .child(div().w(design::font_w_px(cx, 170.0)).child(select))
+                .child(select)
         };
         h_flex()
             .flex_wrap()
             .gap(design::ui_px(cx, 14.0))
             .child(picker(
                 t!("connect_wizard.start.language").to_string(),
-                MoonSelect::new(&self.language)
-                    .id("cw-start-language")
-                    .disabled(in_settings)
-                    .menu_width(design::font_w(cx, 170.0))
-                    .into_any_element(),
+                LanguagePicker {
+                    id: "cw-start-language",
+                    state: self.language.clone(),
+                    current: self.backend.read(cx).config.language,
+                    disabled: in_settings,
+                    width: design::font_w_px(cx, 170.0),
+                }
+                .into_any_element(),
                 cx,
             ))
             .child(picker(
                 t!("connect_wizard.start.theme").to_string(),
-                MoonSelect::new(&self.theme)
-                    .id("cw-start-theme")
-                    .disabled(in_settings)
-                    .menu_width(design::font_w(cx, 170.0))
+                div()
+                    .w(design::font_w_px(cx, 170.0))
+                    .child(
+                        MoonSelect::new(&self.theme)
+                            .id("cw-start-theme")
+                            .disabled(in_settings)
+                            .menu_width(design::font_w(cx, 170.0)),
+                    )
                     .into_any_element(),
                 cx,
             ))
@@ -146,6 +174,7 @@ impl ConnectWizardView {
                     this.choice = Branch::NewCore;
                     cx.notify();
                 })),
+            t!("connect_wizard.start.demo_desc").to_string(),
             cx,
         )
         .into_any_element()
@@ -153,7 +182,7 @@ impl ConnectWizardView {
 
     /// One way to connect a core, as a card the user picks. The card is returned as itself, so a
     /// caller can put a control of its own under the title and description.
-    fn option(
+    pub(super) fn option(
         &self,
         branch: Branch,
         title: String,
@@ -161,12 +190,19 @@ impl ConnectWizardView {
         badge: Option<(String, MoonTone)>,
         cx: &mut Context<Self>,
     ) -> MoonSelectableCard {
+        // The system the new core runs on, where the card means one.
+        let system = match branch {
+            Branch::Local => Some(System::here()),
+            Branch::NewCore | Branch::Move => Some(System::Linux),
+            Branch::Attach | Branch::ByKey | Branch::Login => None,
+        };
         let id = match branch {
+            Branch::Local => "cw-opt-local",
             Branch::NewCore => "cw-opt-new",
             Branch::ByKey => "cw-opt-key",
-            Branch::Attach => "cw-opt-attach",
             Branch::Move => "cw-opt-move",
-            Branch::Login => "cw-opt-login",
+            // Neither has a card: the question of the by-key branch and a core's card lead there.
+            Branch::Attach | Branch::Login => "cw-opt-none",
         };
         MoonSelectableCard::new(id)
             .selected(self.choice == branch)
@@ -174,39 +210,20 @@ impl ConnectWizardView {
                 this.choice = branch;
                 cx.notify();
             }))
-            .child(option_body(title, description, badge, cx))
-    }
-
-    /// The move card: there is nothing to move while no core is connected.
-    fn move_option(&self, first_run: bool, cx: &mut Context<Self>) -> AnyElement {
-        let title = t!("connect_wizard.start.move_title").to_string();
-        let description = t!("connect_wizard.start.move_desc").to_string();
-        if first_run {
-            return MoonSelectableCard::new("cw-opt-move")
-                .disabled(true)
-                .child(option_body(
-                    title,
-                    description,
-                    Some((
-                        t!("connect_wizard.start.move_no_cores").to_string(),
-                        MoonTone::Muted,
-                    )),
-                    cx,
-                ))
-                .into_any_element();
-        }
-        self.option(Branch::Move, title, description, None, cx)
-            .into_any_element()
+            .child(option_body(system, title, description, badge, cx))
     }
 }
 
-/// The demo tick, labelled, with what it means under it — the block under the new-core card's
-/// own text.
+/// The demo tick, labelled, with its `description` under it — the block under a card's own text.
 ///
 /// The tick sits in a row of its own so that it is only as wide as its box and label. Put
 /// straight into the column it stretches across the card, and a click meant to pick the card —
 /// anywhere on that line — turns the demo on instead.
-fn demo_tick(tick: MoonCheckbox, cx: &App) -> impl IntoElement {
+pub(super) fn demo_tick(
+    tick: MoonCheckbox,
+    description: String,
+    cx: &App,
+) -> impl IntoElement + use<> {
     v_flex()
         .pt(design::ui_px(cx, 8.0))
         .gap(design::ui_px(cx, 2.0))
@@ -217,11 +234,12 @@ fn demo_tick(tick: MoonCheckbox, cx: &App) -> impl IntoElement {
                     .child(tick.label(t!("connect_wizard.start.demo").to_string())),
             ),
         )
-        .child(note(t!("connect_wizard.start.demo_desc"), cx))
+        .child(note(description, cx))
 }
 
-/// A card's title, its badge and its description.
-fn option_body(
+/// A card's title with the logo of its `system`, its badge and its description.
+pub(super) fn option_body(
+    system: Option<System>,
     title: String,
     description: String,
     badge: Option<(String, MoonTone)>,
@@ -234,6 +252,7 @@ fn option_body(
                 .flex_wrap()
                 .items_center()
                 .gap(design::ui_px(cx, 8.0))
+                .children(system.map(|system| system_logo(system, cx)))
                 .child(
                     div()
                         .debug_selector(|| "cw-option-title".into())

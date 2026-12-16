@@ -62,33 +62,9 @@ fn load(slug: &str) -> Option<Arc<RenderImage>> {
             EMBEDDED.get_file(&file)?.contents().to_vec()
         }
     };
-    let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default())
-        .map_err(|error| log::warn!("exchange logo {slug}: unparsable SVG: {error}"))
+    let bgra = super::rasterize_svg(&bytes, RASTER_PX)
+        .map_err(|error| log::warn!("exchange logo {slug}: {error}"))
         .ok()?;
-    let size = tree.size();
-    let longest = size.width().max(size.height());
-    if longest <= 0.0 {
-        return None;
-    }
-    // Fit the longest edge and CENTRE the rest. The shipped logos are square, but a replacement
-    // dropped into `assets/exchanges` need not be, and scaling one axis to fill would distort a
-    // brand mark while anchoring it top-left would hang it off centre in the row.
-    let scale = RASTER_PX as f32 / longest;
-    let offset_x = (RASTER_PX as f32 - size.width() * scale) * 0.5;
-    let offset_y = (RASTER_PX as f32 - size.height() * scale) * 0.5;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(RASTER_PX, RASTER_PX)?;
-    resvg::render(
-        &tree,
-        resvg::tiny_skia::Transform::from_translate(offset_x, offset_y).pre_scale(scale, scale),
-        &mut pixmap.as_mut(),
-    );
-    // resvg paints premultiplied RGBA; GPUI takes straight-alpha BGRA, the same layout the PNG
-    // loaders produce. Demultiplying here rather than in the renderer keeps one convention.
-    let mut bgra = Vec::with_capacity((RASTER_PX * RASTER_PX * 4) as usize);
-    for pixel in pixmap.pixels() {
-        let color = pixel.demultiply();
-        bgra.extend_from_slice(&[color.blue(), color.green(), color.red(), color.alpha()]);
-    }
     super::render_image_bgra(RASTER_PX, RASTER_PX, bgra)
 }
 

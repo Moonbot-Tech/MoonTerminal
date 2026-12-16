@@ -405,7 +405,12 @@ impl SessionManager {
             snapshot.strats().strategies_running(),
             id,
             snapshot.strategy_edit(id).is_some(),
-            strategies::runtime_current(&client, &snapshot, proof.runtime),
+            strategies::runtime_evidence(
+                &client,
+                &snapshot,
+                proof.runtime,
+                self.kept_connection(core, &client).as_ref(),
+            ),
         );
         strategies::annotate_lifecycle(&mut answer, saved.kind());
         Some(answer)
@@ -429,7 +434,13 @@ impl SessionManager {
         fields: &[String],
     ) -> Result<Value> {
         let client = self.automation_client(core)?;
-        strategies::read_selected(&client, id, fields, self.automation_strategy_proofs(core))
+        strategies::read_selected(
+            &client,
+            id,
+            fields,
+            self.automation_strategy_proofs(core),
+            self.kept_connection(core, &client).as_ref(),
+        )
     }
 
     /// Read saved keys and the kind-visible schema in the same authorized strategy snapshot.
@@ -525,7 +536,13 @@ impl SessionManager {
         offset: usize,
     ) -> Result<Value> {
         let client = self.automation_client(core)?;
-        strategies::read(&client, id, offset, self.automation_strategy_proofs(core))
+        strategies::read(
+            &client,
+            id,
+            offset,
+            self.automation_strategy_proofs(core),
+            self.kept_connection(core, &client).as_ref(),
+        )
     }
 
     /// Why this core may not be asked for a core-held research read now, as the status word a
@@ -684,8 +701,37 @@ impl SessionManager {
         )
     }
 
+    /// Switch this terminal's AI access on or off and wake every core's feed to act on it.
+    ///
+    /// No core reconnects: a feed mints its proofs from the packets its present connection already
+    /// brought. Switched off, it withdraws them and ends the AI's order-book leases; a one-shot read
+    /// already under way finishes by its own deadline. A station needs no call; its access is
+    /// part of its mode (`feed::ai_access`).
+    pub fn set_ai_access(&self, on: bool) {
+        crate::feed::ai_access::set(on);
+        for session in self.sessions() {
+            if let Some(wake) = self.core_command_wake(session.id) {
+                let _ = wake.send(());
+            }
+        }
+    }
+
     /// Toggle this client's desired log delivery; other terminal connections are unaffected.
+    ///
+    /// The caller passes the union of its captures and the user's own `FeedFlags::log_delivery`,
+    /// so a capture's end never takes the log from the terminal's Log panel. The other way round is
+    /// refused here: in a terminal the lines of a capture land in that panel and its file, so a
+    /// core whose log the user turned off in Connections stays off.
     pub fn automation_logs(&self, core: CoreId, enabled: bool) -> Result<()> {
+        ensure!(
+            !enabled
+                || crate::feed::station::enabled()
+                || self
+                    .sessions()
+                    .iter()
+                    .any(|session| session.id == core && session.keeps_log()),
+            "this core's log is turned off in the terminal's Connections"
+        );
         let client = self
             .market_source()
             .core_client(core)
@@ -726,6 +772,19 @@ impl SessionManager {
         self.market_source()
             .core_client(core)
             .context("core client unavailable")
+    }
+
+    /// The connection proof on a host that keeps its client across a lost link, so a run state the
+    /// SDK retained through the loss can be reported as such; `None` on a station, whose client is
+    /// replaced instead.
+    fn kept_connection(
+        &self,
+        core: CoreId,
+        client: &moonproto::MoonClient,
+    ) -> Option<ConnectionOrigin> {
+        (!crate::feed::station::enabled())
+            .then(|| self.automation_origin(core, client))
+            .flatten()
     }
 
     /// Use the feed's accepted process identity for reads and mutations deriving native evidence.

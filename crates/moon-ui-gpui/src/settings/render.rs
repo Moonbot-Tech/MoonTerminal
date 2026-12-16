@@ -90,6 +90,7 @@ impl Render for SettingsView {
         self.sync_core_menu(window, cx);
         let parts = match self.active {
             Tab::Cores => self.cores_page(narrow, body_width, cx),
+            Tab::AiAccess => self.ai_access_page(body_width, cx),
             Tab::TgBot => self.tg_bot_page(body_width, cx),
             Tab::TgCore => self.tg_core_page(body_width, cx),
             Tab::StOverview => self.st_overview_page(body_width, cx),
@@ -106,7 +107,6 @@ impl Render for SettingsView {
             Tab::StCores => self.st_cores_page(body_width, cx),
             Tab::StTape => self.st_tape_page(body_width, cx),
             Tab::StMaint => self.st_maint_page(body_width, cx),
-            Tab::StMcp => self.st_mcp_page(body_width, cx),
         };
         let frame::PageParts {
             header,
@@ -266,10 +266,14 @@ impl SettingsView {
     pub(super) fn show_page(&mut self, page: Tab, cx: &mut Context<Self>) {
         let _stall =
             crate::diag::stall::span(crate::diag::stall::StallKind::Input, "settings:page");
+        if self.active == Tab::AiAccess {
+            self.backend.update(cx, |b, _| b.ai_switch_seen());
+        }
         self.active = page;
-        if page == Tab::StMcp {
+        if page == Tab::AiAccess {
             self.mcp_admin(moon_core::station_api::mcp::AdminRequest::Status, cx);
         }
+        self.ai_page_sync(cx);
         if matches!(page, Tab::TgBot | Tab::TgCore) {
             self.telegram_tab_activated(cx);
         }

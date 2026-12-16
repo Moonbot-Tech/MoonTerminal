@@ -42,7 +42,7 @@ use crate::Backend;
 use crate::design;
 
 /// How often the backend drains the install's channel and looks at the new core's connection.
-const POLL: Duration = Duration::from_millis(250);
+pub(super) const POLL: Duration = Duration::from_millis(250);
 /// Progress lines the install keeps; the oldest go first.
 const MAX_LINES: usize = 300;
 /// How long a logged-in core may take to be connected to before it reads as unreachable: the
@@ -62,6 +62,8 @@ pub(crate) enum NewPhase {
     Checked { check: ServerCheck },
     /// Downloading, installing and starting the core.
     Installing,
+    /// The core on this computer is installed and being started.
+    Starting,
     /// The core runs and waits for its exchange and keys.
     Keys,
     /// The core is logging in: with the keys the user gave it or, on a demo install, with those
@@ -92,7 +94,12 @@ impl NewPhase {
     pub(crate) fn busy(&self) -> bool {
         matches!(
             self,
-            Self::Probing | Self::Checking | Self::Installing | Self::LoggingIn | Self::Removing
+            Self::Probing
+                | Self::Checking
+                | Self::Installing
+                | Self::Starting
+                | Self::LoggingIn
+                | Self::Removing
         )
     }
 
@@ -108,6 +115,9 @@ impl NewPhase {
 /// The install the wizard runs.
 pub(crate) struct NewJob {
     pub(crate) phase: NewPhase,
+    /// The core goes onto this computer (`backend::local_core`): there is no server, no SSH worker
+    /// and no command for one.
+    pub(crate) local: bool,
     pub(crate) lines: Vec<String>,
     /// The core's latest `--status`, shown while it settles.
     pub(crate) status: Option<CoreStatus>,
@@ -135,6 +145,31 @@ pub(crate) struct NewJob {
 }
 
 impl NewJob {
+    /// An install onto this computer, carried out by `task`.
+    pub(super) fn local(demo: bool, task: Task<()>) -> Self {
+        Self {
+            phase: NewPhase::Installing,
+            local: true,
+            lines: Vec::new(),
+            status: None,
+            exchanges: Vec::new(),
+            public_ip: String::new(),
+            proto_port: 0,
+            dir: None,
+            uid: None,
+            demo,
+            row_error: None,
+            commands: None,
+            _task: task,
+        }
+    }
+
+    /// Go on at `phase` with the next step of an install onto this computer, carried out by `task`.
+    pub(super) fn follow(&mut self, phase: NewPhase, task: Task<()>) {
+        self.phase = phase;
+        self._task = task;
+    }
+
     /// An install standing at `phase` with no worker behind it, for the capture build's pictures.
     ///
     /// Args:
@@ -154,6 +189,7 @@ impl NewJob {
     ) -> Self {
         Self {
             phase,
+            local: false,
             lines,
             status: None,
             exchanges,
@@ -380,6 +416,7 @@ impl Backend {
         });
         self.core_new = Some(NewJob {
             phase,
+            local: false,
             lines,
             status: None,
             exchanges: Vec::new(),
@@ -533,7 +570,7 @@ impl Backend {
 
     /// Move a connecting install to done once this terminal reached the core, or to unreachable
     /// when it did not in time. Returns whether the phase changed.
-    fn core_new_watch_connection(&mut self) -> bool {
+    pub(super) fn core_new_watch_connection(&mut self) -> bool {
         let Some(job) = self.core_new.as_mut() else {
             return false;
         };
@@ -587,7 +624,7 @@ impl Backend {
             .last()
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("the new row is gone after the save"))?;
-        self.config = candidate;
+        let before = std::mem::replace(&mut self.config, candidate);
         if let Some(preview) = self.preview.as_mut() {
             preview.servers.push(row.clone());
             crate::settings::connections::sync_groups_from_servers(
@@ -596,8 +633,7 @@ impl Backend {
             );
         }
         self.servers_changed_outside = self.servers_changed_outside.wrapping_add(1);
-        let reports = self.reports.as_ref().map(|h| &h.tx);
-        self.session.reconcile(&self.config, reports);
+        self.sessions_reconcile(&before.servers, cx);
         cx.notify();
         Ok(row.uid)
     }
@@ -632,13 +668,12 @@ impl Backend {
         }
         self.finish_pending_persistence();
         candidate.save()?;
-        self.config = candidate;
+        let before = std::mem::replace(&mut self.config, candidate);
         if let Some(preview) = self.preview.as_mut() {
             point(&mut preview.servers);
         }
         self.servers_changed_outside = self.servers_changed_outside.wrapping_add(1);
-        let reports = self.reports.as_ref().map(|h| &h.tx);
-        self.session.reconcile(&self.config, reports);
+        self.sessions_reconcile(&before.servers, cx);
         cx.notify();
         Ok(true)
     }
@@ -689,6 +724,7 @@ impl Backend {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<bool> {
         self.finish_pending_persistence();
+        let before = self.config.servers.clone();
         if !save_wizard_address(
             &mut self.config,
             &mut self.preview,
@@ -700,8 +736,7 @@ impl Backend {
             return Ok(false);
         }
         self.servers_changed_outside = self.servers_changed_outside.wrapping_add(1);
-        let reports = self.reports.as_ref().map(|h| &h.tx);
-        self.session.reconcile(&self.config, reports);
+        self.sessions_reconcile(&before, cx);
         cx.notify();
         Ok(true)
     }
@@ -717,7 +752,7 @@ impl Backend {
         candidate.servers.retain(|s| s.uid != uid);
         self.finish_pending_persistence();
         candidate.save()?;
-        self.config = candidate;
+        let before = std::mem::replace(&mut self.config, candidate);
         if let Some(preview) = self.preview.as_mut() {
             preview.servers.retain(|s| s.uid != uid);
             crate::settings::connections::sync_groups_from_servers(
@@ -726,8 +761,7 @@ impl Backend {
             );
         }
         self.servers_changed_outside = self.servers_changed_outside.wrapping_add(1);
-        let reports = self.reports.as_ref().map(|h| &h.tx);
-        self.session.reconcile(&self.config, reports);
+        self.sessions_reconcile(&before.servers, cx);
         cx.notify();
         Ok(())
     }

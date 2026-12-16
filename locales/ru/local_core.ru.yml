@@ -1,0 +1,64 @@
+# A core on this computer: its card in Settings, questions and failures.
+_version: 1
+
+# --- Names a new core gets ---
+local_core.name_demo: "Демо"
+
+# --- The core card ---
+local_core.here: "На этом компьютере"
+local_core.here_hint: "Запускается и закрывается вместе с MoonTerminal."
+local_core.state.running: "Работает"
+local_core.state.stopped: "Не запущено"
+local_core.state.silent: "Запущено, ещё не отвечает"
+local_core.state.starting: "Запускаем…"
+local_core.state.stopping: "Останавливаем…"
+local_core.state.restarting: "Перезапускаем…"
+local_core.state.removing: "Удаляем ядро…"
+local_core.start: "Запустить"
+local_core.stop: "Остановить…"
+
+# --- Questions before a stop and a removal ---
+local_core.ask_stop.title: "Остановить ядро «%{name}»?"
+local_core.ask_stop.body: "Ядро отменит заявки на вход и закроется. Стратегии не будут работать, пока не запустите его снова. Со следующим запуском терминала оно запустится само."
+local_core.ask_stop.confirm: "Остановить"
+local_core.ask_remove.body: "Ядро «%{name}» остановится и удалится с этого компьютера вместе с настройками, ключами биржи и историей сделок. Вернуть их нельзя. Отчёты в терминале останутся."
+local_core.holds.positions: "Открытых позиций: %{n} (%{coins}). Без ядра за ними никто не следит."
+local_core.holds.orders: "Активных заявок: %{n}."
+local_core.holds.unknown: "Терминал не подключён к ядру и не видит, есть ли у него позиции и заявки."
+
+# --- Closing the terminal ---
+local_core.quit.body: "Закроется весь терминал вместе с окнами графиков. Ядро на этом компьютере остановится, ядра на серверах продолжат работать. Раскладка окон вернётся при следующем запуске."
+local_core.quit.positions: "На ядре этого компьютера открыты позиции: %{n} (%{coins}). Оно остановится вместе с терминалом, и пока терминал закрыт, за ними никто не следит."
+local_core.quit.unseen: "Терминал не подключён к ядру на этом компьютере (%{names}) и не видит, есть ли на нём открытые позиции. Ядро остановится вместе с терминалом."
+local_core.quit.stopping: "Останавливаю ядро…"
+local_core.quit.stopping_note: "Ядро отменяет заявки и сохраняет данные. Терминал закроется сам."
+local_core.quit.goes_on: "Если закрыть терминал сейчас, ядро продолжит работать без него."
+
+# --- A core taken out of the settings, and stopped for that ---
+local_core.left.title: "Ядро «%{name}» остановлено"
+local_core.left.body: "Его удалили из списка ядер или изменили его ключ либо адрес, поэтому терминал его остановил."
+local_core.left.positions: "По последним данным, на нём открыты позиции: %{n} (%{coins}). За ними теперь никто не следит."
+local_core.left.unseen: "Терминал не был к нему подключён и не знает, остались ли на нём открытые позиции."
+local_core.left.failed: "Ядро «%{name}» не остановлено"
+local_core.left.runs_on: "Его удалили из списка ядер или изменили его ключ либо адрес, но оно ещё не закрылось. Подождите пару минут. Если MoonBot.exe так и останется в Диспетчере задач, завершите его там. Папка ядра: %{folder}"
+
+# --- What did not work, and what to do next ---
+local_core.failed.start: "Ядро не запущено"
+local_core.failed.stop: "Ядро не остановлено"
+local_core.failed.remove: "Ядро не удалено"
+local_core.error.unsupported: "Ядро на этот компьютер ставится только в Windows."
+local_core.error.download: "Ядро не скачалось. Проверьте интернет и попробуйте снова. (%{reason})"
+local_core.error.checksum: "Скачанный файл не прошёл проверку, ядро не поставлено. Попробуйте снова."
+local_core.error.package: "Файл ядра повреждён. Попробуйте снова; если не поможет, обновите терминал."
+local_core.error.disk_full: "На диске нет места. Освободите место и попробуйте снова."
+local_core.error.blocked: "Антивирус или защита Windows не пропустили MoonBot.exe. Разрешите его там и попробуйте снова."
+local_core.error.no_port: "Нет свободного порта для ядра (UDP 5101–5199). Закройте лишние программы и попробуйте снова."
+local_core.error.port_taken: "Порт %{port} занимает другая программа. Попробуйте снова: ядро возьмёт другой порт."
+local_core.error.config: "Ядро не смогло открыть свои настройки и закрылось. Удалите его и поставьте заново."
+local_core.error.exited: "Ядро закрылось сразу после запуска (код %{code}). Попробуйте снова; если не поможет, удалите его и поставьте заново."
+local_core.error.not_listening: "Ядро запущено, но ещё не отвечает. Подождите минуту и попробуйте снова."
+local_core.error.still_running: "Ядро ещё завершает работу. Подождите минуту и попробуйте снова."
+local_core.error.out_of_reach: "Ядро запущено от имени администратора, терминал не может им управлять. Закройте его сами и попробуйте снова."
+local_core.error.bad_key: "Ключ ядра в настройках не читается. Удалите ядро и поставьте заново."
+local_core.error.refused: "Windows не дала это сделать: %{reason} Попробуйте снова."
+local_core.error.not_saved: "Настройки терминала не сохранились: %{reason}. Попробуйте снова."

@@ -419,7 +419,7 @@ fn main_open_requests_revalidate_live_group_before_signature_and_consume() {
     let settings = code_only(&read_src("settings/apply.rs"));
     let reconciliation = chain_between(
         &settings,
-        "b.session.reconcile(&b.config, reports);",
+        "b.sessions_reconcile(&before.servers, bcx);",
         "let rebuild = delta.needs_window_rebuild(split_changed);",
         "session/open-main reconciliation",
     );

@@ -1,11 +1,8 @@
 _version: 1
 station_mcp.setup: "MCP'yi aç ve yapılandır"
 station_mcp.setup_hint: "Bu sunucuda güvenilir HTTPS kurar, TCP 443 bağlantısını açar ve İstasyonu yeniden başlatır. Alan adı satın almanız veya sertifika indirmeniz gerekmez."
-station_mcp.title: "Yapay zekâ erişimi"
 station_mcp.description: "Yapay zekânızı bu İstasyona bağlayın ve izinlerini seçin."
-station_mcp.keywords: "yapay zekâ mcp oauth izinler istemciler"
 station_mcp.refresh: "Erişimleri yenile"
-station_mcp.no_station: "Önce Genel Bakış sayfasında bir İstasyon kurun."
 station_mcp.connection: "Yapay zekâ bağlantısı"
 station_mcp.copy: "Bağlantı adresini kopyala"
 station_mcp.enabled: "Yetkili yapay zekâ istemcilerine izin ver"

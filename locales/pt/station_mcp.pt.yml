@@ -1,11 +1,8 @@
 _version: 1
 station_mcp.setup: "Ativar e configurar MCP"
 station_mcp.setup_hint: "Configura HTTPS confiável neste servidor, abre TCP 443 e reinicia a Estação. Não é necessário comprar um domínio nem baixar certificados."
-station_mcp.title: "Acesso de IA"
 station_mcp.description: "Conecte sua IA a esta Estação e escolha as permissões."
-station_mcp.keywords: "ia mcp oauth permissões clientes"
 station_mcp.refresh: "Atualizar acessos"
-station_mcp.no_station: "Primeiro configure uma Estação na página Visão geral."
 station_mcp.connection: "Conexão de IA"
 station_mcp.copy: "Copiar endereço de conexão"
 station_mcp.enabled: "Permitir clientes de IA autorizados"

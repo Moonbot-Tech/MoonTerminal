@@ -27,6 +27,7 @@ use super::table::{
     apply_pasted_key, feed_count, feed_get, feed_set, set_core_active, set_for_station, status_dot,
 };
 use crate::backend::core_cmds::{MenuForm, core_host_port, menu_form};
+use crate::backend::local_core::LocalAct;
 use crate::design;
 use crate::settings::Tab;
 use crate::settings::common::column_row;
@@ -274,6 +275,12 @@ impl SettingsView {
                 }
             }
             CoreAction::CompactMode(on) => self.ask_compact_mode(on, window, cx),
+            CoreAction::LocalStart => self.act_on_local(LocalAct::Start, window, cx),
+            CoreAction::LocalStop => self.ask_stop_local(window, cx),
+            // Its files go with the row: left alone they would run on with nobody to stop them.
+            CoreAction::AskDelete if self.selected_local(cx).is_some() => {
+                self.ask_remove_local(window, cx)
+            }
             CoreAction::AskDelete => self.ask_delete_core(window, cx),
             CoreAction::DeleteConfirmed(_) => {}
         }
@@ -960,7 +967,11 @@ impl SettingsView {
         };
         let list = cores_list(&model, &parts, &act, cx);
 
-        let card = model.selected_row().cloned().and_then(|sel| {
+        let selected = model.selected_row().cloned();
+        let local = selected
+            .as_ref()
+            .and_then(|row| self.local_card(row.uid, cx));
+        let card = selected.and_then(|sel| {
             let i = sel.draft_index;
             let s = servers.get(i)?;
             let row = self.conn.get(i)?;
@@ -1020,6 +1031,7 @@ impl SettingsView {
                 preset: s.workspace_membership,
                 total: s.total_mode,
                 compact,
+                local: local.clone(),
             };
             let inputs = CardInputs {
                 name: &row.name,

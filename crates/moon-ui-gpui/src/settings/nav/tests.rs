@@ -38,7 +38,7 @@ fn unmatched_query_yields_no_items() {
     assert!(model.items.is_empty());
 }
 
-/// Catches a page left out of the navigation: every one of the 17 pages is offered, and a search
+/// Catches a page left out of the navigation: every page is offered, and a search
 /// names the page it is about.
 #[test]
 fn every_page_is_offered() {

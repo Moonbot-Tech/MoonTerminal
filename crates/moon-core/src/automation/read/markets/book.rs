@@ -1,4 +1,4 @@
-//! An agent lease requests one exact market from the existing Station feed.
+//! An agent lease requests one exact market from the core's existing feed.
 
 use std::fmt;
 use std::sync::{Arc, Weak, mpsc};
@@ -20,11 +20,11 @@ pub enum BookNotice {
     Ended { status: &'static str, gap: bool },
 }
 
-/// Feed command. Only the Station agent's lease holds the strong token.
+/// Feed command. Only the AI client's lease holds the strong token.
 ///
 /// It carries no authorization check: revocation reaches the feed as the dropped [`BookLease`],
-/// which the Station owner ends when the caller's grant no longer covers the core. A check here
-/// would run on the core's feed thread every pass and take the Station's authorization lock,
+/// which the AI owner ends when the caller's grant no longer covers the core. A check here
+/// would run on the core's feed thread every pass and take the host's authorization lock,
 /// which the owner holds across the grant store's disk writes.
 #[derive(Clone)]
 pub struct BookRequest {
@@ -79,8 +79,8 @@ impl SessionManager {
         notify: Arc<dyn Fn(BookNotice) + Send + Sync>,
     ) -> Result<BookLease> {
         ensure!(
-            crate::feed::station::enabled(),
-            "book observations require the Station feed"
+            crate::feed::ai_access::enabled(),
+            "book observations require AI access to be on"
         );
         ensure!((1..=MAX_BOOK_DEPTH).contains(&depth), "invalid book depth");
         let client = self.automation_client(core)?;

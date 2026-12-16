@@ -324,7 +324,7 @@ impl Backend {
             }
         }
         while let Ok((uid, generation, event)) = answers.try_recv() {
-            changed |= self.core_cmds_event(uid, generation, event);
+            changed |= self.core_cmds_event(uid, generation, event, cx);
         }
         changed |= self.key_changes_tick();
         if changed {
@@ -382,7 +382,13 @@ impl Backend {
     }
 
     /// Apply one current-generation worker event and return whether it changed a cached core.
-    fn core_cmds_event(&mut self, uid: u64, generation: u64, event: worker::Event) -> bool {
+    fn core_cmds_event(
+        &mut self,
+        uid: u64,
+        generation: u64,
+        event: worker::Event,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let endpoint = self
             .config
             .servers
@@ -397,7 +403,7 @@ impl Backend {
             &mut self.reconnect_request,
         );
         if let Some((host, port)) = effects.address.take() {
-            let (changed, saved) = self.core_cmds_address_changed(uid, &host, port);
+            let (changed, saved) = self.core_cmds_address_changed(uid, &host, port, cx);
             if saved && let Some(worker) = self.core_cmds.workers.get_mut(&uid) {
                 worker.address_changed(port);
             }
@@ -412,6 +418,7 @@ impl Backend {
         uid: u64,
         _listen_host: &str,
         port: u16,
+        cx: &mut Context<Self>,
     ) -> (bool, bool) {
         let connect_host = self
             .config
@@ -430,7 +437,7 @@ impl Backend {
             let host = connect_host
                 .filter(|host| !host.is_empty())
                 .ok_or_else(|| anyhow::anyhow!("the current core address is unavailable"))?;
-            self.core_move_switch(uid, &format!("{host}:{port}"))
+            self.core_move_switch(uid, &format!("{host}:{port}"), cx)
         })();
         let saved = result.is_ok();
         if let Some(facts) = self.core_cmds.facts.get_mut(&uid) {

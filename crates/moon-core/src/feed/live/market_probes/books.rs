@@ -141,7 +141,9 @@ impl Drop for Books {
 }
 
 /// Why a live lease ends this pass, if it does: its connection changed or its deadline passed.
-/// A revoked grant never reaches here — the Station owner drops the lease token, and the
+/// AI access switched off in a terminal reads as a changed connection; nobody is left to be told
+/// the difference.
+/// A revoked grant never reaches here — the AI owner drops the lease token, and the
 /// `active` check above releases it.
 fn lease_terminal(
     current: impl FnOnce() -> bool,

@@ -1,18 +1,29 @@
-//! When the station automation's connection proof is minted, kept and withdrawn.
+//! When automation's connection proof is minted, kept and withdrawn.
 //!
-//! Station automation binds a preview to the exact connection, process and market it ran on
+//! Automation binds a preview to the exact connection, process and market it ran on
 //! (`crate::automation::ConnectionOrigin`), and vouches for a strategy's "active" / "stopped" only
 //! with a runtime packet seen on that same connection. This module decides when the feed holds
-//! such a proof. It runs on a station only: the terminal never previews automation actions, so its
-//! feed mints nothing and its command paths never consult a proof.
+//! such a proof. Nothing is minted while AI access is off (`feed::ai_access`): the feed then only
+//! remembers which packets this connection brought, so a terminal whose user switches the access
+//! on can qualify them without reconnecting the core.
 //!
 //! Proofs are withdrawn on link loss, server restart, market switch or a change to the pinned
-//! identity. The Station replaces its SDK client on resume to obtain fresh schema, saved and
-//! runtime packets. Domain and lifecycle queues are separate, so packets drained in a boundary
-//! pass cannot qualify the next connection. The next proof is minted after a boundary-free
-//! lifecycle drain, once Ready and with confirmed identity where the core supplies it.
+//! identity. Domain and lifecycle queues are separate, so packets drained in a boundary pass
+//! cannot qualify the next connection. The next proof is minted after a boundary-free lifecycle
+//! drain, once Ready and with confirmed identity where the core supplies it.
+//!
+//! The two hosts recover from a lost link differently. The station replaces its SDK client to
+//! obtain fresh schema, saved and runtime packets. The terminal keeps its client, since charts,
+//! orders and the market provider live on it ([`ProofLifecycle::for_kept_client`]), and asks the
+//! core for nothing: the runtime proof comes back with the next run-state packet, the saved one
+//! only when the core volunteers its full list again, and until then strategy edits stay refused.
+//! The schema describes the process, not the link, so it stays proven while that process answers.
+//! After a restart it is unproven until the SDK happens to request the new one, which it does when
+//! the core asks for its strategies outside initialization; nothing here can ask for it sooner.
 //!
 //! Generic over the proof type so the decisions are testable without a live client.
+
+use moonproto::state::StratEvent;
 
 /// Older Linux cores may crash on an unknown Engine request. The SDK requires 7.72 L7.
 pub(super) fn supports_saved_snapshot_request(version: u32, suffix: Option<&str>) -> bool {
@@ -59,6 +70,31 @@ impl<T> SavedSnapshotPull<T> {
         observed
     }
 }
+
+/// The strategy packets of one domain drain that a proof can rest on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct StrategyPackets {
+    /// The core reported its run state.
+    pub(super) runtime: bool,
+    /// The SDK applied a full saved-strategy snapshot.
+    pub(super) full_snapshot: bool,
+    /// The drain's last schema event: decoded, or failed to parse.
+    pub(super) schema: Option<bool>,
+}
+
+impl StrategyPackets {
+    /// Note one strategy event, in drain order.
+    pub(super) fn note(&mut self, event: &StratEvent) {
+        match event {
+            StratEvent::RuntimeState { .. } => self.runtime = true,
+            StratEvent::SnapshotFull { .. } => self.full_snapshot = true,
+            StratEvent::SchemaApplied { .. } => self.schema = Some(true),
+            StratEvent::SchemaParseFailed { .. } => self.schema = Some(false),
+            _ => {}
+        }
+    }
+}
+
 /// Which proofs changed, for the caller to publish: the connection proof to the client slot
 /// (`SharedMoonClient::set_automation_origin`), the runtime proof as
 /// `FeedMsg::StrategyRuntimeObserved`.
@@ -70,7 +106,7 @@ pub(super) struct Changed {
     pub(super) runtime: bool,
 }
 
-/// The feed's station-automation proofs for one client run.
+/// The feed's automation proofs for one client run.
 #[derive(Debug)]
 pub(super) struct ProofLifecycle<O> {
     /// The connection proof minted from the current, confirmed identity.
@@ -88,6 +124,13 @@ pub(super) struct ProofLifecycle<O> {
     /// A successfully decoded strategy schema bound to the current process and client.
     schema: Option<O>,
     schema_unbound: bool,
+    /// This host keeps the SDK client across a lost link; see the module documentation.
+    keeps_client: bool,
+    /// A schema was decoded from the process now answering. Read by a kept client alone.
+    schema_of_process: bool,
+    /// A different process took over this client at least once, so a schema drained together with
+    /// a boundary may be the departed one's.
+    process_changed: bool,
     /// The runtime proof was withdrawn only because the identity refreshed, not by a boundary:
     /// the process that sent the packet is still the one answering, so the next mint restores it.
     runtime_carry: bool,
@@ -106,6 +149,9 @@ impl<O> Default for ProofLifecycle<O> {
             saved_unbound: false,
             schema: None,
             schema_unbound: false,
+            keeps_client: false,
+            schema_of_process: false,
+            process_changed: false,
             runtime_carry: false,
             retired: false,
         }
@@ -113,6 +159,14 @@ impl<O> Default for ProofLifecycle<O> {
 }
 
 impl<O: Clone> ProofLifecycle<O> {
+    /// The lifecycle of a host that keeps its SDK client across a lost link: the terminal.
+    pub(super) fn for_kept_client() -> Self {
+        Self {
+            keeps_client: true,
+            ..Self::default()
+        }
+    }
+
     /// The connection proof currently held.
     pub(super) fn origin(&self) -> Option<&O> {
         self.origin.as_ref()
@@ -150,6 +204,43 @@ impl<O: Clone> ProofLifecycle<O> {
     /// A different MoonBot process answers (`LifecycleEvent::ServerRestart`): a boundary after
     /// which nothing the predecessor reported, retained by the library, may vouch again.
     pub(super) fn server_restarted(&mut self) -> Changed {
+        self.process_changed = true;
+        self.schema_of_process = false;
+        self.boundary()
+    }
+
+    /// One feed pass under the process's AI access switch: [`Self::refresh`] while it is on, the
+    /// withdrawal of a held proof once it is off, and nothing at all while it stays off.
+    pub(super) fn pass(
+        &mut self,
+        access: bool,
+        eligible: bool,
+        stale: impl FnOnce(&O) -> bool,
+        capture: impl FnOnce() -> Option<O>,
+    ) -> Changed {
+        if access {
+            self.refresh(eligible, stale, capture)
+        } else if self.origin.is_some() {
+            self.suspend()
+        } else {
+            Changed::default()
+        }
+    }
+
+    /// AI access was switched off: every proof goes, while the packets this connection brought
+    /// stay remembered for the next mint. Only a terminal has the switch, so its kept schema needs
+    /// no note here.
+    fn suspend(&mut self) -> Changed {
+        self.runtime_unbound |= self.runtime.is_some();
+        self.saved_unbound |= self.saved.is_some();
+        self.withdraw()
+    }
+
+    /// The Ready that ends an interrupted initialization on a kept client. The SDK buffered its
+    /// packets across the interruption, so those seen so far prove nothing; the schema does unless
+    /// another process took over meanwhile.
+    pub(super) fn interrupted_init(&mut self) -> Changed {
+        self.schema_of_process &= !self.process_changed;
         self.boundary()
     }
 
@@ -205,7 +296,7 @@ impl<O: Clone> ProofLifecycle<O> {
         if std::mem::take(&mut self.saved_unbound) {
             self.saved = Some(origin.clone());
         }
-        if std::mem::take(&mut self.schema_unbound) {
+        if std::mem::take(&mut self.schema_unbound) | self.schema_of_process {
             self.schema = Some(origin.clone());
         }
         self.origin = Some(origin);
@@ -275,9 +366,13 @@ impl<O: Clone> ProofLifecycle<O> {
         boundary_pass: bool,
         current: impl FnOnce(&O) -> bool,
     ) -> bool {
-        if boundary_pass || self.retired {
+        // A kept client's schema belongs to the process, not to the link: a boundary pass
+        // disqualifies it only once another process has taken over.
+        let foreign = boundary_pass && (!self.keeps_client || self.process_changed);
+        if foreign || self.retired {
             return false;
         }
+        self.schema_of_process = self.keeps_client && applied;
         if !applied {
             self.schema_unbound = false;
             return self.schema.take().is_some();

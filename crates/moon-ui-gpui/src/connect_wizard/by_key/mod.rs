@@ -3,6 +3,7 @@
 use super::render::{Screen, note};
 use super::server::text;
 use super::{Branch, ConnectWizardView};
+use crate::backend::connect_ai::After;
 use gpui::*;
 use logic::{Action, FailScreen, Footer, Host, Step};
 use moon_core::config::{CoreTarget, parse_endpoint_override, target_from_key};
@@ -48,6 +49,9 @@ pub(super) struct ByKeyState {
     copied_at: Option<Instant>,
     pub(super) accepted_mismatch: Option<(String, u16)>,
     chosen_port: u16,
+    /// The key was at hand already, and no port was opened by these instructions: there is none for
+    /// the key to differ from.
+    key_at_hand: bool,
     created: bool,
     failure: Option<Failure>,
     /// Ignore the queued reconnect's old Failed status until the replacement begins.
@@ -77,6 +81,7 @@ impl ByKeyState {
             copied_at: None,
             accepted_mismatch: None,
             chosen_port: logic::FACTORY_PORT,
+            key_at_hand: false,
             created: false,
             failure: None,
             awaiting_reconnect: false,
@@ -121,6 +126,38 @@ impl ByKeyState {
 }
 
 impl ConnectWizardView {
+    /// Whether the question where the core runs is answered with a Linux server, whose steps are
+    /// those of the attach branch.
+    pub(super) fn asks_for_linux(&self) -> bool {
+        self.branch == Some(Branch::ByKey)
+            && self.by_key.uid.is_none()
+            && self.by_key.step == Step::Port
+            && self.by_key.host == Host::LinuxServer
+    }
+
+    /// Go from the question into the SSH login of a Linux server.
+    fn attach_from_question(&mut self, cx: &mut Context<Self>) {
+        self.by_key.forget_attempt();
+        self.leave_login();
+        self.backend
+            .update(cx, |b, cx| b.core_new_prepare_login(cx));
+        self.server.fingerprint_ok = false;
+        self.server.login_only = true;
+        self.branch = Some(Branch::Attach);
+    }
+
+    /// Back from the attach branch to the question, its answer kept.
+    pub(super) fn back_to_question(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        self.backend
+            .update(cx, |b, cx| b.core_new_prepare_login(cx));
+        self.by_key.forget_attempt();
+        self.by_key.step = Step::Port;
+        self.leave_login();
+        self.branch = Some(Branch::ByKey);
+        cx.notify();
+    }
+
     /// Dispatch instructions before the row exists, then its connection progress.
     pub(super) fn by_key_screen(&mut self, cx: &mut Context<Self>) -> Screen {
         if let Some(uid) = self.by_key.uid {
@@ -145,8 +182,10 @@ impl ConnectWizardView {
                     }
                 },
                 cx.listener(|this, _, _, cx| {
-                    this.choice = Branch::NewCore;
-                    this.next_from_start(cx);
+                    this.error = None;
+                    this.by_key.key_at_hand = true;
+                    this.by_key.step = Step::Key;
+                    cx.notify();
                 }),
                 cx.listener(|this, _, _, cx| this.by_key_copy(cx)),
                 cx,
@@ -159,7 +198,8 @@ impl ConnectWizardView {
                 self.by_key.chosen_port,
                 cx.listener(|this, _, window, cx| this.by_key_paste(window, cx)),
                 cx,
-            ),
+            )
+            .maybe_child(self.ai_tick(cx)),
         };
         let mismatch = (self.by_key.step == Step::Key)
             .then(|| self.by_key_mismatch(cx))
@@ -169,6 +209,9 @@ impl ConnectWizardView {
 
     /// Resolve pending mismatch acceptance the same way for initial and replacement keys.
     fn by_key_mismatch(&self, cx: &App) -> Option<u16> {
+        if self.by_key.key_at_hand {
+            return None;
+        }
         let key = text(&self.by_key.key, cx);
         let target = target_from_key(&key, None);
         logic::pending_mismatch(
@@ -220,7 +263,9 @@ impl ConnectWizardView {
     fn by_key_next(&mut self, cx: &mut Context<Self>) {
         self.by_key.accepted_mismatch = None;
         self.error = None;
+        self.by_key.key_at_hand = false;
         match self.by_key.step {
+            Step::Port if self.by_key.host == Host::LinuxServer => self.attach_from_question(cx),
             Step::Port => match logic::parse_port(&text(&self.by_key.port, cx)) {
                 Some(port) => {
                     self.by_key.chosen_port = port;
@@ -239,8 +284,8 @@ impl ConnectWizardView {
         self.error = None;
         self.by_key.accepted_mismatch = None;
         match self.by_key.step {
-            Step::Key => self.by_key.step = Step::Moonbot,
-            Step::Moonbot => self.by_key.step = Step::Port,
+            Step::Key if !self.by_key.key_at_hand => self.by_key.step = Step::Moonbot,
+            Step::Key | Step::Moonbot => self.by_key.step = Step::Port,
             Step::Port => self.back_to_start(cx),
         }
         cx.notify();
@@ -347,6 +392,7 @@ impl ConnectWizardView {
             Ok(uid) => {
                 self.by_key.uid = Some(uid);
                 self.by_key.created = known.is_none();
+                self.ai_go(Some(After::Row(uid)), cx);
                 self.error = None;
                 self.start_by_key_wait(cx);
                 self.by_key
@@ -405,6 +451,7 @@ impl ConnectWizardView {
                 false,
                 cx,
             ));
+            let screen = screen.maybe_child(self.ai_result(cx));
             return self.by_key_footer(screen, Footer::Done, None, cx);
         }
         let failed = matches!(status, Some(ConnStatus::Failed(_)));
@@ -602,6 +649,7 @@ impl ConnectWizardView {
             cx.notify();
             return;
         }
+        self.ai_cancel(cx);
         self.error = None;
         cx.notify();
     }

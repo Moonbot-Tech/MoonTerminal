@@ -5,15 +5,15 @@ use gpui::*;
 use moon_remote::core_move::ServerCheck;
 use moon_remote::core_new::{ApiKeys, CoreState, CoreStatus};
 use moon_ui::{
-    MoonButton, MoonCheckbox, MoonLink, MoonPalette, MoonSelect, MoonSelectItem, MoonSpinner,
-    MoonTextArea, h_flex, rgba_from, v_flex,
+    MoonButton, MoonCheckbox, MoonPalette, MoonSelect, MoonSelectItem, MoonSpinner, MoonTextArea,
+    h_flex, rgba_from, v_flex,
 };
 use rust_i18n::t;
 use zeroize::Zeroizing;
 
-use super::ConnectWizardView;
-use super::render::{Screen, note};
+use super::render::{Screen, link, note};
 use super::server::{field, secret};
+use super::{Branch, ConnectWizardView};
 use crate::backend::core_new::{NewCommand, NewPhase, state_text};
 use crate::design;
 
@@ -61,7 +61,7 @@ impl ConnectWizardView {
             )
             .with_log(),
             NewPhase::Checked { check } => self.checked_screen(&check, port, cx),
-            NewPhase::Installing => waiting(
+            NewPhase::Installing | NewPhase::Starting => waiting(
                 t!("connect_wizard.install.title"),
                 t!("connect_wizard.install.running"),
                 cx,
@@ -119,6 +119,7 @@ impl ConnectWizardView {
                 if let Some(body) = body {
                     screen = screen.child(body);
                 }
+                screen = screen.maybe_child(self.ai_result(cx));
                 screen
                     .left(self.again_button(cx))
                     .right(self.finish_button(cx))
@@ -152,6 +153,7 @@ impl ConnectWizardView {
         );
         Screen::new(t!("connect_wizard.server.title"))
             .sub(t!("connect_wizard.server.sub"))
+            .child(note(t!("connect_wizard.server.needs"), cx))
             .child(form)
             .child(note(t!("connect_wizard.server.probe_note"), cx))
             .left(self.back_button(cx))
@@ -210,7 +212,8 @@ impl ConnectWizardView {
             )
     }
 
-    /// What the server check found, the agreement, and "Install".
+    /// What the server check found, and "Install". The agreement was accepted on the start screen;
+    /// it is asked for here only where that screen was passed by.
     fn checked_screen(&mut self, check: &ServerCheck, port: u16, cx: &mut Context<Self>) -> Screen {
         let fits = check.mem_available_mb / CORE_MB;
         let mut facts = v_flex()
@@ -264,11 +267,12 @@ impl ConnectWizardView {
         }
         facts = facts.child(note(t!("connect_wizard.check.outside"), cx));
         facts = facts.pb(design::ui_px(cx, 6.0));
-        let eula = self.eula_block(cx);
+        let eula = self.eula.is_none().then(|| self.eula_block(true, cx));
         let can_install = self.eula.is_some() || self.eula_ticked;
         Screen::new(t!("connect_wizard.check.title"))
             .child(facts)
-            .child(eula)
+            .maybe_child(eula)
+            .maybe_child(self.ai_tick(cx))
             .left(self.back_button(cx))
             .right(
                 MoonButton::new("cw-install")
@@ -374,8 +378,9 @@ impl ConnectWizardView {
         )
     }
 
-    /// The agreement: a checkbox until it is accepted, then the date it was.
-    fn eula_block(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The agreement: a checkbox until it is accepted, then the date it was. It keeps its height
+    /// and place whatever is picked, and is only greyed where the choice needs none (`wanted`).
+    pub(super) fn eula_block(&self, wanted: bool, cx: &mut Context<Self>) -> AnyElement {
         if let Some(accepted) = &self.eula {
             let date = jiff::Timestamp::from_millisecond(accepted.accepted_at_ms)
                 .map(|d| d.strftime("%Y-%m-%d").to_string())
@@ -389,6 +394,7 @@ impl ConnectWizardView {
             .child(
                 MoonCheckbox::new("cw-eula")
                     .checked(self.eula_ticked)
+                    .disabled(!wanted)
                     .label(t!("connect_wizard.eula.accept").to_string())
                     .on_change(cx.listener(|this, v: &bool, _, cx| {
                         this.eula_ticked = *v;
@@ -396,8 +402,12 @@ impl ConnectWizardView {
                     })),
             )
             .child(
-                MoonLink::new("cw-eula-read", t!("connect_wizard.eula.read").to_string())
-                    .on_click(|_, _, app| app.open_url(moon_core::config::eula::READ_URL)),
+                link(
+                    "cw-eula-read",
+                    t!("connect_wizard.eula.read").to_string(),
+                    cx,
+                )
+                .on_click(|_, _, app| app.open_url(moon_core::config::eula::READ_URL)),
             )
             .into_any_element()
     }
@@ -714,12 +724,19 @@ impl ConnectWizardView {
             .into_any_element()
     }
 
-    /// "Back": to the start screen, dropping an install that is over.
+    /// "Back": to the start screen, dropping an install that is over; from the attach branch to the
+    /// question that led into it.
     pub(super) fn back_button(&self, cx: &mut Context<Self>) -> AnyElement {
         MoonButton::new("cw-back")
             .size(design::CONTROL_TIER)
             .label(t!("connect_wizard.back").to_string())
-            .on_click(cx.listener(|this, _, _, cx| this.back_to_start(cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.branch == Some(Branch::Attach) {
+                    this.back_to_question(cx);
+                } else {
+                    this.back_to_start(cx);
+                }
+            }))
             .render()
             .into_any_element()
     }

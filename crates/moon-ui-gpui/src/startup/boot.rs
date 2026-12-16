@@ -174,6 +174,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     let backend = cx.new(|_| Backend {
         persistence: persistence.clone(),
         telegram,
+        ai: crate::backend::ai_access::AiAccess::new(feed_wake_tx.clone()),
         station,
         core_moves: Default::default(),
         core_cmds: Default::default(),
@@ -182,6 +183,8 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         core_status_updates_request: None,
         wizard_move_request: None,
         core_new: None,
+        local_cores: Default::default(),
+        connect_ai: None,
         connect_wizard_window: None,
         servers_changed_outside: 0,
         updater: updater.clone(),
@@ -382,6 +385,11 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     crate::uidoc::note_backend(backend.clone());
     backend.update(cx, |b, cx| b.station_recover(cx));
     backend.update(cx, |b, _| b.key_changes_resume());
+    // Only a run that is a person at their terminal has cores on this computer to start and stop.
+    if moon_core::fixture::active().is_none() && !crate::firetest::scripted() && !cfg!(uidoc) {
+        backend.update(cx, |b, cx| b.local_cores_open(cx));
+    }
+    backend.update(cx, |b, _| b.reconcile_ai_access());
     backend.update(cx, |b, cx| b.core_cmds_track(cx));
     // One off-thread read of the station, so its Settings pages open filled. After recovery: an
     // outstanding hand-over's read already runs and this one then stands down.
@@ -636,6 +644,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                 data_backend.update(cx, |b, cx| {
                     let drain = b.session.drain();
                     b.drain_telegram_work(cx);
+                    b.drain_ai_calls();
                     if !drain.any {
                         return;
                     }
@@ -779,6 +788,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                             valuation.wake();
                         }
                     b.tick_telegram(cx);
+                    b.tick_ai_access();
                     b.station_reconnect_tick(moon_core::util::time::now_unix_ms_i64(), cx);
                     // The startup cleanup of the trade tape, then the tape autoload of the
                     // tuner's Entry/Exit axis — in that order, the autoload waits for the

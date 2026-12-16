@@ -197,3 +197,127 @@ fn a_full_push_while_a_saved_pull_is_pending_cannot_admit_an_edit() {
     assert!(!no_full.full_observed(false, |ticket| *ticket == 13));
     assert!(no_full.full_observed(true, |_| unreachable!()));
 }
+
+/// A kept client with AI access off, after its core initialized and reported everything.
+fn connected_with_access_off() -> ProofLifecycle<u32> {
+    let mut proofs = ProofLifecycle::for_kept_client();
+    for changed in [
+        proofs.runtime_packet(false, |_| unreachable!()),
+        proofs.not_ready(),
+    ] {
+        assert_eq!(changed, Changed::default());
+    }
+    assert!(!proofs.full_saved_snapshot(false, |_| unreachable!()));
+    assert!(!proofs.schema_packet(true, false, |_| unreachable!()));
+    proofs
+}
+
+/// With AI access off no pass reads the client, mints or publishes anything, whatever the core
+/// sends or the link does. Every `Changed` that is not the default becomes a feed message.
+#[test]
+fn access_off_does_no_work_and_publishes_nothing() {
+    let mut proofs = connected_with_access_off();
+    let reads = std::cell::Cell::new(0);
+    for step in 0..1_000 {
+        let changed = proofs.pass(
+            false,
+            true,
+            |_| {
+                reads.set(reads.get() + 1);
+                false
+            },
+            || {
+                reads.set(reads.get() + 1);
+                Some(1)
+            },
+        );
+        assert_eq!(changed, Changed::default());
+        let changed = match step % 4 {
+            0 => proofs.runtime_packet(false, |_| unreachable!()),
+            1 => proofs.boundary(),
+            2 => proofs.server_restarted(),
+            _ => proofs.not_ready(),
+        };
+        assert_eq!(changed, Changed::default());
+        assert!(!proofs.full_saved_snapshot(false, |_| unreachable!()));
+        assert!(!proofs.schema_packet(step % 2 == 0, false, |_| unreachable!()));
+    }
+    assert_eq!(reads.get(), 0);
+}
+
+/// Switching access on qualifies what the live connection already brought, with no reconnect;
+/// switching it off withdraws every proof once, and on again brings them back.
+#[test]
+fn the_access_switch_moves_the_proofs_of_a_connected_core() {
+    let mut proofs = connected_with_access_off();
+    let both = Changed {
+        origin: true,
+        runtime: true,
+    };
+    for id in [1, 2] {
+        assert_eq!(proofs.pass(true, true, |_| false, || Some(id)), both);
+        assert_eq!(
+            (proofs.runtime(), proofs.saved(), proofs.schema()),
+            (Some(&id), Some(&id), Some(&id))
+        );
+        assert_eq!(proofs.pass(false, true, |_| false, || None), both);
+        assert_eq!(
+            (proofs.origin(), proofs.runtime(), proofs.saved()),
+            (None, None, None)
+        );
+        assert_eq!(
+            proofs.pass(false, true, |_| false, || None),
+            Changed::default()
+        );
+    }
+    // A link lost while the switch was off takes the remembered packets with it.
+    proofs.boundary();
+    let minted = proofs.pass(true, true, |_| false, || Some(3));
+    assert!(minted.origin && !minted.runtime);
+    assert_eq!((proofs.runtime(), proofs.saved()), (None, None));
+}
+
+/// The terminal keeps its client, and the SDK does not ask for the schema on a resume: a link
+/// blip on the same process must not cost the schema for the rest of the session. Another process
+/// has to send its own, and one drained with the restart may still be the departed one's.
+#[test]
+fn a_kept_client_keeps_the_schema_of_the_process_that_sent_it() {
+    let mut proofs = connected_with_access_off();
+    mint(&mut proofs, 1);
+    proofs.boundary();
+    assert_eq!(proofs.schema(), None);
+    assert!(!mint(&mut proofs, 2).runtime);
+    assert_eq!((proofs.schema(), proofs.saved()), (Some(&2), None));
+    assert!(proofs.runtime_packet(false, |_| true).runtime);
+    assert!(proofs.full_saved_snapshot(false, |_| true));
+
+    proofs.server_restarted();
+    mint(&mut proofs, 3);
+    assert_eq!(proofs.schema(), None);
+    assert!(!proofs.schema_packet(true, true, |_| true));
+    assert_eq!(proofs.schema(), None);
+    assert!(proofs.schema_packet(true, false, |_| true));
+    assert_eq!(proofs.schema(), Some(&3));
+}
+
+/// Packets the SDK buffered across an interrupted initialization may be drained a pass before the
+/// Ready that releases them. They prove no run state or saved list, and no schema either once the
+/// interruption was a restart.
+#[test]
+fn an_interrupted_initialization_qualifies_only_the_same_process_schema() {
+    for restarted in [false, true] {
+        let mut proofs = ProofLifecycle::<u32>::for_kept_client();
+        if restarted {
+            proofs.server_restarted();
+        } else {
+            proofs.boundary();
+        }
+        proofs.runtime_packet(false, |_| unreachable!());
+        proofs.full_saved_snapshot(false, |_| unreachable!());
+        proofs.schema_packet(true, false, |_| unreachable!());
+        proofs.interrupted_init();
+        assert!(!mint(&mut proofs, 1).runtime);
+        assert_eq!(proofs.saved(), None);
+        assert_eq!(proofs.schema().is_some(), !restarted);
+    }
+}

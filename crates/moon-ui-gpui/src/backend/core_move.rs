@@ -435,7 +435,9 @@ impl Backend {
             }
             Event::Started { address } => {
                 job.commands = None;
-                match self.core_move_switch(uid, &address) {
+                // The old core was stopped on the way, and the new one holds what it held.
+                self.local_core_moved_away(uid);
+                match self.core_move_switch(uid, &address, cx) {
                     Ok(()) => {
                         if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
                             push_line(&mut job.lines, t!("core_move.switched").to_string());
@@ -487,7 +489,12 @@ impl Backend {
     /// key), so its history goes on; a replaced key would read as a new core there. The saved
     /// settings and an open Settings draft change alike, or saving the draft would point the row
     /// back at the old core.
-    pub(crate) fn core_move_switch(&mut self, uid: u64, address: &str) -> anyhow::Result<()> {
+    pub(crate) fn core_move_switch(
+        &mut self,
+        uid: u64,
+        address: &str,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
         let point = |servers: &mut Vec<moon_core::config::ServerConfig>| -> bool {
             match servers.iter_mut().find(|s| s.uid == uid) {
                 Some(s) => {
@@ -505,12 +512,11 @@ impl Backend {
         );
         self.finish_pending_persistence();
         candidate.save()?;
-        self.config = candidate;
+        let before = std::mem::replace(&mut self.config, candidate);
         if let Some(preview) = self.preview.as_mut() {
             point(&mut preview.servers);
         }
-        let reports = self.reports.as_ref().map(|h| &h.tx);
-        self.session.reconcile(&self.config, reports);
+        self.sessions_reconcile(&before.servers, cx);
         self.servers_changed_outside = self.servers_changed_outside.wrapping_add(1);
         Ok(())
     }

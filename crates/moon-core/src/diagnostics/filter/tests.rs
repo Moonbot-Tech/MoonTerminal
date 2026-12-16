@@ -352,3 +352,17 @@ fn telegram_crate_info_passes_by_default() {
         "the rest of the binary stays at warn: {spec}"
     );
 }
+
+/// AI access logs with `AI_ACCESS_TARGET` as its explicit target; the switch's own lines must reach
+/// the app log, and the service's line for every tool call must not.
+#[test]
+fn ai_access_lines_pass_the_base_filter_and_single_calls_do_not() {
+    let spec = compose(&DiagCfg::default(), None);
+    assert!(allows(&spec, AI_ACCESS_TARGET, log::Level::Info), "{spec}");
+    assert!(!allows(&spec, "moon_ai::mcp::tools", log::Level::Info));
+    assert!(allows(
+        &spec,
+        "moon_ai::mcp::local::server",
+        log::Level::Warn
+    ));
+}

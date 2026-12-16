@@ -4395,6 +4395,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "moon-ai"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "getrandom 0.2.17",
+ "hmac 0.12.1",
+ "jsonschema",
+ "libc",
+ "log",
+ "moon-core",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.23",
+ "tower",
+ "ureq",
+ "url",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "moon-app"
 version = "0.1.0"
 dependencies = [
@@ -4927,27 +4953,17 @@ name = "moon-station"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "axum",
- "base64 0.22.1",
- "getrandom 0.2.17",
- "hmac 0.12.1",
  "jiff",
- "jsonschema",
  "libc",
  "log",
+ "moon-ai",
  "moon-core",
  "moon-tg",
- "rmcp",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "signal-hook",
  "tokio",
- "tokio-util",
  "toml 0.8.23",
- "tower",
- "ureq",
- "url",
  "zeroize",
 ]
 
@@ -5099,6 +5115,7 @@ dependencies = [
  "libc",
  "log",
  "metal",
+ "moon-ai",
  "moon-app",
  "moon-chart",
  "moon-core",

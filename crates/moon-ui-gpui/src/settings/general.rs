@@ -18,6 +18,7 @@ use rust_i18n::t;
 
 use super::SettingsView;
 use super::common::{Action, hint_row_in, label_col};
+use crate::controls::language_picker::LanguagePicker;
 use crate::{Backend, design};
 
 /// Zoom endpoints shared by the slider state and its displayed captions.
@@ -459,10 +460,11 @@ impl SettingsView {
     /// Returns:
     ///     The assembled General-page content.
     pub(super) fn general_tab(&self, cx: &Context<Self>) -> AnyElement {
-        let (split, scz, idle_secs, logf, ask_quit) = {
+        let (language, split, scz, idle_secs, logf, ask_quit) = {
             let b = self.backend.read(cx);
             let d = b.preview.as_ref().unwrap_or(&b.config);
             (
+                d.language,
                 d.charts_split_by_core,
                 d.separate_control_zones,
                 d.main_idle_close_secs,
@@ -477,7 +479,15 @@ impl SettingsView {
         let restore = idle_restore(self.idle_last_secs.get());
         let ui = &self.general_ui;
         let controls = GeneralControls {
-            language: select_control(&self.lang, "general-language:field", 220.0, cx),
+            // It reads the draft itself.
+            language: LanguagePicker {
+                id: "general-language:field",
+                state: self.lang.clone(),
+                current: language,
+                disabled: false,
+                width: design::ui_px(cx, 220.0),
+            }
+            .into_any_element(),
             // How shortened figures spell their unit everywhere (#1390). As wide as the valuation
             // select: its captions carry their own example (`12.3 k · 1.23 m`).
             notation: select_control(&self.notation, "general-notation:field", 260.0, cx),

@@ -29,7 +29,12 @@ impl ChartTextWanted {
     }
 
     /// Record demand and check its repair deadline using the caller's monotonic clock.
-    pub(super) fn wants(&mut self, market: String, need_filters: bool, now: Instant) -> bool {
+    pub(in crate::feed::live) fn wants(
+        &mut self,
+        market: String,
+        need_filters: bool,
+        now: Instant,
+    ) -> bool {
         if self.market != market || self.need_filters != need_filters {
             self.applied = false;
         }
@@ -44,7 +49,7 @@ impl ChartTextWanted {
     }
 
     /// Pending requests retry immediately; successful requests wait for the repair heartbeat.
-    pub(super) fn due(&self, now: Instant) -> bool {
+    pub(in crate::feed::live) fn due(&self, now: Instant) -> bool {
         !self.applied || self.repair_wait(now).is_some_and(|wait| wait.is_zero())
     }
 
@@ -57,7 +62,7 @@ impl ChartTextWanted {
         })
     }
 
-    /// One-shot filter demand for a Station client. The regular intent stays intact.
+    /// One-shot filter demand for an AI client. The regular intent stays intact.
     pub(in crate::feed::live) fn request_filters(
         client: &MoonClient,
         market: &str,

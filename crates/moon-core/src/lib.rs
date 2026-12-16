@@ -10,6 +10,7 @@
 //! `moon-terminal` egui shell has been removed.
 
 pub mod account;
+pub mod ai_clients;
 pub mod alert_blob;
 pub mod applog;
 pub mod arb_coverage;
@@ -30,6 +31,7 @@ pub mod feed;
 pub mod figures;
 pub mod fixture;
 pub mod hl_diag;
+pub mod local_core;
 pub mod market;
 pub mod metrics;
 pub mod moonbot_windows;

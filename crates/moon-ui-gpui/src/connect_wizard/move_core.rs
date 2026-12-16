@@ -18,7 +18,7 @@ use crate::backend::core_move::{
 };
 use crate::design;
 
-mod steps;
+pub(super) mod steps;
 
 impl ConnectWizardView {
     pub(super) fn move_screen(&mut self, cx: &mut Context<Self>) -> Screen {

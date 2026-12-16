@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::ProfileAge;
+use super::ai_access::AiAccessConfig;
 use super::core_groups::CoreGroup;
 use super::groups::{self, GroupConfig};
 use super::hotkeys::HotkeysConfig;
@@ -458,6 +459,12 @@ pub struct SettingsFile {
     /// schema bump: the absent key already reads correctly and the next save materializes it.
     #[serde(default, deserialize_with = "crate::config::tolerant::or_default")]
     pub confirm_quit: bool,
+    /// AI clients' access to the cores; see [`AiAccessConfig`].
+    ///
+    /// No schema bump: an absent section is "off", and an older build ignores the key. A section
+    /// this build cannot read is "off" too, never a guess at what it meant to grant.
+    #[serde(default, deserialize_with = "crate::config::tolerant::or_default")]
+    pub ai_access: AiAccessConfig,
     /// Next uid to issue, persisted so deleted identities are not reused.
     ///
     /// Zero falls back to one past the highest surviving uid. This field is the only durable

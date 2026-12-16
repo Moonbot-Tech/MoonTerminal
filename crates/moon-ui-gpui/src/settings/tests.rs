@@ -3,9 +3,10 @@
 use super::draft_dirty;
 use moon_core::config::AppConfig;
 
-/// Stable navigation order, including Station AI access after its maintenance page.
+/// Stable navigation order.
 const MOCKUP_IDS: [&str; 18] = [
     "cores",
+    "ai-access",
     "tg-bot",
     "tg-notify",
     "tg-msg",
@@ -14,7 +15,6 @@ const MOCKUP_IDS: [&str; 18] = [
     "st-cores",
     "st-tape",
     "st-maint",
-    "st-mcp",
     "appearance",
     "lines",
     "badges",

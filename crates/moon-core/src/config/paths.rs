@@ -42,6 +42,29 @@ pub fn station_mcp_knowledge() -> PathBuf {
     data_dir().join("mcp-knowledge.json")
 }
 
+/// The channel the terminal of this data folder answers `user`'s AI clients on (`moon_ai::mcp::local`).
+///
+/// The terminal and the clients it is started for (`moonterminal mcp-stdio`) both derive it, so
+/// nothing has to be written down; a copy in another folder has another channel. On Windows it is a
+/// pipe named after the folder and the user, elsewhere a socket in a directory of its own, which
+/// [`local_ai_dir`] names and the host creates. Creates nothing.
+///
+/// Args:
+///     user: The user's security identifier. Unused where the data folder is the user's own.
+pub fn local_ai_endpoint(user: &str) -> PathBuf {
+    if cfg!(windows) {
+        let folder = instance_identity_token(&data_dir_raw());
+        PathBuf::from(format!(r"\\.\pipe\MoonTerminal-ai-{folder}-{user}"))
+    } else {
+        local_ai_dir().join(STATION_LOCAL_AGENT_SOCKET_FILE)
+    }
+}
+
+/// The directory of the local AI channel's socket where it is one: its owner's alone.
+pub fn local_ai_dir() -> PathBuf {
+    data_dir_raw().join("ai")
+}
+
 /// Application identifier for user directories outside the bundle. Matches
 /// `CFBundleIdentifier` in `.github/scripts/make-dmg.sh`. Unused on Windows, where data
 /// lives beside the executable.
@@ -806,6 +829,11 @@ pub fn trades_db_path() -> PathBuf {
     db_dir().join(moon_market_record::store::trade::TRADES_DB_FILE)
 }
 
+/// The same trade cache address without initializing the DB directory or running migrations.
+pub fn trades_db_path_no_create() -> PathBuf {
+    db_dir_path().join(moon_market_record::store::trade::TRADES_DB_FILE)
+}
+
 /// SQLite database the tape recorder files into (see `market::tape_recorder`): the layout of
 /// [`trades_db_path`], kept apart so the station's tape can be compared with the ring captures
 /// the terminal files there, and deleted after a run without touching them.
@@ -940,6 +968,23 @@ pub fn remote_dir() -> PathBuf {
         );
     }
     dir
+}
+
+/// The extension bundle generated for Claude Desktop (`ai_clients`), in a folder of its own that the
+/// user can be shown when installing it by hand. Holds the terminal's path and no secrets.
+pub fn claude_desktop_bundle() -> PathBuf {
+    data_dir().join("ai-clients").join("MoonTerminal.mcpb")
+}
+
+/// Where the cores of this computer (`local_core`) go unless the user chooses otherwise: a folder of
+/// the user's own outside the installation. An installation may lie in a synchronized folder or one
+/// that others can read, while a core's folder holds live databases and exchange keys. Not created
+/// here.
+pub fn local_cores_dir() -> PathBuf {
+    match dirs::data_local_dir() {
+        Some(local) if !has_data_dir_override() => local.join("MoonTerminal").join("cores"),
+        _ => data_dir().join("cores"),
+    }
 }
 
 /// Log directory for diagnostic core commands/reports.

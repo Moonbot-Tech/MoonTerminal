@@ -1,0 +1,56 @@
+[package]
+name = "moon-ai"
+# What the MoonTerminal site and OpenAI's tunnel service are told this client is (`mcp/site.rs`,
+# `mcp/tunnel.rs`). It equals moon-station's version: the clients on the wire are stations.
+version = "0.1.0"
+edition = "2021"
+description = "AI access to MoonBot cores: tools, dispatch, authorization and transports, shared by its hosts."
+publish = false
+
+[dependencies]
+# Without `desktop`: the station links this crate, and the desktop feature would bring the OS
+# keyring and, on Linux, D-Bus into its static musl build.
+moon-core = { path = "../moon-core", default-features = false }
+anyhow = "1"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+# `raw_value`: the local adapter passes an answer on as the bytes it came in.
+serde_json = { version = "1", features = ["raw_value"] }
+# MCP uses the official protocol transport; only loopback HTTP reaches this process.
+rmcp = { version = "3.9", default-features = false, features = ["server", "transport-streamable-http-server"] }
+axum = { version = "0.8", features = ["form", "json", "query", "tokio", "http1"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "io-std"] }
+tokio-util = "0.7"
+sha2 = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+getrandom = "0.2"
+url = "2"
+ureq = { version = "3", features = ["json"] }
+jsonschema = { version = "0.40", default-features = false }
+
+# The local channel's peer (`mcp/local/`): the process's own user, and on Windows the users at both
+# ends of a pipe and the pipe's access list.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+[features]
+# `mcp::test_support`: a host's own tests play the session owner behind its local transport.
+test-support = []
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+moon-core = { path = "../moon-core", default-features = false, features = ["test-support"] }
+toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
