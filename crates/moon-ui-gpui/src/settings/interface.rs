@@ -135,7 +135,7 @@ fn book_wall_field(
                 return false;
             };
             let theme = p.chart_theme_mut();
-            let color = super::common::hsla_u8(*color);
+            let color = design::hsla_to_rgb8(*color);
             let (wall, level) = if bid {
                 (&mut theme.book_bid, theme.book_level_bid)
             } else {
