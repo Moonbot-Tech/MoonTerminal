@@ -84,14 +84,47 @@ pub(super) fn date_text(
 }
 
 /// Exact Report row identity needed to open its chart and durable history.
-#[derive(Clone)]
 pub(super) struct ReportCoinTarget {
     /// Core that recorded the displayed row.
-    pub(super) core_uid: u64,
+    core_uid: u64,
     /// Shared published filter snapshot, copied into an owned request only on activation.
-    pub(super) published_filter: Arc<ReportFilter>,
-    /// Stable clicked-row identity used for the initial chart focus.
-    pub(super) focus_record_id: Option<i64>,
+    published_filter: Arc<ReportFilter>,
+    /// Keep the full identity for selection, even when several rows share a coin.
+    key: Option<selection::ReportRowKey>,
+    /// A replacement replica can reuse the same record number for another trade.
+    epoch: Option<i32>,
+}
+
+impl ReportCoinTarget {
+    /// Capture the trade shown in the frame that owns the click handler.
+    pub(super) fn from_row(data: &ReportData, row: usize) -> Self {
+        let core_uid = data.core_uids.get(row).copied().unwrap_or_default();
+        Self {
+            core_uid,
+            published_filter: data.filter.clone(),
+            key: data.row_keys.get(row).copied().flatten(),
+            epoch: data.epochs.get(&core_uid).copied(),
+        }
+    }
+
+    /// The chart takes a record number within the captured core.
+    fn focus_record_id(&self) -> Option<i64> {
+        self.key.map(|key| match key {
+            selection::ReportRowKey::Replicated { rec_id, .. } => rec_id,
+            selection::ReportRowKey::Legacy { db_id, .. } => db_id,
+        })
+    }
+
+    /// A refresh between painting and clicking may have reordered or removed the trade.
+    pub(super) fn current_row(&self, data: &ReportData) -> Option<usize> {
+        let key = self.key?;
+        if matches!(key, selection::ReportRowKey::Replicated { .. })
+            && self.epoch != data.epochs.get(&self.core_uid).copied()
+        {
+            return None;
+        }
+        data.row_keys.iter().position(|row| *row == Some(key))
+    }
 }
 
 /// Report-only context surrounding one row's shared coin menu.
@@ -294,19 +327,10 @@ pub(super) fn report_data_row(
             let cname = cols[i].as_str();
             let val = r.get(i).unwrap_or(&Value::Null);
             if cname == "coin" {
-                let focus_record_id = data.row_keys.get(ri).and_then(|key| match key {
-                    Some(selection::ReportRowKey::Replicated { rec_id, .. })
-                    | Some(selection::ReportRowKey::Legacy { db_id: rec_id, .. }) => Some(*rec_id),
-                    None => None,
-                });
                 cells.push(coin_cell(
                     ri,
                     val,
-                    ReportCoinTarget {
-                        core_uid,
-                        published_filter: data.filter.clone(),
-                        focus_record_id,
-                    },
+                    ReportCoinTarget::from_row(data, ri),
                     backend,
                     view,
                     p,
@@ -413,7 +437,7 @@ pub(super) fn row_coin_menu_ctx(
         history: Some(report_chart_history(
             (*target.published_filter).clone(),
             coin,
-            target.focus_record_id,
+            target.focus_record_id(),
         )),
         report,
         screener_copy: Vec::new(),
@@ -438,7 +462,7 @@ pub(super) fn row_coin_text(values: &[Value], cols: &[String]) -> String {
 
 /// Build a full-cell clickable coin cell.
 ///
-/// Left-click opens the resolved market on the transaction's core in Main without activating Main.
+/// Left-click selects the trade and opens its market in Main without activating Main.
 /// The right-click menu is not here: it belongs to the ROW, so that every cell opens the same one.
 ///
 /// Args:
@@ -460,8 +484,6 @@ fn coin_cell(
     p: MoonPalette,
 ) -> MoonDataCell {
     let core_uid = target.core_uid;
-    let published_filter = target.published_filter;
-    let focus_record_id = target.focus_record_id;
     let coin = value_to_string(val);
     let backend = backend.clone();
     let view = view.clone();
@@ -482,17 +504,16 @@ fn coin_cell(
         .when(!tip.is_empty(), |d| {
             d.tooltip(crate::panels::common::text_tooltip(tip))
         })
-        .on_click(move |_, window, app| {
-            // A Shift or Ctrl click is a selection gesture wherever it lands, so let those bubble
-            // to the row handler. A plain click opens the chart and stops there: otherwise it would
-            // also reach the row handler, where clicking the sole selected row deselects it.
-            // Stopped before the empty check, so a blank coin cell behaves like a filled one.
+        .on_click(move |event, window, app| {
+            // Let the row handle range and toggle gestures. A plain click must not bubble:
+            // the row handler would toggle the newly selected trade off again.
             let modifiers = window.modifiers();
             if modifiers.shift || modifiers.secondary() {
                 return;
             }
             app.stop_propagation();
-            if coin.is_empty() {
+            // Opening the comment pane may move another trade under the second press (#1598).
+            if event.click_count() > 1 || coin.is_empty() {
                 return;
             }
             // The report DB may store `coin` as a base (`M`) or a full market (`VINEUSDT`).
@@ -515,13 +536,20 @@ fn coin_cell(
                     workspace_group.as_deref(),
                     (core_uid, market.clone()),
                     report_chart_history(
-                        (*published_filter).clone(),
+                        (*target.published_filter).clone(),
                         coin.clone(),
-                        focus_record_id,
+                        target.focus_record_id(),
                     ),
                     false,
                 ) {
                     bcx.notify();
+                    view.update(bcx, |panel, cx| {
+                        if let Some(ri) =
+                            panel.data.data().and_then(|data| target.current_row(data))
+                        {
+                            panel.keep_report_row_selected(ri, cx);
+                        }
+                    });
                 }
             });
         });

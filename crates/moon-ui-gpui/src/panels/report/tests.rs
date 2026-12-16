@@ -431,6 +431,23 @@ fn yesterday_uses_the_previous_existing_day_across_a_dateline_skip() {
     );
 }
 
+/// A coin click consumes the event, so the table cannot select the deal for it. Reusing the
+/// ordinary row toggle here would clear the highlight on a second click.
+#[test]
+fn opening_a_chart_from_a_coin_keeps_its_report_row_selected() {
+    let columns = code_only(include_str!("columns.rs"));
+    let cell = braced_body(&columns, "fn coin_cell(");
+    let click = braced_body(cell, ".on_click(");
+    let (_, plain) = click.split_once("app.stop_propagation()").unwrap();
+    let (guard, navigation) = plain
+        .split_once("b.open_report_on_main_if_authorized(")
+        .unwrap();
+    assert!(guard.contains("event.click_count() > 1"));
+    assert!(navigation.contains("target.current_row(data)"));
+    assert!(plain.contains("keep_report_row_selected(ri, cx)"));
+    assert!(!plain.contains(".select_report_row("));
+}
+
 /// Group Report keeps its Core shortcut passive in Auto and scopes delayed coin navigation.
 ///
 /// Mutation: restore the Auto writer in `actions.rs` or replace the authorized Report request in

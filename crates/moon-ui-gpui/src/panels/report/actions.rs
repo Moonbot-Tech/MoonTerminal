@@ -884,22 +884,11 @@ impl ReportPanel {
         cx: &App,
     ) -> Option<CoinMenuCtx> {
         let data = self.data.data()?;
-        let focus_record_id = match data.row_keys.get(row).copied().flatten() {
-            Some(
-                ReportRowKey::Replicated { rec_id, .. }
-                | ReportRowKey::Legacy { db_id: rec_id, .. },
-            ) => Some(rec_id),
-            None => None,
-        };
         Some(columns::row_coin_menu_ctx(
             data.rows.get(row)?,
             &self.cols,
             columns::ReportCoinMenuScope {
-                target: columns::ReportCoinTarget {
-                    core_uid: data.core_uids.get(row).copied().unwrap_or_default(),
-                    published_filter: data.filter.clone(),
-                    focus_record_id,
-                },
+                target: columns::ReportCoinTarget::from_row(data, row),
                 selected_cores: self.effective_core_ids(self.backend.read(cx)),
                 workspace_group: (!self.standalone).then(|| self.group.clone()),
             },
