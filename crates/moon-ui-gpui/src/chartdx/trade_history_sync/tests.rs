@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{RecordExits, TradeExits, trade_kind_visible, trade_mark_with};
+use super::{TradeExits, trade_kind_visible, trade_mark_with};
 use moon_chart::trade_marks::{self, ExitFill, HotAction, NO_FILL};
 use moon_core::config::ChartGraphicsCfg;
 use moon_core::db::{ChartTradeRecord, OffsetSegment, ReportAxis};
@@ -339,27 +339,19 @@ fn exit_chart(faded: bool) -> ChartEngine {
         profit_pct: None,
         strategy_id: None,
     };
-    let observed = if faded {
-        Vec::new()
-    } else {
-        vec![ExitFill {
-            t_ms: 200_123,
-            qty: 2.0,
-            price: 11.0,
-        }]
-    };
     let mut exits = TradeExits::default();
-    exits.rows.insert(
-        TradeExits::key(&record),
-        RecordExits {
-            recorded: observed,
-            minute: if faded {
-                super::MinuteFade::Outside(300_000)
-            } else {
-                super::MinuteFade::NoData
-            },
-        },
-    );
+    if faded {
+        exits.minutes.insert(300_000, (9.0, 11.0));
+    } else {
+        exits.rows.insert(
+            TradeExits::key(&record),
+            vec![ExitFill {
+                t_ms: 200_123,
+                qty: 2.0,
+                price: 11.0,
+            }],
+        );
+    }
     let mut engine = ChartEngine::new(0.0, ChartTheme::default());
     engine.set_report_axis(ReportAxis::from_measured(
         HashMap::from([(
@@ -406,6 +398,98 @@ fn two_fill_record_builds_two_exit_arrows() {
     assert_eq!((markers[0].t_rel, markers[0].price), (200_123.0, 11.0));
     assert_eq!((markers[1].t_rel, markers[1].price), (300_000.0, 13.0));
     assert_eq!(markers[2].t_rel, 100_000.0);
+}
+
+/// Trusting a provisional mean draws connectors to both extremes of a short exit.
+#[test]
+fn impossible_short_pieces_draw_only_the_report_exit() {
+    let mut engine = exit_chart(false);
+    let mut record = engine.data.borrow().trade_history[0].clone();
+    record.is_short = true;
+    record.buy_price = 0.16834;
+    record.sell_price = 0.17360072685227168;
+    record.quantity = 22_054.0;
+    record.close_date = 3956;
+    let piece = |t_ms, qty, price| ExitFill { t_ms, qty, price };
+    let mut exits = TradeExits {
+        tick: Some(0.00001),
+        ..Default::default()
+    };
+    exits.minutes.insert(300_000, (0.165, 0.1735));
+    exits.rows.insert(
+        TradeExits::key(&record),
+        vec![
+            piece(356_713, 12_527.0, 0.18639),
+            piece(356_713, 3_550.0, 0.18639),
+            piece(356_729, 5_977.0, 0.13920),
+        ],
+    );
+    assert!(engine.set_trade_history(std::rc::Rc::new(vec![record]), exits.into()));
+    let (geom, markers, segs) = draw_exits(&engine, None);
+    assert_eq!((markers.len(), segs.len(), geom.fills.len()), (2, 1, 0));
+    assert_eq!(
+        (markers[1].t_rel, markers[1].price),
+        (356_000.0, 0.17360073)
+    );
+    assert_eq!(
+        markers[1].color[3],
+        trade_marks::MARKER_ALPHA * trade_marks::FADED_ALPHA
+    );
+    assert_eq!(segs[0].p1, 0.17360073);
+    assert_eq!(
+        segs[0].color[3],
+        trade_marks::CONNECTOR_ALPHA * trade_marks::FADED_ALPHA
+    );
+}
+
+/// Comparing every fill with the close candle would discard a valid earlier execution.
+/// The report supplies the residual, so a bad residual must also veto the entire split.
+#[test]
+fn each_piece_uses_its_own_minute_including_the_residual() {
+    let mut engine = exit_chart(false);
+    let records = engine.data.borrow().trade_history.clone();
+    let mut exits = TradeExits {
+        tick: Some(0.01),
+        ..Default::default()
+    };
+    exits
+        .rows
+        .clone_from(&engine.data.borrow().trade_exits.rows);
+    exits.read_minutes(
+        [300_000].into_iter(),
+        &TradeExits::default(),
+        360_000,
+        |from, to, needed| {
+            assert_eq!((from, to), (180_000, 300_000));
+            assert_eq!(needed, std::collections::HashSet::from([180_000, 300_000]));
+            let candle = |t_open_ms, low, high| moon_core::market::ChartCandle {
+                t_open_ms,
+                low,
+                high,
+                ..Default::default()
+            };
+            Some(vec![
+                candle(180_000.0, 10.0, 10.99),
+                candle(300_000.0, 12.99, 14.0),
+            ])
+        },
+    );
+    assert!(engine.set_trade_history(records.clone(), exits.into()));
+    let (geom, markers, segs) = draw_exits(&engine, None);
+    assert_eq!((geom.fills.len(), markers.len(), segs.len()), (2, 3, 2));
+    assert_eq!((markers[0].price, markers[1].price), (11.0, 13.0));
+    assert_eq!(segs[0].color[3], trade_marks::CONNECTOR_ALPHA);
+
+    let mut exits = TradeExits::default();
+    exits
+        .rows
+        .clone_from(&engine.data.borrow().trade_exits.rows);
+    exits.minutes.insert(300_000, (11.5, 12.5));
+    assert!(engine.set_trade_history(records, exits.into()));
+    let (geom, markers, segs) = draw_exits(&engine, None);
+    assert_eq!((geom.fills.len(), markers.len(), segs.len()), (0, 2, 1));
+    assert_eq!(markers[0].price, 12.0);
+    assert_eq!(segs[0].color[3], trade_marks::CONNECTOR_ALPHA);
 }
 
 /// A line replaces the whole sell leg, including all observed and reconstructed arrows.
