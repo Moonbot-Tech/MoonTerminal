@@ -299,8 +299,9 @@ impl StrategiesView {
         body.into_any_element()
     }
 
-    /// The popup's arm / clear box: coins or an explicit «every coin», the two buttons, and the
-    /// confirmation that names the core, the key, the coins and who may open orders.
+    /// The popup's arm / clear box: coins or an explicit «every coin», the arm and clear buttons,
+    /// the ✕ that clears the key on every coin, and the confirmation that names the core, the key,
+    /// the coins and who may open orders.
     fn arm_box(
         &self,
         view: &Entity<Self>,
@@ -384,6 +385,26 @@ impl StrategiesView {
                         .label(t!("strat.trig_clear", key = key).to_string())
                         .disabled(!ready)
                         .on_click(ask(false))
+                        .render(),
+                    )
+                    .child(div().flex_1())
+                    // Needs no coins: it clears the key on all of them.
+                    .child(
+                        moon_ui::MoonButton::new(SharedString::from(format!(
+                            "trig-clear-all-{core}-{key}"
+                        )))
+                        .label(design::GLYPH_CLOSE)
+                        .variant(moon_ui::MoonButtonVariant::Ghost)
+                        .tooltip(
+                            t!("strat.trig_clear_everywhere", key = key, core = core_name)
+                                .to_string(),
+                        )
+                        .on_click({
+                            let view = view.clone();
+                            move |_, _, app| {
+                                view.update(app, |this, cx| this.triggers_ask_clear_everywhere(cx));
+                            }
+                        })
                         .render(),
                     ),
             ),

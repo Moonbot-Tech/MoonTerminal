@@ -425,28 +425,31 @@ impl StrategiesView {
             .iter()
             .map(|(core, name)| (*core, name.clone()))
             .collect();
-        let switch = self.view_switch(cx);
+        let pane = self.pane_head(&model, cx);
         match self.triggers.view {
-            TriggerView::Matrix => self.matrix_pane(&model, &names, switch, width, cx),
+            TriggerView::Matrix => self.matrix_pane(pane, &model, &names, width, cx),
             TriggerView::Scheme => {
                 let scheme = self.scheme_model(&shown, &names, width, cx);
-                let p = moon_ui::MoonPalette::active(cx);
-                let stats = self.matrix_stats(&model, cx);
-                let body = self.scheme_body(&scheme, window, cx);
-                moon_ui::v_flex()
-                    .id("strat-trig-pane")
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .when(!crate::design::is_facet(cx), |this| {
-                        this.bg(crate::design::moon(p.panel))
-                    })
-                    .child(stats)
-                    .child(switch)
-                    .child(body)
+                pane.child(self.scheme_body(&scheme, window, cx))
                     .into_any_element()
             }
         }
+    }
+
+    /// The pane with the top both views share — the view switch, then the totals — so switching
+    /// between the scheme and the matrix moves nothing above the view itself.
+    fn pane_head(&self, model: &PaneModel, cx: &Context<Self>) -> Stateful<Div> {
+        let p = moon_ui::MoonPalette::active(cx);
+        moon_ui::v_flex()
+            .id("strat-trig-pane")
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .when(!crate::design::is_facet(cx), |this| {
+                this.bg(crate::design::moon(p.panel))
+            })
+            .child(self.view_switch(cx))
+            .child(self.stat_tiles(model, cx))
     }
 
     /// Keep the arm / clear box in step with the open popup: a fresh one for a newly opened
@@ -581,9 +584,47 @@ impl StrategiesView {
         cx.notify();
     }
 
-    /// Send the confirmed arm / clear of `key` on `core` with the coins the confirmation showed:
-    /// a trading command, gated as Start/Stop is — the core must be one this window may act on,
-    /// and connected (`SessionManager::manage_triggers` refuses an offline one).
+    /// The popup's ✕ was pressed: ask to clear its key on every coin of the core, whatever the
+    /// coin field holds.
+    pub(in crate::strategies) fn triggers_ask_clear_everywhere(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.triggers.arm.as_mut() {
+            state.confirm = Some((false, moon_core::feed::TriggerCoins::All));
+            state.error = None;
+        }
+        cx.notify();
+    }
+
+    /// Queue an arm / clear of `keys` on `core`: a trading command, gated as Start/Stop is — the
+    /// core must be one this window may act on, and connected.
+    ///
+    /// Returns:
+    ///     `Ok` once queued, else the refusal in the user's language.
+    fn send_triggers(
+        &self,
+        core: CoreId,
+        arm: bool,
+        keys: &[u16],
+        coins: moon_core::feed::TriggerCoins,
+        cx: &App,
+    ) -> Result<(), String> {
+        let session = &self.backend.read(cx).session;
+        // Checked here as well as in `manage_triggers`, so the refusal can be said in the user's
+        // language; the session's own is English, for the log.
+        if !super::logic::strategy_core_is_visible(self.workspace_cores.as_deref(), core) {
+            return Err(rust_i18n::t!("strat.trig_arm_out_of_scope").to_string());
+        }
+        if !session.core_run_state(core).online {
+            return Err(rust_i18n::t!("strat.trig_core_offline").to_string());
+        }
+        session
+            .manage_triggers(core, arm, keys, coins)
+            .map_err(|e| {
+                log::warn!("trigger keys not sent: {e:#}");
+                rust_i18n::t!("strat.trig_not_sent").to_string()
+            })
+    }
+
+    /// Send the confirmed arm / clear of `key` on `core` with the coins the confirmation showed.
     pub(in crate::strategies) fn triggers_send(
         &mut self,
         core: CoreId,
@@ -596,23 +637,7 @@ impl StrategiesView {
             return;
         };
         let what = self.coins_text(core, &coins, cx);
-        let session = &self.backend.read(cx).session;
-        // Checked here as well as in `manage_triggers`, so the popup can say it in the user's
-        // language; the session's own refusal is English, for the log.
-        let result =
-            if !super::logic::strategy_core_is_visible(self.workspace_cores.as_deref(), core) {
-                Err(rust_i18n::t!("strat.trig_arm_out_of_scope").to_string())
-            } else if !session.core_run_state(core).online {
-                Err(rust_i18n::t!("strat.trig_core_offline").to_string())
-            } else {
-                session
-                    .manage_triggers(core, arm, &[key], coins)
-                    .map_err(|e| {
-                        log::warn!("trigger keys not sent: {e:#}");
-                        rust_i18n::t!("strat.trig_not_sent").to_string()
-                    })
-            };
-        match result {
+        match self.send_triggers(core, arm, &[key], coins, cx) {
             Ok(()) => {
                 let name = self.core_display_name(core, cx);
                 let text = match arm {

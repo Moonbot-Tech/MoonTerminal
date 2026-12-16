@@ -840,9 +840,13 @@ fn engine_action_label(
     match kind {
         K::CancelAllOrders => t!("shell.engine_action.cancel_all").to_string(),
         K::TriggerKeys { arm, keys } => {
-            let keys = keys
-                .iter()
-                .map(u16::to_string)
+            // As runs: a core's reset carries every key there is.
+            let keys = moon_core::feed::trigger_keys::runs(keys)
+                .into_iter()
+                .map(|(a, b)| match a == b {
+                    true => a.to_string(),
+                    false => format!("{a}–{b}"),
+                })
                 .collect::<Vec<_>>()
                 .join(" ");
             match arm {
