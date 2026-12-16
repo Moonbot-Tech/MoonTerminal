@@ -12,11 +12,13 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_core::feed::trigger_keys::{CoreKeys, KEY_MAX, KeyUse, SetVia};
+use moon_core::feed::TriggerCoins;
+use moon_core::feed::trigger_keys::{CoreKeys, KEY_MAX, KEY_MIN, KeyUse, SetVia};
 use moon_core::session::CoreId;
 use moon_ui::{
-    MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn, MoonDataTableState,
-    MoonNotification, MoonPalette, MoonStepper, MoonWindowExt as _, h_flex, v_flex,
+    MoonButton, MoonButtonVariant, MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn,
+    MoonDataTableState, MoonNotification, MoonPalette, MoonSize, MoonStepper, MoonWindowExt as _,
+    h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -102,12 +104,12 @@ fn cell_roles(map: &CoreKeys, u: &KeyUse) -> Vec<(ChipRole, usize, bool)> {
 }
 
 impl StrategiesView {
-    /// The matrix pane for `model`.
+    /// The matrix for `model`, added to `pane` under the top the two views share.
     pub(super) fn matrix_pane(
         &mut self,
+        mut pane: Stateful<Div>,
         model: &Rc<PaneModel>,
         names: &HashMap<CoreId, String>,
-        switch: AnyElement,
         width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -118,14 +120,6 @@ impl StrategiesView {
                 .cloned()
                 .unwrap_or_else(|| core.to_string())
         };
-        let mut pane = v_flex()
-            .id("strat-trig-pane")
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .when(!design::is_facet(cx), |this| this.bg(moon(p.panel)))
-            .child(switch)
-            .child(self.matrix_tiles(model, cx));
         if model.cores.is_empty() {
             let text = match model.narrowed {
                 true => t!("strat.trig_empty_selection"),
@@ -167,38 +161,9 @@ impl StrategiesView {
         pane.child(body).into_any_element()
     }
 
-    /// One line of totals over the scope.
-    pub(super) fn matrix_stats(&self, model: &PaneModel, cx: &Context<Self>) -> AnyElement {
-        let p = MoonPalette::active(cx);
-        let text = t!(
-            "strat.trig_stats",
-            cores = model.cores.len(),
-            keys = model.keys.len(),
-            strategies = model.strategies,
-            on = model.on
-        )
-        .to_string();
-        h_flex()
-            .flex_none()
-            .flex_wrap()
-            .gap(design::ui_px(cx, 10.0))
-            .px(design::ui_px(cx, 12.0))
-            .py(design::ui_px(cx, 6.0))
-            .text_color(moon(p.text_soft))
-            .child(text)
-            .when(model.issues > 0, |r| {
-                r.child(
-                    div()
-                        .text_color(moon(p.amber))
-                        .child(t!("strat.trig_stats_issues", n = model.issues).to_string()),
-                )
-            })
-            .into_any_element()
-    }
-
-    /// The matrix's totals as tiles: cores, keys in use, strategies with triggers, how many of
-    /// them are on, remarks.
-    fn matrix_tiles(&self, model: &PaneModel, cx: &Context<Self>) -> AnyElement {
+    /// The totals over the scope as tiles: cores, keys in use, strategies with triggers, how many
+    /// of them are on, remarks.
+    pub(super) fn stat_tiles(&self, model: &PaneModel, cx: &Context<Self>) -> AnyElement {
         let p = MoonPalette::active(cx);
         let tile = |n: usize, label: &str, warn: bool| {
             v_flex()
@@ -247,7 +212,8 @@ impl StrategiesView {
     }
 
     /// Free numbers per core as runs; runs at least "consecutive needed" long stand out, and a
-    /// click copies their first numbers.
+    /// click copies their first numbers. The ✕ at the right edge of a core's row clears every key
+    /// number on that core: which of them are lit is not on the wire.
     fn free_strip(
         &self,
         model: &PaneModel,
@@ -257,6 +223,7 @@ impl StrategiesView {
         let p = MoonPalette::active(cx);
         let need = self.triggers.need;
         let view = cx.entity();
+        let reset_view = view.clone();
         let head = h_flex()
             .flex_wrap()
             .items_center()
@@ -338,6 +305,11 @@ impl StrategiesView {
                                 runs.iter()
                                     .map(|(a, b)| free_run(core, *a, *b, need, p, cx)),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(reset_button(&reset_view, core, name(core))),
                     ),
             );
         }
@@ -553,6 +525,64 @@ impl StrategiesView {
         }
         list.into_any_element()
     }
+}
+
+/// The ✕ that clears every key of one core on every coin, once the dialog it opens is confirmed.
+fn reset_button(view: &Entity<StrategiesView>, core: CoreId, core_name: String) -> AnyElement {
+    let view = view.clone();
+    MoonButton::new(SharedString::from(format!("trig-reset-{core}")))
+        .label(design::GLYPH_CLOSE)
+        .size(MoonSize::Xs)
+        .variant(MoonButtonVariant::Ghost)
+        .tooltip(t!("strat.trig_reset_tip", core = core_name).to_string())
+        .on_click(move |_, window, app| {
+            confirm_reset(view.clone(), core, core_name.clone(), window, app)
+        })
+        .render()
+        .into_any_element()
+}
+
+/// Ask before clearing every key of `core`, the news keys included, on every coin it trades.
+/// Only Yes sends.
+fn confirm_reset(
+    view: Entity<StrategiesView>,
+    core: CoreId,
+    core_name: String,
+    window: &mut Window,
+    app: &mut App,
+) {
+    window.open_unique_moon_dialog("strat-trig-reset", app, move |dialog, _window, cx| {
+        let view = view.clone();
+        let core_name = core_name.clone();
+        crate::panels::problem_confirm_dialog(
+            dialog,
+            t!("strat.trig_reset_title").to_string(),
+            t!(
+                "strat.trig_reset_confirm",
+                core = core_name.as_str(),
+                first = KEY_MIN,
+                last = KEY_MAX
+            )
+            .to_string(),
+            Rc::from([]),
+            "strat-trig-reset",
+            MoonButtonVariant::Danger,
+            cx,
+            move |window, app| {
+                let keys: Vec<u16> = (KEY_MIN..=KEY_MAX).collect();
+                let sent = view
+                    .read(app)
+                    .send_triggers(core, false, &keys, TriggerCoins::All, app);
+                let note = match sent {
+                    Ok(()) => MoonNotification::info(
+                        t!("strat.trig_reset_sent", core = core_name.as_str()).to_string(),
+                    ),
+                    Err(error) => MoonNotification::warning(format!("{core_name}: {error}")),
+                };
+                window.push_notification(note, app);
+            },
+        )
+    });
 }
 
 /// One free run as a chip: «a–b (len)», standing out when it is at least `need` long; a click
