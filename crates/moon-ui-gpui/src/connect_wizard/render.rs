@@ -84,6 +84,7 @@ impl Render for ConnectWizardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.take_move_request(cx);
         self.take_login_request(window, cx);
+        self.ai_list(cx);
         if let Some(dir) = self.pending_dir.take() {
             self.server.set_dir(&dir, window, cx);
         }

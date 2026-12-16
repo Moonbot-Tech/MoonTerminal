@@ -519,7 +519,6 @@ pub(super) fn builtin(open: bool, on_toggle: Action, cx: &App) -> AnyElement {
         "hotkeys.builtin.reset_windows",
     ];
     let p = MoonPalette::active(cx);
-    let toggle = on_toggle.clone();
     let head = h_flex()
         .id("hotkeys-builtin-head")
         .debug_selector(|| "hotkeys-builtin-head".into())
@@ -533,13 +532,13 @@ pub(super) fn builtin(open: bool, on_toggle: Action, cx: &App) -> AnyElement {
         .border_color(rgba_from(p.border, 1.0))
         .rounded(design::r_container(cx))
         .cursor_pointer()
-        .on_click(move |_, window, cx| toggle(window, cx))
+        .on_click(move |_, window, cx| on_toggle(window, cx))
         .child(
-            MoonDisclosure::button("hotkeys-builtin-caret", open)
+            // The row owns the click: a caret with one of its own would undo it.
+            MoonDisclosure::glyph(open)
                 .direction(MoonDisclosureDirection::RightDown)
-                .size(design::DISCLOSURE_GLYPH)
-                .box_size(design::DISCLOSURE_BOX)
-                .on_toggle(move |_, window, cx| on_toggle(window, cx)),
+                .size(design::DISCLOSURE_GLYPH_MARKER)
+                .box_size(design::DISCLOSURE_BOX),
         )
         // Short labels kept whole: a content-sized text in this row is painted from its
         // min-content measure, one word a line.

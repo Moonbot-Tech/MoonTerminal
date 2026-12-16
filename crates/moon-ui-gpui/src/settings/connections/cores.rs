@@ -644,7 +644,6 @@ fn disclosure(
     cx: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
-    let caret_act = act.clone();
     h_flex()
         .id(id)
         .w_full()
@@ -657,11 +656,11 @@ fn disclosure(
         .border_color(rgba_from(p.border, 1.0))
         .on_click(on(act, CoreAction::Disclose(id)))
         .child(
-            MoonDisclosure::button(SharedString::from(format!("{id}-caret")), open)
+            // The row owns the click: a caret with one of its own would undo it.
+            MoonDisclosure::glyph(open)
                 .direction(MoonDisclosureDirection::RightDown)
-                .size(design::DISCLOSURE_GLYPH)
-                .box_size(design::DISCLOSURE_BOX)
-                .on_toggle(move |_, window, cx| caret_act(CoreAction::Disclose(id), window, cx)),
+                .size(design::DISCLOSURE_GLYPH_MARKER)
+                .box_size(design::DISCLOSURE_BOX),
         )
         // A short title kept whole, and the summary taking the rest of the row from a zero basis:
         // a content-sized text beside it is painted from its min-content measure, one word a line.

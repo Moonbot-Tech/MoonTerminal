@@ -41,8 +41,8 @@ pub(super) struct AiPart {
     on: bool,
     /// The application picked, among those found here and "another one".
     pick: Entity<MoonSelectState<AiApp>>,
-    /// What `pick` was last filled with.
-    listed: Vec<AiApp>,
+    /// What `pick` was last filled with, each under the name it was given.
+    listed: Vec<(AiApp, String)>,
     /// Who had called when last looked.
     seen: Vec<ClientSeen>,
     /// Looks again while a result is on screen.
@@ -63,11 +63,7 @@ impl AiPart {
         if !through_station() {
             apps.update(cx, |apps, cx| apps.scan(cx));
         }
-        cx.observe(&apps, |this, _, cx| {
-            this.ai_list(cx);
-            cx.notify();
-        })
-        .detach();
+        cx.observe(&apps, |_, _, cx| cx.notify()).detach();
         // The user comes back from the window where he was asked to confirm.
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active()
@@ -97,29 +93,35 @@ fn name(app: AiApp) -> String {
     }
 }
 
+/// What the select offers for the applications `found`, "another one" last, named in the language now
+/// on screen.
+fn offered(found: impl IntoIterator<Item = AiApp>) -> Vec<(AiApp, String)> {
+    let all = found.into_iter().chain([AiApp::Other]);
+    all.map(|app| (app, name(app))).collect()
+}
+
 impl ConnectWizardView {
-    /// Give the select what the look has found, the first of it picked.
-    fn ai_list(&mut self, cx: &mut Context<Self>) {
+    /// Give the select what the look has found, the first of it picked. Called before every draw: the
+    /// select keeps the names it was given, and the language may change on any step.
+    pub(super) fn ai_list(&mut self, cx: &mut Context<Self>) {
         let apps = self.ai.apps.read(cx);
         if !apps.looked() {
             return;
         }
-        let mut found: Vec<AiApp> = apps.rows(&[]).iter().map(|row| row.app).collect();
-        found.push(AiApp::Other);
-        if found == self.ai.listed {
+        let offered = offered(apps.rows(&[]).iter().map(|row| row.app));
+        if offered == self.ai.listed {
             return;
         }
-        let first = found[0];
+        let first = offered[0].0;
         self.ai.pick.update(cx, |pick, cx| {
-            let items = found
-                .iter()
-                .map(|app| MoonSelectItem::new(*app, name(*app)));
+            let items = offered.iter();
+            let items = items.map(|(app, name)| MoonSelectItem::new(*app, name.clone()));
             pick.set_items(items.collect::<Vec<_>>(), cx);
             if pick.selected_value().is_none() {
                 pick.set_selected_value(&first);
             }
         });
-        self.ai.listed = found;
+        self.ai.listed = offered;
     }
 
     /// The applications already connected to this terminal while it answers them.
@@ -452,3 +454,6 @@ fn copy_button(id: &'static str, label: String, text: String) -> AnyElement {
         .render()
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests;

@@ -2417,3 +2417,27 @@ fn a_held_tab_is_spent_before_focus_navigation() {
         "the panel must spend a repeat over the order it already cancelled without resending"
     );
 }
+
+/// A caret with a click of its own, inside a row that toggles on a click, toggles twice: the arrow
+/// then does nothing. Every fold of Settings is such a row, so its caret is the passive
+/// `MoonDisclosure::glyph`. The one exception stops its click from reaching the row.
+#[test]
+fn a_fold_of_settings_has_no_caret_with_a_click_of_its_own() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut sources = Vec::new();
+    rust_sources(&root.join("settings"), &mut sources);
+    let own_click: Vec<_> = sources
+        .into_iter()
+        .filter(|path| {
+            code_only(&fs::read_to_string(path).unwrap()).contains("MoonDisclosure::button")
+        })
+        .collect();
+    let tape = root
+        .join("settings")
+        .join("telegram")
+        .join("server_tape.rs");
+    assert_eq!(own_click, std::slice::from_ref(&tape));
+    let tape = code_only(&fs::read_to_string(tape).unwrap());
+    let caret = tape.split_once("MoonDisclosure::button").unwrap().1;
+    assert!(caret.split_once("app.stop_propagation()").unwrap().0.len() < 500);
+}

@@ -2,10 +2,14 @@
 //!
 //! Explicit imports (no `use super::*`, which would bring in gpui's `test` macro).
 
-use gpui::{IntoElement, ParentElement, Styled};
+use gpui::{
+    Context, IntoElement, Modifiers, ParentElement, Render, Styled, VisualTestContext, Window, div,
+    point, px, size,
+};
 use moon_core::ai_clients::AiApp;
+use moon_core::config::UiThemeMode;
 use moon_core::station_api::mcp::{AdminState, GrantInfo};
-use moon_ui::v_flex;
+use moon_ui::{MoonTheme, v_flex};
 use rust_i18n::t;
 
 use super::blocks::{self, AppLine};
@@ -198,6 +202,52 @@ fn a_switch_names_who_loses_access() {
     assert!(named.contains("Claude") && named.contains("revoked"));
     let back = switch_text(AiWay::Station, Some(&station), &["Cursor".to_owned()]);
     assert!(back.contains("Cursor") && !back.contains("Claude"));
+}
+
+/// A window with one fold, and how often it was toggled.
+struct Folded {
+    toggled: usize,
+}
+
+impl Render for Folded {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let toggle = cx.listener(|this, _: &(), _, cx| {
+            this.toggled += 1;
+            cx.notify();
+        });
+        let fold = blocks::fold("probe", "Title".into(), "1".into(), None, toggle, cx);
+        div().size_full().p(px(20.0)).child(fold)
+    }
+}
+
+/// The caret once toggled the fold on its own and the row under it a second time, so a click aimed
+/// at the arrow did nothing at all.
+#[gpui::test]
+fn a_click_anywhere_on_a_fold_toggles_it_once(cx: &mut gpui::TestAppContext) {
+    cx.update(|app| {
+        let config = crate::startup::moon_theme_config_for_presentation(UiThemeMode::Dark, 1.0);
+        MoonTheme::install_config(config, app);
+    });
+    let window = cx.open_window(size(px(400.0), px(200.0)), |_, _| Folded { toggled: 0 });
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    visual.run_until_parked();
+    visual.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    let head = visual.debug_bounds("probe-head").expect("the fold's row");
+    let title = visual
+        .debug_bounds("probe-title")
+        .expect("the fold's title");
+    // The caret stands between the row's edge and the title.
+    let caret = point((head.left() + title.left()) / 2.0, head.center().y);
+    for (clicks, at) in [(1, caret), (2, title.center())] {
+        visual.simulate_click(at, Modifiers::default());
+        visual.run_until_parked();
+        let toggled = window
+            .update(&mut visual, |fold, _, _| fold.toggled)
+            .unwrap();
+        assert_eq!(toggled, clicks, "clicked at {at:?}");
+    }
 }
 
 /// A user without a station must not meet the word on this page, in any language. Only the choice

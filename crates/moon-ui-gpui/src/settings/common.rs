@@ -715,7 +715,6 @@ fn row_layout(
     let p = MoonPalette::active(cx);
     let muted = rgba_from(p.text_muted, 1.0);
     let toggle = more.is_some().then(|| {
-        let on_caret = on_toggle.clone();
         h_flex()
             .id(SharedString::from(format!("{id}-more")))
             .gap(design::ui_px(cx, 4.0))
@@ -725,11 +724,11 @@ fn row_layout(
             .text_color(rgba_from(p.blue, 1.0))
             .on_click(move |_, window, cx| on_toggle(window, cx))
             .child(
-                MoonDisclosure::button(SharedString::from(format!("{id}-caret")), open)
+                // The row owns the click: a caret with one of its own would undo it.
+                MoonDisclosure::glyph(open)
                     .direction(MoonDisclosureDirection::DownUp)
-                    .size(design::DISCLOSURE_GLYPH)
-                    .box_size(design::DISCLOSURE_BOX)
-                    .on_toggle(move |_, window, cx| on_caret(window, cx)),
+                    .size(design::DISCLOSURE_GLYPH_MARKER)
+                    .box_size(design::DISCLOSURE_BOX),
             )
             .child(
                 if open {
