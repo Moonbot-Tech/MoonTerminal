@@ -713,3 +713,48 @@ fn facet_ground_follows_a_flat_to_flat_theme_switch() {
     let mut ground = super::FacetGround::new(dark);
     assert_eq!(ground.update(light), Some(light));
 }
+
+use super::{hsla_to_rgb8, rgb_bytes_to_hsla};
+use gpui::Hsla;
+
+/// `design::hsla_to_rgb8` is the one picker-to-bytes conversion the Settings colour rows and the
+/// colour controls store: a byte triple must survive the picker round trip unchanged, alpha must
+/// not leak into the bytes, and a channel sitting on a half step must round up — otherwise a saved
+/// colour drifts by one step every time the user reopens its picker.
+#[test]
+fn hsla_to_rgb8_round_trips_bytes_drops_alpha_and_rounds_half_up() {
+    let edges = [0u8, 1, 127, 128, 254, 255];
+    for r in edges {
+        for g in edges {
+            for b in edges {
+                assert_eq!(hsla_to_rgb8(rgb_bytes_to_hsla([r, g, b])), [r, g, b]);
+            }
+        }
+    }
+    for c in [[0xF4, 0x7B, 0x7B], [0xA0, 0x0D, 0x0D], [0x13, 0x14, 0x16]] {
+        let opaque = rgb_bytes_to_hsla(c);
+        let faded = Hsla { a: 0.25, ..opaque };
+        assert_eq!(hsla_to_rgb8(faded), c, "alpha changed the bytes of {c:?}");
+    }
+    let mid_grey = Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: 0.5,
+        a: 1.0,
+    };
+    assert_eq!(hsla_to_rgb8(mid_grey), [128, 128, 128]);
+    let black = Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: 0.0,
+        a: 1.0,
+    };
+    let white = Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: 1.0,
+        a: 1.0,
+    };
+    assert_eq!(hsla_to_rgb8(black), [0, 0, 0]);
+    assert_eq!(hsla_to_rgb8(white), [255, 255, 255]);
+}
