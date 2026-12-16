@@ -433,8 +433,21 @@ async fn token(
     headers: HeaderMap,
     Form(fields): Form<BTreeMap<String, String>>,
 ) -> Response {
+    // A refresh token already belongs to a grant for this station's one resource
+    // (`bind_resource` drops grants when it moves), so a refresh may omit `resource`, as stock
+    // refreshers do; a different one is RFC 8707's `invalid_target` and leaves the grant intact.
+    let refresh = fields.get("grant_type").map(String::as_str) == Some("refresh_token");
+    if refresh
+        && fields
+            .get("resource")
+            .is_some_and(|r| *r != shared.resource())
+    {
+        return oauth_error("invalid_target", "resource must equal the station MCP URL");
+    }
     let result = (|| -> anyhow::Result<_> {
-        check_resource(&shared, &fields)?;
+        if !refresh {
+            check_resource(&shared, &fields)?;
+        }
         let (client, secret, method) = client_auth(&headers, &fields)?;
         let mut auth = shared
             .auth

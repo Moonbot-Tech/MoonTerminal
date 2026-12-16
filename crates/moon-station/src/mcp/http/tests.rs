@@ -423,6 +423,171 @@ async fn registration_omits_secret_fields_for_public_clients() {
     assert_eq!(confidential["client_secret_expires_at"], 0, "{body}");
 }
 
+/// Register a public client, take it through owner consent and the code exchange; return the
+/// client id and the token response.
+async fn consented_tokens(f: &Fixture) -> (String, Value) {
+    let (status,_,body)=f.request("POST","/oauth/register",json!({"client_name":"Test AI","redirect_uris":["https://ai.example/callback"],"token_endpoint_auth_method":"none"}).to_string(),&[("content-type","application/json")]).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let client: Value = serde_json::from_str(&body).expect("client JSON");
+    let client = client["client_id"].as_str().expect("id").to_owned();
+    let verifier = "x".repeat(43);
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("response_type", "code"),
+            ("client_id", client.as_str()),
+            ("redirect_uri", "https://ai.example/callback"),
+            ("resource", "https://station.example/mcp"),
+            ("code_challenge_method", "S256"),
+            ("code_challenge", &auth::hash(&verifier)),
+            ("scope", "read"),
+        ])
+        .finish();
+    let (status, headers, body) = f
+        .request(
+            "GET",
+            &format!("/oauth/authorize?{query}"),
+            String::new(),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let code = body
+        .split("<code>")
+        .nth(1)
+        .and_then(|s| s.split("</code>").next())
+        .expect("owner code");
+    let cookie = headers["set-cookie"]
+        .to_str()
+        .expect("cookie")
+        .split(';')
+        .next()
+        .expect("pair")
+        .to_owned();
+    let pending = f.shared.auth.lock().expect("lock").status().pending[0]
+        .request_id
+        .clone();
+    f.shared
+        .auth
+        .lock()
+        .expect("lock")
+        .admin(
+            moon_core::station_api::mcp::AdminRequest::Approve {
+                code: code.into(),
+                access: vec![moon_core::station_api::mcp::CoreAccess {
+                    core: 7,
+                    scopes: vec![Scope::Read],
+                }],
+            },
+            &[7],
+            auth::now(),
+        )
+        .expect("private approval");
+    let (status, headers, _) = f
+        .request(
+            "GET",
+            &format!("/oauth/continue?request={pending}"),
+            String::new(),
+            &[("cookie", cookie.as_str())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let redirect = url::Url::parse(headers["location"].to_str().expect("location")).expect("URL");
+    let fields: BTreeMap<_, _> = redirect.query_pairs().into_owned().collect();
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("grant_type", "authorization_code"),
+            ("client_id", client.as_str()),
+            ("redirect_uri", "https://ai.example/callback"),
+            ("code", fields["code"].as_str()),
+            ("code_verifier", verifier.as_str()),
+            ("resource", "https://station.example/mcp"),
+        ])
+        .finish();
+    let (status, _, body) = f
+        .request(
+            "POST",
+            "/oauth/token",
+            form,
+            &[("content-type", "application/x-www-form-urlencoded")],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    (client, serde_json::from_str(&body).expect("tokens"))
+}
+
+/// Refresh with `resource` omitted, equal, or different (#1700). A stock refresher such as
+/// golang.org/x/oauth2's posts only `grant_type` and `refresh_token`; RFC 8707 §2.2 makes
+/// `resource` optional on a refresh and names `invalid_target` for an unacceptable one. The
+/// authorization code exchange keeps the exact match.
+#[tokio::test]
+async fn refresh_without_resource_renews_and_a_foreign_resource_is_invalid_target() {
+    let f = Fixture::new();
+    let (client, tokens) = consented_tokens(&f).await;
+    let form_headers = [("content-type", "application/x-www-form-urlencoded")];
+    let refresh = |token: &str, resource: Option<&str>| {
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        form.extend_pairs([
+            ("grant_type", "refresh_token"),
+            ("client_id", client.as_str()),
+            ("refresh_token", token),
+        ]);
+        if let Some(resource) = resource {
+            form.append_pair("resource", resource);
+        }
+        form.finish()
+    };
+    let token = tokens["refresh_token"].as_str().expect("refresh token");
+
+    let (status, _, body) = f
+        .request("POST", "/oauth/token", refresh(token, None), &form_headers)
+        .await;
+    assert_eq!(status, StatusCode::OK, "omitted resource: {body}");
+    let renewed: Value = serde_json::from_str(&body).expect("tokens");
+    assert!(renewed["access_token"].is_string(), "{body}");
+    let token = renewed["refresh_token"].as_str().expect("rotated refresh");
+
+    let (status, _, body) = f
+        .request(
+            "POST",
+            "/oauth/token",
+            refresh(token, Some("https://station.example/mcp/")),
+            &form_headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let error: Value = serde_json::from_str(&body).expect("error JSON");
+    assert_eq!(error["error"], "invalid_target", "{body}");
+
+    // The rejected refresh neither consumed the token nor revoked the grant.
+    let (status, _, body) = f
+        .request(
+            "POST",
+            "/oauth/token",
+            refresh(token, Some("https://station.example/mcp")),
+            &form_headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "equal resource: {body}");
+
+    let code_without_resource = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("grant_type", "authorization_code"),
+            ("client_id", client.as_str()),
+            ("redirect_uri", "https://ai.example/callback"),
+            ("code", "unused"),
+            ("code_verifier", "x".repeat(43).as_str()),
+        ])
+        .finish();
+    let (status, _, body) = f
+        .request("POST", "/oauth/token", code_without_resource, &form_headers)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("invalid_grant") && body.contains("resource must equal"),
+        "{body}"
+    );
+}
+
 /// Browser cross-origin requests and invented public approval routes grant no authority.
 #[tokio::test]
 async fn foreign_browser_origins_cannot_register_or_authorize() {
