@@ -123,14 +123,24 @@ jobs:
         run: cargo update -p moon-gpui -p moon-gpui-platform -p moon-ui
       - name: Assert the refresh moved MoonUI and nothing else
         run: bash .github/scripts/assert-only-moonui-moved.sh
-      # The fat-LTO link needs about 17.3 GB on a runner with 16 GB of RAM and, on some runners,
-      # no swap at all: without this step the OOM killer ends it about every other run. Same
-      # step, same size as release.yml — the measurements are in the script's header.
+      # The fat-LTO link needs far more than the runner's 16 GB of RAM: without this step, or with
+      # too small a file, the OOM killer ends it. Same step, same size as release.yml — the
+      # measurements are in the script's header.
       - name: Add swap for the LTO link
-        run: bash .github/scripts/add-build-swap.sh 8
+        run: bash .github/scripts/add-build-swap.sh 16
       # The release profile and the default features: the same set the Windows .exe ships.
       - name: Build the terminal
         run: cargo build -p moon-ui-gpui --bin moonterminal --release --target x86_64-unknown-linux-gnu
+      # The link's appetite grows with the code, and a kill says only that it passed the limit.
+      # The container's own cgroup keeps the peaks: RAM (capped, so it reads about 13 GB) and
+      # swap, the number to compare with the swap the step above reports. After a failed build
+      # too, and never a failure of its own: a kernel without one of the files only loses a line.
+      - name: Report the build's peak memory
+        if: ${{ !cancelled() }}
+        run: |
+          grep -H . /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.peak \
+            /sys/fs/cgroup/memory.events || true
+          df -h "$RUNNER_TEMP" || true
       # Recorded in the log so the run-time package list is read off the binary, not guessed: the
       # libraries it links, and the newest glibc symbol version it asks for.
       - name: Report what the binary links

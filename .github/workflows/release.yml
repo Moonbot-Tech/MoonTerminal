@@ -242,11 +242,11 @@ jobs:
         run: cargo update -p moon-gpui -p moon-gpui-platform -p moon-ui --precise ${{ needs.validate.outputs.moonui }}
       - name: Assert the refresh moved MoonUI and nothing else
         run: bash .github/scripts/assert-only-moonui-moved.sh
-      # The fat-LTO link needs about 17.3 GB on a runner with 16 GB of RAM and, on some runners,
-      # no swap at all; without this step the OOM killer ends it about every other run, and here
-      # that stops the release. Same step, same size as the probe.
+      # The fat-LTO link needs far more than the runner's 16 GB of RAM: without this step, or with
+      # too small a file, the OOM killer ends it, and here that stops the release. Same step, same
+      # size as the probe, which logs the peak.
       - name: Add swap for the LTO link
-        run: bash .github/scripts/add-build-swap.sh 8
+        run: bash .github/scripts/add-build-swap.sh 16
       - name: Build release binary
         run: cargo build -p moon-ui-gpui --bin moonterminal --release --locked --target x86_64-unknown-linux-gnu
       - name: Stage artifact

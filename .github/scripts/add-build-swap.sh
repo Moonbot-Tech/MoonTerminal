@@ -12,6 +12,11 @@
 # the container capped at 13 GB (`--memory=13g --memory-swap=-1`), the link pages inside its own
 # cgroup and 5 of 5 were green.
 #
+# The link outgrew those eight GB within a month. In the probe's logs of 2026-12-03..16, runners
+# without a swap file of their own (13 + 8 GB) failed 19 builds of 19 by December 8, and from
+# December 14 the ones with 3 GB (13 + 11 GB) failed 10 of 48. Hence sixteen; the probe logs the
+# peak after every build, so the next shortage is visible before it starts killing links.
+#
 # Usage: add-build-swap.sh <size in GiB>
 # The job's container must be started with `--cap-add=SYS_ADMIN --security-opt
 # seccomp=unconfined`: swapon is a privileged call and Docker's default seccomp profile denies it.
