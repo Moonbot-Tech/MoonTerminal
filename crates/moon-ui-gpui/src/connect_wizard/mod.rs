@@ -420,8 +420,21 @@ impl ConnectWizardView {
                 self.server.fingerprint_ok = false;
                 // The login-only branch shares this probe and installs nothing.
                 let demo = self.demo && self.branch == Some(Branch::NewCore);
-                self.backend
-                    .update(cx, |b, bcx| b.core_new_probe(target, demo, bcx));
+                // The job speaks for the install from here on, the rail included: it carries the
+                // archive pick as it carries the demo tick.
+                let archive =
+                    !demo && self.archive.is_some() && self.branch == Some(Branch::NewCore);
+                self.backend.update(cx, |b, bcx| {
+                    b.core_new_probe(target, demo, bcx);
+                    // Only the probe just made: an install under way keeps its own word.
+                    if let Some(job) = b
+                        .core_new
+                        .as_mut()
+                        .filter(|job| matches!(job.phase, NewPhase::Probing))
+                    {
+                        job.archive = archive;
+                    }
+                });
             }
             Err(error) => self.error = Some(error),
         }
