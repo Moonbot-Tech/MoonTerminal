@@ -10,6 +10,7 @@ fn card(state: Result<State, String>, busy: Option<LocalAct>) -> LocalCard {
     LocalCard {
         seen: Some(state),
         busy,
+        stops: false,
     }
 }
 

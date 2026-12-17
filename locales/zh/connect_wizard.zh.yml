@@ -376,7 +376,7 @@ connect_wizard.by_key.inactive: "请在设置 - 连接中启用内核 %{core} �
 
 # --- A core on this computer ---
 connect_wizard.local.title: "在本机安装内核"
-connect_wizard.local.desc: "无需服务器。MoonTerminal 打开期间，内核一直运行。"
+connect_wizard.local.desc: "无需服务器。内核作为本机的服务运行，MoonTerminal 关闭后仍继续工作。安装时会询问一次管理员密码。"
 connect_wizard.local.first_sub: "终端通过 Moonbot 内核工作。最简单的方式是安装在本机。"
 connect_wizard.local.no_demo_desc: "内核将在没有交易所的情况下安装，不会交易：终端暂时无法向它提供密钥。如需使用自己的密钥，请选择其他方式。"
 connect_wizard.local.install: "安装"

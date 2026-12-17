@@ -376,7 +376,7 @@ connect_wizard.by_key.inactive: "En Ajustes - Conexiones activa %{core} y su gru
 
 # --- A core on this computer ---
 connect_wizard.local.title: "Núcleo en este equipo"
-connect_wizard.local.desc: "No hace falta servidor. El núcleo funciona mientras MoonTerminal está abierto."
+connect_wizard.local.desc: "No hace falta un servidor. El núcleo funciona como servicio de este equipo y sigue en marcha con MoonTerminal cerrado. La instalación pide una vez la contraseña de administrador."
 connect_wizard.local.first_sub: "El terminal funciona a través de un núcleo de Moonbot. Lo más sencillo es instalarlo en este equipo."
 connect_wizard.local.no_demo_desc: "El núcleo se instala sin exchange y no operará: el terminal aún no puede darle claves. Con tus propias claves, elige otra forma."
 connect_wizard.local.install: "Instalar"

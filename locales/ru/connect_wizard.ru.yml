@@ -376,7 +376,7 @@ connect_wizard.by_key.inactive: "В Настройках - Подключени�
 
 # --- A core on this computer ---
 connect_wizard.local.title: "Ядро на этот компьютер"
-connect_wizard.local.desc: "Сервер не нужен. Ядро работает, пока открыт MoonTerminal."
+connect_wizard.local.desc: "Сервер не нужен. Ядро работает службой этого компьютера и продолжает работать, когда MoonTerminal закрыт. Установка один раз спросит пароль администратора."
 connect_wizard.local.first_sub: "Терминал работает через ядро Moonbot. Проще всего поставить его на этот компьютер."
 connect_wizard.local.no_demo_desc: "Ядро встанет без биржи и торговать не будет: передать ему ключи из терминала пока нельзя. Со своими ключами выберите другой способ."
 connect_wizard.local.install: "Установить"

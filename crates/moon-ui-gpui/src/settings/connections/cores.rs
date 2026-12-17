@@ -90,6 +90,8 @@ pub(crate) enum CoreAction {
     LocalStart,
     /// Stop it: asks first.
     LocalStop,
+    /// Let it stop with the terminal, or live without it.
+    LocalStops(bool),
     /// The delete button: asks first.
     AskDelete,
     /// The dialog's confirm: deletes the core at this draft index.
@@ -1119,6 +1121,28 @@ pub(crate) fn core_card(
                 None,
                 local.render(act, cx),
             ))
+        })
+        .child({
+            // Every card shows it; only a core on this computer can be stopped by the terminal.
+            let stops = card.local.as_ref().map(|local| local.stops);
+            let hint = match stops {
+                Some(_) => t!("local_core.stops.hint"),
+                None => t!("local_core.stops.remote"),
+            };
+            let stops_act = act.clone();
+            row(
+                "core-card-stops",
+                t!("local_core.stops.title").to_string(),
+                Some(hint.to_string()),
+                None,
+                MoonCheckbox::new("core-card-stops-box")
+                    .checked(stops.unwrap_or(false))
+                    .disabled(stops.is_none())
+                    .on_change(move |on: &bool, window, cx| {
+                        stops_act(CoreAction::LocalStops(*on), window, cx)
+                    })
+                    .into_any_element(),
+            )
         })
         .child(row(
             "core-card-name",

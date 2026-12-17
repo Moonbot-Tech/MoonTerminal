@@ -436,7 +436,7 @@ impl Backend {
             Event::Started { address } => {
                 job.commands = None;
                 // The old core was stopped on the way, and the new one holds what it held.
-                self.local_core_moved_away(uid);
+                self.local_core_moved_away(uid, cx);
                 match self.core_move_switch(uid, &address, cx) {
                     Ok(()) => {
                         if let Some(job) = self.core_moves.jobs.get_mut(&uid) {

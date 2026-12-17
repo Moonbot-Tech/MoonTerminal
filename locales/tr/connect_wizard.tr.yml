@@ -376,7 +376,7 @@ connect_wizard.by_key.inactive: "Ayarlar - Bağlantılar bölümünde %{core} ç
 
 # --- A core on this computer ---
 connect_wizard.local.title: "Bu bilgisayarda çekirdek"
-connect_wizard.local.desc: "Sunucu gerekmez. Çekirdek, MoonTerminal açıkken çalışır."
+connect_wizard.local.desc: "Sunucu gerekmez. Çekirdek bu bilgisayarın bir hizmeti olarak çalışır ve MoonTerminal kapalıyken de çalışmaya devam eder. Kurulum bir kez yönetici parolasını sorar."
 connect_wizard.local.first_sub: "Terminal bir Moonbot çekirdeği üzerinden çalışır. En kolayı onu bu bilgisayara kurmaktır."
 connect_wizard.local.no_demo_desc: "Çekirdek borsasız kurulur ve işlem yapmaz: terminal ona henüz anahtar veremiyor. Kendi anahtarlarınız için başka bir yol seçin."
 connect_wizard.local.install: "Kur"
