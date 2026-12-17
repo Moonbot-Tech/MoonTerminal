@@ -2347,6 +2347,61 @@ const SCREENS = [
         await nav(p, "report"); await nav(p, "deals");
         await checkDealsSelection(p, "trades");
     } },
+    // A previous day's timestamp must leave even near-identical linked symbols distinct.
+    { name: "trades-dated", api: {
+        "/api/trades": { trades: ["XALPHAB", "XALPHABC"].map((coin) => ({
+            ...fixture("trades").trades[0], coin, market: coin + "USD", core_name: LONG_CORE, closed_short_text: "28.09 14:13",
+        })), limit: 50 },
+    }, run: async (p) => {
+        await nav(p, "deals");
+        await fullNameProblems(p, ".trade-row-meta");
+        const sizes = await p.locator(".trade-row .coin-btn").evaluateAll((buttons) =>
+            buttons.map((b) => [b.scrollWidth, b.clientWidth]));
+        if (sizes.length !== 2 || sizes.some(([need, have]) => need > have + 1)) {
+            throw new Error("dated trades clip the coin or glyph: " + JSON.stringify(sizes));
+        }
+    } },
+    // The second confirmation on the same sheet must reverse the accepted command.
+    { name: "order-sheet-panic", api: () => {
+        const order = { ...CHART_ORDER };
+        return {
+            "/api/orders": { orders: [order], can_control: true },
+            "/api/panic": (raw) => {
+                order.panic_armed = JSON.parse(raw).on;
+                return { body: { ...OK, armed: order.panic_armed } };
+            },
+        };
+    }, run: async (p, t) => {
+        await openChartOrder(p);
+        const panic = p.locator("#sheet .cmd-danger");
+        await p.evaluate(() => {
+            window.confirms = [];
+            window.Telegram.WebApp.showConfirm = (text, done) => { window.confirms.push(text); done(true); };
+        });
+        const targets = [];
+        for (const label of [t.mini_panic_sell, t.mini_panic_off]) {
+            const shown = await panic.innerText();
+            const sent = p.waitForRequest("**/api/panic");
+            await panic.click();
+            targets.push((await sent).postDataJSON().on);
+            await p.waitForSelector("#sheet .cmd-danger:enabled");
+            if (!shown.includes(label)) throw new Error("stale Panic Sell label: " + shown + " targets " + targets);
+        }
+        const confirms = await p.evaluate(() => window.confirms);
+        if (targets.join() !== "true,false" || confirms[1] !== t.mini_panic_off_confirm.replace("{coin}", CHART_ORDER.coin)) {
+            throw new Error("stale Panic Sell confirmation or target: " + JSON.stringify({ confirms, targets }));
+        }
+    } },
+    // Queue the sheet's first tick behind a refresh, then cancel both in the same event turn.
+    { name: "order-sheet-resume", api: () => chartOrders(liveFeed()), run: async (p) => {
+        await nav(p, "deals"); await p.click('[data-seg="orders"]'); await openFirstGroup(p, "orders");
+        await p.evaluate(() => {
+            document.querySelector("#app-refresh").click();
+            document.querySelector(".order-row").click();
+            document.querySelector("#sheet .cmd-danger").click();
+        });
+        await p.waitForSelector("#sheet .chart-wrap[data-ticks]", { timeout: 5000 });
+    } },
     { name: "trades-closed", run: async (p) => {
         await nav(p, "deals"); await p.click('[data-seg="trades"]');
         await p.waitForSelector('section[data-tab="trades"] .trade-row, section[data-tab="trades"] .group-head');
@@ -2551,6 +2606,75 @@ const SCREENS = [
         await p.click('section[data-tab="cores"] .coin-chev');
         await settle(p);
         await assertCoinQtyClips(p);
+    } },
+    // Bot-only filters override the dollar rule even when the dollar fields are blank.
+    { name: "settings-currency", api: () => {
+        const data = fixture("notify");
+        data.settings.trades.on = true;
+        data.settings.trades.by_quote = [{ quote: "EUR", profit_at_least: 100 }];
+        return { "/api/notify": data };
+    }, run: async (p, t) => {
+        await openNotifications(p);
+        const hint = p.locator("[data-settings-hint]");
+        const text = await hint.innerText();
+        if (!text.includes(t.mini_settings_currency_rules) || text.includes(t.mini_settings_filter_all)) {
+            throw new Error("currency rules missing: " + text);
+        }
+        await p.fill('[data-settings="loss"]', "10");
+        if (!(await hint.innerText()).includes(t.mini_settings_currency_rules)) throw new Error("dollar edits hid currency rules");
+    } },
+    // A deleted core must neither enable Save nor travel alongside a newly selected core.
+    { name: "settings-unavailable", api: () => {
+        const data = fixture("notify");
+        data.settings.trades.on = true;
+        data.settings.trades.cores = { kind: "only", ids: [9] };
+        return { "/api/notify": data };
+    }, run: async (p, t) => {
+        await openNotifications(p);
+        await p.fill('[data-settings="profit"]', "5");
+        const hint = await p.innerText("[data-settings-hint]");
+        if (hint !== t.mini_settings_err_cores || !await p.isDisabled("[data-settings-save]")) {
+            throw new Error("unavailable cores allowed: " + hint);
+        }
+        await p.click('[data-settings-core="1"]');
+        const sent = p.waitForRequest("**/api/notify/save");
+        await p.click("[data-settings-save]");
+        const scope = (await sent).postDataJSON().settings.trades.cores;
+        if (scope.kind !== "only" || scope.ids.join() !== "1") throw new Error("invalid saved scope " + JSON.stringify(scope));
+        await p.waitForSelector("[data-settings-status]:visible");
+    } },
+    // A save finishing on another tab must release the controls even with no repainting read.
+    ...[false, true].map((fail) => ({
+        name: fail ? "settings-return-error" : "settings-return-saved",
+        api: fail ? { "/api/notify/save": { error: SETTINGS_SAVE_ERROR } } : {},
+        run: async (p, t) => {
+            await openNotifications(p);
+            await p.click('[data-settings-card="trades"] [role="switch"]');
+            const report = p.waitForResponse("**/api/report");
+            await p.evaluate(() => {
+                document.querySelector("[data-settings-save]").click();
+                document.querySelector('button[data-tab="report"]').click();
+            });
+            await report;
+            await nav(p, "settings");
+            const status = await p.textContent("[data-settings-status]");
+            if (await p.isDisabled('[data-settings="profit"]') || await p.locator(".settings-spin").count()
+                || await p.isDisabled("[data-settings-save]") === fail
+                || status !== (fail ? SETTINGS_SAVE_ERROR : t.mini_settings_saved)) {
+                throw new Error("save did not settle on return: " + status);
+            }
+        },
+    })),
+    // The host returns numbers, so even exponent-sized values must be editable after saving.
+    { name: "settings-decimal", run: async (p) => {
+        await openNotifications(p);
+        await p.click('[data-settings-card="trades"] [role="switch"]');
+        await p.fill('[data-settings="profit"]', "0.0000001");
+        await p.click("[data-settings-save]");
+        await p.waitForSelector("[data-settings-status]:visible");
+        const value = await p.inputValue('[data-settings="profit"]');
+        await p.fill('[data-settings="loss"]', "1");
+        if (value !== "0.0000001" || await p.isDisabled("[data-settings-save]")) throw new Error("invalid adopted threshold " + value);
     } },
     { name: "settings-default", run: async (p) => {
         await openNotifications(p);

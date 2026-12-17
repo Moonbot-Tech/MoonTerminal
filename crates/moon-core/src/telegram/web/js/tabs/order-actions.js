@@ -1,6 +1,6 @@
 // An order's owner actions: cancel and Panic Sell, in its sheet.
 //
-// Owns: nothing.
+// Owns: the sheet's last confirmed Panic Sell state.
 // Exports: orderActions.
 // Must not: decide the outcome line: commands.js does.
 
@@ -9,7 +9,7 @@ import { withCoin } from "../core/format.js";
 import { tr } from "../core/i18n.js";
 import { commandBusy, runCommand } from "./commands.js";
 
-/** Append cancel and Panic Sell to an owner's order sheet. */
+/** Keep the same sheet's label, confirmation and next target on the confirmed market state. */
 export function orderActions(host, order) {
     var line = el("div", "order-actions");
     var cancel = document.createElement("button");
@@ -20,8 +20,12 @@ export function orderActions(host, order) {
     var panic = document.createElement("button");
     panic.type = "button";
     panic.className = "cmd cmd-danger";
-    var panicLabel = tr(order.panic_armed ? "mini_panic_off" : "mini_panic_sell");
-    panic.textContent = (order.panic_armed ? "↺ " : "⚡ ") + panicLabel;
+    var armed = order.panic_armed;
+    /** Update only this button, preserving the sheet's live chart and focus. */
+    function paintPanic() {
+        panic.textContent = (armed ? "↺ " : "⚡ ") + tr(armed ? "mini_panic_off" : "mini_panic_sell");
+    }
+    paintPanic();
     panic.disabled = commandBusy;
     cancel.addEventListener("click", function () {
         if (commandBusy) return;
@@ -33,11 +37,16 @@ export function orderActions(host, order) {
     });
     panic.addEventListener("click", function () {
         if (commandBusy) return;
-        var key = order.panic_armed ? "mini_panic_off_confirm" : "mini_panic_confirm";
+        var key = armed ? "mini_panic_off_confirm" : "mini_panic_confirm";
         runCommand(
             withCoin(tr(key), order.coin),
             "/api/panic",
-            { core: order.core, market: order.market, on: !order.panic_armed }
+            { core: order.core, market: order.market, on: !armed },
+            function (result) {
+                if (typeof result.armed !== "boolean") return;
+                armed = result.armed;
+                paintPanic();
+            }
         );
     });
     line.appendChild(cancel);

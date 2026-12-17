@@ -216,10 +216,22 @@ function settingsAmountOk(text) {
     return text.trim() === "" || inputNumber(text) != null;
 }
 
+/** Expand the shortest round-tripping number without rounding to a fixed number of places.
+ * JS uses exponents below 1e-6 and from 1e21, both outside inputNumber's decimal grammar. */
+function settingsDecimal(amount) {
+    if (typeof amount !== "number") return "";
+    var parts = String(amount).split("e");
+    if (parts.length === 1) return parts[0];
+    var digits = parts[0].replace(".", "");
+    var exponent = Number(parts[1]);
+    if (exponent < 0) return "0." + "0".repeat(-exponent - 1) + digits;
+    return digits.padEnd(exponent + 1, "0");
+}
+
 /** Compare decimal spellings numerically, preserving invalid edits and empty fields. */
 function settingsAmountCanon(text) {
     var amount = inputNumber(text);
-    return amount == null ? text.trim() : String(amount);
+    return amount == null ? text.trim() : settingsDecimal(amount);
 }
 
 /** Return whether `text` is an integer delay from 1 through 1440 minutes. */
@@ -289,34 +301,29 @@ function settingsRevisionOf(data) {
     return value;
 }
 
-// Adopt server settings, cores and revision as the draft baseline; false leaves it unchanged.
+/** Adopt the server baseline, keeping an empty explicit scope distinct from All.
+ * Only visible IDs can survive the host's save-time intersection. */
 function settingsAdopt(data) {
     var settings = data && data.settings;
     var trades = settings && settings.trades;
     var down = settings && settings.down;
     if (!trades || !down) return false;
     var scope = trades.cores || {};
-    var ids = [];
-    if (scope.kind === "only" && Array.isArray(scope.ids)) {
-        var i;
-        for (i = 0; i < scope.ids.length; i++) {
-            var id = scope.ids[i];
-            if (typeof id === "number" && id === id && id !== Infinity && id !== -Infinity) ids.push(id);
-        }
-    }
+    settingsCores = Array.isArray(data.cores) ? data.cores : [];
+    var selected = scope.kind === "only" && Array.isArray(scope.ids) ? new Set(scope.ids) : new Set();
     var minutes = down.after_minutes;
     var form = {
         tradesOn: trades.on === true,
         scopeKind: scope.kind === "only" ? "only" : "all",
-        scopeIds: ids,
-        volumeText: typeof trades.min_volume_usd === "number" ? String(trades.min_volume_usd) : "",
-        profitText: typeof trades.profit_at_least_usd === "number" ? String(trades.profit_at_least_usd) : "",
-        lossText: typeof trades.loss_at_least_usd === "number" ? String(trades.loss_at_least_usd) : "",
+        scopeIds: settingsCores.map(function (core) { return core.id; }).filter(function (id) { return selected.has(id); }),
+        currencyRules: Array.isArray(trades.by_quote) && trades.by_quote.length > 0,
+        volumeText: settingsDecimal(trades.min_volume_usd),
+        profitText: settingsDecimal(trades.profit_at_least_usd),
+        lossText: settingsDecimal(trades.loss_at_least_usd),
         downOn: down.on === true,
         minutesText: typeof minutes === "number" ? String(minutes) : "5"
     };
     settingsForm = form;
-    settingsCores = Array.isArray(data.cores) ? data.cores : [];
     settingsRevision = settingsRevisionOf(data);
     settingsBaseSnap = settingsSnap(form);
     return true;
@@ -345,34 +352,7 @@ function settingsArmSaved() {
     }, 2000);
 }
 
-/** Return whether `id` occurs in the latest server-provided visible core list. */
-function settingsKnownCore(id) {
-    var i;
-    for (i = 0; i < settingsCores.length; i++) {
-        if (settingsCores[i].id === id) return true;
-    }
-    return false;
-}
-
-/** Return whether any selected `ids` occur in the visible core list. */
-function settingsHasVisible(ids) {
-    var i;
-    for (i = 0; i < ids.length; i++) {
-        if (settingsKnownCore(ids[i])) return true;
-    }
-    return false;
-}
-
-/** Return whether `ids` retain any selection absent from the visible core list. */
-function settingsHasUnknown(ids) {
-    var i;
-    for (i = 0; i < ids.length; i++) {
-        if (!settingsKnownCore(ids[i])) return true;
-    }
-    return false;
-}
-
-/** Render the category registry or its selected page while retaining the Settings draft. */
+/** Refresh even a hidden Settings pane without moving the active tab's scroll position. */
 function settingsRender() {
     var host = sections.settings;
     if (!host || !settingsForm) return;
@@ -413,7 +393,7 @@ function settingsRender() {
     }
     var coreList = host.querySelector(".settings-core-list");
     if (coreList) coreList.scrollTop = settingsCoreScroll;
-    restoreScroll(y);
+    if (current === "settings") restoreScroll(y);
 }
 
 /**
@@ -634,37 +614,36 @@ function settingsToggleCore(id) {
         var at = ids.indexOf(id);
         if (at >= 0) ids.splice(at, 1);
         else ids.push(id);
-        if (!settingsHasVisible(ids) && !settingsHasUnknown(ids)) {
-            form.scopeKind = "all";
-            form.scopeIds = [];
-        } else {
-            form.scopeKind = "only";
-            form.scopeIds = ids;
-        }
+        form.scopeKind = ids.length ? "only" : "all";
+        form.scopeIds = ids;
     }
     settingsToggleDone();
 }
 
-/** Describe the dollar rule: the volume floor applies to either profit or loss. */
+/** Describe the dollar filters and flag currencies with their own independent rules. */
 function settingsFilterSummary(form) {
+    if (form.scopeKind === "only" && !form.scopeIds.length) return tr("mini_settings_err_cores");
     if (!form.tradesOn) return tr("mini_settings_summary_off");
     if (![form.volumeText, form.profitText, form.lossText].every(settingsAmountOk)) return tr("mini_settings_err_invalid");
-    if (form.scopeKind === "only" && !form.scopeIds.length) return tr("mini_settings_err_cores");
-    var volume = inputNumber(form.volumeText);
-    var profit = inputNumber(form.profitText);
-    var loss = inputNumber(form.lossText);
+    var volume = settingsAmountCanon(form.volumeText);
+    var profit = settingsAmountCanon(form.profitText);
+    var loss = settingsAmountCanon(form.lossText);
     var trades;
-    if (profit != null && loss != null) {
+    if (profit && loss) {
         trades = trf("mini_settings_filter_both", { profit: profit, loss: loss });
-    } else if (profit != null) {
+    } else if (profit) {
         trades = trf("mini_settings_filter_profit", { profit: profit });
-    } else if (loss != null) {
+    } else if (loss) {
         trades = trf("mini_settings_filter_loss", { loss: loss });
     }
-    if (volume != null) {
+    if (volume) {
         trades = trades
             ? trf("mini_settings_filter_combined", { trades: trades, volume: volume })
             : trf("mini_settings_filter_volume", { volume: volume });
+    }
+    if (form.currencyRules) {
+        var note = tr("mini_settings_currency_rules");
+        return trades ? trf("mini_settings_preview", { trades: trades }) + " · " + note : note;
     }
     return trf("mini_settings_preview", { trades: trades || tr("mini_settings_filter_all") });
 }
@@ -792,54 +771,37 @@ function settingsSave() {
     api("/api/notify/save", { settings: settingsPayload(settingsForm), revision: settingsRevision }, true).then(settingsSaved);
 }
 
-// A refused save is HTTP 200 with error set. Keep the draft, except a stale
-// revision: another window saved, so the form shows the stored settings and
-// the draft is cleared. Only a clean save replaces the baseline without an
-// error. A cancelled keep-request drops the spinner and stops.
+/** Retain a refused draft unless another window saved a newer revision.
+ * A hidden pane shows this result on return, even if a read is held or byte-identical. */
 function settingsSaved(res) {
+    settingsSaving = false;
     if (res.cancelled) {
-        settingsSaving = false;
-        if (settingsPhase === "saving") settingsPhase = "idle";
-        if (current === "settings") settingsRender();
-        return;
-    }
-    if (res.ok && res.data && res.data.fault === "stale" && settingsAdopt(res.data)) {
+        settingsPhase = "idle";
+    } else if (res.ok && res.data && res.data.fault === "stale" && settingsAdopt(res.data)) {
         storeRead("settings", res.data, res.raw || null);
-        settingsSaving = false;
         settingsPhase = "error";
         settingsError = String(res.data.error);
         haptic("error");
-        if (current === "settings") settingsRender();
-        return;
-    }
-    if (!res.ok || !res.data || res.data.error != null) {
-        settingsSaving = false;
+    } else if (!res.ok || !res.data || res.data.error != null || !settingsAdopt(res.data)) {
         settingsPhase = "error";
         settingsError = res.ok && res.data && res.data.error != null
             ? String(res.data.error)
             : tr("mini_settings_err_save");
         haptic("error");
-        if (current === "settings") settingsRender();
-        return;
+    } else {
+        storeRead("settings", res.data, res.raw || null);
+        settingsPhase = "saved";
+        settingsError = "";
+        haptic("success");
+        markUpdated("settings");
     }
-    if (!settingsAdopt(res.data)) {
-        settingsSaving = false;
-        settingsPhase = "error";
-        settingsError = tr("mini_settings_err_save");
-        haptic("error");
-        if (current === "settings") settingsRender();
-        return;
-    }
-    storeRead("settings", res.data, res.raw || null);
-    settingsSaving = false;
-    settingsPhase = "saved";
-    settingsError = "";
-    haptic("success");
-    markUpdated("settings");
-    if (current === "settings") {
-        settingsRender();
-        settingsArmSaved();
-    }
+    settingsRender();
+    if (current === "settings") settingsShown();
+}
+
+/** Start the success timeout only once the user can see the completed save. */
+function settingsShown() {
+    if (settingsPhase === "saved" && !settingsSavedTimer) settingsArmSaved();
 }
 
 /** Adopt loaded settings only for a clean idle form, then render the retained draft. */
@@ -864,7 +826,7 @@ function paintSettings() {
 }
 
 // The Settings tab: never polled, and no read replaces a draft or a save in flight.
-export const SETTINGS_TAB = { paint: paintSettings, path: "/api/notify", manual: true, holdReads: settingsBusy };
+export const SETTINGS_TAB = { paint: paintSettings, path: "/api/notify", manual: true, holdReads: settingsBusy, shown: settingsShown };
 
 /** True while Settings shows a category: Back returns to the category list. */
 export function settingsCategoryOpen() {

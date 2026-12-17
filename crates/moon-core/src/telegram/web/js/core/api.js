@@ -51,12 +51,9 @@ export function api(path, body, keep) {
     });
 }
 
+/** Start the oldest retained request once the active job has settled. */
 function pump() {
     if (busy) return;
-    while (queue.length && queue[0].cancelled) {
-        var dropped = queue.shift();
-        dropped.resolve({ ok: false, status: 0, cancelled: true, retry: false, error: "" });
-    }
     if (!queue.length) return;
     busy = true;
     currentJob = queue.shift();
@@ -70,12 +67,13 @@ function settle(job) {
     pump();
 }
 
+/** Settle dropped reads immediately so their owners can release in-flight guards. */
 export function cancelPending() {
     var kept = [];
     var i;
     for (i = 0; i < queue.length; i++) {
         if (queue[i].keep) kept.push(queue[i]);
-        else queue[i].cancelled = true;
+        else queue[i].resolve({ ok: false, status: 0, cancelled: true, retry: false, error: "" });
     }
     queue = kept;
     clearPoll();
@@ -99,11 +97,8 @@ function finish(job, result) {
     settle(job);
 }
 
+/** Send the active job and settle a cancelled read even if the transport completed. */
 function runJob(job) {
-    if (job.cancelled) {
-        finish(job, { ok: false, status: 0, cancelled: true, retry: false, error: "" });
-        return;
-    }
     var controller = typeof AbortController === "function" ? new AbortController() : null;
     job.abort = controller ? function () { controller.abort(); } : null;
     var opts = {
@@ -143,10 +138,6 @@ function runJob(job) {
                 job.timer = setTimeout(function () {
                     job.timer = null;
                     job.waiting = false;
-                    if (job.cancelled) {
-                        finish(job, { ok: false, status: 0, cancelled: true, retry: false, error: "" });
-                        return;
-                    }
                     runJob(job);
                 }, wait);
                 return;

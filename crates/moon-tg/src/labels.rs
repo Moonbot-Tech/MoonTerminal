@@ -281,6 +281,7 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_settings_conditions",
     "mini_settings_preview",
     "mini_settings_filter_all",
+    "mini_settings_currency_rules",
     "mini_settings_filter_volume",
     "mini_settings_filter_profit",
     "mini_settings_filter_loss",

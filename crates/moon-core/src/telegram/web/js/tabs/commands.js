@@ -39,7 +39,8 @@ function reloadAfterCommand(silent) {
     }
 }
 
-function finishCommand(path, res) {
+/** Give the caller a confirmed result before refreshing the pane behind its controls. */
+function finishCommand(path, res, onSuccess) {
     commandBusy = false;
     setCommandsDisabled(false);
     if (commandUnresolved(res)) {
@@ -71,6 +72,7 @@ function finishCommand(path, res) {
         return;
     }
     if (data.ok === true && !partial) {
+        if (onSuccess) onSuccess(data);
         haptic("success");
         showCmdLine(tr("mini_cmd_sent"));
         reloadAfterCommand(true);
@@ -94,16 +96,17 @@ function finishCommand(path, res) {
     reloadAfterCommand(true);
 }
 
-// confirmText null fires at once; otherwise exactly one confirm.
-export function runCommand(confirmText, path, body) {
+/** Confirm once unless confirmText is null, then report a full success to the optional caller. */
+export function runCommand(confirmText, path, body, onSuccess) {
     if (commandBusy) return;
     commandBusy = true;
     setCommandsDisabled(true);
+    /** Keep this command through navigation and deliver its result to the original caller. */
     function send() {
         // A command must not wait behind a background read; the pane reloads after it anyway.
         cancelPending();
         hapticImpact();
-        api(path, body, true).then(function (res) { finishCommand(path, res); });
+        api(path, body, true).then(function (res) { finishCommand(path, res, onSuccess); });
     }
     if (confirmText == null) {
         send();
