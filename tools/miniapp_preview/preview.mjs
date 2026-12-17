@@ -2419,14 +2419,62 @@ const SCREENS = [
         const note = p.locator(".strategy-sec-note").first();
         const total = await note.innerText();
         await p.fill('.strategy-field-input[aria-label="OrderSize"]', "30");
-        if (await note.innerText() !== total + " · " + t.mini_editor_changed.replace("{n}", "1")) {
-            throw new Error("the section must count the draft before a fold or repaint");
-        }
+        checkSectionCountText(await note.innerText(), total, t, 1);
         await p.fill('.strategy-field-input[aria-label="OrderSize"]', "25");
         if (await note.innerText() !== total) throw new Error("restoring a value must clear the section's change count");
         await p.fill('.strategy-field-input[aria-label="OrderSize"]', "30");
         await p.fill('.strategy-field-input[aria-label="MaxActiveOrders"]', "3x");
+        checkSectionCountText(await note.innerText(), total, t, 2);
         await settle(p);
+    } },
+    // Discard takes effect even if the replacement read never delivers a new form.
+    { name: "strategy-editor-discard", api: () => {
+        let first = true;
+        return { "/api/strategy/params": (raw) => {
+            if (!first) return { status: 500 };
+            first = false;
+            return { body: strategyParamsReply(raw) };
+        } };
+    }, run: async (p, t) => {
+        await openStrategyEditor(p);
+        const size = p.locator('[aria-label="OrderSize"]');
+        const note = p.locator(".strategy-sec-note").first();
+        const total = await note.innerText();
+        await size.fill("30");
+        await p.locator(".strategy-editor-footer").getByRole("button", { name: t.mini_editor_reload }).click();
+        await p.waitForSelector(".strategy-editor-msg.neg");
+        if (await size.inputValue() !== "25" || await note.innerText() !== total ||
+            await p.locator(".strategy-field.edited").count() || !await p.locator(".strategy-editor-save").isDisabled()) {
+            throw new Error(`discard left OrderSize=${await size.inputValue()}, count=${await note.innerText()}`);
+        }
+    } },
+    // Another client applied one of two drafts. Only the other should survive the new revision.
+    { name: "strategy-editor-reopen", api: () => {
+        let first = true;
+        return { "/api/strategy/params": (raw) => {
+            const body = strategyParamsReply(raw);
+            if (!first) {
+                body.targets[0].revision++;
+                body.sections[0].fields.find((field) => field.name === "OrderSize").value = "30";
+            }
+            first = false;
+            return { body };
+        } };
+    }, run: async (p, t) => {
+        await openStrategyEditor(p);
+        const note = p.locator(".strategy-sec-note").first();
+        const total = await note.innerText();
+        await p.fill('[aria-label="OrderSize"]', "30");
+        await p.fill('[aria-label="MaxActiveOrders"]', "4");
+        await p.click(".sheet-head .sheet-close");
+        await p.click('section[data-tab="strategies"] .strategy-open');
+        await p.waitForSelector(".strategy-form");
+        const count = await note.innerText();
+        const edit = await submitStrategyEdit(p);
+        if (JSON.stringify(edit.fields) !== '{"MaxActiveOrders":"4"}' || edit.targets[0].revision !== 1765400000001) {
+            throw new Error(`reopened count=${count}, submitted ${JSON.stringify(edit)}`);
+        }
+        checkSectionCountText(count, total, t, 1);
     } },
     // A folder selected for a group edit, and the editor it opens: shared settings, mixed values.
     { name: "strategies-selecting", run: async (p) => { await selectFirstFolder(p); } },
@@ -2459,6 +2507,24 @@ const SCREENS = [
         await p.click(".strategy-edit-picked"); await p.waitForSelector(".strategy-form"); await settle(p);
         if (!await p.evaluate(() => document.querySelector(".strategy-field-check").indeterminate)) {
             throw new Error("a mixed checkbox must not look unchecked");
+        }
+    } },
+    // Searching rebuilds the mixed control. Erasing must still revert, and only Empty may clear.
+    { name: "strategy-editor-group-empty", run: async (p, t) => {
+        await selectFirstFolder(p);
+        await p.click(".strategy-edit-picked");
+        const coins = p.locator('[aria-label="CoinsWhiteList"]');
+        await coins.fill("ETH");
+        await p.fill(".strategy-editor-search", "Coins");
+        await coins.fill("");
+        if (!await p.locator(".strategy-editor-save").isDisabled() || await p.locator(".strategy-field.edited").count() ||
+            await coins.getAttribute("placeholder") !== t.mini_editor_mixed) {
+            throw new Error("erasing mixed text after search must restore the mixed hint and disable Save");
+        }
+        await p.click(".strategy-field-empty");
+        const edit = await submitStrategyEdit(p);
+        if (edit.targets.length < 2 || JSON.stringify(edit.fields) !== '{"CoinsWhiteList":""}') {
+            throw new Error(`explicit Empty must clear the group field: ${JSON.stringify(edit)}`);
         }
     } },
     // The core moved the strategy since the read: the save is refused and the drafts stay.
@@ -2714,15 +2780,36 @@ async function checkGroupLayout(page, tab) {
     }, tab);
 }
 
+/** Capture the actual write so an unchanged section count cannot hide a destructive payload. */
+async function submitStrategyEdit(page) {
+    const sent = page.waitForRequest("**/api/strategy/edit");
+    await page.click(".strategy-editor-save");
+    await page.waitForSelector(".strategy-editor-msg.pos");
+    return (await sent).postDataJSON();
+}
+
+/** Catch a plural-only caption before a fold or repaint can replace it. */
+function checkSectionCountText(actual, total, texts, n) {
+    const form = new Intl.PluralRules(texts.locale).select(n);
+    const label = texts["mini_editor_changed_" + (form === "other" ? "many" : form)];
+    if (!label || actual !== total + " · " + label.replace("{n}", String(n))) {
+        throw new Error(`wrong section count for ${n} edits: ${actual}`);
+    }
+}
+
 /** A phone field fills the line below its label, while the tablet keeps both cells side by side. */
 async function checkEditorLayout(page) {
-    await page.evaluate(() => {
+    await page.evaluate((tap) => {
         const field = document.querySelector('.strategy-field-input[aria-label="OrderSize"]');
         const row = field.closest("tr");
         const name = row.querySelector(".strategy-field-name");
         const label = name.getBoundingClientRect();
         const input = field.getBoundingClientRect();
         if (window.innerWidth < 720) {
+            for (const control of document.querySelectorAll(".strategy-field-input")) {
+                const height = control.getBoundingClientRect().height;
+                if (height < tap) throw new Error(`phone ${control.tagName} target is only ${height}px`);
+            }
             if (input.top < label.bottom || input.width < row.clientWidth * 0.85 ||
                 getComputedStyle(name).fontFamily !== getComputedStyle(document.body).fontFamily) {
                 throw new Error("phone field must fill the row below a UI-font label");
@@ -2730,7 +2817,7 @@ async function checkEditorLayout(page) {
         } else if (input.left < label.right || input.top >= label.bottom) {
             throw new Error("tablet must keep the two editor columns");
         }
-    });
+    }, sz(44));
 }
 
 /** Open the Strategies tab's first core and the editor of its first strategy. */

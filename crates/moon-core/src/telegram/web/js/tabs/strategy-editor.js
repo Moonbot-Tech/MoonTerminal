@@ -203,7 +203,10 @@ function fieldControl(field, onDraft) {
     node.value = value;
     node.autocomplete = "off";
     node.spellcheck = false;
-    if (mixed) node.placeholder = tr("mini_editor_mixed");
+    // Search and folding rebuild a drafted control. The read still determines what erasing
+    // means, even when an explicit Empty draft currently hides the mixed hint.
+    var mixedText = field.value === null;
+    if (mixedText && (!drafted || value !== "")) node.placeholder = tr("mini_editor_mixed");
     node.disabled = locked;
     node.setAttribute("aria-label", field.name);
     var bad = function () {
@@ -212,27 +215,28 @@ function fieldControl(field, onDraft) {
     };
     node.classList.toggle("invalid", bad());
     node.addEventListener("input", function () {
-        // A mixed field typed into and erased is no edit; Empty clears it for the whole selection.
-        onDraft(mixed && node.value === "" ? null : node.value);
+        var reverted = mixedText && node.value === "";
+        if (reverted) node.placeholder = tr("mini_editor_mixed");
+        onDraft(reverted ? null : node.value);
         node.classList.toggle("invalid", bad());
     });
-    if (!mixed || field.type_name !== "String" || locked) return node;
+    if (!mixedText || field.type_name !== "String" || locked) return node;
     var wrap = el("div", "strategy-field-pair");
     wrap.appendChild(node);
     wrap.appendChild(button("cmd strategy-field-empty", tr("mini_editor_empty"), function () {
-        ed.drafts[field.name] = "";
+        onDraft("");
         paintForm();
     }));
     return wrap;
 }
 
-/** Count drafts across the entire section, including fields hidden by a search. */
+/** Format the section total and localized draft count, including fields hidden by a search. */
 function sectionNote(section) {
     var changed = section.fields.filter(function (field) {
         return Object.prototype.hasOwnProperty.call(ed.drafts, field.name);
     }).length;
     var note = String(section.fields.length);
-    if (changed) note += " · " + trf("mini_editor_changed", { n: changed });
+    if (changed) note += " · " + trf("mini_editor_changed_" + pluralForm(changed), { n: changed });
     return note;
 }
 
@@ -329,6 +333,15 @@ function paintForm() {
     paintFooter();
 }
 
+/** Discard immediately so a failed or cancelled reload leaves the last read on screen. */
+function discardDrafts() {
+    ed.drafts = {};
+    ed.invalid = {};
+    say("");
+    paintForm();
+}
+
+/** Rebuild actions from the current drafts and block Save while edits are invalid or busy. */
 function paintFooter() {
     if (!ed || !ed.footer) return;
     clear(ed.footer);
@@ -342,22 +355,17 @@ function paintFooter() {
         return;
     }
     var n = draftCount();
-    var reset = button("cmd chip", tr("mini_editor_reset"), function () {
-        ed.drafts = {};
-        ed.invalid = {};
-        say("");
-        paintForm();
-    });
+    var reset = button("cmd chip", tr("mini_editor_reset"), discardDrafts);
     reset.disabled = ed.busy || !n;
     var reload = button("cmd chip", tr("mini_editor_reload"), function () {
         if (!draftCount()) {
             readParams(ed, false);
             return;
         }
+        var state = ed;
         askConfirm(tr("mini_editor_discard_confirm"), function (ok) {
-            if (!ok || !ed) return;
-            ed.drafts = {};
-            ed.invalid = {};
+            if (!ok || ed !== state) return;
+            discardDrafts();
             readParams(ed, false);
         });
     });
@@ -441,15 +449,18 @@ function readParams(state, quiet) {
     });
 }
 
-// Make `read` the editor's: its settings index, and the drafts the selection still shares.
+/** Keep only drafts that would change a field still shared by the latest selection. */
 function adopt(state, read) {
     state.read = read;
     state.nextRead = null;
     state.fieldsByName = indexFields(read);
-    var name;
-    for (name in state.drafts) {
-        if (Object.prototype.hasOwnProperty.call(state.drafts, name) && !state.fieldsByName[name]) delete state.drafts[name];
-    }
+    Object.keys(state.drafts).forEach(function (name) {
+        var field = state.fieldsByName[name];
+        if (!field || field.value === state.drafts[name]) {
+            delete state.drafts[name];
+            delete state.invalid[name];
+        }
+    });
 }
 
 function repaint() {

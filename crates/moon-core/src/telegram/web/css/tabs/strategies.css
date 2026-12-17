@@ -410,7 +410,7 @@ section[data-tab="strategies"].strategy-split {
 
 .strategy-sheet .strategy-field-input,
 .strategy-sheet .strategy-field-empty {
-    height: calc(var(--tap) - var(--sp-1));
+    height: var(--tap);
     font-family: var(--font-ui);
     font-size: var(--fs-body);
 }
