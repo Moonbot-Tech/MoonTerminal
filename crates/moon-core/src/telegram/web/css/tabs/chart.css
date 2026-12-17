@@ -14,7 +14,10 @@ body:has(.chart-screen:not([hidden])) .app-header h1 {
 }
 
 body:has(.chart-screen:not([hidden])) .app-header .icon-btn {
-    height: calc(24 * var(--px));
+    /* Extra hit area below the row would intercept the timeframe buttons. */
+    width: var(--group-tap);
+    height: calc(var(--tap) / var(--ui-scale));
+    border-radius: 0;
     margin: 0;
 }
 
@@ -37,6 +40,12 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 }
 
 /* Only the list of open markets scrolls. Its tools and the timeframes stay accessible. */
+.market-row,
+.chart-screen .trade-panel {
+    container-type: inline-size;
+    font-size: var(--fs-body);
+}
+
 .market-row {
     flex: none;
     display: flex;
@@ -226,6 +235,41 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     font-size: var(--fs-mini);
 }
 
+/* Measure the room left by safe areas in scaled em. Give up padding before the symbol,
+   then shorten the picker caption, keeping its accessible name and the timeframe labels. */
+@container (width < 22em) {
+    .market-row .chart-chip,
+    .market-row .market-tab-kind {
+        padding-inline: var(--sp-0-5);
+    }
+
+    .market-row .market-tab-tool {
+        padding-inline: var(--sp-0-75);
+    }
+
+    .market-row .market-tab-open {
+        padding-left: var(--sp-1);
+        gap: var(--sp-0-5);
+    }
+
+    .market-row .market-pick {
+        max-width: calc(100% - 118 * var(--px));
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* Leave room for both size and take choices on a narrow, scaled bar. */
+    .trade-panel .bar-scroll,
+    .trade-panel .bar-tools {
+        gap: var(--sp-0-5);
+    }
+
+    .trade-panel .preset-chip,
+    .trade-panel .bar-chip {
+        padding-inline: var(--sp-0-25);
+    }
+}
+
 /* On the chart the "not watched yet" notice is one caption line: its title and the live dot. */
 .chart-screen .coin-watch-note {
     display: flex;
@@ -264,7 +308,9 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 /* The filled position in the caption: side, size, entry and PnL. */
 .trade-position {
     display: flex;
-    gap: var(--sp-1);
+    flex-wrap: wrap;
+    column-gap: var(--sp-0-5);
+    line-height: 1.1;
     min-width: 0;
     padding: 0 var(--sp-1);
     border-left: 3px solid var(--pill-on);
@@ -274,16 +320,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     font-family: var(--font-mono);
     font-size: var(--fs-mini);
     font-weight: 600;
-    white-space: nowrap;
-}
-
-.trade-position > :first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.trade-position > .num {
-    flex: none;
+    overflow-wrap: anywhere;
 }
 
 .trade-position.short {
@@ -471,6 +508,16 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     font-size: var(--chart-fs-mini);
     font-weight: 700;
     line-height: 1.35;
+}
+
+/* Grow into the chart from the axis corner, never down into the trading row. */
+.plot-live::after {
+    content: "";
+    position: absolute;
+    bottom: -1px;
+    right: -1px;
+    width: var(--group-tap);
+    height: var(--group-tap);
 }
 
 .trade-btn:disabled {

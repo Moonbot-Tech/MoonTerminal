@@ -87,8 +87,7 @@ function coinLevels(levels, ownCore) {
             color: tone,
             short: l.is_short === true,
             fit: true,
-            // The tab's own core needs no name on its lines: the short label keeps clear of
-            // the buttons over the plot.
+            // Only other cores need a name to distinguish their levels from this tab's.
             label: (ownCore != null && String(l.core) === String(ownCore) ? "" : shortCore(l.core_name || l.core) + " ") + (l.is_short ? "▼" : "▲") + " " + tr(words[l.kind])
         });
     }

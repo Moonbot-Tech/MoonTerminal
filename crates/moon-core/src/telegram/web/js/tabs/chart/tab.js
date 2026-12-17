@@ -44,6 +44,9 @@ let marketRow = null;
 
 let marketTabsBox = null;
 
+// Keep the horizontal viewport while the side panel lays the same list out vertically.
+let marketStrip = null;
+
 let chartBody = null;
 
 // The panel right of the detects column that takes the market row and the price row while the
@@ -165,6 +168,7 @@ export function paintChart() {
     }
     paintMarketTabs();
     if (!t) {
+        releaseArm();
         unmountCoinView();
         chartMounted = "";
         setChartMarket(null);
@@ -344,25 +348,34 @@ function placeChartRows() {
         });
     });
     var target = aside ? chartSideBox : marketRow;
-    if (marketTabsBox.parentNode !== target) target.appendChild(marketTabsBox);
+    var moved = marketTabsBox.parentNode !== target;
+    if (moved) target.appendChild(marketTabsBox);
     if (!hero) return;
     if (aside && hero.parentNode !== target) target.appendChild(hero);
     if (!aside && hero.parentNode === chartSideBox) {
         var root = chartBody.querySelector(".coin-view");
         root.insertBefore(hero, root.querySelector(".chart-notes"));
     }
-    if (modes.parentNode !== target) {
-        target.appendChild(modes);
-        revealActiveMarket();
-    }
+    if (modes.parentNode !== target) target.appendChild(modes);
+    if (!aside) placeMarketStrip(moved);
 }
 
-/** Reveal a new selection once the timeframes have taken their share of the strip. */
-function revealActiveMarket() {
+/** Restore a browsed strip, scrolling only enough to reveal a new or newly clipped selection. */
+function placeMarketStrip(restore) {
     var active = marketTabsBox.querySelector(".market-tab.on");
-    if (!active || marketTabsBox.parentNode !== marketRow) return;
+    if (!active) return;
     var list = active.parentNode;
-    if (list.scrollWidth > list.clientWidth) list.scrollLeft = active.offsetLeft;
+    var width = list.clientWidth;
+    if (!width) return;
+    // A surviving strip already has the latest offset, even before its scroll event arrives.
+    if (restore && marketStrip) list.scrollLeft = marketStrip.offset;
+    if (!marketStrip || width < marketStrip.width) {
+        var left = active.offsetLeft;
+        var right = left + active.offsetWidth;
+        if (left < list.scrollLeft) list.scrollLeft = left;
+        else if (right > list.scrollLeft + width) list.scrollLeft = right - width;
+    }
+    marketStrip = { width: width, offset: list.scrollLeft };
 }
 
 /** The strip of open markets before the timeframes: one tab per market, each with its ×. */
@@ -370,11 +383,20 @@ function paintMarketTabs() {
     if (!marketTabsBox) return;
     // A refresh rebuilds the strip even when the user is browsing other markets.
     var previous = marketTabsBox.querySelector(".market-tab.on");
-    var scroll = previous && previous.getAttribute("data-market-tab") === chartActive ? previous.parentNode.scrollLeft : null;
+    if (!previous || previous.getAttribute("data-market-tab") !== chartActive) marketStrip = null;
+    else if (marketStrip && marketTabsBox.parentNode === marketRow && previous.parentNode.clientWidth) {
+        marketStrip.offset = previous.parentNode.scrollLeft;
+    }
     clear(marketTabsBox);
     var watch = chartViewOnly();
     marketTabsBox.hidden = !chartTabs.length && watch;
     var list = marketTabsBox.appendChild(el("div", "market-list"));
+    list.addEventListener("scroll", function () {
+        // A rotation can clamp scrollLeft before the observer moves the strip aside.
+        if (marketStrip && list.isConnected && marketTabsBox.parentNode === marketRow && list.clientWidth === marketStrip.width) {
+            marketStrip.offset = list.scrollLeft;
+        }
+    });
     chartTabs.forEach(function (t) {
         var key = tabKey(t);
         var on = key === chartActive;
@@ -408,6 +430,5 @@ function paintMarketTabs() {
     held.setAttribute("data-trade", "positions");
     held.setAttribute("aria-label", tr("mini_chart_positions"));
     marketTabsBox.appendChild(held);
-    if (scroll != null) list.scrollLeft = scroll;
-    else revealActiveMarket();
+    if (marketTabsBox.parentNode === marketRow) placeMarketStrip(true);
 }

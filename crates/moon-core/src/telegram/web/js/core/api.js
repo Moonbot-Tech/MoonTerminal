@@ -186,10 +186,15 @@ function slowRead(path) {
     return path === "/api/report" || path === "/api/trades";
 }
 
-// Chart writes are sent once and never retried here: a 503 is the host refusing while busy; a
-// 504 or a dropped connection leaves the outcome unknown, and the page then checks the write's
-// intent instead of sending it again.
-const CHART_WRITES = {
+// A lost response does not imply a failed trade. Only chart writes with an intent can
+// check the result, and replaying a cancellation could affect newly opened orders.
+const TRADE_WRITES = {
+    "/api/panic": true,
+    "/api/order/cancel": true,
+    "/api/core/cancel_all": true,
+    "/api/core/switch": true,
+    "/api/cores/switch": true,
+    "/api/strategy/toggle": true,
     "/api/chart/order": true,
     "/api/chart/move": true,
     "/api/chart/take": true,
@@ -199,11 +204,9 @@ const CHART_WRITES = {
     "/api/chart/leverage": true
 };
 
-// The Detects poll gets no retry in the queue either: it reads busy at once and asks again on
-// its own 2 s timer (loadTab keeps that timer on a transient failure), so a coin chart opened
-// from a card never waits behind it.
+/** Keep trade commands single-shot and leave scheduled reads to their own timers. */
 function retryLimit(job) {
-    if (job.path === "/api/detects" || job.path === "/api/chart/intent" || CHART_WRITES[job.path]) return 0;
+    if (job.path === "/api/detects" || job.path === "/api/chart/intent" || TRADE_WRITES[job.path]) return 0;
     // A strategy save that timed out may already be queued for the core; sending it again could
     // land twice or read its own first copy as a change. The editor re-reads instead.
     if (job.path === "/api/strategy/edit") return 0;

@@ -221,13 +221,12 @@ export function tradeReady() {
         && !chartViewOnly() && !tradeChecks[chartActive]);
 }
 
-/** Arm the market's Panic Sell through its own route; it never turns an armed one off. */
-export function sendPanic() {
-    var t = activeTab();
-    if (!t || tradeBusy) return;
+/** Arm Panic Sell only on the core and market captured by the completed hold. */
+export function sendPanic(target) {
+    if (tradeBusy) return;
     tradeBusy = true;
     orderView.disarm();
     orderView.paintBusy();
     cancelPending();
-    api("/api/panic", { core: t.c, market: t.m, on: true }, true).then(tradeDone);
+    api("/api/panic", { core: target.core, market: target.market, on: true }, true).then(tradeDone);
 }

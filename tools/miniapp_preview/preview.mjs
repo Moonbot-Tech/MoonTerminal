@@ -1246,6 +1246,37 @@ async function assertNoOverlays(page) {
     if (bad.length) throw new Error(`nothing may cover the chart's labels, axis tags or buttons: ${bad.join("; ")}`);
 }
 
+/** Check the actual clickable square, including any invisible extension around the LIVE pill. */
+async function assertChartTargets(page, selector) {
+    await page.evaluate((selector) => {
+        const buttons = [...document.querySelectorAll(selector)];
+        if (!buttons.length) throw new Error(`missing ${selector}`);
+        for (const button of buttons) {
+            const r = button.getBoundingClientRect();
+            const live = button.classList.contains("plot-live");
+            const x = live ? r.right - 22 : r.left + r.width / 2;
+            const y = live ? r.bottom - 22 : r.top + r.height / 2;
+            for (const dx of [-21.5, 0, 21.5]) for (const dy of [-21.5, 0, 21.5]) {
+                if (!button.contains(document.elementFromPoint(x + dx, y + dy)))
+                    throw new Error(`${button.id || button.className} misses part of its 44px target at ${dx},${dy}`);
+            }
+        }
+    }, selector);
+}
+
+/** A long picker translation or session total must never erase the symbol or entry price. */
+async function assertChartCaptions(page) {
+    await page.evaluate(() => {
+        const coin = document.querySelector(".market-tab.on .market-tab-coin");
+        const entry = document.querySelector(".trade-position > :first-child");
+        if (coin.clientWidth < Math.min(coin.scrollWidth, 2 * parseFloat(getComputedStyle(coin).fontSize)))
+            throw new Error(`active symbol has only ${coin.clientWidth}px`);
+        if (entry.scrollWidth > entry.clientWidth || entry.scrollHeight > entry.clientHeight)
+            throw new Error(`clipped position: ${entry.textContent} in ${entry.clientWidth}px`);
+    });
+    await assertChartTargets(page, ".app-header .icon-btn:not([hidden])");
+}
+
 /** The top bar: one row, every control inside the screen, nothing over anything. */
 async function assertTopBar(page) {
     const bar = await page.evaluate(() => {
@@ -1335,6 +1366,7 @@ async function assertChartPans(page) {
         })(),
     }));
     if (state.follow !== "0" || !state.live) throw new Error(`a drag must pan the chart and bring up LIVE: ${JSON.stringify(state)}`);
+    await assertChartTargets(page, ".plot-live");
 }
 // `ready`: wait until the market read armed the trade buttons (an older host never does).
 const openChartTab = async (p, ready = true) => {
@@ -1428,6 +1460,7 @@ const TRADE_SCREENS = [
         await assertNoOverlays(p);
         await assertTopBar(p);
         await p.waitForSelector(".trade-position .trade-session.pos");
+        await assertChartCaptions(p);
         const actions = await p.evaluate(() => [...document.querySelectorAll("#coin-view .trade-btn:not([hidden])")].map((b) => b.dataset.trade));
         if (actions.join() !== "long,short,split,join,take,cancel,panic") throw new Error(`wrong futures row: ${actions}`);
         if (await p.isVisible(".plot-live")) throw new Error("LIVE must stay hidden on the live edge");
@@ -3166,6 +3199,78 @@ const toastText = (page) => page.evaluate(() => {
 });
 const cmdLines = (page) => page.evaluate(() => window.previewCmdLines || []);
 
+/** The complete selected chip must fit inside the scrollable part of the market row. */
+function selectedMarketVisible() {
+    const tab = document.querySelector(".market-tab.on");
+    const visible = tab.parentNode.getBoundingClientRect();
+    const active = tab.getBoundingClientRect();
+    return active.left >= visible.left - 1 && active.right <= visible.right + 1;
+}
+
+/** Switching or resizing markets must preserve the visible target and invalidate stale holds. */
+async function checkMarketSwitch(open, log, sent, expect) {
+    // Narrow the strip without moving the timeframes, then rotate with a manual offset.
+    const { page, context } = await open({}, true, {
+        clock: true,
+        beforeGoto: (p) => p.addInitScript(() => {
+            const tabs = ["XBETA", "XGAMMA", "XDELTA", "XEPSILON", "XZETA"].map((n, i) =>
+                ({ c: 1001 + i, m: n + "USDT", n, f: false }));
+            localStorage.setItem("mt_chart_tabs", JSON.stringify(tabs));
+        }),
+    });
+    // Let ResizeObserver place the rows before reading offsets, even on a busy renderer.
+    const resizeChart = async (width, height, rows = "top") => {
+        await page.setViewportSize({ width, height });
+        await page.waitForFunction(([w, h, layout]) => innerWidth === w && innerHeight === h
+            && document.querySelector(".chart-screen").dataset.rows === layout, [width, height, rows]);
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    };
+    await resizeChart(820, 1180);
+    await resizeChart(360, 780);
+    expect(await page.evaluate(selectedMarketVisible), "narrowing the chart must reveal the active market");
+    // Leave the active tab visible but away from the edge it would snap to on re-selection.
+    await resizeChart(610, 780);
+    await page.evaluate(() => document.querySelectorAll(".market-tab-open")[2].click());
+    await settle(page);
+    const offset = await page.evaluate(() => (document.querySelector(".market-list").scrollLeft = 100));
+    await settle(page);
+    expect(await page.evaluate(selectedMarketVisible), "the active chip must fit at the manual offset");
+    await resizeChart(780, 360, "aside");
+    expect(await page.isVisible(".chart-side"), "rotation must exercise the side panel");
+    await resizeChart(610, 780);
+    expect(await page.evaluate(() => document.querySelector(".market-list").scrollLeft) === offset,
+        "rotating back must preserve the horizontal market scroll");
+    // The old button never receives pointerup after the second finger replaces its market.
+    for (const kind of ["cancel", "panic"]) {
+        await page.evaluate(() => document.querySelector(".market-tab:last-child .market-tab-open").click());
+        await page.waitForSelector('[data-trade="long"]:not([disabled])');
+        log.sent.length = 0;
+        await pointerAt(page, `[data-trade="${kind}"]`, "pointerdown", 1);
+        await page.evaluate(() => document.querySelector(".market-tab-open").click());
+        await page.waitForSelector('[data-trade="buy"]:not([disabled])');
+        await page.clock.fastForward(700);
+        await settle(page);
+        expect(!sent("/api/panic").length && !sent("/api/chart/cancel_buys").length,
+            `${kind} must not fire after switching market and core`);
+    }
+    await context.close();
+    for (const status of [503, 504]) {
+        const hold = await open({ "/api/panic": () => ({ status, body: {} }) }, true, { clock: true });
+        log.sent.length = 0;
+        const errorsFrom = log.errors.length;
+        await pointerAt(hold.page, '[data-trade="panic"]', "pointerdown", 1);
+        await hold.page.clock.fastForward(700);
+        await settle(hold.page);
+        await hold.page.clock.fastForward(1200);
+        await settle(hold.page);
+        expect(sent("/api/panic").length === 1, `one Panic hold must send once even on a ${status}`);
+        await hold.context.close();
+        // Chrome logs the deliberately failed response. Keep all other page errors.
+        const expected = log.errors.findIndex((e, i) => i >= errorsFrom && e.includes("status of " + status));
+        if (expected !== -1) log.errors.splice(expected, 1);
+    }
+}
+
 // Trading from the chart: what each gesture sends, exactly once, and what it never sends.
 async function tradeInteractions(browser, html, texts) {
     const failures = [];
@@ -3391,6 +3496,8 @@ async function tradeInteractions(browser, html, texts) {
     expect((await toastText(page)) === texts.mini_trade_checking, "a late reply starts checking what became of it");
     await context.close();
 
+    await checkMarketSwitch(open, log, sent, expect);
+
     // The picker: a search on the tab's own core, a spot result opens a tab with Buy and no Short.
     const pickerCores = fixture("cores");
     ({ page, context } = await open({ "/api/cores": { ...pickerCores, cores: [{ ...pickerCores.cores[0], id: COIN.core, name: "CORE_A" }, ...pickerCores.cores] } }));
@@ -3405,13 +3512,7 @@ async function tradeInteractions(browser, html, texts) {
     await page.click('[data-picker-market="XBETAUSDT"]');
     await page.waitForSelector('[data-market-tab="1001|XBETAUSDT"].market-tab.on');
     await page.waitForSelector('[data-trade="buy"]:not([hidden]):not([disabled])');
-    const marketVisible = await page.evaluate(() => {
-        const tab = document.querySelector(".market-tab.on");
-        const visible = tab.parentNode.getBoundingClientRect();
-        const active = tab.getBoundingClientRect();
-        return active.left >= visible.left - 1 && active.right <= visible.right + 1;
-    });
-    expect(marketVisible, "the selected market must remain visible beside the timeframes");
+    expect(await page.evaluate(selectedMarketVisible), "the selected market must remain visible beside the timeframes");
     // Browsing another chip must survive a resize and a refresh of the same selection.
     await page.evaluate(() => { document.querySelector(".market-list").scrollLeft = 0; });
     await page.setViewportSize({ width: 365, height: 780 });

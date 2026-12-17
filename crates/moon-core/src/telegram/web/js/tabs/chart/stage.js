@@ -32,6 +32,9 @@ let tradeStage = null;
 
 let tradeButtons = {};
 
+// A tab can be hidden or replaced before the held button receives pointerup.
+let cancelHold = null;
+
 // The core the chart trades on: its name and balance, in the price row.
 let chartCoreBox = null;
 
@@ -228,14 +231,16 @@ export function paintTradeBusy() {
     if (tradePanelBox) tradePanelBox.classList.toggle("busy", tradeBusy);
 }
 
-/** Forget the armed side button without painting: a new market view mounts its own buttons. */
+/** Clear gestures without painting when a new market mounts its own buttons. */
 export function releaseArm() {
+    if (cancelHold) cancelHold();
     tradeArm = null;
     tradeArmSticky = false;
 }
 
-/** Let go of any armed side button. */
+/** Cancel the current hold and let go of any armed side button. */
 export function disarmTrade() {
+    if (cancelHold) cancelHold();
     if (!tradeArm && !tradeArmSticky) return;
     tradeArm = null;
     tradeArmSticky = false;
@@ -325,7 +330,7 @@ function sideButton(kind, label) {
 
 /**
  * A dangerous button: it fires only after DANGER_HOLD_MS held, a ring filling meanwhile;
- * lifting earlier does nothing. Holding Enter or Space works the same way.
+ * lifting earlier does nothing. Pointer and keyboard holds belong to the starting market.
  */
 function holdButton(kind, label, fullLabel, fire) {
     var b = button("trade-btn hold-btn", label, function () {});
@@ -334,29 +339,44 @@ function holdButton(kind, label, fullLabel, fire) {
     b.setAttribute("aria-label", fullLabel + " · " + tr("mini_trade_hold_note"));
     var started = 0;
     var frame = null;
+    var target = null;
+    /** A removed button can miss release, and must never complete on another market. */
     function step() {
         frame = null;
-        if (!started) return;
+        var t = activeTab();
+        if (!target || !b.isConnected || b.disabled || b.hidden || !t || t.c !== target.core || t.m !== target.market) {
+            end();
+            return;
+        }
         var share = Math.min(1, (Date.now() - started) / DANGER_HOLD_MS);
         b.style.setProperty("--hold", share.toFixed(3));
         if (share < 1) {
             frame = requestAnimationFrame(step);
             return;
         }
-        started = 0;
-        b.style.setProperty("--hold", "0");
+        var held = target;
+        end();
         hapticImpact("heavy");
-        fire();
+        fire(held);
     }
+    /** Remember the wire identifiers before starting the timer. */
     function begin() {
-        if (b.disabled || started) return;
+        var t = activeTab();
+        if (!t || b.disabled || target) return;
+        if (cancelHold) cancelHold();
+        cancelHold = end;
+        target = { core: t.c, market: t.m };
         started = Date.now();
+        document.addEventListener("visibilitychange", end);
         hapticSelection();
         frame = requestAnimationFrame(step);
     }
+    /** Drop the pending frame and its target together, including on loss of capture. */
     function end() {
-        started = 0;
-        if (frame) cancelAnimationFrame(frame);
+        if (cancelHold === end) cancelHold = null;
+        document.removeEventListener("visibilitychange", end);
+        target = null;
+        if (frame !== null) cancelAnimationFrame(frame);
         frame = null;
         b.style.setProperty("--hold", "0");
     }
@@ -367,6 +387,7 @@ function holdButton(kind, label, fullLabel, fire) {
     });
     b.addEventListener("pointerup", end);
     b.addEventListener("pointercancel", end);
+    b.addEventListener("lostpointercapture", end);
     b.addEventListener("keydown", function (e) {
         if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
             e.preventDefault();
@@ -394,9 +415,8 @@ export function mountTradeStage(view) {
         split: tapButton("split", "Split"),
         join: tapButton("join", "Join"),
         take: sideButton("take", tr("mini_trade_take_btn")),
-        cancel: holdButton("cancel", "Cancel", "Cancel Buy", function () {
-            var t = activeTab();
-            if (t) sendChartWrite("/api/chart/cancel_buys", { core: t.c, market: t.m });
+        cancel: holdButton("cancel", "Cancel", "Cancel Buy", function (target) {
+            sendChartWrite("/api/chart/cancel_buys", target);
         }),
         panic: holdButton("panic", "Panic", "Panic Sell", sendPanic)
     };
