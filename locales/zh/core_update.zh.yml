@@ -68,7 +68,7 @@ core_update.notice.none: "没有任何内核加入队列：%{reasons}。"
 core_update.notice.partial: "已排队：%{n}；跳过：%{reasons}。"
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "全部更新到正式版"
-core_update.fleet.behind_none: "没有内核落后于你的内核及它们下载的正式版"
+core_update.fleet.behind_none: "没有内核为自身下载了更新的正式版"
 core_update.fleet.behind_blocked: "落后的内核正在更新、不在线或未被选择"
 core_update.fleet.named: "更新到指定版本…"
 core_update.confirm.title: "更新内核"

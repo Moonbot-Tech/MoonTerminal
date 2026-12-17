@@ -536,8 +536,8 @@ pub(super) fn level_color(level: LoadLevel, palette: MoonPalette) -> u32 {
     }
 }
 
-/// The panel's colour-only "look at this" mark, shared by the API notice band and the
-/// behind-the-fleet build. NOT a triangle: a triangle means an engine episode.
+/// The panel's colour-only "look at this" mark, shared by the API notice band and a build whose
+/// core offers a newer release of its own. NOT a triangle: a triangle means an engine episode.
 ///
 /// BLUE, deliberately, and NOT amber. Amber already carries one meaning throughout this panel --
 /// something is wrong RIGHT NOW -- across five call sites: the dock-tab warning badge (`mod.rs`),
@@ -572,15 +572,15 @@ pub(super) fn card_attention_color(p: MoonPalette) -> u32 {
     p.amber
 }
 
-/// Colour for a reported-build cell: [`notice_color`] when this build is behind the fleet's
-/// newest, `text_soft` for a build that is current, `text_muted` for absence or disagreement.
+/// Colour for a reported-build cell: [`notice_color`] when its core offers a newer release of its
+/// own, `text_soft` for a build that is current, `text_muted` for absence or disagreement.
 ///
 /// `behind` can only be true where a build was actually reported, so the notice colour can
 /// never paint an absence -- but the order here makes that structural rather than merely true
 /// today.
 ///
 /// Args:
-///     behind: Whether this cell's build is behind the fleet's newest running or prepared build.
+///     behind: Whether this cell's core offers a newer release of its own.
 ///     reported: Whether there is a build to show at all.
 ///     p: Active Moon palette.
 ///
@@ -597,48 +597,28 @@ pub(super) fn version_color(behind: bool, reported: bool, p: MoonPalette) -> u32
     }
 }
 
-/// Hover text for a per-core reported build that is behind the fleet's newest basis.
+/// Hover text for a reported build whose core offers a newer release of its own.
+///
+/// Names only that core's own prepared release. The hovers that named another core's download
+/// or the fleet's newest build went with the fleet-wide basis (developer's decision of
+/// 2026-12-17): a neighbour's number is not something this core can install.
 ///
 /// Args:
 ///     have: This core's own reported build, when it has one.
-///     suffix: The letter reported with `have`. The newest build stays a bare number.
-///     newest: The newest running or prepared build across the fleet.
-///     prepared: This core's own prepared release, when reported.
-///     fleet_prepared: Highest confirmed prepared release anywhere in the fleet.
+///     suffix: The letter reported with `have`. The offered release stays a bare number.
+///     offered: The release this core prepared (`CoreStatusRow::version_behind`).
 ///
 /// Returns:
-///     Localized hover text naming this build and the relevant prepared or running release.
+///     Localized hover text naming the prepared release and the running build.
 pub(super) fn version_behind_tooltip(
     have: Option<u32>,
     suffix: Option<&str>,
-    newest: u32,
-    prepared: Option<u32>,
-    fleet_prepared: Option<u32>,
+    offered: u32,
 ) -> String {
-    let own_prepared = prepared
-        .filter(|prepared| *prepared > 0 && have.is_some_and(|running| *prepared > running));
-    if let Some(prepared) = own_prepared {
-        return t!(
-            "core_status.version_prepared",
-            prepared = moon_core::util::fmt::core_build(prepared),
-            have = version_text(have, suffix)
-        )
-        .to_string();
-    }
-    if let Some(prepared) = fleet_prepared
-        .filter(|prepared| *prepared > 0 && have.is_some_and(|running| *prepared > running))
-    {
-        return t!(
-            "core_status.version_behind_prepared",
-            have = version_text(have, suffix),
-            newest = moon_core::util::fmt::core_build(prepared)
-        )
-        .to_string();
-    }
     t!(
-        "core_status.version_behind",
-        have = version_text(have, suffix),
-        newest = moon_core::util::fmt::core_build(newest)
+        "core_status.version_prepared",
+        prepared = moon_core::util::fmt::core_build(offered),
+        have = version_text(have, suffix)
     )
     .to_string()
 }

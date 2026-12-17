@@ -44,8 +44,6 @@ fn core(id: CoreId) -> CoreStatusRow {
         server_version: None,
         server_version_suffix: None,
         version_behind: None,
-        prepared_release_version: None,
-        fleet_prepared_version: None,
         update: None,
         restarting: false,
         moon_streamer: Default::default(),
@@ -114,25 +112,28 @@ fn card_core_order_follows_the_cards() {
     assert_eq!(names, ["Warn", "Server 2", "Server 10"]);
 }
 
-/// A server card uses the same release-aware hover as a Flat version cell, including a prepared
-/// release that is lower than another core's running build but newer than this server's build.
+/// A server card uses the same own-release hover as a Flat version cell: the release its cores
+/// offer, beside the build they agree on. A server none of whose cores offers a release has no
+/// hover at all.
 #[test]
-fn server_tooltip_names_the_other_cores_prepared_release() {
+fn server_tooltip_names_its_own_cores_release() {
     let _locale = crate::test_locale::force("en");
     let mut group = server("Server 1", 1, false);
     group.version = GroupVersion::Uniform {
         number: 773,
         suffix: Some("N6".to_string()),
     };
-    group.version_behind = Some((773, 775));
-    group.cores[0].server_version = Some(773);
-    group.cores[0].server_version_suffix = Some("N6".to_string());
-    group.cores[0].prepared_release_version = None;
-    group.cores[0].fleet_prepared_version = Some(774);
+    group.version_behind = Some((773, 774));
 
     assert_eq!(
         server_version_tooltip(&group, &group_build_parts(&group.version)).as_deref(),
-        Some("Outdated build: 7.73 N6. Your other cores have already downloaded release 7.74")
+        Some("Release 7.74 is downloaded for this core; currently 7.73 N6")
+    );
+
+    group.version_behind = None;
+    assert_eq!(
+        server_version_tooltip(&group, &group_build_parts(&group.version)),
+        None
     );
 }
 

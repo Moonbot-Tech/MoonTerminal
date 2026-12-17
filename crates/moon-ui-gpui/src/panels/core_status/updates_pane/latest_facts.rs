@@ -1,6 +1,7 @@
 //! GPUI-free facts for the release and test-build lines above Updates.
 //!
-//! Release discovery is fleet-wide. Test builds are folded from the panel's visible cores once
+//! The release line gathers what each core offers of its own across the fleet; it never compares
+//! one core's build with another's. Test builds are folded from the panel's visible cores once
 //! per snapshot; a render only turns each offer into its row.
 
 use std::rc::Rc;
@@ -8,12 +9,12 @@ use std::rc::Rc;
 use moon_core::feed::CoreTestBuild;
 use moon_core::session::CoreId;
 
-/// The highest release downloaded by a core that is running something older.
+/// The highest release a core offers of its own, and how many cores offer exactly it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::panels::core_status) struct ReleaseLine {
     /// MoonBot build number in the wire's `version * 100` form.
     pub(in crate::panels::core_status) version: u32,
-    /// Cores whose own prepared package is this release and is newer than their running build.
+    /// Cores whose own offer (`SessionManager::core_release_offer`) is this release.
     pub(in crate::panels::core_status) downloaded: usize,
 }
 
@@ -94,26 +95,21 @@ pub(in crate::panels::core_status) struct LatestFacts {
     pub(in crate::panels::core_status) tests: Vec<TestBuildLine>,
 }
 
-/// Fold prepared packages into the single release line.
+/// Fold the cores' own release offers into the single release line.
 ///
-/// `Some(0)` and `None` are unknown, a package only counts against its own core's running build,
-/// and only cores meeting that same rule at the highest version contribute to the count.
+/// The offers come from `SessionManager::core_release_offer`, the one owner of the rule, so this
+/// only picks the highest and counts the cores that offer exactly it.
 ///
 /// Args:
-///     cores: Per-core `(running build, prepared release)` pairs from the whole fleet.
+///     offers: Per-core release offers from the whole fleet; `None` offers nothing.
 ///
 /// Returns:
-///     The highest qualifying release and its downloaded-core count.
+///     The highest offered release and how many cores offer it.
 pub(in crate::panels::core_status) fn release_line(
-    cores: impl IntoIterator<Item = (Option<u32>, Option<u32>)>,
+    offers: impl IntoIterator<Item = Option<u32>>,
 ) -> Option<ReleaseLine> {
     let mut newest: Option<(u32, usize)> = None;
-    for (running, prepared) in cores {
-        let Some(prepared) = prepared
-            .filter(|prepared| *prepared > 0 && running.is_some_and(|running| *prepared > running))
-        else {
-            continue;
-        };
+    for prepared in offers.into_iter().flatten() {
         match &mut newest {
             Some((version, count)) if *version == prepared => *count += 1,
             Some((version, count)) if *version < prepared => {

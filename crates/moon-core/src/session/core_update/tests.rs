@@ -837,39 +837,72 @@ fn a_build_letter_does_not_put_a_core_behind() {
     insert_core(&mut manager, 2, release);
 
     assert!(manager.cores_behind().is_empty());
-    assert_eq!(manager.fleet_newest_version(), Some(771));
 }
 
-/// Prepared releases join the fleet maximum: every running build below one is behind, including
-/// the core that downloaded it. Excluding that release would leave the badge and update plan blind
-/// to the package the Updates page is meant to surface.
+/// A Windows core on 7.76 and a Linux core on 7.75, both reporting `Some(0)`: neither has a
+/// package ready, so nobody is offered anything. The old fleet maximum put the Linux core behind
+/// the Windows core's running build, which it cannot install.
 #[test]
-fn prepared_releases_join_the_fleet_newest_basis() {
+fn a_neighbours_newer_build_offers_nothing() {
     let mut manager = manager();
     insert_core(
         &mut manager,
         1,
-        release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 1)), 771, None),
+        release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 1)), 776, Some(0)),
     );
     insert_core(
         &mut manager,
         2,
-        release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 2)), 772, Some(774)),
+        release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 2)), 775, Some(0)),
     );
+
+    assert!(manager.cores_behind().is_empty());
+    assert_eq!(manager.core_release_offer(1), None);
+    assert_eq!(manager.core_release_offer(2), None);
+}
+
+/// The Linux core reports 7.77 prepared: only it is offered 7.77, the Windows core on 7.76 with
+/// nothing prepared is not, and "Update the cores behind" queues exactly that number for it.
+#[test]
+fn only_the_core_that_prepared_a_release_is_offered_it() {
+    let mut manager = manager();
+    let windows = IpAddr::V4(Ipv4Addr::new(10, 1, 0, 1));
+    let linux = IpAddr::V4(Ipv4Addr::new(10, 1, 0, 2));
+    ready_core_on_build(&mut manager, 1, windows, "");
+    ready_core_on_build(&mut manager, 2, linux, "");
+    insert_core(&mut manager, 1, release_core(windows, 776, Some(0)));
+    insert_core(&mut manager, 2, release_core(linux, 775, Some(777)));
+
+    assert_eq!(manager.cores_behind(), vec![2]);
+    assert_eq!(manager.core_release_offer(1), None);
+    assert_eq!(manager.core_release_offer(2), Some(777));
+
+    let report = manager.enqueue_offered_releases(&[1, 2], 10);
+    assert_eq!((report.accepted, report.skipped_current), (1, 1));
+    assert!(manager.core_update_phase(1).is_none());
+    assert_eq!(
+        manager.last_update_target(2),
+        Some(UpdateTarget::ReleaseVersion(777))
+    );
+}
+
+/// A prepared release from a runtime state the core has not confirmed is no data: no offer, even
+/// when it is newer than the running build.
+#[test]
+fn an_unconfirmed_prepared_release_offers_nothing() {
+    let mut manager = manager();
+    let mut unconfirmed = release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 1)), 775, Some(777));
+    unconfirmed.runtime_state_confirmed = false;
+    insert_core(&mut manager, 1, unconfirmed);
     insert_core(
         &mut manager,
-        3,
-        release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 3)), 773, Some(0)),
+        2,
+        release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 2)), 775, None),
     );
-    let mut replaced = release_core(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 4)), 770, Some(799));
-    replaced.runtime_state_confirmed = false;
-    insert_core(&mut manager, 4, replaced);
 
-    assert_eq!(manager.fleet_newest_version(), Some(774));
-    assert_eq!(manager.fleet_prepared_release_version(), Some(774));
-    let mut behind = manager.cores_behind();
-    behind.sort_unstable();
-    assert_eq!(behind, vec![1, 2, 3, 4]);
+    assert!(manager.cores_behind().is_empty());
+    assert_eq!(manager.core_release_offer(1), None);
+    assert_eq!(manager.core_release_offer(2), None);
 }
 
 /// `core_updates.json` rows written before the letter fields still load, with those fields absent.

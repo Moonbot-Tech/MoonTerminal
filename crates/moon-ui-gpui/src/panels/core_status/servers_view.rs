@@ -243,40 +243,21 @@ pub(super) fn ordered_server_grid(
 /// Resolve a server card's release-aware build tooltip.
 ///
 /// Args:
-///     group: Aggregated uniform build and its member cores' prepared-release facts.
+///     group: Aggregated uniform build and the newest release its cores offer.
 ///     parts: The same split build the server card binds for presentation.
 ///
 /// Returns:
-///     The same own/other prepared or running-build hover as a Flat version cell, or `None` when
-///     the group has no single reported build behind the fleet basis.
+///     The same own-release hover as a Flat version cell, or `None` when the group has no single
+///     reported build or none of its cores offers a release of its own.
 pub(super) fn server_version_tooltip(
     group: &ServerStatusGroup,
     parts: &BuildParts,
 ) -> Option<String> {
-    let (have, newest) = group.version_behind?;
-    let suffix = parts.tag.as_deref();
-    let prepared = group
-        .cores
-        .iter()
-        .filter_map(|core| {
-            core.prepared_release_version.filter(|prepared| {
-                *prepared > 0
-                    && core
-                        .server_version
-                        .is_some_and(|running| *prepared > running)
-            })
-        })
-        .max();
-    let fleet_prepared = group
-        .cores
-        .iter()
-        .find_map(|core| core.fleet_prepared_version);
+    let (have, offered) = group.version_behind?;
     Some(version_behind_tooltip(
         Some(have),
-        suffix,
-        newest,
-        prepared,
-        fleet_prepared,
+        parts.tag.as_deref(),
+        offered,
     ))
 }
 

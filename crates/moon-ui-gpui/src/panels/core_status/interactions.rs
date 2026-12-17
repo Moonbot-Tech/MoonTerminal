@@ -30,7 +30,7 @@ use rust_i18n::t;
 pub(super) enum FleetUpdateKind {
     /// Every offerable core in the panel's scope, or in its selection.
     All,
-    /// Only those behind the fleet's newest running or prepared build.
+    /// Only those that offer a newer release of their own, each to that release.
     Behind,
     /// Every offerable core, to a build name the operator types inside the confirm.
     Named,
@@ -100,7 +100,7 @@ pub(super) fn updates_scope_ids(
     }
 }
 
-/// How many scoped cores reported a build behind the fleet's newest.
+/// How many scoped cores offer a newer release of their own.
 ///
 /// The same predicate as the version health chip: `version_behind` is set only for a reported
 /// build that is behind.
@@ -776,11 +776,11 @@ impl CoreStatusView {
     ///
     /// Eligibility is read from public session data rather than the private
     /// `SessionManager::eligible` gate it mirrors; an exact match to that gate is not the point,
-    /// wording the question honestly before the press is. `cores_behind` stays STORE-WIDE and is
-    /// intersected here, so two differently scoped panels still agree about which cores are stale.
+    /// wording the question honestly before the press is. `cores_behind` judges every core against
+    /// its own prepared release only and is intersected here with what the panel shows.
     ///
     /// Args:
-    ///     only_behind: Whether to keep only cores behind the fleet's newest running or prepared build.
+    ///     only_behind: Whether to keep only cores that offer a newer release of their own.
     ///     visible: Cores the presentation is drawing, resolved once per frame by the caller.
     ///     cx: Application context used to read the backend snapshot.
     ///
@@ -1501,6 +1501,17 @@ impl CoreStatusView {
                                             );
                                         }
                                         if still.is_empty() {
+                                            return;
+                                        }
+                                        // The cores behind each take the release THEY offer,
+                                        // never one shared target.
+                                        if kind == FleetUpdateKind::Behind {
+                                            core_update::update_behind(
+                                                &confirm_backend,
+                                                &still,
+                                                window,
+                                                cx,
+                                            );
                                             return;
                                         }
                                         core_update::update_scope(

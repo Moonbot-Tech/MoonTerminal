@@ -61,7 +61,7 @@ impl Render for UpdatesFlowProbe {
             true,
             false,
             "",
-            up_to_date("7.74", p, cx).into_any_element(),
+            up_to_date(p, cx).into_any_element(),
             WeakEntity::<CoreStatusView>::new_invalid(),
             p,
             cx,
@@ -245,7 +245,7 @@ fn latest_header_keeps_updates_flow_in_every_locale(cx: &mut gpui::TestAppContex
                 shares: vec![VersionShare {
                     parts: presentation::build_parts(Some(774), None),
                     cores: 1,
-                    newest: true,
+                    offered: false,
                 }],
             });
             layout_fixture::draw(&mut visual);

@@ -35,14 +35,11 @@ core_status.mode.problems_short: "Пробл."
 core_status.mode.warnings_short: "Трив."
 core_status.mode.updates_short: "Он."
 core_status.updates.behind_n: "Оновити відстаючі до релізу (%{n})"
-core_status.updates.legend_newest_one: "%{build} — %{n} ядро (найновіша)"
-core_status.updates.legend_newest_few: "%{build} — %{n} ядра (найновіша)"
-core_status.updates.legend_newest_many: "%{build} — %{n} ядер (найновіша)"
 core_status.updates.legend_build_one: "%{build} — %{n} ядро"
 core_status.updates.legend_build_few: "%{build} — %{n} ядра"
 core_status.updates.legend_build_many: "%{build} — %{n} ядер"
-core_status.updates.up_to_date_title: "Усі ядра на найновішій збірці"
-core_status.updates.up_to_date_body: "%{build} — найновіша серед ваших ядер."
+core_status.updates.up_to_date_title: "Готових оновлень немає"
+core_status.updates.up_to_date_body: "Жодне ядро в цьому списку не завантажило реліз, новіший за збірку, на якій працює."
 core_status.updates.hint: "Оновлення йде по одному серверу за раз; ядро перезапускається ~20 с."
 core_status.updates.latest.release: "Реліз"
 core_status.updates.latest.test: "Тестова"
@@ -118,13 +115,10 @@ core_status.col.ping_exch: "Пінг біржі"
 # they would never legitimately differ, and two identical values are one translator edit away
 # from disagreeing. `core_status.col.startup` is shared the same way.
 core_status.col.version: "Moonbot"
-# Hover on a Moonbot cell whose core runs an older build than the newest one currently reported
-# across the user's cores. The reference is the FLEET, not a release feed: the terminal asks no
-# server what the latest Moonbot is. Both numbers arrive as typed builds and are dotted by
-# `util::fmt::core_build` at the call site.
-core_status.version_behind: "Збірка Moonbot застаріла: %{have}. Найновіша серед ваших ядер — %{newest}"
+# Hover on a Moonbot cell whose core offers a newer release of its own: the package its own
+# updater prepared is newer than the build it runs. Never another core's number. Both numbers
+# arrive as typed builds and are dotted by `util::fmt::core_build` at the call site.
 core_status.version_prepared: "Для ядра завантажено реліз %{prepared}, зараз %{have}"
-core_status.version_behind_prepared: "Збірка застаріла: %{have}. Інші ваші ядра вже завантажили реліз %{newest}"
 core_status.col.api_key: "API (дн)"
 # Hover for the infinity glyph this column prints for a key with no expiry date. The glyph itself
 # lives in `presentation.rs` (locales/README.md keeps glyphs out of translated values), so this is

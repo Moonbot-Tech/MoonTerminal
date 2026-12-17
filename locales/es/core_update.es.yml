@@ -68,7 +68,7 @@ core_update.notice.none: "No se puso nada en cola: %{reasons}."
 core_update.notice.partial: "En cola: %{n}; omitidos: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Actualizar todo al lanzamiento"
-core_update.fleet.behind_none: "Ningún núcleo está por detrás de tus núcleos ni de los lanzamientos que han descargado"
+core_update.fleet.behind_none: "Ningún núcleo tiene descargado un lanzamiento más nuevo para sí mismo"
 core_update.fleet.behind_blocked: "Los núcleos atrasados ya se están actualizando, no están conectados o no están seleccionados"
 core_update.fleet.named: "A una build…"
 core_update.confirm.title: "Actualizar núcleos"

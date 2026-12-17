@@ -114,8 +114,6 @@ fn core(name: &str, version: Option<u32>, suffix: Option<&str>) -> CoreStatusRow
         server_version: version,
         server_version_suffix: suffix.map(str::to_string),
         version_behind: None,
-        prepared_release_version: None,
-        fleet_prepared_version: None,
         update: None,
         restarting: false,
         moon_streamer: Default::default(),
@@ -123,9 +121,10 @@ fn core(name: &str, version: Option<u32>, suffix: Option<&str>) -> CoreStatusRow
 }
 
 /// Shares have to add up to the fleet. A dropped core, or an unknown bucket that is not last,
-/// makes the bar show a different population than the table.
+/// makes the bar show a different population than the table. A lower build whose core offers
+/// nothing is not marked: slices are never ranked against each other.
 #[test]
-fn version_shares_sum_to_the_rows_and_only_the_top_build_is_newest() {
+fn version_shares_sum_to_the_rows_and_mark_no_slice_without_an_offer() {
     let rows = [
         core("CORE-A1", Some(771), Some("R3")),
         core("CORE-A2", Some(771), Some("R3")),
@@ -143,21 +142,19 @@ fn version_shares_sum_to_the_rows_and_only_the_top_build_is_newest() {
     assert_eq!(shares[0].parts.number, "7.71");
     assert_eq!(shares[0].parts.tag.as_deref(), Some("R3"));
     assert_eq!(shares[0].cores, 3);
-    assert!(shares[0].newest);
     assert_eq!(shares[1].parts.number, "7.70");
     assert_eq!(shares[1].parts.tag, None);
     assert_eq!(shares[1].cores, 1);
-    assert!(!shares[1].newest);
     assert_eq!(shares[2].parts.number, "-");
     assert_eq!(shares[2].parts.tag, None);
     assert_eq!(shares[2].cores, 2);
-    assert!(!shares[2].newest);
+    assert!(shares.iter().all(|share| !share.offered));
 }
 
-/// A letter is not a newer build. Both slices on the highest number are newest, the bare
-/// number comes before the letter, and a missing letter is the same slice as a blank one.
+/// The bare number comes before the letter, and a missing letter is the same slice as a blank
+/// one.
 #[test]
-fn the_same_number_with_two_letters_is_one_newest_rank() {
+fn the_same_number_with_two_letters_orders_the_bare_build_first() {
     let rows = [
         core("CORE-A1", Some(771), Some("R3")),
         core("CORE-A2", Some(771), None),
@@ -169,11 +166,8 @@ fn the_same_number_with_two_letters_is_one_newest_rank() {
     assert_eq!(shares[0].parts.number, "7.71");
     assert_eq!(shares[0].parts.tag, None);
     assert_eq!(shares[0].cores, 2);
-    assert!(shares[0].newest);
     assert_eq!(shares[1].parts.tag.as_deref(), Some("R3"));
     assert_eq!(shares[1].cores, 1);
-    assert!(shares[1].newest);
-    assert!(!shares[2].newest);
 }
 
 /// No rows is an empty bar, not a fake unknown slice.
@@ -208,16 +202,22 @@ fn outcome_progress_follows_the_phase_index() {
     );
 }
 
-/// A scope whose only reported build is older than the fleet target it is behind must not
-/// paint that older slice as newest.
+/// The developer's example: Windows on 7.76 and Linux on 7.75 with nothing prepared mark no
+/// slice. Once Linux offers 7.77, only its slice is marked, not the Windows one. Mutation: rank
+/// slices against the highest build again; the 7.75 slice is marked with no offer.
 #[test]
-fn a_scope_behind_the_fleet_target_flags_no_slice_newest() {
-    let mut lagging = core("CORE-A1", Some(790), None);
-    lagging.version_behind = Some(800);
-    let shares = version_distribution(&[lagging]);
-    assert_eq!(shares.len(), 1);
-    assert_eq!(shares[0].parts.number, "7.90");
-    assert!(!shares[0].newest);
+fn only_a_slice_whose_core_offers_a_release_is_marked() {
+    let windows = core("CORE-W", Some(776), None);
+    let mut linux = core("CORE-L", Some(775), None);
+    let shares = version_distribution(&[windows.clone(), linux.clone()]);
+    assert!(shares.iter().all(|share| !share.offered));
+
+    linux.version_behind = Some(777);
+    let shares = version_distribution(&[windows, linux]);
+    assert_eq!(shares[0].parts.number, "7.76");
+    assert!(!shares[0].offered);
+    assert_eq!(shares[1].parts.number, "7.75");
+    assert!(shares[1].offered);
 }
 
 /// The production outcome cell, which is the progress fallback at 220 by 25.

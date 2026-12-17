@@ -68,7 +68,7 @@ core_update.notice.none: "Nothing was queued: %{reasons}."
 core_update.notice.partial: "Queued: %{n}; skipped: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Update all to release"
-core_update.fleet.behind_none: "No core is behind your cores and the releases they have downloaded"
+core_update.fleet.behind_none: "No core has a newer release of its own downloaded"
 core_update.fleet.behind_blocked: "Lagging cores are already updating, offline, or not selected"
 core_update.fleet.named: "To a build…"
 core_update.confirm.title: "Update cores"

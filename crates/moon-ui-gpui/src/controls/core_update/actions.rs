@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use gpui::{App, Entity, Window};
 use moon_core::feed::UpdateTarget;
-use moon_core::session::CoreId;
 use moon_core::session::core_update::{CoreUpdatePhase, UpdateEnqueueReport};
+use moon_core::session::{CoreId, SessionManager};
 use moon_ui::{MoonNotification, MoonWindowExt as _};
 use rust_i18n::t;
 
@@ -37,9 +37,54 @@ pub(crate) fn update_scope(
     window: &mut Window,
     app: &mut App,
 ) {
+    enqueue_and_report(backend, cores, window, app, |session, now_ms| {
+        session.enqueue_core_updates(cores, target, now_ms)
+    });
+}
+
+/// Enqueue every core in a scope for the release THAT core itself offers -- the press behind
+/// "Update the cores behind".
+///
+/// Each core gets its own number from `SessionManager::enqueue_offered_releases`, never one target
+/// for the whole batch: Windows, Linux and the windowed MoonBot release independently, so one
+/// core's release is not another's.
+///
+/// Args:
+///     backend: Shared terminal state.
+///     cores: The cores the operator confirmed.
+///     window: Window the press came from, where a refusal notice is shown.
+///     app: Application context used to reach the session.
+pub(crate) fn update_behind(
+    backend: &Entity<Backend>,
+    cores: &[CoreId],
+    window: &mut Window,
+    app: &mut App,
+) {
+    enqueue_and_report(backend, cores, window, app, |session, now_ms| {
+        session.enqueue_offered_releases(cores, now_ms)
+    });
+}
+
+/// Run one enqueue over a scope, log its counts and tell the operator when it queued nothing.
+///
+/// Shared by [`update_scope`] and [`update_behind`], so both presses log and notify alike.
+///
+/// Args:
+///     backend: Shared terminal state.
+///     cores: Every core the pressed control stands for, for the log line.
+///     window: Window the press came from, where a refusal notice is shown.
+///     app: Application context used to reach the session.
+///     enqueue: The session call that fills the queue, given the press's clock.
+fn enqueue_and_report(
+    backend: &Entity<Backend>,
+    cores: &[CoreId],
+    window: &mut Window,
+    app: &mut App,
+    enqueue: impl FnOnce(&mut SessionManager, i64) -> UpdateEnqueueReport,
+) {
     let report = backend.update(app, |backend, cx| {
         let now_ms = moon_core::util::now_unix_ms_i64();
-        let report = backend.session.enqueue_core_updates(cores, target, now_ms);
+        let report = enqueue(&mut backend.session, now_ms);
         log::info!(
             "update enqueue for {} core(s) in scope: {} accepted, {} skipped offline/unreachable, {} skipped already tracked, {} skipped already on the build",
             cores.len(),

@@ -265,8 +265,6 @@ fn row(
         server_version: Some(770),
         server_version_suffix: None,
         version_behind,
-        prepared_release_version: None,
-        fleet_prepared_version: None,
         update: None,
         restarting: false,
         moon_streamer: Default::default(),

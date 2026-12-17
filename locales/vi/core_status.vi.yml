@@ -36,14 +36,11 @@ core_status.mode.problems_short: "Sự cố"
 core_status.mode.warnings_short: "B.đ"
 core_status.mode.updates_short: "C.n"
 core_status.updates.behind_n: "Cập nhật các core đang chậm lên bản phát hành (%{n})"
-core_status.updates.legend_newest_one: "%{build} — %{n} core (mới nhất)"
-core_status.updates.legend_newest_few: "%{build} — %{n} core (mới nhất)"
-core_status.updates.legend_newest_many: "%{build} — %{n} core (mới nhất)"
 core_status.updates.legend_build_one: "%{build} — %{n} core"
 core_status.updates.legend_build_few: "%{build} — %{n} core"
 core_status.updates.legend_build_many: "%{build} — %{n} core"
-core_status.updates.up_to_date_title: "Mọi core đều ở bản dựng mới nhất"
-core_status.updates.up_to_date_body: "%{build} là bản mới nhất trong các core của bạn."
+core_status.updates.up_to_date_title: "Chưa có bản cập nhật sẵn sàng"
+core_status.updates.up_to_date_body: "Không core nào trong danh sách này đã tải bản phát hành mới hơn bản đang chạy."
 core_status.updates.hint: "Cập nhật chạy từng máy chủ một; core khởi động lại khoảng 20 giây."
 core_status.updates.latest.release: "Phát hành"
 core_status.updates.latest.test: "Thử nghiệm"
@@ -119,13 +116,10 @@ core_status.col.ping_exch: "Ping sàn"
 # they would never legitimately differ, and two identical values are one translator edit away
 # from disagreeing. `core_status.col.startup` is shared the same way.
 core_status.col.version: "Moonbot"
-# Hover on a Moonbot cell whose core runs an older build than the newest one currently reported
-# across the user's cores. The reference is the FLEET, not a release feed: the terminal asks no
-# server what the latest Moonbot is. Both numbers arrive as typed builds and are dotted by
-# `util::fmt::core_build` at the call site.
-core_status.version_behind: "Bản Moonbot cũ: %{have}. Bản mới nhất trong các core của bạn là %{newest}"
+# Hover on a Moonbot cell whose core offers a newer release of its own: the package its own
+# updater prepared is newer than the build it runs. Never another core's number. Both numbers
+# arrive as typed builds and are dotted by `util::fmt::core_build` at the call site.
 core_status.version_prepared: "Đã tải bản phát hành %{prepared} cho core này, hiện tại %{have}"
-core_status.version_behind_prepared: "Bản dựng đã cũ: %{have}. Các core khác của bạn đã tải bản phát hành %{newest}"
 core_status.col.api_key: "API (ngày)"
 # Hover for the infinity glyph this column prints for a key with no expiry date. The glyph itself
 # lives in `presentation.rs` (locales/README.md keeps glyphs out of translated values), so this is

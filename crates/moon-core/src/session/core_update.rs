@@ -247,67 +247,77 @@ impl SessionManager {
         summary
     }
 
-    /// Every core whose running build is older than the newest running or prepared build in the fleet.
+    /// Every core that offers a release of its own: [`Self::core_release_offer`] is `Some`.
     ///
-    /// Number only — a build letter never makes a core behind (user decision).
-    ///
-    /// Computes [`Self::fleet_newest_version`] internally rather than taking a caller-supplied
-    /// basis: an earlier draft took `newest` as a parameter, which let a caller hand this
-    /// selection a different comparison than the one the panel prints, defeating the whole point
-    /// of centralizing the calculation. No caller may select on any basis but this one.
+    /// The one "behind" predicate the highlight, the hints and "Update the cores behind" share.
+    /// Each core is judged against ITSELF only. This replaces the fleet-wide maximum of running
+    /// and prepared builds (#388, widened by #1636), which flagged a core behind whenever any other
+    /// core ran or had downloaded a newer number. Windows, Linux and the windowed MoonBot release
+    /// independently, so a neighbour's number says nothing about what this core can install; the
+    /// developer's decision of 2026-12-17 superseded the fleet basis. A build letter never makes a
+    /// core behind: only numbers are compared.
     pub fn cores_behind(&self) -> Vec<CoreId> {
-        let Some(newest) = self.fleet_newest_version() else {
-            return Vec::new();
-        };
         self.store
             .cores()
-            .filter_map(|(id, core)| core.server_version.map(|v| (id, v)))
-            .filter(|(_, v)| *v < newest)
+            .filter(|(_, core)| own_release_offer(core).is_some())
             .map(|(id, _)| id)
             .collect()
     }
 
-    /// The newest running or prepared MoonBot build reported anywhere in the fleet, from the STORE
-    /// and never from a scoped row set.
+    /// The release this core itself offers to install, or `None` when it offers nothing.
     ///
-    /// A panel scoped to a subset of the fleet must not compute a lower maximum and silently flag
-    /// nothing, and two Core Status panels with different scopes must not disagree about which
-    /// cores are stale -- so this is the one comparison basis, computed once, that both the queue
-    /// and every panel read. A prepared package counts because it is a concrete build a core has
-    /// already downloaded; `Some(0)` and `None` remain unknown and add nothing.
-    pub fn fleet_newest_version(&self) -> Option<u32> {
-        self.store
-            .cores()
-            .filter_map(|(_, core)| {
-                [
-                    core.server_version,
-                    core.runtime_state
-                        .filter(|_| core.runtime_state_confirmed)
-                        .and_then(|state| state.prepared_release_version)
-                        .filter(|version| *version > 0),
-                ]
-                .into_iter()
-                .flatten()
-                .max()
-            })
-            .max()
+    /// `Some` only when the core's runtime state is confirmed (`runtime_state_confirmed`) and the
+    /// release package its own updater prepared is newer than the build it runs: running 7.75 with
+    /// 7.76 prepared offers `776`. `Some(0)` means no package is ready yet, even if the release is
+    /// already out; `None` or an unconfirmed state means no data. Neither is ever filled in from
+    /// another core.
+    ///
+    /// Args:
+    ///     core: Core whose own offer to read.
+    ///
+    /// Returns:
+    ///     The offered release as `version * 100`, or `None`.
+    pub fn core_release_offer(&self, core: CoreId) -> Option<u32> {
+        self.store.core(core).and_then(own_release_offer)
     }
 
-    /// The highest nonzero prepared release reported by any core, for tooltip provenance only.
+    /// Enqueue each core for the release it itself offers, the press behind "Update the cores
+    /// behind".
     ///
-    /// This is not a second behind basis: [`Self::fleet_newest_version`] remains the single maximum
-    /// used for every lag decision. Comparing this value with that basis tells the UI whether it can
-    /// truthfully say that another core downloaded the release rather than merely runs it.
-    pub fn fleet_prepared_release_version(&self) -> Option<u32> {
-        self.store
-            .cores()
-            .filter_map(|(_, core)| {
-                core.runtime_state
-                    .filter(|_| core.runtime_state_confirmed)
-                    .and_then(|state| state.prepared_release_version)
-            })
-            .filter(|version| *version > 0)
-            .max()
+    /// Every core gets [`UpdateTarget::ReleaseVersion`] carrying its OWN
+    /// [`Self::core_release_offer`], read here at the press, so the queue's pre-send check and the
+    /// outcome both judge the number that very core offered. A core that offers nothing any more
+    /// is counted as `skipped_current`: it has nothing newer to install.
+    ///
+    /// Args:
+    ///     cores: Cores the operator confirmed.
+    ///     now_ms: Injected clock.
+    ///
+    /// Returns:
+    ///     The same typed counts [`Self::enqueue_core_updates`] returns, summed over the cores.
+    pub fn enqueue_offered_releases(
+        &mut self,
+        cores: &[CoreId],
+        now_ms: i64,
+    ) -> UpdateEnqueueReport {
+        let mut report = UpdateEnqueueReport::default();
+        for &core in cores {
+            if self.is_in_flight(core) {
+                report.skipped_already += 1;
+                continue;
+            }
+            let Some(offer) = self.core_release_offer(core) else {
+                report.skipped_current += 1;
+                continue;
+            };
+            let one =
+                self.enqueue_core_updates(&[core], UpdateTarget::ReleaseVersion(offer), now_ms);
+            report.accepted += one.accepted;
+            report.skipped_offline += one.skipped_offline;
+            report.skipped_already += one.skipped_already;
+            report.skipped_current += one.skipped_current;
+        }
+        report
     }
 
     /// Clear the stall flag on the lane this core belongs to, releasing its held siblings.
@@ -1410,6 +1420,25 @@ impl AddressedReport {
             Self::Unchanged | Self::Updated(_) => None,
         }
     }
+}
+
+/// The release one core offers from its own facts only; see
+/// [`SessionManager::core_release_offer`] for the rule.
+///
+/// `prepared > running` also excludes `Some(0)`, since a running build is never below zero. A core
+/// that reported no running build cannot be compared and offers nothing.
+///
+/// Args:
+///     data: The core's store entry.
+///
+/// Returns:
+///     The prepared release newer than the running build, or `None`.
+fn own_release_offer(data: &super::store::CoreData) -> Option<u32> {
+    let running = data.server_version?;
+    data.runtime_state
+        .filter(|_| data.runtime_state_confirmed)
+        .and_then(|state| state.prepared_release_version)
+        .filter(|prepared| *prepared > running)
 }
 
 /// Read what the core reported for one addressed request.

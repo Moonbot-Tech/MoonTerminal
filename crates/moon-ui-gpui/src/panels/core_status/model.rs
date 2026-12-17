@@ -79,14 +79,11 @@ pub(super) struct CoreStatusRow {
     /// named build. Empty is never folded into `None`. [`Self::version_behind`] reads the number
     /// only: a build letter never makes a core behind (user decision).
     pub(super) server_version_suffix: Option<String>,
-    /// The newest running or prepared build across the fleet when THIS core is behind it; `None` when it is
-    /// current, or when it reported nothing (an absence is never an age claim -- see
-    /// `server_version`).
+    /// The release THIS core offers to install (`SessionManager::core_release_offer`): its own
+    /// confirmed prepared package, newer than the build it runs. `None` when it offers nothing,
+    /// including when it reported nothing (an absence is never an age claim -- see
+    /// `server_version`). Never another core's number.
     pub(super) version_behind: Option<u32>,
-    /// Release package this core's own updater has prepared; zero and absence carry no release fact.
-    pub(super) prepared_release_version: Option<u32>,
-    /// Highest confirmed prepared release anywhere in the fleet, for release-aware tooltip text.
-    pub(super) fleet_prepared_version: Option<u32>,
     /// This core's current update-queue phase, or `None` if it has never been enqueued.
     pub(super) update: Option<CoreUpdatePhase>,
     /// A process restart this terminal asked for is under way (`CoreData::restart`): from the
@@ -268,23 +265,6 @@ pub(super) fn group_version(cores: &[CoreStatusRow]) -> GroupVersion {
     }
 }
 
-/// Newest fleet build when this core's number is strictly older, else `None`.
-///
-/// Number only: a build letter never makes a core behind (user decision). The letter is not
-/// an argument, so a named build on the fleet's newest number is current.
-///
-/// Args:
-///     have: This core's reported build number, or `None` when it reported nothing.
-///     fleet_newest: The newest running or prepared number reported anywhere in the fleet.
-///
-/// Returns:
-///     The fleet's newest number when `have` is strictly below it, else `None`.
-pub(super) fn version_behind_of(have: Option<u32>, fleet_newest: Option<u32>) -> Option<u32> {
-    have.zip(fleet_newest)
-        .filter(|(mine, newest)| mine < newest)
-        .map(|(_, newest)| newest)
-}
-
 /// Stable grouping identity for a known host or one isolated unknown core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum ServerKey {
@@ -357,10 +337,10 @@ pub(super) struct ServerStatusGroup {
     /// What this server's cores agree on about their MoonBot build — see [`group_version`]. A
     /// collapsed group shows this, so it must never speak for a core that reported nothing.
     pub(super) version: GroupVersion,
-    /// `(this server's agreed build number, the fleet's newest)`, when EVERY core here agrees on a
-    /// build and that number is behind the fleet's newest. `Mixed` and `Absent` stay neutral: a
-    /// collapsed row may only be marked about the build it actually displays, and only a `Uniform`
-    /// group has one. Number only: a build letter never makes a core behind (user decision).
+    /// `(this server's agreed build number, the newest release its cores offer)`, when EVERY core
+    /// here agrees on a build and at least one of them offers a release of its own
+    /// ([`CoreStatusRow::version_behind`]). `Mixed` and `Absent` stay neutral: a collapsed row may
+    /// only be marked about the build it actually displays, and only a `Uniform` group has one.
     ///
     /// BOTH builds, as one indivisible value, for the same reason [`CoreStatusRow::version_behind`]
     /// carries the target rather than a bare `bool`: the hover names both numbers, and a shape that
@@ -406,17 +386,11 @@ impl ServerStatusGroup {
 ///
 /// Args:
 ///     rows: Ordered core snapshots in the current panel scope.
-///     fleet_newest: The newest running or prepared MoonBot build reported anywhere in the fleet, from the
-///         STORE rather than these (possibly scoped) rows, so a group's behind-ness never depends
-///         on which tab is open.
 ///
 /// Returns:
 ///     Attention servers before Online servers, with stable group and core order inside each
 ///     partition.
-pub(super) fn aggregate_servers(
-    rows: &[CoreStatusRow],
-    fleet_newest: Option<u32>,
-) -> Vec<ServerStatusGroup> {
+pub(super) fn aggregate_servers(rows: &[CoreStatusRow]) -> Vec<ServerStatusGroup> {
     let mut groups = Vec::<ServerStatusGroup>::new();
     let mut positions = HashMap::<ServerKey, usize>::new();
 
@@ -454,7 +428,7 @@ pub(super) fn aggregate_servers(
     }
 
     for group in &mut groups {
-        finish_group(group, fleet_newest);
+        finish_group(group);
         group.cores.sort_by(|a, b| a.name.cmp(&b.name));
     }
     // Order servers by name: address servers by IP (which matches the `Server N` ordinal), then
@@ -480,11 +454,10 @@ pub(super) fn ordered_flat_rows(rows: &[CoreStatusRow]) -> Vec<CoreStatusRow> {
 ///
 /// Args:
 ///     group: Partially built group whose `cores` collection is complete.
-///     fleet_newest: The newest running or prepared MoonBot build reported anywhere in the fleet.
 ///
 /// Returns:
 ///     Nothing; summary fields are updated in place.
-fn finish_group(group: &mut ServerStatusGroup, fleet_newest: Option<u32>) {
+fn finish_group(group: &mut ServerStatusGroup) {
     group.system_cpu_percent =
         freshest_metric(&group.cores, |sys| sys.system_cpu_percent).map(|(_, value)| value);
     group.free_physical_memory_mb =
@@ -502,11 +475,14 @@ fn finish_group(group: &mut ServerStatusGroup, fleet_newest: Option<u32>) {
     // ellipsis and `Absent` a dash: both are "no answer", and colouring either would turn a
     // fact this row cannot state into an accusation -- the same discipline `version_slot` already
     // applies to `text_muted`. Only a group whose cores all agree has a build to be behind WITH.
-    // number only: a build letter never makes a core behind (user decision)
+    // Each core's offer is its own; the group only gathers them.
     group.version_behind = match &group.version {
-        GroupVersion::Uniform { number, .. } => fleet_newest
-            .filter(|newest| *number < *newest)
-            .map(|newest| (*number, newest)),
+        GroupVersion::Uniform { number, .. } => group
+            .cores
+            .iter()
+            .filter_map(|core| core.version_behind)
+            .max()
+            .map(|offered| (*number, offered)),
         GroupVersion::Mixed | GroupVersion::Absent => None,
     };
 

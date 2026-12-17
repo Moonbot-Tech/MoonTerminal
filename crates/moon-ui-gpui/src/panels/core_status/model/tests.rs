@@ -5,9 +5,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use moon_core::feed::{ConnStatus, CoreEndpoint, CoreTimeOffsetStatus};
 use moon_core::session::{CoreStartupStatus, CoreSysStatus};
 
-use super::{
-    CoreStatusRow, GroupVersion, ServerKey, aggregate_servers, group_version, version_behind_of,
-};
+use super::{CoreStatusRow, GroupVersion, ServerKey, aggregate_servers, group_version};
 
 /// Build one core snapshot for aggregation tests.
 fn row(
@@ -41,8 +39,6 @@ fn row(
         server_version: None,
         server_version_suffix: None,
         version_behind: None,
-        prepared_release_version: None,
-        fleet_prepared_version: None,
         update: None,
         restarting: false,
         moon_streamer: Default::default(),
@@ -70,7 +66,7 @@ fn same_ip_with_different_ports_forms_one_server() {
         ),
     ];
 
-    let groups = aggregate_servers(&rows, None);
+    let groups = aggregate_servers(&rows);
 
     assert_eq!(groups.len(), 1);
     assert_eq!(
@@ -116,7 +112,7 @@ fn group_version_requires_every_core_to_report_the_same_build() {
 /// its build. Mutation: replace the Uniform-only match with a `find_map` over child
 /// `version_behind`; a Mixed group would claim that its ellipsis is an older build.
 #[test]
-fn only_uniform_groups_are_marked_behind_the_fleet() {
+fn only_uniform_groups_are_marked_behind() {
     let address = Some([192, 0, 2, 55]);
     let mut older = row(
         1,
@@ -136,16 +132,41 @@ fn only_uniform_groups_are_marked_behind_the_fleet() {
     );
     newest.server_version = Some(735);
 
-    let groups = aggregate_servers(&[older, newest], Some(735));
+    let groups = aggregate_servers(&[older, newest]);
 
     assert_eq!(groups[0].version, GroupVersion::Mixed);
     assert_eq!(groups[0].version_behind, None);
 }
 
+/// `model.rs:finish_group` marks a uniform server with the release its OWN cores offer and with
+/// nothing when none does. Mutation: bring back a fleet-wide basis; a server whose cores prepared
+/// nothing would be marked behind another machine's build.
+#[test]
+fn a_uniform_server_is_marked_only_by_its_own_cores_offer() {
+    let address = Some([192, 0, 2, 56]);
+    let core = |id, offer| {
+        let mut core = row(
+            id,
+            address,
+            3000 + id as u16,
+            ConnStatus::Ready,
+            CoreSysStatus::default(),
+        );
+        core.server_version = Some(775);
+        core.version_behind = offer;
+        core
+    };
+
+    let offered = aggregate_servers(&[core(1, Some(777)), core(2, None)]);
+    assert_eq!(offered[0].version_behind, Some((775, 777)));
+
+    let nothing = aggregate_servers(&[core(1, None), core(2, None)]);
+    assert_eq!(nothing[0].version_behind, None);
+}
+
 /// `group_version` agrees on the number and the letter together. `None`, `Some("")` and a
-/// name are different reports, so a collapsed row must not pick one of them.
-///
-/// A letter on the fleet's newest number is not behind: the behind mark reads the number only.
+/// name are different reports, so a collapsed row must not pick one of them. A group whose cores
+/// offer no release of their own is not behind, whatever its letter.
 #[test]
 fn group_version_treats_the_letter_as_part_of_the_build() {
     let with = |id, suffix: Option<&str>| {
@@ -187,13 +208,7 @@ fn group_version_treats_the_letter_as_part_of_the_build() {
         }
     );
 
-    // The row flag reads the number only, so 771 R3 against newest 771 is current. A lower
-    // number still is behind, which is what makes the equal case able to fail.
-    assert_eq!(r3.server_version_suffix.as_deref(), Some("R3"));
-    assert_eq!(version_behind_of(r3.server_version, Some(771)), None);
-    assert_eq!(version_behind_of(Some(770), Some(771)), Some(771));
-
-    let groups = aggregate_servers(&[r3, r3_again], Some(771));
+    let groups = aggregate_servers(&[r3, r3_again]);
     assert_eq!(
         groups[0].version,
         GroupVersion::Uniform {
@@ -241,7 +256,7 @@ fn metrics_use_freshest_sources_and_wide_process_sum() {
         ),
     ];
 
-    let server = &aggregate_servers(&rows, None)[0];
+    let server = &aggregate_servers(&rows)[0];
 
     assert_eq!(server.system_cpu_percent, Some(91));
     assert_eq!(server.free_physical_memory_mb, Some(24_000));
@@ -270,7 +285,7 @@ fn unknown_endpoints_remain_isolated() {
         ),
     ];
 
-    let groups = aggregate_servers(&rows, None);
+    let groups = aggregate_servers(&rows);
 
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0].key, ServerKey::Unknown(31));
@@ -305,7 +320,7 @@ fn servers_are_ordered_by_address() {
         ),
     ];
 
-    let addresses = aggregate_servers(&rows, None)
+    let addresses = aggregate_servers(&rows)
         .iter()
         .filter_map(|group| group.address)
         .collect::<Vec<_>>();
@@ -355,7 +370,7 @@ fn cores_within_server_ordered_by_name() {
         ),
     ];
 
-    let groups = aggregate_servers(&rows, None);
+    let groups = aggregate_servers(&rows);
 
     assert_eq!(
         groups[0]
@@ -385,14 +400,11 @@ fn key_row(id: u64, address: [u8; 4], key: super::ApiKeyState) -> CoreStatusRow 
 /// reports the one that actually needs attention rather than whichever core sorted first.
 #[test]
 fn a_server_reports_its_soonest_key() {
-    let groups = aggregate_servers(
-        &[
-            key_row(1, [10, 0, 0, 1], super::ApiKeyState::Days(40)),
-            key_row(2, [10, 0, 0, 1], super::ApiKeyState::Days(3)),
-            key_row(3, [10, 0, 0, 1], super::ApiKeyState::Perpetual),
-        ],
-        None,
-    );
+    let groups = aggregate_servers(&[
+        key_row(1, [10, 0, 0, 1], super::ApiKeyState::Days(40)),
+        key_row(2, [10, 0, 0, 1], super::ApiKeyState::Days(3)),
+        key_row(3, [10, 0, 0, 1], super::ApiKeyState::Perpetual),
+    ]);
 
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].api_key, super::ApiKeyState::Days(3));
@@ -402,22 +414,16 @@ fn a_server_reports_its_soonest_key() {
 /// key beside a sibling nobody could check would otherwise report the whole machine as safe.
 #[test]
 fn one_unlimited_key_does_not_speak_for_unchecked_siblings() {
-    let mixed = aggregate_servers(
-        &[
-            key_row(1, [10, 0, 0, 2], super::ApiKeyState::Perpetual),
-            key_row(2, [10, 0, 0, 2], super::ApiKeyState::Unknown),
-        ],
-        None,
-    );
+    let mixed = aggregate_servers(&[
+        key_row(1, [10, 0, 0, 2], super::ApiKeyState::Perpetual),
+        key_row(2, [10, 0, 0, 2], super::ApiKeyState::Unknown),
+    ]);
     assert_eq!(mixed[0].api_key, super::ApiKeyState::Unknown);
 
-    let all_unlimited = aggregate_servers(
-        &[
-            key_row(1, [10, 0, 0, 3], super::ApiKeyState::Perpetual),
-            key_row(2, [10, 0, 0, 3], super::ApiKeyState::Perpetual),
-        ],
-        None,
-    );
+    let all_unlimited = aggregate_servers(&[
+        key_row(1, [10, 0, 0, 3], super::ApiKeyState::Perpetual),
+        key_row(2, [10, 0, 0, 3], super::ApiKeyState::Perpetual),
+    ]);
     assert_eq!(all_unlimited[0].api_key, super::ApiKeyState::Perpetual);
 }
 
@@ -425,13 +431,10 @@ fn one_unlimited_key_does_not_speak_for_unchecked_siblings() {
 /// state the column has, and `days()` places it below zero for exactly that reason.
 #[test]
 fn an_expired_key_wins_the_server_row() {
-    let groups = aggregate_servers(
-        &[
-            key_row(1, [10, 0, 0, 4], super::ApiKeyState::Days(0)),
-            key_row(2, [10, 0, 0, 4], super::ApiKeyState::Days(-3)),
-        ],
-        None,
-    );
+    let groups = aggregate_servers(&[
+        key_row(1, [10, 0, 0, 4], super::ApiKeyState::Days(0)),
+        key_row(2, [10, 0, 0, 4], super::ApiKeyState::Days(-3)),
+    ]);
 
     assert_eq!(groups[0].api_key, super::ApiKeyState::Days(-3));
 }

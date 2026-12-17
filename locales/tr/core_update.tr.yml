@@ -68,7 +68,7 @@ core_update.notice.none: "Kuyruğa hiçbir şey eklenmedi: %{reasons}."
 core_update.notice.partial: "Kuyruğa alınan: %{n}; atlanan: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Tümünü yayın sürümüne güncelle"
-core_update.fleet.behind_none: "Hiçbir çekirdek, çekirdeklerinizden ve indirdikleri yayınlardan geride değil"
+core_update.fleet.behind_none: "Hiçbir çekirdek kendisi için daha yeni bir yayın indirmedi"
 core_update.fleet.behind_blocked: "Geride kalanlar zaten güncelleniyor, çevrimdışı veya seçili değil"
 core_update.fleet.named: "Bir sürüme…"
 core_update.confirm.title: "Çekirdekleri güncelle"

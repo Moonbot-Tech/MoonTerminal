@@ -68,7 +68,7 @@ core_update.notice.none: "Ничего не поставлено в очеред
 core_update.notice.partial: "В очередь поставлено: %{n}; пропущено: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Обновить все до релиза"
-core_update.fleet.behind_none: "Ни одно ядро не отстаёт от ваших ядер и скачанных ими релизов"
+core_update.fleet.behind_none: "Ни одно ядро не скачало для себя более новый релиз"
 core_update.fleet.behind_blocked: "Отстающие уже обновляются, не на связи или не выбраны"
 core_update.fleet.named: "До версии…"
 core_update.confirm.title: "Обновление ядер"

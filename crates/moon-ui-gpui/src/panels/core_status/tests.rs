@@ -36,7 +36,7 @@ fn bench_s_core_status_rebuild_200() {
         "core_status_rebuild_200_cold_server_aggregation",
         24,
         || {
-            let mut groups = super::model::aggregate_servers(&rows, Some(770));
+            let mut groups = super::model::aggregate_servers(&rows);
             super::ordering::assign_server_names(&mut groups, &names);
             assert_eq!(groups.len(), 20);
             assert_eq!(
@@ -89,7 +89,7 @@ fn bench_s_core_status_draw_200() {
     fixtures::on_visual_stack(|| {
         let mut app = fixtures::visual_app();
         let rows = bench_status_rows();
-        let groups = super::model::aggregate_servers(&rows, Some(770));
+        let groups = super::model::aggregate_servers(&rows);
         let mut visual = super::layout_fixture::open(&mut app, 1640.0, 900.0, move |_, _| {
             BenchStatusGrid(groups)
         });

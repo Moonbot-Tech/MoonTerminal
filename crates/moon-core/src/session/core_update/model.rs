@@ -167,8 +167,8 @@ pub enum CoreUpdateOutcome {
     /// reading of "never two simultaneous updates on one IP": the invariant bought is exactly
     /// that, and a core that provably departed and returned has nothing in flight, regardless of
     /// whether the build changed. Stalling here would kill every bulk campaign at its first
-    /// already-current core, and a fleet-relative "behind" predicate ([`SessionManager::cores_behind`])
-    /// cannot avoid selecting those.
+    /// already-current core, and a plain release press on a whole scope cannot avoid selecting
+    /// those.
     ///
     /// Also a named attempt whose core reported a letter other than the one requested,
     /// including when the number moved. That letter is `to_suffix`. There is no separate

@@ -581,12 +581,11 @@ impl CoreCmdsView {
                         data.and_then(|c| c.server_version_suffix.as_deref()),
                     )
                 });
-                let latest = current
-                    .and_then(|current| {
-                        b.session
-                            .fleet_newest_version()
-                            .filter(|newest| *newest > current)
-                    })
+                // This core's own prepared release only: a neighbour's build is not one it can
+                // install.
+                let latest = b
+                    .session
+                    .core_release_offer(self.uid)
                     .map(moon_core::util::fmt::core_build);
                 (core_name(b, self.uid), version, latest)
             })

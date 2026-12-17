@@ -35,14 +35,11 @@ core_status.mode.problems_short: "问题"
 core_status.mode.warnings_short: "警报"
 core_status.mode.updates_short: "更新"
 core_status.updates.behind_n: "将落后的内核更新到正式版（%{n}）"
-core_status.updates.legend_newest_one: "%{build} — %{n} 个内核（最新）"
-core_status.updates.legend_newest_few: "%{build} — %{n} 个内核（最新）"
-core_status.updates.legend_newest_many: "%{build} — %{n} 个内核（最新）"
 core_status.updates.legend_build_one: "%{build} — %{n} 个内核"
 core_status.updates.legend_build_few: "%{build} — %{n} 个内核"
 core_status.updates.legend_build_many: "%{build} — %{n} 个内核"
-core_status.updates.up_to_date_title: "所有内核均为最新构建"
-core_status.updates.up_to_date_body: "%{build} 是现有内核中最新的构建。"
+core_status.updates.up_to_date_title: "没有就绪的更新"
+core_status.updates.up_to_date_body: "此处显示的内核都没有下载比当前运行版本更新的正式版。"
 core_status.updates.hint: "更新每次只进行一台服务器；内核会重启约 20 秒。"
 core_status.updates.latest.release: "正式版"
 core_status.updates.latest.test: "测试版"
@@ -118,13 +115,10 @@ core_status.col.ping_exch: "交易所延迟"
 # they would never legitimately differ, and two identical values are one translator edit away
 # from disagreeing. `core_status.col.startup` is shared the same way.
 core_status.col.version: "Moonbot"
-# Hover on a Moonbot cell whose core runs an older build than the newest one currently reported
-# across the user's cores. The reference is the FLEET, not a release feed: the terminal asks no
-# server what the latest Moonbot is. Both numbers arrive as typed builds and are dotted by
-# `util::fmt::core_build` at the call site.
-core_status.version_behind: "Moonbot 构建已过时：%{have}。现有内核中最新的是 %{newest}"
+# Hover on a Moonbot cell whose core offers a newer release of its own: the package its own
+# updater prepared is newer than the build it runs. Never another core's number. Both numbers
+# arrive as typed builds and are dotted by `util::fmt::core_build` at the call site.
 core_status.version_prepared: "此内核已下载正式版 %{prepared}，当前为 %{have}"
-core_status.version_behind_prepared: "构建已过时：%{have}。你的其他内核已下载正式版 %{newest}"
 core_status.col.api_key: "API (d)"
 # Hover for the infinity glyph this column prints for a key with no expiry date. The glyph itself
 # lives in `presentation.rs` (locales/README.md keeps glyphs out of translated values), so this is

@@ -35,14 +35,11 @@ core_status.mode.problems_short: "Probl."
 core_status.mode.warnings_short: "Alarm."
 core_status.mode.updates_short: "Atu."
 core_status.updates.behind_n: "Atualizar os atrasados para o release (%{n})"
-core_status.updates.legend_newest_one: "%{build} — %{n} núcleo (a mais nova)"
-core_status.updates.legend_newest_few: "%{build} — %{n} núcleos (a mais nova)"
-core_status.updates.legend_newest_many: "%{build} — %{n} núcleos (a mais nova)"
 core_status.updates.legend_build_one: "%{build} — %{n} núcleo"
 core_status.updates.legend_build_few: "%{build} — %{n} núcleos"
 core_status.updates.legend_build_many: "%{build} — %{n} núcleos"
-core_status.updates.up_to_date_title: "Todos os núcleos estão na compilação mais nova"
-core_status.updates.up_to_date_body: "%{build} é a mais nova entre os seus núcleos."
+core_status.updates.up_to_date_title: "Nenhuma atualização pronta"
+core_status.updates.up_to_date_body: "Nenhum dos núcleos mostrados aqui baixou um release mais novo que a build em execução."
 core_status.updates.hint: "A atualização corre um servidor de cada vez; o núcleo reinicia durante cerca de 20 s."
 core_status.updates.latest.release: "Versão"
 core_status.updates.latest.test: "Teste"
@@ -118,13 +115,10 @@ core_status.col.ping_exch: "Ping corr."
 # they would never legitimately differ, and two identical values are one translator edit away
 # from disagreeing. `core_status.col.startup` is shared the same way.
 core_status.col.version: "Moonbot"
-# Hover on a Moonbot cell whose core runs an older build than the newest one currently reported
-# across the user's cores. The reference is the FLEET, not a release feed: the terminal asks no
-# server what the latest Moonbot is. Both numbers arrive as typed builds and are dotted by
-# `util::fmt::core_build` at the call site.
-core_status.version_behind: "Build do Moonbot desatualizada: %{have}. A mais nova entre os seus núcleos é %{newest}"
+# Hover on a Moonbot cell whose core offers a newer release of its own: the package its own
+# updater prepared is newer than the build it runs. Never another core's number. Both numbers
+# arrive as typed builds and are dotted by `util::fmt::core_build` at the call site.
 core_status.version_prepared: "Release %{prepared} baixado para este núcleo; atual %{have}"
-core_status.version_behind_prepared: "Build desatualizada: %{have}. Seus outros núcleos já baixaram o release %{newest}"
 core_status.col.api_key: "API (d)"
 # Hover for the infinity glyph this column prints for a key with no expiry date. The glyph itself
 # lives in `presentation.rs` (locales/README.md keeps glyphs out of translated values), so this is

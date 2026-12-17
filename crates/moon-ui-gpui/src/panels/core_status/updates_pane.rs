@@ -81,7 +81,6 @@ pub(super) fn updates_blocks(lagging: bool, live: bool, history: bool) -> Update
 ///     state: Persisted updates-table state.
 ///     zone: Display time zone.
 ///     now_ms: Injected clock for live durations.
-///     newest_label: Label of the newest reported build, or an em dash when nobody reported one.
 ///     weak: Callback handle. Upgraded only inside a click.
 ///     backend: Shared terminal state the history retry button commands. Not read as the view.
 ///     cx: Panel context for palette and the table. Not read as the view entity.
@@ -106,7 +105,6 @@ pub(super) fn updates_pane(
     state: &Entity<MoonDataTableState>,
     zone: &jiff::tz::TimeZone,
     now_ms: i64,
-    newest_label: &str,
     weak: WeakEntity<CoreStatusView>,
     backend: &Entity<Backend>,
     cx: &Context<CoreStatusView>,
@@ -114,12 +112,12 @@ pub(super) fn updates_pane(
     let p = MoonPalette::active(cx);
     let blocks = updates_blocks(lags, !live_rows.is_empty(), !history.is_empty());
     let queue: AnyElement = match blocks {
-        UpdatesBlocks::Empty => up_to_date(newest_label, p, cx).into_any_element(),
+        UpdatesBlocks::Empty => up_to_date(p, cx).into_any_element(),
         UpdatesBlocks::HeaderAndTable => v_flex()
             .size_full()
             .min_h_0()
             .gap(design::ui_px(cx, 8.0))
-            .child(caught_up_header(newest_label, p, cx))
+            .child(caught_up_header(p, cx))
             .child(div().flex_1().min_h_0().child(updates_table(
                 "core-status-updates",
                 live_rows,
@@ -250,22 +248,19 @@ fn version_bar(shares: &[VersionShare], p: MoonPalette) -> impl IntoElement {
         .segments(segments)
 }
 
+/// One bar slice: amber when a core in it offers a release of its own, green otherwise.
 fn segment(share: &VersionShare, p: MoonPalette) -> MoonBarSegment {
     let label = presentation::build_label(&share.parts);
-    let legend_base = if share.newest {
-        "core_status.updates.legend_newest"
-    } else {
-        "core_status.updates.legend_build"
-    };
-    let legend_key = presentation::plural_key(legend_base, share.cores as u64);
+    let legend_key =
+        presentation::plural_key("core_status.updates.legend_build", share.cores as u64);
     let tip = t!(legend_key.as_str(), build = label, n = share.cores);
     let segment = MoonBarSegment::new(share.cores as f64).label(tip.to_string());
     if share.parts.number == "-" {
         segment.color(p.text_muted)
-    } else if share.newest {
-        segment.tone(MoonTone::Positive)
-    } else {
+    } else if share.offered {
         segment.tone(MoonTone::Warning)
+    } else {
+        segment.tone(MoonTone::Positive)
     }
 }
 
@@ -276,19 +271,15 @@ fn legend(shares: &[VersionShare], p: MoonPalette, cx: &App) -> impl IntoElement
         .gap_y(design::ui_px(cx, 6.0))
         .children(shares.iter().map(|share| {
             let label = presentation::build_label(&share.parts);
-            let legend_base = if share.newest {
-                "core_status.updates.legend_newest"
-            } else {
-                "core_status.updates.legend_build"
-            };
-            let legend_key = presentation::plural_key(legend_base, share.cores as u64);
+            let legend_key =
+                presentation::plural_key("core_status.updates.legend_build", share.cores as u64);
             let text = t!(legend_key.as_str(), build = label, n = share.cores);
             let color = if share.parts.number == "-" {
                 p.text_muted
-            } else if share.newest {
-                p.green
-            } else {
+            } else if share.offered {
                 p.amber
+            } else {
+                p.green
             };
             h_flex()
                 .flex_none()
@@ -428,7 +419,9 @@ fn command_row(
         )
 }
 
-fn caught_up_header(newest: &str, p: MoonPalette, cx: &App) -> impl IntoElement {
+/// Heading above the history when no core offers a release of its own. It names no build:
+/// comparing the cores' builds with each other is exactly what the per-core rule forbids.
+fn caught_up_header(p: MoonPalette, cx: &App) -> impl IntoElement {
     v_flex()
         .flex_none()
         .gap(design::ui_px(cx, 2.0))
@@ -443,7 +436,7 @@ fn caught_up_header(newest: &str, p: MoonPalette, cx: &App) -> impl IntoElement 
             div()
                 .text_size(design::t_caption(cx))
                 .text_color(rgb(p.text_muted))
-                .child(t!("core_status.updates.up_to_date_body", build = newest).to_string()),
+                .child(t!("core_status.updates.up_to_date_body").to_string()),
         )
 }
 
@@ -467,7 +460,8 @@ fn empty_mark(glyph: &str, bg: Hsla, fg: u32, cx: &App) -> impl IntoElement {
         .child(glyph.to_string())
 }
 
-fn up_to_date(newest: &str, p: MoonPalette, cx: &App) -> impl IntoElement {
+/// Empty state when no core offers a release of its own and there is no queue or history.
+fn up_to_date(p: MoonPalette, cx: &App) -> impl IntoElement {
     v_flex()
         .size_full()
         .items_center()
@@ -491,6 +485,6 @@ fn up_to_date(newest: &str, p: MoonPalette, cx: &App) -> impl IntoElement {
             div()
                 .text_size(design::t_body(cx))
                 .text_color(rgb(p.text_muted))
-                .child(t!("core_status.updates.up_to_date_body", build = newest).to_string()),
+                .child(t!("core_status.updates.up_to_date_body").to_string()),
         )
 }
