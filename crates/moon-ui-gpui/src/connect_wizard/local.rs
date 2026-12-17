@@ -19,8 +19,19 @@ use crate::design;
 
 impl ConnectWizardView {
     /// The card of a core on this computer. Its ticks show while it is picked: they say nothing for
-    /// any other way to connect.
+    /// any other way to connect. On a computer that cannot run the core the card stays, cannot be
+    /// picked and says why, so nobody is surprised by it after a download.
     pub(super) fn local_option(&self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(reason) = self.backend.read(cx).local_core_unfit() {
+            let card = self.option(
+                Branch::Local,
+                t!("connect_wizard.local.title").to_string(),
+                reason,
+                None,
+                cx,
+            );
+            return card.disabled(true).into_any_element();
+        }
         let card = self.option(
             Branch::Local,
             t!("connect_wizard.local.title").to_string(),
@@ -245,7 +256,12 @@ fn steps(phase: &NewPhase, demo: bool, ai: Option<String>, cx: &App) -> AnyEleme
         ),
         (
             t!("connect_wizard.local.step.start"),
-            t!("connect_wizard.local.step.starting"),
+            // Only Windows asks about the network when a program first listens.
+            if cfg!(windows) {
+                t!("connect_wizard.local.step.starting")
+            } else {
+                t!("connect_wizard.local.step.starting_linux")
+            },
         ),
         (
             t!("connect_wizard.local.step.connect"),

@@ -20,7 +20,9 @@ impl ConnectWizardView {
         self.sync_look(cx);
         let cores = self.backend.read(cx).config.servers.len();
         let first_run = cores == 0;
-        let offered = self.backend.read(cx).local_core_offered();
+        let shown = self.backend.read(cx).local_core_offered();
+        // A card this computer cannot use recommends nothing and is picked by nobody.
+        let offered = shown && self.backend.read(cx).local_core_unfit().is_none();
         let here = self.choice == Branch::Local;
         let installs = matches!(self.choice, Branch::Local | Branch::NewCore);
         let refused = installs && self.eula.is_none() && !self.eula_ticked;
@@ -36,7 +38,7 @@ impl ConnectWizardView {
         };
         let demo_toggle = self.demo_toggle(cx);
         screen = screen.child(self.look_row(cx));
-        if offered {
+        if shown {
             screen = screen.child(self.local_option(cx));
         }
         screen = screen

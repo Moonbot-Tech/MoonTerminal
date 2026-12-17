@@ -30,7 +30,7 @@ use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity, WeakEnti
 use moon_core::config::{ServerConfig, paths};
 use moon_core::diagnostics::CORE_MOVE_TARGET;
 use moon_core::feed::{ConnStatus, order_math::position_qty};
-use moon_core::local_core::{self, Error, LocalCore, Package, State};
+use moon_core::local_core::{self, Error, LocalCore, Package, State, Unfit};
 use moon_core::session::store::CoreData;
 use moon_remote::core_new::DEMO_SETTINGS;
 use moon_ui::{MoonNotification, MoonWindowExt as _};
@@ -42,8 +42,17 @@ use crate::Backend;
 use crate::settings::connections::coins_text;
 
 /// The console build of the core for Windows: where it is downloaded and the SHA-256 it must have.
-/// Until there is one, the terminal offers no core on this computer to anybody.
-const RELEASE: Option<(&str, [u8; 32])> = None;
+/// Until there is one, the terminal offers no core on this computer to Windows users. There is no
+/// core for macOS at all.
+#[cfg(not(target_os = "linux"))]
+const RELEASE: Option<Package<'static>> = None;
+/// The console build of the core for Linux: the package a Linux server installs, which carries the
+/// sums of its own files.
+#[cfg(target_os = "linux")]
+const RELEASE: Option<Package<'static>> = Some(Package::Url {
+    url: moon_remote::core_move::RELEASE_PACKAGE,
+    sha256: None,
+});
 /// Names a local package, for development: the terminal then offers the install with it. Such cores
 /// stay in the terminal's own data folder, apart from the ones a user installed.
 const PACKAGE_ENV: &str = "MOON_LOCAL_CORE_PACKAGE";
@@ -67,7 +76,7 @@ fn install(demo: bool, reserved: &[u16]) -> Result<(LocalCore, Zeroizing<String>
     let development = development_package();
     let package = match (&development, RELEASE) {
         (Some(path), _) => Package::File(path),
-        (None, Some((url, sha256))) => Package::Url { url, sha256 },
+        (None, Some(release)) => release,
         (None, None) => return Err(Error::Unsupported),
     };
     local_core::install(&root(), package, demo.then_some(DEMO_SETTINGS), reserved)
@@ -322,20 +331,42 @@ fn held(data: &CoreData) -> Exposure {
 pub(crate) fn error_text(error: &Error) -> String {
     match error {
         Error::Unsupported => t!("local_core.error.unsupported"),
+        Error::Unfit(unfit) => unfit_text(unfit).into(),
         Error::Download(reason) => t!("local_core.error.download", reason = reason),
         Error::WrongChecksum => t!("local_core.error.checksum"),
         Error::BadPackage(_) => t!("local_core.error.package"),
         Error::DiskFull => t!("local_core.error.disk_full"),
+        #[cfg(windows)]
         Error::Blocked(_) => t!("local_core.error.blocked"),
+        // No antivirus there: the program is gone, or its folder may not run programs.
+        #[cfg(not(windows))]
+        Error::Blocked(_) => t!("local_core.error.blocked_linux"),
         Error::NoFreePort => t!("local_core.error.no_port"),
         Error::PortTaken(port) => t!("local_core.error.port_taken", port = port),
         Error::ConfigRefused => t!("local_core.error.config"),
         Error::Exited(code) => t!("local_core.error.exited", code = format!("{code:#x}")),
         Error::NotListening => t!("local_core.error.not_listening"),
         Error::StillRunning => t!("local_core.error.still_running"),
+        #[cfg(windows)]
         Error::OutOfReach => t!("local_core.error.out_of_reach"),
+        // No administrator there: a core of another user.
+        #[cfg(not(windows))]
+        Error::OutOfReach => t!("local_core.error.out_of_reach_linux"),
         Error::BadKey => t!("local_core.error.bad_key"),
+        #[cfg(windows)]
         Error::Local(reason) => t!("local_core.error.refused", reason = reason),
+        #[cfg(not(windows))]
+        Error::Local(reason) => t!("local_core.error.refused_linux", reason = reason),
+    }
+    .to_string()
+}
+
+/// Why this computer cannot run the core, in the user's language.
+pub(crate) fn unfit_text(unfit: &Unfit) -> String {
+    match unfit {
+        Unfit::Processor(found) => t!("local_core.unfit.processor", found = found),
+        Unfit::Glibc(Some(found)) => t!("local_core.unfit.glibc", found = found),
+        Unfit::Glibc(None) => t!("local_core.unfit.no_glibc"),
     }
     .to_string()
 }
@@ -350,7 +381,8 @@ impl Backend {
     /// Find the cores on this computer and start the ones of these settings, once at startup. The
     /// window and the other cores wait for none of it.
     pub(crate) fn local_cores_open(&mut self, cx: &mut Context<Self>) {
-        if !cfg!(windows) {
+        // There is no core for any other system.
+        if !cfg!(any(windows, target_os = "linux")) {
             return;
         }
         self.local_cores.open = true;
@@ -370,9 +402,16 @@ impl Backend {
         .detach();
     }
 
-    /// Whether the wizard offers a core on this computer.
+    /// Whether the wizard offers a core on this computer, which [`Self::local_core_unfit`] may still
+    /// keep it from installing.
     pub(crate) fn local_core_offered(&self) -> bool {
         self.local_cores.open && (RELEASE.is_some() || development_package().is_some())
+    }
+
+    /// Why this computer cannot run the core the wizard offers, in the user's language: said on
+    /// the offer itself, before anything is downloaded. `None` when it can.
+    pub(crate) fn local_core_unfit(&self) -> Option<String> {
+        local_core::unfit().as_ref().map(unfit_text)
     }
 
     /// The cores the close stops, each with what is known of it: the ones the settings lead to, and
@@ -482,7 +521,13 @@ impl Backend {
                 }
                 Err(e) => {
                     log::warn!(target: CORE_MOVE_TARGET, "local core in {folder}: not stopped: {e}");
-                    MoonNotification::error(t!("local_core.left.runs_on", folder = folder).to_string())
+                    // Where to find and end the process is the system's own.
+                    let runs_on = if cfg!(windows) {
+                        t!("local_core.left.runs_on", folder = folder)
+                    } else {
+                        t!("local_core.left.runs_on_linux", folder = folder)
+                    };
+                    MoonNotification::error(runs_on.to_string())
                         .title(t!("local_core.left.failed", name = known.name).to_string())
                 }
             };

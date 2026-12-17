@@ -1071,26 +1071,34 @@ know the second field still reads the core and its confirmed key.
 
 ## Cores on this computer
 
-`moon_core::local_core` installs a Moonbot console core for the current Windows user and starts,
-stops and removes it; `backend/local_core.rs` runs that for the connect wizard and for the core's
-card in Settings. The wizard offers it only while the terminal knows a package: the `RELEASE`
-constant (an https address and a SHA-256), or, for development, the local ZIP that
-`MOON_LOCAL_CORE_PACKAGE` names. Cores from a named ZIP stay in the terminal's own data folder; a
-user's are in `%LOCALAPPDATA%\MoonTerminal\cores`.
+`moon_core::local_core` installs a Moonbot console core for the current user of Windows or Linux and
+starts, stops and removes it; `backend/local_core.rs` runs that for the connect wizard and for the
+core's card in Settings. The wizard offers it only while the terminal knows a package: the `RELEASE`
+constant, or, for development, the local ZIP that `MOON_LOCAL_CORE_PACKAGE` names. On Windows
+`RELEASE` is an https address and a SHA-256, and there is none yet; on Linux it is the package a
+Linux server installs (`core_move::RELEASE_PACKAGE`), checked by the `SHA256SUMS` it carries, as
+the server checks it. The Linux core needs x86-64 and glibc 2.38 or newer: elsewhere the card
+stays, cannot be picked and says why (`local_core::unfit`), before anything is downloaded. There is
+no core for macOS. Cores from a named ZIP stay in the terminal's own data folder; a user's are in
+`%LOCALAPPDATA%\MoonTerminal\cores`, or `~/.local/share/MoonTerminal/cores` on Linux, each
+folder readable by the user alone.
 
 - **Which row is such a core** is read, not stored: the row is reached at this computer's own
   address and at the port recorded in an installed core's folder. A Moonbot the terminal did not
   install is never among them, so it is never started, stopped or deleted.
 - **The row is saved before the core starts**, and so is a new key: when another program has the
   core's port, the core is stopped, moved to a free port, and started after the row took the key.
-- **A restart is a stop and a start.** MoonProto's own restart brings the core back in a window, and
-  closing that window cuts the core off. `panels/core_status/restart.rs` is the one place that
+- **A restart is a stop and a start.** MoonProto's own restart brings a Windows core back in a
+  window, and closing that window cuts the core off; a Linux core restarts that way only as a
+  service and refuses it here. `panels/core_status/restart.rs` is the one place that
   restarts cores, and it takes these out first.
 - **These cores live and end with the terminal.** Its start starts every one whose row and group
   are on, behind the window (`Backend::local_cores_open`). The close that quits it stops them first
   (`window/quit_confirm.rs`): the window stays and says so, still holding the instance lock, and an
-  open position is asked about in the same one question as "Ask before closing". A core that does not
-  stop is told to the user and never ended by force.
+  open position is asked about in the same one question as "Ask before closing". The stop is the
+  core's own close: Ctrl+Break on Windows, SIGTERM on Linux, where the core runs in a session of its
+  own and as an ordinary process of the user, no service. A core that does not stop is told to the
+  user and never ended by force.
 - **A row may leave its core**: another key or address, the row or its group deleted. Nothing would
   show or stop that core any more, so it is stopped at once, the way the close does it, and a
   notification that stays names it and the positions it was last seen to hold. `sessions_reconcile`,
@@ -1105,7 +1113,9 @@ user's are in `%LOCALAPPDATA%\MoonTerminal\cores`.
 - **The restart of an update stops nothing**: it goes through `App::quit`, which the stop is not part
   of, and the new version finds the cores running. So does a start after a crash.
 - **The end of the Windows session** ends the terminal without any of this, so a hidden window of its
-  own (`startup/session_end.rs`) is told of it early and stops the cores before Windows goes on.
+  own (`startup/session_end.rs`) is told of it early and stops the cores before Windows goes on. On
+  Linux the system itself sends the core SIGTERM at a log-out that ends the user's processes and at
+  a shutdown, and that is the same close.
 - A bench, a scripted run, a capture build and the AI client modes never start or stop a core.
 - The card reads the core's state from the system every two seconds while it is shown, and nothing is
   read otherwise.

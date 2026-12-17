@@ -1,5 +1,5 @@
 //! The connect wizard: one window for every way a core reaches this terminal — a core on this
-//! computer (Windows only), a new core on a Linux server, a core moved onto one, a core of the
+//! computer (Windows and Linux), a new core on a Linux server, a core moved onto one, a core of the
 //! user's Moonbot by its key, and (on Windows) Moonbot itself.
 //!
 //! It opens by itself while the terminal has no core, from the "Connect a core" button of
@@ -149,7 +149,11 @@ impl ConnectWizardView {
         let (branch, choice) = match backend.read(cx).core_new.as_ref() {
             Some(job) if job.local => (Some(Branch::Local), Branch::Local),
             Some(_) => (Some(Branch::NewCore), Branch::NewCore),
-            None if backend.read(cx).local_core_offered() => (None, Branch::Local),
+            None if backend.read(cx).local_core_offered()
+                && backend.read(cx).local_core_unfit().is_none() =>
+            {
+                (None, Branch::Local)
+            }
             None => (None, Branch::NewCore),
         };
         let by_key = by_key::ByKeyState::new(window, cx);
