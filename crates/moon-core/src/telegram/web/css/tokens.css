@@ -92,6 +92,10 @@
     --neg: var(--danger);
     --warn: #b97824;
     --tint: rgba(0, 157, 255, 0.08);
+    --nav-active-fill: rgba(0, 157, 255, 0.16);
+    --danger-fill: rgba(183, 53, 47, 0.1);
+    --switch-track: #d5dbe1;
+    --switch-knob: #ffffff;
     --font-ui: "Inter", -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
     --font-mono: "Geist Mono", ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
     --inset-top: max(env(safe-area-inset-top, 0px), calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)));
@@ -128,6 +132,10 @@
     --danger: #b7352f;
     --warn: #b97824;
     --tint: rgba(0, 157, 255, 0.08);
+    --nav-active-fill: rgba(0, 157, 255, 0.16);
+    --danger-fill: rgba(183, 53, 47, 0.1);
+    --switch-track: #d5dbe1;
+    --switch-knob: #ffffff;
 }
 
 :root[data-scheme="dark"] {
@@ -150,6 +158,10 @@
     --danger: #e5484d;
     --warn: #ffb347;
     --tint: rgba(255, 179, 71, 0.11);
+    --nav-active-fill: rgba(255, 179, 71, 0.22);
+    --danger-fill: rgba(229, 72, 77, 0.16);
+    --switch-track: #555b62;
+    --switch-knob: #ffffff;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -173,6 +185,10 @@
         --danger: #e5484d;
         --warn: #ffb347;
         --tint: rgba(255, 179, 71, 0.11);
+        --nav-active-fill: rgba(255, 179, 71, 0.22);
+        --danger-fill: rgba(229, 72, 77, 0.16);
+        --switch-track: #555b62;
+        --switch-knob: #ffffff;
     }
 }
 

@@ -45,7 +45,7 @@
 }
 
 #app-nav button.active .nav-icon {
-    background: var(--tint);
+    background: var(--nav-active-fill);
 }
 
 #app-nav svg {

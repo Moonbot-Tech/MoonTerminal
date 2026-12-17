@@ -1,18 +1,23 @@
-/* The open orders pane: order rows, the side badge and their action line.
+/* The open orders pane: prices, results and status badges.
    Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
    so a rule moves to another sheet only if no earlier rule it could meet changes order. */
 
-/* Order row: the figures on top, the owner's labelled action pair on a line of its own. */
+/* Figures and the disclosure arrow stay together when the price line wraps. */
 .order-row {
-    padding-top: var(--sp-2);
-    padding-bottom: var(--sp-2);
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1-5);
+    padding-block: var(--sp-2);
+    cursor: pointer;
 }
 
 .order-main {
+    flex: 1;
     min-width: 0;
 }
 
 .order-row .order-top {
+    flex-wrap: wrap;
     gap: var(--sp-1-5);
     justify-content: flex-start;
 }
@@ -51,55 +56,46 @@
     color: var(--neg);
 }
 
-.order-row .order-change,
-.order-row .order-pnl {
+.order-armed {
+    color: var(--danger);
+    background: var(--danger-fill);
+    overflow-wrap: anywhere;
+}
+
+.order-figures {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    max-width: 42%;
+    overflow-wrap: anywhere;
+    text-align: right;
+}
+
+.order-change {
     font-size: var(--fs-caption);
 }
 
-.order-row .order-change {
-    margin-left: auto;
+.order-change .k {
+    display: block;
+    margin: 0;
 }
 
-.order-row .order-pnl {
-    margin-left: 0;
+.order-row .chev {
+    width: auto;
+    font-size: var(--fs-chevron);
 }
 
 .order-row .order-flow {
     font-size: var(--fs-small);
+    column-gap: var(--sp-1);
 }
 
-/* The action line is its own zone that the row tap never reaches: 12px of dead space above,
-   between and below the buttons keeps them clear of the tappable row and of the next row. */
-.order-row.has-actions {
-    padding-bottom: 0;
+.order-row .order-bit {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
-.order-row .order-actions {
-    gap: var(--sp-3);
-    /* Reach over the row's side padding, so the edges beside the buttons are dead space too. */
-    margin: 0 calc(-1 * var(--sp-4));
-    padding: var(--sp-3) var(--sp-4);
-    cursor: default;
-}
-
-.order-row .order-actions .cmd {
-    min-width: var(--tap);
-    min-height: var(--tap);
-    padding: 0 var(--sp-3-5);
-    font-size: var(--fs-caption);
-    font-weight: 500;
-    border-radius: var(--r-ctl);
-}
-
-/* Side-independent tones: cancel neutral, Panic Sell the danger colour. */
-.order-row .order-actions .cmd-cancel {
-    color: var(--ink);
-    border-color: var(--line);
-    box-shadow: inset 0 0 0 1px var(--line);
-}
-
-.order-row .order-actions .cmd-danger {
-    color: var(--danger);
-    border-color: var(--danger);
-    box-shadow: inset 0 0 0 1px var(--danger);
+.order-bit .num {
+    display: inline-block;
+    max-width: 100%;
 }

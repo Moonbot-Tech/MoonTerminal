@@ -12,7 +12,6 @@ import { appendGroups, ensureCollapse, groupBy } from "../ui/group.js";
 import { applyMoney } from "../ui/money.js";
 import { emptyState } from "../ui/state.js";
 import { coinTarget } from "./market-link.js";
-import { orderActions } from "./order-actions.js";
 import { openOrderSheet } from "./sheets/order-sheet.js";
 import { refreshAction, restoreScroll, sections } from "./shell.js";
 
@@ -93,7 +92,7 @@ function orderIsProblem() {
     return false;
 }
 
-// Dense terminal row: coin, side, change and PnL; the price line; the owner's actions below.
+/** Show status and figures here. Only the order sheet offers owner commands. */
 function orderRow(order, data) {
     var row = el("div", "row order-row");
     var main = el("div", "order-main");
@@ -101,10 +100,7 @@ function orderRow(order, data) {
     // (E) marks an emulated order, as the desktop orders table does.
     coinTarget(top, order.coin, order.market, order.core, (order.coin || "") + (order.emulator ? " (E)" : ""));
     top.appendChild(el("span", "badge order-side " + sideClass(order.side), sideLabel(order.side)));
-    var change = orderChange(order);
-    if (change) top.appendChild(change);
-    var result = orderResult(order);
-    if (result) top.appendChild(result);
+    if (order.panic_armed) top.appendChild(el("span", "badge order-armed", tr("mini_panic_armed")));
     main.appendChild(top);
     // Entry -> current price, then entry volume. Each figure is one unbreakable unit and the
     // line wraps between them, so no price is ever cut to an ellipsis.
@@ -121,28 +117,31 @@ function orderRow(order, data) {
     }
     if (order.volume_text) {
         var volume = el("span", "order-bit");
+        if (flow.firstChild) volume.appendChild(document.createTextNode("· "));
         volume.appendChild(el("span", "k", tr("mini_orders_volume")));
         volume.appendChild(el("span", "num", order.volume_text));
         flow.appendChild(volume);
     }
     main.appendChild(flow);
     row.appendChild(main);
-    if (data.can_control) {
-        orderActions(row, order);
-        row.classList.add("has-actions");
+    var result = orderResult(order);
+    var change = orderChange(order);
+    if (result || change) {
+        var figures = el("div", "order-figures");
+        if (result) figures.appendChild(result);
+        if (change) figures.appendChild(change);
+        row.appendChild(figures);
     }
-    // A row tap opens the live chart; a tap on cancel or Panic Sell stays theirs.
+    var arrow = el("span", "chev", "›");
+    arrow.setAttribute("aria-hidden", "true");
+    row.appendChild(arrow);
     row.setAttribute("role", "button");
     row.tabIndex = 0;
-    function onAction(event) {
-        return !!(event.target && event.target.closest && event.target.closest(".order-actions"));
-    }
-    row.addEventListener("click", function (event) {
-        if (onAction(event)) return;
+    row.addEventListener("click", function () {
         openOrderSheet(order, data);
     });
     row.addEventListener("keydown", function (event) {
-        if (onAction(event) || (event.key !== "Enter" && event.key !== " ")) return;
+        if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         openOrderSheet(order, data);
     });

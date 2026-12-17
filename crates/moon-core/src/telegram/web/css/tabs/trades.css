@@ -24,8 +24,12 @@
     justify-content: flex-start;
 }
 
-/* Name lines under a row or the sheet title: the core name in full, wrapped, never cut; the
-   close time (or the exchange) ends the last line in one piece. */
+/* Keep the time beside the percentage, even if the core name wraps. */
+.trade-result .fine {
+    white-space: nowrap;
+}
+
+/* The sheet and the list show the core name in full. */
 .trade-meta,
 .trade-row-meta {
     min-width: 0;

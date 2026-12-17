@@ -505,11 +505,12 @@ async function assertCoinQtyClips(page) {
     if (fault) throw new Error(`coin quantity must stay in the row: ${fault}`);
 }
 
+/** Disabled cards must retain their values and show no threshold switches. */
 async function assertSettingsDefault(page) {
     const state = await page.evaluate(() => {
         const pressed = (sel) => {
             const node = document.querySelector(sel);
-            return node ? node.getAttribute("aria-pressed") : null;
+            return node ? node.getAttribute(node.matches('[role="switch"]') ? "aria-checked" : "aria-pressed") : null;
         };
         const field = (sel) => {
             const node = document.querySelector(sel);
@@ -520,6 +521,8 @@ async function assertSettingsDefault(page) {
             cards: document.querySelectorAll("[data-settings-card]").length,
             note: !!document.querySelector("[data-settings-note]"),
             hint: !!document.querySelector("[data-settings-hint]"),
+            switches: document.querySelectorAll('[data-settings-card] [role="switch"][aria-label]').length,
+            disabledFields: document.querySelectorAll('[data-settings-card="trades"] input:disabled[placeholder]').length,
             chips: document.querySelectorAll(".settings-chips .chip").length,
             trades: pressed('[data-settings-card="trades"] [data-settings="card-on"]'),
             down: pressed('[data-settings-card="down"] [data-settings="card-on"]'),
@@ -528,7 +531,7 @@ async function assertSettingsDefault(page) {
             saveDisabled: save ? save.disabled : null,
         };
     });
-    if (state.cards !== 2 || !state.note || !state.hint || state.chips !== 1
+    if (state.cards !== 2 || state.switches !== 2 || state.disabledFields !== 3 || !state.note || !state.hint || state.chips !== 1
         || state.trades !== "false" || state.down !== "false"
         || state.all !== "true"
         || !state.minutes || state.minutes.value !== "5" || !state.minutes.disabled
@@ -538,11 +541,12 @@ async function assertSettingsDefault(page) {
     await assertSettingsFit(page);
 }
 
+/** Enabled thresholds must be editable even when a value has never been saved. */
 async function assertSettingsTradesOn(page) {
     const state = await page.evaluate(() => {
         const pressed = (sel) => {
             const node = document.querySelector(sel);
-            return node ? node.getAttribute("aria-pressed") : null;
+            return node ? node.getAttribute(node.matches('[role="switch"]') ? "aria-checked" : "aria-pressed") : null;
         };
         const field = (sel) => {
             const node = document.querySelector(sel);
@@ -554,21 +558,18 @@ async function assertSettingsTradesOn(page) {
             c1: pressed('[data-settings-core="1"]'),
             c2: pressed('[data-settings-core="2"]'),
             c3: pressed('[data-settings-core="3"]'),
-            volumeOn: pressed('[data-settings="volume-switch"]'),
             volume: field('[data-settings="min-volume"]'),
-            profitOn: pressed('[data-settings="profit-switch"]'),
             profit: field('[data-settings="profit"]'),
-            lossOn: pressed('[data-settings="loss-switch"]'),
             loss: field('[data-settings="loss"]'),
             hint: !!document.querySelector("[data-settings-hint]"),
         };
     });
     if (state.trades !== "true" || state.all !== "false"
         || state.c1 !== "true" || state.c2 !== "true" || state.c3 !== "false"
-        || state.volumeOn !== "true" || !state.volume || state.volume.value !== "100" || state.volume.disabled
-        || state.profitOn !== "true" || !state.profit || state.profit.value !== "5" || state.profit.disabled
-        || state.lossOn !== "false" || !state.loss || !state.loss.disabled
-        || state.hint) {
+        || !state.volume || state.volume.value !== "100" || state.volume.disabled
+        || !state.profit || state.profit.value !== "5" || state.profit.disabled
+        || !state.loss || state.loss.disabled || state.loss.value !== ""
+        || !state.hint) {
         throw new Error(`settings trades-on must select two cores and two thresholds: ${JSON.stringify(state)}`);
     }
     await assertSettingsFit(page);
@@ -2102,12 +2103,12 @@ const SCREENS = [
         await nav(p, "settings");
         await p.click('[data-settings-category="detects"]');
         await p.waitForSelector('[data-settings="detects-atc"]');
-        if (await p.getAttribute('[data-settings="detects-atc"]', "aria-pressed") !== "false") {
+        if (await p.getAttribute('[data-settings="detects-atc"]', "aria-checked") !== "false") {
             throw new Error("AddToChart detects start hidden");
         }
         await p.click('[data-settings="detects-atc"]');
         await settle(p);
-        if (await p.getAttribute('[data-settings="detects-atc"]', "aria-pressed") !== "true") {
+        if (await p.getAttribute('[data-settings="detects-atc"]', "aria-checked") !== "true") {
             throw new Error("the AddToChart switch must turn on");
         }
         await assertSettingsFit(p);
@@ -2119,7 +2120,7 @@ const SCREENS = [
         // Settings keeps the open category across tab changes; the switch is still on.
         await nav(p, "settings");
         await p.waitForSelector('[data-settings="detects-atc"]');
-        if (await p.getAttribute('[data-settings="detects-atc"]', "aria-pressed") !== "true") {
+        if (await p.getAttribute('[data-settings="detects-atc"]', "aria-checked") !== "true") {
             throw new Error("the AddToChart choice must survive a tab change");
         }
     } },
@@ -2229,7 +2230,17 @@ const SCREENS = [
         await nav(p, "cores"); await openFirstGroup(p, "cores");
         await p.click('section[data-tab="cores"] .core-row'); await settle(p);
     } },
-    { name: "trades-open-group-open", run: async (p) => {
+    // Exercise the armed chip and the distance of an emulated pending order beside a held one.
+    { name: "trades-open-group-open", api: () => {
+        const data = fixture("orders");
+        const [held, armed] = data.orders;
+        armed.panic_armed = true;
+        const pending = { ...held, uid: "3", coin: "CCC", market: "CCCUSDT", emulator: true,
+            pnl: null, pnl_usd: null, pnl_text: null, change_pct: null, change_text: null,
+            to_entry_pct: 0.4, to_entry_text: "0.40%", entry_text: "0.4200", mark_text: null, volume_text: "500.0$" };
+        data.orders.splice(2, 0, pending);
+        return { "/api/orders": data };
+    }, run: async (p) => {
         await nav(p, "deals"); await p.click('[data-seg="orders"]'); await openFirstGroup(p, "orders");
     } },
     { name: "deals-default-and-memory", run: async (p) => {
@@ -2374,6 +2385,20 @@ const SCREENS = [
         await p.waitForSelector('[data-settings-card="trades"]');
         await assertSettingsTradesOn(p);
     } },
+    // The enabled form must describe the filter as it changes, before a save.
+    { name: "settings-loss-only", run: async (p, t) => {
+        await openNotifications(p);
+        await p.click('[data-settings-card="trades"] [role="switch"]');
+        await p.click('[data-settings-card="down"] [role="switch"]');
+        await p.fill('[data-settings="loss"]', "10");
+        const summary = await p.innerText("[data-settings-hint]");
+        if (!summary.includes(t.mini_settings_filter_loss.replace("{loss}", "10"))
+            || await p.getAttribute('[data-settings="profit"]', "placeholder") !== t.mini_settings_any
+            || await p.locator('[data-settings="minutes"]').isDisabled()) {
+            throw new Error("loss-only rule or core delay is missing: " + summary);
+        }
+        await assertSettingsFit(p);
+    } },
     { name: "settings-save-error", api: {
         "/api/notify/save": () => ({ body: Object.assign({}, fixture("notify"), { error: SETTINGS_SAVE_ERROR }) }),
     }, run: async (p) => {
@@ -2386,7 +2411,7 @@ const SCREENS = [
             const node = document.querySelector("[data-settings-status]");
             return node && !node.hidden && node.textContent === wanted;
         }, SETTINGS_SAVE_ERROR);
-        const pressed = await p.getAttribute('[data-settings-card="trades"] [data-settings="card-on"]', "aria-pressed");
+        const pressed = await p.getAttribute('[data-settings-card="trades"] [data-settings="card-on"]', "aria-checked");
         if (pressed !== "true") throw new Error("a refused save must keep the draft switch on");
         if (await p.locator("[data-settings-save]").isDisabled()) {
             throw new Error("save stays enabled after a refused save while the draft is still valid");
@@ -2399,8 +2424,6 @@ const SCREENS = [
         await p.waitForSelector('[data-settings-card="trades"] [data-settings="card-on"]');
         await p.click('[data-settings-card="trades"] [data-settings="card-on"]');
         await settle(p);
-        await p.click('[data-settings="volume-switch"]');
-        await settle(p);
         await p.fill('[data-settings="min-volume"]', "42");
         await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
         await p.waitForTimeout(600);
@@ -2408,7 +2431,7 @@ const SCREENS = [
             const card = document.querySelector('[data-settings-card="trades"] [data-settings="card-on"]');
             const input = document.querySelector('[data-settings="min-volume"]');
             return {
-                pressed: card ? card.getAttribute("aria-pressed") : null,
+                pressed: card ? card.getAttribute("aria-checked") : null,
                 value: input ? input.value : null,
                 disabled: input ? input.disabled : null,
             };
@@ -2456,7 +2479,26 @@ async function assertDetects(page) {
 
 // Check the actual rendered entry-volume contract, including omission of unavailable figures.
 async function volumeChecks(page, screen, texts) {
+    if (screen === "trades-closed") {
+        const first = fixture("trades").trades[0];
+        const row = page.locator(".trade-row").first();
+        const line = row.locator(".trade-result .fine");
+        if (await row.locator(".trade-row-meta").textContent() !== first.core_name
+            || await line.textContent() !== first.profit_pct_text + " · " + first.closed_short_text
+            || !await line.evaluate((node) => node.offsetHeight < 2 * parseFloat(getComputedStyle(node).fontSize))) {
+            throw new Error("keep the full core name alone and close time beside the percent");
+        }
+    }
     if (screen === "trades-open-group-open") {
+        const rows = page.locator('section[data-tab="orders"] .order-row');
+        if (await rows.locator(".order-actions, .cmd").count() || await rows.locator(".chev").count() !== 3
+            || await rows.locator(".order-armed").count() !== 1
+            || !(await rows.nth(1).innerText()).includes(texts.mini_panic_armed)
+            || !(await rows.nth(2).innerText()).includes("(E)")
+            || !(await rows.nth(2).innerText()).includes(texts.mini_orders_to_entry)
+            || !(await rows.nth(2).innerText()).includes("0.40%")) {
+            throw new Error("order rows must show status and navigation without owner actions");
+        }
         const row = page.locator('section[data-tab="orders"] .order-row').first();
         const text = await row.innerText();
         const expected = fixture("orders").orders[0].volume_text;
@@ -2585,19 +2627,20 @@ async function interactions(browser, html, texts) {
     await nav(page, "deals");
     await page.click('[data-seg="orders"]');
     await openFirstGroup(page, "orders");
-    await page.waitForSelector(".cmd-cancel:not([disabled])");
-    await page.click(".cmd-cancel");
+    await page.click(".order-row .chev");
+    await page.click("#sheet .chart-actions .cmd-cancel:not([disabled])");
     await page.waitForTimeout(500);
     const cancels = log.sent.filter((s) => s.path === "/api/order/cancel");
     const cancelWanted = `{"core":${order.core},"uid":"${order.uid}"}`;
     expect(cancels.length === 1 && cancels[0].raw === cancelWanted,
         `order cancel sent ${JSON.stringify(cancels.map((c) => c.raw))}, expected [${cancelWanted}]`);
 
+    await page.click("#sheet .sheet-close");
     await openNotifications(page);
     await page.waitForSelector('[data-settings-card="trades"] [data-settings="card-on"]');
     await page.click('[data-settings-card="trades"] [data-settings="card-on"]');
     await settle(page);
-    expect(!!await page.$("[data-settings-hint]"), "trades hint stays while both thresholds are off");
+    expect((await page.innerText("[data-settings-hint]")).includes(texts.mini_settings_filter_all), "empty thresholds include every trade");
     await page.click("[data-settings-save]");
     await page.waitForFunction((wanted) => {
         const node = document.querySelector("[data-settings-status]");
@@ -2608,14 +2651,15 @@ async function interactions(browser, html, texts) {
     try { firstSave = JSON.parse(firstSaves[0] ? firstSaves[0].raw : ""); } catch { firstSave = {}; }
     expect(firstSaves.length === 1 && firstSave.revision === 0 && firstSave.settings && firstSave.settings.trades.on === true,
         `first settings save ${JSON.stringify(firstSaves.map((s) => s.raw))}`);
-    await page.click('[data-settings="volume-switch"]');
-    await settle(page);
-    expect(!await page.$("[data-settings-hint]"), "volume alone hides the trades hint");
     await page.fill('[data-settings="min-volume"]', "10");
-    await page.click('[data-settings="profit-switch"]');
-    await settle(page);
-    expect(!await page.$("[data-settings-hint]"), "profit on hides the trades hint");
     await page.fill('[data-settings="profit"]', "5");
+    await page.fill('[data-settings="loss"]', "-1");
+    expect(await page.locator("[data-settings-save]").isDisabled(), "a negative threshold cannot be saved");
+    await page.fill('[data-settings="loss"]', "2,5");
+    const summary = await page.innerText("[data-settings-hint]");
+    expect(summary.includes("10") && summary.includes(texts.mini_settings_filter_both.replace("{profit}", "5").replace("{loss}", "2.5")),
+        "volume must qualify alongside either outcome: " + summary);
+    await page.fill('[data-settings="loss"]', "");
     await page.click("[data-settings-save]");
     await page.waitForFunction((wanted) => {
         const node = document.querySelector("[data-settings-status]");
@@ -2624,8 +2668,12 @@ async function interactions(browser, html, texts) {
     const secondSaves = log.sent.filter((s) => s.path === "/api/notify/save");
     let secondSave = {};
     try { secondSave = JSON.parse(secondSaves[1] ? secondSaves[1].raw : ""); } catch { secondSave = {}; }
-    expect(secondSaves.length === 2 && secondSave.revision === 1,
+    expect(secondSaves.length === 2 && secondSave.revision === 1
+        && secondSave.settings.trades.min_volume_usd === 10 && secondSave.settings.trades.profit_at_least_usd === 5
+        && secondSave.settings.trades.loss_at_least_usd === null,
         `second settings save revision ${secondSave.revision}, bodies ${JSON.stringify(secondSaves.map((s) => s.raw))}`);
+    await page.fill('[data-settings="min-volume"]', "");
+    await page.fill('[data-settings="profit"]', "0");
     // Losing the search-independent scope or turning an empty explicit scope into All must fail.
     await page.click('[data-settings="scope-all"]');
     expect(await page.locator("[data-settings-save]").isDisabled(), "an empty explicit core scope must not save as All");
@@ -2640,7 +2688,8 @@ async function interactions(browser, html, texts) {
         texts.mini_settings_saved);
     const scopeSaves = log.sent.filter((s) => s.path === "/api/notify/save");
     const scopeSave = JSON.parse(scopeSaves[2].raw);
-    expect(scopeSave.revision === 2 && scopeSave.settings.trades.cores.kind === "only"
+    expect(scopeSave.revision === 2 && scopeSave.settings.trades.min_volume_usd === null
+        && scopeSave.settings.trades.profit_at_least_usd === 0 && scopeSave.settings.trades.cores.kind === "only"
         && JSON.stringify(scopeSave.settings.trades.cores.ids) === "[2]",
         "filtered selection must save the selected core ID with the existing revision contract");
     await context.close();
@@ -3783,7 +3832,7 @@ async function bookInteractions(browser, html, texts) {
     await nav(page, "settings");
     await page.click('[data-settings-category="chart"]');
     await page.waitForSelector("[data-settings-chart]");
-    const pressed = (attr) => page.getAttribute(`[data-settings="${attr}"]`, "aria-pressed");
+    const pressed = (attr) => page.getAttribute(`[data-settings="${attr}"]`, attr.includes(":") ? "aria-pressed" : "aria-checked");
     const defaults = {
         mark: await pressed("chart-mark"), liq: await pressed("chart-liq"), full: await pressed("chart-detects:false"),
         day: await pressed("chart-session:day"), join: await pressed("chart-join-split"), static: await pressed("chart-grid:true"),
@@ -3924,45 +3973,22 @@ async function chartInteractions(browser, html, texts) {
     expect(!await page.$("#sheet .chart-retry"), "an endless loading tape must not end in the error box");
     await context.close();
 
-    // Hit areas: a row tap opens the sheet and sends no command; a button press or a tap in the
-    // action line's dead space never opens the sheet; buttons keep 12 px of dead space around.
-    ({ page, context } = await fresh(chartOrders(liveFeed())));
+    // Row and keyboard navigation open the sheet without sending an owner command.
+    const armed = { ...CHART_ORDER, panic_armed: true };
+    ({ page, context } = await fresh({ ...chartOrders(liveFeed()), "/api/orders": { orders: [armed], can_control: true } }));
     await nav(page, "deals"); await page.click('[data-seg="orders"]'); await openFirstGroup(page, "orders");
-    const rowSel = 'section[data-tab="orders"] .order-row';
-    const gaps = await page.evaluate((sel) => {
-        const row = document.querySelector(sel);
-        const line = row.querySelector(".order-actions");
-        const r = row.getBoundingClientRect();
-        const l = line.getBoundingClientRect();
-        const b = Array.from(line.querySelectorAll(".cmd")).map((n) => n.getBoundingClientRect());
-        return {
-            above: Math.min(...b.map((x) => x.top)) - l.top,
-            below: r.bottom - Math.max(...b.map((x) => x.bottom)),
-            between: b.length === 2 ? b[1].left - b[0].right : 99,
-            // The action line must own the row's whole width, so no row edge borders a button.
-            right: r.right - l.right <= 0.5 && l.right - Math.max(...b.map((x) => x.right)) >= 12 ? 99 : 0,
-            left: l.left - r.left <= 0.5 ? 99 : 0,
-            glyph: !!row.querySelector(".order-top .chart-glyph"),
-            hint: !!row.querySelector(".chart-hint"),
-        };
-    }, rowSel);
-    const dead = sz(12);
-    expect(gaps.above >= dead && gaps.below >= dead && gaps.between >= dead && gaps.right >= dead && gaps.left >= dead,`buttons need 12 px of dead space: ${JSON.stringify(gaps)}`);
-    expect(gaps.glyph && !gaps.hint, `order rows carry the glyph and no text link: ${JSON.stringify(gaps)}`);
-    const sheetOpen = () => page.evaluate(() => !!document.querySelector("#sheet .chart-area"));
-    const commands = () => log.sent.filter((s) => s.path === "/api/panic" || s.path === "/api/order/cancel").length;
-    // The preview's confirm says yes, so the press is a sent command and no sheet.
-    const pressBefore = commands();
-    await page.click(`${rowSel} .order-actions .cmd-danger`); await page.waitForTimeout(500);
-    expect(commands() === pressBefore + 1, "a Panic Sell press must send exactly its own command");
-    expect(!await sheetOpen(), "a Panic Sell press must not open the chart sheet");
-    await page.waitForSelector(`${rowSel} .order-actions .cmd:not([disabled])`);
-    const sentBefore = commands();
-    const line = await page.locator(`${rowSel} .order-actions`).boundingBox();
-    await page.mouse.click(line.x + 4, line.y + 4); await page.waitForTimeout(300);
-    expect(!await sheetOpen(), "a tap in the action line's dead space must not open the chart sheet");
-    await page.click(`${rowSel} .order-main`); await page.waitForSelector("#sheet .chart-area");
-    expect(commands() === sentBefore, "neither a row tap nor a dead-space tap may send a command");
+    const row = page.locator('section[data-tab="orders"] .order-row');
+    expect(await row.locator(".order-top .chart-glyph").count() === 1 && !await row.locator(".chart-hint, .cmd").count(),
+        "only the coin glyph and sheet navigation belong on the row");
+    const commands = () => log.sent.filter((s) => s.path === "/api/panic" || s.path === "/api/order/cancel");
+    const beforeOpen = commands().length;
+    await row.locator(".order-armed").click();
+    await page.waitForSelector("#sheet .chart-area");
+    expect(commands().length === beforeOpen, "the armed chip must open the sheet without disarming");
+    await page.click("#sheet .chart-actions .cmd-danger");
+    await page.waitForTimeout(500);
+    expect(commands().length === beforeOpen + 1 && commands().at(-1).raw === JSON.stringify({ core: armed.core, market: armed.market, on: false }),
+        "only the sheet action can disarm Panic Sell");
     await context.close();
     ({ page, context } = await fresh(CHART_TRADES));
     await nav(page, "deals"); await page.click('[data-seg="trades"]');
@@ -4025,18 +4051,14 @@ async function chartInteractions(browser, html, texts) {
     await page.waitForTimeout(2000);
     expect(count("/api/order/ticks") === shut, `a closed sheet kept polling: ${count("/api/order/ticks") - shut} reads`);
 
-    // A row action works on the row and does not open the sheet.
-    await page.click('section[data-tab="orders"] .order-row .cmd-cancel'); await page.waitForTimeout(500);
-    expect(!(await page.locator("#sheet").isVisible()), "a row action must not open the chart sheet");
-    const cancel = log.sent.filter((s) => s.path === "/api/order/cancel").pop();
-    expect(cancel && cancel.raw === `{"core":${CHART_ORDER.core},"uid":"${CHART_ORDER.uid}"}`, `row cancel body ${cancel && cancel.raw}`);
-    // The sheet's cancel sends the same body.
+    // Keyboard activation reopens the sheet. Cancel must send exactly the selected order's ID.
     const cancels = count("/api/order/cancel");
-    await page.click('section[data-tab="orders"] .order-row .order-main');
+    await page.focus('section[data-tab="orders"] .order-row');
+    await page.keyboard.press("Enter");
     await page.waitForSelector("#sheet .chart-actions .cmd-cancel:not([disabled])");
     await page.click("#sheet .chart-actions .cmd-cancel"); await page.waitForTimeout(500);
     const sheetCancel = log.sent.filter((s) => s.path === "/api/order/cancel").pop();
-    expect(count("/api/order/cancel") === cancels + 1 && sheetCancel.raw === cancel.raw, "sheet cancel must send the row's body");
+    expect(count("/api/order/cancel") === cancels + 1 && sheetCancel.raw === JSON.stringify({ core: CHART_ORDER.core, uid: CHART_ORDER.uid }), "sheet cancel must send the selected order");
     await context.close();
 
     // A late live reply after the sheet changed is dropped.

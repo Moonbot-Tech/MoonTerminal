@@ -97,7 +97,6 @@ export function openOrderSheet(order, data) {
     var details = el("div", "chart-details");
     sheet.appendChild(details);
     var actions = el("div", "chart-actions");
-    // The same controls the order row carries: same handlers, same request bodies.
     if (data && data.can_control) orderActions(actions, order);
     sheet.appendChild(actions);
 

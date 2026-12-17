@@ -122,13 +122,61 @@
     min-height: var(--tap);
 }
 
+/* A 46 by 28 track centered inside the full tap target. */
+.settings-switch {
+    position: relative;
+    flex: none;
+    width: calc(46 * var(--px));
+    height: var(--tap);
+    cursor: pointer;
+}
+
+.settings-switch::before,
+.settings-switch::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    border-radius: 999px;
+}
+
+.settings-switch::before {
+    inset-inline: 0;
+    height: calc(28 * var(--px));
+    background: var(--switch-track);
+}
+
+.settings-switch::after {
+    left: var(--sp-0-75);
+    width: calc(22 * var(--px));
+    height: calc(22 * var(--px));
+    background: var(--switch-knob);
+}
+
+.settings-switch[aria-checked="true"]::before {
+    background: var(--pos);
+}
+
+.settings-switch[aria-checked="true"]::after {
+    left: auto;
+    right: var(--sp-0-75);
+}
+
+.settings-switch:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.settings-switch:enabled:hover::before {
+    outline: 1px solid var(--hint);
+}
+
 .settings-options.is-off {
     opacity: 0.55;
 }
 
 .settings-field {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: var(--sp-2);
     min-width: 0;
@@ -157,6 +205,26 @@
     color: var(--ink);
 }
 
+.settings-field .settings-input {
+    flex: 0 0 calc(110 * var(--px));
+    text-align: right;
+    border-radius: var(--sp-2);
+}
+
+.settings-field [data-settings="minutes"] {
+    flex-basis: calc(70 * var(--px));
+}
+
+.settings-unit,
+.settings-field .settings-input::placeholder {
+    color: var(--sub);
+    font-size: var(--fs-caption);
+}
+
+.settings-options > .settings-caption {
+    padding-bottom: var(--sp-0-5);
+}
+
 .settings-input.invalid {
     border-color: var(--neg);
     color: var(--neg);
@@ -183,7 +251,14 @@
     background-color: var(--pill-on-fill);
 }
 
-.settings-hint,
+.settings-hint {
+    margin: 0;
+    padding: var(--sp-3) var(--sp-4);
+    background: var(--tint);
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+}
+
 .settings-caption {
     margin: 0;
     padding: var(--sp-1) var(--sp-4) var(--sp-3);

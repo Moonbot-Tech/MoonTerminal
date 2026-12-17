@@ -1,4 +1,4 @@
-// An order's owner actions: cancel and Panic Sell, in a row and in its sheet.
+// An order's owner actions: cancel and Panic Sell, in its sheet.
 //
 // Owns: nothing.
 // Exports: orderActions.
@@ -9,10 +9,8 @@ import { withCoin } from "../core/format.js";
 import { tr } from "../core/i18n.js";
 import { commandBusy, runCommand } from "./commands.js";
 
-// Owner order actions, a labelled pair on their own line under the figures. Colours name the
-// action, never the side: cancel is neutral, Panic Sell the danger tone on every row.
-// Drawn only when can_control is true.
-export function orderActions(row, order) {
+/** Append cancel and Panic Sell to an owner's order sheet. */
+export function orderActions(host, order) {
     var line = el("div", "order-actions");
     var cancel = document.createElement("button");
     cancel.type = "button";
@@ -25,14 +23,6 @@ export function orderActions(row, order) {
     var panicLabel = tr(order.panic_armed ? "mini_panic_off" : "mini_panic_sell");
     panic.textContent = (order.panic_armed ? "↺ " : "⚡ ") + panicLabel;
     panic.disabled = commandBusy;
-    // A whole-row tap opens the chart; the action line is its own zone, so neither a button
-    // press nor a tap in the gap around the buttons ever reaches the row.
-    line.addEventListener("click", function (event) {
-        event.stopPropagation();
-    });
-    line.addEventListener("keydown", function (event) {
-        event.stopPropagation();
-    });
     cancel.addEventListener("click", function () {
         if (commandBusy) return;
         runCommand(
@@ -52,5 +42,5 @@ export function orderActions(row, order) {
     });
     line.appendChild(cancel);
     line.appendChild(panic);
-    row.appendChild(line);
+    host.appendChild(line);
 }

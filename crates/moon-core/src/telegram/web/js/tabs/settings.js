@@ -93,7 +93,7 @@ function settingsChart(host) {
         text.appendChild(el("div", "settings-label", tr(labelKey)));
         if (noteKey) text.appendChild(el("div", "settings-caption", tr(noteKey)));
         row.appendChild(text);
-        row.appendChild(settingsSwitch(on, tr(labelKey), false, attr, function () { change(patch); }));
+        row.appendChild(settingsSwitch(on, tr(labelKey), attr, function () { change(patch); }));
         card.appendChild(row);
     }
     function choices(attr, titleKey, items, current, field, short) {
@@ -163,7 +163,7 @@ function settingsDetects(host) {
     text.appendChild(el("div", "settings-label", tr("mini_settings_detects_atc")));
     text.appendChild(el("div", "settings-caption", tr("mini_settings_detects_atc_note")));
     row.appendChild(text);
-    row.appendChild(settingsSwitch(detectsAddToChart, tr("mini_settings_detects_atc"), false, "detects-atc", function () {
+    row.appendChild(settingsSwitch(detectsAddToChart, tr("mini_settings_detects_atc"), "detects-atc", function () {
         setDetectsAddToChart(!detectsAddToChart);
         hapticSelection();
         settingsRender();
@@ -211,16 +211,15 @@ function settingsSortedIds(ids) {
     return copy;
 }
 
-/** Return whether `text` denotes a finite non-negative threshold. */
+/** An empty field removes the threshold. A zero still requires a known amount. */
 function settingsAmountOk(text) {
-    var n = inputNumber(text);
-    return n != null && n >= 0;
+    return text.trim() === "" || inputNumber(text) != null;
 }
 
-/** Normalize valid threshold `text` for draft comparison, retaining invalid text trimmed. */
+/** Compare decimal spellings numerically, preserving invalid edits and empty fields. */
 function settingsAmountCanon(text) {
-    if (!settingsAmountOk(text)) return String(text == null ? "" : text).trim();
-    return String(inputNumber(text));
+    var amount = inputNumber(text);
+    return amount == null ? text.trim() : String(amount);
 }
 
 /** Return whether `text` is an integer delay from 1 through 1440 minutes. */
@@ -237,33 +236,33 @@ function settingsMinutesCanon(text) {
     return String(Number(String(text).trim()));
 }
 
-/** Serialize `form`'s normalized rules for comparison, ignoring disabled threshold text. */
+/** Serialize `form`'s normalized rules for comparison, including thresholds retained while muted. */
 function settingsSnap(form) {
     var ids = form.scopeKind === "only" ? settingsSortedIds(form.scopeIds) : [];
     return JSON.stringify({
         t: form.tradesOn === true,
         k: form.scopeKind === "only" ? "only" : "all",
         ids: ids,
-        v: form.volumeOn === true ? settingsAmountCanon(form.volumeText) : "",
-        p: form.profitOn === true ? settingsAmountCanon(form.profitText) : "",
-        l: form.lossOn === true ? settingsAmountCanon(form.lossText) : "",
+        v: settingsAmountCanon(form.volumeText),
+        p: settingsAmountCanon(form.profitText),
+        l: settingsAmountCanon(form.lossText),
         d: form.downOn === true,
         m: settingsMinutesCanon(form.minutesText)
     });
 }
 
-/** Validate `form`'s enabled thresholds, scope, and delay before allowing Save. */
+/** Validate `form`'s optional thresholds, scope, and delay before allowing Save. */
 function settingsFormValid(form) {
     if (!form) return false;
-    if (form.volumeOn && !settingsAmountOk(form.volumeText)) return false;
-    if (form.profitOn && !settingsAmountOk(form.profitText)) return false;
-    if (form.lossOn && !settingsAmountOk(form.lossText)) return false;
+    if (!settingsAmountOk(form.volumeText)) return false;
+    if (!settingsAmountOk(form.profitText)) return false;
+    if (!settingsAmountOk(form.lossText)) return false;
     if (!settingsMinutesOk(form.minutesText)) return false;
     if (form.scopeKind === "only" && !form.scopeIds.length) return false;
     return true;
 }
 
-/** Return the wire rules for a valid `form`; disabled thresholds become null. */
+/** Return the wire rules for a valid `form`; empty thresholds become null. */
 function settingsPayload(form) {
     var cores = form.scopeKind === "only"
         ? { kind: "only", ids: settingsSortedIds(form.scopeIds) }
@@ -272,9 +271,9 @@ function settingsPayload(form) {
         trades: {
             on: form.tradesOn === true,
             cores: cores,
-            min_volume_usd: form.volumeOn ? inputNumber(form.volumeText) : null,
-            profit_at_least_usd: form.profitOn ? inputNumber(form.profitText) : null,
-            loss_at_least_usd: form.lossOn ? inputNumber(form.lossText) : null
+            min_volume_usd: inputNumber(form.volumeText),
+            profit_at_least_usd: inputNumber(form.profitText),
+            loss_at_least_usd: inputNumber(form.lossText)
         },
         down: {
             on: form.downOn === true,
@@ -310,11 +309,8 @@ function settingsAdopt(data) {
         tradesOn: trades.on === true,
         scopeKind: scope.kind === "only" ? "only" : "all",
         scopeIds: ids,
-        volumeOn: typeof trades.min_volume_usd === "number",
         volumeText: typeof trades.min_volume_usd === "number" ? String(trades.min_volume_usd) : "",
-        profitOn: typeof trades.profit_at_least_usd === "number",
         profitText: typeof trades.profit_at_least_usd === "number" ? String(trades.profit_at_least_usd) : "",
-        lossOn: typeof trades.loss_at_least_usd === "number",
         lossText: typeof trades.loss_at_least_usd === "number" ? String(trades.loss_at_least_usd) : "",
         downOn: down.on === true,
         minutesText: typeof minutes === "number" ? String(minutes) : "5"
@@ -458,17 +454,22 @@ function settingsToggleDone() {
     settingsRender();
 }
 
-/** Return a labelled `on`/off toggle that calls `onClick` only while editing is allowed. */
-function settingsSwitch(on, label, disabled, attr, onClick) {
-    var pill = button("pill " + (on ? "on" : "off"), on ? "ON" : "OFF", function () {
-        if (pill.disabled || settingsSaving) return;
+/** Repainted switches keep keyboard focus, including the two separate notification cards. */
+function settingsSwitch(on, label, attr, onClick) {
+    var control = button("settings-switch", "", function () {
+        if (settingsSaving) return;
+        var card = control.closest("[data-settings-card]");
+        var scope = card ? '[data-settings-card="' + card.dataset.settingsCard + '"] ' : "";
         onClick();
+        var replacement = sections.settings.querySelector(scope + '[data-settings="' + attr + '"]');
+        if (replacement) replacement.focus({ preventScroll: true });
     });
-    pill.setAttribute("aria-pressed", on ? "true" : "false");
-    pill.setAttribute("aria-label", label);
-    if (attr) pill.setAttribute("data-settings", attr);
-    pill.disabled = !!disabled || settingsSaving;
-    return pill;
+    control.setAttribute("role", "switch");
+    control.setAttribute("aria-checked", String(on));
+    control.setAttribute("aria-label", label);
+    control.setAttribute("data-settings", attr);
+    control.disabled = settingsSaving;
+    return control;
 }
 
 /** Return a labelled text input; edits call `assign` and update validation without rebuilding it. */
@@ -508,10 +509,12 @@ function settingsSyncChrome() {
     var host = sections.settings;
     if (!host || !settingsForm) return;
     var form = settingsForm;
-    settingsMarkField(host.querySelector('[data-settings="min-volume"]'), form.volumeOn && !settingsAmountOk(form.volumeText));
-    settingsMarkField(host.querySelector('[data-settings="profit"]'), form.profitOn && !settingsAmountOk(form.profitText));
-    settingsMarkField(host.querySelector('[data-settings="loss"]'), form.lossOn && !settingsAmountOk(form.lossText));
+    settingsMarkField(host.querySelector('[data-settings="min-volume"]'), !settingsAmountOk(form.volumeText));
+    settingsMarkField(host.querySelector('[data-settings="profit"]'), !settingsAmountOk(form.profitText));
+    settingsMarkField(host.querySelector('[data-settings="loss"]'), !settingsAmountOk(form.lossText));
     settingsMarkField(host.querySelector('[data-settings="minutes"]'), !settingsMinutesOk(form.minutesText));
+    var hint = host.querySelector("[data-settings-hint]");
+    if (hint) hint.textContent = settingsFilterSummary(form);
     var save = host.querySelector("[data-settings-save]");
     if (save) save.disabled = settingsSaving || !settingsFormValid(form) || !settingsIsDirty();
     var status = host.querySelector("[data-settings-status]");
@@ -544,7 +547,7 @@ function settingsCard(kind, titleKey, onField) {
     card.setAttribute("data-settings-card", kind);
     var head = el("div", "row spread settings-head");
     head.appendChild(el("div", "name", tr(titleKey)));
-    head.appendChild(settingsSwitch(!!settingsForm[onField], tr(titleKey), false, "card-on", function () {
+    head.appendChild(settingsSwitch(!!settingsForm[onField], tr(titleKey), "card-on", function () {
         settingsForm[onField] = !settingsForm[onField];
         settingsToggleDone();
     }));
@@ -642,30 +645,44 @@ function settingsToggleCore(id) {
     settingsToggleDone();
 }
 
-/** Return a labelled threshold toggle and input bound to `onField` and `textField`. */
-function settingsThresholdRow(labelKey, switchAttr, inputAttr, onField, textField, cardOn) {
-    var on = !!settingsForm[onField];
+/** Describe the dollar rule: the volume floor applies to either profit or loss. */
+function settingsFilterSummary(form) {
+    if (!form.tradesOn) return tr("mini_settings_summary_off");
+    if (![form.volumeText, form.profitText, form.lossText].every(settingsAmountOk)) return tr("mini_settings_err_invalid");
+    if (form.scopeKind === "only" && !form.scopeIds.length) return tr("mini_settings_err_cores");
+    var volume = inputNumber(form.volumeText);
+    var profit = inputNumber(form.profitText);
+    var loss = inputNumber(form.lossText);
+    var trades;
+    if (profit != null && loss != null) {
+        trades = trf("mini_settings_filter_both", { profit: profit, loss: loss });
+    } else if (profit != null) {
+        trades = trf("mini_settings_filter_profit", { profit: profit });
+    } else if (loss != null) {
+        trades = trf("mini_settings_filter_loss", { loss: loss });
+    }
+    if (volume != null) {
+        trades = trades
+            ? trf("mini_settings_filter_combined", { trades: trades, volume: volume })
+            : trf("mini_settings_filter_volume", { volume: volume });
+    }
+    return trf("mini_settings_preview", { trades: trades || tr("mini_settings_filter_all") });
+}
+
+/** Bind one optional dollar amount directly to the draft, with no separate enabled state. */
+function settingsThresholdRow(labelKey, inputAttr, textField, locked) {
     var text = settingsForm[textField];
-    var row = el("div", "settings-field");
+    var row = el("label", "settings-field");
     row.appendChild(el("span", "settings-label", tr(labelKey)));
-    var locked = !cardOn || settingsSaving;
-    row.appendChild(settingsSwitch(on, tr(labelKey), locked, switchAttr, function () {
-        settingsForm[onField] = !settingsForm[onField];
-        settingsToggleDone();
-    }));
-    row.appendChild(settingsTextInput(
-        inputAttr,
-        text,
-        locked || !on,
-        on && !settingsAmountOk(text),
-        tr(labelKey),
-        "decimal",
-        function (value) { settingsForm[textField] = value; }
-    ));
+    var input = settingsTextInput(inputAttr, text, locked, !settingsAmountOk(text),
+        tr(labelKey) + " $", "decimal", function (value) { settingsForm[textField] = value; });
+    input.placeholder = tr("mini_settings_any");
+    row.appendChild(input);
+    row.appendChild(el("span", "settings-unit", "$"));
     return row;
 }
 
-/** Return the trade card with core selection, optional thresholds, and the no-filter hint. */
+/** Return the trade card with its core picker, optional thresholds and live description. */
 function settingsTradesCard() {
     var card = settingsCard("trades", "mini_settings_trades", "tradesOn");
     var options = settingsOptions(settingsForm.tradesOn);
@@ -684,14 +701,14 @@ function settingsTradesCard() {
     chips.appendChild(all);
     options.appendChild(chips);
     if (!allOn) options.appendChild(settingsCorePicker(locked));
-    options.appendChild(settingsThresholdRow("mini_settings_min_volume", "volume-switch", "min-volume", "volumeOn", "volumeText", settingsForm.tradesOn));
-    options.appendChild(settingsThresholdRow("mini_settings_profit_at_least", "profit-switch", "profit", "profitOn", "profitText", settingsForm.tradesOn));
-    options.appendChild(settingsThresholdRow("mini_settings_loss_at_least", "loss-switch", "loss", "lossOn", "lossText", settingsForm.tradesOn));
-    if (!settingsForm.volumeOn && !settingsForm.profitOn && !settingsForm.lossOn) {
-        var hint = el("p", "settings-hint", tr("mini_settings_trades_hint"));
-        hint.setAttribute("data-settings-hint", "");
-        options.appendChild(hint);
-    }
+    options.appendChild(el("div", "settings-caption", tr("mini_settings_conditions")));
+    options.appendChild(settingsThresholdRow("mini_settings_volume_from", "min-volume", "volumeText", locked));
+    options.appendChild(settingsThresholdRow("mini_settings_profit_from", "profit", "profitText", locked));
+    options.appendChild(settingsThresholdRow("mini_settings_loss_from", "loss", "lossText", locked));
+    var hint = el("p", "settings-hint", settingsFilterSummary(settingsForm));
+    hint.setAttribute("data-settings-hint", "");
+    hint.setAttribute("role", "status");
+    options.appendChild(hint);
     card.appendChild(options);
     return card;
 }
@@ -701,17 +718,18 @@ function settingsDownCard() {
     var card = settingsCard("down", "mini_settings_down", "downOn");
     var options = settingsOptions(settingsForm.downOn);
     var locked = !settingsForm.downOn || settingsSaving;
-    var row = el("div", "settings-field");
-    row.appendChild(el("span", "settings-label", tr("mini_settings_after_minutes")));
+    var row = el("label", "settings-field");
+    row.appendChild(el("span", "settings-label", tr("mini_settings_silence")));
     row.appendChild(settingsTextInput(
         "minutes",
         settingsForm.minutesText,
         locked,
         !settingsMinutesOk(settingsForm.minutesText),
-        tr("mini_settings_after_minutes"),
+        tr("mini_settings_silence") + " " + tr("mini_settings_minutes"),
         "numeric",
         function (value) { settingsForm.minutesText = value; }
     ));
+    row.appendChild(el("span", "settings-unit", tr("mini_settings_minutes")));
     options.appendChild(row);
     card.appendChild(options);
     return card;
