@@ -351,11 +351,13 @@ function placeChartRows() {
         var root = chartBody.querySelector(".coin-view");
         root.insertBefore(hero, root.querySelector(".chart-notes"));
     }
-    if (modes.parentNode !== target) target.appendChild(modes);
-    revealActiveMarket();
+    if (modes.parentNode !== target) {
+        target.appendChild(modes);
+        revealActiveMarket();
+    }
 }
 
-/** A new market opens last. Keep its chip in view after a pick, a repaint or a rotation. */
+/** Reveal a new selection once the timeframes have taken their share of the strip. */
 function revealActiveMarket() {
     var active = marketTabsBox.querySelector(".market-tab.on");
     if (!active || marketTabsBox.parentNode !== marketRow) return;
@@ -366,6 +368,9 @@ function revealActiveMarket() {
 /** The strip of open markets before the timeframes: one tab per market, each with its ×. */
 function paintMarketTabs() {
     if (!marketTabsBox) return;
+    // A refresh rebuilds the strip even when the user is browsing other markets.
+    var previous = marketTabsBox.querySelector(".market-tab.on");
+    var scroll = previous && previous.getAttribute("data-market-tab") === chartActive ? previous.parentNode.scrollLeft : null;
     clear(marketTabsBox);
     var watch = chartViewOnly();
     marketTabsBox.hidden = !chartTabs.length && watch;
@@ -403,5 +408,6 @@ function paintMarketTabs() {
     held.setAttribute("data-trade", "positions");
     held.setAttribute("aria-label", tr("mini_chart_positions"));
     marketTabsBox.appendChild(held);
-    revealActiveMarket();
+    if (scroll != null) list.scrollLeft = scroll;
+    else revealActiveMarket();
 }

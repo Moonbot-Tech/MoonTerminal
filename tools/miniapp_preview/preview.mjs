@@ -3313,6 +3313,14 @@ async function tradeInteractions(browser, html, texts) {
         return active.left >= visible.left - 1 && active.right <= visible.right + 1;
     });
     expect(marketVisible, "the selected market must remain visible beside the timeframes");
+    // Browsing another chip must survive a resize and a refresh of the same selection.
+    await page.evaluate(() => { document.querySelector(".market-list").scrollLeft = 0; });
+    await page.setViewportSize({ width: 365, height: 780 });
+    await settle(page);
+    await page.click("#app-refresh");
+    await settle(page);
+    expect(await page.evaluate(() => document.querySelector(".market-list").scrollLeft === 0),
+        "a manual scroll to the first market must survive resize and refresh");
     const spot = await page.evaluate(() => ({
         long: document.querySelector('[data-trade="long"]').hidden,
         short: document.querySelector('[data-trade="short"]').hidden,
