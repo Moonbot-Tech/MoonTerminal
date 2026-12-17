@@ -477,6 +477,43 @@ fn bar_poll_keeps_the_ingested_bar_and_fills_the_hole() {
     assert_eq!(values, [(span.0, 42.0), (span.1, 43.0)]);
 }
 
+/// A bar poll whose every sealed bar is already stored has nothing to fill: it succeeds and
+/// leaves the stored bar as it was (issue #1709).
+#[test]
+fn bar_poll_with_nothing_new_succeeds() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _clock = freeze_clock(Some(UNIX_EPOCH + Duration::from_millis(NOW as u64)));
+    let root = tempfile::tempdir().unwrap();
+    let recorder = Recorder::start(config(root.path())).unwrap();
+    let original = ChartCandle {
+        t_open_ms: (NOW - MINUTE) as f64,
+        open: 40.0,
+        close: 42.0,
+        high: 44.0,
+        low: 38.0,
+        ..Default::default()
+    };
+    recorder.ingest_bars(&[original]).unwrap();
+    let span = (NOW - MINUTE, NOW - MINUTE);
+    recorder
+        .poll_bars_with("ALPHA", span, |_, _, _| {
+            Ok(vec![ChartCandle {
+                close: 39.0,
+                ..original
+            }])
+        })
+        .unwrap();
+    let values = recorder
+        .bars("ALPHA", span)
+        .unwrap()
+        .into_iter()
+        .map(|bar| (bar.from_ms, bar.close))
+        .collect::<Vec<_>>();
+    assert_eq!(values, [(span.0, 42.0)]);
+}
+
 /// A deferred archive with no coverage reports the refusal, while completed days survive.
 #[test]
 fn archive_poll_reports_empty_deferred_answers_and_keeps_confirmed_days() {

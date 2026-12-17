@@ -563,10 +563,12 @@ impl KlineCache {
         self.send_confirmed(items, true, false)
     }
 
-    /// Confirm only a transaction that changed the headless recorder's candle data.
+    /// Confirm the headless recorder's candle write. An authoritative write must change the stored
+    /// data; a hole-only fill (`keep_existing`) whose rows are all already stored has nothing to
+    /// change and counts as stored, like [`Self::fill_missing_confirmed`].
     pub(crate) fn merge_written(&self, item: MergeItem, keep_existing: bool) -> bool {
         item.rows.iter().all(writable_row)
-            && self.send_confirmed(vec![item], keep_existing, true) == [true]
+            && self.send_confirmed(vec![item], keep_existing, !keep_existing) == [true]
     }
 
     /// Queues one batch and waits for its per-item answer; `keep_existing` picks the merge rule.
