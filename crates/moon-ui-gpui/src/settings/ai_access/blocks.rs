@@ -285,14 +285,11 @@ pub(super) fn fold(
     cx: &App,
 ) -> AnyElement {
     let quiet = rgba_from(MoonPalette::active(cx).text_muted, 1.0);
-    let toggle = std::rc::Rc::new(on_toggle);
-    let on_caret = toggle.clone();
-    let caret =
-        MoonDisclosure::button(SharedString::from(format!("{id}-caret")), content.is_some())
-            .direction(MoonDisclosureDirection::RightDown)
-            .size(design::DISCLOSURE_GLYPH)
-            .box_size(design::DISCLOSURE_BOX)
-            .on_toggle(move |_, window, cx| on_caret(&(), window, cx));
+    // A drawing only: the row owns the click, and a caret with one of its own would undo it.
+    let caret = MoonDisclosure::glyph(content.is_some())
+        .direction(MoonDisclosureDirection::RightDown)
+        .size(design::DISCLOSURE_GLYPH_MARKER)
+        .box_size(design::DISCLOSURE_BOX);
     // Kept whole: a content-sized text in a row is painted from its min-content measure, one word a
     // line.
     let whole = |part: &'static str, text: String| {
@@ -311,7 +308,7 @@ pub(super) fn fold(
         .items_center()
         .gap(design::ui_px(cx, 8.0))
         .cursor_pointer()
-        .on_click(move |_, window, cx| toggle(&(), window, cx))
+        .on_click(move |_, window, cx| on_toggle(&(), window, cx))
         .child(caret)
         .child(whole("title", title))
         .child(whole("right", right).ml_auto().text_color(quiet));

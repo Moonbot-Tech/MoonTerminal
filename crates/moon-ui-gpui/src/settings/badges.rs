@@ -678,7 +678,6 @@ fn badges_body(
     cx: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
-    let on_caret = toggle.clone();
     let title = t!("badges.expert.title").to_string();
     let (title_w, hint_w) = expert_widths(content_w, &title, cx);
     let disclosure = h_flex()
@@ -696,10 +695,10 @@ fn badges_body(
         .cursor_pointer()
         .on_click(move |_, window, cx| toggle(window, cx))
         .child(
-            MoonDisclosure::button("badges-expert-caret", expert_open)
-                .size(design::DISCLOSURE_GLYPH)
-                .box_size(design::DISCLOSURE_BOX)
-                .on_toggle(move |_, window, cx| on_caret(window, cx)),
+            // The row owns the click: a caret with one of its own would undo it.
+            MoonDisclosure::glyph(expert_open)
+                .size(design::DISCLOSURE_GLYPH_MARKER)
+                .box_size(design::DISCLOSURE_BOX),
         )
         .child(
             super::common::prose("badges-expert-title".into(), title, false, cx)
