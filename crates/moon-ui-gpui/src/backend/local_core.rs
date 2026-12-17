@@ -137,9 +137,14 @@ pub(crate) struct LocalCores {
     /// Every core installed here, as read at startup and changed since by this terminal.
     installed: Vec<LocalCore>,
     /// The ones of them that start with the computer and live without the terminal, by folder: the
-    /// service manager's answer, read with them and changed since by this terminal. The close reads
-    /// this rather than ask the system while the window waits.
+    /// service manager's answer, read with them, read again with the tray's look at them, and
+    /// changed since by this terminal. The close reads this rather than ask the system whether each
+    /// lives on while the window waits.
     lives_on: HashSet<PathBuf>,
+    /// The cores whose start with the computer is being changed now, behind the administrator's
+    /// prompt, by folder: one change of it at a time, and no reading of it meanwhile, as the system
+    /// still gives the old answer then.
+    changing: HashSet<PathBuf>,
     /// What runs now, by the core's folder: one thing at a time.
     busy: HashMap<PathBuf, Busy>,
     /// The cores the user stopped in this run or moved to a server, by folder: such a one stays down
@@ -295,6 +300,20 @@ impl LocalCores {
     /// Whether `core` starts with the computer and lives without the terminal: the close leaves it.
     pub(crate) fn lives_on(&self, core: &LocalCore) -> bool {
         self.lives_on.contains(core.dir())
+    }
+
+    /// Take `core` for a change of its start with the computer; `false` when one is under way.
+    pub(crate) fn begin_change(&mut self, core: &LocalCore) -> bool {
+        self.changing.insert(core.dir().to_owned())
+    }
+
+    /// The change of `core`'s start with the computer has ended, its outcome `lives_on` when it
+    /// went through. A core removed meanwhile keeps no entry.
+    pub(crate) fn end_change(&mut self, core: &LocalCore, lives_on: Option<bool>) {
+        self.changing.remove(core.dir());
+        if let Some(lives_on) = lives_on.filter(|_| !self.gone(core)) {
+            self.set_lives_on(core, lives_on);
+        }
     }
 
     /// Record whether `core` lives without the terminal.
@@ -489,13 +508,16 @@ impl Backend {
         known.chain(left).collect()
     }
 
-    /// The names of the cores the settings lead to that live on after the close: the close leaves
-    /// them running and says so.
+    /// The names of the cores the settings lead to that live on after the close and run now: the
+    /// close leaves them running and says so. Asks the system whether each runs, which takes a
+    /// moment: for the close alone, as [`Self::local_cores_at_stake`].
     pub(crate) fn local_cores_living_on(&self) -> Vec<String> {
         let led = self.local_cores.led(&self.config.servers);
-        let living = led
-            .into_iter()
-            .filter(|(core, _)| self.local_cores.lives_on(core));
+        let living = led.into_iter().filter(|(core, _)| {
+            self.local_cores.lives_on(core)
+                && !self.local_cores.put_down.contains(core.dir())
+                && !matches!(core.state(), Ok(State::Stopped))
+        });
         living.map(|(_, rows)| rows[0].name.clone()).collect()
     }
 
@@ -512,6 +534,47 @@ impl Backend {
                 core,
             })
             .collect()
+    }
+
+    /// What the system says now of whether each installed core lives on after the close, read
+    /// where the cores' state is read anyway (the tray's look): a change made outside the terminal,
+    /// or a first read that failed, is taken up here. An answer the system could not give leaves
+    /// what is known as it is.
+    pub(crate) async fn local_cores_reread(backend: &Entity<Backend>, cx: &mut AsyncApp) {
+        let cores = cx.update(|cx| backend.read(cx).local_cores.installed.clone());
+        if cores.is_empty() {
+            return;
+        }
+        let read = cx
+            .background_spawn(async move {
+                let read = cores.into_iter().filter_map(|core| {
+                    let stops = core.stops_with_terminal().ok()?;
+                    Some((core, !stops))
+                });
+                read.collect::<Vec<_>>()
+            })
+            .await;
+        cx.update(|cx| {
+            backend.update(cx, |b, cx| {
+                let mut changed = false;
+                for (core, lives_on) in read {
+                    // One changed by the terminal meanwhile is its own, and one gone is gone.
+                    let busy = b.local_cores.busy(&core).is_some()
+                        || b.local_cores.changing.contains(core.dir());
+                    if busy
+                        || b.local_cores.gone(&core)
+                        || b.local_cores.lives_on(&core) == lives_on
+                    {
+                        continue;
+                    }
+                    b.local_cores.set_lives_on(&core, lives_on);
+                    changed = true;
+                }
+                if changed {
+                    cx.notify();
+                }
+            })
+        });
     }
 
     /// Whether this run has a core installed on this computer at all.
@@ -539,19 +602,22 @@ impl Backend {
         let Some(core) = self.local_core(uid).cloned() else {
             return;
         };
+        // A second click while the prompt is up asks nothing more.
+        if !self.local_cores.begin_change(&core) {
+            return;
+        }
         log::info!(target: CORE_MOVE_TARGET, "local core {uid}: stops with the terminal: {on}");
         cx.spawn(async move |this, cx| {
             let changing = core.clone();
             let done = cx
                 .background_spawn(async move { changing.set_stops_with_terminal(on) })
                 .await;
+            let _ = this.update(cx, |b, cx| {
+                b.local_cores.end_change(&core, done.is_ok().then_some(!on));
+                cx.notify();
+            });
             match done {
-                Ok(()) => {
-                    let _ = this.update(cx, |b, cx| {
-                        b.local_cores.set_lives_on(&core, !on);
-                        cx.notify();
-                    });
-                }
+                Ok(()) => {}
                 Err(e) => {
                     let note = MoonNotification::error(worded(e))
                         .title(t!("local_core.failed.stops").to_string());
@@ -715,7 +781,9 @@ impl Backend {
     /// computer, it would run again at the next start with no card to show or stop it, so it stops
     /// starting with it. The system asks for an administrator; a refusal is told.
     fn local_core_keep_down(&mut self, core: LocalCore, cx: &mut Context<Self>) {
-        if !self.local_cores.lives_on(&core) {
+        // A move to a server leaves the core both here and through its row's change: the one
+        // change asks for the administrator once.
+        if !self.local_cores.lives_on(&core) || !self.local_cores.begin_change(&core) {
             return;
         }
         let folder = core.dir().display().to_string();
@@ -725,13 +793,16 @@ impl Backend {
             let done = cx
                 .background_spawn(async move { changing.set_stops_with_terminal(true) })
                 .await;
+            let gone = this.update(cx, |b, cx| {
+                b.local_cores
+                    .end_change(&core, done.is_ok().then_some(false));
+                cx.notify();
+                b.local_cores.gone(&core)
+            });
             match done {
-                Ok(()) => {
-                    let _ = this.update(cx, |b, cx| {
-                        b.local_cores.set_lives_on(&core, false);
-                        cx.notify();
-                    });
-                }
+                Ok(()) => {}
+                // A core deleted meanwhile starts with nothing any more.
+                Err(_) if gone.unwrap_or(true) => {}
                 Err(e) => {
                     let reason = worded(e);
                     let note = MoonNotification::error(

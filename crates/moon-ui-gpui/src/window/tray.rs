@@ -22,7 +22,8 @@
 //! of the rows that lead to them move `LocalCores::revision`, which a backend notify brings here,
 //! and the system is asked about them at once; the system's own (a crash, a
 //! stop from the system's tools) are read every [`LOOK`] off the main thread while a core is
-//! installed, and not at all otherwise. The icon goes to the platform only when it differs from the
+//! installed, and not at all otherwise; so is whether each starts with the computer, which the
+//! system's tools may change too (`Backend::local_cores_reread`). The icon goes to the platform only when it differs from the
 //! one shown, and nothing here notifies a view: the tray never draws a frame.
 
 #[cfg(test)]
@@ -167,6 +168,8 @@ fn watch(backend: Entity<Backend>, cx: &mut App) {
                 return;
             }
             look_at(cx).await;
+            // Whether each lives on after the close may change outside the terminal too.
+            Backend::local_cores_reread(&backend, cx).await;
             cx.background_executor().timer(LOOK).await;
         }
     })

@@ -91,9 +91,23 @@ const REQUEST: &str = "request.json";
 const ANSWER: &str = "answer.json";
 /// The settings archive of an install in it.
 const SETTINGS: &str = "settings.zip";
-/// How the administrator's half ends when the shared folder is a link or is reached through one:
-/// it then writes nothing there, not even its answer.
-const SHARED_REFUSED: u32 = 3;
+/// How the administrator's half ends when it will not use the shared folder, which it then writes
+/// nothing to, not even its answer: the folder is a link or is reached through one ...
+const SHARED_LINK: u32 = 3;
+/// ... is not there ...
+const SHARED_MISSING: u32 = 4;
+/// ... the system would not open it ...
+const SHARED_DENIED: u32 = 5;
+/// ... what it is could not be told ...
+const SHARED_UNKNOWN: u32 = 6;
+/// ... it is a file ...
+const SHARED_NOT_FOLDER: u32 = 7;
+/// ... or another program holds it open for writing.
+const SHARED_BUSY: u32 = 8;
+/// The half was started without its folder.
+const NO_FOLDER: u32 = 2;
+/// The half could not write its answer.
+const NO_ANSWER: u32 = 1;
 /// The terminal's folder in `ProgramData`, which holds its roots of cores.
 const TERMINAL: &str = "MoonTerminal";
 /// How long a stop waits for a starting core to take it.
@@ -373,14 +387,26 @@ fn elevated(request: &Request, settings: Option<&[u8]>) -> Result<Option<Install
     unsafe { GetExitCodeProcess(process.0, &mut code) };
     let answer = std::fs::read(shared.0.join(ANSWER))
         .map(Zeroizing::new)
-        .map_err(|e| match code {
-            SHARED_REFUSED => Error::Local(format!(
-                "the administrator's half refused {}: it is a link or is reached through one",
-                resolved.display()
-            )),
-            code => Error::Local(format!(
-                "the administrator's half ended with {code:#x} and no answer: {e}"
-            )),
+        .map_err(|e| {
+            let folder = resolved.display();
+            Error::Local(match code {
+                SHARED_LINK => format!(
+                    "the administrator's half refused {folder}: it is a link or is reached through one"
+                ),
+                SHARED_MISSING => format!("the administrator's half did not find {folder}"),
+                SHARED_DENIED => format!("the administrator's half was not let open {folder}"),
+                SHARED_UNKNOWN => format!(
+                    "the administrator's half could not tell what {folder} is, so it did not use it"
+                ),
+                SHARED_NOT_FOLDER => format!("the administrator's half found a file at {folder}"),
+                SHARED_BUSY => format!(
+                    "another program holds {folder} open, so the administrator's half did not use it"
+                ),
+                NO_ANSWER => format!(
+                    "the administrator's half could not write its answer in {folder}"
+                ),
+                code => format!("the administrator's half ended with {code:#x} and no answer: {e}"),
+            })
         })?;
     serde_json::from_slice::<Answer>(&answer)
         .map_err(|e| Error::Local(format!("the administrator's half answered: {e}")))?
@@ -393,11 +419,22 @@ pub(super) fn run_admin_if_asked() -> Option<i32> {
         return None;
     }
     let Some(shared) = args.next().map(PathBuf::from) else {
-        return Some(2);
+        return Some(NO_FOLDER as i32);
     };
     // Nothing is read, written or deleted in a folder that is a link or is reached through one.
-    let Ok(shared) = safe_fs::SharedDir::open(&shared) else {
-        return Some(SHARED_REFUSED as i32);
+    let shared = match safe_fs::SharedDir::open(&shared) {
+        Ok(shared) => shared,
+        Err(refusal) => {
+            let code = match refusal {
+                safe_fs::SharedRefusal::Link => SHARED_LINK,
+                safe_fs::SharedRefusal::Missing => SHARED_MISSING,
+                safe_fs::SharedRefusal::Denied => SHARED_DENIED,
+                safe_fs::SharedRefusal::Unknown => SHARED_UNKNOWN,
+                safe_fs::SharedRefusal::NotFolder => SHARED_NOT_FOLDER,
+                safe_fs::SharedRefusal::Busy => SHARED_BUSY,
+            };
+            return Some(code as i32);
+        }
     };
     let answer: Answer = shared
         .take(REQUEST)
@@ -412,7 +449,7 @@ pub(super) fn run_admin_if_asked() -> Option<i32> {
     let written = serde_json::to_vec(&answer)
         .map(Zeroizing::new)
         .is_ok_and(|text| shared.write(ANSWER, text.as_slice()).is_ok());
-    Some(if written { 0 } else { 1 })
+    Some(if written { 0 } else { NO_ANSWER as i32 })
 }
 
 /// Do `request`, as an administrator. `shared` is the folder it came in.
