@@ -36,7 +36,7 @@ if (labels.locale) {
 
 applyScheme();
 applyUiScale();
-// A new scale moves every size token: the header's measured height and the canvases follow.
+// Remeasure the header and redraw the canvases when the UI scale changes.
 onUiScale(function () {
     syncHeaderHeight();
     if (sheetChart) sheetChart.draw();

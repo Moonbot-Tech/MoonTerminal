@@ -1353,18 +1353,20 @@ returns `None` before a channel, thread, path, listener, or helper process.**
     order `ASSETS` and `index.html` list them; a rule moves to another sheet only if no earlier
     rule it could meet changes order.
   - **One scale for every size.** Settings → Scale (Small / Medium / Large) sets `data-ui-scale`
-    on `<html>` (`js/core/scale.js`), and every size token is its base times `--ui-scale`
+    on `<html>` (`js/core/scale.js`), and scaled sizes use their base times `--ui-scale`
     (0.875 / 1 / 1.15): type, spacing, the tap target `--tap`, radii and the dense rows. A
     one-off size is `calc(N * var(--px))`, one scaled pixel. Medium is the page's sizes before the
     setting existed. Strokes (borders, outlines, shadows), the 1px hairline, the 999px pill
     radius and the screen breakpoints stay in px. The chart canvas keeps its own fixed text
     (`--chart-fs-*`): its axis, volume band and time strip are px constants (`chart/constants.js`)
-    the text has to fit. The choice is this device's: Telegram's DeviceStorage (Bot API 9.0),
+    the text has to fit. The bottom bar fits six cells by keeping its pill width, horizontal
+    padding and label metrics fixed. Labels use 11 px, stepping down to 10 px only where needed.
+    The choice is this device's: Telegram's DeviceStorage (Bot API 9.0),
     with localStorage as the copy read first — not the cloud, since a phone and a desktop want
     different scales, and not localStorage alone, since it goes with the tunnel's address.
   - **Checked by** `web/assets/tests.rs` (every file served, no module nothing imports, imports
     resolve, layers point down, no cycle, links in cascade order, every CSS variable read is
-    declared, no colour or raw size outside the tokens, every size token follows the scale), `web/theme/tests.rs` (the theme against
+    declared, no colour or raw size outside the tokens, only named exceptions to scaling), `web/theme/tests.rs` (the theme against
     the defaults, and the preview's copy `tools/miniapp_preview/theme.snapshot.css`) and the
     preview, which serves exactly the host's table and fails when a served file is never fetched.
 - **Mini App.** Paired chats open reports, cores (balances included), orders, trades, strategies,
@@ -1416,8 +1418,8 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   drafts also re-reads whenever the list beside it changes; with drafts the stale refusal stands). Each core in
   the tab also carries Start all / Stop all for its strategies: the core's Trading switch through
   the existing `POST /api/core/switch`.
-  The bottom bar is Cores · Deals · Detects · Strategies · Chart; Report and Settings are header
-  icons. A coin tapped anywhere opens (or focuses) its market tab in the Chart tab, which replaced
+  The app opens on Report. The bottom bar and swipes follow Report · Deals · Cores · Detects ·
+  Strategies · Chart. Settings stays in the header. A coin tapped anywhere opens (or focuses) its market tab in the Chart tab, which replaced
   the old coin sheet. The Chart tab is moon-mobile's trading window on one fixed screen, never
   scrolling. One top bar in a single row: as many of the six sizes in $ and the six takes in % as
   the width holds (six each on a tablet, two or three on a phone, the chosen one always shown; a

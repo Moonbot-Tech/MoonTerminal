@@ -16,8 +16,8 @@
     --line: var(--tg-theme-section-separator-color, #c6c6c8);
     --sub: var(--tg-theme-subtitle-text-color, #8e8e93);
     --accent: var(--tg-theme-accent-text-color, var(--link));
-    /* The page's scale (Settings → Scale, core/scale.js sets data-ui-scale on <html>): every
-       size token below is its base times --ui-scale, so one choice moves type, spacing, control
+    /* The page's scale (Settings → Scale, core/scale.js sets data-ui-scale on <html>): scaled
+       sizes use their base times --ui-scale, so one choice moves type, spacing, control
        heights and radii together. Medium is 1, the sizes the page always had. Strokes (borders,
        outlines, shadows) and the screen breakpoints stay in px: they are not sizes of the UI. */
     --ui-scale: 1;
@@ -64,6 +64,13 @@
     --chart-caption-h: calc(26px * var(--ui-scale));
     --coin-list-indent: calc(36px * var(--ui-scale));
     --nav-reserve: calc(70px * var(--ui-scale));
+    /* Six equal cells share a fixed screen width. Keep their labels and pill within that
+       budget at every scale, while the icons, height and hit areas follow the user's scale. */
+    --fs-nav: 11px;
+    --fs-nav-compact: 10px;
+    --nav-tracking: -0.2px;
+    --nav-pad-x: 1px;
+    --nav-pill-width: 52px;
     --r-card: calc(12px * var(--ui-scale));
     --r-sheet: calc(16px * var(--ui-scale));
     --r-ctl: calc(4px * var(--ui-scale));

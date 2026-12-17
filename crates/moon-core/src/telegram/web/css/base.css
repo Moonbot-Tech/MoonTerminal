@@ -120,12 +120,12 @@ button {
     flex: none;
 }
 
-.app-header-row .hdr-tab[data-tab="report"],
+.app-header-row .hdr-tab[data-tab="settings"],
 .app-header-row .hdr-tab[hidden] + #app-refresh {
     margin-left: auto;
 }
 
-/* Report and Settings moved from the bottom bar to the header; the open one is tinted. */
+/* Tint the gear while Settings is open. */
 .icon-btn.hdr-tab {
     margin: calc(-1 * var(--sp-3)) 0;
     color: var(--hint);

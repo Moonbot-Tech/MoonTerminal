@@ -440,9 +440,8 @@ fn colours_and_sizes_come_only_from_the_tokens() {
     }
 }
 
-/// Every size token in `css/tokens.css` is its base times `--ui-scale`, so Settings → Scale moves
-/// it. The chart canvas's fonts are the one fixed set: the canvas lays its axes out in px
-/// constants the text has to fit (chart/constants.js).
+/// Settings scales UI sizes except text fitted to fixed chart axes and the horizontal
+/// dimensions that must fit six navigation cells across a phone at every scale.
 ///
 /// Mutation: add `--row-h: 40px;` to the tokens, or drop `* var(--ui-scale)` from `--sp-2`. That
 /// size then stays put while every other one follows the scale.
@@ -452,7 +451,16 @@ fn every_size_token_follows_the_scale() {
         .iter()
         .find(|a| a.path == "/css/tokens.css")
         .expect("the tokens sheet is served");
-    let fixed = ["--chart-fs-tiny", "--chart-fs-micro", "--chart-fs-mini"];
+    let fixed = [
+        "--chart-fs-tiny",
+        "--chart-fs-micro",
+        "--chart-fs-mini",
+        "--fs-nav",
+        "--fs-nav-compact",
+        "--nav-tracking",
+        "--nav-pad-x",
+        "--nav-pill-width",
+    ];
     let mut scaled = 0;
     for decl in declarations(tokens.body) {
         let (name, value) = decl.split_once(':').expect("a declaration");
