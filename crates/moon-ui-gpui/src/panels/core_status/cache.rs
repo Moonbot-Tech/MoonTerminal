@@ -495,21 +495,13 @@ impl CoreStatusView {
     ///
     /// Args:
     ///     b: Backend snapshot containing config, sessions, market identity, and the warning engine.
-    ///     fleet_newest: The newest running or prepared MoonBot build reported anywhere in the fleet, from the
-    ///         STORE rather than these (possibly scoped) rows.
     ///     api_axis_on: Whether the user has the ApiExpiry warning axis enabled. A user who switched
     ///         it off asked not to be told about API keys; the notice band respects that.
     ///
     /// Returns:
     ///     Canonically ordered visible rows with CPU smoothed by the backend warning engine.
-    fn collect(
-        &self,
-        b: &Backend,
-        fleet_newest: Option<u32>,
-        api_axis_on: bool,
-    ) -> Vec<CoreStatusRow> {
+    fn collect(&self, b: &Backend, api_axis_on: bool) -> Vec<CoreStatusRow> {
         let store = b.session.store();
-        let fleet_prepared_version = b.session.fleet_prepared_release_version();
         // One clock reading for the whole snapshot: a per-row `now` could classify two cores
         // against different days in the same frame.
         let now_ms = moon_core::util::now_unix_ms_i64();
@@ -585,13 +577,8 @@ impl CoreStatusView {
                 api_quota_warn: b.warn.core_api_quota_warn(id),
                 server_version,
                 server_version_suffix,
-                // number only: a build letter never makes a core behind (user decision)
-                version_behind: model::version_behind_of(server_version, fleet_newest),
-                prepared_release_version: core
-                    .filter(|core| core.runtime_state_confirmed)
-                    .and_then(|core| core.runtime_state)
-                    .and_then(|state| state.prepared_release_version),
-                fleet_prepared_version,
+                // This core's own offer, never a neighbour's: the session owns the rule.
+                version_behind: b.session.core_release_offer(id),
                 update: b.session.core_update_phase(id).cloned(),
                 restarting: core.is_some_and(|core| core.restart.is_some()),
                 moon_streamer: core.map(|core| core.moon_streamer).unwrap_or_default(),
@@ -668,14 +655,10 @@ impl CoreStatusView {
         self.unseen_problems = self.count_unseen_problems(backend.read(cx));
         let (groups, rows, alarm_starts, alarms, core_ids, server_addresses) = {
             let b = backend.read(cx);
-            // From the STORE, not the (possibly scoped) collected rows: a panel scoped to a subset
-            // of the fleet must not compute a lower maximum and silently flag nothing, and two Core
-            // Status panels with different scopes must not disagree about which cores are stale.
-            let fleet_newest: Option<u32> = b.session.fleet_newest_version();
             let api_axis_on = b.warn_axes().api;
-            let rows = self.collect(b, fleet_newest, api_axis_on);
+            let rows = self.collect(b, api_axis_on);
             let names = b.layout.core_server_names.clone();
-            let mut groups = aggregate_servers(&rows, fleet_newest);
+            let mut groups = aggregate_servers(&rows);
             assign_server_names(&mut groups, &names);
             // All three warning axes come from the backend engine's current state.
             for group in &mut groups {

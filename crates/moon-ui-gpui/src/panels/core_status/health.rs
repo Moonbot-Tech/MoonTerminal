@@ -20,7 +20,7 @@ pub(super) enum HealthFilter {
     Offline,
     /// Sustained above-baseline client-to-core ping.
     Ping,
-    /// Reported build is behind the newest running or prepared build in the fleet.
+    /// The core offers a newer release of its own: its prepared package is newer than its build.
     Version,
     /// API key inside the warning horizon or the visual notice horizon.
     ApiExpiry,
@@ -202,7 +202,7 @@ pub(super) struct SegmentCounts {
     pub(super) problems: usize,
     /// Alarm starts inside the last 24 hours, the same figure as the alarms chip.
     pub(super) alarms: usize,
-    /// Cores behind the fleet build, the same figure as the version chip.
+    /// Cores that offer a newer release of their own, the same figure as the version chip.
     pub(super) updates: usize,
 }
 

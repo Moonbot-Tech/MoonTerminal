@@ -36,14 +36,11 @@ core_status.mode.problems_short: "Sor."
 core_status.mode.warnings_short: "Alrm."
 core_status.mode.updates_short: "Gün."
 core_status.updates.behind_n: "Geride kalanları yayın sürümüne güncelle (%{n})"
-core_status.updates.legend_newest_one: "%{build} — %{n} çekirdek (en yeni)"
-core_status.updates.legend_newest_few: "%{build} — %{n} çekirdek (en yeni)"
-core_status.updates.legend_newest_many: "%{build} — %{n} çekirdek (en yeni)"
 core_status.updates.legend_build_one: "%{build} — %{n} çekirdek"
 core_status.updates.legend_build_few: "%{build} — %{n} çekirdek"
 core_status.updates.legend_build_many: "%{build} — %{n} çekirdek"
-core_status.updates.up_to_date_title: "Tüm çekirdekler en yeni derlemede"
-core_status.updates.up_to_date_body: "%{build}, çekirdekleriniz arasındaki en yeni derleme."
+core_status.updates.up_to_date_title: "Hazır güncelleme yok"
+core_status.updates.up_to_date_body: "Burada gösterilen çekirdeklerin hiçbiri çalıştırdığı derlemeden daha yeni bir yayın indirmedi."
 core_status.updates.hint: "Güncelleme bir seferde bir sunucuda yürür; çekirdek yaklaşık 20 sn yeniden başlar."
 core_status.updates.latest.release: "Yayın"
 core_status.updates.latest.test: "Test sürümü"
@@ -119,13 +116,10 @@ core_status.col.ping_exch: "Borsa ping"
 # they would never legitimately differ, and two identical values are one translator edit away
 # from disagreeing. `core_status.col.startup` is shared the same way.
 core_status.col.version: "Moonbot"
-# Hover on a Moonbot cell whose core runs an older build than the newest one currently reported
-# across the user's cores. The reference is the FLEET, not a release feed: the terminal asks no
-# server what the latest Moonbot is. Both numbers arrive as typed builds and are dotted by
-# `util::fmt::core_build` at the call site.
-core_status.version_behind: "Eski Moonbot derlemesi: %{have}. Çekirdekleriniz arasındaki en yeni: %{newest}"
+# Hover on a Moonbot cell whose core offers a newer release of its own: the package its own
+# updater prepared is newer than the build it runs. Never another core's number. Both numbers
+# arrive as typed builds and are dotted by `util::fmt::core_build` at the call site.
 core_status.version_prepared: "Bu çekirdek için %{prepared} yayını indirildi; şu anda %{have}"
-core_status.version_behind_prepared: "Derleme eski: %{have}. Diğer çekirdekleriniz %{newest} yayınını zaten indirdi"
 core_status.col.api_key: "API (g)"
 # Hover for the infinity glyph this column prints for a key with no expiry date. The glyph itself
 # lives in `presentation.rs` (locales/README.md keeps glyphs out of translated values), so this is

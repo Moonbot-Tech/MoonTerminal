@@ -1355,8 +1355,8 @@ fn name_hover(r: &CoreStatusRow, diag: Option<&Diagnosis>, column_keys: &[&str])
     }
 }
 
-/// The MoonBot build cell, carrying [`super::presentation::notice_color`] when this core is
-/// behind the fleet's newest running or prepared build, with the hover naming both builds. No warning
+/// The MoonBot build cell, carrying [`super::presentation::notice_color`] when this core offers a
+/// newer release of its own, with the hover naming both builds. No warning
 /// treatment beyond the colour: no triangle, no icon column, same as the by-IP tree's
 /// `version_slot`.
 ///
@@ -1444,13 +1444,11 @@ fn version_hover_cell(
             )
         })
         .when_some(update_btn, |c, btn| c.child(btn))
-        .when_some(r.version_behind, |c, newest| {
+        .when_some(r.version_behind, |c, offered| {
             c.tooltip(crate::panels::common::text_tooltip(version_behind_tooltip(
                 r.server_version,
                 r.server_version_suffix.as_deref(),
-                newest,
-                r.prepared_release_version,
-                r.fleet_prepared_version,
+                offered,
             )))
         })
 }

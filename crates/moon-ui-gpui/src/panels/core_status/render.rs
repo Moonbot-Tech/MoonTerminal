@@ -207,7 +207,6 @@ impl Render for CoreStatusView {
                         &self.updates_table_state,
                         &model.zone,
                         now_ms,
-                        &model.newest,
                         weak,
                         &self.backend,
                         cx,

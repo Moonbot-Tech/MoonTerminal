@@ -43,26 +43,15 @@ fn core<'a>(
     }
 }
 
-/// The release line must use each core's OWN prepared package, not another core's or a global
-/// release assumption. Dropping the own-newer comparison would advertise old and unknown packages.
+/// The release line shows the highest per-core offer and counts only the cores offering exactly
+/// it. Mutation: count every offering core, or keep the first offer instead of the highest.
 #[test]
-fn release_line_requires_own_prepared_newer_and_counts_only_the_highest() {
-    let line = release_line([
-        (Some(771), None),
-        (Some(772), Some(0)),
-        (Some(772), Some(771)),
-        (Some(772), Some(773)),
-        (Some(771), Some(774)),
-        (Some(773), Some(774)),
-        (None, Some(775)),
-    ])
-    .expect("two cores prepared 7.74");
+fn release_line_takes_the_highest_offer_and_counts_its_cores() {
+    let line =
+        release_line([None, Some(773), Some(774), Some(774), None]).expect("two cores offer 7.74");
     assert_eq!(line.version, 774);
     assert_eq!(line.downloaded, 2);
-    assert_eq!(
-        release_line([(Some(774), Some(774)), (Some(774), None)]),
-        None
-    );
+    assert_eq!(release_line([None, None]), None);
 }
 
 /// A build nobody can take has no row, while a failed check keeps its previous offer and no error

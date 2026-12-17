@@ -68,7 +68,7 @@ core_update.notice.none: "Nada foi para a fila: %{reasons}."
 core_update.notice.partial: "Na fila: %{n}; ignorados: %{reasons}."
 # --- Footer fleet-wide bulk actions and their single shared confirm ---
 core_update.fleet.all: "Atualizar todos para o release"
-core_update.fleet.behind_none: "Nenhum núcleo está atrás dos seus núcleos e dos releases que eles baixaram"
+core_update.fleet.behind_none: "Nenhum núcleo baixou para si um release mais novo"
 core_update.fleet.behind_blocked: "Os núcleos atrasados já estão atualizando, offline ou não selecionados"
 core_update.fleet.named: "Para uma build…"
 core_update.confirm.title: "Atualizar núcleos"

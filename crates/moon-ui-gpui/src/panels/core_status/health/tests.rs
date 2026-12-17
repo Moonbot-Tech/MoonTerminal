@@ -33,8 +33,6 @@ fn row(name: &str, status: ConnStatus) -> CoreStatusRow {
         server_version: None,
         server_version_suffix: None,
         version_behind: None,
-        prepared_release_version: None,
-        fleet_prepared_version: None,
         update: None,
         restarting: false,
         moon_streamer: Default::default(),
@@ -299,7 +297,7 @@ fn server_segment_counts_distinct_servers() {
     let mut unknown = row("CORE", ConnStatus::Ready);
     unknown.id = 9;
     let rows = [at(1, 1), at(2, 1), at(3, 2), unknown];
-    let groups = crate::panels::core_status::model::aggregate_servers(&rows, None);
+    let groups = crate::panels::core_status::model::aggregate_servers(&rows);
     let counts = health_counts(&rows, &[], 0);
     let summary = verdict(&rows, &counts, groups.len());
     assert_eq!(segment_counts(&summary, &counts, groups.len()).servers, 3);

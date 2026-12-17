@@ -97,7 +97,7 @@ fn a_repeat_lookup_with_an_unchanged_key_is_a_hit_and_skips_the_builder() {
 #[test]
 fn a_second_render_with_unchanged_revisions_recomputes_nothing() {
     let rows = fleet();
-    let groups = aggregate_servers(&rows, Some(771));
+    let groups = aggregate_servers(&rows);
     let starts = alarm_starts();
     let mut frame = FrameCache::default();
     let builds = Cell::new(0u32);
@@ -247,7 +247,7 @@ fn frame_cache_bench() {
 fn bench_body() {
     const N: u32 = 2_000;
     let rows = fleet();
-    let groups = aggregate_servers(&rows, Some(771));
+    let groups = aggregate_servers(&rows);
     let starts = alarm_starts();
     let records = history();
     let core_ids: HashSet<CoreId> = rows.iter().map(|row| row.id).collect();

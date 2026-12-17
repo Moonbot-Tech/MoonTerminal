@@ -595,11 +595,11 @@ pub(super) struct VersionShare {
     pub(super) parts: BuildParts,
     /// Cores in this slice.
     pub(super) cores: usize,
-    /// This slice's number equals the newest build in play: the highest number anyone in
-    /// this scope reported, or any row's fleet-behind target, whichever is higher. A scope
-    /// whose local max is still behind that target flags nobody. The unknown bucket is
-    /// never newest. A letter does not rank: two letters on that number are both newest.
-    pub(super) newest: bool,
+    /// At least one core in this slice offers a newer release of its own
+    /// ([`CoreStatusRow::version_behind`]), the same per-core rule as the build cell. Slices are
+    /// never ranked against each other: a neighbour's newer build says nothing about what this
+    /// slice's cores can install. The unknown bucket never offers.
+    pub(super) offered: bool,
 }
 
 /// Group visible cores by the build they reported.
@@ -617,7 +617,7 @@ pub(super) struct VersionShare {
 ///     Newest builds first, unknown bucket last when any core reported nothing. Empty when
 ///     `rows` is empty.
 pub(super) fn version_distribution(rows: &[CoreStatusRow]) -> Vec<VersionShare> {
-    let mut groups: Vec<(u32, Option<String>, usize)> = Vec::new();
+    let mut groups: Vec<(u32, Option<String>, usize, bool)> = Vec::new();
     let mut unknown = 0usize;
     for row in rows {
         let Some(version) = row.server_version else {
@@ -625,35 +625,31 @@ pub(super) fn version_distribution(rows: &[CoreStatusRow]) -> Vec<VersionShare> 
             continue;
         };
         let (number, tag) = build_key(version, row.server_version_suffix.as_deref());
+        let offered = row.version_behind.is_some();
         if let Some(group) = groups
             .iter_mut()
             .find(|group| group.0 == number && group.1 == tag)
         {
             group.2 += 1;
+            group.3 |= offered;
         } else {
-            groups.push((number, tag, 1));
+            groups.push((number, tag, 1, offered));
         }
     }
-    let local_max = groups.iter().map(|group| group.0).max();
-    let behind_target = rows.iter().filter_map(|row| row.version_behind).max();
-    let newest = match (local_max, behind_target) {
-        (Some(local), Some(target)) => Some(local.max(target)),
-        (local, target) => local.or(target),
-    };
     groups.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut shares: Vec<VersionShare> = groups
         .into_iter()
-        .map(|(version, tag, cores)| VersionShare {
+        .map(|(version, tag, cores, offered)| VersionShare {
             parts: build_parts(Some(version), tag.as_deref()),
             cores,
-            newest: Some(version) == newest,
+            offered,
         })
         .collect();
     if unknown > 0 {
         shares.push(VersionShare {
             parts: build_parts(None, None),
             cores: unknown,
-            newest: false,
+            offered: false,
         });
     }
     shares

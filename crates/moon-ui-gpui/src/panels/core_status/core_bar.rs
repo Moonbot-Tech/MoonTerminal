@@ -369,7 +369,7 @@ pub(super) fn toolbar_row(
 ///     server_n: Server cards.
 ///     problem_n: Distinct cores needing attention, the verdict's own figure.
 ///     alarms: Alarms in the last 24 hours. Shown on the Alarms segment, including zero.
-///     lagging: Cores behind the fleet build. Shown on Updates, including zero.
+///     lagging: Cores that offer a newer release of their own. Shown on Updates, including zero.
 ///     mode: The view on screen.
 ///     available: Measured toolbar width in pixels. `0` has not been measured and keeps the
 ///         full labels with counts, so the first frame does not flash the short forms.

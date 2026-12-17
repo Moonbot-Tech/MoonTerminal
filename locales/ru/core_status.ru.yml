@@ -35,14 +35,11 @@ core_status.mode.problems_short: "Пробл."
 core_status.mode.warnings_short: "Трев."
 core_status.mode.updates_short: "Обн."
 core_status.updates.behind_n: "Обновить отстающие до релиза (%{n})"
-core_status.updates.legend_newest_one: "%{build} — %{n} ядро (новейшая)"
-core_status.updates.legend_newest_few: "%{build} — %{n} ядра (новейшая)"
-core_status.updates.legend_newest_many: "%{build} — %{n} ядер (новейшая)"
 core_status.updates.legend_build_one: "%{build} — %{n} ядро"
 core_status.updates.legend_build_few: "%{build} — %{n} ядра"
 core_status.updates.legend_build_many: "%{build} — %{n} ядер"
-core_status.updates.up_to_date_title: "Все ядра на новейшей сборке"
-core_status.updates.up_to_date_body: "%{build} — самая новая среди ваших ядер."
+core_status.updates.up_to_date_title: "Готовых обновлений нет"
+core_status.updates.up_to_date_body: "Ни одно ядро в этом списке не скачало релиз новее сборки, на которой работает."
 core_status.updates.hint: "Обновление идёт по одному серверу за раз; ядро перезапускается ~20 с."
 core_status.updates.latest.release: "Релиз"
 core_status.updates.latest.test: "Тестовая"
@@ -118,13 +115,10 @@ core_status.col.ping_exch: "Пинг биржи"
 # they would never legitimately differ, and two identical values are one translator edit away
 # from disagreeing. `core_status.col.startup` is shared the same way.
 core_status.col.version: "Moonbot"
-# Hover on a Moonbot cell whose core runs an older build than the newest one currently reported
-# across the user's cores. The reference is the FLEET, not a release feed: the terminal asks no
-# server what the latest Moonbot is. Both numbers arrive as typed builds and are dotted by
-# `util::fmt::core_build` at the call site.
-core_status.version_behind: "Сборка Moonbot устарела: %{have}. Самая новая среди ваших ядер — %{newest}"
+# Hover on a Moonbot cell whose core offers a newer release of its own: the package its own
+# updater prepared is newer than the build it runs. Never another core's number. Both numbers
+# arrive as typed builds and are dotted by `util::fmt::core_build` at the call site.
 core_status.version_prepared: "Для ядра скачан релиз %{prepared}, сейчас %{have}"
-core_status.version_behind_prepared: "Сборка устарела: %{have}. Другие ваши ядра уже скачали релиз %{newest}"
 core_status.col.api_key: "АПИ (дн)"
 # Hover for the infinity glyph this column prints for a key with no expiry date. The glyph itself
 # lives in `presentation.rs` (locales/README.md keeps glyphs out of translated values), so this is

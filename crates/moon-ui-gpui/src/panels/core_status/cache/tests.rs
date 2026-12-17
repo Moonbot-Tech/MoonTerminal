@@ -143,14 +143,12 @@ fn fixture() -> (Vec<CoreStatusRow>, Vec<ServerStatusGroup>) {
             server_version: None,
             server_version_suffix: None,
             version_behind: None,
-            prepared_release_version: None,
-            fleet_prepared_version: None,
             update: None,
             restarting: false,
             moon_streamer: Default::default(),
         })
         .collect();
-    let mut groups = aggregate_servers(&rows, None);
+    let mut groups = aggregate_servers(&rows);
     for (n, group) in groups.iter_mut().enumerate() {
         group.display_name = format!("Synthetic Server {}", n % 17);
     }
@@ -346,8 +344,6 @@ fn sample(id: u64, name: &str, status: ConnStatus) -> CoreStatusRow {
         server_version: None,
         server_version_suffix: None,
         version_behind: None,
-        prepared_release_version: None,
-        fleet_prepared_version: None,
         update: None,
         restarting: false,
         moon_streamer: Default::default(),
@@ -361,7 +357,7 @@ fn health_filter_keeps_only_the_matching_cores() {
     hot.ping_warn = true;
     let quiet = sample(2, "CORE-A2", ConnStatus::Ready);
     let rows = vec![hot, quiet];
-    let groups = aggregate_servers(&rows, None);
+    let groups = aggregate_servers(&rows);
     let kept = project_rows(
         &rows,
         &groups,
@@ -383,7 +379,7 @@ fn search_matches_name_server_and_unmasked_address() {
         port: 1,
     });
     let rows = vec![core];
-    let mut groups = aggregate_servers(&rows, None);
+    let mut groups = aggregate_servers(&rows);
     groups[0].display_name = "Synthetic Host".to_string();
     let columns = ["server", "core"];
     for query in ["core-a1", "host", "10.0.0.8"] {
@@ -401,7 +397,7 @@ fn ip_query_does_not_match_while_addresses_are_masked() {
         port: 1,
     });
     let rows = vec![core];
-    let mut groups = aggregate_servers(&rows, None);
+    let mut groups = aggregate_servers(&rows);
     groups[0].display_name = "Synthetic Host".to_string();
     let matched = project_rows(
         &rows,
@@ -425,7 +421,7 @@ fn card_filter_matches_name_core_and_unmasked_ip() {
         port: 9,
     });
     let rows = vec![core];
-    let mut groups = aggregate_servers(&rows, None);
+    let mut groups = aggregate_servers(&rows);
     groups[0].display_name = "Host Nine".to_string();
     let card = &groups[0];
     assert!(card_matches_query(card, "", false));
@@ -449,7 +445,7 @@ fn projection_uniform_follows_the_search() {
     alpha_b.sys.logical_cpu_count = Some(2);
     beta.sys.logical_cpu_count = Some(4);
     let rows = vec![alpha_a, alpha_b, beta];
-    let groups = aggregate_servers(&rows, None);
+    let groups = aggregate_servers(&rows);
     let searched = projection_uniform(&rows, &groups, None, "alpha", false);
     assert!(searched.iter().any(|fact| fact.key == "cpus"));
     let all = projection_uniform(&rows, &groups, None, "", false);
@@ -466,7 +462,7 @@ fn hidden_api_key_sort_keeps_attention_order() {
     let mut down = sample(2, "CORE-A2", ConnStatus::Disconnected);
     down.api_key = ApiKeyState::Perpetual;
     let rows = vec![ready, down];
-    let groups = aggregate_servers(&rows, None);
+    let groups = aggregate_servers(&rows);
     let sort = ("api_key".to_string(), true);
     let hidden = project_rows(
         &rows,
@@ -496,7 +492,7 @@ fn hidden_core_sort_keeps_attention_order() {
     let ready = sample(1, "BBB", ConnStatus::Ready);
     let down = sample(2, "AAA", ConnStatus::Disconnected);
     let rows = vec![ready, down];
-    let groups = aggregate_servers(&rows, None);
+    let groups = aggregate_servers(&rows);
     let sort = ("core".to_string(), false);
     let hidden = project_rows(&rows, &groups, None, "", false, Some(&sort), &["status"]);
     assert_eq!(hidden[0].id, 2);

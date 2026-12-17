@@ -202,13 +202,13 @@ pub(super) struct UpdateCandidate {
     pub(super) core: CoreId,
     /// Server lane the update would run on.
     pub(super) lane: IpAddr,
-    /// Whether the core is behind the fleet's newest running or prepared build.
+    /// Whether the core offers a newer release of its own (`SessionManager::cores_behind`).
     pub(super) behind: bool,
 }
 
 /// Snapshot inputs of the optional Updates header.
 pub(super) struct LatestModel {
-    /// Highest own-newer prepared release across the whole fleet.
+    /// Highest release any core in the fleet offers of its own (`core_release_offer`).
     pub(super) release: Option<ReleaseLine>,
     /// Distinct test builds offered to at least one visible core.
     pub(super) builds: Vec<TestBuildModel>,
@@ -226,7 +226,6 @@ pub(super) struct UpdatesModel {
     pub(super) lags: bool,
     /// Whether any core in the whole fleet is behind, including cores outside this panel's scope.
     pub(super) behind_any: bool,
-    pub(super) newest: String,
     pub(super) live_rows: Rc<Vec<CoreStatusRow>>,
     pub(super) history: Rc<Vec<CoreUpdateRecord>>,
     /// Per history row: whether it is the newest record of its core (the one that may retry).
@@ -719,14 +718,11 @@ impl CoreStatusView {
         let offerable: HashSet<CoreId> =
             candidates.iter().map(|candidate| candidate.core).collect();
         let store = b.session.store();
-        let release = latest_facts::release_line(store.cores().map(|(_, core)| {
-            (
-                core.server_version,
-                core.runtime_state
-                    .filter(|_| core.runtime_state_confirmed)
-                    .and_then(|state| state.prepared_release_version),
-            )
-        }));
+        let release = latest_facts::release_line(
+            store
+                .cores()
+                .map(|(id, _)| b.session.core_release_offer(id)),
+        );
         let test_cores: Vec<TestCore<'_>> = rows
             .iter()
             .map(|row| {
@@ -761,11 +757,6 @@ impl CoreStatusView {
         let shares = updates_list::version_distribution(rows);
         let lags = interactions::behind_in_scope(rows) > 0;
         let behind_any = !behind.is_empty();
-        let newest = shares
-            .iter()
-            .find(|share| share.newest)
-            .map(|share| super::presentation::build_label(&share.parts))
-            .unwrap_or_else(|| "—".to_string());
         let scope = self.effective_scope(b);
         let core_ids: HashSet<CoreId> = scope.ids().iter().copied().collect();
         // Live rows come straight off `rows`: `CoreStatusRow.update` is already this core's
@@ -833,7 +824,6 @@ impl CoreStatusView {
             shares,
             lags,
             behind_any,
-            newest,
             live_rows: Rc::new(live_rows),
             history_newest: Rc::new(history_newest(&history)),
             history: Rc::new(history),
